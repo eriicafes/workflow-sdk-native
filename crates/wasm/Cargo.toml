@@ -1,0 +1,18 @@
+[package]
+name = "workflow-native-wasm"
+description = "WebAssembly build of the Workflow SDK native core, for JavaScript runtimes and wazero."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+workflow-native-core.workspace = true
+workflow-native-protocol.workspace = true
+
+[lints]
+workspace = true

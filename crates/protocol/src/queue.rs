@@ -1,0 +1,131 @@
+//! Queue messages.
+//!
+//! Every unit of work is a queued message delivered at least once. A flow
+//! message replays a run's workflow; a step message runs one attempt of one
+//! step. Whether a delivery may do anything is decided from the event log,
+//! so duplicate and stale deliveries are safe.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{RunId, StepId};
+use crate::time::{Millis, Timestamp};
+
+/// A message to queue, and a delivery of one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueMessage {
+    /// The run the message belongs to.
+    pub run_id: RunId,
+    /// The workflow of the run, so a World can route its messages.
+    pub workflow_name: String,
+    /// The queue to use; empty selects the World's default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub queue_name: String,
+    /// The step a step message runs; `None` makes it a flow message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<StepId>,
+    /// The step's registered name, on a step message.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub step_name: String,
+    /// The attempt a step message is queued for, when above 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_attempt: Option<u32>,
+    /// Marks a step message sent again by a flow that could not tell whether
+    /// the first was sent; its delivery reads the log before it runs.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub step_resent: bool,
+    /// When the step was created, on its first attempt's message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_created_at: Option<Timestamp>,
+    /// The earliest time the message may be delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<Timestamp>,
+    /// Identifies retries of the same send to Worlds that deduplicate.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub idempotency_key: String,
+    /// The deployment the message is addressed to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub deployment_id: String,
+    /// Re-routes of this message to its run's deployment so far.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deployment_mismatch_retry_count: u32,
+    /// Recovery deliveries queued after this message's replay diverged.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub replay_divergence_count: u32,
+    /// The spec version of the message's run.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub run_spec_version: u32,
+    /// Waits a flow that wakes the run completes first, due or not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complete_waits: Vec<String>,
+    /// Marks a flow a World queued after it lost the messages it held.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recovery: bool,
+    /// Marks a timer message of a wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_continuation: Option<WaitContinuation>,
+    /// How long the message may live, redeliveries included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention: Option<Millis>,
+    /// The trace context the message was sent in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_carrier: Option<std::collections::BTreeMap<String, String>>,
+    /// Facts about this delivery, which the World sets when it delivers the
+    /// message and ignores when it queues one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<DeliveryInfo>,
+}
+
+/// Facts about one delivery of a message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryInfo {
+    /// The queued message's ID, the same on every delivery of it.
+    pub message_id: String,
+    /// The 1-based number of this delivery, not counting handoffs; zero when
+    /// the World does not count.
+    #[serde(default)]
+    pub attempt: u32,
+    /// The 1-based number of this delivery, counting handoffs; zero when the
+    /// World does not count.
+    #[serde(default)]
+    pub delivery_count: u32,
+    /// When the message was queued, when the queue reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<Timestamp>,
+}
+
+/// Marks a timer message of a wait. A wait due further ahead than the
+/// queue's maximum delay is reached in hops.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitContinuation {
+    /// The wait's correlation ID.
+    pub correlation_id: String,
+    /// The timer's attempt.
+    #[serde(default)]
+    pub attempt: u32,
+    /// When the wait is due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_at: Option<Timestamp>,
+    /// When this hop is due, before the wait is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hop_at: Option<Timestamp>,
+}
+
+/// The result of queueing one message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueResult {
+    /// The stored message's ID, when the queue named it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message_id: String,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}

@@ -1,0 +1,75 @@
+# AGENTS.md
+
+Workflow SDK native is a shared runtime for the [Workflow SDK](https://workflow-sdk.dev)
+(vercel/workflow): one Rust core that executes workflow runs, which the
+Workflow SDK's JavaScript runtime and native SDKs (Go, Rust, Swift, and more)
+all build on. Each language decides how workflows and steps are written; the
+core decides how they execute. Runs store the data the Workflow SDK stores
+(event shapes, payload envelope, stream names, attributes), so the SDK's web
+UI and Vercel's dashboard read runs of every language.
+
+go-workflow (`github.com/eriicafes/go-workflow`) is the first native
+implementation and the reference behavior: its `worlds/core` package is what
+the core here replaces, and its tests are what the core is checked against.
+
+## Layout
+
+- `crates/protocol`: wire types. The World data model (IDs, events and their
+  data, runs, steps, hooks, waits, queue messages, the World calls a delivery
+  makes) and the worker protocol (`worker.rs`) between the core, its host and
+  the language SDK.
+- `crates/core`: the sans-IO replay core. It does no I/O and calls no user
+  code: the host makes World calls for it and the SDK runs user code.
+- `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
+  native hosts. Symbols start with `wfn_`.
+- `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
+  through wazero. Exports start with `wfn_`.
+- `spec/`: the written protocol. `data-model.md` (the World data),
+  `worker-protocol.md` (how a delivery executes) and `conformance.md` (the
+  test vectors every core and binding runs). `spec/vectors/` holds the
+  vectors.
+
+## Commands
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
+cargo build -p workflow-native-ffi --release
+```
+
+CI (`.github/workflows/ci.yml`) runs all of these.
+
+## Rules
+
+- The core stays sans-IO: no clocks, threads, randomness, network or file
+  access, and no calls into user code. Time comes in host messages,
+  randomness from the run's seed, and everything else through `Effect`s and
+  `Activation`s. This is what lets one core run natively, behind the C ABI
+  and in WebAssembly.
+- Follow the Workflow SDK's formats and behavior. When go-workflow and the SDK
+  differ, the SDK wins; read its source before deciding. Changes to stored
+  data need the SDK's agreement, since the SDK reads it.
+- Values cross the core as bytes. SDKs serialize their values to devalue
+  text (`EncodedValue`); the core wraps it in the payload envelope
+  (`Payload`). Never add a language's value types to the core.
+- Every protocol message round-trips through JSON and CBOR; add the type to
+  `crates/protocol/tests/wire.rs` when adding one. Bump `PROTOCOL_VERSION`
+  for an incompatible worker protocol change.
+- Keep `spec/` describing the system as it is, and change it with the code.
+  Open design questions go in the spec's "Open questions" sections, not in
+  code comments.
+
+## Code conventions
+
+- Write plain doc comments that state the rule or what the code does. Every
+  public item has one (`missing_docs` warns).
+- Put a file's main content first and helpers at the bottom.
+- Tests of a module's internals sit in its `#[cfg(test)] mod tests`; tests of
+  the public wire format and behavior go in the crate's `tests/`, named after
+  what they cover.
+- The API is pre-1.0. Change signatures directly, without compatibility
+  shims or deprecated aliases.
+- `unsafe` lives only in `crates/ffi` and `crates/wasm`, with a `// SAFETY:`
+  comment on each block.

@@ -1,0 +1,263 @@
+//! Wire shapes: events serialize as the Workflow SDK stores them, and every
+//! message round-trips through JSON and CBOR.
+
+use std::fmt::Debug;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+use workflow_native_protocol::event::{
+    Event, EventKind, HookCreatedData, RunCreatedData, StepCreatedData, StepResultData,
+    StepTelemetry,
+};
+use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
+use workflow_native_protocol::payload::{EncodedValue, Payload};
+use workflow_native_protocol::queue::QueueMessage;
+use workflow_native_protocol::time::{Millis, Timestamp};
+use workflow_native_protocol::worker::{
+    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, HostInput, HostMessage,
+    InlinePolicy, Job, Next, Registry, RunInfo, StepOutcome, WorkflowYield,
+};
+use workflow_native_protocol::world::{
+    EventsCreateInput, EventsCreateOptions, WorldCall, WorldError, WorldErrorCode, WorldResult,
+};
+use workflow_native_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
+
+fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
+    let text = serde_json::to_string(value).unwrap();
+    let from_json: T = serde_json::from_str(&text).unwrap();
+    assert_eq!(&from_json, value, "JSON: {text}");
+
+    let mut bytes = Vec::new();
+    ciborium::into_writer(value, &mut bytes).unwrap();
+    let from_cbor: T = ciborium::from_reader(bytes.as_slice()).unwrap();
+    assert_eq!(&from_cbor, value, "CBOR");
+}
+
+fn step_created_event() -> Event {
+    Event {
+        run_id: RunId::from("wrun_01JAAAAAAAAAAAAAAAAAAAAAAA"),
+        event_id: EventId::for_slot(2),
+        kind: EventKind::StepCreated(StepCreatedData {
+            step_name: "sendEmail".into(),
+            input: Payload(b"devl[1]".to_vec()),
+            ..Default::default()
+        }),
+        correlation_id: "step_01JAAAAAAAAAAAAAAAAAAAAAAA".into(),
+        created_at: Timestamp(1_760_000_000_000),
+        occurred_at: None,
+        resume_id: None,
+        spec_version: SPEC_VERSION,
+    }
+}
+
+#[test]
+fn events_carry_their_type_and_data_side_by_side() {
+    let value = serde_json::to_value(step_created_event()).unwrap();
+    assert_eq!(
+        value,
+        json!({
+            "runId": "wrun_01JAAAAAAAAAAAAAAAAAAAAAAA",
+            "eventId": "evnt_00000000000000000000000002",
+            "eventType": "step_created",
+            "data": {"stepName": "sendEmail", "input": "ZGV2bFsxXQ==", "inline": false},
+            "correlationId": "step_01JAAAAAAAAAAAAAAAAAAAAAAA",
+            "createdAt": 1_760_000_000_000_i64,
+            "specVersion": 9,
+        })
+    );
+}
+
+#[test]
+fn payloads_are_byte_strings_in_cbor() {
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&Payload(vec![1, 2, 3]), &mut bytes).unwrap();
+    // Major type 2 (byte string) of length 3.
+    assert_eq!(bytes, [0x43, 1, 2, 3]);
+}
+
+#[test]
+fn events_without_data_read_as_their_type() {
+    let started: Event = serde_json::from_value(json!({
+        "runId": "wrun_01J",
+        "eventId": "evnt_00000000000000000000000002",
+        "eventType": "run_started",
+        "createdAt": 0,
+        "specVersion": 9,
+    }))
+    .unwrap();
+    assert_eq!(started.kind, EventKind::RunStarted(None));
+
+    let noop: Event = serde_json::from_value(json!({
+        "runId": "wrun_01J",
+        "eventId": "evnt_00000000000000000000000003",
+        "eventType": "noop",
+        "createdAt": 0,
+        "specVersion": 9,
+    }))
+    .unwrap();
+    assert_eq!(noop.kind, EventKind::Noop);
+}
+
+#[test]
+fn hook_data_without_is_webhook_reads_as_a_webhook() {
+    let data: HookCreatedData = serde_json::from_value(json!({"token": "abc"})).unwrap();
+    assert!(data.is_webhook);
+}
+
+#[test]
+fn step_telemetry_sits_beside_the_result() {
+    let data = StepResultData {
+        attempt: 1,
+        result: Some(Payload(vec![0])),
+        telemetry: StepTelemetry {
+            ttfs: Some(0.5),
+            optimizations: vec!["inline".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let value = serde_json::to_value(&data).unwrap();
+    assert_eq!(
+        value,
+        json!({"attempt": 1, "result": "AA==", "ttfs": 0.5, "optimizations": ["inline"]})
+    );
+    round_trip(&data);
+}
+
+#[test]
+fn events_round_trip() {
+    round_trip(&step_created_event());
+    let mut created = step_created_event();
+    created.kind = EventKind::RunCreated(RunCreatedData {
+        workflow_name: "onboard".into(),
+        input: Payload(b"devl[]".to_vec()),
+        execution_context: [(
+            "features".to_owned(),
+            workflow_native_protocol::value::Value::Object(
+                [(
+                    "encryption".to_owned(),
+                    workflow_native_protocol::value::Value::Bool(false),
+                )]
+                .into(),
+            ),
+        )]
+        .into(),
+        ..Default::default()
+    });
+    created.correlation_id.clear();
+    round_trip(&created);
+}
+
+#[test]
+fn world_calls_name_their_rpc_method() {
+    let call = WorldCall::EventsCreate(EventsCreateInput {
+        run_id: RunId::from("wrun_01J"),
+        event: workflow_native_protocol::event::NewEvent {
+            kind: EventKind::WaitCompleted(None),
+            correlation_id: "wait_01J".into(),
+            occurred_at: Some(Timestamp(5)),
+            spec_version: SPEC_VERSION,
+        },
+        options: EventsCreateOptions {
+            in_band_count: Some(3),
+            ..Default::default()
+        },
+    });
+    let value = serde_json::to_value(&call).unwrap();
+    assert_eq!(value["method"], "events.create");
+    assert_eq!(value["input"]["event"]["eventType"], "wait_completed");
+    assert_eq!(value["input"]["options"]["inBandCount"], 3);
+    round_trip(&call);
+}
+
+#[test]
+fn worker_messages_round_trip() {
+    let run = RunInfo {
+        run_id: RunId::from("wrun_01J"),
+        workflow_name: "onboard".into(),
+        deployment_id: String::new(),
+        created_at: Timestamp(10),
+    };
+    round_trip(&DeliveryStart {
+        protocol_version: PROTOCOL_VERSION,
+        message: QueueMessage {
+            run_id: run.run_id.clone(),
+            workflow_name: run.workflow_name.clone(),
+            ..Default::default()
+        },
+        now: Timestamp(20),
+        deployment_id: String::new(),
+        capabilities: Default::default(),
+        registry: Registry {
+            workflows: vec!["onboard".into()],
+            steps: vec!["sendEmail".into()],
+        },
+        limits: Default::default(),
+    });
+    round_trip(&Next::Activate(Activation {
+        run: run.clone(),
+        jobs: vec![
+            Job::StartWorkflow {
+                at: Timestamp(10),
+                input: EncodedValue(b"[]".to_vec()),
+            },
+            Job::ResolveStep {
+                at: Timestamp(15),
+                step_id: StepId::from("step_01J"),
+                result: Ok(EncodedValue(b"[1]".to_vec())),
+            },
+            Job::HookReceived {
+                at: Timestamp(16),
+                hook_id: HookId::from("hook_01J"),
+                payload: EncodedValue(b"[2]".to_vec()),
+            },
+        ],
+    }));
+    round_trip(&Command::ScheduleStep {
+        name: "sendEmail".into(),
+        input: EncodedValue(b"[]".to_vec()),
+        max_retries: Some(3),
+        inline: InlinePolicy::Never,
+    });
+    round_trip(&CommandReply::HookCreated {
+        hook_id: HookId::from("hook_01J"),
+        token: "tok".into(),
+    });
+    round_trip(&HostMessage {
+        now: Timestamp(30),
+        input: HostInput::EffectCompleted {
+            id: workflow_native_protocol::worker::EffectId(1),
+            result: Err(WorldError {
+                code: WorldErrorCode::Conflict,
+                message: "superseded".into(),
+                sentinel: "in_band_superseded".into(),
+                conflicting_run_id: None,
+                retry_after: None,
+                step_id: None,
+            }),
+        },
+    });
+    round_trip(&HostMessage {
+        now: Timestamp(31),
+        input: HostInput::EffectCompleted {
+            id: workflow_native_protocol::worker::EffectId(2),
+            result: Ok(WorldResult::Done),
+        },
+    });
+    round_trip(&HostInput::Yield {
+        result: WorkflowYield::Blocked,
+    });
+    round_trip(&HostInput::StepCompleted {
+        outcome: StepOutcome::Failed {
+            error: EncodedValue(b"{}".to_vec()),
+            fatal: false,
+            retry_after: Some(Timestamp(40)),
+        },
+    });
+    round_trip(&Next::Done {
+        outcome: DeliveryOutcome::Redeliver {
+            after: Millis(1000),
+        },
+    });
+}

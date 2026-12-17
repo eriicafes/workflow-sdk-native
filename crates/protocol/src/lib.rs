@@ -1,0 +1,35 @@
+//! Wire types shared by the Workflow SDK native core, the hosts that run it,
+//! and the language SDKs built on it.
+//!
+//! The crate has two halves:
+//!
+//! - The World data model ([`ids`], [`time`], [`payload`], [`status`],
+//!   [`event`], [`entities`], [`queue`], [`world`]): runs, steps, hooks and
+//!   waits as views of an append-only event log, in the shapes the Workflow
+//!   SDK stores, so SDK tooling reads runs of every language.
+//! - The worker protocol ([`worker`]): the messages the sans-IO core
+//!   exchanges with its host, which performs World I/O, and with the language
+//!   SDK, which runs workflow and step code.
+//!
+//! Every type serializes with serde in camelCase. Hosts exchange them as CBOR
+//! across the C ABI and WebAssembly boundaries; JSON is supported for
+//! debugging and test vectors. See `spec/` for the rules behind the types.
+
+pub mod entities;
+pub mod event;
+pub mod ids;
+pub mod payload;
+pub mod queue;
+pub mod status;
+pub mod time;
+pub mod value;
+pub mod worker;
+pub mod world;
+
+/// The version of the Workflow SDK's World spec these types follow. Runs
+/// record it, and the core refuses deliveries of runs with a newer one.
+pub const SPEC_VERSION: u32 = 9;
+
+/// The version of the worker protocol in [`worker`]. A host and a core must
+/// agree on it; it changes with every incompatible message change.
+pub const PROTOCOL_VERSION: u32 = 0;

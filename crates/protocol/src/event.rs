@@ -1,0 +1,461 @@
+//! The event log.
+//!
+//! A run is an append-only log of events. Runs, steps, hooks and waits are
+//! views derived from it, and the log is the only copy of their payloads.
+//! An event's `eventType` decides the shape of its `data`; on the wire the
+//! two sit side by side, as the Workflow SDK stores them.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::entities::{AttributeChange, AttributeWriter, HookForceClaim, StartHook};
+use crate::ids::{CorrelationId, EventId, RunId};
+use crate::payload::Payload;
+use crate::time::Timestamp;
+
+/// The kind of an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventType {
+    /// A new run with its workflow name, input and attributes; always the
+    /// first event of a run.
+    RunCreated,
+    /// A flow started replaying the run.
+    RunStarted,
+    /// The run's output.
+    RunCompleted,
+    /// The run's error.
+    RunFailed,
+    /// The run was cancelled.
+    RunCancelled,
+    /// Changes to the run's attributes.
+    AttrSet,
+    /// A step with its name and input.
+    StepCreated,
+    /// A delivery started an attempt of the step.
+    StepStarted,
+    /// The step's output.
+    StepCompleted,
+    /// The step's final error.
+    StepFailed,
+    /// A failed attempt and when the step is retried.
+    StepRetrying,
+    /// A hook and the token it claims.
+    HookCreated,
+    /// A hook's payload, or a webhook's request or response.
+    HookReceived,
+    /// A hook released its token, or lost it to a forced claim.
+    HookDisposed,
+    /// A hook could not be created because another run owns its token. Only
+    /// a World records it.
+    HookConflict,
+    /// A timer.
+    WaitCreated,
+    /// A wait completed.
+    WaitCompleted,
+    /// Fills a slot whose writer allocated it and stopped. Only a World
+    /// writes it, and replay ignores it.
+    Noop,
+}
+
+impl EventType {
+    /// Reports whether a writer may append an event of this type: any type
+    /// but run_created, which creating a run writes, and hook_conflict and
+    /// noop, which only a World records.
+    pub fn is_creatable(self) -> bool {
+        !matches!(self, Self::RunCreated | Self::HookConflict | Self::Noop)
+    }
+}
+
+/// An event of a run's log.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    /// The run the event belongs to.
+    pub run_id: RunId,
+    /// The event's ID, which orders it in the log.
+    pub event_id: EventId,
+    /// The event's type and data.
+    #[serde(flatten)]
+    pub kind: EventKind,
+    /// The step, hook or wait the event belongs to; empty for run events.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub correlation_id: CorrelationId,
+    /// When the World appended the event. For an in-band write it is the
+    /// writer's `occurredAt`, so a replay reads the time the writer used.
+    pub created_at: Timestamp,
+    /// When the writer decided the event, when it said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<Timestamp>,
+    /// The logical resume a hook_received records, for deduplication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_id: Option<String>,
+    /// The spec version of the writer.
+    pub spec_version: u32,
+}
+
+/// An event to append: an [`Event`] before the World gives it an ID and a
+/// time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewEvent {
+    /// The event's type and data.
+    #[serde(flatten)]
+    pub kind: EventKind,
+    /// The step, hook or wait the event belongs to; empty for run events.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub correlation_id: CorrelationId,
+    /// When the writer decided the event. A World stores an in-band write's
+    /// `occurredAt` as the event's `createdAt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<Timestamp>,
+    /// The spec version of the writer.
+    pub spec_version: u32,
+}
+
+/// An event's type with the data that type carries.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "eventType", content = "data", rename_all = "snake_case")]
+pub enum EventKind {
+    /// See [`EventType::RunCreated`].
+    RunCreated(RunCreatedData),
+    /// See [`EventType::RunStarted`]. A run's first delivery may carry the
+    /// run's creation, so its run_started creates a run whose run_created
+    /// never landed.
+    RunStarted(#[serde(default)] Option<RunCreatedData>),
+    /// See [`EventType::RunCompleted`].
+    RunCompleted(RunCompletedData),
+    /// See [`EventType::RunFailed`].
+    RunFailed(RunFailedData),
+    /// See [`EventType::RunCancelled`]. A cancellation without a reason has
+    /// no data.
+    RunCancelled(#[serde(default)] Option<RunCancelledData>),
+    /// See [`EventType::AttrSet`].
+    AttrSet(AttrSetData),
+    /// See [`EventType::StepCreated`].
+    StepCreated(StepCreatedData),
+    /// See [`EventType::StepStarted`].
+    StepStarted(StepStartedData),
+    /// See [`EventType::StepCompleted`].
+    StepCompleted(StepResultData),
+    /// See [`EventType::StepFailed`].
+    StepFailed(StepResultData),
+    /// See [`EventType::StepRetrying`].
+    StepRetrying(StepResultData),
+    /// See [`EventType::HookCreated`].
+    HookCreated(HookCreatedData),
+    /// See [`EventType::HookReceived`].
+    HookReceived(HookReceivedData),
+    /// See [`EventType::HookDisposed`].
+    HookDisposed(#[serde(default)] Option<HookDisposedData>),
+    /// See [`EventType::HookConflict`].
+    HookConflict(HookConflictData),
+    /// See [`EventType::WaitCreated`].
+    WaitCreated(WaitCreatedData),
+    /// See [`EventType::WaitCompleted`].
+    WaitCompleted(#[serde(default)] Option<WaitCompletedData>),
+    /// See [`EventType::Noop`].
+    Noop,
+}
+
+impl EventKind {
+    /// Returns the event's type.
+    pub fn event_type(&self) -> EventType {
+        match self {
+            Self::RunCreated(_) => EventType::RunCreated,
+            Self::RunStarted(_) => EventType::RunStarted,
+            Self::RunCompleted(_) => EventType::RunCompleted,
+            Self::RunFailed(_) => EventType::RunFailed,
+            Self::RunCancelled(_) => EventType::RunCancelled,
+            Self::AttrSet(_) => EventType::AttrSet,
+            Self::StepCreated(_) => EventType::StepCreated,
+            Self::StepStarted(_) => EventType::StepStarted,
+            Self::StepCompleted(_) => EventType::StepCompleted,
+            Self::StepFailed(_) => EventType::StepFailed,
+            Self::StepRetrying(_) => EventType::StepRetrying,
+            Self::HookCreated(_) => EventType::HookCreated,
+            Self::HookReceived(_) => EventType::HookReceived,
+            Self::HookDisposed(_) => EventType::HookDisposed,
+            Self::HookConflict(_) => EventType::HookConflict,
+            Self::WaitCreated(_) => EventType::WaitCreated,
+            Self::WaitCompleted(_) => EventType::WaitCompleted,
+            Self::Noop => EventType::Noop,
+        }
+    }
+}
+
+/// The data of a run_created event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunCreatedData {
+    /// The workflow the run executes.
+    pub workflow_name: String,
+    /// The run's argument list, `[input]`, as a payload.
+    pub input: Payload,
+    /// The run's initial attributes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, String>,
+    /// The deployment the run is pinned to; empty leaves it unpinned.
+    #[serde(default)]
+    pub deployment_id: String,
+    /// The run's public key in base64, when its payloads are encrypted.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub encryption_public_key: String,
+    /// Plain-text metadata about how the run was started, such as
+    /// `workflowCoreVersion`, `features` and `traceCarrier`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub execution_context: BTreeMap<String, JsonValue>,
+    /// The run's start hook, created with the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_hook: Option<StartHook>,
+    /// Permits attribute keys with the reserved `$` prefix.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_reserved_attributes: bool,
+}
+
+/// The data of a run_completed event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunCompletedData {
+    /// The run's return value as a payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<Payload>,
+}
+
+/// The data of a run_failed event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunFailedData {
+    /// The run's error as a payload, in the SDK's error format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Payload>,
+    /// Classifies a failure the runtime caused, such as
+    /// `REPLAY_DIVERGENCE`, so tools can tell it from a workflow error.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error_code: String,
+}
+
+/// The data of a run_cancelled event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunCancelledData {
+    /// Why the run was cancelled, in at most 512 UTF-16 code units.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cancel_reason: String,
+}
+
+/// The data of an attr_set event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttrSetData {
+    /// The changes, applied in order.
+    pub changes: Vec<AttributeChange>,
+    /// What wrote them.
+    pub writer: AttributeWriter,
+    /// Permits keys with the reserved `$` prefix.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_reserved_attributes: bool,
+}
+
+/// The data of a step_created event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepCreatedData {
+    /// The step's registered name, which step deliveries look it up by.
+    pub step_name: String,
+    /// The workflow of the step's run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workflow_name: String,
+    /// The step's argument list as a payload.
+    pub input: Payload,
+    /// Reports that the flow runs the step's attempts itself rather than
+    /// handing them to step deliveries.
+    #[serde(default)]
+    pub inline: bool,
+    /// The queued message of the flow that created the step.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creator_message_id: String,
+}
+
+/// The data of a step_started event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepStartedData {
+    /// The step's name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub step_name: String,
+    /// The attempt this start begins, from 1.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempt: u32,
+    /// The workflow of the step's run, on an inline step's first start.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workflow_name: String,
+    /// The step's input, on an inline step's first start, which creates the
+    /// step without a step_created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<Payload>,
+    /// Marks an inline step's first start.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inline: bool,
+}
+
+/// The data of a step_completed, step_failed or step_retrying event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepResultData {
+    /// The step's name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub step_name: String,
+    /// The workflow of the step's run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workflow_name: String,
+    /// The attempt the result belongs to.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attempt: u32,
+    /// The step's return value, on step_completed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Payload>,
+    /// The step's error, on step_failed and step_retrying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Payload>,
+    /// When the next attempt may start, on step_retrying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<Timestamp>,
+    /// The queued message of the flow that ran an inline attempt.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creator_message_id: String,
+    /// Latency telemetry recorded on a step's final event.
+    #[serde(flatten)]
+    pub telemetry: StepTelemetry,
+}
+
+/// Latency telemetry a step's final event records, in seconds. Every field is
+/// optional; tools read them, replay ignores them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepTelemetry {
+    /// Time to first step: from the run's start to the step's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttfs: Option<f64>,
+    /// Step-to-step overhead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stso: Option<f64>,
+    /// Steps the run had recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_count: Option<u32>,
+    /// Events the run had recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_count: Option<u32>,
+    /// Replay start to first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rsfs: Option<f64>,
+    /// The final scheduling replay's duration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_scheduling_replay: Option<f64>,
+    /// The optimizations the delivery used, such as inline execution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optimizations: Vec<String>,
+}
+
+/// The data of a hook_created event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookCreatedData {
+    /// The token the hook claims.
+    pub token: String,
+    /// The hook's metadata as a payload. A webhook's says how it responds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Payload>,
+    /// Reports that HTTP requests to the hook's URL resume it. Data without
+    /// it reads as a webhook's.
+    #[serde(default = "default_true")]
+    pub is_webhook: bool,
+    /// Reports that the framework created the hook for its own use.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_system: bool,
+    /// Reserves the token until this time, including after the run ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_retention_until: Option<Timestamp>,
+    /// Takes the token from the run that holds it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force: bool,
+    /// The hook a forced claim took the token from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force_claimed_from: Option<HookForceClaim>,
+}
+
+/// The data of a hook_conflict event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookConflictData {
+    /// The token the hook asked for.
+    pub token: String,
+    /// The run that holds it.
+    pub conflicting_run_id: RunId,
+}
+
+/// The data of a hook_received event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookReceivedData {
+    /// The value sent to the hook as a payload. A webhook receives its
+    /// request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<Payload>,
+    /// The workflow of the hook's run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workflow_name: String,
+    /// The token the payload was sent to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+}
+
+/// The data of a hook_disposed event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookDisposedData {
+    /// The token the hook released.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+    /// The hook that took the token with a forced claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force_claimed_by: Option<HookForceClaim>,
+}
+
+/// The data of a wait_created event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitCreatedData {
+    /// When the wait is due.
+    pub resume_at: Timestamp,
+    /// The queued message of the flow that created the wait, whose chain of
+    /// timer messages arms it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creator_message_id: String,
+}
+
+/// The data of a wait_completed event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitCompletedData {
+    /// When the wait was due, as its wait_created records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_at: Option<Timestamp>,
+}
+
+/// An arbitrary JSON value carried in plain-text metadata, such as a run's
+/// execution context.
+pub type JsonValue = crate::value::Value;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+fn default_true() -> bool {
+    true
+}

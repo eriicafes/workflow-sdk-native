@@ -1,0 +1,475 @@
+//! The worker protocol: how one delivery is executed.
+//!
+//! Three parties take part:
+//!
+//! - The **core**, a sans-IO state machine. It owns every rule of execution:
+//!   reading the event log, deriving IDs from the run's seed, matching the
+//!   workflow's commands against the log, detecting divergence, deciding
+//!   retries, timers, hooks and inline steps, fencing writes, and wrapping
+//!   values in payload envelopes. It does no I/O and calls no user code.
+//! - The **host**, the language binding's driver loop. It feeds the core a
+//!   delivery, makes the World calls the core asks for, and passes
+//!   activations and step invocations to the SDK.
+//! - The **SDK**, the language-facing library. It runs workflow code and step
+//!   functions, serializes its language's values to devalue text, and keeps
+//!   workflow code deterministic in its language's own way.
+//!
+//! A delivery runs as a loop. The host starts a machine with a
+//! [`DeliveryStart`], then repeatedly asks it what [`Next`] and answers with
+//! a [`HostInput`]:
+//!
+//! ```text
+//! start(DeliveryStart)
+//! loop {
+//!     match next() {
+//!         Effects(calls)  => make each World call, answer EffectCompleted for each
+//!         Activate(act)   => SDK applies the jobs and runs workflow code until it
+//!                            can make no progress, sending Commands as it goes
+//!                            (each answered at once by a CommandReply), then
+//!                            answer Yield
+//!         RunStep(step)   => SDK calls the step function, answer StepCompleted
+//!         Done{outcome}   => acknowledge or redeliver the message; stop
+//!     }
+//! }
+//! ```
+//!
+//! [`Command`]s are synchronous because workflow code needs their answers at
+//! once: a step's ID, a hook's token, random bytes. Everything that waits on
+//! the outside world arrives later as a [`Job`] in an [`Activation`].
+//!
+//! Across the C ABI and WebAssembly every message is CBOR.
+
+use serde::{Deserialize, Serialize};
+
+use crate::entities::{AttributeChange, HookForceClaim};
+use crate::ids::{HookId, RunId, StepId, WaitId};
+use crate::payload::{EncodedValue, Payload};
+use crate::queue::QueueMessage;
+use crate::time::{Millis, Timestamp};
+use crate::world::{Capabilities, WorldCall, WorldError, WorldResult};
+
+/// Starts the machine for one delivery.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryStart {
+    /// The worker protocol version the host speaks; the core refuses
+    /// another.
+    pub protocol_version: u32,
+    /// The delivered message.
+    pub message: QueueMessage,
+    /// The host's current time.
+    pub now: Timestamp,
+    /// The deployment whose code the host runs; empty when the World has no
+    /// deployments.
+    #[serde(default)]
+    pub deployment_id: String,
+    /// What the World supports.
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    /// What the SDK has registered, so the core fails a run or step that
+    /// names something unknown without activating the SDK.
+    pub registry: Registry,
+    /// Execution limits; defaults apply to unset fields.
+    #[serde(default)]
+    pub limits: Limits,
+}
+
+/// The workflows and steps an SDK has registered.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Registry {
+    /// Workflow names.
+    pub workflows: Vec<String>,
+    /// Step names. A step delivery runs a step by its name alone, without
+    /// replaying its workflow, as the Workflow SDK does.
+    pub steps: Vec<String>,
+}
+
+/// Execution limits.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    /// The most steps a flow runs inline before handing the rest to step
+    /// deliveries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_inline_steps: Option<u32>,
+    /// How long a flow keeps running steps inline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_inline_steps_duration: Option<Millis>,
+    /// How many inline results a flow hands to the workflow ahead of their
+    /// writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_ahead_depth: Option<u32>,
+    /// How long one replay may run before the delivery gives up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_timeout: Option<Millis>,
+    /// The most events a run may record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_events: Option<u32>,
+}
+
+/// What the machine needs next.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Next {
+    /// World calls to make. They are independent: the host may make them
+    /// concurrently, and answers each with [`HostInput::EffectCompleted`].
+    Effects {
+        /// The calls.
+        effects: Vec<Effect>,
+    },
+    /// Workflow code to run. The host answers with [`HostInput::Yield`].
+    Activate(Activation),
+    /// A step function to call. The host answers with
+    /// [`HostInput::StepCompleted`].
+    RunStep(StepInvocation),
+    /// The delivery is over.
+    Done {
+        /// What to do with the message.
+        outcome: DeliveryOutcome,
+    },
+}
+
+/// One World call the machine asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Effect {
+    /// Identifies the call in its answer.
+    pub id: EffectId,
+    /// The call.
+    pub call: WorldCall,
+}
+
+/// Identifies an effect within one delivery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EffectId(pub u32);
+
+/// A message from the host to the machine.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostMessage {
+    /// The host's current time.
+    pub now: Timestamp,
+    /// The message.
+    pub input: HostInput,
+}
+
+/// The host's answer to [`Next`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum HostInput {
+    /// The result of an effect.
+    EffectCompleted {
+        /// The effect.
+        id: EffectId,
+        /// Its result.
+        result: Result<WorldResult, WorldError>,
+    },
+    /// The workflow ran as far as it could.
+    Yield {
+        /// Where it stopped.
+        result: WorkflowYield,
+    },
+    /// The step function returned.
+    StepCompleted {
+        /// How the attempt ended.
+        outcome: StepOutcome,
+    },
+}
+
+/// Workflow code for the SDK to run: jobs to apply, in order, before running
+/// the workflow until it can make no more progress.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activation {
+    /// The run.
+    pub run: RunInfo,
+    /// The jobs, in event-log order. The SDK applies each in turn and lets
+    /// the workflow code it unblocks run before applying the next, so
+    /// concurrent awaits resolve in the order the log recorded them.
+    pub jobs: Vec<Job>,
+}
+
+/// What workflow code may read about its run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunInfo {
+    /// The run's ID.
+    pub run_id: RunId,
+    /// The run's workflow.
+    pub workflow_name: String,
+    /// The run's deployment.
+    #[serde(default)]
+    pub deployment_id: String,
+    /// The run's creation time.
+    pub created_at: Timestamp,
+}
+
+/// One thing that happened to the workflow. Each job carries `at`, the replay
+/// clock: workflow code that reads the time after the job sees `at`, so every
+/// replay reads the same times.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Job {
+    /// Start the workflow function from the beginning. Every activation that
+    /// replays a run starts with it.
+    StartWorkflow {
+        /// The replay clock: the run's creation time.
+        at: Timestamp,
+        /// The workflow's argument list.
+        input: EncodedValue,
+    },
+    /// A step finished.
+    ResolveStep {
+        /// The replay clock.
+        at: Timestamp,
+        /// The step.
+        step_id: StepId,
+        /// Its return value, or its error.
+        result: Result<EncodedValue, EncodedValue>,
+    },
+    /// A wait is due.
+    FireWait {
+        /// The replay clock.
+        at: Timestamp,
+        /// The wait.
+        wait_id: WaitId,
+    },
+    /// A hook received a payload. A hook may receive many.
+    HookReceived {
+        /// The replay clock.
+        at: Timestamp,
+        /// The hook.
+        hook_id: HookId,
+        /// The payload; a webhook's is its request.
+        payload: EncodedValue,
+    },
+    /// A hook could not claim its token because another run holds it.
+    HookConflict {
+        /// The replay clock.
+        at: Timestamp,
+        /// The hook.
+        hook_id: HookId,
+        /// The run that holds the token.
+        conflicting_run_id: RunId,
+    },
+    /// A hook lost its token to another hook's forced claim; it receives no
+    /// more payloads.
+    HookClaimed {
+        /// The replay clock.
+        at: Timestamp,
+        /// The hook.
+        hook_id: HookId,
+        /// The hook that took the token.
+        claimed_by: HookForceClaim,
+    },
+    /// The run was cancelled. Workflow code sees cancellation where it
+    /// awaits.
+    Cancel {
+        /// The replay clock.
+        at: Timestamp,
+        /// Why, when the canceller said.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reason: String,
+    },
+}
+
+/// A durable operation workflow code declares. The machine answers each at
+/// once with a [`CommandReply`]. Commands must be sent in the order the
+/// workflow code reaches them; that order is what replay matches against the
+/// log.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Command {
+    /// Declare a step call.
+    ScheduleStep {
+        /// The step's registered name.
+        name: String,
+        /// The step's argument list.
+        input: EncodedValue,
+        /// Retries after the first attempt; the SDK's default when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_retries: Option<u32>,
+        /// Whether the flow may run the step itself.
+        #[serde(default)]
+        inline: InlinePolicy,
+    },
+    /// Declare a timer.
+    Sleep {
+        /// When it is due. The SDK turns a duration into a time with the
+        /// replay clock.
+        until: Timestamp,
+    },
+    /// Declare a hook.
+    CreateHook {
+        /// The token to claim; the machine draws one from the run's seed
+        /// when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+        /// The hook's metadata.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        metadata: Option<EncodedValue>,
+        /// HTTP requests to the hook's URL resume it.
+        #[serde(default)]
+        webhook: bool,
+        /// Take the token from the run that holds it.
+        #[serde(default)]
+        force: bool,
+        /// Reserve the token until this time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_retention_until: Option<Timestamp>,
+    },
+    /// Release a hook's token.
+    DisposeHook {
+        /// The hook.
+        hook_id: HookId,
+    },
+    /// Change the run's attributes.
+    SetAttributes {
+        /// The changes, applied in order.
+        changes: Vec<AttributeChange>,
+    },
+    /// Draw random bytes from the run's seed. Workflow code's randomness,
+    /// IDs and tokens all come from one generator, so draws must go through
+    /// the machine in order.
+    Random {
+        /// How many bytes.
+        len: u32,
+    },
+}
+
+/// Whether a flow may run a step's attempts itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InlinePolicy {
+    /// Inline within the flow's limits.
+    #[default]
+    Auto,
+    /// Inline regardless of the limits.
+    Always,
+    /// Always a step delivery.
+    Never,
+}
+
+/// The machine's answer to a [`Command`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum CommandReply {
+    /// The step's ID, which its [`Job::ResolveStep`] names.
+    StepScheduled {
+        /// The step.
+        step_id: StepId,
+    },
+    /// The wait's ID, which its [`Job::FireWait`] names.
+    WaitScheduled {
+        /// The wait.
+        wait_id: WaitId,
+    },
+    /// The hook's ID and the token it claims.
+    HookCreated {
+        /// The hook.
+        hook_id: HookId,
+        /// Its token.
+        token: String,
+    },
+    /// The drawn bytes.
+    Random {
+        /// The bytes.
+        bytes: Payload,
+    },
+    /// The command was accepted.
+    Ok,
+    /// The command does not match what the run's log recorded at this point,
+    /// so workflow code is not deterministic or changed under a running run.
+    /// The SDK stops running workflow code and yields; the machine ends the
+    /// delivery with a recovery.
+    Diverged {
+        /// What the log recorded and what the replay reached.
+        reason: String,
+    },
+}
+
+/// Where the workflow stopped.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum WorkflowYield {
+    /// It waits on jobs it has not received.
+    Blocked,
+    /// It returned.
+    Completed {
+        /// The return value.
+        output: EncodedValue,
+    },
+    /// It threw or returned an error, which fails the run.
+    Failed {
+        /// The error.
+        error: EncodedValue,
+    },
+    /// The SDK stopped after a [`CommandReply::Diverged`].
+    Stopped,
+}
+
+/// A step attempt for the SDK to run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepInvocation {
+    /// The run.
+    pub run: RunInfo,
+    /// The step.
+    pub step_id: StepId,
+    /// The step's registered name.
+    pub step_name: String,
+    /// The step's argument list, as recorded: an inline attempt runs with the
+    /// recorded input too, never the workflow's own value.
+    pub input: EncodedValue,
+    /// This attempt, from 1.
+    pub attempt: u32,
+    /// The most attempts the step gets.
+    pub max_attempts: u32,
+    /// When the step's first attempt started.
+    pub started_at: Timestamp,
+    /// Reports that the flow runs the attempt inline.
+    pub inline: bool,
+}
+
+/// How a step attempt ended.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum StepOutcome {
+    /// The step returned.
+    Completed {
+        /// The return value.
+        output: EncodedValue,
+    },
+    /// The step threw or returned an error.
+    Failed {
+        /// The error.
+        error: EncodedValue,
+        /// The error is fatal: no retry.
+        #[serde(default)]
+        fatal: bool,
+        /// When to retry, when the error asked for a time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retry_after: Option<Timestamp>,
+    },
+}
+
+/// How a delivery ended, which tells the host what to do with its message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DeliveryOutcome {
+    /// Acknowledge the message.
+    Ack,
+    /// Deliver the same message again after `after`; zero is a handoff.
+    Redeliver {
+        /// The delay.
+        after: Millis,
+    },
+    /// The delivery failed; the World retries it as its queue retries
+    /// failures.
+    Retry {
+        /// Why.
+        message: String,
+    },
+}
