@@ -1,0 +1,16 @@
+{
+  "name": "a run ID with the regional tag bit set and no deployment",
+  "source": "go-workflow worlds/core/testdata/seed.json, generated with seedrandom, ulid's monotonicFactory and Nano ID",
+  "kind": "seed",
+  "runId": "wrun_41JQ8Z5K3M50NP6Q7R8S9T0VWX",
+  "workflowName": "checkout",
+  "deploymentId": "",
+  "createdAt": 1742984105076,
+  "draws": [
+    {"ulid": "01JQ8Z5K3M4SKE23XYYWTSMK86"},
+    {"hookToken": "gZ2AVU_wbStdlQZQRR8bn"},
+    {"ulid": "01JQ8Z5K3M4SKE23XYYWTSMK87"},
+    {"hookToken": "yKuYKmXkOeYRbcbD1gmMd"},
+    {"ulid": "01JQ8Z5K3M4SKE23XYYWTSMK88"}
+  ]
+}

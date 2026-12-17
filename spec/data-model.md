@@ -68,6 +68,11 @@ one generator, so every replay draws the same values in the same order:
   bits.
 - Random bytes for workflow code are drawn the same way, interleaved with the
   above in the order the code asks.
+- A run with a start hook reserves the start hook's ID, `hook_` and the run
+  ID's ULID. A hook that draws that ID draws again.
+- Every value comes from the JavaScript libraries the Workflow SDK uses:
+  seedrandom, ulid's `monotonicFactory` and Nano ID. The seed vectors in
+  `vectors/seed/` hold their output.
 
 The reference implementation is go-workflow's `worlds/core/seed.go`.
 

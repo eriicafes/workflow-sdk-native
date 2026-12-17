@@ -48,6 +48,38 @@ Each vector is one JSON file:
 `source` names the upstream test the vector came from, as go-workflow's
 `// SDK:` comments do, so every upstream test is accounted for.
 
+### Seed vectors
+
+A seed vector names a run and lists the draws its seed makes, in order. Each
+draw is an object with one key, the kind of draw, whose value is what the
+draw returns:
+
+```json
+{
+  "name": "all draw kinds, with a Workflow SDK workflow name",
+  "source": "go-workflow worlds/core/testdata/seed.json, generated with seedrandom, ulid's monotonicFactory and Nano ID",
+  "kind": "seed",
+  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+  "workflowName": "workflow//./src/workflows/order//processOrder",
+  "deploymentId": "dpl_abc123",
+  "createdAt": 1742984105076,
+  "draws": [
+    {"float": 0.8226783384368473},
+    {"ulid": "01JQ8Z5K3MFYCPCM3H3DPQJ2AE"},
+    {"hookToken": "NRn7NjuHE-11NYsT2ijIG"},
+    {"bytes": "5ec7a3f8a7"}
+  ]
+}
+```
+
+- `createdAt` is the time read from the run ID, in Unix milliseconds, with
+  the regional tag bit cleared.
+- `float` is a value in [0, 1).
+- `ulid` is a correlation ULID, without its `step_`, `hook_` or `wait_`
+  prefix.
+- `hookToken` is a hook token.
+- `bytes` is random bytes in hex; its length says how many to draw.
+
 ## Running them
 
 - **The Rust core**: a test in `crates/core` runs every vector.

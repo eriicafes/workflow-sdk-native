@@ -1,0 +1,22 @@
+{
+  "name": "all draw kinds, with a Workflow SDK workflow name",
+  "source": "go-workflow worlds/core/testdata/seed.json, generated with seedrandom, ulid's monotonicFactory and Nano ID",
+  "kind": "seed",
+  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+  "workflowName": "workflow//./src/workflows/order//processOrder",
+  "deploymentId": "dpl_abc123",
+  "createdAt": 1742984105076,
+  "draws": [
+    {"float": 0.8226783384368473},
+    {"float": 0.9679362777324311},
+    {"ulid": "01JQ8Z5K3MFYCPCM3H3DPQJ2AE"},
+    {"ulid": "01JQ8Z5K3MFYCPCM3H3DPQJ2AF"},
+    {"hookToken": "NRn7NjuHE-11NYsT2ijIG"},
+    {"ulid": "01JQ8Z5K3MFYCPCM3H3DPQJ2AG"},
+    {"bytes": "5ec7a3f8a7"},
+    {"ulid": "01JQ8Z5K3MFYCPCM3H3DPQJ2AH"},
+    {"hookToken": "EGGq9YxBVyXxITTBYrO6A"},
+    {"float": 0.6061291008899493},
+    {"ulid": "01JQ8Z5K3MFYCPCM3H3DPQJ2AJ"}
+  ]
+}
