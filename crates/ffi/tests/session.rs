@@ -1,0 +1,175 @@
+//! The C ABI: the delivery vectors played over bytes, in CBOR and JSON, and
+//! the errors a session reports.
+
+use std::fs;
+
+use serde::Deserialize;
+use workflow_native_ffi::session::{Format, Session, Status};
+use workflow_native_ffi::{
+    wfn_delivery_free, wfn_delivery_new, wfn_delivery_next, wfn_delivery_output,
+    wfn_delivery_output_len, wfn_delivery_send, wfn_delivery_start,
+};
+use workflow_native_protocol::worker::{DeliveryStart, HostMessage, Next};
+
+#[derive(Deserialize)]
+struct Vector {
+    name: String,
+    start: DeliveryStart,
+    script: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Step {
+    Expect(Next),
+    Send(HostMessage),
+}
+
+#[test]
+fn vectors_over_cbor_and_json() {
+    let vectors = vectors();
+    assert!(!vectors.is_empty());
+    for vector in &vectors {
+        play(vector, Format::Cbor);
+        play(vector, Format::Json);
+    }
+}
+
+#[test]
+fn vectors_over_the_c_abi() {
+    for vector in vectors() {
+        let name = &vector.name;
+        let session = wfn_delivery_new(0);
+        assert!(!session.is_null());
+        let start = cbor(&vector.start);
+        // SAFETY: the session is live and the buffers are the test's.
+        unsafe {
+            assert_eq!(wfn_delivery_start(session, start.as_ptr(), start.len()), 0);
+            for (index, step) in vector.script.iter().enumerate() {
+                match step {
+                    Step::Expect(want) => {
+                        let output = std::slice::from_raw_parts(
+                            wfn_delivery_output(session),
+                            wfn_delivery_output_len(session),
+                        );
+                        let next: Next = ciborium::from_reader(output).unwrap();
+                        assert_eq!(&next, want, "{name}: step {index}");
+                    }
+                    Step::Send(message) => {
+                        let input = cbor(message);
+                        let status = wfn_delivery_send(session, input.as_ptr(), input.len());
+                        assert_eq!(status, 0, "{name}: step {index}");
+                    }
+                }
+            }
+            wfn_delivery_free(session);
+        }
+    }
+}
+
+#[test]
+fn errors_leave_their_message_in_the_output() {
+    let vector = &vectors()[0];
+    let mut session = Session::new(Format::Json);
+
+    assert_eq!(session.current(), Status::Misuse);
+    assert_eq!(text(&session), "the delivery has not started");
+    assert_eq!(session.send(b"{}"), Status::Decode);
+
+    assert_eq!(session.start(b"not json"), Status::Decode);
+    let start = serde_json::to_vec(&vector.start).unwrap();
+    assert_eq!(session.start(&start), Status::Ok);
+    assert_eq!(session.start(&start), Status::Misuse);
+    assert_eq!(text(&session), "the delivery has already started");
+
+    // The machine asks for the run first; a step result is out of order.
+    let step_result =
+        br#"{"now":0,"input":{"type":"stepCompleted","outcome":{"type":"completed","output":""}}}"#;
+    assert_eq!(session.send(step_result), Status::Protocol);
+    assert!(text(&session).starts_with("worker protocol:"));
+
+    // The session still answers after an error.
+    assert_eq!(session.current(), Status::Ok);
+    let next: Next = serde_json::from_slice(session.output()).unwrap();
+    assert!(matches!(next, Next::Effects { .. }));
+}
+
+#[test]
+fn invalid_arguments_are_refused() {
+    assert!(wfn_delivery_new(7).is_null());
+    // SAFETY: null sessions are allowed and nothing is read.
+    unsafe {
+        assert_eq!(wfn_delivery_next(std::ptr::null_mut()), 3);
+        assert_eq!(
+            wfn_delivery_send(std::ptr::null_mut(), std::ptr::null(), 0),
+            3
+        );
+        assert_eq!(wfn_delivery_output_len(std::ptr::null()), 0);
+        wfn_delivery_free(std::ptr::null_mut());
+
+        let session = wfn_delivery_new(0);
+        assert_eq!(wfn_delivery_start(session, std::ptr::null(), 4), 3);
+        wfn_delivery_free(session);
+    }
+}
+
+fn play(vector: &Vector, format: Format) {
+    let name = &vector.name;
+    let mut session = Session::new(format);
+    assert_eq!(
+        session.start(&encode(format, &vector.start)),
+        Status::Ok,
+        "{name}: {}",
+        text(&session)
+    );
+    for (index, step) in vector.script.iter().enumerate() {
+        match step {
+            Step::Expect(want) => {
+                let next: Next = match format {
+                    Format::Cbor => ciborium::from_reader(session.output()).unwrap(),
+                    Format::Json => serde_json::from_slice(session.output()).unwrap(),
+                };
+                assert_eq!(&next, want, "{name} ({format:?}): step {index}");
+            }
+            Step::Send(message) => {
+                let status = session.send(&encode(format, message));
+                assert_eq!(
+                    status,
+                    Status::Ok,
+                    "{name}: step {index}: {}",
+                    text(&session)
+                );
+            }
+        }
+    }
+}
+
+fn vectors() -> Vec<Vector> {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/delivery");
+    let mut paths: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .map(|path| serde_json::from_slice(&fs::read(path).unwrap()).unwrap())
+        .collect()
+}
+
+fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
+    match format {
+        Format::Cbor => cbor(value),
+        Format::Json => serde_json::to_vec(value).unwrap(),
+    }
+}
+
+fn cbor<T: serde::Serialize>(value: &T) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    ciborium::into_writer(value, &mut bytes).unwrap();
+    bytes
+}
+
+fn text(session: &Session) -> &str {
+    std::str::from_utf8(session.output()).unwrap()
+}

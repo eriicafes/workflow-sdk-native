@@ -47,6 +47,32 @@ loop:
   with each step's `maxRetries`. The core fails a run of an unregistered
   workflow, or a step of an unregistered name, without activating the SDK.
 
+## Over the C ABI and wasm
+
+Hosts outside Rust drive the machine through `crates/ffi`, whose header is
+`crates/ffi/include/workflow_native.h`; `crates/wasm` exports the same
+functions from a module with no imports. One session holds one delivery:
+
+| Call | Does |
+|---|---|
+| `wfn_delivery_new(format)` | Creates a session. Format 0 is CBOR, 1 JSON. |
+| `wfn_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
+| `wfn_delivery_send(session, input, len)` | Answers with a `HostMessage`. |
+| `wfn_delivery_next(session)` | Writes the current `Next` again. |
+| `wfn_delivery_output(session)`, `wfn_delivery_output_len(session)` | The output of the last call. |
+| `wfn_delivery_free(session)` | Frees the session. |
+| `wfn_alloc(len)`, `wfn_free(ptr, len)` | wasm only: memory for the host's input. |
+
+- `start`, `send` and `next` write the machine's `Next` to the output when
+  they succeed, so each answer costs one call.
+- Every call returns a status: 0 succeeded, 1 the input did not decode, 2
+  the machine refused the message (`ProtocolError`), 3 the call was out of
+  order or its arguments invalid, 4 the core panicked. On 1 to 3 the output
+  holds the error as UTF-8 text and the session stays usable. After 4 the
+  session holds no delivery. In wasm a panic traps instead.
+- Input buffers stay the caller's. The output belongs to the session and
+  stays valid until its next call.
+
 ## Activations and commands
 
 An activation holds jobs in event-log order. The SDK applies them one at a

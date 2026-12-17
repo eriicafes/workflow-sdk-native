@@ -21,7 +21,8 @@ the core here replaces, and its tests are what the core is checked against.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
   code: the host makes World calls for it and the SDK runs user code.
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
-  native hosts. Symbols start with `wfn_`.
+  native hosts, with its cbindgen header in `include/`. Symbols start with
+  `wfn_`.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
   through wazero. Exports start with `wfn_`.
 - `spec/`: the written protocol. `data-model.md` (the World data),
@@ -37,6 +38,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo build -p workflow-native-ffi --release
+cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these.

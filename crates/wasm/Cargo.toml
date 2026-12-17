@@ -11,8 +11,7 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-workflow-native-core.workspace = true
-workflow-native-protocol.workspace = true
+workflow-native-ffi.workspace = true
 
 [lints]
 workspace = true

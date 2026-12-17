@@ -11,6 +11,9 @@ repository.workspace = true
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+ciborium.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 workflow-native-core.workspace = true
 workflow-native-protocol.workspace = true
 

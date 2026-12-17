@@ -515,6 +515,9 @@ dependencies = [
 name = "workflow-native-ffi"
 version = "0.0.0"
 dependencies = [
+ "ciborium",
+ "serde",
+ "serde_json",
  "workflow-native-core",
  "workflow-native-protocol",
 ]
@@ -533,8 +536,7 @@ dependencies = [
 name = "workflow-native-wasm"
 version = "0.0.0"
 dependencies = [
- "workflow-native-core",
- "workflow-native-protocol",
+ "workflow-native-ffi",
 ]
 
 [[package]]

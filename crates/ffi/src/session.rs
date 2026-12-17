@@ -1,0 +1,149 @@
+//! A delivery over bytes: the safe half of the C ABI and the wasm exports.
+//!
+//! A [`Session`] holds one [`Delivery`] and an output buffer. Each call
+//! decodes its input in the session's [`Format`], and on success writes the
+//! machine's [`Next`] to the output, so a host reads what to do next without
+//! another call. On failure the output holds the error as UTF-8 text.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use workflow_native_core::delivery::Delivery;
+use workflow_native_core::protocol::worker::{DeliveryStart, HostMessage};
+
+/// How messages are encoded across the boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// CBOR, the format hosts use.
+    Cbor,
+    /// JSON, for debugging and for hosts without a CBOR codec.
+    Json,
+}
+
+impl Format {
+    /// Returns the format a C caller names: 0 is CBOR, 1 is JSON.
+    pub fn from_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Format::Cbor),
+            1 => Some(Format::Json),
+            _ => None,
+        }
+    }
+}
+
+/// How a call ended. The C ABI returns it as an integer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Status {
+    /// The call succeeded; the output holds the machine's next request.
+    Ok = 0,
+    /// The input did not decode; the output holds why.
+    Decode = 1,
+    /// The machine refused the message in its state; the output holds why.
+    Protocol = 2,
+    /// The call was made out of order, such as a send before start; the
+    /// output holds why.
+    Misuse = 3,
+    /// The core panicked. The session is unusable and holds no delivery.
+    Panic = 4,
+}
+
+/// One delivery driven over bytes.
+pub struct Session {
+    format: Format,
+    delivery: Option<Delivery>,
+    output: Vec<u8>,
+}
+
+impl Session {
+    /// Returns a session that has not started a delivery.
+    pub fn new(format: Format) -> Self {
+        Session {
+            format,
+            delivery: None,
+            output: Vec::new(),
+        }
+    }
+
+    /// Starts the delivery from an encoded [`DeliveryStart`].
+    pub fn start(&mut self, input: &[u8]) -> Status {
+        self.guard(|session| {
+            if session.delivery.is_some() {
+                return Err((Status::Misuse, "the delivery has already started".into()));
+            }
+            let start: DeliveryStart = session.decode(input)?;
+            session.delivery = Some(Delivery::start(start));
+            Ok(())
+        })
+    }
+
+    /// Writes the machine's [`Next`] to the output again.
+    pub fn current(&mut self) -> Status {
+        self.guard(|_| Ok(()))
+    }
+
+    /// Answers the machine with an encoded [`HostMessage`].
+    pub fn send(&mut self, input: &[u8]) -> Status {
+        self.guard(|session| {
+            let message: HostMessage = session.decode(input)?;
+            let delivery = session.delivery.as_mut().ok_or_else(not_started)?;
+            delivery
+                .send(message)
+                .map_err(|error| (Status::Protocol, error.to_string()))
+        })
+    }
+
+    /// Returns the output of the last call.
+    pub fn output(&self) -> &[u8] {
+        &self.output
+    }
+
+    /// Runs a call, then writes the machine's next request, or the error, to
+    /// the output. A panic drops the delivery.
+    fn guard(&mut self, call: impl FnOnce(&mut Self) -> Result<(), (Status, String)>) -> Status {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            call(self)?;
+            let delivery = self.delivery.as_ref().ok_or_else(not_started)?;
+            let next = delivery.next();
+            self.output.clear();
+            encode(self.format, &next, &mut self.output).map_err(|error| {
+                (
+                    Status::Decode,
+                    format!("encoding the next request: {error}"),
+                )
+            })
+        }));
+        match result {
+            Ok(Ok(())) => Status::Ok,
+            Ok(Err((status, message))) => {
+                self.output = message.into_bytes();
+                status
+            }
+            Err(_) => {
+                self.delivery = None;
+                self.output = b"the core panicked".to_vec();
+                Status::Panic
+            }
+        }
+    }
+
+    fn decode<T: DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {
+        let decoded = match self.format {
+            Format::Cbor => ciborium::from_reader(input).map_err(|error| error.to_string()),
+            Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
+        };
+        decoded.map_err(|error| (Status::Decode, error))
+    }
+}
+
+fn encode<T: Serialize>(format: Format, value: &T, output: &mut Vec<u8>) -> Result<(), String> {
+    match format {
+        Format::Cbor => ciborium::into_writer(value, output).map_err(|error| error.to_string()),
+        Format::Json => serde_json::to_writer(output, value).map_err(|error| error.to_string()),
+    }
+}
+
+fn not_started() -> (Status, String) {
+    (Status::Misuse, "the delivery has not started".into())
+}

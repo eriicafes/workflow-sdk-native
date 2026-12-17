@@ -24,6 +24,13 @@ jobs:
       - run: cargo test --workspace
       - run: cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
       - run: cargo build -p workflow-native-ffi --release
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cbindgen
+      - name: C header is current
+        run: |
+          cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
+          git diff --exit-code crates/ffi/include
 
   msrv:
     runs-on: ubuntu-latest

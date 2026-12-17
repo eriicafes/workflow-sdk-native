@@ -1,18 +1,36 @@
 //! WebAssembly build of the Workflow SDK native core, for JavaScript runtimes
 //! (the Workflow SDK) and for wazero (Go).
 //!
-//! The module exports plain functions over linear memory, with messages as
-//! CBOR byte buffers, so it needs no JavaScript glue and loads the same in
-//! every runtime. Every export starts with `wfn_`.
+//! The module exports the C ABI of `workflow-native-ffi` (`wfn_delivery_*`
+//! and the versions) over linear memory, plus `wfn_alloc` and `wfn_free`, so
+//! a host can place its input in the module's memory. It needs no JavaScript
+//! glue and no imports, and loads the same in every runtime. A panic traps.
 
-/// Returns the worker protocol version the core speaks.
+pub use workflow_native_ffi::*;
+
+/// Allocates `len` bytes in the module's memory for the host to write input
+/// into. Returns null when `len` is 0. Free it with `wfn_free`.
 #[unsafe(no_mangle)]
-pub extern "C" fn wfn_protocol_version() -> u32 {
-    workflow_native_core::PROTOCOL_VERSION
+pub extern "C" fn wfn_alloc(len: usize) -> *mut u8 {
+    if len == 0 {
+        return std::ptr::null_mut();
+    }
+    let mut buffer = Vec::<u8>::with_capacity(len);
+    let pointer = buffer.as_mut_ptr();
+    std::mem::forget(buffer);
+    pointer
 }
 
-/// Returns the World spec version the core follows.
+/// Frees `len` bytes that `wfn_alloc` returned. Null is ignored.
+///
+/// # Safety
+///
+/// `pointer` is null or came from `wfn_alloc(len)` and is not used again.
 #[unsafe(no_mangle)]
-pub extern "C" fn wfn_spec_version() -> u32 {
-    workflow_native_protocol::SPEC_VERSION
+pub unsafe extern "C" fn wfn_free(pointer: *mut u8, len: usize) {
+    if !pointer.is_null() {
+        // SAFETY: `wfn_alloc(len)` made the allocation with capacity `len`
+        // as an empty `Vec<u8>`, and the caller does not use it again.
+        drop(unsafe { Vec::from_raw_parts(pointer, 0, len) });
+    }
 }

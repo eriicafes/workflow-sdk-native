@@ -28,8 +28,9 @@ show up in the Workflow SDK's tooling.
   World (storage, queue, streams) ── local, Postgres, AWS, Vercel, ...
 ```
 
-The core ships as a Rust crate, a C library (`crates/ffi`) and a WebAssembly
-module (`crates/wasm`).
+The core ships as a Rust crate, a C library (`crates/ffi`, header in
+`crates/ffi/include/workflow_native.h`) and a WebAssembly module
+(`crates/wasm`).
 
 - `spec/` describes the protocol.
 - `crates/protocol` holds its types.

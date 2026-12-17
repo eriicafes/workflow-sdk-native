@@ -12,6 +12,7 @@ repository = "https://github.com/eriicafes/workflow-sdk-native"
 [workspace.dependencies]
 workflow-native-protocol = { path = "crates/protocol" }
 workflow-native-core = { path = "crates/core" }
+workflow-native-ffi = { path = "crates/ffi" }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
 ciborium = "0.2"
@@ -37,3 +38,4 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 lto = true
 codegen-units = 1
+strip = true
