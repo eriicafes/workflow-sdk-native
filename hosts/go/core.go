@@ -1,0 +1,217 @@
+// Package host runs Workflow SDK deliveries through the native core's
+// WebAssembly module on wazero, making the World calls it asks for on a
+// go-workflow World.
+//
+// It is the Go host of the worker protocol (spec/worker-protocol.md): the
+// core decides, this package carries out its effects and calls step
+// functions.
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/fxamacker/cbor/v2"
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
+)
+
+// Core is the core's module, compiled once. Each Instance of it runs one
+// delivery at a time.
+type Core struct {
+	runtime  wazero.Runtime
+	compiled wazero.CompiledModule
+}
+
+// Load compiles the core's module.
+func Load(ctx context.Context, module []byte) (*Core, error) {
+	runtime := wazero.NewRuntime(ctx)
+	compiled, err := runtime.CompileModule(ctx, module)
+	if err != nil {
+		runtime.Close(ctx)
+		return nil, fmt.Errorf("compile the core: %w", err)
+	}
+	return &Core{runtime: runtime, compiled: compiled}, nil
+}
+
+// Close releases the core and every instance of it.
+func (c *Core) Close(ctx context.Context) error {
+	return c.runtime.Close(ctx)
+}
+
+// Instance is an instance of the core's module. It is not safe for
+// concurrent use.
+type Instance struct {
+	module api.Module
+	memory api.Memory
+	fns    struct {
+		new, start, send, next, output, outputLen, free, alloc, dealloc api.Function
+	}
+	// input is a buffer in the module's memory that inputs are written to,
+	// grown as needed.
+	input    uint32
+	inputCap uint32
+	stack    []uint64
+}
+
+// Instantiate returns a new instance of the core.
+func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
+	module, err := c.runtime.InstantiateModule(ctx, c.compiled, wazero.NewModuleConfig().WithName(""))
+	if err != nil {
+		return nil, fmt.Errorf("instantiate the core: %w", err)
+	}
+	instance := &Instance{module: module, memory: module.Memory(), stack: make([]uint64, 3)}
+	for name, fn := range map[string]*api.Function{
+		"wfn_delivery_new":        &instance.fns.new,
+		"wfn_delivery_start":      &instance.fns.start,
+		"wfn_delivery_send":       &instance.fns.send,
+		"wfn_delivery_next":       &instance.fns.next,
+		"wfn_delivery_output":     &instance.fns.output,
+		"wfn_delivery_output_len": &instance.fns.outputLen,
+		"wfn_delivery_free":       &instance.fns.free,
+		"wfn_alloc":               &instance.fns.alloc,
+		"wfn_free":                &instance.fns.dealloc,
+	} {
+		if *fn = module.ExportedFunction(name); *fn == nil {
+			module.Close(ctx)
+			return nil, fmt.Errorf("the core does not export %s", name)
+		}
+	}
+	return instance, nil
+}
+
+// Close releases the instance.
+func (i *Instance) Close(ctx context.Context) error {
+	return i.module.Close(ctx)
+}
+
+// Session is one delivery in an instance.
+type Session struct {
+	instance *Instance
+	handle   uint32
+}
+
+// StatusError is a call the core refused, with its status and message.
+type StatusError struct {
+	Status  int32
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("core status %d: %s", e.Status, e.Message)
+}
+
+// Start starts a delivery from an encoded DeliveryStart and returns the
+// encoded first Next. Free the session when the delivery is over.
+func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, error) {
+	i.stack[0] = 0
+	if err := i.fns.new.CallWithStack(ctx, i.stack); err != nil {
+		return nil, nil, err
+	}
+	session := &Session{instance: i, handle: uint32(i.stack[0])}
+	if session.handle == 0 {
+		return nil, nil, errors.New("the core refused the session's format")
+	}
+	next, err := session.call(ctx, i.fns.start, start)
+	if err != nil {
+		session.Free(ctx)
+		return nil, nil, err
+	}
+	return session, next, nil
+}
+
+// Send answers the machine with an encoded HostMessage and returns the
+// encoded Next.
+func (s *Session) Send(ctx context.Context, message []byte) ([]byte, error) {
+	return s.call(ctx, s.instance.fns.send, message)
+}
+
+// Free frees the session.
+func (s *Session) Free(ctx context.Context) error {
+	s.instance.stack[0] = uint64(s.handle)
+	return s.instance.fns.free.CallWithStack(ctx, s.instance.stack)
+}
+
+// call writes input to the instance's input buffer, calls fn with the
+// session, and returns a copy of the output.
+func (s *Session) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
+	i := s.instance
+	if err := i.reserve(ctx, uint32(len(input))); err != nil {
+		return nil, err
+	}
+	if !i.memory.Write(i.input, input) {
+		return nil, errors.New("write input out of range")
+	}
+	i.stack[0], i.stack[1], i.stack[2] = uint64(s.handle), uint64(i.input), uint64(len(input))
+	if err := fn.CallWithStack(ctx, i.stack); err != nil {
+		return nil, err
+	}
+	status := int32(uint32(i.stack[0]))
+	output, err := s.output(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if status != 0 {
+		return nil, &StatusError{Status: status, Message: string(output)}
+	}
+	return output, nil
+}
+
+func (s *Session) output(ctx context.Context) ([]byte, error) {
+	i := s.instance
+	i.stack[0] = uint64(s.handle)
+	if err := i.fns.output.CallWithStack(ctx, i.stack); err != nil {
+		return nil, err
+	}
+	pointer := uint32(i.stack[0])
+	i.stack[0] = uint64(s.handle)
+	if err := i.fns.outputLen.CallWithStack(ctx, i.stack); err != nil {
+		return nil, err
+	}
+	length := uint32(i.stack[0])
+	view, ok := i.memory.Read(pointer, length)
+	if !ok {
+		return nil, errors.New("read output out of range")
+	}
+	return append([]byte(nil), view...), nil
+}
+
+// reserve grows the input buffer to hold size bytes.
+func (i *Instance) reserve(ctx context.Context, size uint32) error {
+	if size <= i.inputCap {
+		return nil
+	}
+	if i.input != 0 {
+		i.stack[0], i.stack[1] = uint64(i.input), uint64(i.inputCap)
+		if err := i.fns.dealloc.CallWithStack(ctx, i.stack); err != nil {
+			return err
+		}
+		i.input, i.inputCap = 0, 0
+	}
+	capacity := max(size, 4096)
+	i.stack[0] = uint64(capacity)
+	if err := i.fns.alloc.CallWithStack(ctx, i.stack); err != nil {
+		return err
+	}
+	i.input, i.inputCap = uint32(i.stack[0]), capacity
+	return nil
+}
+
+// Wire encodings of the protocol's CBOR.
+var (
+	encoding = func() cbor.EncMode {
+		mode, err := cbor.EncOptions{}.EncMode()
+		if err != nil {
+			panic(err)
+		}
+		return mode
+	}()
+	decoding = func() cbor.DecMode {
+		mode, err := cbor.DecOptions{DefaultMapType: mapType}.DecMode()
+		if err != nil {
+			panic(err)
+		}
+		return mode
+	}()
+)

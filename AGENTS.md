@@ -25,6 +25,9 @@ the core here replaces, and its tests are what the core is checked against.
   `wfn_`.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
   through wazero. Exports start with `wfn_`.
+- `hosts/go`: the Go host. It runs deliveries through the wasm module on
+  wazero and makes the core's World calls on a go-workflow World. Its tests
+  run step deliveries end to end on go-workflow's test World.
 - `spec/`: the written protocol. `data-model.md` (the World data),
   `worker-protocol.md` (how a delivery executes) and `conformance.md` (the
   test vectors every core and binding runs). `spec/vectors/` holds the
@@ -39,6 +42,7 @@ cargo test --workspace
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo build -p workflow-native-ffi --release
 cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
+(cd hosts/go && go vet ./... && go test ./...)   # after the wasm build
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these.

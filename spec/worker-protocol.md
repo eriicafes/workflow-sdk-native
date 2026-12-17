@@ -283,7 +283,10 @@ bytes differ where the SDK would have shared equal strings between the two.
 
 - **Host**:
   - the loop above;
-  - mapping `WorldCall` to its World;
+  - mapping `WorldCall` to its World. Where a World keeps event data in the
+    SDK's JSON (payloads in base64, times as ISO 8601 strings), the host
+    converts it to the protocol's form and back. `hosts/go` does this for
+    go-workflow's Worlds;
   - the queue consumer that turns deliveries into `DeliveryStart` and
     outcomes into acks.
 - **SDK**:
@@ -314,8 +317,13 @@ bytes differ where the SDK would have shared equal strings between the two.
   a step. Next to settle: whether the core needs a command for them, or they
   stay an SDK-level step.
 - **Batching across the boundary.** Activations batch jobs and effects batch
-  calls, but commands are one call each. Measure the per-command cost over
-  wasm, from JS and wazero, before deciding whether to batch them too.
+  calls, but commands are one call each. From Go on wazero, a call into the
+  module costs about 14 ns, and a step delivery's eight messages cost about
+  4 µs each. That time goes to decoding and encoding the messages: serde's
+  flattened and internally tagged enums buffer each message before decoding
+  it. Native, the same messages cost about 1.5 µs each. The JS probe decides
+  whether commands need batching, or the wire shapes need to be cheaper to
+  decode.
 - **Rollbacks.** go-workflow runs compensations registered by workflow code.
   The SDK has none today.
 - **Telemetry.** Spans and step latency telemetry: which the core computes

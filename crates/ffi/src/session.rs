@@ -130,7 +130,7 @@ impl Session {
 
     fn decode<T: DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {
         let decoded = match self.format {
-            Format::Cbor => ciborium::from_reader(input).map_err(|error| error.to_string()),
+            Format::Cbor => cbor4ii::serde::from_slice(input).map_err(|error| error.to_string()),
             Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
         };
         decoded.map_err(|error| (Status::Decode, error))
@@ -139,7 +139,7 @@ impl Session {
 
 fn encode<T: Serialize>(format: Format, value: &T, output: &mut Vec<u8>) -> Result<(), String> {
     match format {
-        Format::Cbor => ciborium::into_writer(value, output).map_err(|error| error.to_string()),
+        Format::Cbor => cbor4ii::serde::to_writer(output, value).map_err(|error| error.to_string()),
         Format::Json => serde_json::to_writer(output, value).map_err(|error| error.to_string()),
     }
 }

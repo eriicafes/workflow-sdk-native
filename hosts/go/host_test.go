@@ -1,0 +1,200 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/testworld"
+)
+
+// The core's module, built by
+// cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
+// or named by WFN_WASM.
+var (
+	loadOnce   sync.Once
+	loadedCore *Core
+	loadErr    error
+)
+
+func testCore(t testing.TB) *Core {
+	t.Helper()
+	loadOnce.Do(func() {
+		path := os.Getenv("WFN_WASM")
+		if path == "" {
+			path = filepath.Join("..", "..", "target", "wasm32-unknown-unknown", "release", "workflow_native_wasm.wasm")
+		}
+		module, err := os.ReadFile(path)
+		if err != nil {
+			loadErr = err
+			return
+		}
+		loadedCore, loadErr = Load(context.Background(), module)
+	})
+	if loadErr != nil {
+		t.Fatalf("load the core: %v", loadErr)
+	}
+	return loadedCore
+}
+
+// startStep creates a run of workflow order with a step charge of input
+// [5], and returns the step's first delivery.
+func startStep(t testing.TB, world worlds.World) worlds.QueueInput {
+	t.Helper()
+	ctx := context.Background()
+	runID := worlds.RunID("wrun_" + ulid.Make().String())
+	stepID := worlds.StepID("step_" + ulid.Make().String())
+	runInput, err := worlds.EncodePayload([]any{}, worlds.PayloadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "order", Input: runInput}); err != nil {
+		t.Fatalf("create the run: %v", err)
+	}
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}}); err != nil {
+		t.Fatalf("start the run: %v", err)
+	}
+	stepInput, err := worlds.EncodePayload(map[string]any{"args": []any{5}}, worlds.PayloadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(worlds.DataStepCreated{StepName: "charge", Input: stepInput})
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: string(stepID), Data: data}}); err != nil {
+		t.Fatalf("create the step: %v", err)
+	}
+	return worlds.QueueInput{RunID: runID, WorkflowName: "order", StepID: &stepID, StepName: "charge", MessageID: "msg_1", Attempt: 1, DeliveryCount: 1, CreatedAt: time.Now()}
+}
+
+// charge returns its argument doubled.
+func charge(_ context.Context, invocation StepInvocation) StepOutcome {
+	if !bytes.Equal(invocation.Input, []byte(`[{"args":1},[2],5]`)) {
+		return StepOutcome{Type: "failed", Error: []byte(`[["Error",1],{"message":2,"stack":-1},"unexpected input"]`), Message: "unexpected input " + string(invocation.Input), Fatal: true}
+	}
+	return StepOutcome{Type: "completed", Output: []byte(`[10]`)}
+}
+
+func newHost(t testing.TB, world worlds.World) *Host {
+	return New(testCore(t), world, []string{"order"}, map[string]StepRegistration{"charge": {Func: charge}}, 4)
+}
+
+func TestStepDeliveryCompletes(t *testing.T) {
+	for _, encrypted := range []bool{false, true} {
+		name := map[bool]string{false: "plain", true: "encrypted"}[encrypted]
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			world := testworld.NewManual(nil)
+			defer world.Close()
+			if encrypted {
+				if err := world.SetEncryptionKey(bytes.Repeat([]byte{7}, 32), "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			input := startStep(t, world)
+			host := newHost(t, world)
+
+			outcome, err := host.Deliver(ctx, input)
+			if err != nil {
+				t.Fatalf("deliver: %v", err)
+			}
+			if outcome.Type != "ack" {
+				t.Fatalf("outcome %+v, want ack", outcome)
+			}
+
+			page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: input.RunID, Pagination: worlds.Pagination{Limit: -1}, ResolveData: worlds.EventsResolveDataAll})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var types []string
+			for _, event := range page.Data {
+				types = append(types, string(event.EventType))
+			}
+			want := []string{"run_created", "run_started", "step_created", "step_started", "step_completed"}
+			if !equal(types, want) {
+				t.Fatalf("events %v, want %v", types, want)
+			}
+			var completed worlds.DataStepResult
+			if err := json.Unmarshal(page.Data[4].Data, &completed); err != nil {
+				t.Fatal(err)
+			}
+			keys, err := worlds.RunKeysFor(ctx, world, input.RunID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if encrypted != (keys != nil) || encrypted != bytes.HasPrefix(completed.Result, []byte("encr")) {
+				t.Fatalf("result %q with keys %v", completed.Result[:4], keys != nil)
+			}
+			var result int
+			if err := worlds.DecodePayload(completed.Result, keys, &result); err != nil || result != 10 {
+				t.Fatalf("result %d, %v; want 10", result, err)
+			}
+
+			queued := world.QueuedMessages()
+			if len(queued) != 1 || queued[0].Input.StepID != nil || queued[0].Input.RunID != input.RunID {
+				t.Fatalf("queued %+v, want the run's flow woken", queued)
+			}
+		})
+	}
+}
+
+func TestRedeliveredStepIsAcknowledged(t *testing.T) {
+	ctx := context.Background()
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	input := startStep(t, world)
+	host := newHost(t, world)
+	if _, err := host.Deliver(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	input.DeliveryCount, input.Attempt = 2, 2
+	if err := host.Execute(ctx, nil, input); err != nil {
+		t.Fatalf("a finished step's redelivery: %v", err)
+	}
+}
+
+func TestEventDataRoundTrips(t *testing.T) {
+	data := []byte(`{"stepName":"charge","attempt":2,"error":"ZGV2bFsxXQ==","retryAfter":"2025-03-26T10:15:05.176Z","executionContext":{"input":"keep"}}`)
+	converted, err := fromEventData(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := converted.(map[string]any)
+	if string(fields["error"].([]byte)) != "devl[1]" || fields["retryAfter"] != int64(1742984105176) || fields["attempt"] != int64(2) {
+		t.Fatalf("converted %#v", fields)
+	}
+	encoded, err := encoding.Marshal(converted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := toEventData(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got any
+	json.Unmarshal(data, &want)
+	json.Unmarshal(back, &got)
+	wantJSON, _ := json.Marshal(want)
+	gotJSON, _ := json.Marshal(got)
+	if !bytes.Equal(wantJSON, gotJSON) {
+		t.Fatalf("round trip\n got %s\nwant %s", gotJSON, wantJSON)
+	}
+}
+
+func equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
