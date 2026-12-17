@@ -51,6 +51,25 @@ Each vector is one JSON file:
 `source` names the upstream test the vector came from, as go-workflow's
 `// SDK:` comments do, so every upstream test is accounted for.
 
+### Delivery vectors
+
+A delivery vector's `start` is a `DeliveryStart`, and its `script` plays the
+delivery in order:
+
+- `expect` holds the `Next` the machine must return at that point, compared
+  as decoded values. Effects are numbered from 1 in the order the machine
+  asks for them, across the delivery.
+- `send` holds a `HostMessage` to feed it.
+- `command` and `reply` hold a `Command` the SDK sends while the workflow
+  runs and the `CommandReply` the machine must answer with.
+
+A script ends with the `done` the delivery ends with. Its runs are not
+encrypted, so every payload the core writes is the same bytes in every
+core; the payload vectors cover encryption. The `step-*` vectors come from
+the SDK's step handler (`runtime/spec9/step-handler.js` and
+`step-executor.js` in `@workflow/core` 5.13.0), with the error payloads the
+core writes made by the SDK's own serializer.
+
 ### Seed vectors
 
 A seed vector names a run and lists the draws its seed makes, in order. Each

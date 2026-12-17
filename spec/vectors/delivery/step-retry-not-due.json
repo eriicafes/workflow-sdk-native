@@ -1,0 +1,178 @@
+{
+  "name": "a delivery before the retry is due asks for the message again when it is",
+  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-delivery.js > decideStepDelivery",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+      "stepName": "charge",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 2,
+        "deliveryCount": 2,
+        "createdAt": 1742984105176
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "Ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 3,
+                "specVersion": 9,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "id": 3,
+            "call": {
+              "method": "runs.encryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 2,
+          "result": {
+            "Ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000027",
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                    "createdAt": 1742984105176,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000028",
+                    "eventType": "step_started",
+                    "data": {
+                      "stepName": "charge",
+                      "attempt": 1
+                    },
+                    "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                    "createdAt": 1742984105186,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000029",
+                    "eventType": "step_retrying",
+                    "data": {
+                      "stepName": "charge",
+                      "attempt": 1,
+                      "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjotMX0sIkVycm9yIiwiYm9vbSJd",
+                      "retryAfter": 1742984117576
+                    },
+                    "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                    "createdAt": 1742984105196,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 3,
+          "result": {
+            "Ok": {
+              "encryptionKey": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "redeliver",
+          "after": 3000
+        }
+      }
+    }
+  ]
+}

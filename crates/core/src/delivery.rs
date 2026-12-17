@@ -1,0 +1,357 @@
+//! The machine that executes one delivery.
+//!
+//! A host starts a [`Delivery`] with the delivered message, then loops: it
+//! asks [`Delivery::next`] what the machine needs and answers with
+//! [`Delivery::send`], until `next` returns [`Next::Done`]. The machine does
+//! no I/O: every World call is an effect the host makes, and every step
+//! function is a [`Next::RunStep`] the host hands to its SDK.
+
+use std::fmt;
+
+use crate::protocol::queue::QueueMessage;
+use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::worker::{
+    DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput, HostMessage, Next, StepInvocation,
+};
+use crate::protocol::world::{WorldCall, WorldError, WorldResult};
+use crate::step::StepDelivery;
+
+/// One delivery's machine.
+pub struct Delivery {
+    now: Timestamp,
+    machine: Machine,
+    action: Action,
+    next_effect: u32,
+    effects: Vec<(Effect, Option<Result<WorldResult, WorldError>>)>,
+}
+
+/// A host message the machine cannot accept in its state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProtocolError(pub String);
+
+impl fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "worker protocol: {}", self.0)
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
+/// What a delivery's machine asks for next, before effect IDs are assigned.
+pub(crate) enum Action {
+    Effects(Vec<WorldCall>),
+    RunStep(StepInvocation),
+    Done(DeliveryOutcome),
+}
+
+enum Machine {
+    Step(Box<StepDelivery>),
+    Done,
+}
+
+impl Delivery {
+    /// Starts the machine for a delivery.
+    pub fn start(start: DeliveryStart) -> Self {
+        let now = start.now;
+        let (machine, action) = if start.protocol_version != crate::PROTOCOL_VERSION {
+            let message = format!(
+                "the host speaks worker protocol {}, the core {}",
+                start.protocol_version,
+                crate::PROTOCOL_VERSION
+            );
+            (Machine::Done, retry(message))
+        } else if start.message.step_id.is_none() {
+            (
+                Machine::Done,
+                retry("flow deliveries are not implemented yet"),
+            )
+        } else {
+            match StepDelivery::start(start) {
+                Ok((machine, action)) => (Machine::Step(Box::new(machine)), action),
+                Err(message) => (Machine::Done, retry(message)),
+            }
+        };
+        let mut delivery = Delivery {
+            now,
+            machine,
+            action: Action::Done(DeliveryOutcome::Ack),
+            next_effect: 1,
+            effects: Vec::new(),
+        };
+        delivery.enter(action);
+        delivery
+    }
+
+    /// Returns what the machine needs next. Until the host answers, it
+    /// returns the same; while effects are outstanding, only those not yet
+    /// answered.
+    pub fn next(&self) -> Next {
+        match &self.action {
+            Action::Effects(_) => Next::Effects {
+                effects: self
+                    .effects
+                    .iter()
+                    .filter(|(_, result)| result.is_none())
+                    .map(|(effect, _)| effect.clone())
+                    .collect(),
+            },
+            Action::RunStep(invocation) => Next::RunStep(invocation.clone()),
+            Action::Done(outcome) => Next::Done {
+                outcome: outcome.clone(),
+            },
+        }
+    }
+
+    /// Answers what [`Delivery::next`] asked for.
+    pub fn send(&mut self, message: HostMessage) -> Result<(), ProtocolError> {
+        if message.now > self.now {
+            self.now = message.now;
+        }
+        match (message.input, &self.action) {
+            (HostInput::EffectCompleted { id, result }, Action::Effects(_)) => {
+                let slot = self
+                    .effects
+                    .iter_mut()
+                    .find(|(effect, _)| effect.id == id)
+                    .ok_or_else(|| ProtocolError(format!("no effect {} is outstanding", id.0)))?;
+                if slot.1.is_some() {
+                    return Err(ProtocolError(format!(
+                        "effect {} was already answered",
+                        id.0
+                    )));
+                }
+                slot.1 = Some(result);
+                if self.effects.iter().all(|(_, result)| result.is_some()) {
+                    let results = self
+                        .effects
+                        .drain(..)
+                        .map(|(_, result)| result.expect("every effect is answered"))
+                        .collect();
+                    let action = match &mut self.machine {
+                        Machine::Step(step) => step.on_effects(self.now, results),
+                        Machine::Done => unreachable!("a done machine asks for no effects"),
+                    };
+                    self.enter(action);
+                }
+                Ok(())
+            }
+            (HostInput::StepCompleted { outcome }, Action::RunStep(_)) => {
+                let action = match &mut self.machine {
+                    Machine::Step(step) => step.on_step(self.now, outcome),
+                    Machine::Done => unreachable!("a done machine runs no step"),
+                };
+                self.enter(action);
+                Ok(())
+            }
+            (input, _) => Err(ProtocolError(format!(
+                "{} does not answer {}",
+                input_name(&input),
+                next_name(&self.next())
+            ))),
+        }
+    }
+
+    fn enter(&mut self, action: Action) {
+        if let Action::Effects(calls) = &action {
+            debug_assert!(!calls.is_empty(), "an effects action holds calls");
+            for call in calls {
+                let id = EffectId(self.next_effect);
+                self.next_effect += 1;
+                self.effects.push((
+                    Effect {
+                        id,
+                        call: call.clone(),
+                    },
+                    None,
+                ));
+            }
+        }
+        if let Action::Done(_) = action {
+            self.machine = Machine::Done;
+        }
+        self.action = action;
+    }
+}
+
+/// Ends a delivery with a failure the World retries as its queue retries
+/// failures.
+pub(crate) fn retry(message: impl Into<String>) -> Action {
+    Action::Done(DeliveryOutcome::Retry {
+        message: message.into(),
+    })
+}
+
+/// Ends a delivery by delivering its message again after `after`, in whole
+/// seconds of at least one, as the Workflow SDK asks its queue.
+pub(crate) fn redeliver_after(after: i64) -> Action {
+    let seconds = (after.max(0) as u64).div_ceil(1000).max(1);
+    Action::Done(DeliveryOutcome::Redeliver {
+        after: Millis(seconds * 1000),
+    })
+}
+
+/// Describes a failed World call.
+pub(crate) fn call_failed(call: &str, error: &WorldError) -> String {
+    let sentinel = if error.sentinel.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", error.sentinel)
+    };
+    format!("{call} failed{sentinel}: {}", error.message)
+}
+
+/// The flow message that consumes what a step delivery recorded.
+pub(crate) fn wake_message(run: &crate::protocol::entities::Run) -> QueueMessage {
+    QueueMessage {
+        run_id: run.run_id.clone(),
+        workflow_name: run.workflow_name.clone(),
+        deployment_id: run.deployment_id.clone(),
+        run_spec_version: run.spec_version,
+        ..Default::default()
+    }
+}
+
+/// Formats a time as JavaScript's `Date.prototype.toISOString` does.
+pub(crate) fn iso_8601(time: Timestamp) -> String {
+    let millis = time.0.rem_euclid(1000);
+    let seconds = time.0.div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let of_day = seconds.rem_euclid(86_400);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let year = if (0..=9999).contains(&year) {
+        format!("{year:04}")
+    } else {
+        format!("{}{:06}", if year < 0 { '-' } else { '+' }, year.abs())
+    };
+    format!(
+        "{year}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
+}
+
+fn input_name(input: &HostInput) -> &'static str {
+    match input {
+        HostInput::EffectCompleted { .. } => "effectCompleted",
+        HostInput::Yield { .. } => "yield",
+        HostInput::StepCompleted { .. } => "stepCompleted",
+    }
+}
+
+fn next_name(next: &Next) -> &'static str {
+    match next {
+        Next::Effects { .. } => "effects",
+        Next::Activate(_) => "activate",
+        Next::RunStep(_) => "runStep",
+        Next::Done { .. } => "done",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_times_as_javascript_does() {
+        assert_eq!(iso_8601(Timestamp(0)), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            iso_8601(Timestamp(1_742_984_105_076)),
+            "2025-03-26T10:15:05.076Z"
+        );
+        assert_eq!(
+            iso_8601(Timestamp(951_782_400_000)),
+            "2000-02-29T00:00:00.000Z"
+        );
+        assert_eq!(iso_8601(Timestamp(-1)), "1969-12-31T23:59:59.999Z");
+        assert_eq!(
+            iso_8601(Timestamp(253_402_300_800_000)),
+            "+010000-01-01T00:00:00.000Z"
+        );
+    }
+
+    fn step_start() -> DeliveryStart {
+        DeliveryStart {
+            protocol_version: crate::PROTOCOL_VERSION,
+            message: QueueMessage {
+                run_id: crate::protocol::ids::RunId("wrun_1".into()),
+                workflow_name: "w".into(),
+                step_id: Some(crate::protocol::ids::StepId("step_1".into())),
+                step_name: "s".into(),
+                ..Default::default()
+            },
+            now: Timestamp(0),
+            entropy: crate::protocol::payload::Payload(vec![0; 32]),
+            deployment_id: String::new(),
+            capabilities: Default::default(),
+            registry: Default::default(),
+            limits: Default::default(),
+        }
+    }
+
+    fn answer(id: u32) -> HostMessage {
+        HostMessage {
+            now: Timestamp(0),
+            input: HostInput::EffectCompleted {
+                id: EffectId(id),
+                result: Ok(WorldResult::Done),
+            },
+        }
+    }
+
+    #[test]
+    fn refuses_answers_to_what_it_did_not_ask() {
+        let mut delivery = Delivery::start(step_start());
+        let step = HostMessage {
+            now: Timestamp(0),
+            input: HostInput::StepCompleted {
+                outcome: crate::protocol::worker::StepOutcome::Completed {
+                    output: crate::protocol::payload::EncodedValue(b"[1]".to_vec()),
+                },
+            },
+        };
+        assert!(delivery.send(step).is_err());
+        assert!(delivery.send(answer(9)).is_err());
+        assert!(delivery.send(answer(1)).is_ok());
+        assert!(delivery.send(answer(1)).is_err());
+    }
+
+    #[test]
+    fn ends_deliveries_it_cannot_run() {
+        let mut flow = step_start();
+        flow.message.step_id = None;
+        let mut other_protocol = step_start();
+        other_protocol.protocol_version += 1;
+        let mut short_entropy = step_start();
+        short_entropy.entropy.0.pop();
+        for start in [flow, other_protocol, short_entropy] {
+            assert!(matches!(
+                Delivery::start(start).next(),
+                Next::Done {
+                    outcome: DeliveryOutcome::Retry { .. }
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn redelivers_in_whole_seconds() {
+        let after = |ms| match redeliver_after(ms) {
+            Action::Done(DeliveryOutcome::Redeliver { after }) => after.0,
+            _ => unreachable!(),
+        };
+        assert_eq!(after(-5), 1000);
+        assert_eq!(after(1), 1000);
+        assert_eq!(after(1000), 1000);
+        assert_eq!(after(1001), 2000);
+    }
+}

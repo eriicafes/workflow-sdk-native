@@ -11,9 +11,14 @@
 //!   when it has one, `cause`.
 //!
 //! The core has no stacks, so `stack` is always undefined.
+//!
+//! A cause is another error the core writes, or a value an SDK encoded, such
+//! as the error a step threw, spliced in as it was written.
 
 use std::collections::HashMap;
 use std::fmt::Write;
+
+use crate::devalue::Spliceable;
 
 /// The type of a plain error.
 pub const PLAIN_ERROR: &str = "Error";
@@ -32,7 +37,16 @@ pub struct ErrorRecord {
     /// The fields of a typed error, in the order the SDK writes them.
     pub fields: Vec<(String, FieldValue)>,
     /// The error that caused this one.
-    pub cause: Option<Box<ErrorRecord>>,
+    pub cause: Option<Box<Cause>>,
+}
+
+/// The cause of an error the core writes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cause {
+    /// Another error the core writes.
+    Record(ErrorRecord),
+    /// A value an SDK encoded.
+    Encoded(Spliceable),
 }
 
 /// The value of an error field.
@@ -70,9 +84,15 @@ impl ErrorRecord {
         }
     }
 
-    /// Sets the error's cause.
+    /// Sets the error's cause to another error the core writes.
     pub fn with_cause(mut self, cause: ErrorRecord) -> Self {
-        self.cause = Some(Box::new(cause));
+        self.cause = Some(Box::new(Cause::Record(cause)));
+        self
+    }
+
+    /// Sets the error's cause to a value an SDK encoded.
+    pub fn with_encoded_cause(mut self, cause: Spliceable) -> Self {
+        self.cause = Some(Box::new(Cause::Encoded(cause)));
         self
     }
 
@@ -139,7 +159,11 @@ impl Writer {
             }
         }
         if let Some(cause) = &error.cause {
-            entries.push(("cause".into(), self.error(cause) as i64));
+            let index = match cause.as_ref() {
+                Cause::Record(cause) => self.error(cause) as i64,
+                Cause::Encoded(cause) => cause.append_to(&mut self.items),
+            };
+            entries.push(("cause".into(), index));
         }
         let mut body = String::from("{");
         for (position, (key, value)) in entries.iter().enumerate() {
@@ -202,6 +226,18 @@ mod tests {
         assert_eq!(
             error.to_devalue(),
             r#"[["Error",1],{"name":2,"message":2,"stack":-1},"Error"]"#
+        );
+    }
+
+    #[test]
+    fn an_encoded_cause_is_spliced_in() {
+        let thrown =
+            Spliceable::parse(br#"[["Error",1],{"name":2,"message":3,"stack":-1},"Error","boom"]"#)
+                .unwrap();
+        let error = ErrorRecord::typed("FatalError", "failed: boom").with_encoded_cause(thrown);
+        assert_eq!(
+            error.to_devalue(),
+            r#"[["FatalError",1],{"message":2,"stack":-1,"cause":3},"failed: boom",["Error",4],{"name":5,"message":6,"stack":-1},"Error","boom"]"#
         );
     }
 

@@ -43,9 +43,9 @@ loop:
   the nonces and ephemeral keys of the payloads it encrypts from it, which
   keeps it free of randomness of its own. Workflow code's randomness comes
   from the run's seed instead, the same on every replay.
-- `DeliveryStart.registry` lists the workflows and steps the SDK registered.
-  The core fails a run of an unregistered workflow, or a step of an
-  unregistered name, without activating the SDK.
+- `DeliveryStart.registry` lists the workflows and steps the SDK registered,
+  with each step's `maxRetries`. The core fails a run of an unregistered
+  workflow, or a step of an unregistered name, without activating the SDK.
 
 ## Activations and commands
 
@@ -65,7 +65,7 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 
 | Command | Reply | Later job |
 | --- | --- | --- |
-| `ScheduleStep{name, input, maxRetries, inline}` | `StepScheduled{stepId}` | `ResolveStep` |
+| `ScheduleStep{name, input, inline}` | `StepScheduled{stepId}` | `ResolveStep` |
 | `Sleep{until}` | `WaitScheduled{waitId}` | `FireWait` |
 | `CreateHook{token?, metadata, webhook, force, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookReceived` (any number), `HookConflict`, `HookClaimed` |
 | `DisposeHook{hookId}` | `Ok` | — |
@@ -173,27 +173,63 @@ Retention keeps a token reserved after its run ends.
 ## Step deliveries
 
 A step delivery (a message with `stepId`) runs one attempt of one step, by
-name, without replaying the workflow, as the Workflow SDK does. Its writes
-are **out-of-band**.
+name, without replaying the workflow, as the Workflow SDK's step handler
+does. Its writes are **out-of-band**. The core is in `crates/core/src/step.rs`.
 
-1. Read the run and the step's events.
-2. Stop when:
-   - the run or the step is terminal;
-   - or the step's retry is not due yet, in which case it redelivers at
-     `retryAfter`.
-3. If the step has used its attempts (`maxRetries + 1`), or its message is
-   past the most deliveries, append `step_failed` with the core's own error
-   and queue a flow.
-4. Append `step_started` with the next attempt.
-5. `RunStep` with the recorded input. Then append the result:
-   - `step_completed` with the output;
-   - `step_retrying` with `retryAfter`, either the error's time or one second
-     after the attempt by default;
-   - or `step_failed` when the error is fatal or this was the last attempt.
-6. Queue a flow to consume the result, then `Ack`.
+A step's retries come from its registration (`Registry.steps[].maxRetries`,
+3 when unset), never from the call that scheduled it, so a step delivery
+knows them without the workflow.
 
-go-workflow currently replays the workflow to reach the step. Its Go binding
-will register steps by name instead.
+1. Read the run (`runs.get`). A run that is not `running` ends the delivery
+   with `Ack`.
+2. Read the whole log (`events.list`, page by page) and the run's key
+   (`runs.encryptionKey`), the first page and the key together.
+3. Decide from the log, in order:
+
+   | Log shows | Delivery |
+   | --- | --- |
+   | `run_completed`, `run_failed` or `run_cancelled` | `Ack` |
+   | `step_completed` or `step_failed` for the step | queue a flow, `Ack` |
+   | the step's last event is a `step_retrying` whose `retryAfter` is after `now` | `Redeliver` when it is due |
+   | the next attempt (`step_started` count + 1) above `maxRetries + 1` | `step_failed`, queue a flow, `Ack` |
+   | a message past `maxDeliveries` (48) whose step shows no activity for an hour | `step_failed`, queue a flow, `Ack` |
+   | otherwise | run the next attempt |
+
+   An event of the run that ended it ends the delivery even while the run's
+   status lags. Activity is a `step_created`, `step_started` or
+   `step_retrying`, or a `retryAfter` within the hour.
+4. Find the step's input in the event that created it: its `step_created`,
+   or an inline step's first `step_started`. A step without one ends the
+   delivery with `Retry`. An unregistered step gets `step_failed` without
+   starting.
+5. Append `step_started` with the attempt (and `stepCreatedAt` on the first
+   attempt), then `RunStep` with the recorded input, opened from its
+   envelope. `startedAt` is the first attempt's start.
+6. Append the outcome the SDK returned:
+   - `completed`: `step_completed` with the output;
+   - `failed` and `fatal`: `step_failed` with the error;
+   - `failed` on the last attempt: `step_failed` with a `FatalError`,
+     `Step "<name>" failed after <n> retries: <message>`, whose cause is the
+     step's error;
+   - otherwise `step_retrying`, due at the error's `retryAfter`, or one
+     second after `now`. A retry due after the step's message expires (7
+     days after it was queued, 1 day for a step without retries, less 30
+     minutes) fails the step instead, like the last attempt.
+7. Queue a flow to consume the outcome (`queue.queue`, unkeyed), then `Ack`,
+   or after `step_retrying`, `Redeliver` when the retry is due: a retrying
+   step stays on its message until it ends.
+
+`Redeliver` delays are whole seconds, at least one, as the SDK asks its
+queue. A start the World throttles (`throttled` or `too_early`) redelivers
+after the time the World names. A write the World refuses because the run
+ended (`run_expired`) ends the delivery with `Ack`. Any other failed World
+call ends it with `Retry`.
+
+Outputs and errors are wrapped in the run's envelope: encrypted when the run
+has a key, and compressed from spec version 5.
+
+go-workflow replays the workflow to reach the step. Its Go binding will
+register steps by name instead.
 
 ## Errors the core writes
 
@@ -202,6 +238,12 @@ replay divergence, unregistered workflow or step, maximum events exceeded.
 For these, the core writes error payloads in the SDK's error format, so it
 carries a small devalue encoder for errors. Every other value comes from the
 SDK as an `EncodedValue`.
+
+When the core's error wraps an SDK value, such as the error of a step's last
+attempt, it splices that value in as its cause: it appends the value's
+devalue items and shifts the indices they hold, copying everything else as
+written. The result reads back as the SDK's own wrapper does, though its
+bytes differ where the SDK would have shared equal strings between the two.
 
 ## Delivery outcomes
 
@@ -225,6 +267,16 @@ SDK as an `EncodedValue`.
   - the user-facing API.
 
 ## Open questions
+
+- **Step deliveries without a log read.** The SDK skips the log on a
+  message's first delivery and carries small inputs on the message. The core
+  always reads the log; carrying the input needs message fields first.
+- **Step deliveries and run-level rules.** Deployment affinity for step
+  messages and the lock rule (a retry after a held lock's lease passed fails
+  with `LockLostError`) are not in the core yet. Locks are spec version 11.
+- **Error stacks.** The SDK writes a stack on the errors it makes, and gives
+  the wrapper of a step's last failure the step error's stack. The core
+  writes none.
 
 - **Cancellation.** Steps receive an abort signal in the SDK, and go-workflow
   has cancel contexts backed by streams. Next to settle: how a step learns its

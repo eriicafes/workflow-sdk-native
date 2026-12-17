@@ -3,7 +3,7 @@
 use std::fs;
 
 use serde::Deserialize;
-use workflow_native_core::error::{ErrorRecord, FieldValue};
+use workflow_native_core::error::{Cause, ErrorRecord, FieldValue};
 
 #[derive(Deserialize)]
 struct Vector {
@@ -43,7 +43,9 @@ impl Record {
                     (key, value)
                 })
                 .collect(),
-            cause: self.cause.map(|cause| Box::new(cause.into_error())),
+            cause: self
+                .cause
+                .map(|cause| Box::new(Cause::Record(cause.into_error()))),
         }
     }
 }
