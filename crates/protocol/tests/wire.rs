@@ -10,13 +10,13 @@ use workflow_native_protocol::event::{
     Event, EventKind, HookCreatedData, RunCreatedData, StepCreatedData, StepResultData,
     StepTelemetry,
 };
-use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
+use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
 use workflow_native_protocol::queue::QueueMessage;
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, HostInput, HostMessage,
-    InlinePolicy, Job, Next, Registry, RunInfo, StepOutcome, WorkflowYield,
+    InlinePolicy, Job, Next, RegisteredStep, Registry, RunInfo, StepOutcome, WorkflowYield,
 };
 use workflow_native_protocol::world::{
     EventsCreateInput, EventsCreateOptions, WorldCall, WorldError, WorldErrorCode, WorldResult,
@@ -192,7 +192,10 @@ fn worker_messages_round_trip() {
         capabilities: Default::default(),
         registry: Registry {
             workflows: vec!["onboard".into()],
-            steps: vec!["sendEmail".into()],
+            steps: vec![RegisteredStep {
+                name: "sendEmail".into(),
+                max_retries: Some(0),
+            }],
         },
         limits: Default::default(),
     });
@@ -218,7 +221,6 @@ fn worker_messages_round_trip() {
     round_trip(&Command::ScheduleStep {
         name: "sendEmail".into(),
         input: EncodedValue(b"[]".to_vec()),
-        max_retries: Some(3),
         inline: InlinePolicy::Never,
     });
     round_trip(&CommandReply::HookCreated {
@@ -252,6 +254,7 @@ fn worker_messages_round_trip() {
     round_trip(&HostInput::StepCompleted {
         outcome: StepOutcome::Failed {
             error: EncodedValue(b"{}".to_vec()),
+            message: "boom".into(),
             fatal: false,
             retry_after: Some(Timestamp(40)),
         },
@@ -261,4 +264,26 @@ fn worker_messages_round_trip() {
             after: Millis(1000),
         },
     });
+}
+
+#[test]
+fn variant_fields_are_camel_case() {
+    let outcome = StepOutcome::Failed {
+        error: EncodedValue(b"[1]".to_vec()),
+        message: "boom".into(),
+        fatal: false,
+        retry_after: Some(Timestamp(40)),
+    };
+    assert_eq!(
+        serde_json::to_value(&outcome).unwrap(),
+        json!({"type": "failed", "error": "WzFd", "message": "boom", "fatal": false, "retryAfter": 40})
+    );
+    let job = Job::FireWait {
+        at: Timestamp(1),
+        wait_id: WaitId("wait_1".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(&job).unwrap(),
+        json!({"type": "fireWait", "at": 1, "waitId": "wait_1"})
+    );
 }

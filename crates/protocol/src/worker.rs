@@ -84,9 +84,22 @@ pub struct DeliveryStart {
 pub struct Registry {
     /// Workflow names.
     pub workflows: Vec<String>,
-    /// Step names. A step delivery runs a step by its name alone, without
+    /// Steps. A step delivery runs a step by its name alone, without
     /// replaying its workflow, as the Workflow SDK does.
-    pub steps: Vec<String>,
+    pub steps: Vec<RegisteredStep>,
+}
+
+/// A step an SDK has registered.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredStep {
+    /// The step's name.
+    pub name: String,
+    /// Retries after the first attempt; 3 when unset, as in the Workflow
+    /// SDK. A step's retries come from its registration, never from the
+    /// call that scheduled it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_retries: Option<u32>,
 }
 
 /// Execution limits.
@@ -110,11 +123,19 @@ pub struct Limits {
     /// The most events a run may record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_events: Option<u32>,
+    /// The most deliveries of a message before the core gives up on it: 48,
+    /// and a lower value only lowers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_deliveries: Option<u32>,
 }
 
 /// What the machine needs next.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Next {
     /// World calls to make. They are independent: the host may make them
     /// concurrently, and answers each with [`HostInput::EffectCompleted`].
@@ -161,7 +182,11 @@ pub struct HostMessage {
 
 /// The host's answer to [`Next`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum HostInput {
     /// The result of an effect.
     EffectCompleted {
@@ -214,7 +239,11 @@ pub struct RunInfo {
 /// clock: workflow code that reads the time after the job sees `at`, so every
 /// replay reads the same times.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Job {
     /// Start the workflow function from the beginning. Every activation that
     /// replays a run starts with it.
@@ -284,7 +313,11 @@ pub enum Job {
 /// workflow code reaches them; that order is what replay matches against the
 /// log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Command {
     /// Declare a step call.
     ScheduleStep {
@@ -292,9 +325,6 @@ pub enum Command {
         name: String,
         /// The step's argument list.
         input: EncodedValue,
-        /// Retries after the first attempt; the SDK's default when unset.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_retries: Option<u32>,
         /// Whether the flow may run the step itself.
         #[serde(default)]
         inline: InlinePolicy,
@@ -358,7 +388,11 @@ pub enum InlinePolicy {
 
 /// The machine's answer to a [`Command`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum CommandReply {
     /// The step's ID, which its [`Job::ResolveStep`] names.
     StepScheduled {
@@ -396,7 +430,11 @@ pub enum CommandReply {
 
 /// Where the workflow stopped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum WorkflowYield {
     /// It waits on jobs it has not received.
     Blocked,
@@ -439,7 +477,11 @@ pub struct StepInvocation {
 
 /// How a step attempt ended.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum StepOutcome {
     /// The step returned.
     Completed {
@@ -450,6 +492,10 @@ pub enum StepOutcome {
     Failed {
         /// The error.
         error: EncodedValue,
+        /// The error's message, which the core quotes when it fails the step
+        /// for using its attempts.
+        #[serde(default)]
+        message: String,
         /// The error is fatal: no retry.
         #[serde(default)]
         fatal: bool,
@@ -461,7 +507,11 @@ pub enum StepOutcome {
 
 /// How a delivery ended, which tells the host what to do with its message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum DeliveryOutcome {
     /// Acknowledge the message.
     Ack,

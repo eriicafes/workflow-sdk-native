@@ -278,6 +278,13 @@ pub enum WorldErrorCode {
     Cancelled,
     /// The call timed out.
     DeadlineExceeded,
+    /// The call came before the time the World allows it, such as a step
+    /// started before its retry is due.
+    TooEarly,
+    /// The World throttled the call.
+    ResourceExhausted,
+    /// The World does not support the call.
+    Unimplemented,
     /// Anything else; the call may be retried.
     Internal,
 }
