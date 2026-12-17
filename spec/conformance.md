@@ -13,8 +13,11 @@ their first source.
 - **Seed vectors** (`vectors/seed/`): a run ID, workflow name and deployment
   ID, followed by a sequence of draws (correlation IDs, hook tokens, random
   bytes) and what each returns. They pin the run's seed.
-- **Payload vectors** (`vectors/payload/`): devalue text, envelope options and
-  the resulting payload bytes; keys are test keys. They pin the envelope.
+- **Payload vectors** (`vectors/payload/`): payloads the Workflow SDK wrote,
+  what they open to, and the envelope options to wrap text with; keys are
+  test keys. They pin the envelope.
+- **Error vectors** (`vectors/errors/`): an error the core writes and its
+  devalue text, as the Workflow SDK writes it. They pin the error format.
 - **Delivery vectors** (`vectors/delivery/`): a scripted delivery. The
   vector lists:
   - the starting log and delivery;
@@ -80,8 +83,56 @@ draw returns:
 - `hookToken` is a hook token.
 - `bytes` is random bytes in hex; its length says how many to draw.
 
+### Payload vectors
+
+Payload vectors are made with the Workflow SDK's own functions. All hex is
+lowercase, and `runKey` is a 32-byte run key. A vector is one of:
+
+- `runKeys`: `runKey` and the `publicKey` derived from it.
+- `open`: a `payload`, an optional `runKey`, and either the `text` it opens
+  to or `error: "invalid"` when it must be refused.
+- `wrap`: a `text` (or `textHex` for bytes that are not text), a
+  `compression` (`none`, `zstd`, `gzip`), an `encryption` (`none`, `run`, or
+  `sealed` to the run key's public key), an optional `runKey`, and the
+  `outer` prefix the wrapped payload starts with. Encryption is random and
+  compressed bytes may differ between encoders, so a test checks the outer
+  prefix and that the payload opens back to the text.
+
+```json
+{
+  "name": "text under 1 KiB is not compressed",
+  "kind": "wrap",
+  "text": "[\"small\"]",
+  "compression": "zstd",
+  "encryption": "none",
+  "outer": "devl",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}
+```
+
+### Error vectors
+
+An error vector holds an `error` and its devalue `text`. The error has a
+`type` (`Error` for a plain error), an optional `name` for a plain error, a
+`message`, optional `fields` of a typed error as `[key, value]` pairs in the
+order they are written, and an optional `cause`, itself an error.
+
+```json
+{
+  "name": "an Error with a class name",
+  "kind": "error",
+  "error": {
+    "type": "Error",
+    "name": "CorruptedEventLogError",
+    "message": "replay diverged three times"
+  },
+  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":-1},\"CorruptedEventLogError\",\"replay diverged three times\"]",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}
+```
+
 ## Running them
 
 - **The Rust core**: a test in `crates/core` runs every vector.
-- **Bindings**: each runs the wire, seed and payload vectors against its own
+- **Bindings**: each runs the wire, seed, payload and error vectors against its own
   code, and the delivery vectors through its C ABI or wasm build.

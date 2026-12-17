@@ -90,10 +90,43 @@ A value is stored as a payload. Payloads are made in two layers:
    public key (`encp`). This is a `Payload`, and only the core makes and opens
    it.
 
-A run's argument list is stored as `[input]`, and a step's the same way.
-Errors are stored in the SDK's error format.
+The envelope's layers, from the outside in:
 
-The reference implementation is go-workflow's `internal/devalue`,
+- `encr`: AES-256-GCM with the run's 32-byte key, a 12-byte nonce in front
+  of the ciphertext and tag. Payloads a run writes for itself use this.
+- `encp`: sealed to the run's X25519 public key, for payloads written into a
+  run by someone without its key. The run's scalar is HKDF-SHA256 of its key
+  (a salt of 32 zero bytes, info `workflow/encp/x25519/v1`). A sealed payload
+  is an ephemeral public key, a 12-byte nonce, and AES-256-GCM ciphertext
+  and tag, under the key HKDF-SHA256 makes of the shared secret (zero salt,
+  info `workflow/encp/aes256gcm/v1`, the ephemeral public key and the
+  recipient public key).
+- `zstd` or `gzip`: the layer inside it, compressed. A layer is compressed
+  only when it is at least 1024 bytes, `devl` included, and the compressed
+  layer with its prefix is under 95% of it. A compressed layer opens to at
+  most 100,000,000 bytes.
+- `devl`: the devalue text.
+
+Layers nest only in that order, each at most once, as the Workflow SDK writes
+them; anything else is refused. The codec follows the run being written to:
+zstd, or gzip when its readers lack zstd. The core's zstd encoder may pick
+other matches than the SDK's, so compressed bytes differ while opening to the
+same text. Nonces and ephemeral keys come from ChaCha20 seeded with the
+host's `DeliveryStart.entropy`; workflow code never draws from it.
+
+A run's argument list is stored as `[input]`, and a step's the same way.
+
+Errors are stored in the SDK's error format, devalue text the SDK reads back
+as the same error types. A plain `Error` is `["Error", i]` and an object of
+`name`, `message`, `stack` and, when it has one, `cause`. An error type the
+SDK serializes on its own (`FatalError`, `HookConflictError`, ...) is
+`[type, i]` and an object of `message`, `stack`, its own fields and, when it
+has one, `cause`. The core writes no stacks, so `stack` is undefined (`-1`).
+Strings are written as devalue writes them: `JSON.stringify`, with `<`,
+U+2028 and U+2029 escaped. Equal strings share one index.
+
+The core's implementation is `crates/core/src/envelope.rs` and
+`crates/core/src/error.rs`; go-workflow's is `internal/devalue`,
 `internal/envelope` and `internal/sdkerror`.
 
 ## Wire encoding

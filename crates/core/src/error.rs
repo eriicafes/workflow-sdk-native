@@ -1,0 +1,218 @@
+//! The errors the core writes, as devalue text.
+//!
+//! The core fails runs and steps with errors of its own (attempts used up,
+//! a corrupted event log, ...). It writes them as the Workflow SDK's
+//! serializer does, so the SDK reads them back as the same error types:
+//!
+//! - a plain `Error` is `["Error", i]` and an object of `name`, `message`,
+//!   `stack` and, when it has one, `cause`;
+//! - an error type the SDK knows (`FatalError`, `HookConflictError`, ...) is
+//!   `[type, i]` and an object of `message`, `stack`, its own fields and,
+//!   when it has one, `cause`.
+//!
+//! The core has no stacks, so `stack` is always undefined.
+
+use std::collections::HashMap;
+use std::fmt::Write;
+
+/// The type of a plain error.
+pub const PLAIN_ERROR: &str = "Error";
+
+/// An error the core writes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrorRecord {
+    /// The SDK's type of the error: `Error` for a plain error, or the name
+    /// of an error type the SDK serializes on its own.
+    pub r#type: String,
+    /// The name of a plain error, `Error` when absent. Typed errors have
+    /// none: their type is their name.
+    pub name: Option<String>,
+    /// The message.
+    pub message: String,
+    /// The fields of a typed error, in the order the SDK writes them.
+    pub fields: Vec<(String, FieldValue)>,
+    /// The error that caused this one.
+    pub cause: Option<Box<ErrorRecord>>,
+}
+
+/// The value of an error field.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldValue {
+    /// A string.
+    String(String),
+    /// An integer, within JavaScript's safe integers.
+    Int(i64),
+    /// A boolean.
+    Bool(bool),
+}
+
+impl ErrorRecord {
+    /// Returns a plain `Error` with a name.
+    pub fn named(name: impl Into<String>, message: impl Into<String>) -> Self {
+        ErrorRecord {
+            r#type: PLAIN_ERROR.to_owned(),
+            name: Some(name.into()),
+            message: message.into(),
+            fields: Vec::new(),
+            cause: None,
+        }
+    }
+
+    /// Returns an error of a type the SDK serializes on its own, such as
+    /// `FatalError`.
+    pub fn typed(r#type: impl Into<String>, message: impl Into<String>) -> Self {
+        ErrorRecord {
+            r#type: r#type.into(),
+            name: None,
+            message: message.into(),
+            fields: Vec::new(),
+            cause: None,
+        }
+    }
+
+    /// Sets the error's cause.
+    pub fn with_cause(mut self, cause: ErrorRecord) -> Self {
+        self.cause = Some(Box::new(cause));
+        self
+    }
+
+    /// Appends a field.
+    pub fn with_field(mut self, key: impl Into<String>, value: FieldValue) -> Self {
+        self.fields.push((key.into(), value));
+        self
+    }
+
+    /// Returns the error as devalue text.
+    pub fn to_devalue(&self) -> String {
+        let mut writer = Writer::default();
+        writer.error(self);
+        let mut out = String::from("[");
+        for (index, item) in writer.items.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(item);
+        }
+        out.push(']');
+        out
+    }
+}
+
+/// devalue's flattening: each value gets the next index, children follow
+/// their parent depth first, and equal primitives share one index.
+#[derive(Default)]
+struct Writer {
+    items: Vec<String>,
+    primitives: HashMap<String, usize>,
+}
+
+/// devalue's index of `undefined`.
+const UNDEFINED: i64 = -1;
+
+impl Writer {
+    fn reserve(&mut self) -> usize {
+        self.items.push(String::new());
+        self.items.len() - 1
+    }
+
+    fn error(&mut self, error: &ErrorRecord) -> usize {
+        let index = self.reserve();
+        let object = self.reserve();
+        let mut entries: Vec<(String, i64)> = Vec::new();
+        if error.r#type == PLAIN_ERROR {
+            let name = error.name.as_deref().unwrap_or(PLAIN_ERROR);
+            entries.push(("name".into(), self.primitive(&string_literal(name))));
+        }
+        entries.push((
+            "message".into(),
+            self.primitive(&string_literal(&error.message)),
+        ));
+        entries.push(("stack".into(), UNDEFINED));
+        if error.r#type != PLAIN_ERROR {
+            for (key, value) in &error.fields {
+                let literal = match value {
+                    FieldValue::String(value) => string_literal(value),
+                    FieldValue::Int(value) => value.to_string(),
+                    FieldValue::Bool(value) => value.to_string(),
+                };
+                entries.push((key.clone(), self.primitive(&literal)));
+            }
+        }
+        if let Some(cause) = &error.cause {
+            entries.push(("cause".into(), self.error(cause) as i64));
+        }
+        let mut body = String::from("{");
+        for (position, (key, value)) in entries.iter().enumerate() {
+            if position > 0 {
+                body.push(',');
+            }
+            let _ = write!(body, "{}:{value}", string_literal(key));
+        }
+        body.push('}');
+        self.items[object] = body;
+        self.items[index] = format!("[{},{object}]", string_literal(&error.r#type));
+        index
+    }
+
+    fn primitive(&mut self, literal: &str) -> i64 {
+        if let Some(&index) = self.primitives.get(literal) {
+            return index as i64;
+        }
+        let index = self.reserve();
+        self.items[index] = literal.to_owned();
+        self.primitives.insert(literal.to_owned(), index);
+        index as i64
+    }
+}
+
+/// Writes a string as devalue does: `JSON.stringify`, with `<`, U+2028 and
+/// U+2029 escaped.
+fn string_literal(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '<' => out.push_str("\\u003C"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_strings_share_an_index() {
+        let error = ErrorRecord::named("Error", "Error");
+        assert_eq!(
+            error.to_devalue(),
+            r#"[["Error",1],{"name":2,"message":2,"stack":-1},"Error"]"#
+        );
+    }
+
+    #[test]
+    fn fields_come_before_the_cause() {
+        let error = ErrorRecord::typed("HookConflictError", "m")
+            .with_field("token", FieldValue::String("t".into()))
+            .with_cause(ErrorRecord::typed("FatalError", "c"));
+        assert_eq!(
+            error.to_devalue(),
+            r#"[["HookConflictError",1],{"message":2,"stack":-1,"token":3,"cause":4},"m","t",["FatalError",5],{"message":6,"stack":-1},"c"]"#
+        );
+    }
+}

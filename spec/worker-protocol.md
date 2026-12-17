@@ -39,6 +39,10 @@ loop:
 
 - Every `HostMessage` carries the host's `now`. That is the core's only
   clock.
+- `DeliveryStart.entropy` is 32 random bytes from the host. The core seeds
+  the nonces and ephemeral keys of the payloads it encrypts from it, which
+  keeps it free of randomness of its own. Workflow code's randomness comes
+  from the run's seed instead, the same on every replay.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered.
   The core fails a run of an unregistered workflow, or a step of an
   unregistered name, without activating the SDK.

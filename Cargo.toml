@@ -12,10 +12,20 @@ repository = "https://github.com/eriicafes/workflow-sdk-native"
 [workspace.dependencies]
 workflow-native-protocol = { path = "crates/protocol" }
 workflow-native-core = { path = "crates/core" }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
 ciborium = "0.2"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+hex = "0.4"
+hkdf = "0.12"
+rand_chacha = { version = "0.9", default-features = false }
+rand_core = { version = "0.9", default-features = false }
+# 0.8.2 needs Rust 1.87 without declaring it.
+ruzstd = { version = ">=0.8.0, <0.8.2", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = { version = "0.10", default-features = false }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

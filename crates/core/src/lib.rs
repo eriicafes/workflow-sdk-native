@@ -8,8 +8,14 @@
 //! no I/O and calls no user code, so it runs the same natively, behind the C
 //! ABI and in WebAssembly.
 //!
-//! The machine is not written yet; `spec/worker-protocol.md` describes what
-//! it does, and go-workflow's `worlds/core` is the reference behavior.
+//! The run's seed ([`seed`]), the payload envelope ([`envelope`]) and the
+//! errors the core writes ([`error`]) are written. The machine is not yet;
+//! `spec/worker-protocol.md` describes what it does, and go-workflow's
+//! `worlds/core` is the reference behavior.
+
+pub mod envelope;
+pub mod error;
+pub mod seed;
 
 pub use workflow_native_protocol as protocol;
 

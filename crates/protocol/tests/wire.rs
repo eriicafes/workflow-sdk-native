@@ -187,6 +187,7 @@ fn worker_messages_round_trip() {
             ..Default::default()
         },
         now: Timestamp(20),
+        entropy: Payload(vec![7; 32]),
         deployment_id: String::new(),
         capabilities: Default::default(),
         registry: Registry {

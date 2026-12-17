@@ -59,6 +59,10 @@ pub struct DeliveryStart {
     pub message: QueueMessage,
     /// The host's current time.
     pub now: Timestamp,
+    /// 32 random bytes from the host, which seed the core's nonces and
+    /// ephemeral keys when it encrypts payloads. Workflow code never sees
+    /// them: its randomness comes from the run's seed.
+    pub entropy: Payload,
     /// The deployment whose code the host runs; empty when the World has no
     /// deployments.
     #[serde(default)]
