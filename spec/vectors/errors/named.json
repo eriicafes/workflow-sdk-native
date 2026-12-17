@@ -1,0 +1,11 @@
+{
+  "name": "an Error with a class name",
+  "kind": "error",
+  "error": {
+    "type": "Error",
+    "name": "CorruptedEventLogError",
+    "message": "replay diverged three times"
+  },
+  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":-1},\"CorruptedEventLogError\",\"replay diverged three times\"]",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

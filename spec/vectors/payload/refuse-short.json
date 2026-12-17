@@ -1,0 +1,7 @@
+{
+  "name": "too short for a prefix",
+  "kind": "open",
+  "payload": "646576",
+  "error": "invalid",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

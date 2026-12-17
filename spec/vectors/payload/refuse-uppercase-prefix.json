@@ -1,0 +1,7 @@
+{
+  "name": "a prefix in the wrong case",
+  "kind": "open",
+  "payload": "4445564c5b315d",
+  "error": "invalid",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

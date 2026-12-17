@@ -1,0 +1,10 @@
+{
+  "name": "an Error without a name of its own",
+  "kind": "error",
+  "error": {
+    "type": "Error",
+    "message": "boom"
+  },
+  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":-1},\"Error\",\"boom\"]",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

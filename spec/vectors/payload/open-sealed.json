@@ -1,0 +1,8 @@
+{
+  "name": "sealed to the run's public key",
+  "kind": "open",
+  "runKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "payload": "656e637006c4068d9fe07bf47e1169a60162ada68dba7575a11bf44488acee27b4a56a7a09c7cf479a60cdd70b48fb9936d495ecabb890ff9ec72cb8c1305dcd09dbc931edcc056865ae5f1009",
+  "text": "[\"small\"]",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

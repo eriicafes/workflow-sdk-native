@@ -1,0 +1,10 @@
+{
+  "name": "a FatalError",
+  "kind": "error",
+  "error": {
+    "type": "FatalError",
+    "message": "Step \"charge\" exceeded max retries (3 retries)"
+  },
+  "text": "[[\"FatalError\",1],{\"message\":2,\"stack\":-1},\"Step \\\"charge\\\" exceeded max retries (3 retries)\"]",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

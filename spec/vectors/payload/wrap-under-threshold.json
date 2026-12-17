@@ -1,0 +1,9 @@
+{
+  "name": "text under 1 KiB is not compressed",
+  "kind": "wrap",
+  "text": "[\"small\"]",
+  "compression": "zstd",
+  "encryption": "none",
+  "outer": "devl",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

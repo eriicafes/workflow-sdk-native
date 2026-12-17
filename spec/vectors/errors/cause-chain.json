@@ -1,0 +1,20 @@
+{
+  "name": "a chain of three errors",
+  "kind": "error",
+  "error": {
+    "type": "Error",
+    "name": "A",
+    "message": "a",
+    "cause": {
+      "type": "Error",
+      "name": "B",
+      "message": "b",
+      "cause": {
+        "type": "FatalError",
+        "message": "c"
+      }
+    }
+  },
+  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":-1,\"cause\":4},\"A\",\"a\",[\"Error\",5],{\"name\":6,\"message\":7,\"stack\":-1,\"cause\":8},\"B\",\"b\",[\"FatalError\",9],{\"message\":10,\"stack\":-1},\"c\"]",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}

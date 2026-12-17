@@ -1,0 +1,7 @@
+{
+  "name": "devalue text",
+  "kind": "open",
+  "payload": "6465766c5b22736d616c6c225d",
+  "text": "[\"small\"]",
+  "source": "@workflow/core 5.13.0 and devalue 6.0.4"
+}
