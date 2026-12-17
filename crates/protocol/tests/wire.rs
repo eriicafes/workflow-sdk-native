@@ -287,3 +287,44 @@ fn variant_fields_are_camel_case() {
         json!({"type": "fireWait", "at": 1, "waitId": "wait_1"})
     );
 }
+
+#[test]
+fn results_are_tagged_ok_or_err() {
+    let ok = HostInput::EffectCompleted {
+        id: workflow_native_protocol::worker::EffectId(1),
+        result: Ok(WorldResult::Done),
+    };
+    assert_eq!(
+        serde_json::to_value(&ok).unwrap(),
+        json!({"type": "effectCompleted", "id": 1, "result": {"ok": "done"}})
+    );
+    let batch = WorldResult::QueuedBatch(vec![Err(WorldError {
+        code: WorldErrorCode::Conflict,
+        message: "taken".into(),
+        sentinel: String::new(),
+        conflicting_run_id: None,
+        retry_after: None,
+        step_id: None,
+    })]);
+    assert_eq!(
+        serde_json::to_value(&batch).unwrap(),
+        json!({"queuedBatch": [{"err": {"code": "conflict", "message": "taken"}}]})
+    );
+    round_trip(&batch);
+}
+
+#[test]
+fn times_read_from_whole_floats() {
+    use workflow_native_protocol::time::{Millis, Timestamp};
+
+    let mut float = Vec::new();
+    ciborium::into_writer(&1_742_984_115_076.0_f64, &mut float).unwrap();
+    let read: Timestamp = ciborium::from_reader(float.as_slice()).unwrap();
+    assert_eq!(read, Timestamp(1_742_984_115_076));
+    let read: Millis = serde_json::from_str("1500.0").unwrap();
+    assert_eq!(read, Millis(1500));
+
+    assert!(serde_json::from_str::<Timestamp>("1.5").is_err());
+    assert!(serde_json::from_str::<Millis>("-1").is_err());
+    assert!(serde_json::from_str::<Timestamp>("\"1\"").is_err());
+}

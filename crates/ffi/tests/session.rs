@@ -26,11 +26,12 @@ enum Step {
 }
 
 #[test]
-fn vectors_over_cbor_and_json() {
+fn vectors_over_each_format() {
     let vectors = vectors();
     assert!(!vectors.is_empty());
     for vector in &vectors {
         play(vector, Format::Cbor);
+        #[cfg(feature = "json")]
         play(vector, Format::Json);
     }
 }
@@ -67,6 +68,7 @@ fn vectors_over_the_c_abi() {
     }
 }
 
+#[cfg(feature = "json")]
 #[test]
 fn errors_leave_their_message_in_the_output() {
     let vector = &vectors()[0];
@@ -97,6 +99,8 @@ fn errors_leave_their_message_in_the_output() {
 #[test]
 fn invalid_arguments_are_refused() {
     assert!(wfn_delivery_new(7).is_null());
+    #[cfg(not(feature = "json"))]
+    assert!(wfn_delivery_new(1).is_null());
     // SAFETY: null sessions are allowed and nothing is read.
     unsafe {
         assert_eq!(wfn_delivery_next(std::ptr::null_mut()), 3);
@@ -113,6 +117,28 @@ fn invalid_arguments_are_refused() {
     }
 }
 
+#[test]
+fn times_written_as_floats_are_read() {
+    // cbor-x writes integers past 32 bits as floats.
+    let vector = &vectors()[0];
+    let mut start = ciborium::Value::serialized(&vector.start).unwrap();
+    let ciborium::Value::Map(fields) = &mut start else {
+        panic!("a start is a map")
+    };
+    let now = fields
+        .iter_mut()
+        .find(|(key, _)| key.as_text() == Some("now"))
+        .unwrap();
+    now.1 = ciborium::Value::Float(vector.start.now.0 as f64);
+    let mut session = Session::new(Format::Cbor);
+    assert_eq!(
+        session.start(&cbor(&start)),
+        Status::Ok,
+        "{}",
+        text(&session)
+    );
+}
+
 fn play(vector: &Vector, format: Format) {
     let name = &vector.name;
     let mut session = Session::new(format);
@@ -127,6 +153,7 @@ fn play(vector: &Vector, format: Format) {
             Step::Expect(want) => {
                 let next: Next = match format {
                     Format::Cbor => ciborium::from_reader(session.output()).unwrap(),
+                    #[cfg(feature = "json")]
                     Format::Json => serde_json::from_slice(session.output()).unwrap(),
                 };
                 assert_eq!(&next, want, "{name} ({format:?}): step {index}");
@@ -160,6 +187,7 @@ fn vectors() -> Vec<Vector> {
 fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
     match format {
         Format::Cbor => cbor(value),
+        #[cfg(feature = "json")]
         Format::Json => serde_json::to_vec(value).unwrap(),
     }
 }

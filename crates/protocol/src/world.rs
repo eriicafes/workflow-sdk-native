@@ -176,7 +176,7 @@ pub enum WorldResult {
     /// The result of `queue.queue`.
     Queued(QueueResult),
     /// The result of `queue.queueBatch`: one result per message.
-    QueuedBatch(Vec<Result<QueueResult, WorldError>>),
+    QueuedBatch(#[serde(with = "crate::result::list")] Vec<Result<QueueResult, WorldError>>),
     /// The result of `runs.encryptionKey`: the key, or `None` when the run is
     /// not encrypted.
     EncryptionKey(Option<crate::payload::Payload>),
@@ -232,6 +232,7 @@ pub struct EventResult {
 #[serde(rename_all = "camelCase")]
 pub struct EventBatchResult {
     /// One result per event, in order.
+    #[serde(with = "crate::result::list")]
     pub results: Vec<Result<EventResult, WorldError>>,
     /// The events in the slots an in-band batch skipped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

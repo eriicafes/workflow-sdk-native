@@ -28,9 +28,10 @@ Taken on 2026-12-17 on a 4-core 2.3 GHz Xeon, with the release module
 vectors (94 calls). The Go benchmarks replay a step delivery against
 go-workflow's test World (8 calls).
 
-Module size: 1,260,442 bytes, 406,883 gzipped and 308,650 with brotli.
-Without the JSON format it is 864,389 bytes. `opt-level` "s" and "z" save
-6% and 15% of the raw size, but make calls 25% and 100% slower.
+Module size: 870,895 bytes, 306,116 gzipped and 239,311 with brotli. With
+the `json` feature it is 1,260,442 bytes, 308,650 with brotli; the JSON rows
+below are from that build. `opt-level` "s" and "z" save 6% and 15% of the
+raw size, but make calls 25% and 100% slower.
 
 | | Node 22 | Bun 1.4 | workerd | Go 1.26, wazero 1.12 | Native |
 |---|---|---|---|---|---|
@@ -54,4 +55,4 @@ What they show:
   over the network, so the core adds little to a delivery.
 - In JavaScript, JSON costs about as much as CBOR, and less in Bun.
 - cbor-x writes integers past 32 bits, such as millisecond timestamps, as
-  floats, which the core refuses. The probe writes them as BigInts.
+  floats. The core reads timestamps and durations written that way.

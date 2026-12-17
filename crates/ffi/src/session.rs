@@ -17,15 +17,19 @@ use workflow_native_core::protocol::worker::{DeliveryStart, HostMessage};
 pub enum Format {
     /// CBOR, the format hosts use.
     Cbor,
-    /// JSON, for debugging and for hosts without a CBOR codec.
+    /// JSON, for debugging and for hosts without a CBOR codec. Only with
+    /// the `json` feature.
+    #[cfg(feature = "json")]
     Json,
 }
 
 impl Format {
-    /// Returns the format a C caller names: 0 is CBOR, 1 is JSON.
+    /// Returns the format a C caller names: 0 is CBOR, 1 is JSON when the
+    /// `json` feature is on.
     pub fn from_code(code: u32) -> Option<Self> {
         match code {
             0 => Some(Format::Cbor),
+            #[cfg(feature = "json")]
             1 => Some(Format::Json),
             _ => None,
         }
@@ -131,6 +135,7 @@ impl Session {
     fn decode<T: DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {
         let decoded = match self.format {
             Format::Cbor => cbor4ii::serde::from_slice(input).map_err(|error| error.to_string()),
+            #[cfg(feature = "json")]
             Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
         };
         decoded.map_err(|error| (Status::Decode, error))
@@ -140,6 +145,7 @@ impl Session {
 fn encode<T: Serialize>(format: Format, value: &T, output: &mut Vec<u8>) -> Result<(), String> {
     match format {
         Format::Cbor => cbor4ii::serde::to_writer(output, value).map_err(|error| error.to_string()),
+        #[cfg(feature = "json")]
         Format::Json => serde_json::to_writer(output, value).map_err(|error| error.to_string()),
     }
 }

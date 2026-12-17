@@ -193,6 +193,7 @@ pub enum HostInput {
         /// The effect.
         id: EffectId,
         /// Its result.
+        #[serde(with = "crate::result")]
         result: Result<WorldResult, WorldError>,
     },
     /// The workflow ran as far as it could.
@@ -260,6 +261,7 @@ pub enum Job {
         /// The step.
         step_id: StepId,
         /// Its return value, or its error.
+        #[serde(with = "crate::result")]
         result: Result<EncodedValue, EncodedValue>,
     },
     /// A wait is due.

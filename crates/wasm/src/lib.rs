@@ -5,6 +5,7 @@
 //! and the versions) over linear memory, plus `wfn_alloc` and `wfn_free`, so
 //! a host can place its input in the module's memory. It needs no JavaScript
 //! glue and no imports, and loads the same in every runtime. A panic traps.
+//! It speaks CBOR only, unless built with the `json` feature.
 
 pub use workflow_native_ffi::*;
 

@@ -3,7 +3,8 @@
 //!
 //! A host drives one delivery per session:
 //!
-//! 1. `wfn_delivery_new` creates a session in a format (0 CBOR, 1 JSON).
+//! 1. `wfn_delivery_new` creates a session in a format (0 CBOR, or 1 JSON
+//!    when built with the `json` feature).
 //! 2. `wfn_delivery_start` starts it from an encoded `DeliveryStart`.
 //! 3. The host reads the output (`wfn_delivery_output`,
 //!    `wfn_delivery_output_len`), an encoded `Next`, does what it asks and
@@ -41,7 +42,8 @@ pub extern "C" fn wfn_spec_version() -> u32 {
 }
 
 /// Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
-/// for JSON. Returns null for another format. Free it with
+/// for JSON when the library is built with JSON. Returns null for another
+/// format. Free it with
 /// `wfn_delivery_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn wfn_delivery_new(format: u32) -> *mut Session {

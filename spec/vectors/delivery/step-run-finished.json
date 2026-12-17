@@ -54,7 +54,7 @@
           "type": "effectCompleted",
           "id": 1,
           "result": {
-            "Ok": {
+            "ok": {
               "run": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",

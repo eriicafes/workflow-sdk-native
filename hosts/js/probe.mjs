@@ -6,21 +6,6 @@
 import { decode as cborDecode, encode as cborEncode } from "cbor-x";
 import { CBOR, Instance, JSON_FORMAT } from "./core.mjs";
 
-// cbor-x writes integers past 32 bits, such as millisecond timestamps, as
-// floats, which the core refuses; as BigInts it writes them as integers.
-const cborInput = (value) => cborEncode(withBigInts(value));
-
-function withBigInts(value) {
-  if (typeof value === "number") return Number.isInteger(value) && Math.abs(value) > 0xffffffff ? BigInt(value) : value;
-  if (Array.isArray(value)) return value.map(withBigInts);
-  if (value && typeof value === "object") {
-    const out = {};
-    for (const key in value) out[key] = withBigInts(value[key]);
-    return out;
-  }
-  return value;
-}
-
 const text = new TextEncoder();
 const untext = new TextDecoder();
 
@@ -41,27 +26,32 @@ export async function probe(module, vectors, { clock, settle = async () => {}, b
   const calls = scripts.reduce((sum, script) => sum + 1 + script.sends.length, 0);
   const encoded = {
     json: scripts.map((s) => ({ start: text.encode(JSON.stringify(s.start)), sends: s.sends.map((m) => text.encode(JSON.stringify(m))) })),
-    cbor: scripts.map((s) => ({ start: cborInput(s.start), sends: s.sends.map((m) => cborInput(m)) })),
+    cbor: scripts.map((s) => ({ start: cborEncode(s.start), sends: s.sends.map((m) => cborEncode(m)) })),
   };
 
   await settle();
   t = clock();
-  replay(instance, encoded.json.slice(0, 1), JSON_FORMAT);
+  replay(instance, encoded.cbor.slice(0, 1), CBOR);
   await settle();
   result.firstDeliveryMs = clock() - t;
 
+  // The module speaks JSON only when built with it.
+  const json = supports(instance, JSON_FORMAT);
+  result.formats = json ? ["cbor", "json"] : ["cbor"];
+
   // Bytes already encoded: the core's own cost.
-  result.coreJsonUsPerCall = await perCall(() => replay(instance, encoded.json, JSON_FORMAT), calls, { clock, settle, budgetMs });
+  if (json) result.coreJsonUsPerCall = await perCall(() => replay(instance, encoded.json, JSON_FORMAT), calls, { clock, settle, budgetMs });
   result.coreCborUsPerCall = await perCall(() => replay(instance, encoded.cbor, CBOR), calls, { clock, settle, budgetMs });
 
   // Encoding each input and decoding each output too, as a host does.
-  result.hostJsonUsPerCall = await perCall(
-    () => replayObjects(instance, scripts, JSON_FORMAT, (v) => text.encode(JSON.stringify(v)), (b) => JSON.parse(untext.decode(b))),
-    calls,
-    { clock, settle, budgetMs },
-  );
+  if (json)
+    result.hostJsonUsPerCall = await perCall(
+      () => replayObjects(instance, scripts, JSON_FORMAT, (v) => text.encode(JSON.stringify(v)), (b) => JSON.parse(untext.decode(b))),
+      calls,
+      { clock, settle, budgetMs },
+    );
   result.hostCborUsPerCall = await perCall(
-    () => replayObjects(instance, scripts, CBOR, cborInput, cborDecode),
+    () => replayObjects(instance, scripts, CBOR, cborEncode, cborDecode),
     calls,
     { clock, settle, budgetMs },
   );
@@ -78,6 +68,13 @@ export async function probe(module, vectors, { clock, settle = async () => {}, b
     ));
   result.callsPerRound = calls;
   return result;
+}
+
+function supports(instance, format) {
+  const handle = instance.exports.wfn_delivery_new(format);
+  if (handle === 0) return false;
+  instance.exports.wfn_delivery_free(handle);
+  return true;
 }
 
 function replay(instance, scripts, format) {

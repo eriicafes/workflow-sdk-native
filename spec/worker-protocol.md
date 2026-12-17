@@ -55,7 +55,7 @@ functions from a module with no imports. One session holds one delivery:
 
 | Call | Does |
 |---|---|
-| `wfn_delivery_new(format)` | Creates a session. Format 0 is CBOR, 1 JSON. |
+| `wfn_delivery_new(format)` | Creates a session. Format 0 is CBOR, and 1 JSON in a build with the `json` feature; another format gives null. |
 | `wfn_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
 | `wfn_delivery_send(session, input, len)` | Answers with a `HostMessage`. |
 | `wfn_delivery_next(session)` | Writes the current `Next` again. |
@@ -72,9 +72,9 @@ functions from a module with no imports. One session holds one delivery:
   session holds no delivery. In wasm a panic traps instead.
 - Input buffers stay the caller's. The output belongs to the session and
   stays valid until its next call.
-- Integers cross as CBOR integers, timestamps included. A host whose
-  encoder writes large integers as floats (cbor-x does past 32 bits)
-  converts them first, or uses JSON.
+- The C library is built with JSON and the wasm module without it, which
+  makes the module a third smaller. Build `workflow-native-wasm` with the
+  `json` feature for a module that speaks JSON too.
 - Commands cross one per call. A call costs decoding its message and
   encoding the next, not the crossing, which takes nanoseconds, so batching
   them would save nothing.
@@ -321,10 +321,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Child runs and `start` from workflows.** The SDK starts child runs inside
   a step. Next to settle: whether the core needs a command for them, or they
   stay an SDK-level step.
-- **Module size.** The wasm module is 1.26 MB, 309 KB with brotli. JSON
-  support is a third of it, so a build with one format would be about
-  860 KB. Decide whether JS hosts take JSON or CBOR, and whether to ship one
-  format per build.
 - **Decoding cost.** A call costs its message's decoding, and serde's
   flattened and internally tagged enums buffer each message before decoding
   it. Cheaper wire shapes would matter once flow deliveries replay long
@@ -333,5 +329,3 @@ bytes differ where the SDK would have shared equal strings between the two.
   The SDK has none today.
 - **Telemetry.** Spans and step latency telemetry: which the core computes
   and which the host records.
-- **`Result` encoding.** Results serialize as serde's `{"Ok": ...}` and
-  `{"Err": ...}`. Decide whether to keep that or switch to tagged fields.

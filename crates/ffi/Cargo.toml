@@ -10,15 +10,22 @@ repository.workspace = true
 [lib]
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["json"]
+# The JSON format (1) beside CBOR (0). It is a third of the wasm module's
+# size, so the wasm build leaves it out unless asked.
+json = ["dep:serde_json"]
+
 [dependencies]
 cbor4ii.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 workflow-native-core.workspace = true
 workflow-native-protocol.workspace = true
 
 [dev-dependencies]
 ciborium.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

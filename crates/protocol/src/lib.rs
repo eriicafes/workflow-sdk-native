@@ -20,6 +20,7 @@ pub mod event;
 pub mod ids;
 pub mod payload;
 pub mod queue;
+pub mod result;
 pub mod status;
 pub mod time;
 pub mod value;

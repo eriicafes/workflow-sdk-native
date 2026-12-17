@@ -29,7 +29,8 @@ uint32_t wfn_protocol_version(void);
 uint32_t wfn_spec_version(void);
 
 // Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
-// for JSON. Returns null for another format. Free it with
+// for JSON when the library is built with JSON. Returns null for another
+// format. Free it with
 // `wfn_delivery_free`.
 WfnSession *wfn_delivery_new(uint32_t format);
 

@@ -135,7 +135,9 @@ Across the C ABI and WebAssembly, every message is CBOR. JSON is supported for
 debugging and test vectors. In both, field names are camelCase and enum values
 are snake_case. Bytes are CBOR byte strings, or standard base64 strings in
 JSON. Timestamps are Unix milliseconds as integers, and durations are
-milliseconds.
+milliseconds. Readers also accept a timestamp or duration written as a float
+with no fractional part, since some CBOR encoders (cbor-x) write integers
+past 32 bits as floats. A `Result` is `{"ok": value}` or `{"err": error}`.
 
 A host that talks to a World over go-workflow's World RPC, or stores events
 itself, converts timestamps to that World's representation.

@@ -151,10 +151,10 @@ type HostInput struct {
 	Outcome *StepOutcome `cbor:"outcome,omitempty"`
 }
 
-// WorldReply is a World call's result: Ok or Err.
+// WorldReply is a World call's result: ok or err.
 type WorldReply struct {
-	Ok  any         `cbor:"Ok,omitempty"`
-	Err *WorldError `cbor:"Err,omitempty"`
+	Ok  any         `cbor:"ok,omitempty"`
+	Err *WorldError `cbor:"err,omitempty"`
 }
 
 // WorldError is a failed World call.

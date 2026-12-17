@@ -55,7 +55,7 @@
           "type": "effectCompleted",
           "id": 1,
           "result": {
-            "Ok": {
+            "ok": {
               "run": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
@@ -103,7 +103,7 @@
           "type": "effectCompleted",
           "id": 2,
           "result": {
-            "Ok": {
+            "ok": {
               "events": {
                 "data": [
                   {
@@ -197,7 +197,7 @@
           "type": "effectCompleted",
           "id": 3,
           "result": {
-            "Ok": {
+            "ok": {
               "encryptionKey": null
             }
           }
@@ -239,7 +239,7 @@
           "type": "effectCompleted",
           "id": 4,
           "result": {
-            "Ok": {
+            "ok": {
               "event": {
                 "event": {
                   "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -287,7 +287,7 @@
           "type": "effectCompleted",
           "id": 5,
           "result": {
-            "Ok": {
+            "ok": {
               "queued": {}
             }
           }
