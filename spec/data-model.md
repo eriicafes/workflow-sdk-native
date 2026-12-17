@@ -66,8 +66,9 @@ one generator, so every replay draws the same values in the same order:
 - A hook token is 21 characters of Nano ID's URL alphabet, read from the end
   of 34 drawn bytes, each byte the floor of a value times 256, masked to 6
   bits.
-- Random bytes for workflow code are drawn the same way, interleaved with the
-  above in the order the code asks.
+- Workflow code's random values are the generator's values themselves, as
+  `Math.random` returns them, and its random bytes are drawn as above,
+  interleaved with the IDs in the order the code asks.
 - A run with a start hook reserves the start hook's ID, `hook_` and the run
   ID's ULID. A hook that draws that ID draws again.
 - Every value comes from the JavaScript libraries the Workflow SDK uses:

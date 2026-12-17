@@ -51,6 +51,14 @@ WfnStatus wfn_delivery_start(WfnSession *session, const uint8_t *input, size_t l
 // As for `wfn_delivery_start`.
 WfnStatus wfn_delivery_send(WfnSession *session, const uint8_t *input, size_t len);
 
+// Sends the encoded `Command` at `input`, `len` bytes long, of the workflow
+// the delivery has activated, and writes the `CommandReply` to the output.
+//
+// # Safety
+//
+// As for `wfn_delivery_start`.
+WfnStatus wfn_delivery_command(WfnSession *session, const uint8_t *input, size_t len);
+
 // Writes the delivery's current `Next` to the output again.
 //
 // # Safety

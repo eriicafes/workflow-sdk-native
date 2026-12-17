@@ -76,9 +76,10 @@ type Command struct {
 	DisposeHook *CommandDisposeHook `cbor:"-"`
 	// Change the run's attributes.
 	SetAttributes *CommandSetAttributes `cbor:"-"`
-	// Draw random bytes from the run's seed. Workflow code's randomness,
-	// IDs and tokens all come from one generator, so draws must go through
-	// the machine in order.
+	// Draw values in [0, 1) from the run's seed, as `Math.random` does in
+	// the Workflow SDK. Workflow code's randomness, IDs and tokens all come
+	// from one generator, so draws must go through the machine in order. A
+	// random byte is the floor of a value times 256.
 	Random *CommandRandom `cbor:"-"`
 }
 
@@ -189,8 +190,8 @@ type CommandSetAttributes struct {
 }
 
 type CommandRandom struct {
-	// How many bytes.
-	Len uint32 `cbor:"len"`
+	// How many values.
+	Count uint32 `cbor:"count"`
 }
 
 // CommandReply is the machine's answer to a Command.
@@ -201,14 +202,14 @@ type CommandReply struct {
 	WaitScheduled *CommandReplyWaitScheduled `cbor:"-"`
 	// The hook's ID and the token it claims.
 	HookCreated *CommandReplyHookCreated `cbor:"-"`
-	// The drawn bytes.
+	// The drawn values.
 	Random *CommandReplyRandom `cbor:"-"`
 	// The command was accepted.
 	Ok *CommandReplyOk `cbor:"-"`
 	// The command does not match what the run's log recorded at this point,
 	// so workflow code is not deterministic or changed under a running run.
-	// The SDK stops running workflow code and yields; the machine ends the
-	// delivery with a recovery.
+	// The SDK stops running workflow code and yields; the machine replays
+	// again from a fresh read of the log.
 	Diverged *CommandReplyDiverged `cbor:"-"`
 }
 
@@ -297,8 +298,8 @@ type CommandReplyHookCreated struct {
 }
 
 type CommandReplyRandom struct {
-	// The bytes.
-	Bytes Payload `cbor:"bytes"`
+	// The values, in draw order.
+	Values []float64 `cbor:"values"`
 }
 
 type CommandReplyOk struct {
@@ -471,6 +472,9 @@ type EventPage struct {
 	Data []Event `cbor:"data"`
 	// Continues with the next page; `None` on the last.
 	Cursor *string `cbor:"cursor,omitempty"`
+	// The run's in-band count as of the read, which covers every event the
+	// page returns. A flow fences its writes with the first page's.
+	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
 }
 
 // EventResult is the result of appending one event.
@@ -1870,7 +1874,6 @@ var fieldKinds = map[string]map[string]string{
 	"Activation":                      {"run": "object:RunInfo"},
 	"AttrSetData":                     {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
 	"CommandCreateHook":               {"metadata": "bytes", "tokenRetentionUntil": "time"},
-	"CommandReplyRandom":              {"bytes": "bytes"},
 	"CommandScheduleStep":             {"input": "bytes"},
 	"CommandSetAttributes":            {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                    {"until": "time"},

@@ -70,6 +70,12 @@ the SDK's step handler (`runtime/spec9/step-handler.js` and
 `step-executor.js` in `@workflow/core` 5.13.0), with the error payloads the
 core writes made by the SDK's own serializer.
 
+The `flow-*` vectors come from the SDK's flow delivery
+(`runtime/spec9/delivery.js`). Their step IDs and random values are drawn
+with the SDK's own generators, seeded as the SDK seeds a run, and the
+errors the core writes are built with the SDK's error classes and
+serializer.
+
 ### Seed vectors
 
 A seed vector names a run and lists the draws its seed makes, in order. Each
@@ -155,3 +161,17 @@ order they are written, and an optional `cause`, itself an error.
 - **The Rust core**: a test in `crates/core` runs every vector.
 - **Bindings**: each runs the wire, seed, payload and error vectors against its own
   code, and the delivery vectors through its C ABI or wasm build.
+
+## Upstream tests not converted
+
+Upstream tests that have no vector, by topic, and why. A topic is listed
+once its vectors are converted.
+
+### Flows, divergence and fencing
+
+| Test | Why |
+|---|---|
+| go-workflow `runtime_test.go` `TestReplayDivergenceRequeuesTheDivergedStepDelivery` | go-workflow queues a recovery delivery after a divergence; the core replays again in place from a fresh read, as the SDK does (`flow-divergence-recovers`). |
+| go-workflow `runtime_test.go` `TestCompensationDeliveryErrors` | Rollbacks are go-workflow's own; the SDK has none. |
+| go-workflow `runtime_test.go` `TestSelectKeepsTheFirstPromiseToSettleAcrossReplays`, `TestDoneGivesTheSameAnswerOnEveryReplay`, `TestThenSettlesANilCallbackResultWithAnError` | Promise combinators are the language SDK's; the core sees only the commands they send. |
+| go-workflow `runtime_test.go` `TestFirstDeliveryOfARunReplaysWithoutReadingTheLog`, `TestFirstDeliveryOfAnOldMessageReadsTheLog` | A first delivery that skips reading the log is an optimization the core doesn't make yet; every flow reads the run and its log. |

@@ -10,7 +10,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_core::delivery::Delivery;
-use workflow_native_core::protocol::worker::{DeliveryStart, HostMessage};
+use workflow_native_core::protocol::worker::{Command, DeliveryStart, HostMessage, Next};
 
 /// How messages are encoded across the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,13 +78,13 @@ impl Session {
             }
             let start: DeliveryStart = session.decode(input)?;
             session.delivery = Some(Delivery::start(start));
-            Ok(())
+            session.next()
         })
     }
 
     /// Writes the machine's [`Next`] to the output again.
     pub fn current(&mut self) -> Status {
-        self.guard(|_| Ok(()))
+        self.guard(Self::next)
     }
 
     /// Answers the machine with an encoded [`HostMessage`].
@@ -94,6 +94,21 @@ impl Session {
             let delivery = session.delivery.as_mut().ok_or_else(not_started)?;
             delivery
                 .send(message)
+                .map_err(|error| (Status::Protocol, error.to_string()))?;
+            session.next()
+        })
+    }
+
+    /// Sends the machine an encoded [`Command`] of the workflow it has
+    /// activated, and writes its [`CommandReply`] to the output.
+    ///
+    /// [`CommandReply`]: workflow_native_core::protocol::worker::CommandReply
+    pub fn command(&mut self, input: &[u8]) -> Status {
+        self.guard(|session| {
+            let command: Command = session.decode(input)?;
+            let delivery = session.delivery.as_mut().ok_or_else(not_started)?;
+            delivery
+                .command(command)
                 .map_err(|error| (Status::Protocol, error.to_string()))
         })
     }
@@ -103,20 +118,17 @@ impl Session {
         &self.output
     }
 
-    /// Runs a call, then writes the machine's next request, or the error, to
-    /// the output. A panic drops the delivery.
-    fn guard(&mut self, call: impl FnOnce(&mut Self) -> Result<(), (Status, String)>) -> Status {
+    /// Runs a call and writes what it returns, or its error, to the output.
+    /// A panic drops the delivery.
+    fn guard<T: Serialize>(
+        &mut self,
+        call: impl FnOnce(&mut Self) -> Result<T, (Status, String)>,
+    ) -> Status {
         let result = catch_unwind(AssertUnwindSafe(|| {
-            call(self)?;
-            let delivery = self.delivery.as_ref().ok_or_else(not_started)?;
-            let next = delivery.next();
+            let value = call(self)?;
             self.output.clear();
-            encode(self.format, &next, &mut self.output).map_err(|error| {
-                (
-                    Status::Decode,
-                    format!("encoding the next request: {error}"),
-                )
-            })
+            encode(self.format, &value, &mut self.output)
+                .map_err(|error| (Status::Decode, format!("encoding the output: {error}")))
         }));
         match result {
             Ok(Ok(())) => Status::Ok,
@@ -130,6 +142,11 @@ impl Session {
                 Status::Panic
             }
         }
+    }
+
+    fn next(&mut self) -> Result<Next, (Status, String)> {
+        let delivery = self.delivery.as_ref().ok_or_else(not_started)?;
+        Ok(delivery.next())
     }
 
     fn decode<T: DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {

@@ -6,10 +6,10 @@ use std::fs;
 use serde::Deserialize;
 use workflow_native_ffi::session::{Format, Session, Status};
 use workflow_native_ffi::{
-    wfn_delivery_free, wfn_delivery_new, wfn_delivery_next, wfn_delivery_output,
-    wfn_delivery_output_len, wfn_delivery_send, wfn_delivery_start,
+    wfn_delivery_command, wfn_delivery_free, wfn_delivery_new, wfn_delivery_next,
+    wfn_delivery_output, wfn_delivery_output_len, wfn_delivery_send, wfn_delivery_start,
 };
-use workflow_native_protocol::worker::{DeliveryStart, HostMessage, Next};
+use workflow_native_protocol::worker::{Command, CommandReply, DeliveryStart, HostMessage, Next};
 
 #[derive(Deserialize)]
 struct Vector {
@@ -19,10 +19,18 @@ struct Vector {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(untagged)]
 enum Step {
-    Expect(Next),
-    Send(HostMessage),
+    Expect {
+        expect: Next,
+    },
+    Send {
+        send: HostMessage,
+    },
+    Command {
+        command: Command,
+        reply: CommandReply,
+    },
 }
 
 #[test]
@@ -48,18 +56,29 @@ fn vectors_over_the_c_abi() {
             assert_eq!(wfn_delivery_start(session, start.as_ptr(), start.len()), 0);
             for (index, step) in vector.script.iter().enumerate() {
                 match step {
-                    Step::Expect(want) => {
+                    Step::Expect { expect } => {
                         let output = std::slice::from_raw_parts(
                             wfn_delivery_output(session),
                             wfn_delivery_output_len(session),
                         );
                         let next: Next = ciborium::from_reader(output).unwrap();
-                        assert_eq!(&next, want, "{name}: step {index}");
+                        assert_eq!(&next, expect, "{name}: step {index}");
                     }
-                    Step::Send(message) => {
-                        let input = cbor(message);
+                    Step::Send { send } => {
+                        let input = cbor(send);
                         let status = wfn_delivery_send(session, input.as_ptr(), input.len());
                         assert_eq!(status, 0, "{name}: step {index}");
+                    }
+                    Step::Command { command, reply } => {
+                        let input = cbor(command);
+                        let status = wfn_delivery_command(session, input.as_ptr(), input.len());
+                        assert_eq!(status, 0, "{name}: step {index}");
+                        let output = std::slice::from_raw_parts(
+                            wfn_delivery_output(session),
+                            wfn_delivery_output_len(session),
+                        );
+                        let got: CommandReply = ciborium::from_reader(output).unwrap();
+                        assert_eq!(&got, reply, "{name}: step {index}");
                     }
                 }
             }
@@ -150,16 +169,23 @@ fn play(vector: &Vector, format: Format) {
     );
     for (index, step) in vector.script.iter().enumerate() {
         match step {
-            Step::Expect(want) => {
-                let next: Next = match format {
-                    Format::Cbor => ciborium::from_reader(session.output()).unwrap(),
-                    #[cfg(feature = "json")]
-                    Format::Json => serde_json::from_slice(session.output()).unwrap(),
-                };
-                assert_eq!(&next, want, "{name} ({format:?}): step {index}");
+            Step::Expect { expect } => {
+                let next: Next = decode(format, session.output());
+                assert_eq!(&next, expect, "{name} ({format:?}): step {index}");
             }
-            Step::Send(message) => {
-                let status = session.send(&encode(format, message));
+            Step::Command { command, reply } => {
+                let status = session.command(&encode(format, command));
+                assert_eq!(
+                    status,
+                    Status::Ok,
+                    "{name}: step {index}: {}",
+                    text(&session)
+                );
+                let got: CommandReply = decode(format, session.output());
+                assert_eq!(&got, reply, "{name} ({format:?}): step {index}");
+            }
+            Step::Send { send } => {
+                let status = session.send(&encode(format, send));
                 assert_eq!(
                     status,
                     Status::Ok,
@@ -189,6 +215,14 @@ fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
         Format::Cbor => cbor(value),
         #[cfg(feature = "json")]
         Format::Json => serde_json::to_vec(value).unwrap(),
+    }
+}
+
+fn decode<T: serde::de::DeserializeOwned>(format: Format, bytes: &[u8]) -> T {
+    match format {
+        Format::Cbor => ciborium::from_reader(bytes).unwrap(),
+        #[cfg(feature = "json")]
+        Format::Json => serde_json::from_slice(bytes).unwrap(),
     }
 }
 

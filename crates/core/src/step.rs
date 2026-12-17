@@ -6,9 +6,11 @@
 //! do, writes `step_started`, has the SDK run the step, writes the outcome,
 //! and queues a flow to consume it. Every write is out-of-band.
 
-use crate::delivery::{Action, call_failed, iso_8601, redeliver_after, retry, wake_message};
+use crate::delivery::{
+    Action, call_failed, iso_8601, redeliver_after, retry, wake_message, wrap_payload,
+};
 use crate::devalue::Spliceable;
-use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::ErrorRecord;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{Event, EventKind, NewEvent, StepResultData, StepStartedData};
@@ -33,8 +35,6 @@ pub const STALL_WINDOW: i64 = 60 * 60 * 1000;
 /// How long after a failed attempt its retry is due, when the error named no
 /// time.
 pub const DEFAULT_RETRY_DELAY: i64 = 1000;
-/// The spec version from which a run's payloads are compressed.
-const SPEC_VERSION_COMPRESSION: u32 = 5;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 /// How long a queue keeps the message of a step with retries, and of one
 /// without.
@@ -200,7 +200,7 @@ impl StepDelivery {
                 Some(Ok(WorldResult::Event(result))) => {
                     let run = self.run.as_ref().expect("the run was read");
                     self.state = State::Running { attempt };
-                    Action::RunStep(StepInvocation {
+                    Action::RunStep(Box::new(StepInvocation {
                         run: RunInfo {
                             run_id: run.run_id.clone(),
                             workflow_name: run.workflow_name.clone(),
@@ -214,7 +214,7 @@ impl StepDelivery {
                         max_attempts: self.max_retries + 1,
                         started_at: first_started_at.unwrap_or(result.event.created_at),
                         inline: false,
-                    })
+                    }))
                 }
                 Some(Err(error)) => match error.sentinel.as_str() {
                     "throttled" | "too_early" => {
@@ -556,18 +556,7 @@ impl StepDelivery {
     /// Wraps devalue text in the run's envelope.
     fn wrap(&mut self, text: &[u8]) -> Payload {
         let run = self.run.as_ref().expect("the run was read");
-        let compression = if run.spec_version >= SPEC_VERSION_COMPRESSION {
-            Compression::Zstd
-        } else {
-            Compression::None
-        };
-        let encryption = self.keys.as_ref().map_or(Encryption::None, Encryption::Run);
-        Payload(envelope::wrap(
-            text,
-            compression,
-            encryption,
-            &mut self.entropy,
-        ))
+        wrap_payload(run, self.keys.as_ref(), &mut self.entropy, text)
     }
 
     fn step_events(&self) -> impl Iterator<Item = &Event> {

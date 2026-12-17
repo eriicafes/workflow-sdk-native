@@ -19,7 +19,8 @@ use workflow_native_protocol::worker::{
     InlinePolicy, Job, Next, RegisteredStep, Registry, RunInfo, StepOutcome, WorkflowYield,
 };
 use workflow_native_protocol::world::{
-    EventsCreateInput, EventsCreateOptions, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    EventPage, EventsCreateInput, EventsCreateOptions, WorldCall, WorldError, WorldErrorCode,
+    WorldResult,
 };
 use workflow_native_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
 
@@ -147,6 +148,11 @@ fn events_round_trip() {
     });
     created.correlation_id.clear();
     round_trip(&created);
+    round_trip(&WorldResult::Events(EventPage {
+        data: vec![created],
+        cursor: None,
+        in_band_count: Some(3),
+    }));
 }
 
 #[test]
@@ -226,6 +232,10 @@ fn worker_messages_round_trip() {
     round_trip(&CommandReply::HookCreated {
         hook_id: HookId::from("hook_01J"),
         token: "tok".into(),
+    });
+    round_trip(&Command::Random { count: 2 });
+    round_trip(&CommandReply::Random {
+        values: vec![0.25, 0.8125],
     });
     round_trip(&HostMessage {
         now: Timestamp(30),

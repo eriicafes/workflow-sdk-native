@@ -46,7 +46,7 @@ type Instance struct {
 	module api.Module
 	memory api.Memory
 	fns    struct {
-		new, start, send, next, output, outputLen, free, alloc, dealloc api.Function
+		new, start, send, command, next, output, outputLen, free, alloc, dealloc api.Function
 	}
 	// input is a buffer in the module's memory that inputs are written to,
 	// grown as needed.
@@ -66,6 +66,7 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 		"wfn_delivery_new":        &instance.fns.new,
 		"wfn_delivery_start":      &instance.fns.start,
 		"wfn_delivery_send":       &instance.fns.send,
+		"wfn_delivery_command":    &instance.fns.command,
 		"wfn_delivery_next":       &instance.fns.next,
 		"wfn_delivery_output":     &instance.fns.output,
 		"wfn_delivery_output_len": &instance.fns.outputLen,
@@ -125,6 +126,12 @@ func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, e
 // encoded Next.
 func (s *Session) Send(ctx context.Context, message []byte) ([]byte, error) {
 	return s.call(ctx, s.instance.fns.send, message)
+}
+
+// Command answers a Command the workflow sent while an Activate is
+// outstanding, and returns the encoded CommandReply.
+func (s *Session) Command(ctx context.Context, command []byte) ([]byte, error) {
+	return s.call(ctx, s.instance.fns.command, command)
 }
 
 // Free frees the session.

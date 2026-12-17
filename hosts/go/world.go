@@ -56,6 +56,10 @@ func dispatch(ctx context.Context, world worlds.World, request WorldCall) (World
 		if page.HasMore {
 			result.Cursor = &page.Cursor
 		}
+		if page.Snapshot.InBandCount > 0 {
+			count := uint64(page.Snapshot.InBandCount)
+			result.InBandCount = &count
+		}
 		return WorldResult{Events: &result}, nil
 	case request.EventsCreate != nil:
 		result, err := createEvent(ctx, world, request.EventsCreate.Input)
@@ -152,11 +156,14 @@ func worldError(err error) *WorldError {
 	var throttle *worlds.ThrottleError
 	var early *worlds.TooEarlyError
 	var expired *worlds.RunExpiredError
+	var superseded *worlds.InBandSupersededError
 	switch {
 	case errors.As(err, &throttle):
 		failure.Code, failure.Sentinel, failure.RetryAfter = "resource_exhausted", "throttled", millis(throttle.After)
 	case errors.As(err, &early):
 		failure.Code, failure.Sentinel, failure.RetryAfter = "too_early", "too_early", millis(early.RetryAfter)
+	case errors.As(err, &superseded):
+		failure.Code, failure.Sentinel = "conflict", "in_band_superseded"
 	case errors.As(err, &expired):
 		failure.Code, failure.Sentinel = "conflict", "run_expired"
 	case errors.Is(err, worlds.ErrRunNotFound):

@@ -8,13 +8,21 @@
 
 use std::fmt;
 
+use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use crate::flow::FlowDelivery;
+use crate::protocol::entities::Run;
+use crate::protocol::payload::Payload;
 use crate::protocol::queue::QueueMessage;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput, HostMessage, Next, StepInvocation,
+    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput,
+    HostMessage, Next, StepInvocation,
 };
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
+
+/// The spec version from which a run's payloads are compressed.
+const SPEC_VERSION_COMPRESSION: u32 = 5;
 
 /// One delivery's machine.
 pub struct Delivery {
@@ -40,12 +48,14 @@ impl std::error::Error for ProtocolError {}
 /// What a delivery's machine asks for next, before effect IDs are assigned.
 pub(crate) enum Action {
     Effects(Vec<WorldCall>),
-    RunStep(StepInvocation),
+    Activate(Activation),
+    RunStep(Box<StepInvocation>),
     Done(DeliveryOutcome),
 }
 
 enum Machine {
     Step(Box<StepDelivery>),
+    Flow(Box<FlowDelivery>),
     Done,
 }
 
@@ -61,10 +71,10 @@ impl Delivery {
             );
             (Machine::Done, retry(message))
         } else if start.message.step_id.is_none() {
-            (
-                Machine::Done,
-                retry("flow deliveries are not implemented yet"),
-            )
+            match FlowDelivery::start(start) {
+                Ok((machine, action)) => (Machine::Flow(Box::new(machine)), action),
+                Err(message) => (Machine::Done, retry(message)),
+            }
         } else {
             match StepDelivery::start(start) {
                 Ok((machine, action)) => (Machine::Step(Box::new(machine)), action),
@@ -95,7 +105,8 @@ impl Delivery {
                     .map(|(effect, _)| effect.clone())
                     .collect(),
             },
-            Action::RunStep(invocation) => Next::RunStep(invocation.clone()),
+            Action::Activate(activation) => Next::Activate(activation.clone()),
+            Action::RunStep(invocation) => Next::RunStep((**invocation).clone()),
             Action::Done(outcome) => Next::Done {
                 outcome: outcome.clone(),
             },
@@ -129,6 +140,7 @@ impl Delivery {
                         .collect();
                     let action = match &mut self.machine {
                         Machine::Step(step) => step.on_effects(self.now, results),
+                        Machine::Flow(flow) => flow.on_effects(self.now, results),
                         Machine::Done => unreachable!("a done machine asks for no effects"),
                     };
                     self.enter(action);
@@ -138,7 +150,21 @@ impl Delivery {
             (HostInput::StepCompleted { outcome }, Action::RunStep(_)) => {
                 let action = match &mut self.machine {
                     Machine::Step(step) => step.on_step(self.now, outcome),
-                    Machine::Done => unreachable!("a done machine runs no step"),
+                    Machine::Flow(_) | Machine::Done => {
+                        unreachable!("only a step delivery runs steps")
+                    }
+                };
+                self.enter(action);
+                Ok(())
+            }
+            (HostInput::Yield { result }, Action::Activate(_)) => {
+                let action = match &mut self.machine {
+                    Machine::Flow(flow) => {
+                        flow.on_yield(self.now, result).map_err(ProtocolError)?
+                    }
+                    Machine::Step(_) | Machine::Done => {
+                        unreachable!("only a flow activates the workflow")
+                    }
                 };
                 self.enter(action);
                 Ok(())
@@ -146,6 +172,20 @@ impl Delivery {
             (input, _) => Err(ProtocolError(format!(
                 "{} does not answer {}",
                 input_name(&input),
+                next_name(&self.next())
+            ))),
+        }
+    }
+
+    /// Answers a command the workflow sends while the machine has it
+    /// activated.
+    pub fn command(&mut self, command: Command) -> Result<CommandReply, ProtocolError> {
+        match (&mut self.machine, &self.action) {
+            (Machine::Flow(flow), Action::Activate(_)) => {
+                flow.on_command(command).map_err(ProtocolError)
+            }
+            _ => Err(ProtocolError(format!(
+                "a command does not answer {}",
                 next_name(&self.next())
             ))),
         }
@@ -188,6 +228,23 @@ pub(crate) fn redeliver_after(after: i64) -> Action {
     Action::Done(DeliveryOutcome::Redeliver {
         after: Millis(seconds * 1000),
     })
+}
+
+/// Wraps devalue text in the run's payload envelope: compressed from spec
+/// version 5, and encrypted when the run has a key.
+pub(crate) fn wrap_payload(
+    run: &Run,
+    keys: Option<&RunKeys>,
+    entropy: &mut Entropy,
+    text: &[u8],
+) -> Payload {
+    let compression = if run.spec_version >= SPEC_VERSION_COMPRESSION {
+        Compression::Zstd
+    } else {
+        Compression::None
+    };
+    let encryption = keys.map_or(Encryption::None, Encryption::Run);
+    Payload(envelope::wrap(text, compression, encryption, entropy))
 }
 
 /// Describes a failed World call.
@@ -327,13 +384,11 @@ mod tests {
 
     #[test]
     fn ends_deliveries_it_cannot_run() {
-        let mut flow = step_start();
-        flow.message.step_id = None;
         let mut other_protocol = step_start();
         other_protocol.protocol_version += 1;
         let mut short_entropy = step_start();
         short_entropy.entropy.0.pop();
-        for start in [flow, other_protocol, short_entropy] {
+        for start in [other_protocol, short_entropy] {
             assert!(matches!(
                 Delivery::start(start).next(),
                 Next::Done {

@@ -387,12 +387,13 @@ pub enum Command {
         /// The changes, applied in order.
         changes: Vec<AttributeChange>,
     },
-    /// Draw random bytes from the run's seed. Workflow code's randomness,
-    /// IDs and tokens all come from one generator, so draws must go through
-    /// the machine in order.
+    /// Draw values in [0, 1) from the run's seed, as `Math.random` does in
+    /// the Workflow SDK. Workflow code's randomness, IDs and tokens all come
+    /// from one generator, so draws must go through the machine in order. A
+    /// random byte is the floor of a value times 256.
     Random {
-        /// How many bytes.
-        len: u32,
+        /// How many values.
+        count: u32,
     },
 }
 
@@ -436,17 +437,17 @@ pub enum CommandReply {
         /// Its token.
         token: String,
     },
-    /// The drawn bytes.
+    /// The drawn values.
     Random {
-        /// The bytes.
-        bytes: Payload,
+        /// The values, in draw order.
+        values: Vec<f64>,
     },
     /// The command was accepted.
     Ok,
     /// The command does not match what the run's log recorded at this point,
     /// so workflow code is not deterministic or changed under a running run.
-    /// The SDK stops running workflow code and yields; the machine ends the
-    /// delivery with a recovery.
+    /// The SDK stops running workflow code and yields; the machine replays
+    /// again from a fresh read of the log.
     Diverged {
         /// What the log recorded and what the replay reached.
         reason: String,

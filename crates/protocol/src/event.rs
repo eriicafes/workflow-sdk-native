@@ -61,6 +61,30 @@ pub enum EventType {
 }
 
 impl EventType {
+    /// Returns the type as the log names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RunCreated => "run_created",
+            Self::RunStarted => "run_started",
+            Self::RunCompleted => "run_completed",
+            Self::RunFailed => "run_failed",
+            Self::RunCancelled => "run_cancelled",
+            Self::AttrSet => "attr_set",
+            Self::StepCreated => "step_created",
+            Self::StepStarted => "step_started",
+            Self::StepCompleted => "step_completed",
+            Self::StepFailed => "step_failed",
+            Self::StepRetrying => "step_retrying",
+            Self::HookCreated => "hook_created",
+            Self::HookReceived => "hook_received",
+            Self::HookDisposed => "hook_disposed",
+            Self::HookConflict => "hook_conflict",
+            Self::WaitCreated => "wait_created",
+            Self::WaitCompleted => "wait_completed",
+            Self::Noop => "noop",
+        }
+    }
+
     /// Reports whether a writer may append an event of this type: any type
     /// but run_created, which creating a run writes, and hook_conflict and
     /// noop, which only a World records.

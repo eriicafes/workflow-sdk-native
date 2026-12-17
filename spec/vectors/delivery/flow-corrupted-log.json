@@ -1,0 +1,693 @@
+{
+  "name": "a replay that diverges after three recovery replays fails the run",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > replay recovery (CorruptedEventLogError); go-workflow worlds/core runtime_test.go TestReplayDivergenceFailsRunWithoutReachingRunnerCode",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105076
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 2,
+                "specVersion": 9,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "id": 3,
+            "call": {
+              "method": "runs.encryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 2,
+          "result": {
+            "ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000012",
+                    "eventType": "run_created",
+                    "data": {
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000013",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000011",
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "refund",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984105136,
+                    "specVersion": 9
+                  }
+                ],
+                "inBandCount": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 3,
+          "result": {
+            "ok": {
+              "encryptionKey": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "createdAt": 1742984105076
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "scheduleStep",
+        "name": "charge",
+        "input": "W1s3XV0="
+      },
+      "reply": {
+        "type": "diverged",
+        "reason": "Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\""
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "stopped"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 4,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 4,
+          "result": {
+            "ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 2,
+                "specVersion": 9,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 5,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 5,
+          "result": {
+            "ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000012",
+                    "eventType": "run_created",
+                    "data": {
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000013",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000011",
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "refund",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984105136,
+                    "specVersion": 9
+                  }
+                ],
+                "inBandCount": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "createdAt": 1742984105076
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "scheduleStep",
+        "name": "charge",
+        "input": "W1s3XV0="
+      },
+      "reply": {
+        "type": "diverged",
+        "reason": "Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\""
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "stopped"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 6,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 6,
+          "result": {
+            "ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 2,
+                "specVersion": 9,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 7,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 7,
+          "result": {
+            "ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000012",
+                    "eventType": "run_created",
+                    "data": {
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000013",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000011",
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "refund",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984105136,
+                    "specVersion": 9
+                  }
+                ],
+                "inBandCount": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "createdAt": 1742984105076
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "scheduleStep",
+        "name": "charge",
+        "input": "W1s3XV0="
+      },
+      "reply": {
+        "type": "diverged",
+        "reason": "Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\""
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "stopped"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 8,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 8,
+          "result": {
+            "ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 2,
+                "specVersion": 9,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 9,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 9,
+          "result": {
+            "ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000012",
+                    "eventType": "run_created",
+                    "data": {
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000013",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000011",
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "refund",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984105136,
+                    "specVersion": 9
+                  }
+                ],
+                "inBandCount": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "createdAt": 1742984105076
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "scheduleStep",
+        "name": "charge",
+        "input": "W1s3XV0="
+      },
+      "reply": {
+        "type": "diverged",
+        "reason": "Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\""
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "stopped"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 10,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "run_failed",
+                  "data": {
+                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjotMSwiY2F1c2UiOjR9LCJDb3JydXB0ZWRFdmVudExvZ0Vycm9yIiwiV29ya2Zsb3cgcmVwbGF5IGRpdmVyZ2VkIDQgdGltZXMgYWZ0ZXIgMyByZWNvdmVyeSByZXBsYXlzOyBsYXRlc3QgZGl2ZXJnZW50IGV2ZW50IHdhcyBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExOyBkaXZlcmdlbnQgZXZlbnQgaWRzOiBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLCBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLCBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLCBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLiBMYXN0IGRpdmVyZ2VuY2U6IFJlcGxheSBkaXZlcmdlbmNlOiBzdGVwIGV2ZW50IHN0ZXBfY3JlYXRlZCBmb3Igc3RlcF8wMUpROFo1SzNNNkc0V1hEUjUxWUhZVEUxQyBiZWxvbmdzIHRvIFwicmVmdW5kXCIsIGJ1dCB0aGUgY3VycmVudCBzdGVwIGNvbnN1bWVyIGlzIFwiY2hhcmdlXCJcbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL3JlcGxheS1kaXZlcmdlbmNlXG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci9jb3JydXB0ZWQtZXZlbnQtbG9nIixbIkVycm9yIiw1XSx7Im5hbWUiOjYsIm1lc3NhZ2UiOjcsInN0YWNrIjotMSwiY2F1c2UiOi0xfSwiUmVwbGF5RGl2ZXJnZW5jZUVycm9yIiwiUmVwbGF5IGRpdmVyZ2VuY2U6IHN0ZXAgZXZlbnQgc3RlcF9jcmVhdGVkIGZvciBzdGVwXzAxSlE4WjVLM002RzRXWERSNTFZSFlURTFDIGJlbG9uZ3MgdG8gXCJyZWZ1bmRcIiwgYnV0IHRoZSBjdXJyZW50IHN0ZXAgY29uc3VtZXIgaXMgXCJjaGFyZ2VcIlxu4pWw4pa2IGRvY3M6IGh0dHBzOi8vd29ya2Zsb3ctc2RrLmRldi9lcnIvcmVwbGF5LWRpdmVyZ2VuY2UiXQ==",
+                    "errorCode": "CORRUPTED_EVENT_LOG"
+                  },
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 3,
+                  "inBandCount": 3
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 10,
+          "result": {
+            "ok": {
+              "event": {
+                "event": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "eventId": "evnt_01JQ8Z5K3M0000000000000014",
+                  "eventType": "run_failed",
+                  "data": {
+                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjotMSwiY2F1c2UiOjR9LCJDb3JydXB0ZWRFdmVudExvZ0Vycm9yIiwiV29ya2Zsb3cgcmVwbGF5IGRpdmVyZ2VkIDQgdGltZXMgYWZ0ZXIgMyByZWNvdmVyeSByZXBsYXlzOyBsYXRlc3QgZGl2ZXJnZW50IGV2ZW50IHdhcyBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExOyBkaXZlcmdlbnQgZXZlbnQgaWRzOiBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLCBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLCBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLCBldm50XzAxSlE4WjVLM00wMDAwMDAwMDAwMDAwMDExLiBMYXN0IGRpdmVyZ2VuY2U6IFJlcGxheSBkaXZlcmdlbmNlOiBzdGVwIGV2ZW50IHN0ZXBfY3JlYXRlZCBmb3Igc3RlcF8wMUpROFo1SzNNNkc0V1hEUjUxWUhZVEUxQyBiZWxvbmdzIHRvIFwicmVmdW5kXCIsIGJ1dCB0aGUgY3VycmVudCBzdGVwIGNvbnN1bWVyIGlzIFwiY2hhcmdlXCJcbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL3JlcGxheS1kaXZlcmdlbmNlXG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci9jb3JydXB0ZWQtZXZlbnQtbG9nIixbIkVycm9yIiw1XSx7Im5hbWUiOjYsIm1lc3NhZ2UiOjcsInN0YWNrIjotMSwiY2F1c2UiOi0xfSwiUmVwbGF5RGl2ZXJnZW5jZUVycm9yIiwiUmVwbGF5IGRpdmVyZ2VuY2U6IHN0ZXAgZXZlbnQgc3RlcF9jcmVhdGVkIGZvciBzdGVwXzAxSlE4WjVLM002RzRXWERSNTFZSFlURTFDIGJlbG9uZ3MgdG8gXCJyZWZ1bmRcIiwgYnV0IHRoZSBjdXJyZW50IHN0ZXAgY29uc3VtZXIgaXMgXCJjaGFyZ2VcIlxu4pWw4pa2IGRvY3M6IGh0dHBzOi8vd29ya2Zsb3ctc2RrLmRldi9lcnIvcmVwbGF5LWRpdmVyZ2VuY2UiXQ==",
+                    "errorCode": "CORRUPTED_EVENT_LOG"
+                  },
+                  "createdAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "inBandCount": 4
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        }
+      }
+    }
+  ]
+}

@@ -5,7 +5,9 @@ use std::fs;
 
 use serde::Deserialize;
 use workflow_native_core::delivery::Delivery;
-use workflow_native_core::protocol::worker::{DeliveryStart, HostMessage, Next};
+use workflow_native_core::protocol::worker::{
+    Command, CommandReply, DeliveryStart, HostMessage, Next,
+};
 
 #[derive(Deserialize)]
 struct Vector {
@@ -15,10 +17,18 @@ struct Vector {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(untagged)]
 enum Step {
-    Expect(Next),
-    Send(HostMessage),
+    Expect {
+        expect: Next,
+    },
+    Send {
+        send: HostMessage,
+    },
+    Command {
+        command: Command,
+        reply: CommandReply,
+    },
 }
 
 #[test]
@@ -40,14 +50,27 @@ fn play(vector: &Vector) {
     let mut delivery = Delivery::start(vector.start.clone());
     for (index, step) in vector.script.iter().enumerate() {
         match step {
-            Step::Expect(want) => assert_eq!(&delivery.next(), want, "{name}: step {index}"),
-            Step::Send(message) => delivery
-                .send(message.clone())
+            Step::Expect { expect } => {
+                assert_eq!(&delivery.next(), expect, "{name}: step {index}")
+            }
+            Step::Send { send } => delivery
+                .send(send.clone())
                 .unwrap_or_else(|error| panic!("{name}: step {index}: {error}")),
+            Step::Command { command, reply } => {
+                let got = delivery
+                    .command(command.clone())
+                    .unwrap_or_else(|error| panic!("{name}: step {index}: {error}"));
+                assert_eq!(&got, reply, "{name}: step {index}");
+            }
         }
     }
     assert!(
-        matches!(vector.script.last(), Some(Step::Expect(Next::Done { .. }))),
+        matches!(
+            vector.script.last(),
+            Some(Step::Expect {
+                expect: Next::Done { .. }
+            })
+        ),
         "{name}: a script ends with the delivery's outcome"
     );
 }

@@ -282,10 +282,10 @@
           "type": "object"
         },
         {
-          "description": "Draw random bytes from the run's seed. Workflow code's randomness,\nIDs and tokens all come from one generator, so draws must go through\nthe machine in order.",
+          "description": "Draw values in [0, 1) from the run's seed, as `Math.random` does in\nthe Workflow SDK. Workflow code's randomness, IDs and tokens all come\nfrom one generator, so draws must go through the machine in order. A\nrandom byte is the floor of a value times 256.",
           "properties": {
-            "len": {
-              "description": "How many bytes.",
+            "count": {
+              "description": "How many values.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -297,7 +297,7 @@
           },
           "required": [
             "type",
-            "len"
+            "count"
           ],
           "type": "object"
         }
@@ -366,20 +366,24 @@
           "type": "object"
         },
         {
-          "description": "The drawn bytes.",
+          "description": "The drawn values.",
           "properties": {
-            "bytes": {
-              "$ref": "#/$defs/Payload",
-              "description": "The bytes."
-            },
             "type": {
               "const": "random",
               "type": "string"
+            },
+            "values": {
+              "description": "The values, in draw order.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": "array"
             }
           },
           "required": [
             "type",
-            "bytes"
+            "values"
           ],
           "type": "object"
         },
@@ -397,7 +401,7 @@
           "type": "object"
         },
         {
-          "description": "The command does not match what the run's log recorded at this point,\nso workflow code is not deterministic or changed under a running run.\nThe SDK stops running workflow code and yields; the machine ends the\ndelivery with a recovery.",
+          "description": "The command does not match what the run's log recorded at this point,\nso workflow code is not deterministic or changed under a running run.\nThe SDK stops running workflow code and yields; the machine replays\nagain from a fresh read of the log.",
           "properties": {
             "reason": {
               "description": "What the log recorded and what the replay reached.",
@@ -1024,6 +1028,15 @@
             "$ref": "#/$defs/Event"
           },
           "type": "array"
+        },
+        "inBandCount": {
+          "description": "The run's in-band count as of the read, which covers every event the\npage returns. A flow fences its writes with the first page's.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

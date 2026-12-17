@@ -64,6 +64,11 @@ export class Session {
     return this.call(this.instance.exports.wfn_delivery_send, bytes);
   }
 
+  // Answers a Command the workflow sent with its encoded CommandReply.
+  command(bytes) {
+    return this.call(this.instance.exports.wfn_delivery_command, bytes);
+  }
+
   free() {
     this.instance.exports.wfn_delivery_free(this.handle);
   }

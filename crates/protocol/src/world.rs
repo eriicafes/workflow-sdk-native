@@ -208,6 +208,10 @@ pub struct EventPage {
     /// Continues with the next page; `None` on the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
+    /// The run's in-band count as of the read, which covers every event the
+    /// page returns. A flow fences its writes with the first page's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_band_count: Option<u64>,
 }
 
 /// The result of appending one event.

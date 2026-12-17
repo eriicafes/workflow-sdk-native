@@ -8,8 +8,8 @@
 //! no I/O and calls no user code, so it runs the same natively, behind the C
 //! ABI and in WebAssembly.
 //!
-//! A host drives a [`delivery::Delivery`]. Step deliveries ([`step`]) are
-//! written; flow deliveries are not yet. `spec/worker-protocol.md`
+//! A host drives a [`delivery::Delivery`], which runs a flow delivery
+//! ([`flow`]) or a step delivery ([`step`]). `spec/worker-protocol.md`
 //! describes what the machine does, and go-workflow's `worlds/core` is the
 //! reference behavior.
 
@@ -17,6 +17,7 @@ pub mod delivery;
 pub mod devalue;
 pub mod envelope;
 pub mod error;
+pub mod flow;
 pub mod seed;
 pub mod step;
 

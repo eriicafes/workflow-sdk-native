@@ -10,7 +10,9 @@
 //!   `[type, i]` and an object of `message`, `stack`, its own fields and,
 //!   when it has one, `cause`.
 //!
-//! The core has no stacks, so `stack` is always undefined.
+//! The core has no stacks, so `stack` is always undefined. The SDK's own
+//! runtime errors (`CorruptedEventLogError`, ...) are plain errors whose
+//! message ends with a link to their docs and that always write `cause`.
 //!
 //! A cause is another error the core writes, or a value an SDK encoded, such
 //! as the error a step threw, spliced in as it was written.
@@ -22,6 +24,8 @@ use crate::devalue::Spliceable;
 
 /// The type of a plain error.
 pub const PLAIN_ERROR: &str = "Error";
+/// Where the docs of the SDK's runtime errors live, by slug.
+pub const ERROR_DOCS: &str = "https://workflow-sdk.dev/err";
 
 /// An error the core writes.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +51,8 @@ pub enum Cause {
     Record(ErrorRecord),
     /// A value an SDK encoded.
     Encoded(Spliceable),
+    /// No cause, written as undefined, as the SDK's runtime errors write it.
+    Undefined,
 }
 
 /// The value of an error field.
@@ -69,6 +75,18 @@ impl ErrorRecord {
             message: message.into(),
             fields: Vec::new(),
             cause: None,
+        }
+    }
+
+    /// Returns one of the SDK's runtime errors: a plain error whose message
+    /// ends with the link to its docs, as the SDK frames it.
+    pub fn runtime(name: impl Into<String>, message: impl AsRef<str>, slug: &str) -> Self {
+        ErrorRecord {
+            cause: Some(Box::new(Cause::Undefined)),
+            ..ErrorRecord::named(
+                name,
+                format!("{}\n╰▶ docs: {ERROR_DOCS}/{slug}", message.as_ref()),
+            )
         }
     }
 
@@ -162,6 +180,7 @@ impl Writer {
             let index = match cause.as_ref() {
                 Cause::Record(cause) => self.error(cause) as i64,
                 Cause::Encoded(cause) => cause.append_to(&mut self.items),
+                Cause::Undefined => UNDEFINED,
             };
             entries.push(("cause".into(), index));
         }

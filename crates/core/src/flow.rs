@@ -1,0 +1,957 @@
+//! Flow deliveries.
+//!
+//! A flow delivery is the run's orchestrator. It reads the run and its log,
+//! starts the run on its first flow, and replays the workflow: it activates
+//! the SDK with the jobs the log resolves, matches the commands the workflow
+//! sends against the log's declarations, and, when the workflow yields,
+//! records what it declared, queues its steps, or ends the run. Its writes
+//! are in-band, fenced by the run's in-band count, so of two overlapping
+//! flows only one writes.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::delivery::{Action, call_failed, retry, wrap_payload};
+use crate::envelope::{self, Entropy, RunKeys};
+use crate::error::ErrorRecord;
+use crate::protocol::entities::Run;
+use crate::protocol::event::{
+    Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData,
+};
+use crate::protocol::ids::{EventId, StepId};
+use crate::protocol::payload::{EncodedValue, Payload};
+use crate::protocol::queue::QueueMessage;
+use crate::protocol::status::Status;
+use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::worker::{
+    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, RunInfo, WorkflowYield,
+};
+use crate::protocol::world::{
+    EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
+    EventsListInput, WorldCall, WorldError, WorldResult,
+};
+use crate::seed::{RunSeed, run_created_at};
+use crate::step::DEFAULT_MAX_RETRIES;
+
+/// How many replays a delivery makes after its replay diverged before it
+/// fails the run with a corrupted event log, as the Workflow SDK does.
+pub const MAX_RECOVERY_REPLAYS: usize = 3;
+/// How long a flow whose in-band write the World refused waits for its
+/// message again: long enough for the flow that wrote first to finish.
+pub const FENCE_REFUSAL_REDELIVERY: Millis = Millis(1000);
+/// The most events one write of a flow's declarations holds.
+const MAX_BATCH_EVENTS: usize = 64;
+/// The most bytes one write of a flow's declarations holds, counting
+/// [`BATCH_EVENT_ALLOWANCE`] for each event besides its payload.
+const MAX_BATCH_BYTES: usize = 512 * 1024;
+const BATCH_EVENT_ALLOWANCE: usize = 1024;
+/// The most values one `Random` command draws.
+const MAX_RANDOM_DRAWS: u32 = 1 << 16;
+/// The most step messages one `queue.queueBatch` carries.
+const QUEUE_BATCH_SIZE: usize = 16;
+const DAY: u64 = 24 * 60 * 60 * 1000;
+/// How long the message of a step that may retry lives, and of one that may
+/// not.
+const STEP_RETENTION: Millis = Millis(7 * DAY);
+const STEP_RETENTION_ONCE: Millis = Millis(DAY);
+/// How old a step's last send may be for a flow to send its message again:
+/// inside the day every World deduplicates a step's message key for.
+const RESEND_MAX_AGE: i64 = 23 * 60 * 60 * 1000;
+
+/// The machine of one flow delivery.
+pub(crate) struct FlowDelivery {
+    start: DeliveryStart,
+    entropy: Entropy,
+    registered: bool,
+    run: Option<Run>,
+    keys: Option<RunKeys>,
+    keys_read: bool,
+    log: Log,
+    /// The run's in-band count as of the last read or write, which fences
+    /// the flow's writes.
+    in_band: u64,
+    pass: Option<Pass>,
+    /// The divergences of the delivery's replays, oldest first.
+    divergences: Vec<Divergence>,
+    state: State,
+}
+
+enum State {
+    /// Waiting for `runs.get`.
+    ReadRun,
+    /// Waiting for a page of the log, and on the first page of the
+    /// delivery for the run's key.
+    ReadLog { first: bool, key: bool },
+    /// Waiting for `run_started`.
+    StartRun,
+    /// Waiting for the workflow to yield.
+    Replaying,
+    /// Waiting for a write of the declarations; `rest` follow it.
+    Declare { rest: Vec<Vec<NewEvent>> },
+    /// Waiting for the step messages to queue.
+    QueueSteps,
+    /// Waiting for a write of the steps the workflow never awaited; `rest`
+    /// follow it, then the run's end.
+    RecordUnawaited {
+        rest: Vec<Vec<NewEvent>>,
+        end: Box<NewEvent>,
+    },
+    /// Waiting for the run's end.
+    End,
+}
+
+/// One replay of the workflow.
+struct Pass {
+    seed: RunSeed,
+    /// The ULIDs of the declarations the replay has reached.
+    reached: HashSet<String>,
+    /// The steps the replay declared that the log does not hold, in order.
+    steps: Vec<PendingStep>,
+    divergence: Option<Divergence>,
+}
+
+struct PendingStep {
+    id: StepId,
+    name: String,
+    input: EncodedValue,
+}
+
+#[derive(Clone)]
+struct Divergence {
+    event_id: EventId,
+    message: String,
+}
+
+/// The run's log as the delivery holds it.
+#[derive(Default)]
+struct Log {
+    events: Vec<Event>,
+    /// The index of each declaration, by the ULID of its correlation ID.
+    declarations: HashMap<String, usize>,
+}
+
+impl FlowDelivery {
+    /// Starts the machine; the message has no step ID.
+    pub(crate) fn start(start: DeliveryStart) -> Result<(Self, Action), String> {
+        let seed: [u8; 32] = start.entropy.0.as_slice().try_into().map_err(|_| {
+            format!(
+                "the host's entropy is {} bytes, not 32",
+                start.entropy.0.len()
+            )
+        })?;
+        let registered = start
+            .registry
+            .workflows
+            .contains(&start.message.workflow_name);
+        let mut machine = FlowDelivery {
+            entropy: Entropy::new(seed),
+            registered,
+            run: None,
+            keys: None,
+            keys_read: false,
+            log: Log::default(),
+            in_band: 0,
+            pass: None,
+            divergences: Vec::new(),
+            state: State::ReadRun,
+            start,
+        };
+        let action = machine.read_run();
+        Ok((machine, action))
+    }
+
+    /// Takes the results of the effects the machine asked for, in order.
+    pub(crate) fn on_effects(
+        &mut self,
+        now: Timestamp,
+        results: Vec<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        let mut results = results.into_iter();
+        match std::mem::replace(&mut self.state, State::ReadRun) {
+            State::ReadRun => match results.next() {
+                Some(Ok(WorldResult::Run(run))) => {
+                    if run.status.is_terminal() {
+                        return Action::Done(DeliveryOutcome::Ack);
+                    }
+                    self.in_band = run.in_band_count;
+                    self.run = Some(*run);
+                    self.log = Log::default();
+                    let key = !self.keys_read;
+                    let mut calls = vec![self.list_events(None)];
+                    if key {
+                        let run = self.run();
+                        calls.push(WorldCall::EncryptionKey {
+                            run_id: run.run_id.clone(),
+                            deployment_id: run.deployment_id.clone(),
+                        });
+                    }
+                    self.state = State::ReadLog { first: true, key };
+                    Action::Effects(calls)
+                }
+                Some(Err(error)) => retry(call_failed("runs.get", &error)),
+                _ => retry("runs.get returned no run"),
+            },
+            State::ReadLog { first, key } => {
+                let page = match results.next() {
+                    Some(Ok(WorldResult::Events(page))) => page,
+                    Some(Err(error)) => return retry(call_failed("events.list", &error)),
+                    _ => return retry("events.list returned no events"),
+                };
+                if key {
+                    match results.next() {
+                        Some(Ok(WorldResult::EncryptionKey(key))) => {
+                            if let Err(message) = self.take_key(key) {
+                                return retry(message);
+                            }
+                        }
+                        Some(Err(error)) => {
+                            return retry(call_failed("runs.encryptionKey", &error));
+                        }
+                        _ => return retry("runs.encryptionKey returned no key"),
+                    }
+                }
+                if first {
+                    if let Some(count) = page.in_band_count {
+                        self.in_band = count;
+                    }
+                }
+                for event in page.data {
+                    self.log.push(event);
+                }
+                if let Some(cursor) = page.cursor {
+                    self.state = State::ReadLog {
+                        first: false,
+                        key: false,
+                    };
+                    return Action::Effects(vec![self.list_events(Some(cursor))]);
+                }
+                if !matches!(
+                    self.log.events.first().map(|event| &event.kind),
+                    Some(EventKind::RunCreated(_))
+                ) {
+                    return retry(format!(
+                        "the event log of run {} does not start with run_created",
+                        self.start.message.run_id.0
+                    ));
+                }
+                if self.run().status == Status::Pending {
+                    let event = self.new_event(EventKind::RunStarted(None), String::new(), now);
+                    self.state = State::StartRun;
+                    return Action::Effects(vec![self.create_event(event)]);
+                }
+                self.replay()
+            }
+            State::StartRun => match self.written(results.next()) {
+                Ok(()) => self.replay(),
+                Err(action) => action,
+            },
+            State::Replaying => unreachable!("a replaying flow waits for the SDK"),
+            State::Declare { mut rest } => {
+                if let Err(action) = self.written_batch(results.next()) {
+                    return action;
+                }
+                if rest.is_empty() {
+                    return self.queue_steps(now);
+                }
+                let chunk = rest.remove(0);
+                let call = self.create_batch(chunk);
+                self.state = State::Declare { rest };
+                Action::Effects(vec![call])
+            }
+            State::QueueSteps => {
+                for result in results {
+                    match result {
+                        Ok(WorldResult::QueuedBatch(items)) => {
+                            if let Some(error) = items.into_iter().find_map(Result::err) {
+                                return retry(call_failed("queue.queueBatch", &error));
+                            }
+                        }
+                        Ok(_) => return retry("queue.queueBatch returned no results"),
+                        Err(error) => return retry(call_failed("queue.queueBatch", &error)),
+                    }
+                }
+                Action::Done(DeliveryOutcome::Ack)
+            }
+            State::RecordUnawaited { mut rest, end } => {
+                if let Err(action) = self.written_batch(results.next()) {
+                    if ends_delivery(&action) {
+                        return action;
+                    }
+                    // A refusal other than the fence's leaves the steps
+                    // unrecorded; the run ends all the same.
+                }
+                if rest.is_empty() {
+                    self.state = State::End;
+                    return Action::Effects(vec![self.create_event(*end)]);
+                }
+                let chunk = rest.remove(0);
+                let call = self.create_batch(chunk);
+                self.state = State::RecordUnawaited { rest, end };
+                Action::Effects(vec![call])
+            }
+            State::End => match self.written(results.next()) {
+                Ok(()) => Action::Done(DeliveryOutcome::Ack),
+                Err(action) => action,
+            },
+        }
+    }
+
+    /// Answers a command the workflow sent while it runs.
+    pub(crate) fn on_command(&mut self, command: Command) -> Result<CommandReply, String> {
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        if let Some(divergence) = &pass.divergence {
+            return Ok(CommandReply::Diverged {
+                reason: divergence.message.clone(),
+            });
+        }
+        match command {
+            Command::ScheduleStep { name, input, .. } => {
+                let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+                let id = StepId(format!("step_{ulid}"));
+                pass.reached.insert(ulid.clone());
+                let Some(&index) = self.log.declarations.get(&ulid) else {
+                    pass.steps.push(PendingStep {
+                        id: id.clone(),
+                        name,
+                        input,
+                    });
+                    return Ok(CommandReply::StepScheduled { step_id: id });
+                };
+                let event = &self.log.events[index];
+                let recorded = match &event.kind {
+                    EventKind::StepCreated(data) => &data.step_name,
+                    EventKind::StepStarted(data) => &data.step_name,
+                    kind => {
+                        let message = format!(
+                            "Replay divergence: Unexpected event type for step {} (name: {name}) \"{}\"",
+                            id.0,
+                            event_type_name(kind)
+                        );
+                        return Ok(self.diverge(index, message));
+                    }
+                };
+                if *recorded != name {
+                    let message = format!(
+                        "Replay divergence: step event {} for {} belongs to \"{recorded}\", but the current step consumer is \"{name}\"",
+                        event_type_name(&event.kind),
+                        id.0
+                    );
+                    return Ok(self.diverge(index, message));
+                }
+                Ok(CommandReply::StepScheduled { step_id: id })
+            }
+            Command::Random { count } => {
+                if count > MAX_RANDOM_DRAWS {
+                    return Err(format!(
+                        "a random draw of {count} values is over the most, {MAX_RANDOM_DRAWS}"
+                    ));
+                }
+                let values = (0..count).map(|_| pass.seed.float()).collect();
+                Ok(CommandReply::Random { values })
+            }
+            Command::Sleep { .. }
+            | Command::CreateHook { .. }
+            | Command::DisposeHook { .. }
+            | Command::SetAttributes { .. } => {
+                Err("the core does not run this command in flows yet".into())
+            }
+        }
+    }
+
+    /// Takes where the workflow stopped.
+    pub(crate) fn on_yield(
+        &mut self,
+        now: Timestamp,
+        result: WorkflowYield,
+    ) -> Result<Action, String> {
+        let pass = self.pass.take().expect("a replaying flow has a pass");
+        if let Some(divergence) = pass.divergence {
+            return Ok(self.recover(now, divergence));
+        }
+        if matches!(result, WorkflowYield::Stopped) {
+            self.pass = Some(pass);
+            return Err("the workflow stopped without a divergence".into());
+        }
+        if let Some(divergence) = self.unreached(&pass) {
+            return Ok(self.recover(now, divergence));
+        }
+        Ok(match result {
+            WorkflowYield::Blocked => self.declare(now, pass),
+            WorkflowYield::Completed { output } => {
+                let output = self.wrap(&output.0);
+                let end = EventKind::RunCompleted(RunCompletedData {
+                    output: Some(output),
+                });
+                self.end_run(now, pass, end)
+            }
+            WorkflowYield::Failed { error } => {
+                let error = self.wrap(&error.0);
+                let end = EventKind::RunFailed(RunFailedData {
+                    error: Some(error),
+                    error_code: "USER_ERROR".into(),
+                });
+                self.end_run(now, pass, end)
+            }
+            WorkflowYield::Stopped => unreachable!("a stop without a divergence is refused"),
+        })
+    }
+
+    /// Replays the workflow from its start against the log.
+    fn replay(&mut self) -> Action {
+        if !self.registered {
+            let workflow = &self.run().workflow_name;
+            let error = ErrorRecord::runtime(
+                "WorkflowNotRegisteredError",
+                format!(
+                    "Workflow \"{workflow}\" is not registered in the current deployment. This usually means a run was started against a deployment that does not have this workflow, or there was a build/bundling issue."
+                ),
+                "workflow-not-registered",
+            );
+            return self.fail_run(None, error, "WORKFLOW_NOT_REGISTERED");
+        }
+        let run = self.run();
+        let seed = match RunSeed::new(&run.run_id.0, &run.workflow_name, &run.deployment_id) {
+            Ok(seed) => seed,
+            Err(error) => return retry(format!("run {}: {error}", run.run_id.0)),
+        };
+        // The replay clock starts at the time in the run's ID, as the
+        // Workflow SDK's does, so every replay reads the same times.
+        let started = run_created_at(&run.run_id.0)
+            .map(|time| Timestamp(time as i64))
+            .unwrap_or(run.created_at);
+        let mut jobs = Vec::new();
+        let EventKind::RunCreated(created) = &self.log.events[0].kind else {
+            unreachable!("the log starts with run_created");
+        };
+        match envelope::open(&created.input.0, self.keys.as_ref()) {
+            Ok(input) => jobs.push(Job::StartWorkflow {
+                at: started,
+                input: EncodedValue(input),
+            }),
+            Err(error) => return retry(format!("run {}'s input: {error}", run.run_id.0)),
+        }
+        for event in &self.log.events {
+            let job = match &event.kind {
+                EventKind::StepCompleted(data) | EventKind::StepFailed(data) => {
+                    let completed = matches!(event.kind, EventKind::StepCompleted(_));
+                    let payload = if completed { &data.result } else { &data.error };
+                    let text = match payload {
+                        Some(payload) => match envelope::open(&payload.0, self.keys.as_ref()) {
+                            Ok(text) => EncodedValue(text),
+                            Err(error) => {
+                                return retry(format!(
+                                    "step {}'s result: {error}",
+                                    event.correlation_id
+                                ));
+                            }
+                        },
+                        None => EncodedValue(b"[-1]".to_vec()),
+                    };
+                    Job::ResolveStep {
+                        at: event.created_at,
+                        step_id: StepId(event.correlation_id.clone()),
+                        result: if completed { Ok(text) } else { Err(text) },
+                    }
+                }
+                _ => continue,
+            };
+            jobs.push(job);
+        }
+        let activation = Activation {
+            run: RunInfo {
+                run_id: run.run_id.clone(),
+                workflow_name: run.workflow_name.clone(),
+                deployment_id: run.deployment_id.clone(),
+                created_at: run.created_at,
+            },
+            jobs,
+        };
+        self.pass = Some(Pass {
+            seed,
+            reached: HashSet::new(),
+            steps: Vec::new(),
+            divergence: None,
+        });
+        self.state = State::Replaying;
+        Action::Activate(activation)
+    }
+
+    /// Records the steps the workflow declared, as in-band writes, then
+    /// queues their messages.
+    fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
+        let mut events = Vec::new();
+        for step in &pass.steps {
+            let input = self.wrap(&step.input.0);
+            let kind = EventKind::StepCreated(StepCreatedData {
+                step_name: step.name.clone(),
+                workflow_name: self.run().workflow_name.clone(),
+                input,
+                inline: false,
+                creator_message_id: self.message_id(),
+            });
+            events.push(self.new_event(kind, step.id.0.clone(), now));
+        }
+        let mut chunks = batch_chunks(events);
+        if chunks.is_empty() {
+            return self.queue_steps(now);
+        }
+        let chunk = chunks.remove(0);
+        let call = self.create_batch(chunk);
+        self.state = State::Declare { rest: chunks };
+        Action::Effects(vec![call])
+    }
+
+    /// Queues the messages of the steps the delivery created, and on a
+    /// redelivery those of steps a delivery that stopped created and may not
+    /// have queued; then ends the delivery.
+    fn queue_steps(&mut self, now: Timestamp) -> Action {
+        let messages = self.owed_messages(now);
+        if messages.is_empty() {
+            return Action::Done(DeliveryOutcome::Ack);
+        }
+        let calls = messages
+            .chunks(QUEUE_BATCH_SIZE)
+            .map(|items| WorldCall::QueueBatch {
+                items: items.to_vec(),
+            })
+            .collect();
+        self.state = State::QueueSteps;
+        Action::Effects(calls)
+    }
+
+    /// Returns the messages of the steps that run from step deliveries and
+    /// have not started: those this delivery created, and on a redelivery
+    /// any created within [`RESEND_MAX_AGE`], whose message a delivery that
+    /// stopped may not have queued. Every send of a step's message has the
+    /// same key, so a World that deduplicates stores one.
+    fn owed_messages(&self, now: Timestamp) -> Vec<QueueMessage> {
+        let message_id = self.message_id();
+        let redelivery = self
+            .start
+            .message
+            .delivery
+            .as_ref()
+            .is_some_and(|delivery| delivery.delivery_count > 1);
+        struct Owed {
+            name: String,
+            created_at: Timestamp,
+            own: bool,
+            started: bool,
+            finished: bool,
+        }
+        let mut order = Vec::new();
+        let mut steps: HashMap<&str, Owed> = HashMap::new();
+        for event in &self.log.events {
+            let id = event.correlation_id.as_str();
+            match &event.kind {
+                EventKind::StepCreated(data) if !data.inline && !steps.contains_key(id) => {
+                    order.push(id);
+                    steps.insert(
+                        id,
+                        Owed {
+                            name: data.step_name.clone(),
+                            created_at: event.created_at,
+                            own: !message_id.is_empty() && data.creator_message_id == message_id,
+                            started: false,
+                            finished: false,
+                        },
+                    );
+                }
+                EventKind::StepStarted(_) => {
+                    if let Some(step) = steps.get_mut(id) {
+                        step.started = true;
+                    }
+                }
+                EventKind::StepCompleted(_) | EventKind::StepFailed(_) => {
+                    if let Some(step) = steps.get_mut(id) {
+                        step.finished = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let run = self.run();
+        order
+            .into_iter()
+            .filter_map(|id| {
+                let step = &steps[id];
+                let sent = step.own || redelivery && now.0 - step.created_at.0 < RESEND_MAX_AGE;
+                if step.started || step.finished || !sent {
+                    return None;
+                }
+                let max_retries = self
+                    .start
+                    .registry
+                    .steps
+                    .iter()
+                    .find(|registered| registered.name == step.name)
+                    .and_then(|registered| registered.max_retries)
+                    .unwrap_or(DEFAULT_MAX_RETRIES);
+                Some(QueueMessage {
+                    run_id: run.run_id.clone(),
+                    workflow_name: run.workflow_name.clone(),
+                    deployment_id: run.deployment_id.clone(),
+                    run_spec_version: crate::protocol::SPEC_VERSION,
+                    step_id: Some(StepId(id.to_owned())),
+                    step_name: step.name.clone(),
+                    step_resent: !step.own,
+                    step_created_at: Some(step.created_at),
+                    idempotency_key: step_message_key(id, &step.name),
+                    retention: Some(if max_retries == 0 {
+                        STEP_RETENTION_ONCE
+                    } else {
+                        STEP_RETENTION
+                    }),
+                    ..Default::default()
+                })
+            })
+            .collect()
+    }
+
+    /// Ends the run with `end`, recording first the steps the workflow
+    /// declared and never awaited, as the Workflow SDK does: nothing runs
+    /// them.
+    fn end_run(&mut self, now: Timestamp, pass: Pass, end: EventKind) -> Action {
+        let end = self.new_event(end, String::new(), now);
+        let mut unawaited = Vec::new();
+        for step in &pass.steps {
+            let input = self.wrap(&step.input.0);
+            let kind = EventKind::StepCreated(StepCreatedData {
+                step_name: step.name.clone(),
+                workflow_name: self.run().workflow_name.clone(),
+                input,
+                ..Default::default()
+            });
+            unawaited.push(self.new_event(kind, step.id.0.clone(), now));
+        }
+        let mut chunks = batch_chunks(unawaited);
+        if chunks.is_empty() {
+            self.state = State::End;
+            return Action::Effects(vec![self.create_event(end)]);
+        }
+        let chunk = chunks.remove(0);
+        let call = self.create_batch(chunk);
+        self.state = State::RecordUnawaited {
+            rest: chunks,
+            end: Box::new(end),
+        };
+        Action::Effects(vec![call])
+    }
+
+    /// Fails the run with an error of the core's own, in-band.
+    fn fail_run(&mut self, now: Option<Timestamp>, error: ErrorRecord, code: &str) -> Action {
+        let error = self.wrap(error.to_devalue().as_bytes());
+        let kind = EventKind::RunFailed(RunFailedData {
+            error: Some(error),
+            error_code: code.into(),
+        });
+        let now = now.unwrap_or(self.start.now);
+        let event = self.new_event(kind, String::new(), now);
+        self.state = State::End;
+        Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Replays again from a fresh read of the run and its log after a
+    /// divergence, as the Workflow SDK does, and fails the run with a
+    /// corrupted event log once [`MAX_RECOVERY_REPLAYS`] replays have
+    /// diverged too.
+    fn recover(&mut self, now: Timestamp, divergence: Divergence) -> Action {
+        self.divergences.push(divergence.clone());
+        let count = self.divergences.len();
+        if count <= MAX_RECOVERY_REPLAYS {
+            return self.read_run();
+        }
+        let ids: Vec<&str> = self
+            .divergences
+            .iter()
+            .rev()
+            .take(MAX_RECOVERY_REPLAYS + 1)
+            .rev()
+            .map(|divergence| divergence.event_id.0.as_str())
+            .collect();
+        let cause = ErrorRecord::runtime(
+            "ReplayDivergenceError",
+            &divergence.message,
+            "replay-divergence",
+        );
+        let message = format!(
+            "Workflow replay diverged {count} times after {MAX_RECOVERY_REPLAYS} recovery replays; latest divergent event was {}; divergent event ids: {}. Last divergence: {}",
+            divergence.event_id.0,
+            ids.join(", "),
+            cause.message
+        );
+        let error = ErrorRecord::runtime("CorruptedEventLogError", message, "corrupted-event-log")
+            .with_cause(cause);
+        self.fail_run(Some(now), error, "CORRUPTED_EVENT_LOG")
+    }
+
+    /// Returns the divergence of a replay that left a declaration of the log
+    /// unreached: every job was delivered, so the workflow will not reach it.
+    fn unreached(&self, pass: &Pass) -> Option<Divergence> {
+        let index = self
+            .log
+            .declarations
+            .iter()
+            .filter(|(ulid, _)| !pass.reached.contains(*ulid))
+            .map(|(_, index)| *index)
+            .min()?;
+        let event = &self.log.events[index];
+        Some(Divergence {
+            event_id: event.event_id.clone(),
+            message: format!(
+                "Replay finished without consuming event: eventType={}, correlationId={}, eventId={}.",
+                event_type_name(&event.kind),
+                event.correlation_id,
+                event.event_id.0
+            ),
+        })
+    }
+
+    fn diverge(&mut self, index: usize, message: String) -> CommandReply {
+        let event_id = self.log.events[index].event_id.clone();
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        pass.divergence = Some(Divergence {
+            event_id,
+            message: message.clone(),
+        });
+        CommandReply::Diverged { reason: message }
+    }
+
+    fn read_run(&mut self) -> Action {
+        self.state = State::ReadRun;
+        Action::Effects(vec![WorldCall::RunsGet {
+            run_id: self.start.message.run_id.clone(),
+        }])
+    }
+
+    fn take_key(&mut self, key: Option<Payload>) -> Result<(), String> {
+        self.keys_read = true;
+        if let Some(Payload(key)) = key {
+            let key = <[u8; 32]>::try_from(key.as_slice())
+                .map_err(|_| format!("the run's key is {} bytes, not 32", key.len()))?;
+            self.keys = Some(RunKeys::new(&key));
+        }
+        Ok(())
+    }
+
+    /// Takes the result of an in-band `events.create`: `Err` holds the
+    /// action that ends the delivery.
+    fn written(&mut self, result: Option<Result<WorldResult, WorldError>>) -> Result<(), Action> {
+        match result {
+            Some(Ok(WorldResult::Event(result))) => {
+                self.merge(*result);
+                Ok(())
+            }
+            Some(Err(error)) => Err(self.refused("events.create", &error)),
+            _ => Err(retry("events.create returned no event")),
+        }
+    }
+
+    /// Takes the result of an in-band `events.createBatch`.
+    fn written_batch(
+        &mut self,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Result<(), Action> {
+        let batch: EventBatchResult = match result {
+            Some(Ok(WorldResult::EventBatch(batch))) => batch,
+            Some(Err(error)) => return Err(self.refused("events.createBatch", &error)),
+            _ => return Err(retry("events.createBatch returned no results")),
+        };
+        for event in batch.events {
+            self.log.merge(event);
+        }
+        let mut refusal = None;
+        for result in batch.results {
+            match result {
+                Ok(result) => self.merge(result),
+                Err(error) => {
+                    refusal.get_or_insert(error);
+                }
+            }
+        }
+        match refusal {
+            Some(error) => Err(self.refused("events.createBatch", &error)),
+            None => Ok(()),
+        }
+    }
+
+    /// Ends the delivery after the World refused a write: a fence refusal
+    /// asks for the message again, a write to a run that ended is
+    /// acknowledged, and anything else is retried.
+    fn refused(&self, call: &str, error: &WorldError) -> Action {
+        match error.sentinel.as_str() {
+            "in_band_superseded" => Action::Done(DeliveryOutcome::Redeliver {
+                after: FENCE_REFUSAL_REDELIVERY,
+            }),
+            "run_expired" => Action::Done(DeliveryOutcome::Ack),
+            _ => retry(call_failed(call, error)),
+        }
+    }
+
+    fn merge(&mut self, result: EventResult) {
+        self.in_band = self.in_band.max(result.in_band_count);
+        for event in result.events {
+            self.log.merge(event);
+        }
+        self.log.merge(result.event);
+    }
+
+    fn wrap(&mut self, text: &[u8]) -> Payload {
+        let run = self.run.as_ref().expect("the run was read");
+        wrap_payload(run, self.keys.as_ref(), &mut self.entropy, text)
+    }
+
+    fn run(&self) -> &Run {
+        self.run.as_ref().expect("the run was read")
+    }
+
+    fn message_id(&self) -> String {
+        self.start
+            .message
+            .delivery
+            .as_ref()
+            .map(|delivery| delivery.message_id.clone())
+            .unwrap_or_default()
+    }
+
+    fn list_events(&self, cursor: Option<String>) -> WorldCall {
+        WorldCall::EventsList(EventsListInput {
+            run_id: self.start.message.run_id.clone(),
+            cursor,
+            limit: None,
+        })
+    }
+
+    fn new_event(&self, kind: EventKind, correlation_id: String, now: Timestamp) -> NewEvent {
+        NewEvent {
+            kind,
+            correlation_id,
+            occurred_at: Some(now),
+            spec_version: crate::protocol::SPEC_VERSION,
+        }
+    }
+
+    fn create_event(&self, event: NewEvent) -> WorldCall {
+        WorldCall::EventsCreate(EventsCreateInput {
+            run_id: self.start.message.run_id.clone(),
+            event,
+            options: EventsCreateOptions {
+                event_count: Some(self.log.events.len() as u64),
+                in_band_count: Some(self.in_band),
+                ..Default::default()
+            },
+        })
+    }
+
+    fn create_batch(&self, events: Vec<NewEvent>) -> WorldCall {
+        WorldCall::EventsCreateBatch(EventsCreateBatchInput {
+            run_id: self.start.message.run_id.clone(),
+            in_band_count: Some(self.in_band),
+            event_count: Some(self.log.events.len() as u64),
+            events,
+        })
+    }
+}
+
+impl Log {
+    /// Appends an event read in log order.
+    fn push(&mut self, event: Event) {
+        let declares = match &event.kind {
+            EventKind::StepCreated(_)
+            | EventKind::WaitCreated(_)
+            | EventKind::HookCreated(_)
+            | EventKind::HookConflict(_) => true,
+            // An inline step's first step_started creates it.
+            EventKind::StepStarted(data) => data.input.is_some(),
+            _ => false,
+        };
+        if declares {
+            if let Some((_, ulid)) = event.correlation_id.split_once('_') {
+                self.declarations
+                    .entry(ulid.to_owned())
+                    .or_insert(self.events.len());
+            }
+        }
+        self.events.push(event);
+    }
+
+    /// Adds an event a write returned, unless the log holds it.
+    fn merge(&mut self, event: Event) {
+        let held = match event.event_id.slot() {
+            Some(slot) => slot as usize <= self.events.len(),
+            None => self
+                .events
+                .iter()
+                .any(|known| known.event_id == event.event_id),
+        };
+        if !held {
+            self.push(event);
+        }
+    }
+}
+
+/// Splits events into the batches a flow writes one after another, in
+/// order: each holds at most [`MAX_BATCH_EVENTS`] events and
+/// [`MAX_BATCH_BYTES`] bytes, and an event over the byte limit goes alone.
+fn batch_chunks(events: Vec<NewEvent>) -> Vec<Vec<NewEvent>> {
+    let mut chunks: Vec<Vec<NewEvent>> = Vec::new();
+    let mut size = 0;
+    for event in events {
+        let bytes = BATCH_EVENT_ALLOWANCE + payload_size(&event.kind);
+        let fits = chunks
+            .last()
+            .is_some_and(|chunk| chunk.len() < MAX_BATCH_EVENTS && size + bytes <= MAX_BATCH_BYTES);
+        if !fits {
+            chunks.push(Vec::new());
+            size = 0;
+        }
+        size += bytes;
+        chunks.last_mut().expect("a chunk was pushed").push(event);
+    }
+    chunks
+}
+
+/// Reports whether a refused write ends the delivery whatever comes next:
+/// the fence refused it, or the run ended.
+fn ends_delivery(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Done(DeliveryOutcome::Redeliver { .. } | DeliveryOutcome::Ack)
+    )
+}
+
+fn payload_size(kind: &EventKind) -> usize {
+    match kind {
+        EventKind::StepCreated(data) => data.input.0.len(),
+        _ => 0,
+    }
+}
+
+/// Returns the idempotency key of the message of a step: its ID and the
+/// FNV-1a hash of its name's UTF-16 code units, in hexadecimal, as the
+/// Workflow SDK keys it.
+pub fn step_message_key(step_id: &str, name: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for unit in name.encode_utf16() {
+        hash ^= u32::from(unit);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!("{step_id}:{hash:08x}")
+}
+
+fn event_type_name(kind: &EventKind) -> &'static str {
+    kind.event_type().as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_step_messages_as_the_sdk_does() {
+        // From the SDK's stepDispatchIdempotencyKey.
+        assert_eq!(
+            step_message_key("step_01JQ8Z5K3M6G4WXDR51YHYTE1C", "charge"),
+            "step_01JQ8Z5K3M6G4WXDR51YHYTE1C:c0ca2371"
+        );
+    }
+}

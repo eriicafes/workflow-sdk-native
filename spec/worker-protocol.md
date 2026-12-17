@@ -58,13 +58,15 @@ functions from a module with no imports. One session holds one delivery:
 | `wfn_delivery_new(format)` | Creates a session. Format 0 is CBOR, and 1 JSON in a build with the `json` feature; another format gives null. |
 | `wfn_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
 | `wfn_delivery_send(session, input, len)` | Answers with a `HostMessage`. |
+| `wfn_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while an `Activate` is outstanding. |
 | `wfn_delivery_next(session)` | Writes the current `Next` again. |
 | `wfn_delivery_output(session)`, `wfn_delivery_output_len(session)` | The output of the last call. |
 | `wfn_delivery_free(session)` | Frees the session. |
 | `wfn_alloc(len)`, `wfn_free(ptr, len)` | wasm only: memory for the host's input. |
 
 - `start`, `send` and `next` write the machine's `Next` to the output when
-  they succeed, so each answer costs one call.
+  they succeed, so each answer costs one call. `command` writes the
+  `CommandReply`.
 - Every call returns a status: 0 succeeded, 1 the input did not decode, 2
   the machine refused the message (`ProtocolError`), 3 the call was out of
   order or its arguments invalid, 4 the core panicked. On 1 to 3 the output
@@ -89,7 +91,8 @@ first job of every activation is `StartWorkflow`: each delivery replays the
 workflow from its start.
 
 Every job carries `at`, the replay clock. Workflow code that reads the time
-sees the `at` of the last job applied, starting at the run's creation time.
+sees the `at` of the last job applied, starting at the time in the run's ID,
+as the SDK's clock does.
 Workflow code never reads the host's real clock.
 
 As the workflow runs, the SDK sends a `Command` for each durable operation,
@@ -102,11 +105,16 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 | `CreateHook{token?, metadata, webhook, force, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookReceived` (any number), `HookConflict`, `HookClaimed` |
 | `DisposeHook{hookId}` | `Ok` | — |
 | `SetAttributes{changes}` | `Ok` | — |
-| `Random{len}` | `Random{bytes}` | — |
+| `Random{count}` | `Random{values}` | — |
 
 Commands are synchronous because workflow code needs the answers straight
-away (a hook's token, a step's ID, random bytes), and because every ID comes
+away (a hook's token, a step's ID, random values), and because every ID comes
 from the run's seed in declaration order.
+
+`Random` draws values in [0, 1) from the run's seed, the stream the
+Workflow SDK's `Math.random` reads, interleaved with the run's IDs. A random
+byte is the floor of a value times 256, as the SDK's `getRandomValues`
+makes it.
 
 When the SDK can make no more progress, it yields:
 
@@ -126,10 +134,13 @@ kind, and for a step, the same name. A command the log has not declared is
 new, and the core records it when the workflow yields.
 
 A mismatch is a divergence: the code is not deterministic, or it changed under
-a running run. The core replies `Diverged`, the SDK stops running workflow
-code and yields `Stopped`, and the delivery ends. The core queues a recovery
-delivery that replays from a fresh read of the log. After 3 recoveries
-diverge, it fails the run with `errorCode` `REPLAY_DIVERGENCE`.
+a running run. The core replies `Diverged`, and the SDK stops running workflow
+code and yields `Stopped`. A replay that yields with a declaration of the log
+it never reached diverges too, since every job was delivered. As the SDK
+does, the core then replays again within the delivery, from a fresh read of
+the run and its log. When the replay after 3 such recoveries diverges too,
+it fails the run with `errorCode` `CORRUPTED_EVENT_LOG`: a
+`CorruptedEventLogError` whose cause is the last `ReplayDivergenceError`.
 
 An SDK must make its workflow code reach the same commands in the same order
 on every replay:
@@ -147,27 +158,42 @@ A flow delivery (a message without `stepId`) is the run's orchestrator. Its
 writes are **in-band**: fenced by the run's in-band count, so when two flows
 of a run overlap, the World refuses the later writer.
 
-1. Read the run and its log. A first delivery carries the run's creation, so
-   it doesn't need to read the log.
-2. Stop without running code when:
-   - the run is terminal;
-   - the run's spec version is newer than the core's;
-   - or, with deployment affinity, the run is pinned to another deployment.
-     The core re-routes the message there, up to 3 times, then fails the run.
-3. Append `run_started` on the run's first flow.
-4. Activate the workflow with the jobs the log resolves.
-5. When it yields `Blocked`:
-   1. Append the new declarations (`step_created`, `wait_created`,
-      `hook_created`, `attr_set`) as one in-band batch.
-   2. Then either run steps inline (below), or queue a step message for each
-      new step and a timer message for each new wait.
-6. When it yields `Completed` or `Failed`, append `run_completed` or
-   `run_failed` in-band. Steps the workflow declared but never awaited are
-   still recorded, as the SDK records them.
-7. End with `Ack`.
+1. Read the run (`runs.get`). A terminal run ends the delivery with `Ack`.
+2. Read the whole log and the run's key, the first page and the key
+   together. The first page's `inBandCount` fences the flow's writes (the
+   run's when the World gives none).
+3. Append `run_started` on the run's first flow (a `pending` run).
+4. Fail a run whose workflow the SDK didn't register with
+   `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
+   activating it.
+5. Activate the workflow: `StartWorkflow` with the run's input, then a
+   `ResolveStep` for each `step_completed` and `step_failed`, in log order.
+   Commands are matched by the ULID of their correlation ID against the
+   log's declarations: `step_created`, `wait_created`, `hook_created`,
+   `hook_conflict`, and an inline step's first `step_started`.
+6. When it yields `Blocked`:
+   1. Append the new steps' `step_created` in-band, in batches of at most 64
+      events and 512 KiB (counting 1 KiB for each event besides its input).
+   2. Queue a message for each new step (`queue.queueBatch`, 16 at a time),
+      keyed by the step's ID and the FNV-1a hash of its name's UTF-16 units,
+      kept 7 days, or 1 day for a step without retries. A redelivered flow
+      (`deliveryCount` above 1) also queues again, marked `stepResent`, the
+      steps created in the last 23 hours that haven't started.
+7. When it yields `Completed` or `Failed`, append `run_completed` or
+   `run_failed` (`USER_ERROR`) in-band. Steps the workflow declared but never
+   awaited are recorded first, as the SDK records them, and not queued.
+8. End with `Ack`.
 
-When the World refuses an in-band write because another flow wrote first,
-the delivery ends with `Redeliver{after: 1000}` without retrying the write.
+Every in-band write carries the fence and the log's length, and each event
+its `occurredAt`, the host's `now`. When the World refuses one because
+another flow wrote first (`in_band_superseded`), the delivery ends with
+`Redeliver{after: 1000}` without retrying the write. A write to a run that
+ended (`run_expired`) ends it with `Ack`, and any other failed call with
+`Retry`.
+
+Waits, hooks, inline steps and the run-level rules (deployment affinity,
+spec version checks, maximum events, the replay budget) are not in the core
+yet; until they are, every new step is queued.
 
 ### Inline steps
 
@@ -321,6 +347,10 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Child runs and `start` from workflows.** The SDK starts child runs inside
   a step. Next to settle: whether the core needs a command for them, or they
   stay an SDK-level step.
+- **Draws by other SDKs.** `Random` hands out the floats JavaScript's
+  `Math.random` reads. Native SDKs build their randomness (bytes, integers,
+  UUIDs) from those values, so each draws in the same order on every
+  replay; whether the protocol should name those conversions is open.
 - **Decoding cost.** A call costs its message's decoding, and serde's
   flattened and internally tagged enums buffer each message before decoding
   it. Cheaper wire shapes would matter once flow deliveries replay long

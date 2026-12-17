@@ -18,15 +18,22 @@ export async function probe(module, vectors, { clock, settle = async () => {}, b
   await settle();
   result.instantiateMs = clock() - t;
 
-  // The messages of every vector, as the host sends them.
+  // The messages and commands of every vector, as the host sends them.
   const scripts = vectors.map((vector) => ({
     start: vector.start,
-    sends: vector.script.filter((step) => step.send).map((step) => step.send),
+    sends: vector.script
+      .filter((step) => step.send || step.command)
+      .map((step) => (step.send ? { send: step.send } : { command: step.command })),
   }));
   const calls = scripts.reduce((sum, script) => sum + 1 + script.sends.length, 0);
+  const encodeScripts = (encode) =>
+    scripts.map((s) => ({
+      start: encode(s.start),
+      sends: s.sends.map((m) => (m.send ? { send: encode(m.send) } : { command: encode(m.command) })),
+    }));
   const encoded = {
-    json: scripts.map((s) => ({ start: text.encode(JSON.stringify(s.start)), sends: s.sends.map((m) => text.encode(JSON.stringify(m))) })),
-    cbor: scripts.map((s) => ({ start: cborEncode(s.start), sends: s.sends.map((m) => cborEncode(m)) })),
+    json: encodeScripts((v) => text.encode(JSON.stringify(v))),
+    cbor: encodeScripts(cborEncode),
   };
 
   await settle();
@@ -80,7 +87,7 @@ function supports(instance, format) {
 function replay(instance, scripts, format) {
   for (const script of scripts) {
     const [session] = instance.start(script.start, format);
-    for (const message of script.sends) session.send(message);
+    for (const message of script.sends) message.send ? session.send(message.send) : session.command(message.command);
     session.free();
   }
 }
@@ -89,7 +96,8 @@ function replayObjects(instance, scripts, format, encode, decode) {
   for (const script of scripts) {
     const [session, first] = instance.start(encode(script.start), format);
     decode(first);
-    for (const message of script.sends) decode(session.send(encode(message)));
+    for (const message of script.sends)
+      decode(message.send ? session.send(encode(message.send)) : session.command(encode(message.command)));
     session.free();
   }
 }
