@@ -40,11 +40,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets
 
-  go-host:
+  hosts:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: hosts/go
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,7 +52,18 @@ jobs:
         with:
           go-version-file: hosts/go/go.mod
           cache-dependency-path: hosts/go/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
-      - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test ./...
+      - name: Go host
+        working-directory: hosts/go
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test ./...
+      - name: JS probe
+        working-directory: hosts/js
+        run: |
+          npm ci --omit=dev
+          node probe-node.mjs

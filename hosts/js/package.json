@@ -1,0 +1,18 @@
+{
+  "name": "@workflow-sdk-native/js-probe",
+  "private": true,
+  "type": "module",
+  "description": "Loads the core's wasm module in JavaScript runtimes and measures it.",
+  "scripts": {
+    "probe:node": "node probe-node.mjs",
+    "probe:bun": "bun probe-node.mjs",
+    "probe:workerd": "node probe-workerd.mjs"
+  },
+  "dependencies": {
+    "cbor-x": "^1.6.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "workerd": "^1.20251210.0"
+  }
+}

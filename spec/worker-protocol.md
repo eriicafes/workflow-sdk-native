@@ -72,6 +72,12 @@ functions from a module with no imports. One session holds one delivery:
   session holds no delivery. In wasm a panic traps instead.
 - Input buffers stay the caller's. The output belongs to the session and
   stays valid until its next call.
+- Integers cross as CBOR integers, timestamps included. A host whose
+  encoder writes large integers as floats (cbor-x does past 32 bits)
+  converts them first, or uses JSON.
+- Commands cross one per call. A call costs decoding its message and
+  encoding the next, not the crossing, which takes nanoseconds, so batching
+  them would save nothing.
 
 ## Activations and commands
 
@@ -306,7 +312,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Error stacks.** The SDK writes a stack on the errors it makes, and gives
   the wrapper of a step's last failure the step error's stack. The core
   writes none.
-
 - **Cancellation.** Steps receive an abort signal in the SDK, and go-workflow
   has cancel contexts backed by streams. Next to settle: how a step learns its
   run was cancelled mid-attempt, and whether the host polls for it.
@@ -316,14 +321,14 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Child runs and `start` from workflows.** The SDK starts child runs inside
   a step. Next to settle: whether the core needs a command for them, or they
   stay an SDK-level step.
-- **Batching across the boundary.** Activations batch jobs and effects batch
-  calls, but commands are one call each. From Go on wazero, a call into the
-  module costs about 14 ns, and a step delivery's eight messages cost about
-  4 µs each. That time goes to decoding and encoding the messages: serde's
+- **Module size.** The wasm module is 1.26 MB, 309 KB with brotli. JSON
+  support is a third of it, so a build with one format would be about
+  860 KB. Decide whether JS hosts take JSON or CBOR, and whether to ship one
+  format per build.
+- **Decoding cost.** A call costs its message's decoding, and serde's
   flattened and internally tagged enums buffer each message before decoding
-  it. Native, the same messages cost about 1.5 µs each. The JS probe decides
-  whether commands need batching, or the wire shapes need to be cheaper to
-  decode.
+  it. Cheaper wire shapes would matter once flow deliveries replay long
+  logs. `hosts/README.md` has the measurements.
 - **Rollbacks.** go-workflow runs compensations registered by workflow code.
   The SDK has none today.
 - **Telemetry.** Spans and step latency telemetry: which the core computes
