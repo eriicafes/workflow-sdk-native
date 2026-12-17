@@ -21,6 +21,7 @@ use crate::time::Timestamp;
 
 /// A World call.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "method", content = "input")]
 pub enum WorldCall {
     /// Reads a run.
@@ -76,6 +77,7 @@ pub enum WorldCall {
 
 /// The arguments of `events.list`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsListInput {
     /// The run.
@@ -90,6 +92,7 @@ pub struct EventsListInput {
 
 /// The arguments of `events.createRun`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateRunInput {
     /// The run's ID.
@@ -105,6 +108,7 @@ pub struct EventsCreateRunInput {
 
 /// The arguments of `events.create`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateInput {
     /// The run.
@@ -118,6 +122,7 @@ pub struct EventsCreateInput {
 
 /// How an append is fenced and which events it returns.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateOptions {
     /// The number of events the writer holds. The result then carries every
@@ -147,6 +152,7 @@ pub struct EventsCreateOptions {
 
 /// The arguments of `events.createBatch`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateBatchInput {
     /// The run.
@@ -163,6 +169,7 @@ pub struct EventsCreateBatchInput {
 
 /// The result of a World call, by call.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum WorldResult {
     /// The result of `runs.get`.
@@ -176,7 +183,14 @@ pub enum WorldResult {
     /// The result of `queue.queue`.
     Queued(QueueResult),
     /// The result of `queue.queueBatch`: one result per message.
-    QueuedBatch(#[serde(with = "crate::result::list")] Vec<Result<QueueResult, WorldError>>),
+    QueuedBatch(
+        #[serde(with = "crate::result::list")]
+        #[cfg_attr(
+            feature = "schema",
+            schemars(with = "Vec<crate::result::Wire<QueueResult, WorldError>>")
+        )]
+        Vec<Result<QueueResult, WorldError>>,
+    ),
     /// The result of `runs.encryptionKey`: the key, or `None` when the run is
     /// not encrypted.
     EncryptionKey(Option<crate::payload::Payload>),
@@ -186,6 +200,7 @@ pub enum WorldResult {
 
 /// A page of events.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventPage {
     /// The events, in log order.
@@ -197,6 +212,7 @@ pub struct EventPage {
 
 /// The result of appending one event.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventResult {
     /// The appended event, or the one already admitted for the same write.
@@ -229,10 +245,15 @@ pub struct EventResult {
 
 /// The result of appending a batch of events.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventBatchResult {
     /// One result per event, in order.
     #[serde(with = "crate::result::list")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "Vec<crate::result::Wire<EventResult, WorldError>>")
+    )]
     pub results: Vec<Result<EventResult, WorldError>>,
     /// The events in the slots an in-band batch skipped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -244,6 +265,7 @@ pub struct EventBatchResult {
 
 /// A failed World call, as the World RPC reports one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WorldError {
     /// The error's class.
@@ -267,6 +289,7 @@ pub struct WorldError {
 
 /// The class of a failed World call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WorldErrorCode {
     /// The entity does not exist.
@@ -292,6 +315,7 @@ pub enum WorldErrorCode {
 
 /// Optional World behavior the core adapts to.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     /// The World stores attribute writes.

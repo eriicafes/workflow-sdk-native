@@ -50,6 +50,7 @@ use crate::world::{Capabilities, WorldCall, WorldError, WorldResult};
 
 /// Starts the machine for one delivery.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryStart {
     /// The worker protocol version the host speaks; the core refuses
@@ -80,6 +81,7 @@ pub struct DeliveryStart {
 
 /// The workflows and steps an SDK has registered.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Registry {
     /// Workflow names.
@@ -91,6 +93,7 @@ pub struct Registry {
 
 /// A step an SDK has registered.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RegisteredStep {
     /// The step's name.
@@ -104,6 +107,7 @@ pub struct RegisteredStep {
 
 /// Execution limits.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
     /// The most steps a flow runs inline before handing the rest to step
@@ -131,6 +135,7 @@ pub struct Limits {
 
 /// What the machine needs next.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -157,6 +162,7 @@ pub enum Next {
 
 /// One World call the machine asks for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Effect {
     /// Identifies the call in its answer.
@@ -167,11 +173,13 @@ pub struct Effect {
 
 /// Identifies an effect within one delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct EffectId(pub u32);
 
 /// A message from the host to the machine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HostMessage {
     /// The host's current time.
@@ -182,6 +190,7 @@ pub struct HostMessage {
 
 /// The host's answer to [`Next`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -194,6 +203,10 @@ pub enum HostInput {
         id: EffectId,
         /// Its result.
         #[serde(with = "crate::result")]
+        #[cfg_attr(
+            feature = "schema",
+            schemars(with = "crate::result::Wire<WorldResult, WorldError>")
+        )]
         result: Result<WorldResult, WorldError>,
     },
     /// The workflow ran as far as it could.
@@ -211,6 +224,7 @@ pub enum HostInput {
 /// Workflow code for the SDK to run: jobs to apply, in order, before running
 /// the workflow until it can make no more progress.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Activation {
     /// The run.
@@ -223,6 +237,7 @@ pub struct Activation {
 
 /// What workflow code may read about its run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunInfo {
     /// The run's ID.
@@ -240,6 +255,7 @@ pub struct RunInfo {
 /// clock: workflow code that reads the time after the job sees `at`, so every
 /// replay reads the same times.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -262,6 +278,10 @@ pub enum Job {
         step_id: StepId,
         /// Its return value, or its error.
         #[serde(with = "crate::result")]
+        #[cfg_attr(
+            feature = "schema",
+            schemars(with = "crate::result::Wire<EncodedValue, EncodedValue>")
+        )]
         result: Result<EncodedValue, EncodedValue>,
     },
     /// A wait is due.
@@ -315,6 +335,7 @@ pub enum Job {
 /// workflow code reaches them; that order is what replay matches against the
 /// log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -377,6 +398,7 @@ pub enum Command {
 
 /// Whether a flow may run a step's attempts itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum InlinePolicy {
     /// Inline within the flow's limits.
@@ -390,6 +412,7 @@ pub enum InlinePolicy {
 
 /// The machine's answer to a [`Command`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -432,6 +455,7 @@ pub enum CommandReply {
 
 /// Where the workflow stopped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -456,6 +480,7 @@ pub enum WorkflowYield {
 
 /// A step attempt for the SDK to run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepInvocation {
     /// The run.
@@ -479,6 +504,7 @@ pub struct StepInvocation {
 
 /// How a step attempt ended.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -509,6 +535,7 @@ pub enum StepOutcome {
 
 /// How a delivery ended, which tells the host what to do with its message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "type",
     rename_all = "camelCase",

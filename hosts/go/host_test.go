@@ -76,9 +76,9 @@ func startStep(t testing.TB, world worlds.World) worlds.QueueInput {
 // charge returns its argument doubled.
 func charge(_ context.Context, invocation StepInvocation) StepOutcome {
 	if !bytes.Equal(invocation.Input, []byte(`[{"args":1},[2],5]`)) {
-		return StepOutcome{Type: "failed", Error: []byte(`[["Error",1],{"message":2,"stack":-1},"unexpected input"]`), Message: "unexpected input " + string(invocation.Input), Fatal: true}
+		return StepOutcome{Failed: &StepOutcomeFailed{Error: EncodedValue(`[["Error",1],{"message":2,"stack":-1},"unexpected input"]`), Message: "unexpected input " + string(invocation.Input), Fatal: true}}
 	}
-	return StepOutcome{Type: "completed", Output: []byte(`[10]`)}
+	return StepOutcome{Completed: &StepOutcomeCompleted{Output: EncodedValue(`[10]`)}}
 }
 
 func newHost(t testing.TB, world worlds.World) *Host {
@@ -104,7 +104,7 @@ func TestStepDeliveryCompletes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("deliver: %v", err)
 			}
-			if outcome.Type != "ack" {
+			if outcome.Ack == nil {
 				t.Fatalf("outcome %+v, want ack", outcome)
 			}
 
@@ -161,7 +161,7 @@ func TestRedeliveredStepIsAcknowledged(t *testing.T) {
 
 func TestEventDataRoundTrips(t *testing.T) {
 	data := []byte(`{"stepName":"charge","attempt":2,"error":"ZGV2bFsxXQ==","retryAfter":"2025-03-26T10:15:05.176Z","executionContext":{"input":"keep"}}`)
-	converted, err := fromEventData(data)
+	converted, err := fromEventData("Event", "step_retrying", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,11 @@ func TestEventDataRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	back, err := toEventData(encoded)
+	var decoded any
+	if err := decoding.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	back, err := toEventData("NewEvent", "step_retrying", decoded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,4 +201,21 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestUnionTagReadAnywhere(t *testing.T) {
+	encoded, err := encoding.Marshal(struct {
+		Outcome map[string]string `cbor:"outcome"`
+		Type    string            `cbor:"type"`
+	}{map[string]string{"type": "ack"}, "done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var next Next
+	if err := decoding.Unmarshal(encoded, &next); err != nil {
+		t.Fatal(err)
+	}
+	if next.Done == nil || next.Done.Outcome.Ack == nil {
+		t.Fatalf("decoded %+v, want done with ack", next)
+	}
 }

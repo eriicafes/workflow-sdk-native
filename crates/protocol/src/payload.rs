@@ -59,6 +59,21 @@ macro_rules! bytes_type {
                 deserialize_bytes(deserializer).map(Self)
             }
         }
+
+        #[cfg(feature = "schema")]
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({
+                    "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
+                    "type": "string",
+                    "contentEncoding": "base64",
+                })
+            }
+        }
     };
 }
 

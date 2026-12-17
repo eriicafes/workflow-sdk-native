@@ -43,7 +43,7 @@ raw size, but make calls 25% and 100% slower.
 | Call, JSON, core only | 3.4 µs | 2.8 µs | 3.5 µs | | |
 | Call, CBOR, with the host's codec | 6.9 µs | 6.8 µs | 6.6 µs | | |
 | Call, JSON, with the host's codec | 6.2 µs | 4.0 µs | 5.5 µs | | |
-| Whole step delivery on the test World | | | | 134 µs | |
+| Whole step delivery on the test World | | | | 160 µs | |
 
 What they show:
 

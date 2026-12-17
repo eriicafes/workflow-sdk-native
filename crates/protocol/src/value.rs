@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// A JSON-compatible value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum Value {
     /// `null`.

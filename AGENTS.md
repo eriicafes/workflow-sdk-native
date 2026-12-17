@@ -17,7 +17,8 @@ the core here replaces, and its tests are what the core is checked against.
 - `crates/protocol`: wire types. The World data model (IDs, events and their
   data, runs, steps, hooks, waits, queue messages, the World calls a delivery
   makes) and the worker protocol (`worker.rs`) between the core, its host and
-  the language SDK.
+  the language SDK. The `schema` feature derives a JSON Schema of the
+  protocol, written to `spec/schema/protocol.json`.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
   code: the host makes World calls for it and the SDK runs user code.
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
@@ -28,8 +29,10 @@ the core here replaces, and its tests are what the core is checked against.
 - `hosts/`: hosts of the wasm module, and their measurements in
   `hosts/README.md`. `hosts/go` runs deliveries on wazero against a
   go-workflow World; its tests run step deliveries end to end on
-  go-workflow's test World. `hosts/js` loads the module in any JavaScript
-  runtime and probes it in Node, Bun and workerd.
+  go-workflow's test World. Its protocol types (`protocol_gen.go`) are
+  generated from the schema by `hosts/go/internal/protogen`. `hosts/js`
+  loads the module in any JavaScript runtime and probes it in Node, Bun and
+  workerd.
 - `spec/`: the written protocol. `data-model.md` (the World data),
   `worker-protocol.md` (how a delivery executes) and `conformance.md` (the
   test vectors every core and binding runs). `spec/vectors/` holds the
@@ -41,10 +44,11 @@ the core here replaces, and its tests are what the core is checked against.
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo build -p workflow-native-ffi --release
 cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
-(cd hosts/go && go vet ./... && go test ./...)   # after the wasm build
+(cd hosts/go && go generate ./... && go vet ./... && go test ./...)   # after the wasm build
 (cd hosts/js && npm ci && node probe-node.mjs)    # after the wasm build
 ```
 
@@ -64,7 +68,8 @@ CI (`.github/workflows/ci.yml`) runs all of these.
   text (`EncodedValue`); the core wraps it in the payload envelope
   (`Payload`). Never add a language's value types to the core.
 - Every protocol message round-trips through JSON and CBOR; add the type to
-  `crates/protocol/tests/wire.rs` when adding one. Bump `PROTOCOL_VERSION`
+  `crates/protocol/tests/wire.rs` when adding one, and regenerate the
+  schema and the Go host's types when changing one. Bump `PROTOCOL_VERSION`
   for an incompatible worker protocol change.
 - Keep `spec/` describing the system as it is, and change it with the code.
   Open design questions go in the spec's "Open questions" sections, not in

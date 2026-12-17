@@ -5,8 +5,10 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-enum Wire<T, E> {
+#[cfg_attr(feature = "schema", schemars(rename = "Result_{T}_or_{E}"))]
+pub(crate) enum Wire<T, E> {
     Ok(T),
     Err(E),
 }

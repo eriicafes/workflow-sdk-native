@@ -139,6 +139,12 @@ milliseconds. Readers also accept a timestamp or duration written as a float
 with no fractional part, since some CBOR encoders (cbor-x) write integers
 past 32 bits as floats. A `Result` is `{"ok": value}` or `{"err": error}`.
 
+`spec/schema/protocol.json` is a JSON Schema (draft 2020-12) of every
+message, derived from `crates/protocol` and checked against it in CI. Hosts
+generate their protocol types from it; `hosts/go` does. The schema also says
+which fields hold bytes and times, which is what a host converting a World's
+JSON event data needs.
+
 A host that talks to a World over go-workflow's World RPC, or stores events
 itself, converts timestamps to that World's representation.
 

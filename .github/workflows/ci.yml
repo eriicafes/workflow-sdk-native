@@ -23,6 +23,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo test -p workflow-native-ffi --no-default-features
+      - run: cargo clippy -p workflow-native-protocol --features schema --all-targets -- -D warnings
+      - name: Schema is current
+        run: cargo test -p workflow-native-protocol --features schema --test schema
       - run: cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
       - run: cargo build -p workflow-native-ffi --release
       - uses: taiki-e/install-action@v2
@@ -61,6 +64,8 @@ jobs:
         working-directory: hosts/go
         run: |
           test -z "$(gofmt -l .)"
+          go generate ./...
+          git diff --exit-code .
           go vet ./...
           go test ./...
       - name: JS probe

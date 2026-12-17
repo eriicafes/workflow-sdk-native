@@ -1,0 +1,4230 @@
+{
+  "$defs": {
+    "Activation": {
+      "description": "Workflow code for the SDK to run: jobs to apply, in order, before running\nthe workflow until it can make no more progress.",
+      "properties": {
+        "jobs": {
+          "description": "The jobs, in event-log order. The SDK applies each in turn and lets\nthe workflow code it unblocks run before applying the next, so\nconcurrent awaits resolve in the order the log recorded them.",
+          "items": {
+            "$ref": "#/$defs/Job"
+          },
+          "type": "array"
+        },
+        "run": {
+          "$ref": "#/$defs/RunInfo",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "run",
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "AttrSetData": {
+      "description": "The data of an attr_set event.",
+      "properties": {
+        "allowReservedAttributes": {
+          "description": "Permits keys with the reserved `$` prefix.",
+          "type": "boolean"
+        },
+        "changes": {
+          "description": "The changes, applied in order.",
+          "items": {
+            "$ref": "#/$defs/AttributeChange"
+          },
+          "type": "array"
+        },
+        "writer": {
+          "$ref": "#/$defs/AttributeWriter",
+          "description": "What wrote them."
+        }
+      },
+      "required": [
+        "changes",
+        "writer"
+      ],
+      "type": "object"
+    },
+    "AttributeChange": {
+      "description": "One change to a run's attributes.",
+      "properties": {
+        "key": {
+          "description": "The attribute's key.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The new value; `None` deletes the attribute.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "AttributeWriter": {
+      "description": "What set run attributes: the workflow, or one attempt of a step.",
+      "properties": {
+        "attempt": {
+          "description": "The step's attempt, for a step's write.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stepId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step, for a step's write."
+        },
+        "type": {
+          "description": "`workflow` or `step`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "Capabilities": {
+      "description": "Optional World behavior the core adapts to.",
+      "properties": {
+        "deploymentAffinity": {
+          "default": false,
+          "description": "Deliveries can be addressed to a deployment, and runs replay only on\nthe deployment they are pinned to.",
+          "type": "boolean"
+        },
+        "hookResumeDedup": {
+          "default": false,
+          "description": "The World deduplicates a hook_received by its resume ID.",
+          "type": "boolean"
+        },
+        "maxQueueDelay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The furthest ahead the queue accepts a message; later timers are\nreached in hops. `None` means no limit."
+        },
+        "regionalRunIds": {
+          "default": false,
+          "description": "Run IDs carry the region the run's data lives in.",
+          "type": "boolean"
+        },
+        "setAttributes": {
+          "default": false,
+          "description": "The World stores attribute writes.",
+          "type": "boolean"
+        },
+        "startHook": {
+          "default": false,
+          "description": "events.createRun creates a run's start hook with it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Command": {
+      "description": "A durable operation workflow code declares. The machine answers each at\nonce with a [`CommandReply`]. Commands must be sent in the order the\nworkflow code reaches them; that order is what replay matches against the\nlog.",
+      "oneOf": [
+        {
+          "description": "Declare a step call.",
+          "properties": {
+            "inline": {
+              "$ref": "#/$defs/InlinePolicy",
+              "default": "auto",
+              "description": "Whether the flow may run the step itself."
+            },
+            "input": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The step's argument list."
+            },
+            "name": {
+              "description": "The step's registered name.",
+              "type": "string"
+            },
+            "type": {
+              "const": "scheduleStep",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Declare a timer.",
+          "properties": {
+            "type": {
+              "const": "sleep",
+              "type": "string"
+            },
+            "until": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "When it is due. The SDK turns a duration into a time with the\nreplay clock."
+            }
+          },
+          "required": [
+            "type",
+            "until"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Declare a hook.",
+          "properties": {
+            "force": {
+              "default": false,
+              "description": "Take the token from the run that holds it.",
+              "type": "boolean"
+            },
+            "metadata": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The hook's metadata."
+            },
+            "token": {
+              "description": "The token to claim; the machine draws one from the run's seed\nwhen unset.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tokenRetentionUntil": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Reserve the token until this time."
+            },
+            "type": {
+              "const": "createHook",
+              "type": "string"
+            },
+            "webhook": {
+              "default": false,
+              "description": "HTTP requests to the hook's URL resume it.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Release a hook's token.",
+          "properties": {
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "type": {
+              "const": "disposeHook",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "hookId"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change the run's attributes.",
+          "properties": {
+            "changes": {
+              "description": "The changes, applied in order.",
+              "items": {
+                "$ref": "#/$defs/AttributeChange"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "setAttributes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Draw random bytes from the run's seed. Workflow code's randomness,\nIDs and tokens all come from one generator, so draws must go through\nthe machine in order.",
+          "properties": {
+            "len": {
+              "description": "How many bytes.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "random",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "len"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "CommandReply": {
+      "description": "The machine's answer to a [`Command`].",
+      "oneOf": [
+        {
+          "description": "The step's ID, which its [`Job::ResolveStep`] names.",
+          "properties": {
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            },
+            "type": {
+              "const": "stepScheduled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "stepId"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The wait's ID, which its [`Job::FireWait`] names.",
+          "properties": {
+            "type": {
+              "const": "waitScheduled",
+              "type": "string"
+            },
+            "waitId": {
+              "$ref": "#/$defs/WaitId",
+              "description": "The wait."
+            }
+          },
+          "required": [
+            "type",
+            "waitId"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The hook's ID and the token it claims.",
+          "properties": {
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "token": {
+              "description": "Its token.",
+              "type": "string"
+            },
+            "type": {
+              "const": "hookCreated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "hookId",
+            "token"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The drawn bytes.",
+          "properties": {
+            "bytes": {
+              "$ref": "#/$defs/Payload",
+              "description": "The bytes."
+            },
+            "type": {
+              "const": "random",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The command was accepted.",
+          "properties": {
+            "type": {
+              "const": "ok",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The command does not match what the run's log recorded at this point,\nso workflow code is not deterministic or changed under a running run.\nThe SDK stops running workflow code and yields; the machine ends the\ndelivery with a recovery.",
+          "properties": {
+            "reason": {
+              "description": "What the log recorded and what the replay reached.",
+              "type": "string"
+            },
+            "type": {
+              "const": "diverged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DeliveryInfo": {
+      "description": "Facts about one delivery of a message.",
+      "properties": {
+        "attempt": {
+          "default": 0,
+          "description": "The 1-based number of this delivery, not counting handoffs; zero when\nthe World does not count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "createdAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the message was queued, when the queue reports it."
+        },
+        "deliveryCount": {
+          "default": 0,
+          "description": "The 1-based number of this delivery, counting handoffs; zero when the\nWorld does not count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "messageId": {
+          "description": "The queued message's ID, the same on every delivery of it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "messageId"
+      ],
+      "type": "object"
+    },
+    "DeliveryOutcome": {
+      "description": "How a delivery ended, which tells the host what to do with its message.",
+      "oneOf": [
+        {
+          "description": "Acknowledge the message.",
+          "properties": {
+            "type": {
+              "const": "ack",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Deliver the same message again after `after`; zero is a handoff.",
+          "properties": {
+            "after": {
+              "$ref": "#/$defs/Millis",
+              "description": "The delay."
+            },
+            "type": {
+              "const": "redeliver",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "after"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The delivery failed; the World retries it as its queue retries\nfailures.",
+          "properties": {
+            "message": {
+              "description": "Why.",
+              "type": "string"
+            },
+            "type": {
+              "const": "retry",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DeliveryStart": {
+      "description": "Starts the machine for one delivery.",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities",
+          "default": {
+            "deploymentAffinity": false,
+            "hookResumeDedup": false,
+            "regionalRunIds": false,
+            "setAttributes": false,
+            "startHook": false
+          },
+          "description": "What the World supports."
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The deployment whose code the host runs; empty when the World has no\ndeployments.",
+          "type": "string"
+        },
+        "entropy": {
+          "$ref": "#/$defs/Payload",
+          "description": "32 random bytes from the host, which seed the core's nonces and\nephemeral keys when it encrypts payloads. Workflow code never sees\nthem: its randomness comes from the run's seed."
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits",
+          "default": {},
+          "description": "Execution limits; defaults apply to unset fields."
+        },
+        "message": {
+          "$ref": "#/$defs/QueueMessage",
+          "description": "The delivered message."
+        },
+        "now": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "The host's current time."
+        },
+        "protocolVersion": {
+          "description": "The worker protocol version the host speaks; the core refuses\nanother.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "registry": {
+          "$ref": "#/$defs/Registry",
+          "description": "What the SDK has registered, so the core fails a run or step that\nnames something unknown without activating the SDK."
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "message",
+        "now",
+        "entropy",
+        "registry"
+      ],
+      "type": "object"
+    },
+    "Effect": {
+      "description": "One World call the machine asks for.",
+      "properties": {
+        "call": {
+          "$ref": "#/$defs/WorldCall",
+          "description": "The call."
+        },
+        "id": {
+          "$ref": "#/$defs/EffectId",
+          "description": "Identifies the call in its answer."
+        }
+      },
+      "required": [
+        "id",
+        "call"
+      ],
+      "type": "object"
+    },
+    "EffectId": {
+      "description": "Identifies an effect within one delivery.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "EncodedValue": {
+      "contentEncoding": "base64",
+      "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
+      "type": "string"
+    },
+    "Event": {
+      "description": "An event of a run's log.",
+      "oneOf": [
+        {
+          "description": "See [`EventType::RunCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/RunCreatedData"
+            },
+            "eventType": {
+              "const": "run_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunStarted`]. A run's first delivery may carry the\nrun's creation, so its run_started creates a run whose run_created\nnever landed.",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunCreatedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "run_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunCompleted`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/RunCompletedData"
+            },
+            "eventType": {
+              "const": "run_completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunFailed`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/RunFailedData"
+            },
+            "eventType": {
+              "const": "run_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunCancelled`]. A cancellation without a reason has\nno data.",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunCancelledData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "run_cancelled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::AttrSet`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/AttrSetData"
+            },
+            "eventType": {
+              "const": "attr_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepCreatedData"
+            },
+            "eventType": {
+              "const": "step_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepStarted`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepStartedData"
+            },
+            "eventType": {
+              "const": "step_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepCompleted`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            },
+            "eventType": {
+              "const": "step_completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepFailed`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            },
+            "eventType": {
+              "const": "step_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepRetrying`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            },
+            "eventType": {
+              "const": "step_retrying",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/HookCreatedData"
+            },
+            "eventType": {
+              "const": "hook_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookReceived`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/HookReceivedData"
+            },
+            "eventType": {
+              "const": "hook_received",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookDisposed`].",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HookDisposedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "hook_disposed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookConflict`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/HookConflictData"
+            },
+            "eventType": {
+              "const": "hook_conflict",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::WaitCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/WaitCreatedData"
+            },
+            "eventType": {
+              "const": "wait_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::WaitCompleted`].",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WaitCompletedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "wait_completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::Noop`].",
+          "properties": {
+            "eventType": {
+              "const": "noop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "correlationId": {
+          "description": "The step, hook or wait the event belongs to; empty for run events.",
+          "type": "string"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the World appended the event. For an in-band write it is the\nwriter's `occurredAt`, so a replay reads the time the writer used."
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId",
+          "description": "The event's ID, which orders it in the log."
+        },
+        "occurredAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the writer decided the event, when it said."
+        },
+        "resumeId": {
+          "description": "The logical resume a hook_received records, for deduplication.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run the event belongs to."
+        },
+        "specVersion": {
+          "description": "The spec version of the writer.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "runId",
+        "eventId",
+        "createdAt",
+        "specVersion"
+      ],
+      "type": "object"
+    },
+    "EventBatchResult": {
+      "description": "The result of appending a batch of events.",
+      "properties": {
+        "events": {
+          "description": "The events in the slots an in-band batch skipped.",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        },
+        "moreEvents": {
+          "description": "Reports that `events` is incomplete.",
+          "type": "boolean"
+        },
+        "results": {
+          "description": "One result per event, in order.",
+          "items": {
+            "$ref": "#/$defs/Result_EventResult_or_WorldError"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "type": "object"
+    },
+    "EventId": {
+      "description": "Identifies an event by its slot in the run's log: `evnt_` and the\nslot as 26 decimal digits, so IDs sort in log order.",
+      "type": "string"
+    },
+    "EventPage": {
+      "description": "A page of events.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page; `None` on the last.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The events, in log order.",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
+    "EventResult": {
+      "description": "The result of appending one event.",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/Event",
+          "description": "The appended event, or the one already admitted for the same write."
+        },
+        "events": {
+          "description": "The events the options selected.",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        },
+        "hook": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook a hook event created or changed."
+        },
+        "inBandCount": {
+          "description": "The run's in-band count after the call.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "moreEvents": {
+          "description": "Reports that an in-band write's report of skipped slots is\nincomplete; the writer reads the log before relying on it.",
+          "type": "boolean"
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Run"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run after the write, when the World answers with it."
+        },
+        "step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Step"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step a step event created or changed."
+        },
+        "stepCreated": {
+          "description": "Reports that this call created the step of a step_created.",
+          "type": "boolean"
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wait"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The wait a wait event created or completed."
+        }
+      },
+      "required": [
+        "event",
+        "inBandCount"
+      ],
+      "type": "object"
+    },
+    "EventsCreateBatchInput": {
+      "description": "The arguments of `events.createBatch`.",
+      "properties": {
+        "eventCount": {
+          "description": "The number of events the writer holds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "events": {
+          "description": "The events, in order.",
+          "items": {
+            "$ref": "#/$defs/NewEvent"
+          },
+          "type": "array"
+        },
+        "inBandCount": {
+          "description": "Fences the whole batch as one in-band write.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId",
+        "events"
+      ],
+      "type": "object"
+    },
+    "EventsCreateInput": {
+      "description": "The arguments of `events.create`.",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/NewEvent",
+          "description": "The event to append."
+        },
+        "options": {
+          "$ref": "#/$defs/EventsCreateOptions",
+          "default": {},
+          "description": "How the write is fenced and what it returns."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId",
+        "event"
+      ],
+      "type": "object"
+    },
+    "EventsCreateOptions": {
+      "description": "How an append is fenced and which events it returns.",
+      "properties": {
+        "afterStepBody": {
+          "description": "Marks a step_failed recording the failure of a step function that\nran. Advisory.",
+          "type": "boolean"
+        },
+        "eventCount": {
+          "description": "The number of events the writer holds. The result then carries every\nevent after it, so the writer catches up without another read; for an\nin-band write, the events in the slots it skipped.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "inBandCount": {
+          "description": "Makes the write in-band: the World appends only while the run's\nin-band count equals it, so of two overlapping flows only one writes.\n`None` makes it out-of-band, which is never refused.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "resumeId": {
+          "description": "Names one logical resume of a hook, for deduplication.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumePayloadDigest": {
+          "description": "The hex SHA-256 of the resume's payload.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stepCreatedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step a first step_started starts was created. Telemetry."
+        }
+      },
+      "type": "object"
+    },
+    "EventsCreateRunInput": {
+      "description": "The arguments of `events.createRun`.",
+      "properties": {
+        "allowReservedAttributes": {
+          "description": "Permits attribute keys with the reserved `$` prefix.",
+          "type": "boolean"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's initial attributes.",
+          "type": "object"
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The deployment the run is pinned to; empty leaves it unpinned.",
+          "type": "string"
+        },
+        "encryptionPublicKey": {
+          "description": "The run's public key in base64, when its payloads are encrypted.",
+          "type": "string"
+        },
+        "executionContext": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Plain-text metadata about how the run was started, such as\n`workflowCoreVersion`, `features` and `traceCarrier`.",
+          "type": "object"
+        },
+        "fromRunStarted": {
+          "description": "Reports that a first delivery's run_started creates the run, because\nthe start's run_created never landed.",
+          "type": "boolean"
+        },
+        "input": {
+          "$ref": "#/$defs/Payload",
+          "description": "The run's argument list, `[input]`, as a payload."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run's ID."
+        },
+        "startHook": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartHook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's start hook, created with the run."
+        },
+        "workflowName": {
+          "description": "The workflow the run executes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "workflowName",
+        "input"
+      ],
+      "type": "object"
+    },
+    "EventsListInput": {
+      "description": "The arguments of `events.list`.",
+      "properties": {
+        "cursor": {
+          "description": "Continues after the page that returned it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "The most events to return; the World's default when unset.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "Hook": {
+      "description": "The view of a hook. A hook exists from its hook_created until its\nhook_disposed, a forced claim of its token, or the end of its run once its\ntoken retention ends.",
+      "properties": {
+        "claimedFrom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookForceClaim"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook a forced claim took the token from."
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the hook was created."
+        },
+        "hookId": {
+          "$ref": "#/$defs/HookId",
+          "description": "The hook's ID."
+        },
+        "isSystem": {
+          "default": false,
+          "description": "Reports that the framework created the hook for its own use.",
+          "type": "boolean"
+        },
+        "isWebhook": {
+          "description": "Reports that HTTP requests to the hook's URL resume it.",
+          "type": "boolean"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook's metadata payload."
+        },
+        "resumeContext": {
+          "$ref": "#/$defs/HookResumeContext",
+          "description": "What a resume needs to address the hook's run without reading it."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The hook's run."
+        },
+        "specVersion": {
+          "description": "The spec version of the hook's creation.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "token": {
+          "description": "The token that resumes the hook.",
+          "type": "string"
+        },
+        "tokenRetentionUntil": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The earliest time cleanup of a finished run may release the token."
+        }
+      },
+      "required": [
+        "runId",
+        "hookId",
+        "token",
+        "resumeContext",
+        "isWebhook",
+        "specVersion",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "HookConflictData": {
+      "description": "The data of a hook_conflict event.",
+      "properties": {
+        "conflictingRunId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run that holds it."
+        },
+        "token": {
+          "description": "The token the hook asked for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "conflictingRunId"
+      ],
+      "type": "object"
+    },
+    "HookCreatedData": {
+      "description": "The data of a hook_created event.",
+      "properties": {
+        "force": {
+          "description": "Takes the token from the run that holds it.",
+          "type": "boolean"
+        },
+        "forceClaimedFrom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookForceClaim"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook a forced claim took the token from."
+        },
+        "isSystem": {
+          "description": "Reports that the framework created the hook for its own use.",
+          "type": "boolean"
+        },
+        "isWebhook": {
+          "default": true,
+          "description": "Reports that HTTP requests to the hook's URL resume it. Data without\nit reads as a webhook's.",
+          "type": "boolean"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook's metadata as a payload. A webhook's says how it responds."
+        },
+        "token": {
+          "description": "The token the hook claims.",
+          "type": "string"
+        },
+        "tokenRetentionUntil": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Reserves the token until this time, including after the run ends."
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "HookDisposedData": {
+      "description": "The data of a hook_disposed event.",
+      "properties": {
+        "forceClaimedBy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookForceClaim"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook that took the token with a forced claim."
+        },
+        "token": {
+          "description": "The token the hook released.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HookForceClaim": {
+      "description": "The hook on one side of a forced claim of a token.",
+      "properties": {
+        "deploymentId": {
+          "description": "The run's deployment.",
+          "type": "string"
+        },
+        "hookId": {
+          "$ref": "#/$defs/HookId",
+          "description": "The hook."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The hook's run."
+        },
+        "runSpecVersion": {
+          "description": "The run's spec version.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "workflowName": {
+          "description": "The run's workflow, so the claimant wakes it without reading it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "hookId"
+      ],
+      "type": "object"
+    },
+    "HookId": {
+      "description": "Identifies a hook: `hook_` and a correlation ULID.",
+      "type": "string"
+    },
+    "HookReceivedData": {
+      "description": "The data of a hook_received event.",
+      "properties": {
+        "payload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value sent to the hook as a payload. A webhook receives its\nrequest."
+        },
+        "token": {
+          "description": "The token the payload was sent to.",
+          "type": "string"
+        },
+        "workflowName": {
+          "description": "The workflow of the hook's run.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "HookResumeContext": {
+      "description": "What a resume needs to address a hook's run without reading it.",
+      "properties": {
+        "deploymentId": {
+          "description": "The run's deployment.",
+          "type": "string"
+        },
+        "encryptionPublicKey": {
+          "description": "The run's public key in base64, which payloads sent to the hook are\nsealed to; empty when the run is not encrypted.",
+          "type": "string"
+        },
+        "runSpecVersion": {
+          "description": "The spec version of the run.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workflowCoreVersion": {
+          "description": "The `workflowCoreVersion` the run's execution context records.",
+          "type": "string"
+        },
+        "workflowName": {
+          "description": "The run's workflow.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflowName",
+        "runSpecVersion"
+      ],
+      "type": "object"
+    },
+    "HostInput": {
+      "description": "The host's answer to [`Next`].",
+      "oneOf": [
+        {
+          "description": "The result of an effect.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/EffectId",
+              "description": "The effect."
+            },
+            "result": {
+              "$ref": "#/$defs/Result_WorldResult_or_WorldError",
+              "description": "Its result."
+            },
+            "type": {
+              "const": "effectCompleted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The workflow ran as far as it could.",
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/WorkflowYield",
+              "description": "Where it stopped."
+            },
+            "type": {
+              "const": "yield",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The step function returned.",
+          "properties": {
+            "outcome": {
+              "$ref": "#/$defs/StepOutcome",
+              "description": "How the attempt ended."
+            },
+            "type": {
+              "const": "stepCompleted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "outcome"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HostMessage": {
+      "description": "A message from the host to the machine.",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/HostInput",
+          "description": "The message."
+        },
+        "now": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "The host's current time."
+        }
+      },
+      "required": [
+        "now",
+        "input"
+      ],
+      "type": "object"
+    },
+    "InlinePolicy": {
+      "description": "Whether a flow may run a step's attempts itself.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Inline within the flow's limits.",
+          "type": "string"
+        },
+        {
+          "const": "always",
+          "description": "Inline regardless of the limits.",
+          "type": "string"
+        },
+        {
+          "const": "never",
+          "description": "Always a step delivery.",
+          "type": "string"
+        }
+      ]
+    },
+    "Job": {
+      "description": "One thing that happened to the workflow. Each job carries `at`, the replay\nclock: workflow code that reads the time after the job sees `at`, so every\nreplay reads the same times.",
+      "oneOf": [
+        {
+          "description": "Start the workflow function from the beginning. Every activation that\nreplays a run starts with it.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock: the run's creation time."
+            },
+            "input": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The workflow's argument list."
+            },
+            "type": {
+              "const": "startWorkflow",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A step finished.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "result": {
+              "$ref": "#/$defs/Result_EncodedValue_or_EncodedValue",
+              "description": "Its return value, or its error."
+            },
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            },
+            "type": {
+              "const": "resolveStep",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "stepId",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A wait is due.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "type": {
+              "const": "fireWait",
+              "type": "string"
+            },
+            "waitId": {
+              "$ref": "#/$defs/WaitId",
+              "description": "The wait."
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "waitId"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A hook received a payload. A hook may receive many.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "payload": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The payload; a webhook's is its request."
+            },
+            "type": {
+              "const": "hookReceived",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "hookId",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A hook could not claim its token because another run holds it.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "conflictingRunId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run that holds the token."
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "type": {
+              "const": "hookConflict",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "hookId",
+            "conflictingRunId"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A hook lost its token to another hook's forced claim; it receives no\nmore payloads.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "claimedBy": {
+              "$ref": "#/$defs/HookForceClaim",
+              "description": "The hook that took the token."
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "type": {
+              "const": "hookClaimed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "hookId",
+            "claimedBy"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The run was cancelled. Workflow code sees cancellation where it\nawaits.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "reason": {
+              "description": "Why, when the canceller said.",
+              "type": "string"
+            },
+            "type": {
+              "const": "cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "at"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Limits": {
+      "description": "Execution limits.",
+      "properties": {
+        "maxDeliveries": {
+          "description": "The most deliveries of a message before the core gives up on it: 48,\nand a lower value only lowers it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxEvents": {
+          "description": "The most events a run may record.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxInlineSteps": {
+          "description": "The most steps a flow runs inline before handing the rest to step\ndeliveries.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxInlineStepsDuration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long a flow keeps running steps inline."
+        },
+        "replayTimeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long one replay may run before the delivery gives up."
+        },
+        "runAheadDepth": {
+          "description": "How many inline results a flow hands to the workflow ahead of their\nwrites.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Millis": {
+      "description": "A span of milliseconds.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "NewEvent": {
+      "description": "An event to append: an [`Event`] before the World gives it an ID and a\ntime.",
+      "oneOf": [
+        {
+          "description": "See [`EventType::RunCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/RunCreatedData"
+            },
+            "eventType": {
+              "const": "run_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunStarted`]. A run's first delivery may carry the\nrun's creation, so its run_started creates a run whose run_created\nnever landed.",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunCreatedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "run_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunCompleted`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/RunCompletedData"
+            },
+            "eventType": {
+              "const": "run_completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunFailed`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/RunFailedData"
+            },
+            "eventType": {
+              "const": "run_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::RunCancelled`]. A cancellation without a reason has\nno data.",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunCancelledData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "run_cancelled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::AttrSet`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/AttrSetData"
+            },
+            "eventType": {
+              "const": "attr_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepCreatedData"
+            },
+            "eventType": {
+              "const": "step_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepStarted`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepStartedData"
+            },
+            "eventType": {
+              "const": "step_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepCompleted`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            },
+            "eventType": {
+              "const": "step_completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepFailed`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            },
+            "eventType": {
+              "const": "step_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::StepRetrying`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/StepResultData"
+            },
+            "eventType": {
+              "const": "step_retrying",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/HookCreatedData"
+            },
+            "eventType": {
+              "const": "hook_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookReceived`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/HookReceivedData"
+            },
+            "eventType": {
+              "const": "hook_received",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookDisposed`].",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HookDisposedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "hook_disposed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::HookConflict`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/HookConflictData"
+            },
+            "eventType": {
+              "const": "hook_conflict",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::WaitCreated`].",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/WaitCreatedData"
+            },
+            "eventType": {
+              "const": "wait_created",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::WaitCompleted`].",
+          "properties": {
+            "data": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WaitCompletedData"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "eventType": {
+              "const": "wait_completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "See [`EventType::Noop`].",
+          "properties": {
+            "eventType": {
+              "const": "noop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "eventType"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "correlationId": {
+          "description": "The step, hook or wait the event belongs to; empty for run events.",
+          "type": "string"
+        },
+        "occurredAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the writer decided the event. A World stores an in-band write's\n`occurredAt` as the event's `createdAt`."
+        },
+        "specVersion": {
+          "description": "The spec version of the writer.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "specVersion"
+      ],
+      "type": "object"
+    },
+    "Next": {
+      "description": "What the machine needs next.",
+      "oneOf": [
+        {
+          "description": "World calls to make. They are independent: the host may make them\nconcurrently, and answers each with [`HostInput::EffectCompleted`].",
+          "properties": {
+            "effects": {
+              "description": "The calls.",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "effects",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "effects"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/Activation",
+          "description": "Workflow code to run. The host answers with [`HostInput::Yield`].",
+          "properties": {
+            "type": {
+              "const": "activate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/StepInvocation",
+          "description": "A step function to call. The host answers with\n[`HostInput::StepCompleted`].",
+          "properties": {
+            "type": {
+              "const": "runStep",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The delivery is over.",
+          "properties": {
+            "outcome": {
+              "$ref": "#/$defs/DeliveryOutcome",
+              "description": "What to do with the message."
+            },
+            "type": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "outcome"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Payload": {
+      "contentEncoding": "base64",
+      "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
+      "type": "string"
+    },
+    "QueueMessage": {
+      "description": "A message to queue, and a delivery of one.",
+      "properties": {
+        "completeWaits": {
+          "description": "Waits a flow that wakes the run completes first, due or not.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeliveryInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Facts about this delivery, which the World sets when it delivers the\nmessage and ignores when it queues one."
+        },
+        "deploymentId": {
+          "description": "The deployment the message is addressed to.",
+          "type": "string"
+        },
+        "deploymentMismatchRetryCount": {
+          "description": "Re-routes of this message to its run's deployment so far.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "idempotencyKey": {
+          "description": "Identifies retries of the same send to Worlds that deduplicate.",
+          "type": "string"
+        },
+        "notBefore": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The earliest time the message may be delivered."
+        },
+        "queueName": {
+          "description": "The queue to use; empty selects the World's default.",
+          "type": "string"
+        },
+        "recovery": {
+          "description": "Marks a flow a World queued after it lost the messages it held.",
+          "type": "boolean"
+        },
+        "replayDivergenceCount": {
+          "description": "Recovery deliveries queued after this message's replay diverged.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long the message may live, redeliveries included."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run the message belongs to."
+        },
+        "runSpecVersion": {
+          "description": "The spec version of the message's run.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stepAttempt": {
+          "description": "The attempt a step message is queued for, when above 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stepCreatedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step was created, on its first attempt's message."
+        },
+        "stepId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step a step message runs; `None` makes it a flow message."
+        },
+        "stepName": {
+          "description": "The step's registered name, on a step message.",
+          "type": "string"
+        },
+        "stepResent": {
+          "description": "Marks a step message sent again by a flow that could not tell whether\nthe first was sent; its delivery reads the log before it runs.",
+          "type": "boolean"
+        },
+        "traceCarrier": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The trace context the message was sent in.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "waitContinuation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitContinuation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Marks a timer message of a wait."
+        },
+        "workflowName": {
+          "description": "The workflow of the run, so a World can route its messages.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "workflowName"
+      ],
+      "type": "object"
+    },
+    "QueueResult": {
+      "description": "The result of queueing one message.",
+      "properties": {
+        "messageId": {
+          "description": "The stored message's ID, when the queue named it.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RegisteredStep": {
+      "description": "A step an SDK has registered.",
+      "properties": {
+        "maxRetries": {
+          "description": "Retries after the first attempt; 3 when unset, as in the Workflow\nSDK. A step's retries come from its registration, never from the\ncall that scheduled it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The step's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Registry": {
+      "description": "The workflows and steps an SDK has registered.",
+      "properties": {
+        "steps": {
+          "description": "Steps. A step delivery runs a step by its name alone, without\nreplaying its workflow, as the Workflow SDK does.",
+          "items": {
+            "$ref": "#/$defs/RegisteredStep"
+          },
+          "type": "array"
+        },
+        "workflows": {
+          "description": "Workflow names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workflows",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "Result_EncodedValue_or_EncodedValue": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "$ref": "#/$defs/EncodedValue"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "err": {
+              "$ref": "#/$defs/EncodedValue"
+            }
+          },
+          "required": [
+            "err"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Result_EventResult_or_WorldError": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "$ref": "#/$defs/EventResult"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "err": {
+              "$ref": "#/$defs/WorldError"
+            }
+          },
+          "required": [
+            "err"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Result_QueueResult_or_WorldError": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "$ref": "#/$defs/QueueResult"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "err": {
+              "$ref": "#/$defs/WorldError"
+            }
+          },
+          "required": [
+            "err"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Result_WorldResult_or_WorldError": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "$ref": "#/$defs/WorldResult"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "err": {
+              "$ref": "#/$defs/WorldError"
+            }
+          },
+          "required": [
+            "err"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Run": {
+      "description": "The view of a run.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's attributes.",
+          "type": "object"
+        },
+        "completedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the run reached a terminal status."
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the run was created."
+        },
+        "deploymentId": {
+          "description": "The deployment the run is pinned to.",
+          "type": "string"
+        },
+        "encryptionPublicKey": {
+          "description": "The run's public key in base64, when its payloads are encrypted.",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's error, from run_failed."
+        },
+        "errorCode": {
+          "description": "Classifies a failure the runtime caused.",
+          "type": "string"
+        },
+        "executionContext": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Plain-text metadata about how the run was started.",
+          "type": "object"
+        },
+        "expiredAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the run's data was deleted."
+        },
+        "inBandCount": {
+          "description": "The count that fences in-band writes: the slots the run's\norchestrators have allocated.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's argument list, from run_created, unless data was not\nresolved."
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's output, from run_completed."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run's ID."
+        },
+        "specVersion": {
+          "description": "The spec version the run was created with.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startHook": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartHook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's start hook, without its metadata."
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When a flow first started the run."
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "description": "The run's status."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the run last changed."
+        },
+        "workflowName": {
+          "description": "The workflow the run executes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "workflowName",
+        "status",
+        "inBandCount",
+        "specVersion",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "RunCancelledData": {
+      "description": "The data of a run_cancelled event.",
+      "properties": {
+        "cancelReason": {
+          "description": "Why the run was cancelled, in at most 512 UTF-16 code units.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunCompletedData": {
+      "description": "The data of a run_completed event.",
+      "properties": {
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's return value as a payload."
+        }
+      },
+      "type": "object"
+    },
+    "RunCreatedData": {
+      "description": "The data of a run_created event.",
+      "properties": {
+        "allowReservedAttributes": {
+          "description": "Permits attribute keys with the reserved `$` prefix.",
+          "type": "boolean"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's initial attributes.",
+          "type": "object"
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The deployment the run is pinned to; empty leaves it unpinned.",
+          "type": "string"
+        },
+        "encryptionPublicKey": {
+          "description": "The run's public key in base64, when its payloads are encrypted.",
+          "type": "string"
+        },
+        "executionContext": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Plain-text metadata about how the run was started, such as\n`workflowCoreVersion`, `features` and `traceCarrier`.",
+          "type": "object"
+        },
+        "input": {
+          "$ref": "#/$defs/Payload",
+          "description": "The run's argument list, `[input]`, as a payload."
+        },
+        "startHook": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartHook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's start hook, created with the run."
+        },
+        "workflowName": {
+          "description": "The workflow the run executes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workflowName",
+        "input"
+      ],
+      "type": "object"
+    },
+    "RunFailedData": {
+      "description": "The data of a run_failed event.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's error as a payload, in the SDK's error format."
+        },
+        "errorCode": {
+          "description": "Classifies a failure the runtime caused, such as\n`REPLAY_DIVERGENCE`, so tools can tell it from a workflow error.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunId": {
+      "description": "Identifies a run: `wrun_` and a ULID.",
+      "type": "string"
+    },
+    "RunInfo": {
+      "description": "What workflow code may read about its run.",
+      "properties": {
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "The run's creation time."
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The run's deployment.",
+          "type": "string"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run's ID."
+        },
+        "workflowName": {
+          "description": "The run's workflow.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "workflowName",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "StartHook": {
+      "description": "A hook created with its run, which claims its token in the same write.",
+      "properties": {
+        "hookId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook's ID."
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook's metadata payload."
+        },
+        "token": {
+          "description": "The token the hook claims.",
+          "type": "string"
+        },
+        "tokenRetentionUntil": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Reserves the token until this time."
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "description": "The lifecycle state of a run or step.",
+      "oneOf": [
+        {
+          "const": "pending",
+          "description": "Created but not started.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "A delivery has started it.",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "Finished with an output.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Finished with an error.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "Cancelled.",
+          "type": "string"
+        }
+      ]
+    },
+    "Step": {
+      "description": "The view of a step.",
+      "properties": {
+        "attempt": {
+          "description": "The number of attempts started.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "completedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step finished."
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the step was created."
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's last error."
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's argument list."
+        },
+        "output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's output."
+        },
+        "retryAfter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step's next attempt may start."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The step's run."
+        },
+        "specVersion": {
+          "description": "The spec version of the step's creation.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step's first attempt started."
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "description": "The step's status."
+        },
+        "stepId": {
+          "$ref": "#/$defs/StepId",
+          "description": "The step's ID."
+        },
+        "stepName": {
+          "description": "The step's registered name.",
+          "type": "string"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the step last changed."
+        }
+      },
+      "required": [
+        "runId",
+        "stepId",
+        "stepName",
+        "status",
+        "attempt",
+        "specVersion",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "StepCreatedData": {
+      "description": "The data of a step_created event.",
+      "properties": {
+        "creatorMessageId": {
+          "description": "The queued message of the flow that created the step.",
+          "type": "string"
+        },
+        "inline": {
+          "default": false,
+          "description": "Reports that the flow runs the step's attempts itself rather than\nhanding them to step deliveries.",
+          "type": "boolean"
+        },
+        "input": {
+          "$ref": "#/$defs/Payload",
+          "description": "The step's argument list as a payload."
+        },
+        "stepName": {
+          "description": "The step's registered name, which step deliveries look it up by.",
+          "type": "string"
+        },
+        "workflowName": {
+          "description": "The workflow of the step's run.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stepName",
+        "input"
+      ],
+      "type": "object"
+    },
+    "StepId": {
+      "description": "Identifies a step of a run: `step_` and a correlation ULID.",
+      "type": "string"
+    },
+    "StepInvocation": {
+      "description": "A step attempt for the SDK to run.",
+      "properties": {
+        "attempt": {
+          "description": "This attempt, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inline": {
+          "description": "Reports that the flow runs the attempt inline.",
+          "type": "boolean"
+        },
+        "input": {
+          "$ref": "#/$defs/EncodedValue",
+          "description": "The step's argument list, as recorded: an inline attempt runs with the\nrecorded input too, never the workflow's own value."
+        },
+        "maxAttempts": {
+          "description": "The most attempts the step gets.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "run": {
+          "$ref": "#/$defs/RunInfo",
+          "description": "The run."
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the step's first attempt started."
+        },
+        "stepId": {
+          "$ref": "#/$defs/StepId",
+          "description": "The step."
+        },
+        "stepName": {
+          "description": "The step's registered name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "stepId",
+        "stepName",
+        "input",
+        "attempt",
+        "maxAttempts",
+        "startedAt",
+        "inline"
+      ],
+      "type": "object"
+    },
+    "StepOutcome": {
+      "description": "How a step attempt ended.",
+      "oneOf": [
+        {
+          "description": "The step returned.",
+          "properties": {
+            "output": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The return value."
+            },
+            "type": {
+              "const": "completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The step threw or returned an error.",
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The error."
+            },
+            "fatal": {
+              "default": false,
+              "description": "The error is fatal: no retry.",
+              "type": "boolean"
+            },
+            "message": {
+              "default": "",
+              "description": "The error's message, which the core quotes when it fails the step\nfor using its attempts.",
+              "type": "string"
+            },
+            "retryAfter": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When to retry, when the error asked for a time."
+            },
+            "type": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "StepResultData": {
+      "description": "The data of a step_completed, step_failed or step_retrying event.",
+      "properties": {
+        "attempt": {
+          "description": "The attempt the result belongs to.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "creatorMessageId": {
+          "description": "The queued message of the flow that ran an inline attempt.",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's error, on step_failed and step_retrying."
+        },
+        "eventCount": {
+          "description": "Events the run had recorded.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "finalSchedulingReplay": {
+          "description": "The final scheduling replay's duration.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "optimizations": {
+          "description": "The optimizations the delivery used, such as inline execution.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's return value, on step_completed."
+        },
+        "retryAfter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the next attempt may start, on step_retrying."
+        },
+        "rsfs": {
+          "description": "Replay start to first step.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "stepCount": {
+          "description": "Steps the run had recorded.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stepName": {
+          "description": "The step's name.",
+          "type": "string"
+        },
+        "stso": {
+          "description": "Step-to-step overhead.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "ttfs": {
+          "description": "Time to first step: from the run's start to the step's.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "workflowName": {
+          "description": "The workflow of the step's run.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "StepStartedData": {
+      "description": "The data of a step_started event.",
+      "properties": {
+        "attempt": {
+          "description": "The attempt this start begins, from 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inline": {
+          "description": "Marks an inline step's first start.",
+          "type": "boolean"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's input, on an inline step's first start, which creates the\nstep without a step_created."
+        },
+        "stepName": {
+          "description": "The step's name.",
+          "type": "string"
+        },
+        "workflowName": {
+          "description": "The workflow of the step's run, on an inline step's first start.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Timestamp": {
+      "description": "Unix milliseconds.",
+      "format": "int64",
+      "type": "integer"
+    },
+    "Value": {
+      "anyOf": [
+        {
+          "description": "`null`.",
+          "type": "null"
+        },
+        {
+          "description": "A boolean.",
+          "type": "boolean"
+        },
+        {
+          "description": "An integer.",
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "description": "A non-integer number.",
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "description": "A string.",
+          "type": "string"
+        },
+        {
+          "description": "An array.",
+          "items": {
+            "$ref": "#/$defs/Value"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "An object.",
+          "type": "object"
+        }
+      ],
+      "description": "A JSON-compatible value."
+    },
+    "Wait": {
+      "description": "The view of a wait.",
+      "properties": {
+        "completedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the wait completed."
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the wait was created."
+        },
+        "resumeAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the wait is due."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The wait's run."
+        },
+        "specVersion": {
+          "description": "The spec version of the wait's creation.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/WaitStatus",
+          "description": "The wait's status."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the wait last changed."
+        },
+        "waitId": {
+          "description": "The run's ID and the wait's correlation ID joined by a hyphen.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "waitId",
+        "runId",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "specVersion"
+      ],
+      "type": "object"
+    },
+    "WaitCompletedData": {
+      "description": "The data of a wait_completed event.",
+      "properties": {
+        "resumeAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the wait was due, as its wait_created records it."
+        }
+      },
+      "type": "object"
+    },
+    "WaitContinuation": {
+      "description": "Marks a timer message of a wait. A wait due further ahead than the\nqueue's maximum delay is reached in hops.",
+      "properties": {
+        "attempt": {
+          "default": 0,
+          "description": "The timer's attempt.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "correlationId": {
+          "description": "The wait's correlation ID.",
+          "type": "string"
+        },
+        "hopAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When this hop is due, before the wait is."
+        },
+        "resumeAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the wait is due."
+        }
+      },
+      "required": [
+        "correlationId"
+      ],
+      "type": "object"
+    },
+    "WaitCreatedData": {
+      "description": "The data of a wait_created event.",
+      "properties": {
+        "creatorMessageId": {
+          "description": "The queued message of the flow that created the wait, whose chain of\ntimer messages arms it.",
+          "type": "string"
+        },
+        "resumeAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the wait is due."
+        }
+      },
+      "required": [
+        "resumeAt"
+      ],
+      "type": "object"
+    },
+    "WaitId": {
+      "description": "Identifies a wait of a run: `wait_` and a correlation ULID.",
+      "type": "string"
+    },
+    "WaitStatus": {
+      "description": "The state of a wait.",
+      "oneOf": [
+        {
+          "const": "waiting",
+          "description": "The wait is not yet due or not yet recorded as completed.",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "A wait_completed event recorded it.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkflowYield": {
+      "description": "Where the workflow stopped.",
+      "oneOf": [
+        {
+          "description": "It waits on jobs it has not received.",
+          "properties": {
+            "type": {
+              "const": "blocked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It returned.",
+          "properties": {
+            "output": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The return value."
+            },
+            "type": {
+              "const": "completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It threw or returned an error, which fails the run.",
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The error."
+            },
+            "type": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The SDK stopped after a [`CommandReply::Diverged`].",
+          "properties": {
+            "type": {
+              "const": "stopped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorldCall": {
+      "description": "A World call.",
+      "oneOf": [
+        {
+          "description": "Reads a run.",
+          "properties": {
+            "input": {
+              "properties": {
+                "runId": {
+                  "$ref": "#/$defs/RunId",
+                  "description": "The run."
+                }
+              },
+              "required": [
+                "runId"
+              ],
+              "type": "object"
+            },
+            "method": {
+              "const": "runs.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a page of a run's events in log order.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/EventsListInput"
+            },
+            "method": {
+              "const": "events.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Creates a run and its run_created event.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/EventsCreateRunInput"
+            },
+            "method": {
+              "const": "events.createRun",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Appends one event.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/EventsCreateInput"
+            },
+            "method": {
+              "const": "events.create",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Appends events in order, as one fenced write when in-band.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/EventsCreateBatchInput"
+            },
+            "method": {
+              "const": "events.createBatch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Queues one message.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/QueueMessage"
+            },
+            "method": {
+              "const": "queue.queue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Queues messages; each item succeeds or fails on its own.",
+          "properties": {
+            "input": {
+              "properties": {
+                "items": {
+                  "description": "The messages.",
+                  "items": {
+                    "$ref": "#/$defs/QueueMessage"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "items"
+              ],
+              "type": "object"
+            },
+            "method": {
+              "const": "queue.queueBatch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Resolves the 32-byte key a run's payloads are encrypted with.",
+          "properties": {
+            "input": {
+              "properties": {
+                "deploymentId": {
+                  "description": "The run's deployment.",
+                  "type": "string"
+                },
+                "runId": {
+                  "$ref": "#/$defs/RunId",
+                  "description": "The run."
+                }
+              },
+              "required": [
+                "runId",
+                "deploymentId"
+              ],
+              "type": "object"
+            },
+            "method": {
+              "const": "runs.encryptionKey",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Appends chunks to a run's stream.",
+          "properties": {
+            "input": {
+              "properties": {
+                "chunks": {
+                  "description": "The chunks, in order.",
+                  "items": {
+                    "$ref": "#/$defs/Payload"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "description": "The stream's name.",
+                  "type": "string"
+                },
+                "runId": {
+                  "$ref": "#/$defs/RunId",
+                  "description": "The run."
+                }
+              },
+              "required": [
+                "runId",
+                "name",
+                "chunks"
+              ],
+              "type": "object"
+            },
+            "method": {
+              "const": "streams.writeMulti",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorldError": {
+      "description": "A failed World call, as the World RPC reports one.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/WorldErrorCode",
+          "description": "The error's class."
+        },
+        "conflictingRunId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run holding a hook token, for `hook_conflict`."
+        },
+        "message": {
+          "description": "A description for people.",
+          "type": "string"
+        },
+        "retryAfter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long a throttled or too-early call asks the caller to wait."
+        },
+        "sentinel": {
+          "description": "The specific error, such as `run_not_found`, `in_band_superseded`,\n`hook_conflict` or `step_not_startable`, which the core branches on.",
+          "type": "string"
+        },
+        "stepId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step a step error names."
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "WorldErrorCode": {
+      "description": "The class of a failed World call.",
+      "oneOf": [
+        {
+          "const": "not_found",
+          "description": "The entity does not exist.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_argument",
+          "description": "The input is malformed.",
+          "type": "string"
+        },
+        {
+          "const": "conflict",
+          "description": "The write conflicts with the log, such as a superseded fence.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "The call was cancelled.",
+          "type": "string"
+        },
+        {
+          "const": "deadline_exceeded",
+          "description": "The call timed out.",
+          "type": "string"
+        },
+        {
+          "const": "too_early",
+          "description": "The call came before the time the World allows it, such as a step\nstarted before its retry is due.",
+          "type": "string"
+        },
+        {
+          "const": "resource_exhausted",
+          "description": "The World throttled the call.",
+          "type": "string"
+        },
+        {
+          "const": "unimplemented",
+          "description": "The World does not support the call.",
+          "type": "string"
+        },
+        {
+          "const": "internal",
+          "description": "Anything else; the call may be retried.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorldResult": {
+      "description": "The result of a World call, by call.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The result of `runs.get`.",
+          "properties": {
+            "run": {
+              "$ref": "#/$defs/Run"
+            }
+          },
+          "required": [
+            "run"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `events.list`.",
+          "properties": {
+            "events": {
+              "$ref": "#/$defs/EventPage"
+            }
+          },
+          "required": [
+            "events"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `events.create` and `events.createRun`.",
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/EventResult"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `events.createBatch`: one result per event.",
+          "properties": {
+            "eventBatch": {
+              "$ref": "#/$defs/EventBatchResult"
+            }
+          },
+          "required": [
+            "eventBatch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `queue.queue`.",
+          "properties": {
+            "queued": {
+              "$ref": "#/$defs/QueueResult"
+            }
+          },
+          "required": [
+            "queued"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `queue.queueBatch`: one result per message.",
+          "properties": {
+            "queuedBatch": {
+              "items": {
+                "$ref": "#/$defs/Result_QueueResult_or_WorldError"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "queuedBatch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `runs.encryptionKey`: the key, or `None` when the run is\nnot encrypted.",
+          "properties": {
+            "encryptionKey": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Payload"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "encryptionKey"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "done",
+          "description": "The result of a call with no output.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Generated from crates/protocol by tests/schema.rs; do not edit.",
+  "roots": {
+    "Command": {
+      "$ref": "#/$defs/Command"
+    },
+    "CommandReply": {
+      "$ref": "#/$defs/CommandReply"
+    },
+    "DeliveryStart": {
+      "$ref": "#/$defs/DeliveryStart"
+    },
+    "Event": {
+      "$ref": "#/$defs/Event"
+    },
+    "HostMessage": {
+      "$ref": "#/$defs/HostMessage"
+    },
+    "Next": {
+      "$ref": "#/$defs/Next"
+    },
+    "WorkflowYield": {
+      "$ref": "#/$defs/WorkflowYield"
+    },
+    "WorldCall": {
+      "$ref": "#/$defs/WorldCall"
+    },
+    "WorldError": {
+      "$ref": "#/$defs/WorldError"
+    },
+    "WorldResult": {
+      "$ref": "#/$defs/WorldResult"
+    }
+  },
+  "title": "Workflow SDK native wire types"
+}

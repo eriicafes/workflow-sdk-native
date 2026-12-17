@@ -16,6 +16,7 @@ use crate::time::Timestamp;
 
 /// The kind of an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
     /// A new run with its workflow name, input and attributes; always the
@@ -70,6 +71,7 @@ impl EventType {
 
 /// An event of a run's log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     /// The run the event belongs to.
@@ -98,6 +100,7 @@ pub struct Event {
 /// An event to append: an [`Event`] before the World gives it an ID and a
 /// time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NewEvent {
     /// The event's type and data.
@@ -116,6 +119,7 @@ pub struct NewEvent {
 
 /// An event's type with the data that type carries.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "eventType", content = "data", rename_all = "snake_case")]
 pub enum EventKind {
     /// See [`EventType::RunCreated`].
@@ -187,6 +191,7 @@ impl EventKind {
 
 /// The data of a run_created event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunCreatedData {
     /// The workflow the run executes.
@@ -216,6 +221,7 @@ pub struct RunCreatedData {
 
 /// The data of a run_completed event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunCompletedData {
     /// The run's return value as a payload.
@@ -225,6 +231,7 @@ pub struct RunCompletedData {
 
 /// The data of a run_failed event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunFailedData {
     /// The run's error as a payload, in the SDK's error format.
@@ -238,6 +245,7 @@ pub struct RunFailedData {
 
 /// The data of a run_cancelled event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RunCancelledData {
     /// Why the run was cancelled, in at most 512 UTF-16 code units.
@@ -247,6 +255,7 @@ pub struct RunCancelledData {
 
 /// The data of an attr_set event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttrSetData {
     /// The changes, applied in order.
@@ -260,6 +269,7 @@ pub struct AttrSetData {
 
 /// The data of a step_created event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepCreatedData {
     /// The step's registered name, which step deliveries look it up by.
@@ -280,6 +290,7 @@ pub struct StepCreatedData {
 
 /// The data of a step_started event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepStartedData {
     /// The step's name.
@@ -302,6 +313,7 @@ pub struct StepStartedData {
 
 /// The data of a step_completed, step_failed or step_retrying event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepResultData {
     /// The step's name.
@@ -333,6 +345,7 @@ pub struct StepResultData {
 /// Latency telemetry a step's final event records, in seconds. Every field is
 /// optional; tools read them, replay ignores them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct StepTelemetry {
     /// Time to first step: from the run's start to the step's.
@@ -360,6 +373,7 @@ pub struct StepTelemetry {
 
 /// The data of a hook_created event.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookCreatedData {
     /// The token the hook claims.
@@ -387,6 +401,7 @@ pub struct HookCreatedData {
 
 /// The data of a hook_conflict event.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookConflictData {
     /// The token the hook asked for.
@@ -397,6 +412,7 @@ pub struct HookConflictData {
 
 /// The data of a hook_received event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookReceivedData {
     /// The value sent to the hook as a payload. A webhook receives its
@@ -413,6 +429,7 @@ pub struct HookReceivedData {
 
 /// The data of a hook_disposed event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HookDisposedData {
     /// The token the hook released.
@@ -425,6 +442,7 @@ pub struct HookDisposedData {
 
 /// The data of a wait_created event.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WaitCreatedData {
     /// When the wait is due.
@@ -437,6 +455,7 @@ pub struct WaitCreatedData {
 
 /// The data of a wait_completed event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WaitCompletedData {
     /// When the wait was due, as its wait_created records it.

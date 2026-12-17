@@ -8,136 +8,130 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
-
-	"github.com/fxamacker/cbor/v2"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// call makes one World call the core asked for and returns its reply.
-func call(ctx context.Context, world worlds.World, request WorldCall) WorldReply {
+// call makes one World call the core asked for and returns its result.
+func call(ctx context.Context, world worlds.World, request WorldCall) ResultWorldResultOrWorldError {
 	result, err := dispatch(ctx, world, request)
 	if err != nil {
-		return WorldReply{Err: worldError(err)}
+		return ResultWorldResultOrWorldError{Err: worldError(err)}
 	}
-	return WorldReply{Ok: result}
+	return ResultWorldResultOrWorldError{Ok: &result}
 }
 
-func dispatch(ctx context.Context, world worlds.World, request WorldCall) (any, error) {
-	switch request.Method {
-	case "runs.get":
-		input, err := decode[RunIDInput](request.Input)
+func dispatch(ctx context.Context, world worlds.World, request WorldCall) (WorldResult, error) {
+	switch {
+	case request.RunsGet != nil:
+		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
-			return nil, err
+			return WorldResult{}, err
 		}
-		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(input.RunID), ResolveData: worlds.ResolveDataAll})
-		if err != nil {
-			return nil, err
+		converted := fromRun(run)
+		return WorldResult{Run: &converted}, nil
+	case request.EventsList != nil:
+		input := request.EventsList.Input
+		list := worlds.EventsListInput{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveDataAll}
+		if input.Cursor != nil {
+			list.Pagination.Cursor = *input.Cursor
 		}
-		return map[string]any{"run": fromRun(run)}, nil
-	case "events.list":
-		input, err := decode[EventsListInput](request.Input)
-		if err != nil {
-			return nil, err
+		if input.Limit != nil {
+			list.Pagination.Limit = int(*input.Limit)
 		}
-		page, err := world.EventsList(ctx, worlds.EventsListInput{
-			RunID:       worlds.RunID(input.RunID),
-			Pagination:  worlds.Pagination{Cursor: input.Cursor, Limit: int(input.Limit)},
-			ResolveData: worlds.EventsResolveDataAll,
-		})
+		page, err := world.EventsList(ctx, list)
 		if err != nil {
-			return nil, err
+			return WorldResult{}, err
 		}
 		result := EventPage{Data: make([]Event, 0, len(page.Data))}
 		for _, event := range page.Data {
 			converted, err := fromEvent(event)
 			if err != nil {
-				return nil, err
+				return WorldResult{}, err
 			}
 			result.Data = append(result.Data, converted)
 		}
 		if page.HasMore {
-			result.Cursor = page.Cursor
+			result.Cursor = &page.Cursor
 		}
-		return map[string]any{"events": result}, nil
-	case "events.create":
-		input, err := decode[EventsCreateInput](request.Input)
+		return WorldResult{Events: &result}, nil
+	case request.EventsCreate != nil:
+		result, err := createEvent(ctx, world, request.EventsCreate.Input)
 		if err != nil {
-			return nil, err
+			return WorldResult{}, err
 		}
-		return createEvent(ctx, world, input)
-	case "queue.queue":
-		input, err := decode[QueueMessage](request.Input)
+		return WorldResult{Event: &result}, nil
+	case request.QueueQueue != nil:
+		queued, err := world.Queue(ctx, toQueueInput(request.QueueQueue.Input))
 		if err != nil {
-			return nil, err
+			return WorldResult{}, err
 		}
-		queued, err := world.Queue(ctx, toQueueInput(input))
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"queued": map[string]any{"messageId": queued.MessageID}}, nil
-	case "runs.encryptionKey":
-		input, err := decode[RunIDInput](request.Input)
-		if err != nil {
-			return nil, err
-		}
+		return WorldResult{Queued: &QueueResult{MessageID: queued.MessageID}}, nil
+	case request.RunsEncryptionKey != nil:
+		input := request.RunsEncryptionKey.Input
 		var key []byte
 		if keys, ok := world.(worlds.EncryptionKeys); ok {
+			var err error
 			if key, err = keys.EncryptionKeyForRun(ctx, worlds.RunID(input.RunID), input.DeploymentID); err != nil {
-				return nil, err
+				return WorldResult{}, err
 			}
 		}
 		if len(key) == 0 {
-			return map[string]any{"encryptionKey": nil}, nil
+			key = nil
 		}
-		return map[string]any{"encryptionKey": key}, nil
+		return WorldResult{EncryptionKey: key, EncryptionKeySet: true}, nil
 	}
-	return nil, fmt.Errorf("%w: the host does not make %s", errors.ErrUnsupported, request.Method)
+	return WorldResult{}, fmt.Errorf("%w: the host does not make this World call", errors.ErrUnsupported)
 }
 
-func createEvent(ctx context.Context, world worlds.World, input EventsCreateInput) (any, error) {
-	data, err := toEventData(input.Event.Data)
+func createEvent(ctx context.Context, world worlds.World, input EventsCreateInput) (EventResult, error) {
+	data, err := toEventData("NewEvent", input.Event.EventType, input.Event.Data)
 	if err != nil {
-		return nil, err
+		return EventResult{}, err
 	}
 	event := worlds.EventsCreateEvent{
 		EventType:     worlds.EventType(input.Event.EventType),
 		CorrelationID: input.Event.CorrelationID,
 		Data:          data,
-		SpecVersion:   input.Event.SpecVersion,
+		SpecVersion:   int(input.Event.SpecVersion),
 	}
 	if input.Event.OccurredAt != nil {
-		event.OccurredAt = time.UnixMilli(*input.Event.OccurredAt).UTC()
+		event.OccurredAt = time.UnixMilli(int64(*input.Event.OccurredAt)).UTC()
 	}
-	options := worlds.EventsCreateOptions{
-		EventCount:          input.Options.EventCount,
-		InBandCount:         input.Options.InBandCount,
-		ResumeID:            input.Options.ResumeID,
-		ResumePayloadDigest: input.Options.ResumePayloadDigest,
-		AfterStepBody:       input.Options.AfterStepBody,
-		ResolveData:         worlds.EventsResolveDataAll,
-	}
-	if input.Options.StepCreatedAt != nil {
-		options.StepCreatedAt = time.UnixMilli(*input.Options.StepCreatedAt).UTC()
+	options := worlds.EventsCreateOptions{ResolveData: worlds.EventsResolveDataAll}
+	if given := input.Options; given != nil {
+		options.EventCount = optionalInt(given.EventCount)
+		options.InBandCount = optionalInt(given.InBandCount)
+		options.AfterStepBody = given.AfterStepBody
+		if given.ResumeID != nil {
+			options.ResumeID = *given.ResumeID
+		}
+		if given.ResumePayloadDigest != nil {
+			options.ResumePayloadDigest = *given.ResumePayloadDigest
+		}
+		if given.StepCreatedAt != nil {
+			options.StepCreatedAt = time.UnixMilli(int64(*given.StepCreatedAt)).UTC()
+		}
 	}
 	runID := worlds.RunID(input.RunID)
 	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, Options: options})
 	if err != nil {
-		return nil, err
+		return EventResult{}, err
 	}
-	written := worlds.Event{RunID: runID, EventID: created.EventID, EventType: created.EventType, CorrelationID: input.Event.CorrelationID, Data: created.Data, CreatedAt: created.CreatedAt, SpecVersion: worlds.EventSpecVersion(input.Event.SpecVersion)}
+	written := worlds.Event{RunID: runID, EventID: created.EventID, EventType: created.EventType, CorrelationID: input.Event.CorrelationID, Data: created.Data, CreatedAt: created.CreatedAt, SpecVersion: int(input.Event.SpecVersion)}
 	if created.Event != nil {
 		written = *created.Event
 	}
-	result := EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: created.InBandCount}
+	result := EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: uint64(created.InBandCount)}
 	if result.Event, err = fromEvent(written); err != nil {
-		return nil, err
+		return EventResult{}, err
 	}
 	for _, event := range created.Events {
 		converted, err := fromEvent(event)
 		if err != nil {
-			return nil, err
+			return EventResult{}, err
 		}
 		result.Events = append(result.Events, converted)
 	}
@@ -149,7 +143,7 @@ func createEvent(ctx context.Context, world worlds.World, input EventsCreateInpu
 		step := fromStep(*created.Step)
 		result.Step = &step
 	}
-	return map[string]any{"event": result}, nil
+	return result, nil
 }
 
 // worldError returns the protocol's form of a World error.
@@ -189,35 +183,39 @@ func worldError(err error) *WorldError {
 
 func fromRun(run worlds.Run) Run {
 	return Run{
-		RunID: string(run.RunID), WorkflowName: run.WorkflowName, Status: string(run.Status),
+		RunID: RunID(run.RunID), WorkflowName: run.WorkflowName, Status: Status(run.Status),
 		Input: run.Input, Output: run.Output, Error: run.Error, ErrorCode: run.ErrorCode,
 		Attributes: run.Attributes, DeploymentID: run.DeploymentID, EncryptionPublicKey: run.EncryptionPublicKey,
-		InBandCount: run.InBandCount, SpecVersion: run.SpecVersion,
-		CreatedAt: run.CreatedAt.UnixMilli(), UpdatedAt: run.UpdatedAt.UnixMilli(),
-		StartedAt: optionalMillis(run.StartedAt), CompletedAt: optionalMillis(run.CompletedAt),
-		ExecutionContext: run.ExecutionContext, ExpiredAt: optionalMillis(run.ExpiredAt),
+		InBandCount: uint64(run.InBandCount), SpecVersion: uint32(run.SpecVersion),
+		CreatedAt: timestamp(run.CreatedAt), UpdatedAt: timestamp(run.UpdatedAt),
+		StartedAt: optionalTimestamp(run.StartedAt), CompletedAt: optionalTimestamp(run.CompletedAt),
+		ExecutionContext: run.ExecutionContext, ExpiredAt: optionalTimestamp(run.ExpiredAt),
 	}
 }
 
 func fromStep(step worlds.Step) Step {
 	return Step{
-		RunID: string(step.RunID), StepID: string(step.StepID), StepName: step.StepName, Status: string(step.Status),
-		Input: step.Input, Output: step.Output, Error: step.Error, Attempt: step.Attempt, SpecVersion: step.SpecVersion,
-		CreatedAt: step.CreatedAt.UnixMilli(), UpdatedAt: step.UpdatedAt.UnixMilli(),
-		StartedAt: optionalMillis(step.StartedAt), CompletedAt: optionalMillis(step.CompletedAt), RetryAfter: optionalMillis(step.RetryAfter),
+		RunID: RunID(step.RunID), StepID: StepID(step.StepID), StepName: step.StepName, Status: Status(step.Status),
+		Input: step.Input, Output: step.Output, Error: step.Error, Attempt: uint32(step.Attempt), SpecVersion: uint32(step.SpecVersion),
+		CreatedAt: timestamp(step.CreatedAt), UpdatedAt: timestamp(step.UpdatedAt),
+		StartedAt: optionalTimestamp(step.StartedAt), CompletedAt: optionalTimestamp(step.CompletedAt), RetryAfter: optionalTimestamp(step.RetryAfter),
 	}
 }
 
 func fromEvent(event worlds.Event) (Event, error) {
-	data, err := fromEventData(event.Data)
+	data, err := fromEventData("Event", string(event.EventType), event.Data)
 	if err != nil {
 		return Event{}, fmt.Errorf("event %s: %w", event.EventID, err)
 	}
-	return Event{
-		RunID: string(event.RunID), EventID: string(event.EventID), EventType: string(event.EventType),
-		Data: data, CorrelationID: event.CorrelationID, CreatedAt: event.CreatedAt.UnixMilli(),
-		OccurredAt: optionalMillis(event.OccurredAt), ResumeID: event.ResumeID, SpecVersion: event.SpecVersion,
-	}, nil
+	converted := Event{
+		RunID: RunID(event.RunID), EventID: EventID(event.EventID), EventType: string(event.EventType),
+		Data: data, CorrelationID: event.CorrelationID, CreatedAt: timestamp(event.CreatedAt),
+		OccurredAt: optionalTimestamp(event.OccurredAt), SpecVersion: uint32(event.SpecVersion),
+	}
+	if event.ResumeID != "" {
+		converted.ResumeID = &event.ResumeID
+	}
+	return converted, nil
 }
 
 func toQueueInput(message QueueMessage) worlds.QueueInput {
@@ -225,20 +223,19 @@ func toQueueInput(message QueueMessage) worlds.QueueInput {
 		RunID: worlds.RunID(message.RunID), QueueName: message.QueueName, WorkflowName: message.WorkflowName,
 		IdempotencyKey: message.IdempotencyKey, DeploymentID: message.DeploymentID,
 		DeploymentMismatchRetryCount: int(message.DeploymentMismatchRetryCount), ReplayDivergenceCount: int(message.ReplayDivergenceCount),
-		StepName: message.StepName, StepAttempt: int(message.StepAttempt), StepResent: message.StepResent,
+		StepName: message.StepName, StepResent: message.StepResent,
 		RunSpecVersion: int(message.RunSpecVersion), CompleteWaits: message.CompleteWaits, Recovery: message.Recovery,
-		TraceCarrier: message.TraceCarrier,
+		TraceCarrier: message.TraceCarrier, NotBefore: optionalTime(message.NotBefore),
 	}
-	if message.StepID != "" {
-		stepID := worlds.StepID(message.StepID)
+	if message.StepAttempt != nil {
+		input.StepAttempt = int(*message.StepAttempt)
+	}
+	if message.StepID != nil {
+		stepID := worlds.StepID(*message.StepID)
 		input.StepID = &stepID
 	}
 	if message.StepCreatedAt != nil {
-		input.StepCreatedAt = time.UnixMilli(*message.StepCreatedAt).UTC()
-	}
-	if message.NotBefore != nil {
-		notBefore := time.UnixMilli(*message.NotBefore).UTC()
-		input.NotBefore = &notBefore
+		input.StepCreatedAt = time.UnixMilli(int64(*message.StepCreatedAt)).UTC()
 	}
 	if message.Retention != nil {
 		input.Retention = time.Duration(*message.Retention) * time.Millisecond
@@ -252,46 +249,45 @@ func toQueueInput(message QueueMessage) worlds.QueueInput {
 // fromQueueInput returns the protocol's form of a delivered message.
 func fromQueueInput(input worlds.QueueInput) QueueMessage {
 	message := QueueMessage{
-		RunID: string(input.RunID), WorkflowName: input.WorkflowName, QueueName: input.QueueName,
-		StepName: input.StepName, StepAttempt: uint32(input.StepAttempt), StepResent: input.StepResent,
-		NotBefore: optionalMillis(input.NotBefore), IdempotencyKey: input.IdempotencyKey, DeploymentID: input.DeploymentID,
+		RunID: RunID(input.RunID), WorkflowName: input.WorkflowName, QueueName: input.QueueName,
+		StepName: input.StepName, StepResent: input.StepResent,
+		NotBefore: optionalTimestamp(input.NotBefore), IdempotencyKey: input.IdempotencyKey, DeploymentID: input.DeploymentID,
 		DeploymentMismatchRetryCount: uint32(input.DeploymentMismatchRetryCount), ReplayDivergenceCount: uint32(input.ReplayDivergenceCount),
 		RunSpecVersion: uint32(input.RunSpecVersion), CompleteWaits: input.CompleteWaits, Recovery: input.Recovery,
 		TraceCarrier: input.TraceCarrier,
 		Delivery:     &DeliveryInfo{MessageID: input.MessageID, Attempt: uint32(input.Attempt), DeliveryCount: uint32(input.DeliveryCount)},
 	}
+	if input.StepAttempt != 0 {
+		attempt := uint32(input.StepAttempt)
+		message.StepAttempt = &attempt
+	}
 	if input.StepID != nil {
-		message.StepID = string(*input.StepID)
+		stepID := StepID(*input.StepID)
+		message.StepID = &stepID
 	}
 	if !input.StepCreatedAt.IsZero() {
-		message.StepCreatedAt = optionalMillis(&input.StepCreatedAt)
+		message.StepCreatedAt = optionalTimestamp(&input.StepCreatedAt)
 	}
 	if !input.CreatedAt.IsZero() {
-		message.Delivery.CreatedAt = optionalMillis(&input.CreatedAt)
+		message.Delivery.CreatedAt = optionalTimestamp(&input.CreatedAt)
 	}
 	if input.Retention > 0 {
-		retention := input.Retention.Milliseconds()
+		retention := Millis(input.Retention.Milliseconds())
 		message.Retention = &retention
 	}
 	if wait := input.WaitContinuation; wait != nil {
-		message.WaitContinuation = &WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: uint32(wait.Attempt), ResumeAt: optionalMillis(wait.ResumeAt), HopAt: optionalMillis(wait.HopAt)}
+		message.WaitContinuation = &WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: uint32(wait.Attempt), ResumeAt: optionalTimestamp(wait.ResumeAt), HopAt: optionalTimestamp(wait.HopAt)}
 	}
 	return message
 }
 
 // Event data crosses as the World stores it in JSON, with payloads in
 // base64 and times in RFC 3339, and as the protocol has it in CBOR, with
-// payloads as byte strings and times in Unix milliseconds. These keys name
-// payloads and times wherever they appear, except inside execution context,
-// which is the caller's JSON.
-var (
-	payloadKeys = map[string]bool{"input": true, "output": true, "result": true, "error": true, "payload": true, "metadata": true}
-	timeKeys    = map[string]bool{"retryAfter": true, "resumeAt": true, "tokenRetentionUntil": true}
-	opaqueKeys  = map[string]bool{"executionContext": true}
-)
+// payloads as byte strings and times in Unix milliseconds. The schema's
+// field kinds say which fields are which.
 
 // fromEventData returns an event's JSON Data in the protocol's form.
-func fromEventData(data []byte) (any, error) {
+func fromEventData(union, eventType string, data []byte) (any, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
@@ -301,10 +297,10 @@ func fromEventData(data []byte) (any, error) {
 	if err := decoder.Decode(&value); err != nil {
 		return nil, err
 	}
-	return fromJSON(value, "")
+	return fromJSON(value, dataKind(union, eventType))
 }
 
-func fromJSON(value any, key string) (any, error) {
+func fromJSON(value any, kind string) (any, error) {
 	switch value := value.(type) {
 	case json.Number:
 		if integer, err := value.Int64(); err == nil {
@@ -312,10 +308,10 @@ func fromJSON(value any, key string) (any, error) {
 		}
 		return value.Float64()
 	case string:
-		switch {
-		case payloadKeys[key]:
+		switch kind {
+		case "bytes":
 			return base64.StdEncoding.DecodeString(value)
-		case timeKeys[key]:
+		case "time":
 			parsed, err := time.Parse(time.RFC3339Nano, value)
 			if err != nil {
 				return nil, err
@@ -324,8 +320,12 @@ func fromJSON(value any, key string) (any, error) {
 		}
 		return value, nil
 	case []any:
-		for index, item := range value {
-			converted, err := fromJSON(item, "")
+		item := strings.TrimPrefix(kind, "array:")
+		if item == kind {
+			item = ""
+		}
+		for index, element := range value {
+			converted, err := fromJSON(element, item)
 			if err != nil {
 				return nil, err
 			}
@@ -333,11 +333,8 @@ func fromJSON(value any, key string) (any, error) {
 		}
 		return value, nil
 	case map[string]any:
-		for name, item := range value {
-			if opaqueKeys[name] {
-				continue
-			}
-			converted, err := fromJSON(item, name)
+		for name, element := range value {
+			converted, err := fromJSON(element, memberKind(kind, name))
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
@@ -350,67 +347,89 @@ func fromJSON(value any, key string) (any, error) {
 
 // toEventData returns the protocol's event data as the JSON Data a World
 // stores.
-func toEventData(data cbor.RawMessage) ([]byte, error) {
-	if len(data) == 0 {
+func toEventData(union, eventType string, data any) ([]byte, error) {
+	if data == nil {
 		return nil, nil
 	}
-	var value any
-	if err := decoding.Unmarshal(data, &value); err != nil {
-		return nil, err
-	}
-	if value == nil {
-		return nil, nil
-	}
-	return json.Marshal(toJSON(value, ""))
+	return json.Marshal(toJSON(data, dataKind(union, eventType)))
 }
 
-func toJSON(value any, key string) any {
+func toJSON(value any, kind string) any {
 	switch value := value.(type) {
-	case uint64, int64:
-		if timeKeys[key] {
-			return time.UnixMilli(reflect.ValueOf(value).Convert(reflect.TypeOf(int64(0))).Int()).UTC().Format(time.RFC3339Nano)
+	case uint64:
+		if kind == "time" {
+			return time.UnixMilli(int64(value)).UTC().Format(time.RFC3339Nano)
+		}
+	case int64:
+		if kind == "time" {
+			return time.UnixMilli(value).UTC().Format(time.RFC3339Nano)
 		}
 	case []any:
-		for index, item := range value {
-			value[index] = toJSON(item, "")
+		item := strings.TrimPrefix(kind, "array:")
+		if item == kind {
+			item = ""
+		}
+		for index, element := range value {
+			value[index] = toJSON(element, item)
 		}
 	case map[string]any:
-		for name, item := range value {
-			if !opaqueKeys[name] {
-				value[name] = toJSON(item, name)
-			}
+		for name, element := range value {
+			value[name] = toJSON(element, memberKind(kind, name))
 		}
 	}
 	return value
 }
 
-var mapType = reflect.TypeOf(map[string]any(nil))
-
-func decode[T any](raw cbor.RawMessage) (T, error) {
-	var value T
-	if err := decoding.Unmarshal(raw, &value); err != nil {
-		return value, fmt.Errorf("decode %T: %w", value, err)
+// dataKind returns the kind of a union variant's data.
+func dataKind(union, variant string) string {
+	if name := contentTypes[union][variant]; name != "" {
+		return "object:" + name
 	}
-	return value, nil
+	return ""
 }
 
-func millis(duration time.Duration) *int64 {
-	value := duration.Milliseconds()
+// memberKind returns the kind of a member of a value of kind.
+func memberKind(kind, name string) string {
+	if object, ok := strings.CutPrefix(kind, "object:"); ok {
+		return fieldKinds[object][name]
+	}
+	if value, ok := strings.CutPrefix(kind, "map:"); ok {
+		return value
+	}
+	return ""
+}
+
+var mapType = reflect.TypeOf(map[string]any(nil))
+
+func millis(duration time.Duration) *Millis {
+	value := Millis(duration.Milliseconds())
 	return &value
 }
 
-func optionalMillis(t *time.Time) *int64 {
+func timestamp(t time.Time) Timestamp {
+	return Timestamp(t.UnixMilli())
+}
+
+func optionalTimestamp(t *time.Time) *Timestamp {
 	if t == nil {
 		return nil
 	}
-	value := t.UnixMilli()
+	value := timestamp(*t)
 	return &value
 }
 
-func optionalTime(ms *int64) *time.Time {
+func optionalTime(ms *Timestamp) *time.Time {
 	if ms == nil {
 		return nil
 	}
-	value := time.UnixMilli(*ms).UTC()
+	value := time.UnixMilli(int64(*ms)).UTC()
 	return &value
+}
+
+func optionalInt(value *uint64) *int {
+	if value == nil {
+		return nil
+	}
+	converted := int(*value)
+	return &converted
 }

@@ -48,14 +48,15 @@ func (h *Host) Execute(ctx context.Context, _ worlds.Runtime, input worlds.Queue
 	if err != nil {
 		return err
 	}
-	switch outcome.Type {
-	case "ack":
+	switch {
+	case outcome.Ack != nil:
 		return nil
-	case "redeliver":
-		return worlds.Redeliver(time.Duration(outcome.After) * time.Millisecond)
-	default:
-		return errors.New(outcome.Message)
+	case outcome.Redeliver != nil:
+		return worlds.Redeliver(time.Duration(outcome.Redeliver.After) * time.Millisecond)
+	case outcome.Retry != nil:
+		return errors.New(outcome.Retry.Message)
 	}
+	return errNoVariant("DeliveryOutcome")
 }
 
 // Deliver runs one delivery through the core and returns its outcome.
@@ -73,14 +74,20 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (_ Delivery
 		}
 	}()
 
+	capabilities := h.world.Capabilities()
 	start := DeliveryStart{
 		ProtocolVersion: ProtocolVersion,
 		Message:         fromQueueInput(input),
-		Now:             h.Now().UnixMilli(),
-		Entropy:         make([]byte, 32),
+		Now:             h.now(),
+		Entropy:         make(Payload, 32),
 		DeploymentID:    h.world.DeploymentID(),
-		Capabilities:    capabilities(h.world.Capabilities()),
-		Registry:        Registry{Workflows: h.workflows},
+		Capabilities: &Capabilities{
+			SetAttributes:      capabilities.SetAttributes,
+			DeploymentAffinity: capabilities.DeploymentAffinity,
+			StartHook:          capabilities.StartHook,
+			HookResumeDedup:    capabilities.HookResumeDedup,
+		},
+		Registry: Registry{Workflows: h.workflows},
 	}
 	rand.Read(start.Entropy)
 	for name, step := range h.steps {
@@ -104,26 +111,24 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (_ Delivery
 			return DeliveryOutcome{}, fmt.Errorf("decode the core's request: %w", err)
 		}
 		var answers []HostInput
-		switch next.Type {
-		case "done":
-			return *next.Outcome, nil
-		case "effects":
-			for _, effect := range next.Effects {
-				reply := call(ctx, h.world, effect.Call)
-				answers = append(answers, HostInput{Type: "effectCompleted", ID: effect.ID, Result: &reply})
+		switch {
+		case next.Done != nil:
+			return next.Done.Outcome, nil
+		case next.Effects != nil:
+			for _, effect := range next.Effects.Effects {
+				answers = append(answers, HostInput{EffectCompleted: &HostInputEffectCompleted{ID: effect.ID, Result: call(ctx, h.world, effect.Call)}})
 			}
-		case "runStep":
-			step, ok := h.steps[next.StepName]
+		case next.RunStep != nil:
+			step, ok := h.steps[next.RunStep.StepName]
 			if !ok {
-				return DeliveryOutcome{}, fmt.Errorf("the core ran an unregistered step %q", next.StepName)
+				return DeliveryOutcome{}, fmt.Errorf("the core ran an unregistered step %q", next.RunStep.StepName)
 			}
-			outcome := step.Func(ctx, next.StepInvocation)
-			answers = append(answers, HostInput{Type: "stepCompleted", Outcome: &outcome})
+			answers = append(answers, HostInput{StepCompleted: &HostInputStepCompleted{Outcome: step.Func(ctx, *next.RunStep)}})
 		default:
-			return DeliveryOutcome{}, fmt.Errorf("the host cannot do %q yet", next.Type)
+			return DeliveryOutcome{}, errors.New("the host cannot run workflow code yet")
 		}
 		for _, answer := range answers {
-			message, err := encoding.Marshal(HostMessage{Now: h.Now().UnixMilli(), Input: answer})
+			message, err := encoding.Marshal(HostMessage{Now: h.now(), Input: answer})
 			if err != nil {
 				return DeliveryOutcome{}, err
 			}
@@ -135,6 +140,10 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (_ Delivery
 			}
 		}
 	}
+}
+
+func (h *Host) now() Timestamp {
+	return Timestamp(h.Now().UnixMilli())
 }
 
 func (h *Host) instance(ctx context.Context) (*Instance, error) {
@@ -152,8 +161,4 @@ func (h *Host) release(ctx context.Context, instance *Instance) {
 	default:
 		instance.Close(ctx)
 	}
-}
-
-func capabilities(c worlds.Capabilities) Capabilities {
-	return Capabilities{SetAttributes: c.SetAttributes, DeploymentAffinity: c.DeploymentAffinity, StartHook: c.StartHook, HookResumeDedup: c.HookResumeDedup}
 }

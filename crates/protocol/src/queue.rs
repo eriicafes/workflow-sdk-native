@@ -12,6 +12,7 @@ use crate::time::{Millis, Timestamp};
 
 /// A message to queue, and a delivery of one.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueMessage {
     /// The run the message belongs to.
@@ -78,6 +79,7 @@ pub struct QueueMessage {
 
 /// Facts about one delivery of a message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryInfo {
     /// The queued message's ID, the same on every delivery of it.
@@ -98,6 +100,7 @@ pub struct DeliveryInfo {
 /// Marks a timer message of a wait. A wait due further ahead than the
 /// queue's maximum delay is reached in hops.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WaitContinuation {
     /// The wait's correlation ID.
@@ -115,6 +118,7 @@ pub struct WaitContinuation {
 
 /// The result of queueing one message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QueueResult {
     /// The stored message's ID, when the queue named it.

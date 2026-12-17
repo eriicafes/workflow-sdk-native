@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// The lifecycle state of a run or step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// Created but not started.
@@ -28,6 +29,7 @@ impl Status {
 
 /// The state of a wait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum WaitStatus {
     /// The wait is not yet due or not yet recorded as completed.
