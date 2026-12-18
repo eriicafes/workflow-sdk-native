@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { decode, encode, Instance, PROTOCOL_VERSION } from "./index.mjs";
-import { capabilitiesOf } from "./world.mjs";
+import { capabilitiesOf, environmentOf } from "./world.mjs";
 
 const dir = new URL("../spec/vectors/delivery/", import.meta.url);
 const vectors = readdirSync(dir)
@@ -15,6 +15,12 @@ const vectors = readdirSync(dir)
 test("the packaged module speaks the package's protocol version", async () => {
   const instance = await Instance.create();
   assert.equal(instance.protocolVersion(), PROTOCOL_VERSION);
+});
+
+test("a World's environment is what its getEnvironment returns", () => {
+  assert.equal(environmentOf({ getEnvironment: () => "preview" }), "preview");
+  assert.equal(environmentOf({ getEnvironment: () => "" }), undefined);
+  assert.equal(environmentOf({}), undefined);
 });
 
 test("the delivery vectors play through the package", async () => {

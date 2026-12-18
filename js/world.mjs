@@ -42,6 +42,18 @@ export function capabilitiesOf(world) {
 }
 
 /**
+ * Returns the environment a World writes in, for `DeliveryStart`'s
+ * `environment`: `world.getEnvironment()`, as the SDK's runtime reads it, or
+ * undefined when the World has none.
+ *
+ * @param {any} world
+ */
+export function environmentOf(world) {
+  const environment = world?.getEnvironment?.();
+  return typeof environment === "string" && environment !== "" ? environment : undefined;
+}
+
+/**
  * Converts an error a World threw to the protocol's `WorldError`.
  *
  * @param {any} error
