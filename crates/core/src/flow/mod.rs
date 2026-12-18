@@ -159,6 +159,8 @@ pub(crate) struct FlowDelivery {
     own_handoffs: HashSet<String>,
     /// The wakes owed to other runs this delivery handed lock slots to.
     lock_wakes: Vec<QueueMessage>,
+    /// The `queue.lockTick` sends that arm the ticks the World named.
+    lock_tick_arms: Vec<WorldCall>,
     state: State,
 }
 
@@ -193,7 +195,11 @@ enum State {
     },
     /// Waiting for the wakes of runs this delivery handed lock slots to,
     /// then ending with `outcome`.
-    LockWakes { outcome: DeliveryOutcome },
+    LockWakes {
+        outcome: DeliveryOutcome,
+        /// How many of the sends are wakes; the rest arm lock ticks.
+        wakes: usize,
+    },
     /// Waiting for the workflow to yield.
     Replaying,
     /// Waiting for the `hook_received` of a resume carried on the message.
@@ -327,6 +333,7 @@ impl FlowDelivery {
             lock_not_before: HashMap::new(),
             own_handoffs: HashSet::new(),
             lock_wakes: Vec::new(),
+            lock_tick_arms: Vec::new(),
             state: State::ReadRun,
             start,
         };
@@ -497,7 +504,7 @@ impl FlowDelivery {
                 Err(action) => action,
             },
             State::ArmTimers => match timers::queued(results) {
-                Ok(()) => self.end_with_wakes(DeliveryOutcome::Ack),
+                Ok(()) => Action::Done(DeliveryOutcome::Ack),
                 Err(action) => action,
             },
             State::ArmChains { due } => match timers::queued(results) {
@@ -515,9 +522,9 @@ impl FlowDelivery {
             State::ReleaseRefused { writes, error } => {
                 self.release_refused(now, *writes, error, results.next())
             }
-            // A wake that fails is let go: the waiter's backstop finds its
-            // slot.
-            State::LockWakes { outcome } => Action::Done(outcome),
+            State::LockWakes { outcome, wakes } => {
+                self.owed_sent(outcome, wakes, results.collect())
+            }
             State::ArmBeforeDeclare { mut chunks } => {
                 if let Err(action) = timers::queued(results) {
                     return action;
@@ -602,10 +609,10 @@ impl FlowDelivery {
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
                 Some(Ok(WorldResult::Event(result))) => {
                     self.parent_notice = parent_notice(self.run(), &result.event.kind);
-                    // The run's end released its lock slots: wake the runs
-                    // they went to.
+                    // The run's end released its lock slots: the delivery
+                    // wakes the runs they went to as it ends.
                     self.merge(*result);
-                    self.end_with_wakes(DeliveryOutcome::Ack)
+                    Action::Done(DeliveryOutcome::Ack)
                 }
                 _ => retry("events.create returned no event"),
             },
@@ -1520,6 +1527,7 @@ impl FlowDelivery {
         }
         self.in_band = self.in_band.max(result.in_band_count);
         self.take_handoffs(&result.lock_handoffs);
+        self.take_tick(result.lock_tick.as_ref());
         for event in result.events {
             self.log.merge(event);
         }

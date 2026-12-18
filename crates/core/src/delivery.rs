@@ -10,6 +10,7 @@ use std::fmt;
 
 use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use crate::flow::FlowDelivery;
+use crate::lock_tick::LockTickDelivery;
 use crate::protocol::entities::Run;
 use crate::protocol::payload::Payload;
 use crate::protocol::queue::{QueueMessage, RunDispatchContext};
@@ -57,6 +58,7 @@ pub(crate) enum Action {
 enum Machine {
     Step(Box<StepDelivery>),
     Flow(Box<FlowDelivery>),
+    LockTick(Box<LockTickDelivery>),
     Done,
 }
 
@@ -71,6 +73,9 @@ impl Delivery {
                 crate::PROTOCOL_VERSION
             );
             (Machine::Done, retry(message))
+        } else if start.lock_tick.is_some() {
+            let (machine, action) = LockTickDelivery::start(start);
+            (Machine::LockTick(Box::new(machine)), action)
         } else if start.message.step_id.is_none() {
             match FlowDelivery::start(start) {
                 Ok((machine, action)) => (Machine::Flow(Box::new(machine)), action),
@@ -144,6 +149,7 @@ impl Delivery {
                     let action = match &mut self.machine {
                         Machine::Step(step) => step.on_effects(self.now, results),
                         Machine::Flow(flow) => flow.on_effects(self.now, results),
+                        Machine::LockTick(tick) => tick.on_effects(self.now, results),
                         Machine::Done => unreachable!("a done machine asks for no effects"),
                     };
                     self.enter(action);
@@ -154,7 +160,9 @@ impl Delivery {
                 let action = match &mut self.machine {
                     Machine::Step(step) => step.on_step(self.now, outcome),
                     Machine::Flow(flow) => flow.on_step(self.now, outcome),
-                    Machine::Done => unreachable!("a done machine runs no steps"),
+                    Machine::LockTick(_) | Machine::Done => {
+                        unreachable!("only a step or flow runs steps")
+                    }
                 };
                 self.enter(action);
                 Ok(())
@@ -164,7 +172,7 @@ impl Delivery {
                     Machine::Flow(flow) => {
                         flow.on_yield(self.now, result).map_err(ProtocolError)?
                     }
-                    Machine::Step(_) | Machine::Done => {
+                    Machine::Step(_) | Machine::LockTick(_) | Machine::Done => {
                         unreachable!("only a flow activates the workflow")
                     }
                 };
@@ -190,7 +198,7 @@ impl Delivery {
                 let run = match machine {
                     Machine::Flow(flow) => flow.run_read(),
                     Machine::Step(step) => step.run_read(),
-                    Machine::Done => None,
+                    Machine::LockTick(_) | Machine::Done => None,
                 };
                 match (command, run) {
                     (
@@ -233,8 +241,12 @@ impl Delivery {
                 ));
             }
         }
-        if let Action::Done(_) = action {
+        if let Action::Done(outcome) = &action {
             if let Machine::Flow(flow) = &mut self.machine {
+                // However the flow ends, it first sends what it owes.
+                if let Some(owed) = flow.owed_sends(outcome) {
+                    return self.enter(owed);
+                }
                 self.notify_parent = flow.take_parent_notice();
             }
             self.machine = Machine::Done;
@@ -406,6 +418,7 @@ mod tests {
     fn step_start() -> DeliveryStart {
         DeliveryStart {
             protocol_version: crate::PROTOCOL_VERSION,
+            lock_tick: None,
             message: QueueMessage {
                 run_id: crate::protocol::ids::RunId("wrun_1".into()),
                 workflow_name: "w".into(),

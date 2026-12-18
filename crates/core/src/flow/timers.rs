@@ -189,7 +189,7 @@ impl FlowDelivery {
         }
         let timers = self.arm_timers(now);
         if timers.is_empty() {
-            return self.end_with_wakes(crate::protocol::worker::DeliveryOutcome::Ack);
+            return Action::Done(crate::protocol::worker::DeliveryOutcome::Ack);
         }
         self.state = State::ArmTimers;
         Action::Effects(timers)

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::entities::{Hook, Run, Step, Wait};
 use crate::event::{Event, NewEvent, RunCreatedData};
 use crate::ids::{EventId, RunId, StepId};
-use crate::queue::{QueueMessage, QueueResult};
+use crate::queue::{LockTickMessage, QueueMessage, QueueResult};
 use crate::time::Timestamp;
 
 /// A World call.
@@ -56,6 +56,23 @@ pub enum WorldCall {
     /// Queues one message.
     #[serde(rename = "queue.queue")]
     Queue(Box<QueueMessage>),
+    /// Queues a lock tick message on the lock tick queue, due at
+    /// `notBefore`. Sends with one idempotency key are one message.
+    #[serde(rename = "queue.lockTick")]
+    QueueLockTick {
+        /// The message.
+        tick: LockTickMessage,
+        /// When it is due.
+        #[serde(rename = "notBefore")]
+        not_before: Timestamp,
+        /// The message's key: the tick and its grid point.
+        #[serde(rename = "idempotencyKey")]
+        idempotency_key: String,
+    },
+    /// Runs a lock tick: the World hands free slots of the tick's lock queue
+    /// to its waiting calls, and names the next tick while calls still wait.
+    #[serde(rename = "locks.tick")]
+    LocksTick(LockTickMessage),
     /// Queues messages; each item succeeds or fails on its own.
     #[serde(rename = "queue.queueBatch")]
     QueueBatch {
@@ -204,6 +221,8 @@ pub enum WorldResult {
     /// The result of `runs.encryptionKey`: the key, or `None` when the run is
     /// not encrypted.
     EncryptionKey(Option<crate::payload::Payload>),
+    /// What `locks.tick` did.
+    LockTick(LockTickResult),
     /// The result of a call with no output.
     Done,
 }
@@ -421,6 +440,23 @@ pub struct Capabilities {
     /// The World deduplicates a hook_received by its resume ID.
     #[serde(default)]
     pub hook_resume_dedup: bool,
+    /// The World runs lock ticks (`locks.tick`): it may answer a waiting
+    /// lock call with a tick instead of a retry time.
+    #[serde(default)]
+    pub lock_ticks: bool,
+}
+
+/// The answer of `locks.tick`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockTickResult {
+    /// The waiting calls the tick handed slots to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lock_handoffs: Vec<LockHandoff>,
+    /// The next tick, while calls still wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<LockTickRef>,
 }
 
 fn is_false(value: &bool) -> bool {

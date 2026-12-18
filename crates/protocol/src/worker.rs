@@ -57,8 +57,12 @@ pub struct DeliveryStart {
     /// The worker protocol version the host speaks; the core refuses
     /// another.
     pub protocol_version: u32,
-    /// The delivered message.
+    /// The delivered message; unset for a lock tick.
+    #[serde(default)]
     pub message: QueueMessage,
+    /// The delivered lock tick message, which belongs to no run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_tick: Option<crate::queue::LockTickMessage>,
     /// The host's current time.
     pub now: Timestamp,
     /// 32 random bytes from the host, which seed the core's nonces and

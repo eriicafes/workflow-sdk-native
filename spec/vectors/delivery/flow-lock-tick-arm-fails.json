@@ -1,0 +1,309 @@
+{
+  "name": "a delivery whose tick fails to arm is retried, since the waiting call has no timer of its own",
+  "source": "@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105076
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    },
+    "deploymentId": "dpl_a",
+    "capabilities": {
+      "lockTicks": true
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 2,
+                "specVersion": 11,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "id": 3,
+            "call": {
+              "method": "runs.encryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 2,
+          "result": {
+            "ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000220",
+                    "eventType": "run_created",
+                    "data": {
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000221",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
+                    "specVersion": 9
+                  }
+                ],
+                "inBandCount": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 3,
+          "result": {
+            "ok": {
+              "encryptionKey": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "startedAt": 1742984105126,
+          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "lock",
+        "key": "db",
+        "concurrency": 1,
+        "leaseTtlMs": 3600000
+      },
+      "reply": {
+        "type": "lockScheduled",
+        "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "blocked"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 4,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "lock_created",
+                  "data": {
+                    "key": "db",
+                    "concurrency": 1,
+                    "leaseTtlMs": 3600000,
+                    "creatorMessageId": "msg_1",
+                    "lockTicks": true
+                  },
+                  "correlationId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "occurredAt": 1742984115076,
+                  "specVersion": 11
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBandCount": 2
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 4,
+          "result": {
+            "ok": {
+              "event": {
+                "event": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "eventId": "evnt_01JQ8Z5K3M00000000000000222",
+                  "eventType": "lock_created",
+                  "data": {
+                    "key": "db",
+                    "concurrency": 1,
+                    "leaseTtlMs": 3600000,
+                    "creatorMessageId": "msg_1",
+                    "lockTicks": true
+                  },
+                  "correlationId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "createdAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "inBandCount": 3,
+                "lockTick": {
+                  "id": "q:db",
+                  "at": 1742984127076
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 5,
+            "call": {
+              "method": "queue.lockTick",
+              "input": {
+                "tick": {
+                  "id": "q:db",
+                  "deploymentId": "dpl_a"
+                },
+                "notBefore": 1742984130000,
+                "idempotencyKey": "lock-tick:q:db:1742984130000"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 5,
+          "result": {
+            "err": {
+              "code": "internal",
+              "message": "queue down"
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "retry",
+          "message": "queue.lockTick failed: queue down"
+        }
+      }
+    }
+  ]
+}

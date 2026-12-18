@@ -19,6 +19,7 @@ pub mod devalue;
 pub mod envelope;
 pub mod error;
 pub mod flow;
+mod lock_tick;
 pub mod seed;
 pub mod step;
 

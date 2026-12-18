@@ -211,6 +211,7 @@ fn worker_messages_round_trip() {
     };
     round_trip(&DeliveryStart {
         protocol_version: PROTOCOL_VERSION,
+        lock_tick: None,
         message: QueueMessage {
             run_id: run.run_id.clone(),
             workflow_name: run.workflow_name.clone(),
@@ -577,4 +578,44 @@ fn rate_limits_and_locks_round_trip() {
             allow_reserved_key: false,
         }
     );
+}
+
+#[test]
+fn lock_ticks_round_trip() {
+    use workflow_native_protocol::queue::LockTickMessage;
+    use workflow_native_protocol::world::LockTickResult;
+    let tick = LockTickMessage {
+        id: "q:db".into(),
+        deployment_id: "dpl_a".into(),
+    };
+    round_trip(&WorldCall::QueueLockTick {
+        tick: tick.clone(),
+        not_before: Timestamp(15_000),
+        idempotency_key: "lock-tick:q:db:15000".into(),
+    });
+    round_trip(&WorldCall::LocksTick(tick.clone()));
+    round_trip(&WorldResult::LockTick(LockTickResult {
+        lock_handoffs: vec![LockHandoff {
+            run_id: RunId("wrun_2".into()),
+            correlation_id: "lock_01K".into(),
+            fencing_token: 4,
+            workflow_name: None,
+            deployment_id: Some("dpl_b".into()),
+        }],
+        next: Some(LockTickRef {
+            id: "q:db".into(),
+            at: Timestamp(20_000),
+        }),
+    }));
+    // A tick's delivery carries no run message.
+    let start: DeliveryStart = serde_json::from_value(json!({
+        "protocolVersion": PROTOCOL_VERSION,
+        "lockTick": {"id": "q:db", "deploymentId": "dpl_a"},
+        "now": 1,
+        "entropy": "",
+        "registry": {"workflows": [], "steps": []},
+    }))
+    .unwrap();
+    assert_eq!(start.lock_tick, Some(tick));
+    round_trip(&start);
 }

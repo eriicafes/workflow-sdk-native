@@ -196,6 +196,20 @@ pub struct QueueResult {
     pub message_id: String,
 }
 
+/// A lock tick message: run the World's tick `id` on the deployment
+/// `deploymentId`. It belongs to no run: the host queues it on its lock tick
+/// queue (the Workflow SDK's `getLockTickQueueName`) and delivers it with
+/// `DeliveryStart.lockTick`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockTickMessage {
+    /// The tick, as the World named it.
+    pub id: String,
+    /// The deployment the tick runs on.
+    pub deployment_id: String,
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }

@@ -581,13 +581,37 @@ handoff wakes it.
 
 **Handoffs.** A lock write's result, or a too-early claim's refusal, can
 name slots it handed to waiting calls (`lockHandoffs`). The flow claims its
-own run's in the same delivery, and before it ends wakes each other run
-once: a flow message `{runId, workflowName, deploymentId, runSpecVersion:
-11}` without an idempotency key, as the SDK's wakes are. A wake that fails
-is let go: the waiter's timer finds the slot, which the World keeps for it.
-This includes the write that ends the run, which releases its slots. The
-core writes no `lockTicks`, as the SDK does for a World that runs no lock
-ticks: waiting calls are asked again by their timers and by wakes.
+own run's in the same delivery, and before it ends, however it ends, wakes
+each other run once: a flow message `{runId, workflowName, deploymentId,
+runSpecVersion: 11}` without an idempotency key, as the SDK's wakes are. A
+run whose workflow the World did not name claims its slot at its timer. A
+wake that fails is let go: the waiter's timer finds the slot, which the
+World keeps for it. This includes the write that ends the run, which
+releases its slots.
+
+**Lock ticks.** A World that declares `lockTicks` runs one recurring wake
+per waiting lock queue and deployment instead of a timer per waiting call.
+The flow then marks its `lock_created` and `lock_acquired` claims
+`lockTicks: true`, and the World may answer a waiting call with the tick
+that serves its queue (`lockTick{id, at}`, on an event's result or a
+too-early claim's refusal) instead of a retry time: the call then has no
+timer, and is not asked again in the delivery. Before the delivery ends,
+however it ends, it arms every tick it was named, after its wakes:
+`queue.lockTick` with `{id, deploymentId}` (its own deployment), due at the
+tick's time rounded up to a 5-second grid and keyed
+`lock-tick:<id>:<gridMs>`, so every waiter's arm of one tick is one message.
+A tick that fails to arm fails the delivery (`Retry`), as nothing else would
+wake those calls; its redelivery asks again and arms again. A tick ID
+outside `[A-Za-z0-9:_-]{1,256}` is dropped, as if the World named none.
+
+The host queues the message on its lock tick queue (the SDK's
+`getLockTickQueueName`) and delivers it with `DeliveryStart.lockTick`, no run
+message. That delivery runs `locks.tick{id, deploymentId}`: it wakes each
+run the tick handed a slot to, as above, and while the World names a next
+tick, arms it at the later of its time and a second from `now`, on the grid.
+A tick the World refuses for good (`invalid_argument`), and any tick on a
+World that does not declare `lockTicks`, is dropped with `Ack`; another
+failure of the tick or its re-arm ends with `Retry`.
 
 **Leases.** A slot's lease ends at its `leaseExpiresAt`. Once it has passed
 while the run holds the slot, nothing more may run under it:
@@ -785,8 +809,8 @@ bytes differ where the SDK would have shared equal strings between the two.
     SDK's JSON (payloads in base64, times as ISO 8601 strings), the host
     converts it to the protocol's form and back. `hosts/go` does this for
     go-workflow's Worlds;
-  - the queue consumer that turns deliveries into `DeliveryStart` and
-    outcomes into acks;
+  - the queue consumer that turns deliveries, lock tick messages among
+    them, into `DeliveryStart` and outcomes into acks;
   - the resume of a parent's completion hook that `Done` asks for (see
     Child runs).
 - **SDK**:

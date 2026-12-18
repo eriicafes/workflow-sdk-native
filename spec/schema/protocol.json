@@ -122,6 +122,11 @@
           "description": "The World keeps a hook's token past the hook's end\n(`tokenRetentionUntil`).",
           "type": "boolean"
         },
+        "lockTicks": {
+          "default": false,
+          "description": "The World runs lock ticks (`locks.tick`): it may answer a waiting\nlock call with a tick instead of a retry time.",
+          "type": "boolean"
+        },
         "maxQueueDelay": {
           "anyOf": [
             {
@@ -751,6 +756,7 @@
             "hookForceClaim": false,
             "hookResumeDedup": false,
             "hookRetention": false,
+            "lockTicks": false,
             "regionalRunIds": false,
             "setAttributes": false,
             "startHook": false
@@ -771,9 +777,24 @@
           "default": {},
           "description": "Execution limits; defaults apply to unset fields."
         },
+        "lockTick": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LockTickMessage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The delivered lock tick message, which belongs to no run."
+        },
         "message": {
           "$ref": "#/$defs/QueueMessage",
-          "description": "The delivered message."
+          "default": {
+            "runId": "",
+            "workflowName": ""
+          },
+          "description": "The delivered message; unset for a lock tick."
         },
         "now": {
           "$ref": "#/$defs/Timestamp",
@@ -792,7 +813,6 @@
       },
       "required": [
         "protocolVersion",
-        "message",
         "now",
         "entropy",
         "registry"
@@ -2856,6 +2876,24 @@
       ],
       "type": "object"
     },
+    "LockTickMessage": {
+      "description": "A lock tick message: run the World's tick `id` on the deployment\n`deploymentId`. It belongs to no run: the host queues it on its lock tick\nqueue (the Workflow SDK's `getLockTickQueueName`) and delivers it with\n`DeliveryStart.lockTick`.",
+      "properties": {
+        "deploymentId": {
+          "description": "The deployment the tick runs on.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The tick, as the World named it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "deploymentId"
+      ],
+      "type": "object"
+    },
     "LockTickRef": {
       "description": "A lock tick a World names.",
       "properties": {
@@ -2872,6 +2910,30 @@
         "id",
         "at"
       ],
+      "type": "object"
+    },
+    "LockTickResult": {
+      "description": "The answer of `locks.tick`.",
+      "properties": {
+        "lockHandoffs": {
+          "description": "The waiting calls the tick handed slots to.",
+          "items": {
+            "$ref": "#/$defs/LockHandoff"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LockTickRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The next tick, while calls still wait."
+        }
+      },
       "type": "object"
     },
     "Millis": {
@@ -5294,6 +5356,59 @@
           "type": "object"
         },
         {
+          "description": "Queues a lock tick message on the lock tick queue, due at\n`notBefore`. Sends with one idempotency key are one message.",
+          "properties": {
+            "input": {
+              "properties": {
+                "idempotencyKey": {
+                  "description": "The message's key: the tick and its grid point.",
+                  "type": "string"
+                },
+                "notBefore": {
+                  "$ref": "#/$defs/Timestamp",
+                  "description": "When it is due."
+                },
+                "tick": {
+                  "$ref": "#/$defs/LockTickMessage",
+                  "description": "The message."
+                }
+              },
+              "required": [
+                "tick",
+                "notBefore",
+                "idempotencyKey"
+              ],
+              "type": "object"
+            },
+            "method": {
+              "const": "queue.lockTick",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Runs a lock tick: the World hands free slots of the tick's lock queue\nto its waiting calls, and names the next tick while calls still wait.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/LockTickMessage"
+            },
+            "method": {
+              "const": "locks.tick",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Queues messages; each item succeeds or fails on its own.",
           "properties": {
             "input": {
@@ -5636,6 +5751,19 @@
           },
           "required": [
             "encryptionKey"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What `locks.tick` did.",
+          "properties": {
+            "lockTick": {
+              "$ref": "#/$defs/LockTickResult"
+            }
+          },
+          "required": [
+            "lockTick"
           ],
           "type": "object"
         },

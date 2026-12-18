@@ -93,9 +93,10 @@ func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ NextDone
 	}()
 
 	capabilities := h.world.Capabilities()
+	message := fromQueueInput(input)
 	start := DeliveryStart{
 		ProtocolVersion: ProtocolVersion,
-		Message:         fromQueueInput(input),
+		Message:         &message,
 		Now:             h.now(),
 		Entropy:         make(Payload, 32),
 		DeploymentID:    h.world.DeploymentID(),

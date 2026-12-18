@@ -55,6 +55,9 @@ type Capabilities struct {
 	// The World keeps a hook's token past the hook's end
 	// (`tokenRetentionUntil`).
 	HookRetention bool `cbor:"hookRetention,omitempty"`
+	// The World runs lock ticks (`locks.tick`): it may answer a waiting
+	// lock call with a tick instead of a retry time.
+	LockTicks bool `cbor:"lockTicks,omitempty"`
 	// The furthest ahead the queue accepts a message; later timers are
 	// reached in hops. `None` means no limit.
 	MaxQueueDelay *Millis `cbor:"maxQueueDelay,omitempty"`
@@ -563,8 +566,6 @@ type DeliveryStart struct {
 	// The worker protocol version the host speaks; the core refuses
 	// another.
 	ProtocolVersion uint32 `cbor:"protocolVersion"`
-	// The delivered message.
-	Message QueueMessage `cbor:"message"`
 	// The host's current time.
 	Now Timestamp `cbor:"now"`
 	// 32 random bytes from the host, which seed the core's nonces and
@@ -581,6 +582,10 @@ type DeliveryStart struct {
 	DeploymentID string `cbor:"deploymentId,omitempty"`
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits,omitempty"`
+	// The delivered lock tick message, which belongs to no run.
+	LockTick *LockTickMessage `cbor:"lockTick,omitempty"`
+	// The delivered message; unset for a lock tick.
+	Message *QueueMessage `cbor:"message,omitempty"`
 }
 
 // Effect is one World call the machine asks for.
@@ -1374,12 +1379,31 @@ type LockReleasedData struct {
 	Released *bool `cbor:"released,omitempty"`
 }
 
+// LockTickMessage is a lock tick message: run the World's tick `id` on the deployment
+// `deploymentId`. It belongs to no run: the host queues it on its lock tick
+// queue (the Workflow SDK's `getLockTickQueueName`) and delivers it with
+// `DeliveryStart.lockTick`.
+type LockTickMessage struct {
+	// The tick, as the World named it.
+	ID string `cbor:"id"`
+	// The deployment the tick runs on.
+	DeploymentID string `cbor:"deploymentId"`
+}
+
 // LockTickRef is a lock tick a World names.
 type LockTickRef struct {
 	// The tick, chosen by the World.
 	ID string `cbor:"id"`
 	// When the tick should run.
 	At Timestamp `cbor:"at"`
+}
+
+// LockTickResult is the answer of `locks.tick`.
+type LockTickResult struct {
+	// The waiting calls the tick handed slots to.
+	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
+	// The next tick, while calls still wait.
+	Next *LockTickRef `cbor:"next,omitempty"`
 }
 
 // Millis is a span of milliseconds.
@@ -2156,6 +2180,12 @@ type WorldCall struct {
 	EventsCreateBatch *WorldCallEventsCreateBatch `cbor:"-"`
 	// Queues one message.
 	QueueQueue *WorldCallQueueQueue `cbor:"-"`
+	// Queues a lock tick message on the lock tick queue, due at
+	// `notBefore`. Sends with one idempotency key are one message.
+	QueueLockTick *WorldCallQueueLockTick `cbor:"-"`
+	// Runs a lock tick: the World hands free slots of the tick's lock queue
+	// to its waiting calls, and names the next tick while calls still wait.
+	LocksTick *WorldCallLocksTick `cbor:"-"`
 	// Queues messages; each item succeeds or fails on its own.
 	QueueQueueBatch *WorldCallQueueQueueBatch `cbor:"-"`
 	// Resolves the 32-byte key a run's payloads are encrypted with.
@@ -2202,6 +2232,16 @@ func (u WorldCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*WorldCallQueueQueue
 		}{"queue.queue", u.QueueQueue})
+	case u.QueueLockTick != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*WorldCallQueueLockTick
+		}{"queue.lockTick", u.QueueLockTick})
+	case u.LocksTick != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*WorldCallLocksTick
+		}{"locks.tick", u.LocksTick})
 	case u.QueueQueueBatch != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
@@ -2250,6 +2290,12 @@ func (u *WorldCall) UnmarshalCBOR(data []byte) error {
 	case "queue.queue":
 		u.QueueQueue = new(WorldCallQueueQueue)
 		return decoding.Unmarshal(data, u.QueueQueue)
+	case "queue.lockTick":
+		u.QueueLockTick = new(WorldCallQueueLockTick)
+		return decoding.Unmarshal(data, u.QueueLockTick)
+	case "locks.tick":
+		u.LocksTick = new(WorldCallLocksTick)
+		return decoding.Unmarshal(data, u.LocksTick)
 	case "queue.queueBatch":
 		u.QueueQueueBatch = new(WorldCallQueueQueueBatch)
 		return decoding.Unmarshal(data, u.QueueQueueBatch)
@@ -2291,6 +2337,14 @@ type WorldCallQueueQueue struct {
 	Input QueueMessage `cbor:"input"`
 }
 
+type WorldCallQueueLockTick struct {
+	Input WorldCallQueueLockTickInput `cbor:"input"`
+}
+
+type WorldCallLocksTick struct {
+	Input LockTickMessage `cbor:"input"`
+}
+
 type WorldCallQueueQueueBatch struct {
 	Input WorldCallQueueQueueBatchInput `cbor:"input"`
 }
@@ -2313,6 +2367,15 @@ type WorldCallEventsGetInput struct {
 	RunID RunID `cbor:"runId"`
 	// The event.
 	EventID EventID `cbor:"eventId"`
+}
+
+type WorldCallQueueLockTickInput struct {
+	// The message.
+	Tick LockTickMessage `cbor:"tick"`
+	// When it is due.
+	NotBefore Timestamp `cbor:"notBefore"`
+	// The message's key: the tick and its grid point.
+	IdempotencyKey string `cbor:"idempotencyKey"`
 }
 
 type WorldCallQueueQueueBatchInput struct {
@@ -2406,6 +2469,8 @@ type WorldResult struct {
 	// not encrypted.
 	EncryptionKey    Payload `cbor:"-"`
 	EncryptionKeySet bool    `cbor:"-"`
+	// What `locks.tick` did.
+	LockTick *LockTickResult `cbor:"lockTick,omitempty"`
 	// The result of a call with no output.
 	Done bool `cbor:"-"`
 }
@@ -2457,7 +2522,7 @@ var fieldKinds = map[string]map[string]string{
 	"CommandSetAttributes":            {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                    {"until": "time"},
 	"DeliveryInfo":                    {"createdAt": "time"},
-	"DeliveryStart":                   {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "message": "object:QueueMessage", "now": "time", "registry": "object:Registry"},
+	"DeliveryStart":                   {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "lockTick": "object:LockTickMessage", "message": "object:QueueMessage", "now": "time", "registry": "object:Registry"},
 	"Event":                           {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                {"events": "array:object:Event"},
 	"EventPage":                       {"data": "array:object:Event"},
@@ -2488,6 +2553,7 @@ var fieldKinds = map[string]map[string]string{
 	"LockAcquiredData":                {"heldAt": "time", "leaseExpiresAt": "time"},
 	"LockCreatedData":                 {"retryAt": "time"},
 	"LockTickRef":                     {"at": "time"},
+	"LockTickResult":                  {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
 	"NewEvent":                        {"occurredAt": "time"},
 	"NextDone":                        {"notifyParent": "object:ParentNotice"},
 	"NextEffects":                     {"effects": "array:object:Effect"},
@@ -2522,6 +2588,8 @@ var fieldKinds = map[string]map[string]string{
 	"WorldCallEventsCreateBatch":      {"input": "object:EventsCreateBatchInput"},
 	"WorldCallEventsCreateRun":        {"input": "object:EventsCreateRunInput"},
 	"WorldCallEventsList":             {"input": "object:EventsListInput"},
+	"WorldCallLocksTick":              {"input": "object:LockTickMessage"},
+	"WorldCallQueueLockTickInput":     {"notBefore": "time", "tick": "object:LockTickMessage"},
 	"WorldCallQueueQueue":             {"input": "object:QueueMessage"},
 	"WorldCallQueueQueueBatchInput":   {"items": "array:object:QueueMessage"},
 	"WorldCallStreamsWriteMultiInput": {"chunks": "array:bytes"},

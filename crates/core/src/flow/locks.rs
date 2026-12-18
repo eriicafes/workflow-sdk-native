@@ -18,14 +18,17 @@ use super::{
 };
 use crate::delivery::{Action, iso_8601, retry};
 use crate::error::ErrorRecord;
+use crate::lock_tick;
 use crate::protocol::event::{
     AttrSetData, Event, EventKind, LockAcquiredData, LockCreatedData, LockReleasedData,
     RateAcquiredData, RateCreatedData,
 };
-use crate::protocol::queue::QueueMessage;
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::CommandReply;
-use crate::protocol::world::{LockHandoff, WorldCall, WorldError, WorldErrorCode, WorldResult};
+use crate::protocol::worker::DeliveryOutcome;
+use crate::protocol::world::{
+    LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
+};
 use crate::protocol::{SPEC_VERSION_LOCKS, SPEC_VERSION_RATE_LIMITS};
 
 /// The longest rate limit or lock key, in UTF-8 bytes.
@@ -271,7 +274,7 @@ impl FlowDelivery {
             }
             return self.declare_steps(now, *writes.pass);
         };
-        let lock_ticks = false;
+        let lock_ticks = self.start.capabilities.lock_ticks;
         let (kind, id, spec_version) = match write {
             CallWrite::Attributes(id, data) => (EventKind::AttrSet(data.clone()), id.clone(), None),
             CallWrite::Rate(id, data) => (
@@ -431,6 +434,7 @@ impl FlowDelivery {
         self.own_handoffs.remove(id);
         let kind = EventKind::LockAcquired(LockAcquiredData {
             created_slot: Some(created_slot),
+            lock_ticks: self.start.capabilities.lock_ticks,
             ..Default::default()
         });
         let mut event = self.new_event(kind, id.to_owned(), now);
@@ -448,6 +452,7 @@ impl FlowDelivery {
         now: Timestamp,
     ) -> Option<Timestamp> {
         self.take_handoffs(&error.lock_handoffs);
+        self.take_tick(error.lock_tick.as_ref());
         if error.retry_at.is_none() && error.lock_tick.is_some() {
             self.lock_not_before.insert(id.to_owned(), None);
             return None;
@@ -471,45 +476,72 @@ impl FlowDelivery {
         for handoff in handoffs {
             if handoff.run_id == own {
                 self.own_handoffs.insert(handoff.correlation_id.clone());
-                continue;
             }
-            // A run whose workflow is unknown claims its slot at its backstop.
-            let Some(workflow_name) = &handoff.workflow_name else {
-                continue;
-            };
-            if self
+        }
+        for wake in lock_tick::wakes(handoffs, Some(&own.0)) {
+            if !self
                 .lock_wakes
                 .iter()
-                .any(|wake| wake.run_id == handoff.run_id)
+                .any(|known| known.run_id == wake.run_id)
             {
-                continue;
+                self.lock_wakes.push(wake);
             }
-            self.lock_wakes.push(QueueMessage {
-                run_id: handoff.run_id.clone(),
-                workflow_name: workflow_name.clone(),
-                deployment_id: handoff.deployment_id.clone().unwrap_or_default(),
-                run_spec_version: SPEC_VERSION_LOCKS,
-                ..Default::default()
-            });
         }
     }
 
-    /// Sends the wakes owed to runs this delivery handed lock slots to, then
-    /// ends with `outcome`. A wake that fails is let go: the waiter's
-    /// backstop finds the slot, which the World keeps for it.
-    pub(super) fn end_with_wakes(
-        &mut self,
-        outcome: crate::protocol::worker::DeliveryOutcome,
-    ) -> Action {
-        if self.lock_wakes.is_empty() {
-            return Action::Done(outcome);
+    /// Notes a lock tick a World's answer named, to arm before the delivery
+    /// ends, when the World runs ticks.
+    pub(super) fn take_tick(&mut self, tick: Option<&LockTickRef>) {
+        let Some(tick) = tick else {
+            return;
+        };
+        if !self.start.capabilities.lock_ticks || !lock_tick::valid(tick) {
+            return;
         }
-        let wakes = std::mem::take(&mut self.lock_wakes)
+        let deployment = &self.start.deployment_id;
+        let call = lock_tick::arm_call(&tick.id, deployment, tick.at);
+        if !self.lock_tick_arms.contains(&call) {
+            self.lock_tick_arms.push(call);
+        }
+    }
+
+    /// What the delivery owes before it ends with `outcome`, however it
+    /// ends: the wakes of the runs its writes handed lock slots to, and the
+    /// lock ticks its answers named. `None` when it owes nothing.
+    pub(crate) fn owed_sends(&mut self, outcome: &DeliveryOutcome) -> Option<Action> {
+        if self.lock_wakes.is_empty() && self.lock_tick_arms.is_empty() {
+            return None;
+        }
+        let mut calls: Vec<WorldCall> = std::mem::take(&mut self.lock_wakes)
             .into_iter()
             .map(|message| WorldCall::Queue(Box::new(message)))
             .collect();
-        self.state = State::LockWakes { outcome };
-        Action::Effects(wakes)
+        let wakes = calls.len();
+        calls.append(&mut self.lock_tick_arms);
+        self.state = State::LockWakes {
+            outcome: outcome.clone(),
+            wakes,
+        };
+        Some(Action::Effects(calls))
+    }
+
+    /// Takes the results of the owed sends: a wake that fails is let go, as
+    /// the waiter's backstop finds its slot, but a tick that fails to arm
+    /// fails the delivery, since waiters answered without a retry time have
+    /// no other timer. Its redelivery asks the World again and arms again.
+    pub(super) fn owed_sent(
+        &self,
+        outcome: DeliveryOutcome,
+        wakes: usize,
+        results: Vec<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        if matches!(outcome, DeliveryOutcome::Retry { .. }) {
+            return Action::Done(outcome);
+        }
+        match results.into_iter().skip(wakes).find_map(Result::err) {
+            Some(error) => retry(crate::delivery::call_failed("queue.lockTick", &error)),
+            None => Action::Done(outcome),
+        }
     }
 
     /// Reports whether this delivery asks for a waiting lock call's slot
