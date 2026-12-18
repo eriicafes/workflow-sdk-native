@@ -408,28 +408,29 @@ pub enum WorldErrorCode {
     Internal,
 }
 
-/// Optional World behavior the core adapts to.
+/// The World behavior the core adapts to: the Workflow SDK's
+/// `WorldCapabilities` the core reads, under the SDK's names, and the
+/// native `batch` and `maxQueueDelay`. Each is unsupported when unset, so a
+/// host that declares nothing gets the conservative behavior.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
-    /// The World stores attribute writes.
+    /// The World fences in-band writes: its `events.list` reports the run's
+    /// in-band count and it refuses a stale in-band write as
+    /// `in_band_superseded`. A run of spec version 9 or later needs it, and
+    /// its orchestrator writes nothing without it.
     #[serde(default)]
-    pub set_attributes: bool,
+    pub in_band_fence: bool,
+    /// The World serves `events.createBatch`. Without it the core writes a
+    /// batch's events one at a time with `events.create`, as the SDK does
+    /// for a World with no batch method.
+    #[serde(default)]
+    pub batch: bool,
     /// Deliveries can be addressed to a deployment, and runs replay only on
     /// the deployment they are pinned to.
     #[serde(default)]
     pub deployment_affinity: bool,
-    /// events.createRun creates a run's start hook with it.
-    #[serde(default)]
-    pub start_hook: bool,
-    /// Run IDs carry the region the run's data lives in.
-    #[serde(default)]
-    pub regional_run_ids: bool,
-    /// The furthest ahead the queue accepts a message; later timers are
-    /// reached in hops. `None` means no limit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_queue_delay: Option<crate::time::Millis>,
     /// The World keeps a hook's token past the hook's end
     /// (`tokenRetentionUntil`).
     #[serde(default)]
@@ -437,13 +438,14 @@ pub struct Capabilities {
     /// A hook can take its token from the run that holds it (`force`).
     #[serde(default)]
     pub hook_force_claim: bool,
-    /// The World deduplicates a hook_received by its resume ID.
-    #[serde(default)]
-    pub hook_resume_dedup: bool,
     /// The World runs lock ticks (`locks.tick`): it may answer a waiting
     /// lock call with a tick instead of a retry time.
     #[serde(default)]
     pub lock_ticks: bool,
+    /// The furthest ahead the queue accepts a message; later timers are
+    /// reached in hops. `None` means no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_queue_delay: Option<crate::time::Millis>,
 }
 
 /// The answer of `locks.tick`.

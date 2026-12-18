@@ -29,6 +29,10 @@
     },
     "limits": {
       "maxInlineSteps": 0
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "batch": true
     }
   },
   "script": [
@@ -108,7 +112,7 @@
                 "data": [
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000026",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000030",
                     "eventType": "run_created",
                     "data": {
                       "workflowName": "order",
@@ -119,7 +123,7 @@
                   },
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000027",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000031",
                     "eventType": "run_started",
                     "createdAt": 1742984105126,
                     "specVersion": 9

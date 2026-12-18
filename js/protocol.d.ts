@@ -68,9 +68,18 @@ export type AttributeWriter = {
 };
 
 /**
- * Optional World behavior the core adapts to.
+ * The World behavior the core adapts to: the Workflow SDK's
+ * `WorldCapabilities` the core reads, under the SDK's names, and the
+ * native `batch` and `maxQueueDelay`. Each is unsupported when unset, so a
+ * host that declares nothing gets the conservative behavior.
  */
 export type Capabilities = {
+  /**
+   * The World serves `events.createBatch`. Without it the core writes a
+   * batch's events one at a time with `events.create`, as the SDK does
+   * for a World with no batch method.
+   */
+  batch?: boolean;
   /**
    * Deliveries can be addressed to a deployment, and runs replay only on
    * the deployment they are pinned to.
@@ -81,14 +90,17 @@ export type Capabilities = {
    */
   hookForceClaim?: boolean;
   /**
-   * The World deduplicates a hook_received by its resume ID.
-   */
-  hookResumeDedup?: boolean;
-  /**
    * The World keeps a hook's token past the hook's end
    * (`tokenRetentionUntil`).
    */
   hookRetention?: boolean;
+  /**
+   * The World fences in-band writes: its `events.list` reports the run's
+   * in-band count and it refuses a stale in-band write as
+   * `in_band_superseded`. A run of spec version 9 or later needs it, and
+   * its orchestrator writes nothing without it.
+   */
+  inBandFence?: boolean;
   /**
    * The World runs lock ticks (`locks.tick`): it may answer a waiting
    * lock call with a tick instead of a retry time.
@@ -99,18 +111,6 @@ export type Capabilities = {
    * reached in hops. `None` means no limit.
    */
   maxQueueDelay?: Millis | null;
-  /**
-   * Run IDs carry the region the run's data lives in.
-   */
-  regionalRunIds?: boolean;
-  /**
-   * The World stores attribute writes.
-   */
-  setAttributes?: boolean;
-  /**
-   * events.createRun creates a run's start hook with it.
-   */
-  startHook?: boolean;
 };
 
 /**

@@ -31,6 +31,8 @@
       "maxInlineSteps": 0
     },
     "capabilities": {
+      "inBandFence": true,
+      "batch": true,
       "hookForceClaim": true
     }
   },

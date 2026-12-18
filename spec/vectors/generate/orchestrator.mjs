@@ -71,6 +71,8 @@ const deliveryStart = (fields = {}) => ({
   // Steps are queued unless a vector runs them inline.
   limits: { maxInlineSteps: 0 },
   ...Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'message')),
+  // The World fences in-band writes and takes batches unless a vector says.
+  capabilities: { inBandFence: true, batch: true, ...fields.capabilities },
 });
 
 class Vector {
@@ -189,6 +191,31 @@ const queue = (v, messages) => {
   declare(v, [ids[0], ids[1]], 2, 2);
   queue(v, [stepMessage(ids[0]), stepMessage(ids[1])]);
   v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; ${GW} execution_test.go TestBatchChunksKeepsABatchWithinItsEventAndByteLimits`);
+}
+
+// 2a. On a World without batches, the events are written one at a time.
+{
+  const v = new Vector('orchestrator-no-batch', 'on a World without events.createBatch, steps scheduled together are declared one write at a time', deliveryStart({ capabilities: { batch: false } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(ids[0]));
+  v.command(schedule(), scheduled(ids[1]));
+  v.yield({ type: 'blocked' });
+  const [a] = v.effects(call.create(newEvent('step_created', stepCreatedData(STEP, true), ids[0]), 2, 2));
+  v.reply(a, eventResult(stepCreated(ids[0], NOW, STEP, true), 3));
+  const [b] = v.effects(call.create(newEvent('step_created', stepCreatedData(STEP, true), ids[1]), 3, 3));
+  v.reply(b, eventResult(stepCreated(ids[1], NOW, STEP, true), 4));
+  queue(v, [stepMessage(ids[0]), stepMessage(ids[1])]);
+  v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/in-band-writer.js > InBandWriter (supportsBatch)`);
+}
+
+// 2b. A World without the in-band fence gets no writes.
+{
+  const v = new Vector('orchestrator-no-fence', 'an orchestrator on a World without the in-band fence writes nothing and asks for the message again', deliveryStart({ capabilities: { inBandFence: false } }));
+  const [get] = v.effects(call.runsGet());
+  v.reply(get, ok({ run: run() }));
+  v.done({ type: 'retry', message: 'Spec version 9 runs require the in-band writer fence (`capabilities.inBandFence`), which the configured World does not declare. A World that has not implemented the fence should declare `specVersion: mintedSpecVersion()`, which creates spec 8 runs. Once it returns `snapshot: { seq, seqInBand }` from `events.list` and refuses a stale in-band write with `InBandSupersededError` (412), it can declare `capabilities.inBandFence: true` and `specVersion: mintedSpecVersion(process.env, { inBandFence: true })`, which creates spec 9 runs by default (`WORKFLOW_SPEC_VERSION=8` opts out), or spec 10 runs once it also declares `capabilities.rateLimits` and passes `rateLimits: true`. See "Building a World" in the Workflow docs.' })
+    .write('@workflow/core 5.13.0 runtime/world-compatibility.js > assertWorldSupportsInBandFence; runtime/spec9/in-band-writer.js > InBandWriter');
 }
 
 // 3. A step's result resolves and the workflow completes.

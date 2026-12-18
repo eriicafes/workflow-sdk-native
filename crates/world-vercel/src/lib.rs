@@ -47,8 +47,8 @@ use workflow_native_protocol::event::{Event, EventKind, EventType, NewEvent};
 use workflow_native_protocol::ids::RunId;
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{
-    EventBatchResult, EventPage, EventResult, EventsCreateBatchInput, EventsCreateInput,
-    EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
+    Capabilities, EventBatchResult, EventPage, EventResult, EventsCreateBatchInput,
+    EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
 };
 
 use errors::{Refusal, refusal};
@@ -64,6 +64,24 @@ pub const DEFAULT_SERVER_URL: &str = "https://vercel-workflow.com";
 /// The first spec version whose runs have a single orchestrator; their
 /// events go through the `/v5` routes.
 pub const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
+
+/// The furthest ahead Vercel Queues delivers an orchestrator message: its
+/// default retention less an hour's buffer, as world-vercel clamps delays.
+pub const MAX_QUEUE_DELAY: Millis = Millis(23 * 60 * 60 * 1000);
+
+/// The capabilities Vercel's World declares, of those the core reads, as
+/// `@workflow/world-vercel` declares them; it serves `events.createBatch`.
+pub fn capabilities() -> Capabilities {
+    Capabilities {
+        in_band_fence: true,
+        batch: true,
+        deployment_affinity: true,
+        hook_retention: true,
+        hook_force_claim: true,
+        lock_ticks: true,
+        max_queue_delay: Some(MAX_QUEUE_DELAY),
+    }
+}
 
 /// The spec version an entity has when the World names none.
 const SPEC_VERSION_LEGACY: u32 = 1;

@@ -110,12 +110,11 @@ func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ protocol
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    h.world.DeploymentID(),
 		Capabilities: &protocol.Capabilities{
-			SetAttributes:      capabilities.SetAttributes,
 			DeploymentAffinity: capabilities.DeploymentAffinity,
-			StartHook:          capabilities.StartHook,
-			HookResumeDedup:    capabilities.HookResumeDedup,
-			// Every go-workflow World keeps retained tokens and takes forced
-			// claims.
+			// Every go-workflow World fences in-band writes, keeps retained
+			// tokens and takes forced claims. The host serves no
+			// events.createBatch, so the core writes one event at a time.
+			InBandFence:    true,
 			HookRetention:  true,
 			HookForceClaim: true,
 		},

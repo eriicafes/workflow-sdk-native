@@ -27,7 +27,11 @@
         }
       ]
     },
-    "limits": {}
+    "limits": {},
+    "capabilities": {
+      "inBandFence": true,
+      "batch": true
+    }
   },
   "script": [
     {

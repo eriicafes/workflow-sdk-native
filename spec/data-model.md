@@ -262,4 +262,6 @@ Payload envelopes pass through as bytes: the core opens their `gzip` and
 `zstd` layers itself. The client sends no preload, so a `run_started`
 answers no events, and it uses only HTTP, where the SDK writes over the
 run's WebSocket when one is open. Fetching a run's encryption key
-(`runs.encryptionKey`) and queues answer `unimplemented`.
+(`runs.encryptionKey`) and queues answer `unimplemented`. Its `capabilities()` are the
+SDK's Vercel World's that the core reads, with `batch`, and a
+`maxQueueDelay` of 23 hours, the delay world-vercel clamps to.

@@ -1,4 +1,4 @@
-import type { WorldCall, WorldError, WorldResult } from "./protocol.js";
+import type { Capabilities, WorldCall, WorldError, WorldResult } from "./protocol.js";
 
 /**
  * Makes a World call against a Workflow SDK World (`@workflow/world`'s
@@ -13,6 +13,13 @@ export declare function callWorld(
     specVersion?: number;
   },
 ): Promise<{ ok: WorldResult } | { err: WorldError }>;
+
+/**
+ * Returns the protocol's `Capabilities` of a Workflow SDK World: the SDK
+ * capabilities the core reads, from `world.capabilities`, and `batch` when
+ * the World has `events.createBatch`.
+ */
+export declare function capabilitiesOf(world: object): Capabilities;
 
 /** Converts an error a World threw to the protocol's `WorldError`. */
 export declare function worldError(error: unknown): WorldError;

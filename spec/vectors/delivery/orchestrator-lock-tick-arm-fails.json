@@ -32,6 +32,8 @@
     },
     "deploymentId": "dpl_a",
     "capabilities": {
+      "inBandFence": true,
+      "batch": true,
       "lockTicks": true
     }
   },

@@ -94,6 +94,10 @@ const HOOK_NOT_FOUND: &str = "hook_not_found";
 /// run, which has not ended.
 const RUN_ALREADY_STARTED: &str = "run_already_started";
 const MAX_BATCH_EVENTS: usize = 64;
+
+/// Why an orchestrator writes nothing on a World without the in-band fence,
+/// in the SDK's words.
+const IN_BAND_FENCE_MISSING: &str = "Spec version 9 runs require the in-band writer fence (`capabilities.inBandFence`), which the configured World does not declare. A World that has not implemented the fence should declare `specVersion: mintedSpecVersion()`, which creates spec 8 runs. Once it returns `snapshot: { seq, seqInBand }` from `events.list` and refuses a stale in-band write with `InBandSupersededError` (412), it can declare `capabilities.inBandFence: true` and `specVersion: mintedSpecVersion(process.env, { inBandFence: true })`, which creates spec 9 runs by default (`WORKFLOW_SPEC_VERSION=8` opts out), or spec 10 runs once it also declares `capabilities.rateLimits` and passes `rateLimits: true`. See \"Building a World\" in the Workflow docs.";
 /// The most bytes one write of an orchestrator's declarations holds, counting
 /// [`BATCH_EVENT_ALLOWANCE`] for each event besides its payload.
 const MAX_BATCH_BYTES: usize = 512 * 1024;
@@ -393,6 +397,11 @@ impl OrchestratorDelivery {
                         };
                         self.state = State::HandOn;
                         return Action::Effects(vec![WorldCall::Queue(Box::new(message))]);
+                    }
+                    // As the SDK's in-band writer, refuse to drive the run
+                    // on a World that cannot fence its writes.
+                    if !self.start.capabilities.in_band_fence {
+                        return retry(IN_BAND_FENCE_MISSING);
                     }
                     self.in_band = run.in_band_count;
                     self.run = Some(*run);
@@ -1048,7 +1057,7 @@ impl OrchestratorDelivery {
             });
             events.push(self.new_event(kind, id.0.clone(), now));
         }
-        let mut chunks = batch_chunks(events);
+        let mut chunks = batch_chunks(events, self.batch_limit());
         if chunks.is_empty() {
             return self.queue_steps(now);
         }
@@ -1217,7 +1226,7 @@ impl OrchestratorDelivery {
             });
             unawaited.push(self.new_event(kind, id.0.clone(), now));
         }
-        let mut chunks = batch_chunks(unawaited);
+        let mut chunks = batch_chunks(unawaited, self.batch_limit());
         if chunks.is_empty() {
             self.state = State::End;
             return Action::Effects(vec![self.create_event(end)]);
@@ -1484,10 +1493,29 @@ impl OrchestratorDelivery {
         result: Option<Result<WorldResult, WorldError>>,
         drain: bool,
     ) -> Result<(), Action> {
+        let call = if self.start.capabilities.batch {
+            "events.createBatch"
+        } else {
+            "events.create"
+        };
         let batch: EventBatchResult = match result {
-            Some(Ok(WorldResult::EventBatch(batch))) => batch,
-            Some(Err(error)) => return Err(self.refused(now, "events.createBatch", &error)),
-            _ => return Err(retry("events.createBatch returned no results")),
+            Some(Ok(WorldResult::EventBatch(batch))) if self.start.capabilities.batch => batch,
+            // On a World without batches the batch is one event, written
+            // alone; its answer or refusal is the batch's one result.
+            Some(Ok(WorldResult::Event(result))) if !self.start.capabilities.batch => {
+                EventBatchResult {
+                    results: vec![Ok(*result)],
+                    events: Vec::new(),
+                    more_events: false,
+                }
+            }
+            Some(Err(error)) if !self.start.capabilities.batch => EventBatchResult {
+                results: vec![Err(error)],
+                events: Vec::new(),
+                more_events: false,
+            },
+            Some(Err(error)) => return Err(self.refused(now, call, &error)),
+            _ => return Err(retry(format!("{call} returned no results"))),
         };
         for event in batch.events {
             self.log.merge(event);
@@ -1520,7 +1548,7 @@ impl OrchestratorDelivery {
             refusal = Some(Ok(error));
         }
         match refusal {
-            Some(Ok(error)) => Err(self.refused(now, "events.createBatch", &error)),
+            Some(Ok(error)) => Err(self.refused(now, call, &error)),
             Some(Err(failure)) => Err(self.fail_run(Some(now), failure, USER_ERROR)),
             None => Ok(()),
         }
@@ -1628,6 +1656,15 @@ impl OrchestratorDelivery {
         }
     }
 
+    /// The most events one write holds: one on a World without batches.
+    fn batch_limit(&self) -> usize {
+        if self.start.capabilities.batch {
+            MAX_BATCH_EVENTS
+        } else {
+            1
+        }
+    }
+
     fn create_event(&self, event: NewEvent) -> WorldCall {
         WorldCall::EventsCreate(EventsCreateInput {
             run_id: self.start.message.run_id.clone(),
@@ -1645,6 +1682,10 @@ impl OrchestratorDelivery {
             .iter()
             .map(|event| matches!(event.kind, EventKind::AttrSet(_)))
             .collect();
+        if !self.start.capabilities.batch {
+            let event = events.into_iter().next().expect("a batch holds an event");
+            return self.create_event(event);
+        }
         WorldCall::EventsCreateBatch(EventsCreateBatchInput {
             run_id: self.start.message.run_id.clone(),
             in_band_count: Some(self.in_band),
@@ -1699,16 +1740,16 @@ impl Log {
 }
 
 /// Splits events into the batches an orchestrator writes one after another, in
-/// order: each holds at most [`MAX_BATCH_EVENTS`] events and
+/// order: each holds at most `limit` events and
 /// [`MAX_BATCH_BYTES`] bytes, and an event over the byte limit goes alone.
-fn batch_chunks(events: Vec<NewEvent>) -> Vec<Vec<NewEvent>> {
+fn batch_chunks(events: Vec<NewEvent>, limit: usize) -> Vec<Vec<NewEvent>> {
     let mut chunks: Vec<Vec<NewEvent>> = Vec::new();
     let mut size = 0;
     for event in events {
         let bytes = BATCH_EVENT_ALLOWANCE + payload_size(&event.kind);
         let fits = chunks
             .last()
-            .is_some_and(|chunk| chunk.len() < MAX_BATCH_EVENTS && size + bytes <= MAX_BATCH_BYTES);
+            .is_some_and(|chunk| chunk.len() < limit && size + bytes <= MAX_BATCH_BYTES);
         if !fits {
             chunks.push(Vec::new());
             size = 0;

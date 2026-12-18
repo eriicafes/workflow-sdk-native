@@ -29,6 +29,10 @@
     },
     "limits": {
       "replayTimeout": 1000
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "batch": true
     }
   },
   "script": [

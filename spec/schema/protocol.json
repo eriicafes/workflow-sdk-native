@@ -100,8 +100,13 @@
       "type": "object"
     },
     "Capabilities": {
-      "description": "Optional World behavior the core adapts to.",
+      "description": "The World behavior the core adapts to: the Workflow SDK's\n`WorldCapabilities` the core reads, under the SDK's names, and the\nnative `batch` and `maxQueueDelay`. Each is unsupported when unset, so a\nhost that declares nothing gets the conservative behavior.",
       "properties": {
+        "batch": {
+          "default": false,
+          "description": "The World serves `events.createBatch`. Without it the core writes a\nbatch's events one at a time with `events.create`, as the SDK does\nfor a World with no batch method.",
+          "type": "boolean"
+        },
         "deploymentAffinity": {
           "default": false,
           "description": "Deliveries can be addressed to a deployment, and runs replay only on\nthe deployment they are pinned to.",
@@ -112,14 +117,14 @@
           "description": "A hook can take its token from the run that holds it (`force`).",
           "type": "boolean"
         },
-        "hookResumeDedup": {
-          "default": false,
-          "description": "The World deduplicates a hook_received by its resume ID.",
-          "type": "boolean"
-        },
         "hookRetention": {
           "default": false,
           "description": "The World keeps a hook's token past the hook's end\n(`tokenRetentionUntil`).",
+          "type": "boolean"
+        },
+        "inBandFence": {
+          "default": false,
+          "description": "The World fences in-band writes: its `events.list` reports the run's\nin-band count and it refuses a stale in-band write as\n`in_band_superseded`. A run of spec version 9 or later needs it, and\nits orchestrator writes nothing without it.",
           "type": "boolean"
         },
         "lockTicks": {
@@ -137,21 +142,6 @@
             }
           ],
           "description": "The furthest ahead the queue accepts a message; later timers are\nreached in hops. `None` means no limit."
-        },
-        "regionalRunIds": {
-          "default": false,
-          "description": "Run IDs carry the region the run's data lives in.",
-          "type": "boolean"
-        },
-        "setAttributes": {
-          "default": false,
-          "description": "The World stores attribute writes.",
-          "type": "boolean"
-        },
-        "startHook": {
-          "default": false,
-          "description": "events.createRun creates a run's start hook with it.",
-          "type": "boolean"
         }
       },
       "type": "object"
@@ -752,14 +742,12 @@
         "capabilities": {
           "$ref": "#/$defs/Capabilities",
           "default": {
+            "batch": false,
             "deploymentAffinity": false,
             "hookForceClaim": false,
-            "hookResumeDedup": false,
             "hookRetention": false,
-            "lockTicks": false,
-            "regionalRunIds": false,
-            "setAttributes": false,
-            "startHook": false
+            "inBandFence": false,
+            "lockTicks": false
           },
           "description": "What the World supports."
         },

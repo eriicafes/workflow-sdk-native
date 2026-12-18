@@ -208,7 +208,10 @@ writer.
    before 9 belongs to the Workflow SDK's earlier orchestrator: the
    orchestrator queues its message again unchanged, with the run's spec
    version as `runSpecVersion` and addressed to the run's deployment, and
-   acknowledges.
+   acknowledges. On a World without the `inBandFence` capability, the
+   orchestrator of a later run writes nothing: the delivery ends with
+   `Retry` and the SDK's message, as the SDK's in-band writer refuses such
+   a World (`assertWorldSupportsInBandFence`).
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `inBandCount` fences the orchestrator's writes
    (the run's when the World gives none). The read stops early once it holds
@@ -252,7 +255,9 @@ writer.
    2. Append the new steps' `step_created`, or an inline step's first
       `step_started`, then the new waits' `wait_created`, in-band, in
       batches of at most 64 events and 512 KiB (counting 1 KiB for each
-      event besides its input).
+      event besides its input). On a World without the `batch` capability
+      each event is its own write (`events.create`), as the SDK writes on a
+      World with no `events.createBatch`.
    3. Queue a message for each new step that doesn't run inline
       (`queue.queueBatch`, 16 at a time), keyed by the step's ID and the
       FNV-1a hash of its name's UTF-16 units, kept 7 days, or 1 day for a
@@ -859,11 +864,35 @@ bytes differ where the SDK would have shared equal strings between the two.
 - `Retry{message}`: the delivery failed. The World retries it as its queue
   retries failures.
 
+## World capabilities
+
+`DeliveryStart.capabilities` tells the core what the World supports. It
+uses the names of the SDK's `WorldCapabilities` for the ones the core
+reads, and, as there, an unset capability is unsupported:
+
+| Capability | What it changes |
+|---|---|
+| `inBandFence` | Orchestrators of runs of spec version 9 or later write only with it (see Orchestrator deliveries). |
+| `batch` | The orchestrator writes its events in batches (`events.createBatch`), else one at a time. The SDK tells it by the World having the method. |
+| `deploymentAffinity` | Runs replay only on their deployment (see Deployment affinity). |
+| `hookRetention`, `hookForceClaim` | Hooks may retain their token and take it from another run (see Hooks). The SDK's `hookRetention` is `{active}`; the protocol's is its `active`. |
+| `lockTicks` | Lock calls may wait for a tick (see Rate limits and locks). |
+| `maxQueueDelay` | Not the SDK's: how far ahead the queue takes a message, so later timers go in hops (see Waits). |
+
+A host declares its World's: the JavaScript package reads a Workflow SDK
+World's with `capabilitiesOf`, `SimWorld::capabilities` gives world-sim's
+(the in-band fence, no batches), and `workflow_native_world_vercel::capabilities`
+gives Vercel's. The SDK's other capabilities govern what the core doesn't
+do: `start()` with a hook, rate limit and lock admission at `start()`,
+run-ahead (`batchOutcomeBarrier`, `consumedThrough`), rate events in
+batches, and the queue's concurrency.
+
 ## What a binding implements
 
 - **Host**:
   - the loop above, `Wait` included: it may answer early with `logGrew`
     when a live feed of the run's events shows another writer's;
+  - declaring its World's capabilities (see World capabilities);
   - mapping `WorldCall` to its World. Where a World keeps event data in the
     SDK's JSON (payloads in base64, times as ISO 8601 strings), the host
     converts it to the protocol's form and back. `hosts/go` does this for
@@ -901,12 +930,6 @@ tools read their absence as not measured.
 
 ## Open questions
 
-- **Worlds without `events.createBatch`.** The core writes a flow's events
-  with `events.createBatch`. The SDK writes them one at a time when its
-  World has no batch method (`supportsBatch` in
-  `spec9/in-band-writer.ts`), as world-sim, world-local and world-postgres
-  do not have one. The core needs a capability for it before it can run
-  on those Worlds.
 - **Vercel's World against the live service.** `crates/world-vercel` is
   checked against the SDK's client code and its encoding, not against
   Vercel's servers. Its WebSocket writes, preloads and the run key fetch

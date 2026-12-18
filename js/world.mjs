@@ -23,6 +23,25 @@ export async function callWorld(world, call, options = {}) {
 }
 
 /**
+ * Returns the protocol's `Capabilities` of a World: the SDK capabilities the
+ * core reads, from `world.capabilities`, and `batch` when the World has
+ * `events.createBatch`, as the SDK tells batch support.
+ *
+ * @param {any} world
+ */
+export function capabilitiesOf(world) {
+  const declared = world?.capabilities ?? {};
+  return {
+    inBandFence: declared.inBandFence === true,
+    batch: typeof world?.events?.createBatch === "function",
+    deploymentAffinity: declared.deploymentAffinity === true,
+    hookRetention: declared.hookRetention?.active === true,
+    hookForceClaim: declared.hookForceClaim === true,
+    lockTicks: declared.lockTicks === true,
+  };
+}
+
+/**
  * Converts an error a World threw to the protocol's `WorldError`.
  *
  * @param {any} error

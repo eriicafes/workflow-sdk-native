@@ -36,6 +36,10 @@
     },
     "limits": {
       "maxInlineSteps": 0
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "batch": true
     }
   },
   "script": [

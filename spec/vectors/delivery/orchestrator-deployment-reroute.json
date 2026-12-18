@@ -32,6 +32,8 @@
     },
     "deploymentId": "dpl_b",
     "capabilities": {
+      "inBandFence": true,
+      "batch": true,
       "deploymentAffinity": true
     }
   },

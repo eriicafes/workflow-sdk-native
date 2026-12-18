@@ -24,8 +24,8 @@ use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
 use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
-    EventPage, EventResult, EventsCreateInput, EventsCreateRunInput, EventsListInput, WorldCall,
-    WorldError, WorldResult,
+    Capabilities, EventPage, EventResult, EventsCreateInput, EventsCreateRunInput, EventsListInput,
+    WorldCall, WorldError, WorldResult,
 };
 
 use errors::status_name;
@@ -79,6 +79,16 @@ impl SimWorld {
         Self {
             run_spec_version: spec_version,
             ..Self::default()
+        }
+    }
+
+    /// The capabilities the World declares, as `@workflow/world-sim` does:
+    /// it fences in-band writes. It serves no `events.createBatch`, so the
+    /// core writes events one at a time against it.
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            in_band_fence: true,
+            ..Capabilities::default()
         }
     }
 

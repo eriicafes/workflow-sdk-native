@@ -43,30 +43,34 @@ type AttributeWriter struct {
 	StepID *StepID `cbor:"stepId,omitempty"`
 }
 
-// Capabilities is optional World behavior the core adapts to.
+// Capabilities is the World behavior the core adapts to: the Workflow SDK's
+// `WorldCapabilities` the core reads, under the SDK's names, and the
+// native `batch` and `maxQueueDelay`. Each is unsupported when unset, so a
+// host that declares nothing gets the conservative behavior.
 type Capabilities struct {
+	// The World serves `events.createBatch`. Without it the core writes a
+	// batch's events one at a time with `events.create`, as the SDK does
+	// for a World with no batch method.
+	Batch bool `cbor:"batch,omitempty"`
 	// Deliveries can be addressed to a deployment, and runs replay only on
 	// the deployment they are pinned to.
 	DeploymentAffinity bool `cbor:"deploymentAffinity,omitempty"`
 	// A hook can take its token from the run that holds it (`force`).
 	HookForceClaim bool `cbor:"hookForceClaim,omitempty"`
-	// The World deduplicates a hook_received by its resume ID.
-	HookResumeDedup bool `cbor:"hookResumeDedup,omitempty"`
 	// The World keeps a hook's token past the hook's end
 	// (`tokenRetentionUntil`).
 	HookRetention bool `cbor:"hookRetention,omitempty"`
+	// The World fences in-band writes: its `events.list` reports the run's
+	// in-band count and it refuses a stale in-band write as
+	// `in_band_superseded`. A run of spec version 9 or later needs it, and
+	// its orchestrator writes nothing without it.
+	InBandFence bool `cbor:"inBandFence,omitempty"`
 	// The World runs lock ticks (`locks.tick`): it may answer a waiting
 	// lock call with a tick instead of a retry time.
 	LockTicks bool `cbor:"lockTicks,omitempty"`
 	// The furthest ahead the queue accepts a message; later timers are
 	// reached in hops. `None` means no limit.
 	MaxQueueDelay *Millis `cbor:"maxQueueDelay,omitempty"`
-	// Run IDs carry the region the run's data lives in.
-	RegionalRunIDs bool `cbor:"regionalRunIds,omitempty"`
-	// The World stores attribute writes.
-	SetAttributes bool `cbor:"setAttributes,omitempty"`
-	// events.createRun creates a run's start hook with it.
-	StartHook bool `cbor:"startHook,omitempty"`
 }
 
 // Command is a durable operation workflow code declares. The machine answers each at

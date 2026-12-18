@@ -206,7 +206,9 @@ streams and encryption keys, which answer `unimplemented`.
 - **The protocol**: a test in `crates/protocol` decodes every World vector
   and encodes it back.
 - **World implementations**: `crates/world-sim` answers every World vector
-  as world-sim does.
+  as world-sim does. Its `tests/core.rs` runs an orchestrator delivery of the
+  core against it, with its capabilities, so the core writes one event at a
+  time.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
 

@@ -38,6 +38,8 @@
       "maxInlineSteps": 0
     },
     "capabilities": {
+      "inBandFence": true,
+      "batch": true,
       "maxQueueDelay": 3600000
     }
   },
