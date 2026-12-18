@@ -26,7 +26,10 @@ use crate::protocol::event::{
 };
 use crate::protocol::ids::{EventId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
-use crate::protocol::queue::QueueMessage;
+use crate::protocol::queue::{
+    MAX_STEP_MESSAGE_INPUT_BYTES, QueueMessage, RunDispatchContext,
+    SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT, StepDispatchInput,
+};
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
@@ -80,6 +83,8 @@ const HOOK_NOT_FOUND: &str = "hook_not_found";
 /// The World refused a `run_started` because another delivery started the
 /// run, which has not ended.
 const RUN_ALREADY_STARTED: &str = "run_already_started";
+/// The attribute naming the first run of a run's lineage.
+const ROOT_RUN_ID_ATTRIBUTE: &str = "$rootRunId";
 const MAX_BATCH_EVENTS: usize = 64;
 /// The most bytes one write of a flow's declarations holds, counting
 /// [`BATCH_EVENT_ALLOWANCE`] for each event besides its payload.
@@ -311,7 +316,7 @@ impl FlowDelivery {
                             ..self.start.message.clone()
                         };
                         self.state = State::HandOn;
-                        return Action::Effects(vec![WorldCall::Queue(message)]);
+                        return Action::Effects(vec![WorldCall::Queue(Box::new(message))]);
                     }
                     self.in_band = run.in_band_count;
                     self.run = Some(*run);
@@ -397,7 +402,7 @@ impl FlowDelivery {
                     Guard::Continue => {}
                     Guard::Reroute(message) => {
                         self.state = State::Reroute;
-                        return Action::Effects(vec![WorldCall::Queue(*message)]);
+                        return Action::Effects(vec![WorldCall::Queue(message)]);
                     }
                     Guard::Fail(error) => return self.fail_mismatch(now, error),
                 }
@@ -418,6 +423,15 @@ impl FlowDelivery {
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
+                Some(Ok(WorldResult::Event(mut result))) => {
+                    // As the SDK does, the run the World answers with
+                    // replaces the one read, so its start time is known.
+                    if let Some(run) = result.run.take() {
+                        self.run = Some(run);
+                    }
+                    self.merge(*result);
+                    self.resume_hook(now)
+                }
                 result => match self.written(now, result) {
                     Ok(()) => self.resume_hook(now),
                     Err(action) => action,
@@ -965,7 +979,16 @@ impl FlowDelivery {
                     step_name: step.name.to_owned(),
                     step_attempt: (attempt > 1).then_some(attempt),
                     step_resent: !own,
-                    step_created_at: step.created_at,
+                    step_created_at: step.created_at.filter(|_| attempt == 1),
+                    step_created_event_id: Some(step.created_event_id.clone()),
+                    // As the SDK sends them, the messages it sends again
+                    // leave their input to the creation event.
+                    step_input: if own {
+                        carried_input(run, step.input)
+                    } else {
+                        None
+                    },
+                    run_context: Some(run_context(run)),
                     idempotency_key: step_message_key(step.id, step.name),
                     retention: Some(step_retention(self.max_retries(step.name))),
                     ..Default::default()
@@ -1577,6 +1600,38 @@ pub fn step_message_key(step_id: &str, name: &str) -> String {
     format!("{step_id}:{hash:08x}")
 }
 
+/// Returns the input a step message carries: the step's, when its run's
+/// spec carries input on messages and it fits.
+pub(super) fn carried_input(run: &Run, input: Option<&Payload>) -> Option<StepDispatchInput> {
+    input
+        .filter(|input| {
+            run.spec_version >= SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT
+                && input.as_bytes().len() <= MAX_STEP_MESSAGE_INPUT_BYTES
+        })
+        .map(|input| StepDispatchInput {
+            input: input.clone(),
+        })
+}
+
+/// Returns the identity a step message carries of its run, as the Workflow
+/// SDK's `runDispatchContext` builds it.
+pub fn run_context(run: &Run) -> RunDispatchContext {
+    RunDispatchContext {
+        deployment_id: run.deployment_id.clone(),
+        spec_version: if run.spec_version == 0 {
+            crate::protocol::SPEC_VERSION_LEGACY
+        } else {
+            run.spec_version
+        },
+        started_at: run.started_at,
+        root_run_id: run
+            .attributes
+            .get(ROOT_RUN_ID_ATTRIBUTE)
+            .cloned()
+            .unwrap_or_else(|| run.run_id.0.clone()),
+    }
+}
+
 fn event_type_name(kind: &EventKind) -> &'static str {
     kind.event_type().as_str()
 }
@@ -1592,5 +1647,36 @@ mod tests {
             step_message_key("step_01JQ8Z5K3M6G4WXDR51YHYTE1C", "charge"),
             "step_01JQ8Z5K3M6G4WXDR51YHYTE1C:c0ca2371"
         );
+    }
+
+    #[test]
+    fn carries_input_that_fits_on_runs_that_take_it() {
+        let run = test_run(SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT);
+        let fits = Payload(vec![0; MAX_STEP_MESSAGE_INPUT_BYTES]);
+        let large = Payload(vec![0; MAX_STEP_MESSAGE_INPUT_BYTES + 1]);
+        assert!(carried_input(&run, Some(&fits)).is_some());
+        assert!(carried_input(&run, Some(&large)).is_none());
+        let older = test_run(SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT - 1);
+        assert!(carried_input(&older, Some(&fits)).is_none());
+    }
+
+    #[test]
+    fn a_run_without_a_spec_or_root_is_legacy_and_its_own_root() {
+        let context = run_context(&test_run(0));
+        assert_eq!(context.spec_version, crate::protocol::SPEC_VERSION_LEGACY);
+        assert_eq!(context.root_run_id, "wrun_01J");
+    }
+
+    fn test_run(spec_version: u32) -> Run {
+        serde_json::from_value(serde_json::json!({
+            "runId": "wrun_01J",
+            "workflowName": "order",
+            "status": "running",
+            "inBandCount": 1,
+            "specVersion": spec_version,
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap()
     }
 }

@@ -1192,14 +1192,23 @@ type QueueMessage struct {
 	ReplayDivergenceCount uint32 `cbor:"replayDivergenceCount,omitempty"`
 	// How long the message may live, redeliveries included.
 	Retention *Millis `cbor:"retention,omitempty"`
+	// The run's immutable identity, on a step message, so its delivery
+	// starts the step without reading the run.
+	RunContext *RunDispatchContext `cbor:"runContext,omitempty"`
 	// The spec version of the message's run.
 	RunSpecVersion uint32 `cbor:"runSpecVersion,omitempty"`
 	// The attempt a step message is queued for, when above 1.
 	StepAttempt *uint32 `cbor:"stepAttempt,omitempty"`
 	// When the step was created, on its first attempt's message.
 	StepCreatedAt *Timestamp `cbor:"stepCreatedAt,omitempty"`
+	// The `step_created` event of a step message's step, which its
+	// delivery reads the input from when the message does not carry it.
+	StepCreatedEventID *EventID `cbor:"stepCreatedEventId,omitempty"`
 	// The step a step message runs; `None` makes it a flow message.
 	StepID *StepID `cbor:"stepId,omitempty"`
+	// The step's input, on a step message of a run whose spec carries it
+	// when it fits MAX_STEP_MESSAGE_INPUT_BYTES.
+	StepInput *StepDispatchInput `cbor:"stepInput,omitempty"`
 	// The step's registered name, on a step message.
 	StepName string `cbor:"stepName,omitempty"`
 	// Marks a step message sent again by a flow that could not tell whether
@@ -1337,6 +1346,19 @@ type RunCreatedData struct {
 	StartHook *StartHook `cbor:"startHook,omitempty"`
 }
 
+// RunDispatchContext is the immutable identity of a step message's run.
+type RunDispatchContext struct {
+	// The run's deployment.
+	DeploymentID string `cbor:"deploymentId"`
+	// The run's spec version.
+	SpecVersion uint32 `cbor:"specVersion"`
+	// The first run of the run's lineage: its `$rootRunId` attribute, or
+	// the run itself.
+	RootRunID string `cbor:"rootRunId"`
+	// When a flow first started the run, when the sender knew it.
+	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
+}
+
 // RunFailedData is the data of a run_failed event.
 type RunFailedData struct {
 	// The run's error as a payload, in the SDK's error format.
@@ -1434,6 +1456,12 @@ type StepCreatedData struct {
 	Inline bool `cbor:"inline,omitempty"`
 	// The workflow of the step's run.
 	WorkflowName string `cbor:"workflowName,omitempty"`
+}
+
+// StepDispatchInput is a step's input carried on its message.
+type StepDispatchInput struct {
+	// The step's argument list, as its `step_created` holds it.
+	Input Payload `cbor:"input"`
 }
 
 // StepID is identifies a step of a run: `step_` and a correlation ULID.
@@ -2026,16 +2054,18 @@ var fieldKinds = map[string]map[string]string{
 	"JobStartWorkflow":                {"at": "time", "input": "bytes"},
 	"NewEvent":                        {"occurredAt": "time"},
 	"NextEffects":                     {"effects": "array:object:Effect"},
-	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "stepCreatedAt": "time", "waitContinuation": "object:WaitContinuation"},
+	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
 	"Registry":                        {"steps": "array:object:RegisteredStep"},
 	"Run":                             {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
 	"RunCompletedData":                {"output": "bytes"},
 	"RunCreatedData":                  {"input": "bytes", "startHook": "object:StartHook"},
+	"RunDispatchContext":              {"startedAt": "time"},
 	"RunFailedData":                   {"error": "bytes"},
 	"RunInfo":                         {"createdAt": "time"},
 	"StartHook":                       {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"Step":                            {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
 	"StepCreatedData":                 {"input": "bytes"},
+	"StepDispatchInput":               {"input": "bytes"},
 	"StepInvocation":                  {"input": "bytes", "run": "object:RunInfo", "startedAt": "time"},
 	"StepOutcomeCompleted":            {"output": "bytes"},
 	"StepOutcomeFailed":               {"error": "bytes", "retryAfter": "time"},

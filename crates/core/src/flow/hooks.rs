@@ -32,8 +32,6 @@ use crate::seed::ulid_time;
 /// the token from, on every flow that writes hook events, in case the first
 /// wake was lost.
 const FORCE_CLAIM_WAKE_WINDOW: i64 = 24 * 60 * 60 * 1000;
-/// The spec version of a run that does not name one.
-const LEGACY_SPEC_VERSION: u32 = 1;
 
 /// A hook a pass reached that has writes to make.
 pub(super) struct PassHook {
@@ -595,8 +593,10 @@ fn wake(own: &RunId, hook_id: &str, from: &HookForceClaim) -> Option<WorldCall> 
     if from.run_id == *own || from.workflow_name.is_empty() {
         return None;
     }
-    let spec_version = from.run_spec_version.unwrap_or(LEGACY_SPEC_VERSION);
-    Some(WorldCall::Queue(QueueMessage {
+    let spec_version = from
+        .run_spec_version
+        .unwrap_or(crate::protocol::SPEC_VERSION_LEGACY);
+    Some(WorldCall::Queue(Box::new(QueueMessage {
         run_id: from.run_id.clone(),
         workflow_name: from.workflow_name.clone(),
         deployment_id: from.deployment_id.clone(),
@@ -608,5 +608,5 @@ fn wake(own: &RunId, hook_id: &str, from: &HookForceClaim) -> Option<WorldCall> 
             String::new()
         },
         ..Default::default()
-    }))
+    })))
 }

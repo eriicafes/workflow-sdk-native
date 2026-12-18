@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{HookId, RunId, StepId};
+use crate::ids::{EventId, HookId, RunId, StepId};
 use crate::payload::Payload;
 use crate::time::{Millis, Timestamp};
 
@@ -39,6 +39,18 @@ pub struct QueueMessage {
     /// When the step was created, on its first attempt's message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_created_at: Option<Timestamp>,
+    /// The `step_created` event of a step message's step, which its
+    /// delivery reads the input from when the message does not carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_created_event_id: Option<EventId>,
+    /// The step's input, on a step message of a run whose spec carries it
+    /// when it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_input: Option<StepDispatchInput>,
+    /// The run's immutable identity, on a step message, so its delivery
+    /// starts the step without reading the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_context: Option<RunDispatchContext>,
     /// The earliest time the message may be delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_before: Option<Timestamp>,
@@ -80,6 +92,38 @@ pub struct QueueMessage {
     /// message and ignores when it queues one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<DeliveryInfo>,
+}
+
+/// The most input bytes a step message carries.
+pub const MAX_STEP_MESSAGE_INPUT_BYTES: usize = 128 * 1024;
+
+/// The run spec version from which step messages carry their input.
+pub const SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT: u32 = 3;
+
+/// A step's input carried on its message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StepDispatchInput {
+    /// The step's argument list, as its `step_created` holds it.
+    pub input: Payload,
+}
+
+/// The immutable identity of a step message's run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunDispatchContext {
+    /// The run's deployment.
+    pub deployment_id: String,
+    /// The run's spec version.
+    pub spec_version: u32,
+    /// When a flow first started the run, when the sender knew it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<Timestamp>,
+    /// The first run of the run's lineage: its `$rootRunId` attribute, or
+    /// the run itself.
+    pub root_run_id: String,
 }
 
 /// Facts about one delivery of a message.

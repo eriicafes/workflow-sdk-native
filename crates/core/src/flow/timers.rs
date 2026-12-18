@@ -246,7 +246,7 @@ impl FlowDelivery {
             timer.idempotency_key =
                 format!("wait:{id}:{}:s{}", resume_at.0, now.0.div_euclid(1000));
         }
-        Some(WorldCall::Queue(timer))
+        Some(WorldCall::Queue(Box::new(timer)))
     }
 
     /// Returns the timer message of the wait `id` due at `resume_at`, sent at
@@ -350,7 +350,7 @@ pub(super) fn continue_hop(machine: &mut FlowDelivery) -> Option<Action> {
     );
     next.queue_name = machine.start.message.queue_name.clone();
     machine.state = State::Hop;
-    Some(Action::Effects(vec![WorldCall::Queue(next)]))
+    Some(Action::Effects(vec![WorldCall::Queue(Box::new(next))]))
 }
 
 /// Takes the results of queue calls; `Err` holds the action that ends the

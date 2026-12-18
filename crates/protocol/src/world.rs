@@ -45,7 +45,7 @@ pub enum WorldCall {
     EventsCreateBatch(EventsCreateBatchInput),
     /// Queues one message.
     #[serde(rename = "queue.queue")]
-    Queue(QueueMessage),
+    Queue(Box<QueueMessage>),
     /// Queues messages; each item succeeds or fails on its own.
     #[serde(rename = "queue.queueBatch")]
     QueueBatch {

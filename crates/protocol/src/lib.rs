@@ -31,6 +31,9 @@ pub mod world;
 /// record it, and the core refuses deliveries of runs with a newer one.
 pub const SPEC_VERSION: u32 = 9;
 
+/// The spec version of a run that does not name one.
+pub const SPEC_VERSION_LEGACY: u32 = 1;
+
 /// The version of the worker protocol in [`worker`]. A host and a core must
 /// agree on it; it changes with every incompatible message change.
 pub const PROTOCOL_VERSION: u32 = 0;

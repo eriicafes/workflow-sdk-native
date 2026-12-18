@@ -13,7 +13,9 @@ use workflow_native_protocol::event::{
 };
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
-use workflow_native_protocol::queue::{HookResumeInput, QueueMessage};
+use workflow_native_protocol::queue::{
+    HookResumeInput, QueueMessage, RunDispatchContext, StepDispatchInput,
+};
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, HostInput, HostMessage,
@@ -199,6 +201,16 @@ fn worker_messages_round_trip() {
                 payload: Payload(b"devl[5]".to_vec()),
                 payload_digest: "d5".into(),
                 deployment_id: Some("dpl_a".into()),
+            }),
+            step_created_event_id: Some(EventId::from("evnt_01J")),
+            step_input: Some(StepDispatchInput {
+                input: Payload(b"devl[[7]]".to_vec()),
+            }),
+            run_context: Some(RunDispatchContext {
+                deployment_id: "dpl_a".into(),
+                spec_version: SPEC_VERSION,
+                started_at: Some(Timestamp(15)),
+                root_run_id: "wrun_01R".into(),
             }),
             ..Default::default()
         },

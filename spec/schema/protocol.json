@@ -2666,6 +2666,17 @@
           ],
           "description": "How long the message may live, redeliveries included."
         },
+        "runContext": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunDispatchContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's immutable identity, on a step message, so its delivery\nstarts the step without reading the run."
+        },
         "runId": {
           "$ref": "#/$defs/RunId",
           "description": "The run the message belongs to."
@@ -2696,6 +2707,17 @@
           ],
           "description": "When the step was created, on its first attempt's message."
         },
+        "stepCreatedEventId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `step_created` event of a step message's step, which its\ndelivery reads the input from when the message does not carry it."
+        },
         "stepId": {
           "anyOf": [
             {
@@ -2706,6 +2728,17 @@
             }
           ],
           "description": "The step a step message runs; `None` makes it a flow message."
+        },
+        "stepInput": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepDispatchInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's input, on a step message of a run whose spec carries it\nwhen it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`]."
         },
         "stepName": {
           "description": "The step's registered name, on a step message.",
@@ -3148,6 +3181,42 @@
       ],
       "type": "object"
     },
+    "RunDispatchContext": {
+      "description": "The immutable identity of a step message's run.",
+      "properties": {
+        "deploymentId": {
+          "description": "The run's deployment.",
+          "type": "string"
+        },
+        "rootRunId": {
+          "description": "The first run of the run's lineage: its `$rootRunId` attribute, or\nthe run itself.",
+          "type": "string"
+        },
+        "specVersion": {
+          "description": "The run's spec version.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When a flow first started the run, when the sender knew it."
+        }
+      },
+      "required": [
+        "deploymentId",
+        "specVersion",
+        "rootRunId"
+      ],
+      "type": "object"
+    },
     "RunFailedData": {
       "description": "The data of a run_failed event.",
       "properties": {
@@ -3422,6 +3491,19 @@
       },
       "required": [
         "stepName",
+        "input"
+      ],
+      "type": "object"
+    },
+    "StepDispatchInput": {
+      "description": "A step's input carried on its message.",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/Payload",
+          "description": "The step's argument list, as its `step_created` holds it."
+        }
+      },
+      "required": [
         "input"
       ],
       "type": "object"

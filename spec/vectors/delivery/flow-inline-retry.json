@@ -364,6 +364,15 @@
                 "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                 "stepName": "charge",
                 "stepAttempt": 2,
+                "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000073",
+                "stepInput": {
+                  "input": "ZGV2bFtbN11d"
+                },
+                "runContext": {
+                  "deploymentId": "",
+                  "specVersion": 9,
+                  "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                },
                 "notBefore": 1742984116076,
                 "idempotencyKey": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C:c0ca2371",
                 "runSpecVersion": 9,

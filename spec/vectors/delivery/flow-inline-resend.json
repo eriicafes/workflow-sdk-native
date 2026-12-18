@@ -231,6 +231,12 @@
                     "stepName": "charge",
                     "stepAttempt": 2,
                     "stepResent": true,
+                    "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000088",
+                    "runContext": {
+                      "deploymentId": "",
+                      "specVersion": 9,
+                      "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                    },
                     "idempotencyKey": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C:c0ca2371",
                     "runSpecVersion": 9,
                     "retention": 604800000

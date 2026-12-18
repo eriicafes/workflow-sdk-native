@@ -326,8 +326,23 @@ lost. Each new step's message is queued once. On a redelivered flow
   `creatorMessageId`, retried in the last 23 hours;
 
 with `stepAttempt` the attempt after the last start, and `stepCreatedAt`
-for steps created with `step_created`. A recovery flow queues every step
-that is neither finished nor running inline.
+for steps created with `step_created` when the message is for their first
+attempt. A recovery flow queues every step that is neither finished nor
+running inline.
+
+Every step message carries, as the SDK's `stepDispatchMessage` writes it:
+
+- `runContext`: the run's deployment, spec version (1 when the run names
+  none), `startedAt` when the run has one, and `rootRunId`, its
+  `$rootRunId` attribute or the run's own ID. The run is the one the flow
+  read, or the one the World answered its `run_started` with;
+- `stepCreatedEventId`: the event that created the step, its `step_created`
+  or an inline step's first `step_started`;
+- `stepInput`: the step's input from that event, when the message is the
+  first this flow sends for the step (not `stepResent`), the run's spec
+  version is 3 or later, and the input is at most 128 KiB.
+
+A step message re-routed to its run's deployment keeps these fields.
 
 ### Waits
 

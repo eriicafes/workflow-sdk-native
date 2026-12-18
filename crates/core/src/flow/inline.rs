@@ -11,12 +11,12 @@
 
 use std::collections::HashMap;
 
-use super::{FlowDelivery, State, step_message_key};
+use super::{FlowDelivery, State, carried_input, run_context, step_message_key};
 use crate::delivery::{Action, retry};
 use crate::envelope;
 use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData};
-use crate::protocol::ids::StepId;
-use crate::protocol::payload::EncodedValue;
+use crate::protocol::ids::{EventId, StepId};
+use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::QueueMessage;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{InlinePolicy, RunInfo, StepInvocation, StepOutcome};
@@ -52,6 +52,11 @@ pub(super) struct LogStep<'a> {
     pub(super) inline: bool,
     /// The step's creation, when a `step_created` recorded it.
     pub(super) created_at: Option<Timestamp>,
+    /// The event that created it: its `step_created`, or an inline step's
+    /// first `step_started`.
+    pub(super) created_event_id: &'a EventId,
+    /// Its input, as its creation event holds it.
+    pub(super) input: Option<&'a Payload>,
     /// The time of its creation event.
     pub(super) creation_time: Timestamp,
     pub(super) starts: u32,
@@ -209,6 +214,8 @@ impl FlowDelivery {
                     ..Default::default()
                 });
                 let run_info = self.run();
+                let steps = log_steps(&self.log.events);
+                let created = steps.iter().find(|step| step.id == run.id.0);
                 let handoff = QueueMessage {
                     run_id: run_info.run_id.clone(),
                     workflow_name: run_info.workflow_name.clone(),
@@ -217,6 +224,9 @@ impl FlowDelivery {
                     step_id: Some(run.id.clone()),
                     step_name: run.name.clone(),
                     step_attempt: Some(run.attempt + 1),
+                    step_created_event_id: created.map(|step| step.created_event_id.clone()),
+                    step_input: created.and_then(|step| carried_input(run_info, step.input)),
+                    run_context: Some(run_context(run_info)),
                     not_before: Some(retry_at),
                     idempotency_key: step_message_key(&run.id.0, &run.name),
                     retention: Some(step_retention(max_retries)),
@@ -241,7 +251,9 @@ impl FlowDelivery {
         match handoff {
             Some(message) => {
                 self.state = State::HandOff;
-                Action::Effects(vec![crate::protocol::world::WorldCall::Queue(message)])
+                Action::Effects(vec![crate::protocol::world::WorldCall::Queue(Box::new(
+                    message,
+                ))])
             }
             None => self.begin_pass(now),
         }
@@ -359,15 +371,18 @@ pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
         }
         if !steps.contains_key(id) {
             let creation = match &event.kind {
-                EventKind::StepCreated(data) => {
-                    Some((data.step_name.as_str(), data.inline, Some(event.created_at)))
-                }
+                EventKind::StepCreated(data) => Some((
+                    data.step_name.as_str(),
+                    data.inline,
+                    Some(event.created_at),
+                    Some(&data.input),
+                )),
                 EventKind::StepStarted(data) if data.inline && !data.step_name.is_empty() => {
-                    Some((data.step_name.as_str(), true, None))
+                    Some((data.step_name.as_str(), true, None, data.input.as_ref()))
                 }
                 _ => None,
             };
-            if let Some((name, inline, created_at)) = creation {
+            if let Some((name, inline, created_at, input)) = creation {
                 order.push(id);
                 steps.insert(
                     id,
@@ -376,6 +391,8 @@ pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
                         name,
                         inline,
                         created_at,
+                        created_event_id: &event.event_id,
+                        input,
                         creation_time: event.created_at,
                         starts: 0,
                         last_started_at: None,

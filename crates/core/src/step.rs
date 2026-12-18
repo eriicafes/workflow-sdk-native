@@ -158,7 +158,7 @@ impl StepDelivery {
                         Guard::Reroute(message) => {
                             self.run = Some(*run);
                             self.state = State::Reroute;
-                            return Action::Effects(vec![WorldCall::Queue(*message)]);
+                            return Action::Effects(vec![WorldCall::Queue(message)]);
                         }
                         Guard::Fail(error) => {
                             self.run = Some(*run);
@@ -523,7 +523,7 @@ impl StepDelivery {
     /// `then`.
     fn wake(&mut self, then: DeliveryOutcome) -> Action {
         let run = self.run.as_ref().expect("the run was read");
-        let call = WorldCall::Queue(wake_message(run));
+        let call = WorldCall::Queue(Box::new(wake_message(run)));
         self.state = State::Wake { then };
         Action::Effects(vec![call])
     }
@@ -541,6 +541,9 @@ impl StepDelivery {
             step_attempt: message.step_attempt,
             step_resent: message.step_resent,
             step_created_at: message.step_created_at,
+            step_created_event_id: message.step_created_event_id.clone(),
+            step_input: message.step_input.clone(),
+            run_context: message.run_context.clone(),
             retention: Some(step_retention(self.max_retries)),
             ..Default::default()
         }
