@@ -1,7 +1,7 @@
 {
   "name": "encrypted, with no key",
   "kind": "open",
-  "payload": "656e637284d64bb4cd9bb053f8f9f5a6c3cb97dfa6c4069320af40c712ce308dcd4605c6e1f91f1b70e25fd0cd",
+  "payload": "656e6372bd4768825a7ee3672b2f5243a0ecff2eac5822983602767fbad8dfa920db656d7a2600b3a39ae37f12",
   "error": "invalid",
   "source": "@workflow/core 5.13.0 and devalue 6.0.4"
 }

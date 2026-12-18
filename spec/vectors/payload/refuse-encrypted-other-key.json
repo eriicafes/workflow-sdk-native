@@ -2,7 +2,7 @@
   "name": "encrypted, opened with another run key",
   "kind": "open",
   "runKey": "fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0",
-  "payload": "656e6372301f3e95afa7a4275135bb3110a044df2eeb33fe4531417e7e0c3a769940dc28fd94757299f73cfe49",
+  "payload": "656e6372adc4222087aee686cb1f12d006dd1687e42f3f9c0fdced990009f7fac2528c52d2eee620cf86be74de",
   "error": "invalid",
   "source": "@workflow/core 5.13.0 and devalue 6.0.4"
 }

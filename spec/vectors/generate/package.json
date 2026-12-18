@@ -1,0 +1,18 @@
+{
+  "name": "workflow-native-vector-generators",
+  "private": true,
+  "description": "Generates the conformance vectors in spec/vectors from the Workflow SDK's own code.",
+  "type": "module",
+  "scripts": {
+    "generate": "node payload.mjs && node step.mjs && node orchestrator.mjs"
+  },
+  "dependencies": {
+    "@workflow/core": "5.13.0",
+    "@workflow/errors": "5.3.1",
+    "@workflow/world": "5.5.1",
+    "devalue": "6.0.4",
+    "seedrandom": "3.0.5",
+    "ulid": "3.0.2"
+  },
+  "packageManager": "pnpm@10.28.0"
+}

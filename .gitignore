@@ -7,3 +7,4 @@ Cargo.lock.bak
 /js/node_modules
 /js/*.tgz
 /js/LICENSE
+/spec/vectors/generate/node_modules

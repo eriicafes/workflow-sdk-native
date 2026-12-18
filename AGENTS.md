@@ -47,7 +47,8 @@ the core here replaces, and its tests are what the core is checked against.
 - `spec/`: the written protocol. `data-model.md` (the World data),
   `worker-protocol.md` (how a delivery executes) and `conformance.md` (the
   test vectors every core and binding runs). `spec/vectors/` holds the
-  vectors.
+  vectors, and `spec/vectors/generate/` the scripts that generate them
+  from the Workflow SDK's own code, pinned to the SDK versions they read.
 
 ## Commands
 
@@ -65,6 +66,7 @@ scripts/build-wasm.sh
 (cd js && pnpm install && pnpm generate && pnpm check && pnpm test)
 (cd hosts/go && go vet ./... && go test ./...)
 (cd hosts/js && pnpm install && node probe-node.mjs)    # after the wasm build
+(cd spec/vectors/generate && pnpm install && pnpm generate)
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these.

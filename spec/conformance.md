@@ -168,6 +168,24 @@ when absent), and an optional `cause`, itself an error.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
 
+## Generating them
+
+`spec/vectors/generate/` holds the scripts that write the payload, error and
+delivery vectors from the Workflow SDK's own code, with the SDK packages
+pinned in its `package.json`. `pnpm generate` writes them again:
+
+- `payload.mjs`: the payload and error vectors, with the SDK's serializer,
+  compression and encryption. Its randomness, including the sealed boxes'
+  X25519 keys, comes from a fixed stream (`seeded.mjs`), so encrypted
+  payloads are the same bytes on every run.
+- `step.mjs`: the `step-*` delivery vectors.
+- `orchestrator.mjs`: the `orchestrator-*` and `lock-tick*` delivery
+  vectors, and `bench/orchestrator-replay.json`.
+
+CI generates them and fails when the output differs from what is committed.
+The seed vectors are copied from go-workflow's `worlds/core/testdata` and
+have no generator.
+
 ## Upstream tests not converted
 
 Upstream tests that have no vector, by topic, and why. A topic is listed

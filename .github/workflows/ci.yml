@@ -69,6 +69,14 @@ jobs:
           cache-dependency-path: |
             js/pnpm-lock.yaml
             hosts/js/pnpm-lock.yaml
+            spec/vectors/generate/pnpm-lock.yaml
+      - name: Vectors are current
+        working-directory: spec/vectors/generate
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm generate
+          git diff --exit-code ..
+          test -z "$(git status --porcelain ..)"
       - run: scripts/build-wasm.sh
       - name: Go module
         working-directory: go
