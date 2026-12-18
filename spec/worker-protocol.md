@@ -86,6 +86,21 @@ functions from a module with no imports. One session holds one delivery:
   encoding the next, not the crossing, which takes nanoseconds, so batching
   them would save nothing.
 
+Built with the `world-sim` feature, both also serve the reference World,
+world-sim (`crates/world-sim`), so a host can run deliveries end to end
+without a World of its own. The header declares these under
+`WFN_WORLD_SIM`; production builds leave them out.
+
+| Call | Does |
+|---|---|
+| `wfn_world_sim_new(format)` | Creates an empty World, in a format as for `wfn_delivery_new`. |
+| `wfn_world_sim_call(world, now, input, len)` | Answers a `WorldCall` made at `now` (Unix milliseconds) with `{"ok": WorldResult}` or `{"err": WorldError}`. |
+| `wfn_world_sim_output(world)`, `wfn_world_sim_output_len(world)` | The output of the last call. |
+| `wfn_world_sim_free(world)` | Frees the World. |
+
+Their statuses are the session's. A panic in world-sim returns 4 and empties
+the World.
+
 ## Activations and commands
 
 An activation holds jobs in event-log order. The SDK applies them one at a

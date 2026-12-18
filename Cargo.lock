@@ -594,6 +594,7 @@ dependencies = [
  "serde_json",
  "workflow-native-core",
  "workflow-native-protocol",
+ "workflow-native-world-sim",
 ]
 
 [[package]]

@@ -150,16 +150,23 @@ impl Session {
     }
 
     fn decode<T: DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {
-        let decoded = match self.format {
-            Format::Cbor => cbor4ii::serde::from_slice(input).map_err(|error| error.to_string()),
-            #[cfg(feature = "json")]
-            Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
-        };
-        decoded.map_err(|error| (Status::Decode, error))
+        decode(self.format, input).map_err(|error| (Status::Decode, error))
     }
 }
 
-fn encode<T: Serialize>(format: Format, value: &T, output: &mut Vec<u8>) -> Result<(), String> {
+pub(crate) fn decode<T: DeserializeOwned>(format: Format, input: &[u8]) -> Result<T, String> {
+    match format {
+        Format::Cbor => cbor4ii::serde::from_slice(input).map_err(|error| error.to_string()),
+        #[cfg(feature = "json")]
+        Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
+    }
+}
+
+pub(crate) fn encode<T: Serialize>(
+    format: Format,
+    value: &T,
+    output: &mut Vec<u8>,
+) -> Result<(), String> {
     match format {
         Format::Cbor => cbor4ii::serde::to_writer(output, value).map_err(|error| error.to_string()),
         #[cfg(feature = "json")]

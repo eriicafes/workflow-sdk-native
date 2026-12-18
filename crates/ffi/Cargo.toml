@@ -16,6 +16,9 @@ default = []
 # debugging. Builds leave it out unless asked: it is a third of the wasm
 # module's size.
 json = ["dep:serde_json"]
+# The reference World, world-sim (`wfn_world_sim_*`), for hosts testing
+# deliveries. Production builds leave it out.
+world-sim = ["dep:workflow-native-world-sim"]
 
 [dependencies]
 cbor4ii.workspace = true
@@ -23,6 +26,7 @@ serde.workspace = true
 serde_json = { workspace = true, optional = true }
 workflow-native-core.workspace = true
 workflow-native-protocol.workspace = true
+workflow-native-world-sim = { workspace = true, optional = true }
 
 [dev-dependencies]
 base64.workspace = true

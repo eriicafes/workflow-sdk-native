@@ -12,6 +12,11 @@
 // One delivery driven over bytes.
 typedef struct WfnSession WfnSession;
 
+#if defined(WFN_WORLD_SIM)
+// A world-sim World answering encoded World calls.
+typedef struct WfnWorldSim WfnWorldSim;
+#endif
+
 // The status of a call: 0 succeeded, 1 the input did not decode, 2 the
 // machine refused the message, 3 the call was out of order or its
 // arguments were invalid, 4 the core panicked.
@@ -89,6 +94,54 @@ size_t wfn_delivery_output_len(const WfnSession *session);
 // `session` is null or a live session from `wfn_delivery_new`, not used
 // again after this call.
 void wfn_delivery_free(WfnSession *session);
+
+#if defined(WFN_WORLD_SIM)
+// Creates a world-sim World whose messages are encoded in `format`, as for
+// `wfn_delivery_new`. Returns null for another format. Free it with
+// `wfn_world_sim_free`.
+WfnWorldSim *wfn_world_sim_new(uint32_t format);
+#endif
+
+#if defined(WFN_WORLD_SIM)
+// Answers the encoded `WorldCall` at `input`, `len` bytes long, made when
+// the World's clock reads `now` (Unix milliseconds), and writes
+// `{"ok": WorldResult}` or `{"err": WorldError}` to the output.
+//
+// # Safety
+//
+// `world` is null or a live World from `wfn_world_sim_new`, used by one
+// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
+WfnStatus wfn_world_sim_call(WfnWorldSim *world, int64_t now, const uint8_t *input, size_t len);
+#endif
+
+#if defined(WFN_WORLD_SIM)
+// Returns the start of the output of the World's last call. It stays valid
+// until the World's next call or `wfn_world_sim_free`.
+//
+// # Safety
+//
+// `world` is null or a live World from `wfn_world_sim_new`.
+const uint8_t *wfn_world_sim_output(const WfnWorldSim *world);
+#endif
+
+#if defined(WFN_WORLD_SIM)
+// Returns the length in bytes of the output of the World's last call.
+//
+// # Safety
+//
+// `world` is null or a live World from `wfn_world_sim_new`.
+size_t wfn_world_sim_output_len(const WfnWorldSim *world);
+#endif
+
+#if defined(WFN_WORLD_SIM)
+// Frees a world-sim World. Null is ignored.
+//
+// # Safety
+//
+// `world` is null or a live World from `wfn_world_sim_new`, not used again
+// after this call.
+void wfn_world_sim_free(WfnWorldSim *world);
+#endif
 
 #ifdef __cplusplus
 }  // extern "C"

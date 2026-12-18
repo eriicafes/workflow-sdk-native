@@ -13,3 +13,7 @@ include = ["WfnStatus"]
 
 [export.rename]
 "Session" = "WfnSession"
+"WorldSim" = "WfnWorldSim"
+
+[defines]
+"feature = world-sim" = "WFN_WORLD_SIM"
