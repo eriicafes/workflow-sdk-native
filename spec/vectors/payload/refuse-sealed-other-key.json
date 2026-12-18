@@ -2,7 +2,7 @@
   "name": "sealed, opened with another run key",
   "kind": "open",
   "runKey": "fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0",
-  "payload": "656e6370bec8ca17f63fbfb8d2fee04cee05d05753a03aae15d9438906e322bb94ff5255536eb8f87faf164df1ef4d1e3fb54e1929c847a9ba5e78db0c91e769ab92eac2d295d54b96a2aeaa3b",
+  "payload": "656e6370d609681e291582c0849799d03cb53a9a3cbad1a92abac2ffedf529a806031e72f96f8bd70de3b82a04f9b17da369e311b2c323fe5dac9216f1fad0f12d4bdd40dc74044d0b5ef94669",
   "error": "invalid",
   "source": "@workflow/core 5.13.0 and devalue 6.0.4"
 }

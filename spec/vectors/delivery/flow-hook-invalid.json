@@ -245,7 +245,7 @@
                 "event": {
                   "eventType": "run_failed",
                   "data": {
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xLCJjYXVzZSI6M30sImNyZWF0ZUhvb2sgZmFpbGVkIFdvcmxkIHZhbGlkYXRpb246IHRva2VuIHRvbyBsb25nIixbIkVycm9yIiw0XSx7Im5hbWUiOjUsIm1lc3NhZ2UiOjYsInN0YWNrIjotMSwiY2F1c2UiOi0xfSwiV29ya2Zsb3dXb3JsZEVycm9yIiwidG9rZW4gdG9vIGxvbmciXQ==",
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiY3JlYXRlSG9vayBmYWlsZWQgV29ybGQgdmFsaWRhdGlvbjogdG9rZW4gdG9vIGxvbmciLCJGYXRhbEVycm9yOiBjcmVhdGVIb29rIGZhaWxlZCBXb3JsZCB2YWxpZGF0aW9uOiB0b2tlbiB0b28gbG9uZyIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6OCwiY2F1c2UiOi0xfSwiV29ya2Zsb3dXb3JsZEVycm9yIiwidG9rZW4gdG9vIGxvbmciLCJXb3JrZmxvd1dvcmxkRXJyb3I6IHRva2VuIHRvbyBsb25nIl0=",
                     "errorCode": "USER_ERROR"
                   },
                   "occurredAt": 1742984115076,
@@ -275,7 +275,7 @@
                   "eventId": "evnt_01JQ8Z5K3M00000000000000115",
                   "eventType": "run_failed",
                   "data": {
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xLCJjYXVzZSI6M30sImNyZWF0ZUhvb2sgZmFpbGVkIFdvcmxkIHZhbGlkYXRpb246IHRva2VuIHRvbyBsb25nIixbIkVycm9yIiw0XSx7Im5hbWUiOjUsIm1lc3NhZ2UiOjYsInN0YWNrIjotMSwiY2F1c2UiOi0xfSwiV29ya2Zsb3dXb3JsZEVycm9yIiwidG9rZW4gdG9vIGxvbmciXQ==",
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiY3JlYXRlSG9vayBmYWlsZWQgV29ybGQgdmFsaWRhdGlvbjogdG9rZW4gdG9vIGxvbmciLCJGYXRhbEVycm9yOiBjcmVhdGVIb29rIGZhaWxlZCBXb3JsZCB2YWxpZGF0aW9uOiB0b2tlbiB0b28gbG9uZyIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6OCwiY2F1c2UiOi0xfSwiV29ya2Zsb3dXb3JsZEVycm9yIiwidG9rZW4gdG9vIGxvbmciLCJXb3JrZmxvd1dvcmxkRXJyb3I6IHRva2VuIHRvbyBsb25nIl0=",
                     "errorCode": "USER_ERROR"
                   },
                   "createdAt": 1742984115076,

@@ -10,8 +10,11 @@
 //!   `[type, i]` and an object of `message`, `stack`, its own fields and,
 //!   when it has one, `cause`.
 //!
-//! The core has no stacks, so `stack` is always undefined. The SDK's own
-//! runtime errors (`CorruptedEventLogError`, ...) are plain errors whose
+//! The core runs no JavaScript, so its stacks have no frames: `stack` is
+//! the header V8 writes, `name: message` (the name alone when the message
+//! is empty), unless the error carries a stack of its own, such as the
+//! stack of the step error a `FatalError` wraps. The SDK's own runtime
+//! errors (`CorruptedEventLogError`, ...) are plain errors whose
 //! message ends with a link to their docs and that always write `cause`.
 //!
 //! A cause is another error the core writes, or a value an SDK encoded, such
@@ -42,6 +45,13 @@ pub struct ErrorRecord {
     pub fields: Vec<(String, FieldValue)>,
     /// The error that caused this one.
     pub cause: Option<Box<Cause>>,
+    /// The stack, the header `name: message` when absent.
+    pub stack: Option<String>,
+    /// Whether the error is one of the SDK's `WorkflowError`s, whose
+    /// constructor follows its stack with `Caused by:` and its cause's
+    /// stack when the cause is an error. It reads the stack before the
+    /// subclass sets its name, so that header names `Error`.
+    pub workflow_error: bool,
 }
 
 /// The cause of an error the core writes.
@@ -75,6 +85,8 @@ impl ErrorRecord {
             message: message.into(),
             fields: Vec::new(),
             cause: None,
+            stack: None,
+            workflow_error: false,
         }
     }
 
@@ -83,6 +95,7 @@ impl ErrorRecord {
     pub fn runtime(name: impl Into<String>, message: impl AsRef<str>, slug: &str) -> Self {
         ErrorRecord {
             cause: Some(Box::new(Cause::Undefined)),
+            workflow_error: true,
             ..ErrorRecord::named(
                 name,
                 format!("{}\n╰▶ docs: {ERROR_DOCS}/{slug}", message.as_ref()),
@@ -99,6 +112,8 @@ impl ErrorRecord {
             message: message.into(),
             fields: Vec::new(),
             cause: None,
+            stack: None,
+            workflow_error: false,
         }
     }
 
@@ -112,6 +127,38 @@ impl ErrorRecord {
     pub fn with_encoded_cause(mut self, cause: Spliceable) -> Self {
         self.cause = Some(Box::new(Cause::Encoded(cause)));
         self
+    }
+
+    /// Sets the error's stack.
+    pub fn with_stack(mut self, stack: impl Into<String>) -> Self {
+        self.stack = Some(stack.into());
+        self
+    }
+
+    /// Returns the error's name: the name of a plain error, or the type of
+    /// a typed one.
+    pub fn error_name(&self) -> &str {
+        if self.r#type == PLAIN_ERROR {
+            self.name.as_deref().unwrap_or(PLAIN_ERROR)
+        } else {
+            &self.r#type
+        }
+    }
+
+    /// Returns the error's stack: its own, or the header V8 starts a stack
+    /// with.
+    pub fn stack(&self) -> String {
+        if let Some(stack) = &self.stack {
+            return stack.clone();
+        }
+        if let (true, Some(Cause::Record(cause))) = (self.workflow_error, self.cause.as_deref()) {
+            return format!(
+                "{}\nCaused by: {}",
+                header(PLAIN_ERROR, &self.message),
+                cause.stack()
+            );
+        }
+        header(self.error_name(), &self.message)
     }
 
     /// Appends a field.
@@ -165,7 +212,10 @@ impl Writer {
             "message".into(),
             self.primitive(&string_literal(&error.message)),
         ));
-        entries.push(("stack".into(), UNDEFINED));
+        entries.push((
+            "stack".into(),
+            self.primitive(&string_literal(&error.stack())),
+        ));
         if error.r#type != PLAIN_ERROR {
             for (key, value) in &error.fields {
                 let literal = match value {
@@ -208,6 +258,15 @@ impl Writer {
     }
 }
 
+/// The header V8 starts a stack with.
+fn header(name: &str, message: &str) -> String {
+    if message.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}: {message}")
+    }
+}
+
 /// Writes a string as devalue does: `JSON.stringify`, with `<`, U+2028 and
 /// U+2029 escaped.
 fn string_literal(value: &str) -> String {
@@ -244,8 +303,15 @@ mod tests {
         let error = ErrorRecord::named("Error", "Error");
         assert_eq!(
             error.to_devalue(),
-            r#"[["Error",1],{"name":2,"message":2,"stack":-1},"Error"]"#
+            r#"[["Error",1],{"name":2,"message":2,"stack":3},"Error","Error: Error"]"#
         );
+    }
+
+    #[test]
+    fn an_empty_message_leaves_the_name() {
+        let error = ErrorRecord::typed("FatalError", "");
+        assert_eq!(error.stack(), "FatalError");
+        assert_eq!(error.with_stack("s").stack(), "s");
     }
 
     #[test]
@@ -256,7 +322,7 @@ mod tests {
         let error = ErrorRecord::typed("FatalError", "failed: boom").with_encoded_cause(thrown);
         assert_eq!(
             error.to_devalue(),
-            r#"[["FatalError",1],{"message":2,"stack":-1,"cause":3},"failed: boom",["Error",4],{"name":5,"message":6,"stack":-1},"Error","boom"]"#
+            r#"[["FatalError",1],{"message":2,"stack":3,"cause":4},"failed: boom","FatalError: failed: boom",["Error",5],{"name":6,"message":7,"stack":-1},"Error","boom"]"#
         );
     }
 
@@ -267,7 +333,7 @@ mod tests {
             .with_cause(ErrorRecord::typed("FatalError", "c"));
         assert_eq!(
             error.to_devalue(),
-            r#"[["HookConflictError",1],{"message":2,"stack":-1,"token":3,"cause":4},"m","t",["FatalError",5],{"message":6,"stack":-1},"c"]"#
+            r#"[["HookConflictError",1],{"message":2,"stack":3,"token":4,"cause":5},"m","HookConflictError: m","t",["FatalError",6],{"message":7,"stack":8},"c","FatalError: c"]"#
         );
     }
 }

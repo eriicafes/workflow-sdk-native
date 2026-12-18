@@ -18,6 +18,7 @@ struct Record {
     name: Option<String>,
     message: String,
     cause: Option<Box<Record>>,
+    stack: Option<String>,
     #[serde(default)]
     fields: Vec<(String, serde_json::Value)>,
 }
@@ -46,6 +47,8 @@ impl Record {
             cause: self
                 .cause
                 .map(|cause| Box::new(Cause::Record(cause.into_error()))),
+            stack: self.stack,
+            workflow_error: false,
         }
     }
 }

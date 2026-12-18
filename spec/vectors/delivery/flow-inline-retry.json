@@ -279,7 +279,7 @@
           "type": "stepCompleted",
           "outcome": {
             "type": "failed",
-            "error": "W1siRXJyb3IiLDFdLHsibmFtZSI6MiwibWVzc2FnZSI6Mywic3RhY2siOi0xfSwiRXJyb3IiLCJib29tIl0=",
+            "error": "W1siRXJyb3IiLDFdLHsibmFtZSI6MiwibWVzc2FnZSI6Mywic3RhY2siOjR9LCJFcnJvciIsImJvb20iLCJFcnJvcjogYm9vbSJd",
             "message": "boom",
             "fatal": false
           }
@@ -301,7 +301,7 @@
                   "data": {
                     "stepName": "charge",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjotMX0sIkVycm9yIiwiYm9vbSJd",
+                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0fSwiRXJyb3IiLCJib29tIiwiRXJyb3I6IGJvb20iXQ==",
                     "retryAfter": 1742984116076,
                     "creatorMessageId": "msg_1"
                   },
@@ -335,7 +335,7 @@
                   "data": {
                     "stepName": "charge",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjotMX0sIkVycm9yIiwiYm9vbSJd",
+                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0fSwiRXJyb3IiLCJib29tIiwiRXJyb3I6IGJvb20iXQ==",
                     "retryAfter": 1742984116076,
                     "creatorMessageId": "msg_1"
                   },

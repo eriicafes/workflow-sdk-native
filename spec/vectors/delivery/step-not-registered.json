@@ -150,7 +150,7 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xfSwiU3RlcCBcImNoYXJnZVwiIGlzIG5vdCByZWdpc3RlcmVkIGluIHRoZSBjdXJyZW50IGRlcGxveW1lbnQuIFRoaXMgdXN1YWxseSBpbmRpY2F0ZXMgYSBidWlsZCBvciBidW5kbGluZyBpc3N1ZSB0aGF0IGNhdXNlZCB0aGUgc3RlcCB0byBub3QgYmUgaW5jbHVkZWQgaW4gdGhlIGRlcGxveW1lbnQuIl0="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJTdGVwIFwiY2hhcmdlXCIgaXMgbm90IHJlZ2lzdGVyZWQgaW4gdGhlIGN1cnJlbnQgZGVwbG95bWVudC4gVGhpcyB1c3VhbGx5IGluZGljYXRlcyBhIGJ1aWxkIG9yIGJ1bmRsaW5nIGlzc3VlIHRoYXQgY2F1c2VkIHRoZSBzdGVwIHRvIG5vdCBiZSBpbmNsdWRlZCBpbiB0aGUgZGVwbG95bWVudC4iLCJGYXRhbEVycm9yOiBTdGVwIFwiY2hhcmdlXCIgaXMgbm90IHJlZ2lzdGVyZWQgaW4gdGhlIGN1cnJlbnQgZGVwbG95bWVudC4gVGhpcyB1c3VhbGx5IGluZGljYXRlcyBhIGJ1aWxkIG9yIGJ1bmRsaW5nIGlzc3VlIHRoYXQgY2F1c2VkIHRoZSBzdGVwIHRvIG5vdCBiZSBpbmNsdWRlZCBpbiB0aGUgZGVwbG95bWVudC4iXQ=="
                   },
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "specVersion": 9
@@ -179,7 +179,7 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xfSwiU3RlcCBcImNoYXJnZVwiIGlzIG5vdCByZWdpc3RlcmVkIGluIHRoZSBjdXJyZW50IGRlcGxveW1lbnQuIFRoaXMgdXN1YWxseSBpbmRpY2F0ZXMgYSBidWlsZCBvciBidW5kbGluZyBpc3N1ZSB0aGF0IGNhdXNlZCB0aGUgc3RlcCB0byBub3QgYmUgaW5jbHVkZWQgaW4gdGhlIGRlcGxveW1lbnQuIl0="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJTdGVwIFwiY2hhcmdlXCIgaXMgbm90IHJlZ2lzdGVyZWQgaW4gdGhlIGN1cnJlbnQgZGVwbG95bWVudC4gVGhpcyB1c3VhbGx5IGluZGljYXRlcyBhIGJ1aWxkIG9yIGJ1bmRsaW5nIGlzc3VlIHRoYXQgY2F1c2VkIHRoZSBzdGVwIHRvIG5vdCBiZSBpbmNsdWRlZCBpbiB0aGUgZGVwbG95bWVudC4iLCJGYXRhbEVycm9yOiBTdGVwIFwiY2hhcmdlXCIgaXMgbm90IHJlZ2lzdGVyZWQgaW4gdGhlIGN1cnJlbnQgZGVwbG95bWVudC4gVGhpcyB1c3VhbGx5IGluZGljYXRlcyBhIGJ1aWxkIG9yIGJ1bmRsaW5nIGlzc3VlIHRoYXQgY2F1c2VkIHRoZSBzdGVwIHRvIG5vdCBiZSBpbmNsdWRlZCBpbiB0aGUgZGVwbG95bWVudC4iXQ=="
                   },
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "createdAt": 1742984115077,

@@ -279,7 +279,7 @@
           "type": "stepCompleted",
           "outcome": {
             "type": "failed",
-            "error": "W1siRmF0YWxFcnJvciIsMV0seyJtZXNzYWdlIjoyLCJzdGFjayI6LTF9LCJkZWNsaW5lZCJd",
+            "error": "W1siRmF0YWxFcnJvciIsMV0seyJtZXNzYWdlIjoyLCJzdGFjayI6M30sImRlY2xpbmVkIiwiRmF0YWxFcnJvcjogZGVjbGluZWQiXQ==",
             "message": "declined",
             "fatal": true
           }
@@ -302,7 +302,7 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xfSwiZGVjbGluZWQiXQ=="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJkZWNsaW5lZCIsIkZhdGFsRXJyb3I6IGRlY2xpbmVkIl0="
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                   "occurredAt": 1742984115076,
@@ -336,7 +336,7 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xfSwiZGVjbGluZWQiXQ=="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJkZWNsaW5lZCIsIkZhdGFsRXJyb3I6IGRlY2xpbmVkIl0="
                   },
                   "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
                   "createdAt": 1742984115076,
@@ -369,7 +369,7 @@
             "at": 1742984115076,
             "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
             "result": {
-              "err": "W1siRmF0YWxFcnJvciIsMV0seyJtZXNzYWdlIjoyLCJzdGFjayI6LTF9LCJkZWNsaW5lZCJd"
+              "err": "W1siRmF0YWxFcnJvciIsMV0seyJtZXNzYWdlIjoyLCJzdGFjayI6M30sImRlY2xpbmVkIiwiRmF0YWxFcnJvcjogZGVjbGluZWQiXQ=="
             }
           }
         ]

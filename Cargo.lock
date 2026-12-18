@@ -569,6 +569,7 @@ name = "workflow-native-core"
 version = "0.0.0"
 dependencies = [
  "aes-gcm",
+ "base64",
  "flate2",
  "hex",
  "hkdf",
@@ -586,6 +587,7 @@ dependencies = [
 name = "workflow-native-ffi"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "cbor4ii",
  "ciborium",
  "serde",

@@ -15,6 +15,6 @@
       }
     }
   },
-  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":-1,\"cause\":4},\"A\",\"a\",[\"Error\",5],{\"name\":6,\"message\":7,\"stack\":-1,\"cause\":8},\"B\",\"b\",[\"FatalError\",9],{\"message\":10,\"stack\":-1},\"c\"]",
+  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":4,\"cause\":5},\"A\",\"a\",\"A: a\",[\"Error\",6],{\"name\":7,\"message\":8,\"stack\":9,\"cause\":10},\"B\",\"b\",\"B: b\",[\"FatalError\",11],{\"message\":12,\"stack\":13},\"c\",\"FatalError: c\"]",
   "source": "@workflow/core 5.13.0 and devalue 6.0.4"
 }

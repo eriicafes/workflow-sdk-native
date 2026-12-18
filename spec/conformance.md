@@ -68,7 +68,9 @@ delivery in order:
 
 A script ends with the `done` the delivery ends with. Its runs are not
 encrypted, so every payload the core writes is the same bytes in every
-core; the payload vectors cover encryption. The `step-*` vectors come from
+core, except that compressed bytes differ between encoders: a compressed
+payload (`zstd` or `gzip`) is compared by its codec and the text it opens
+to. The payload vectors cover encryption. The `step-*` vectors come from
 the SDK's step handler (`runtime/spec9/step-handler.js` and
 `step-executor.js` in `@workflow/core` 5.13.0), with the error payloads the
 core writes made by the SDK's own serializer.
@@ -143,7 +145,8 @@ lowercase, and `runKey` is a 32-byte run key. A vector is one of:
 An error vector holds an `error` and its devalue `text`. The error has a
 `type` (`Error` for a plain error), an optional `name` for a plain error, a
 `message`, optional `fields` of a typed error as `[key, value]` pairs in the
-order they are written, and an optional `cause`, itself an error.
+order they are written, an optional `stack` (the header `<name>: <message>`
+when absent), and an optional `cause`, itself an error.
 
 ```json
 {
@@ -154,7 +157,7 @@ order they are written, and an optional `cause`, itself an error.
     "name": "CorruptedEventLogError",
     "message": "replay diverged three times"
   },
-  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":-1},\"CorruptedEventLogError\",\"replay diverged three times\"]",
+  "text": "[[\"Error\",1],{\"name\":2,\"message\":3,\"stack\":4},\"CorruptedEventLogError\",\"replay diverged three times\",\"CorruptedEventLogError: replay diverged three times\"]",
   "source": "@workflow/core 5.13.0 and devalue 6.0.4"
 }
 ```

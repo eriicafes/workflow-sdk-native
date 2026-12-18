@@ -480,7 +480,7 @@ knows them without the workflow.
    - `failed` and `fatal`: `step_failed` with the error;
    - `failed` on the last attempt: `step_failed` with a `FatalError`,
      `Step "<name>" failed after <n> retries: <message>`, whose cause is the
-     step's error;
+     step's error and whose stack is that error's, when it has one;
    - otherwise `step_retrying`, due at the error's `retryAfter`, or one
      second after `now`. A retry due after the step's message expires (7
      days after it was queued, 1 day for a step without retries, less 30
@@ -553,9 +553,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Run-ahead.** The SDK's `runAheadDepth` hands inline results to the
   workflow before their writes land. The core writes each result before it
   replays.
-- **Error stacks.** The SDK writes a stack on the errors it makes, and gives
-  the wrapper of a step's last failure the step error's stack. The core
-  writes none.
 - **Cancellation.** Steps receive an abort signal in the SDK, and go-workflow
   has cancel contexts backed by streams. Next to settle: how a step learns its
   run was cancelled mid-attempt, and whether the host polls for it.

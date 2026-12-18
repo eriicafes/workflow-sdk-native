@@ -122,7 +122,14 @@ as the same error types. A plain `Error` is `["Error", i]` and an object of
 `name`, `message`, `stack` and, when it has one, `cause`. An error type the
 SDK serializes on its own (`FatalError`, `HookConflictError`, ...) is
 `[type, i]` and an object of `message`, `stack`, its own fields and, when it
-has one, `cause`. The core writes no stacks, so `stack` is undefined (`-1`).
+has one, `cause`. The core runs no JavaScript, so its stacks have no
+frames: `stack` is the header V8 starts a stack with, `<name>: <message>`
+(the name alone when the message is empty). The SDK's `WorkflowError`s
+(its runtime and World errors) read their stack in their constructor
+before they set their name, and follow it with `Caused by:` and the stack
+of a cause that is an error, so theirs is `Error: <message>` and the cause's
+stack on the next line. The wrapper of a step's last failure takes the stack
+of the step's error when it has one.
 Strings are written as devalue writes them: `JSON.stringify`, with `<`,
 U+2028 and U+2029 escaped. Equal strings share one index.
 

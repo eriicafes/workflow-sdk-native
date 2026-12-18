@@ -155,7 +155,7 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xfSwiU3RlcCBcImNoYXJnZVwiIGZhaWxlZCB3aXRoIE1BWF9ERUxJVkVSSUVTX0VYQ0VFREVEOiBpdHMgcXVldWUgbWVzc2FnZSB3YXMgZGVsaXZlcmVkIDQ5IHRpbWVzIChtb3JlIHRoYW4gNDgpIHdpdGhvdXQgdGhlIHN0ZXAgc3RhcnRpbmciXQ=="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJTdGVwIFwiY2hhcmdlXCIgZmFpbGVkIHdpdGggTUFYX0RFTElWRVJJRVNfRVhDRUVERUQ6IGl0cyBxdWV1ZSBtZXNzYWdlIHdhcyBkZWxpdmVyZWQgNDkgdGltZXMgKG1vcmUgdGhhbiA0OCkgd2l0aG91dCB0aGUgc3RlcCBzdGFydGluZyIsIkZhdGFsRXJyb3I6IFN0ZXAgXCJjaGFyZ2VcIiBmYWlsZWQgd2l0aCBNQVhfREVMSVZFUklFU19FWENFRURFRDogaXRzIHF1ZXVlIG1lc3NhZ2Ugd2FzIGRlbGl2ZXJlZCA0OSB0aW1lcyAobW9yZSB0aGFuIDQ4KSB3aXRob3V0IHRoZSBzdGVwIHN0YXJ0aW5nIl0="
                   },
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "specVersion": 9
@@ -184,7 +184,7 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 1,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOi0xfSwiU3RlcCBcImNoYXJnZVwiIGZhaWxlZCB3aXRoIE1BWF9ERUxJVkVSSUVTX0VYQ0VFREVEOiBpdHMgcXVldWUgbWVzc2FnZSB3YXMgZGVsaXZlcmVkIDQ5IHRpbWVzIChtb3JlIHRoYW4gNDgpIHdpdGhvdXQgdGhlIHN0ZXAgc3RhcnRpbmciXQ=="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJTdGVwIFwiY2hhcmdlXCIgZmFpbGVkIHdpdGggTUFYX0RFTElWRVJJRVNfRVhDRUVERUQ6IGl0cyBxdWV1ZSBtZXNzYWdlIHdhcyBkZWxpdmVyZWQgNDkgdGltZXMgKG1vcmUgdGhhbiA0OCkgd2l0aG91dCB0aGUgc3RlcCBzdGFydGluZyIsIkZhdGFsRXJyb3I6IFN0ZXAgXCJjaGFyZ2VcIiBmYWlsZWQgd2l0aCBNQVhfREVMSVZFUklFU19FWENFRURFRDogaXRzIHF1ZXVlIG1lc3NhZ2Ugd2FzIGRlbGl2ZXJlZCA0OSB0aW1lcyAobW9yZSB0aGFuIDQ4KSB3aXRob3V0IHRoZSBzdGVwIHN0YXJ0aW5nIl0="
                   },
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "createdAt": 1742991305177,

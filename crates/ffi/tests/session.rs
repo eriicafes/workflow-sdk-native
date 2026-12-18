@@ -1,9 +1,14 @@
 //! The C ABI: the delivery vectors played over bytes, in CBOR and JSON, and
-//! the errors a session reports.
+//! the errors a session reports. A compressed payload is compared by its
+//! codec and what it opens to, since compressed bytes differ between
+//! encoders.
 
 use std::fs;
 
-use serde::Deserialize;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
+use workflow_native_core::envelope;
 use workflow_native_ffi::session::{Format, Session, Status};
 use workflow_native_ffi::{
     wfn_delivery_command, wfn_delivery_free, wfn_delivery_new, wfn_delivery_next,
@@ -62,7 +67,7 @@ fn vectors_over_the_c_abi() {
                             wfn_delivery_output_len(session),
                         );
                         let next: Next = ciborium::from_reader(output).unwrap();
-                        assert_eq!(&next, expect, "{name}: step {index}");
+                        assert_eq!(opened(&next), opened(expect), "{name}: step {index}");
                     }
                     Step::Send { send } => {
                         let input = cbor(send);
@@ -78,7 +83,7 @@ fn vectors_over_the_c_abi() {
                             wfn_delivery_output_len(session),
                         );
                         let got: CommandReply = ciborium::from_reader(output).unwrap();
-                        assert_eq!(&got, reply, "{name}: step {index}");
+                        assert_eq!(opened(&got), opened(reply), "{name}: step {index}");
                     }
                 }
             }
@@ -171,7 +176,11 @@ fn play(vector: &Vector, format: Format) {
         match step {
             Step::Expect { expect } => {
                 let next: Next = decode(format, session.output());
-                assert_eq!(&next, expect, "{name} ({format:?}): step {index}");
+                assert_eq!(
+                    opened(&next),
+                    opened(expect),
+                    "{name} ({format:?}): step {index}"
+                );
             }
             Step::Command { command, reply } => {
                 let status = session.command(&encode(format, command));
@@ -182,7 +191,11 @@ fn play(vector: &Vector, format: Format) {
                     text(&session)
                 );
                 let got: CommandReply = decode(format, session.output());
-                assert_eq!(&got, reply, "{name} ({format:?}): step {index}");
+                assert_eq!(
+                    opened(&got),
+                    opened(reply),
+                    "{name} ({format:?}): step {index}"
+                );
             }
             Step::Send { send } => {
                 let status = session.send(&encode(format, send));
@@ -234,4 +247,31 @@ fn cbor<T: serde::Serialize>(value: &T) -> Vec<u8> {
 
 fn text(session: &Session) -> &str {
     std::str::from_utf8(session.output()).unwrap()
+}
+
+/// Returns a message as JSON with each compressed payload replaced by its
+/// codec and the text it opens to.
+fn opened(message: &impl Serialize) -> serde_json::Value {
+    let mut value = serde_json::to_value(message).unwrap();
+    open_payloads(&mut value);
+    value
+}
+
+fn open_payloads(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => {
+            let Ok(bytes) = STANDARD.decode(text.as_bytes()) else {
+                return;
+            };
+            let Some(prefix @ (b"zstd" | b"gzip")) = envelope::outer_prefix(&bytes) else {
+                return;
+            };
+            let prefix = String::from_utf8_lossy(prefix).into_owned();
+            let opened = envelope::open(&bytes, None).expect("a compressed payload opens");
+            *text = format!("{prefix} {}", String::from_utf8_lossy(&opened));
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(open_payloads),
+        serde_json::Value::Object(entries) => entries.values_mut().for_each(open_payloads),
+        _ => {}
+    }
 }

@@ -67,6 +67,35 @@ impl Spliceable {
         Ok(Spliceable { root })
     }
 
+    /// Returns the stack of an error the value holds: the non-empty string
+    /// the `stack` key of a typed value (`["Error", i]`, `["FatalError", i]`,
+    /// ...) refers to.
+    pub fn error_stack(&self) -> Option<String> {
+        let Root::Items(items) = &self.root else {
+            return None;
+        };
+        let Some(Node::Array(root)) = items.first() else {
+            return None;
+        };
+        let [Node::Leaf(tag), Node::Int(_, object)] = root.as_slice() else {
+            return None;
+        };
+        if !tag.starts_with('"') {
+            return None;
+        }
+        let Some(Node::Object(entries)) = item(items, *object) else {
+            return None;
+        };
+        let (_, Node::Int(_, stack)) = entries.iter().find(|(key, _)| key == "\"stack\"")? else {
+            return None;
+        };
+        let Some(Node::Leaf(stack)) = item(items, *stack) else {
+            return None;
+        };
+        let stack: String = serde_json::from_str(stack).ok()?;
+        (!stack.is_empty()).then_some(stack)
+    }
+
     /// Appends the value's items to `items`, which hold the value it is
     /// spliced into, and returns the index that refers to it.
     pub fn append_to(&self, items: &mut Vec<String>) -> i64 {
@@ -83,6 +112,13 @@ impl Spliceable {
             }
         }
     }
+}
+
+/// Returns the item at an index, none for devalue's constants.
+fn item(items: &[Node], index: i64) -> Option<&Node> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| items.get(index))
 }
 
 /// Writes one top-level item with its indices shifted by `offset`.
@@ -323,6 +359,23 @@ mod tests {
     #[test]
     fn a_constant_is_its_own_index() {
         assert_eq!(splice("-1", 3), "-1 ");
+    }
+
+    #[test]
+    fn reads_an_error_stack() {
+        let error = |text: &str| Spliceable::parse(text.as_bytes()).unwrap().error_stack();
+        assert_eq!(
+            error(
+                r#"[["Error",1],{"name":2,"message":3,"stack":4},"Error","a","Error: a\n    at f"]"#
+            ),
+            Some("Error: a\n    at f".to_owned())
+        );
+        assert_eq!(error(r#"[["Error",1],{"message":2,"stack":-1},"a"]"#), None);
+        assert_eq!(
+            error(r#"[["Error",1],{"message":2,"stack":3},"a",""]"#),
+            None
+        );
+        assert_eq!(error(r#"[{"stack":1},"a"]"#), None);
     }
 
     #[test]

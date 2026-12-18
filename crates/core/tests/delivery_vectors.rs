@@ -1,11 +1,17 @@
 //! The delivery vectors in `spec/vectors/delivery`, and the benchmarks'
 //! deliveries in `spec/vectors/bench`: scripted deliveries played against
 //! the machine.
+//!
+//! Compressed bytes differ between encoders, so a compressed payload is
+//! compared by its codec and what it opens to.
 
 use std::fs;
 
-use serde::Deserialize;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
 use workflow_native_core::delivery::Delivery;
+use workflow_native_core::envelope;
 use workflow_native_core::protocol::worker::{
     Command, CommandReply, DeliveryStart, HostMessage, Next,
 };
@@ -67,7 +73,11 @@ fn play(vector: &Vector) {
     for (index, step) in vector.script.iter().enumerate() {
         match step {
             Step::Expect { expect } => {
-                assert_eq!(&delivery.next(), expect, "{name}: step {index}")
+                assert_eq!(
+                    opened(&delivery.next()),
+                    opened(expect),
+                    "{name}: step {index}"
+                )
             }
             Step::Send { send } => delivery
                 .send(send.clone())
@@ -76,7 +86,7 @@ fn play(vector: &Vector) {
                 let got = delivery
                     .command(command.clone())
                     .unwrap_or_else(|error| panic!("{name}: step {index}: {error}"));
-                assert_eq!(&got, reply, "{name}: step {index}");
+                assert_eq!(opened(&got), opened(reply), "{name}: step {index}");
             }
         }
     }
@@ -89,4 +99,31 @@ fn play(vector: &Vector) {
         ),
         "{name}: a script ends with the delivery's outcome"
     );
+}
+
+/// Returns a message as JSON with each compressed payload replaced by its
+/// codec and the text it opens to.
+fn opened(message: &impl Serialize) -> serde_json::Value {
+    let mut value = serde_json::to_value(message).unwrap();
+    open_payloads(&mut value);
+    value
+}
+
+fn open_payloads(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => {
+            let Ok(bytes) = STANDARD.decode(text.as_bytes()) else {
+                return;
+            };
+            let Some(prefix @ (b"zstd" | b"gzip")) = envelope::outer_prefix(&bytes) else {
+                return;
+            };
+            let prefix = String::from_utf8_lossy(prefix).into_owned();
+            let opened_text = envelope::open(&bytes, None).expect("a compressed payload opens");
+            *text = format!("{prefix} {}", String::from_utf8_lossy(&opened_text));
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(open_payloads),
+        serde_json::Value::Object(entries) => entries.values_mut().for_each(open_payloads),
+        _ => {}
+    }
 }

@@ -2,7 +2,7 @@
   "name": "encrypted, with its tag altered",
   "kind": "open",
   "runKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-  "payload": "656e63724c0734a3a4d18a4efbfbed3d2b9d71e9f39b3ec3d8a1a5092da8e1932061a0dcef719ffce7c6a3aa8c",
+  "payload": "656e6372bb79e991a007e2518bab387b55a816cc32621aa68ca5e3a2b549920bc4c649a7f119d58627e3b5192a",
   "error": "invalid",
   "source": "@workflow/core 5.13.0 and devalue 6.0.4"
 }

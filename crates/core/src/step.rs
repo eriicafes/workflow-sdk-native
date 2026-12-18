@@ -705,6 +705,9 @@ pub(crate) fn not_registered(step_name: &str) -> ErrorRecord {
 fn wrapped(message: String, error: &EncodedValue) -> Vec<u8> {
     let mut record = ErrorRecord::typed("FatalError", message);
     if let Ok(cause) = Spliceable::parse(&error.0) {
+        if let Some(stack) = cause.error_stack() {
+            record = record.with_stack(stack);
+        }
         record = record.with_encoded_cause(cause);
     }
     record.to_devalue().into_bytes()

@@ -20,6 +20,7 @@ workflow-native-protocol.workspace = true
 x25519-dalek.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 hex.workspace = true
 serde.workspace = true
 
