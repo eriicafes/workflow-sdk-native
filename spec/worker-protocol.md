@@ -497,7 +497,10 @@ token diverges, as does an event of another type for its ID. The first hook
 with the token of the run's start hook (`run_created`'s `startHook`) opens
 it: it still draws a ULID, takes the start hook's ID, `hook_` and the run
 ID's ULID, and records nothing, as the run's creation claimed the token.
-No other hook draws that ID.
+No other hook draws that ID. Options it could not apply (metadata, token
+retention, a webhook, a forced claim) are `Rejected` with the SDK's
+`startHookOptionsError` message, before the World's capabilities are
+checked, and the workflow throws it.
 
 Payloads sent to the token are appended out-of-band as `hook_received`, and
 each one queues an orchestrator. The replay activates, in log order:

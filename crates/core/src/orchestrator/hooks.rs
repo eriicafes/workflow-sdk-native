@@ -86,20 +86,6 @@ impl OrchestratorDelivery {
     /// workflow gave none, and matches it against the log's declaration.
     pub(super) fn create_hook(&mut self, options: HookOptions) -> Result<CommandReply, String> {
         check_options(&options)?;
-        // The World's capabilities, checked as the SDK checks them, before
-        // the hook draws an ID.
-        let capabilities = &self.start.capabilities;
-        if options.token_retention_until.is_some() && !capabilities.hook_retention {
-            return Ok(CommandReply::Rejected {
-                message: "The configured World does not support `minRetention` for Hooks.".into(),
-            });
-        }
-        if options.force && !capabilities.hook_force_claim {
-            return Ok(CommandReply::Rejected {
-                message: "The configured World does not support `experimental_force` for Hooks."
-                    .into(),
-            });
-        }
         let start = self.start_hook();
         let pass = self
             .pass
@@ -110,12 +96,21 @@ impl OrchestratorDelivery {
         if let Some((start_id, start_token)) = start.as_ref().filter(|(_, token)| {
             !pass.start_hook_bound && options.token.as_deref() == Some(token.as_str())
         }) {
-            if options.metadata.is_some()
-                || options.webhook
-                || options.force
-                || options.token_retention_until.is_some()
-            {
-                return Err("a hook that opens the run's start hook takes only its token".into());
+            // As the SDK's `createHook()` throws: nothing is written for the
+            // start hook, so these options could not take effect.
+            let rejected: Vec<&str> = [
+                (options.metadata.is_some(), "metadata"),
+                (options.token_retention_until.is_some(), "minRetention"),
+                (options.webhook, "isWebhook"),
+                (options.force, "experimental_force"),
+            ]
+            .into_iter()
+            .filter_map(|(set, name)| set.then_some(name))
+            .collect();
+            if !rejected.is_empty() {
+                return Ok(CommandReply::Rejected {
+                    message: start_hook_options_error(&rejected),
+                });
             }
             pass.seed.ulid().map_err(|error| error.to_string())?;
             pass.start_hook_bound = true;
@@ -130,6 +125,20 @@ impl OrchestratorDelivery {
             return Ok(CommandReply::HookCreated {
                 hook_id: start_id.clone(),
                 token: start_token.clone(),
+            });
+        }
+        // The World's capabilities, checked as the SDK checks them, after
+        // the start hook and before the hook draws an ID.
+        let capabilities = &self.start.capabilities;
+        if options.token_retention_until.is_some() && !capabilities.hook_retention {
+            return Ok(CommandReply::Rejected {
+                message: "The configured World does not support `minRetention` for Hooks.".into(),
+            });
+        }
+        if options.force && !capabilities.hook_force_claim {
+            return Ok(CommandReply::Rejected {
+                message: "The configured World does not support `experimental_force` for Hooks."
+                    .into(),
             });
         }
         let mut ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
@@ -627,4 +636,17 @@ fn wake(own: &RunId, hook_id: &str, from: &HookForceClaim) -> Option<WorldCall> 
         },
         ..Default::default()
     })))
+}
+
+/// The error the SDK's `createHook()` throws when it opens the run's start
+/// hook with options only `start()` can set (`startHookOptionsError`).
+fn start_hook_options_error(rejected: &[&str]) -> String {
+    let names = rejected
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "`createHook()` was called with this run's start token and {names}, but the start Hook was already created by `start()`, so they cannot apply. Set `metadata` and `minRetention` on `start(workflow, args, {{ hook }})` instead; `isWebhook` and `experimental_force` are not available for a start Hook."
+    )
 }

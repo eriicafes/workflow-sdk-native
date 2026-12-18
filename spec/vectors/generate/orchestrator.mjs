@@ -829,6 +829,18 @@ const writeHook = (v, e, eventCount, inBandCount, answer) => {
   v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/start-hook-binding.js`);
 }
 
+// Options on a hook that opens the start hook are rejected, as createHook() throws.
+{
+  const v = new Vector('orchestrator-hook-start-options', "a hook that opens the start hook with options only start() can set is rejected", deliveryStart());
+  const created = event('run_created', { workflowName: WORKFLOW, input: b64('devl' + INPUT), startHook: { token: 'start-1' } }, T0);
+  read(v, {}, [created, runStarted()], 2);
+  v.expect(activation());
+  const message = "`createHook()` was called with this run's start token and `metadata`, `experimental_force`, but the start Hook was already created by `start()`, so they cannot apply. Set `metadata` and `minRetention` on `start(workflow, args, { hook })` instead; `isWebhook` and `experimental_force` are not available for a start Hook.";
+  v.command(createHook({ token: 'start-1', metadata: b64('[1]'), force: true }), { type: 'rejected', message });
+  v.yield({ type: 'blocked' });
+  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/hook.js > startHookOptionsError`);
+}
+
 
 // Inline steps.
 const INLINE_SOURCE = '@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js';
