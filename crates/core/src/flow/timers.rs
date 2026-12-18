@@ -1,0 +1,438 @@
+//! Waits: completing the ones that are due and arming their timers.
+//!
+//! A wait's timer is a flow message due when the wait is. A wait further away
+//! than the World's `maxQueueDelay` is reached in hops anchored on its
+//! deadline: the last hop is due when the wait is, and each earlier one a
+//! maximum delay before the next. Every sender of one hop computes the same
+//! deadline, and so the same key, `wait:<id>:<resumeAtMs>:<hopAtMs>`, so the
+//! timers they send are one message. A re-arm after a timer that came before
+//! its wait was due appends `:a<attempt>`.
+//!
+//! The waits a flow message's deliveries create form its chain, and only the
+//! chain's owners arm its timers, and only its earliest open wait's: the
+//! message's own deliveries, a flow that completes one of the chain's waits,
+//! which first arms the chain's next, and a redelivery of the chain's timer.
+
+use std::collections::HashSet;
+
+use super::{FlowDelivery, State, retry_queue};
+use crate::delivery::Action;
+use crate::protocol::event::{EventKind, WaitCompletedData};
+use crate::protocol::queue::{QueueMessage, WaitContinuation};
+use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::world::WorldCall;
+
+/// How close to due an open wait is when a delivery that may hold a
+/// coalesced timer arms it, whatever chain it is in.
+const NEAR_DUE_WINDOW: i64 = 5_000;
+
+/// A wait the log records that has not completed.
+#[derive(Clone)]
+pub(super) struct OpenWait {
+    pub(super) id: String,
+    pub(super) resume_at: Timestamp,
+    /// The message whose delivery created it: its chain.
+    pub(super) creator: String,
+}
+
+impl FlowDelivery {
+    /// Starts a pass over the log: fails a run of an unregistered workflow,
+    /// completes the waits that are due, and replays.
+    pub(super) fn begin_pass(&mut self, now: Timestamp) -> Action {
+        if !self.registered {
+            return self.fail_unregistered();
+        }
+        let due = self.due_waits(now);
+        if due.is_empty() {
+            return self.replay();
+        }
+        // Each completing wait's chain gets its next timer before the
+        // completion lands, so the chain stays armed if the delivery stops.
+        let completing: HashSet<&str> = due.iter().map(|wait| wait.id.as_str()).collect();
+        let open = self.open_waits();
+        let mut timers = Vec::new();
+        for wait in &due {
+            if wait.creator.is_empty() || !self.completed_chains.insert(wait.creator.clone()) {
+                continue;
+            }
+            let next = earliest(open.iter().filter(|other| {
+                other.creator == wait.creator && !completing.contains(other.id.as_str())
+            }));
+            if let Some(next) = next {
+                timers.extend(self.arm(next.id.clone(), next.resume_at, 0, false, now));
+            }
+        }
+        if timers.is_empty() {
+            return self.complete_waits(now, due);
+        }
+        self.state = State::ArmChains { due };
+        Action::Effects(timers)
+    }
+
+    /// Appends the `wait_completed` of each of `due` in turn, then replays.
+    pub(super) fn complete_waits(&mut self, now: Timestamp, mut due: Vec<OpenWait>) -> Action {
+        if due.is_empty() {
+            return self.replay();
+        }
+        let wait = due.remove(0);
+        self.wake_up.remove(&wait.id);
+        let kind = EventKind::WaitCompleted(Some(WaitCompletedData {
+            resume_at: Some(wait.resume_at),
+        }));
+        let event = self.new_event(kind, wait.id, now);
+        self.state = State::CompleteWaits { rest: due };
+        Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Ends a pass whose workflow blocked: replays again when a wait is due
+    /// by now, such as one the pass created already due, and otherwise
+    /// arms the timers the delivery owns and acknowledges.
+    pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
+        if !self.due_waits(now).is_empty() {
+            return self.begin_pass(now);
+        }
+        let timers = self.arm_timers(now);
+        if timers.is_empty() {
+            return Action::Done(crate::protocol::worker::DeliveryOutcome::Ack);
+        }
+        self.state = State::ArmTimers;
+        Action::Effects(timers)
+    }
+
+    /// Returns the timer to queue before the delivery records `created`, the
+    /// waits it is about to create: its own chain's earliest open wait's,
+    /// when that is one of them. A wait already due gets none: the delivery
+    /// completes it.
+    pub(super) fn arm_before_creation(
+        &mut self,
+        created: &[(String, Timestamp)],
+        now: Timestamp,
+    ) -> Vec<WorldCall> {
+        let own = self.message_id();
+        let mut open: Vec<OpenWait> = self
+            .open_waits()
+            .into_iter()
+            .filter(|wait| wait.creator == own)
+            .collect();
+        let creating: HashSet<&str> = created
+            .iter()
+            .filter(|(_, resume_at)| resume_at.0 > now.0)
+            .map(|(id, _)| id.as_str())
+            .collect();
+        open.extend(
+            created
+                .iter()
+                .filter(|(id, _)| creating.contains(id.as_str()))
+                .map(|(id, resume_at)| OpenWait {
+                    id: id.clone(),
+                    resume_at: *resume_at,
+                    creator: own.clone(),
+                }),
+        );
+        match earliest(open.iter()) {
+            Some(wait) if creating.contains(wait.id.as_str()) => {
+                let (id, resume_at) = (wait.id.clone(), wait.resume_at);
+                self.arm(id, resume_at, 0, false, now).into_iter().collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Returns the timers the delivery owns as it ends: the earliest open
+    /// wait of each chain it owns, and the re-arm of its own timer's wait
+    /// when that came before the wait was due. A delivery that may hold a
+    /// coalesced timer first arms every open wait due within
+    /// [`NEAR_DUE_WINDOW`], whatever its chain.
+    fn arm_timers(&mut self, now: Timestamp) -> Vec<WorldCall> {
+        let message = &self.start.message;
+        let recovery = message.recovery;
+        let may_hold = self.may_hold_coalesced_timer();
+        let continuation = message.wait_continuation.clone();
+        let mut owned: HashSet<String> = self.completed_chains.clone();
+        owned.insert(self.message_id());
+        let open = self.open_waits();
+        let mut timers = Vec::new();
+        let mut timer_for = None;
+        if let Some(continuation) = continuation {
+            if let Some(wait) = open
+                .iter()
+                .find(|wait| wait.id == continuation.correlation_id)
+            {
+                if may_hold {
+                    owned.insert(wait.creator.clone());
+                }
+                // The timer came before its wait was due: the delivery left
+                // it open, so it arms it again.
+                timers.extend(self.arm(
+                    wait.id.clone(),
+                    wait.resume_at,
+                    continuation.attempt + 1,
+                    false,
+                    now,
+                ));
+            }
+            timer_for = Some(continuation.correlation_id);
+        }
+        if may_hold {
+            for wait in open
+                .iter()
+                .filter(|wait| wait.resume_at.0 <= now.0 + NEAR_DUE_WINDOW)
+            {
+                timers.extend(self.arm(wait.id.clone(), wait.resume_at, 0, true, now));
+            }
+        }
+        // The earliest open wait of each owned chain, in the order the
+        // chains' first waits were created. A recovery delivery owns every
+        // chain: the queue that held their timers is gone.
+        let mut chains: Vec<&str> = Vec::new();
+        for wait in &open {
+            let mine = recovery || owned.contains(&wait.creator);
+            if mine
+                && timer_for.as_deref() != Some(wait.id.as_str())
+                && !chains.contains(&wait.creator.as_str())
+            {
+                chains.push(&wait.creator);
+            }
+        }
+        let earliest: Vec<(String, Timestamp)> = chains
+            .iter()
+            .filter_map(|chain| {
+                earliest(open.iter().filter(|wait| {
+                    wait.creator == *chain && timer_for.as_deref() != Some(wait.id.as_str())
+                }))
+            })
+            .map(|wait| (wait.id.clone(), wait.resume_at))
+            .collect();
+        for (id, resume_at) in earliest {
+            timers.extend(self.arm(id, resume_at, 0, false, now));
+        }
+        timers
+    }
+
+    /// Returns the timer of the open wait `id` due at `resume_at`, once per
+    /// delivery. A queue can coalesce a wait's last hop that came due before
+    /// the wait into a delivery, which then finds the wait not due while the
+    /// queue still holds the hop's key, so a delivery that may hold one keys
+    /// a last hop it arms afresh by its own second instead,
+    /// `wait:<id>:<resumeAtMs>:s<second>`, as it does a near-due re-arm. A
+    /// re-arm of a timer delivery's own wait carries the next attempt and
+    /// keeps its hop's key.
+    fn arm(
+        &mut self,
+        id: String,
+        resume_at: Timestamp,
+        attempt: u32,
+        near_due: bool,
+        now: Timestamp,
+    ) -> Option<WorldCall> {
+        if !self.armed.insert(id.clone()) {
+            return None;
+        }
+        let mut timer = self.wait_timer(&id, resume_at, attempt, None, now);
+        let intermediate = timer
+            .wait_continuation
+            .as_ref()
+            .is_some_and(|continuation| continuation.resume_at.is_some());
+        if near_due || self.may_hold_coalesced_timer() && !intermediate && attempt == 0 {
+            timer.idempotency_key =
+                format!("wait:{id}:{}:s{}", resume_at.0, now.0.div_euclid(1000));
+        }
+        Some(WorldCall::Queue(timer))
+    }
+
+    /// Returns the timer message of the wait `id` due at `resume_at`, sent at
+    /// `now`, or after the intermediate hop due at `after`.
+    pub(super) fn wait_timer(
+        &self,
+        id: &str,
+        resume_at: Timestamp,
+        attempt: u32,
+        after: Option<Timestamp>,
+        now: Timestamp,
+    ) -> QueueMessage {
+        let hop_at = hop_deadline(
+            resume_at,
+            now,
+            after,
+            self.start.capabilities.max_queue_delay,
+        );
+        let mut key = format!("wait:{id}:{}:{}", resume_at.0, hop_at.0);
+        if attempt > 0 {
+            key.push_str(&format!(":a{attempt}"));
+        }
+        let intermediate = hop_at.0 < resume_at.0;
+        let message = &self.start.message;
+        let (workflow_name, deployment_id) = match &self.run {
+            Some(run) => (&run.workflow_name, &run.deployment_id),
+            None => (&message.workflow_name, &message.deployment_id),
+        };
+        QueueMessage {
+            run_id: message.run_id.clone(),
+            workflow_name: workflow_name.clone(),
+            deployment_id: deployment_id.clone(),
+            run_spec_version: crate::protocol::SPEC_VERSION,
+            not_before: Some(hop_at),
+            idempotency_key: key,
+            wait_continuation: Some(WaitContinuation {
+                correlation_id: id.to_owned(),
+                attempt,
+                resume_at: intermediate.then_some(resume_at),
+                hop_at: intermediate.then_some(hop_at),
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// Returns the waits that are due by `now`, or that the message asks to
+    /// complete early, in the order they were created.
+    fn due_waits(&self, now: Timestamp) -> Vec<OpenWait> {
+        self.open_waits()
+            .into_iter()
+            .filter(|wait| wait.resume_at.0 <= now.0 || self.wake_up.contains(&wait.id))
+            .collect()
+    }
+
+    /// Returns the waits the log records that have not completed, in the
+    /// order they were created.
+    pub(super) fn open_waits(&self) -> Vec<OpenWait> {
+        let mut open: Vec<OpenWait> = Vec::new();
+        for event in &self.log.events {
+            match &event.kind {
+                EventKind::WaitCreated(data) => {
+                    if !open.iter().any(|wait| wait.id == event.correlation_id) {
+                        open.push(OpenWait {
+                            id: event.correlation_id.clone(),
+                            resume_at: data.resume_at,
+                            creator: data.creator_message_id.clone(),
+                        });
+                    }
+                }
+                EventKind::WaitCompleted(_) => open.retain(|wait| wait.id != event.correlation_id),
+                _ => {}
+            }
+        }
+        open
+    }
+
+    /// Reports whether the queue may have coalesced a timer into the
+    /// delivery: any delivery but its message's first.
+    fn may_hold_coalesced_timer(&self) -> bool {
+        self.start
+            .message
+            .delivery
+            .as_ref()
+            .is_none_or(|delivery| delivery.delivery_count != 1)
+    }
+}
+
+/// Starts a delivery of an intermediate hop of a wait's timer, which only
+/// queues the next hop.
+pub(super) fn continue_hop(machine: &mut FlowDelivery) -> Option<Action> {
+    let continuation = machine.start.message.wait_continuation.clone()?;
+    let (Some(resume_at), Some(hop_at)) = (continuation.resume_at, continuation.hop_at) else {
+        return None;
+    };
+    let mut next = machine.wait_timer(
+        &continuation.correlation_id,
+        resume_at,
+        continuation.attempt,
+        Some(hop_at),
+        machine.start.now,
+    );
+    next.queue_name = machine.start.message.queue_name.clone();
+    machine.state = State::Hop;
+    Some(Action::Effects(vec![WorldCall::Queue(next)]))
+}
+
+/// Takes the results of queue calls; `Err` holds the action that ends the
+/// delivery.
+pub(super) fn queued(
+    results: impl Iterator<
+        Item = Result<crate::protocol::world::WorldResult, crate::protocol::world::WorldError>,
+    >,
+) -> Result<(), Action> {
+    use crate::protocol::world::WorldResult;
+    for result in results {
+        match result {
+            Ok(WorldResult::Queued(_)) => {}
+            Ok(WorldResult::QueuedBatch(items)) => {
+                if let Some(error) = items.into_iter().find_map(Result::err) {
+                    return Err(retry_queue("queue.queueBatch", &error));
+                }
+            }
+            Ok(_) => return Err(crate::delivery::retry("the queue returned no results")),
+            Err(error) => return Err(retry_queue("queue.queue", &error)),
+        }
+    }
+    Ok(())
+}
+
+/// Returns the earliest of `waits`, the first of those due together.
+fn earliest<'a>(waits: impl Iterator<Item = &'a OpenWait>) -> Option<&'a OpenWait> {
+    waits.fold(None, |best: Option<&OpenWait>, wait| match best {
+        Some(best) if best.resume_at.0 <= wait.resume_at.0 => Some(best),
+        _ => Some(wait),
+    })
+}
+
+/// Returns the deadline of the hop a sender at `now` sends for a wait due
+/// at `resume_at`: the earliest hop still ahead of it, and after the
+/// intermediate hop due at `after`. Without a maximum delay it is the wait's
+/// own deadline.
+fn hop_deadline(
+    resume_at: Timestamp,
+    now: Timestamp,
+    after: Option<Timestamp>,
+    max_delay: Option<Millis>,
+) -> Timestamp {
+    let Some(Millis(max)) = max_delay.filter(|delay| delay.0 > 0) else {
+        return resume_at;
+    };
+    let max = max as i64;
+    let mut hop_at = resume_at.0;
+    let remaining = resume_at.0 - now.0;
+    if remaining > max {
+        let hops = (remaining + max - 1) / max;
+        hop_at = resume_at.0 - (hops - 1) * max;
+    }
+    if let Some(after) = after {
+        hop_at = hop_at.max(after.0 + max).min(resume_at.0);
+    }
+    Timestamp(hop_at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hops_are_anchored_on_the_deadline() {
+        let max = Some(Millis(100));
+        assert_eq!(
+            hop_deadline(Timestamp(1000), Timestamp(0), None, None),
+            Timestamp(1000)
+        );
+        assert_eq!(
+            hop_deadline(Timestamp(1000), Timestamp(950), None, max),
+            Timestamp(1000)
+        );
+        // 1000 ms away: ten hops, the first at 100.
+        assert_eq!(
+            hop_deadline(Timestamp(1000), Timestamp(0), None, max),
+            Timestamp(100)
+        );
+        assert_eq!(
+            hop_deadline(Timestamp(1000), Timestamp(1), None, max),
+            Timestamp(100)
+        );
+        // A hop delivered early still moves on from its own deadline.
+        assert_eq!(
+            hop_deadline(Timestamp(1000), Timestamp(90), Some(Timestamp(100)), max),
+            Timestamp(200)
+        );
+        assert_eq!(
+            hop_deadline(Timestamp(1000), Timestamp(950), Some(Timestamp(950)), max),
+            Timestamp(1000)
+        );
+    }
+}

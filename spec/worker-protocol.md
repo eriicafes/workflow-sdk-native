@@ -159,6 +159,8 @@ writes are **in-band**: fenced by the run's in-band count, so when two flows
 of a run overlap, the World refuses the later writer.
 
 1. Read the run (`runs.get`). A terminal run ends the delivery with `Ack`.
+   The delivery of an intermediate hop of a wait's timer reads nothing: it
+   queues the next hop and acknowledges (see Waits).
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `inBandCount` fences the flow's writes (the
    run's when the World gives none).
@@ -166,23 +168,30 @@ of a run overlap, the World refuses the later writer.
 4. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
    activating it.
-5. Activate the workflow: `StartWorkflow` with the run's input, then a
-   `ResolveStep` for each `step_completed` and `step_failed`, in log order.
+5. Complete the waits that are due, or that the message names in
+   `completeWaits` (see Waits).
+6. Activate the workflow: `StartWorkflow` with the run's input, then a
+   `ResolveStep` for each `step_completed` and `step_failed` and a
+   `FireWait` for each `wait_completed`, in log order.
    Commands are matched by the ULID of their correlation ID against the
    log's declarations: `step_created`, `wait_created`, `hook_created`,
    `hook_conflict`, and an inline step's first `step_started`.
-6. When it yields `Blocked`:
-   1. Append the new steps' `step_created` in-band, in batches of at most 64
-      events and 512 KiB (counting 1 KiB for each event besides its input).
+7. When it yields `Blocked`:
+   1. Append the new steps' `step_created`, then the new waits'
+      `wait_created`, in-band, in batches of at most 64 events and 512 KiB
+      (counting 1 KiB for each event besides its input).
    2. Queue a message for each new step (`queue.queueBatch`, 16 at a time),
       keyed by the step's ID and the FNV-1a hash of its name's UTF-16 units,
       kept 7 days, or 1 day for a step without retries. A redelivered flow
       (`deliveryCount` above 1) also queues again, marked `stepResent`, the
       steps created in the last 23 hours that haven't started.
-7. When it yields `Completed` or `Failed`, append `run_completed` or
-   `run_failed` (`USER_ERROR`) in-band. Steps the workflow declared but never
-   awaited are recorded first, as the SDK records them, and not queued.
-8. End with `Ack`.
+   3. When a wait is due by now, such as one created already due, go back
+      to step 5 and replay again. Otherwise arm the timers the delivery owns
+      and end with `Ack`.
+8. When it yields `Completed` or `Failed`, append `run_completed` or
+   `run_failed` (`USER_ERROR`) in-band. Steps and waits the workflow declared
+   but never awaited are recorded first, as the SDK records them, without
+   messages or timers. End with `Ack`.
 
 Every in-band write carries the fence and the log's length, and each event
 its `occurredAt`, the host's `now`. When the World refuses one because
@@ -191,9 +200,9 @@ another flow wrote first (`in_band_superseded`), the delivery ends with
 ended (`run_expired`) ends it with `Ack`, and any other failed call with
 `Retry`.
 
-Waits, hooks, inline steps and the run-level rules (deployment affinity,
-spec version checks, maximum events, the replay budget) are not in the core
-yet; until they are, every new step is queued.
+Hooks, inline steps and the run-level rules (deployment affinity, spec
+version checks, maximum events, the replay budget) are not in the core yet;
+until they are, every new step is queued.
 
 ### Inline steps
 
@@ -210,10 +219,42 @@ result (its delivery stopped) runs the next attempt.
 
 ### Waits
 
-A wait is armed by a timer message `notBefore` its `resumeAt`. A timer due
-further ahead than the World's `maxQueueDelay` is reached in hops, each a
-timer message with a `waitContinuation`. The flow that the due timer starts
-appends `wait_completed` and activates `FireWait`.
+`Sleep{until}` declares a wait, `wait_` and a correlation ULID. Replay
+matches it against the log's `wait_created`, whose `resumeAt` stands for the
+replay's; a `wait_completed` that names another `resumeAt` than its
+`wait_created` diverges.
+
+A wait is armed by a timer: a flow message `notBefore` the wait's
+`resumeAt`, with a `waitContinuation` naming the wait. A wait further ahead
+than the World's `maxQueueDelay` is reached in hops anchored on its
+deadline: the last hop is due with the wait and each earlier one a maximum
+delay before the next, and a sender sends the earliest hop still ahead of
+it. Every hop but the last carries the wait's `resumeAt` and its own
+`hopAt`, and its delivery only queues the next hop. A hop is keyed
+`wait:<waitId>:<resumeAtMs>:<hopAtMs>`, so every sender of one hop sends one
+message.
+
+Before it replays, a flow completes every open wait that is due, or that the
+message names in `completeWaits`, in the order they were created: it appends
+`wait_completed` with the wait's `resumeAt`, in-band, one at a time.
+
+The waits a message's deliveries create form its chain (`creatorMessageId`),
+and only the chain's owners arm its timers, and only its earliest open
+wait's, so a chain has one timer out at a time:
+
+- A flow that creates waits first queues the timer of its chain's earliest
+  open wait when that is one of them and not due yet, then records them.
+- A flow that completes a wait first queues the timer of the next open wait
+  of its chain, and owns the chain from then on.
+- As it ends, a flow queues the timer of the earliest open wait of each
+  chain it owns (every chain, for a `recovery` message). A timer delivered
+  before its wait was due arms the wait again, keyed with `:a<attempt>`.
+- A redelivered message may hold a timer the queue coalesced into it, so its
+  flow also arms every open wait due within 5 seconds, whatever its chain,
+  and keys those and any last hop it arms `wait:<waitId>:<resumeAtMs>:s<second>`
+  by the second of its `now`.
+
+A delivery arms each wait once.
 
 ### Hooks
 
@@ -347,6 +388,10 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Child runs and `start` from workflows.** The SDK starts child runs inside
   a step. Next to settle: whether the core needs a command for them, or they
   stay an SDK-level step.
+- **Near-due timers sent once per process.** The SDK and go-workflow
+  remember the near-due timers a process sent, so the re-runs of a busy
+  run's deliveries don't each send them. The core keeps no state between
+  deliveries and sends them each time; the queue drops the repeats by key.
 - **Draws by other SDKs.** `Random` hands out the floats JavaScript's
   `Math.random` reads. Native SDKs build their randomness (bytes, integers,
   UUIDs) from those values, so each draws in the same order on every

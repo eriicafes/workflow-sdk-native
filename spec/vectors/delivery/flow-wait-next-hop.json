@@ -1,0 +1,92 @@
+{
+  "name": "the delivery of an intermediate hop only queues the next hop",
+  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > continueWaitHop; go-workflow worlds/core timers.go continueWaitHop",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "delivery": {
+        "messageId": "msg_hop",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105076
+      },
+      "queueName": "__wkf_workflow_order",
+      "waitContinuation": {
+        "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+        "attempt": 0,
+        "resumeAt": 1742991315076,
+        "hopAt": 1742984115076
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "capabilities": {
+      "maxQueueDelay": 3600000
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "queue.queue",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "queueName": "__wkf_workflow_order",
+                "runSpecVersion": 9,
+                "notBefore": 1742987715076,
+                "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742991315076:1742987715076",
+                "waitContinuation": {
+                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "attempt": 0,
+                  "resumeAt": 1742991315076,
+                  "hopAt": 1742987715076
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "ok": {
+              "queued": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        }
+      }
+    }
+  ]
+}

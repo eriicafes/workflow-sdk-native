@@ -175,3 +175,11 @@ once its vectors are converted.
 | go-workflow `runtime_test.go` `TestCompensationDeliveryErrors` | Rollbacks are go-workflow's own; the SDK has none. |
 | go-workflow `runtime_test.go` `TestSelectKeepsTheFirstPromiseToSettleAcrossReplays`, `TestDoneGivesTheSameAnswerOnEveryReplay`, `TestThenSettlesANilCallbackResultWithAnError` | Promise combinators are the language SDK's; the core sees only the commands they send. |
 | go-workflow `runtime_test.go` `TestFirstDeliveryOfARunReplaysWithoutReadingTheLog`, `TestFirstDeliveryOfAnOldMessageReadsTheLog` | A first delivery that skips reading the log is an optimization the core doesn't make yet; every flow reads the run and its log. |
+
+### Waits
+
+| Test | Why |
+|---|---|
+| go-workflow `durable_wait_test.go` `TestCancelledDeadlinesDoNotFireOnReplayAfterExpiry` | Cancellation contexts are go-workflow's own; cancellation in the core is a later topic. |
+| go-workflow `timers_test.go` `TestHandoffArmsTheEarliestOpenWaitOfItsOwnChainWhenItCreatedIt` | A handoff to a new message is part of lingering, which the core doesn't do. |
+| go-workflow `timers_test.go` `TestDeliveryThatMayHoldACoalescedTimerArmsNearDueWaitsByTheSecond`, its last check | A process remembering the near-due timers it sent needs state across deliveries; the core sends them again and the queue drops them by key (`flow-wait-near-due` covers the rest). |

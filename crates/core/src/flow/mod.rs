@@ -10,14 +10,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::delivery::{Action, call_failed, retry, wrap_payload};
+mod timers;
+
+use crate::delivery::{Action, call_failed, iso_8601, retry, wrap_payload};
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::ErrorRecord;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData,
+    WaitCompletedData, WaitCreatedData,
 };
-use crate::protocol::ids::{EventId, StepId};
+use crate::protocol::ids::{EventId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::QueueMessage;
 use crate::protocol::status::Status;
@@ -31,6 +34,7 @@ use crate::protocol::world::{
 };
 use crate::seed::{RunSeed, run_created_at};
 use crate::step::DEFAULT_MAX_RETRIES;
+use timers::OpenWait;
 
 /// How many replays a delivery makes after its replay diverged before it
 /// fails the run with a corrupted event log, as the Workflow SDK does.
@@ -72,6 +76,15 @@ pub(crate) struct FlowDelivery {
     pass: Option<Pass>,
     /// The divergences of the delivery's replays, oldest first.
     divergences: Vec<Divergence>,
+    /// The steps whose messages the delivery queued.
+    queued: HashSet<String>,
+    /// The waits whose timers the delivery queued.
+    armed: HashSet<String>,
+    /// The chains whose waits the delivery completed, by creator message.
+    completed_chains: HashSet<String>,
+    /// The waits the message asks to complete before they are due, until
+    /// the delivery completes them.
+    wake_up: HashSet<String>,
     state: State,
 }
 
@@ -83,12 +96,23 @@ enum State {
     ReadLog { first: bool, key: bool },
     /// Waiting for `run_started`.
     StartRun,
+    /// Waiting for the next hop of a wait's timer to queue.
+    Hop,
+    /// Waiting for the timers of the chains of the waits `due`, which
+    /// complete next.
+    ArmChains { due: Vec<OpenWait> },
+    /// Waiting for a `wait_completed`; `rest` follow it, then the replay.
+    CompleteWaits { rest: Vec<OpenWait> },
     /// Waiting for the workflow to yield.
     Replaying,
+    /// Waiting for the timer queued before the declarations, `chunks`.
+    ArmBeforeDeclare { chunks: Vec<Vec<NewEvent>> },
     /// Waiting for a write of the declarations; `rest` follow it.
     Declare { rest: Vec<Vec<NewEvent>> },
     /// Waiting for the step messages to queue.
     QueueSteps,
+    /// Waiting for the timers queued as the delivery ends.
+    ArmTimers,
     /// Waiting for a write of the steps the workflow never awaited; `rest`
     /// follow it, then the run's end.
     RecordUnawaited {
@@ -106,6 +130,8 @@ struct Pass {
     reached: HashSet<String>,
     /// The steps the replay declared that the log does not hold, in order.
     steps: Vec<PendingStep>,
+    /// The waits the replay declared that the log does not hold, in order.
+    waits: Vec<(WaitId, Timestamp)>,
     divergence: Option<Divergence>,
 }
 
@@ -152,9 +178,16 @@ impl FlowDelivery {
             in_band: 0,
             pass: None,
             divergences: Vec::new(),
+            queued: HashSet::new(),
+            armed: HashSet::new(),
+            completed_chains: HashSet::new(),
+            wake_up: start.message.complete_waits.iter().cloned().collect(),
             state: State::ReadRun,
             start,
         };
+        if let Some(action) = timers::continue_hop(&mut machine) {
+            return Ok((machine, action));
+        }
         let action = machine.read_run();
         Ok((machine, action))
     }
@@ -238,12 +271,33 @@ impl FlowDelivery {
                     self.state = State::StartRun;
                     return Action::Effects(vec![self.create_event(event)]);
                 }
-                self.replay()
+                self.begin_pass(now)
             }
             State::StartRun => match self.written(results.next()) {
-                Ok(()) => self.replay(),
+                Ok(()) => self.begin_pass(now),
                 Err(action) => action,
             },
+            State::Hop | State::ArmTimers => match timers::queued(results) {
+                Ok(()) => Action::Done(DeliveryOutcome::Ack),
+                Err(action) => action,
+            },
+            State::ArmChains { due } => match timers::queued(results) {
+                Ok(()) => self.complete_waits(now, due),
+                Err(action) => action,
+            },
+            State::CompleteWaits { rest } => match self.written(results.next()) {
+                Ok(()) => self.complete_waits(now, rest),
+                Err(action) => action,
+            },
+            State::ArmBeforeDeclare { mut chunks } => {
+                if let Err(action) = timers::queued(results) {
+                    return action;
+                }
+                let chunk = chunks.remove(0);
+                let call = self.create_batch(chunk);
+                self.state = State::Declare { rest: chunks };
+                Action::Effects(vec![call])
+            }
             State::Replaying => unreachable!("a replaying flow waits for the SDK"),
             State::Declare { mut rest } => {
                 if let Err(action) = self.written_batch(results.next()) {
@@ -257,20 +311,10 @@ impl FlowDelivery {
                 self.state = State::Declare { rest };
                 Action::Effects(vec![call])
             }
-            State::QueueSteps => {
-                for result in results {
-                    match result {
-                        Ok(WorldResult::QueuedBatch(items)) => {
-                            if let Some(error) = items.into_iter().find_map(Result::err) {
-                                return retry(call_failed("queue.queueBatch", &error));
-                            }
-                        }
-                        Ok(_) => return retry("queue.queueBatch returned no results"),
-                        Err(error) => return retry(call_failed("queue.queueBatch", &error)),
-                    }
-                }
-                Action::Done(DeliveryOutcome::Ack)
-            }
+            State::QueueSteps => match timers::queued(results) {
+                Ok(()) => self.after_pass(now),
+                Err(action) => action,
+            },
             State::RecordUnawaited { mut rest, end } => {
                 if let Err(action) = self.written_batch(results.next()) {
                     if ends_delivery(&action) {
@@ -348,8 +392,48 @@ impl FlowDelivery {
                 let values = (0..count).map(|_| pass.seed.float()).collect();
                 Ok(CommandReply::Random { values })
             }
-            Command::Sleep { .. }
-            | Command::CreateHook { .. }
+            Command::Sleep { until } => {
+                let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+                let id = WaitId(format!("wait_{ulid}"));
+                pass.reached.insert(ulid.clone());
+                let Some(&index) = self.log.declarations.get(&ulid) else {
+                    pass.waits.push((id.clone(), until));
+                    return Ok(CommandReply::WaitScheduled { wait_id: id });
+                };
+                let event = &self.log.events[index];
+                let EventKind::WaitCreated(created) = &event.kind else {
+                    let message = format!(
+                        "Replay divergence: Unexpected event type for wait {} \"{}\"",
+                        id.0,
+                        event_type_name(&event.kind)
+                    );
+                    return Ok(self.diverge(index, message));
+                };
+                // The recorded deadline stands for the replay's; a completion
+                // must name it.
+                let expected = created.resume_at;
+                let completion = self.log.events.iter().position(|event| {
+                    event.correlation_id == id.0
+                        && matches!(&event.kind, EventKind::WaitCompleted(Some(WaitCompletedData { resume_at: Some(at) })) if *at != expected)
+                });
+                if let Some(index) = completion {
+                    let EventKind::WaitCompleted(Some(WaitCompletedData {
+                        resume_at: Some(recorded),
+                    })) = self.log.events[index].kind
+                    else {
+                        unreachable!("the completion names a deadline");
+                    };
+                    let message = format!(
+                        "Replay divergence: wait_completed event for {} has resumeAt \"{}\", but the current wait consumer expects \"{}\"",
+                        id.0,
+                        iso_8601(recorded),
+                        iso_8601(expected)
+                    );
+                    return Ok(self.diverge(index, message));
+                }
+                Ok(CommandReply::WaitScheduled { wait_id: id })
+            }
+            Command::CreateHook { .. }
             | Command::DisposeHook { .. }
             | Command::SetAttributes { .. } => {
                 Err("the core does not run this command in flows yet".into())
@@ -397,17 +481,6 @@ impl FlowDelivery {
 
     /// Replays the workflow from its start against the log.
     fn replay(&mut self) -> Action {
-        if !self.registered {
-            let workflow = &self.run().workflow_name;
-            let error = ErrorRecord::runtime(
-                "WorkflowNotRegisteredError",
-                format!(
-                    "Workflow \"{workflow}\" is not registered in the current deployment. This usually means a run was started against a deployment that does not have this workflow, or there was a build/bundling issue."
-                ),
-                "workflow-not-registered",
-            );
-            return self.fail_run(None, error, "WORKFLOW_NOT_REGISTERED");
-        }
         let run = self.run();
         let seed = match RunSeed::new(&run.run_id.0, &run.workflow_name, &run.deployment_id) {
             Ok(seed) => seed,
@@ -452,6 +525,10 @@ impl FlowDelivery {
                         result: if completed { Ok(text) } else { Err(text) },
                     }
                 }
+                EventKind::WaitCompleted(_) => Job::FireWait {
+                    at: event.created_at,
+                    wait_id: WaitId(event.correlation_id.clone()),
+                },
                 _ => continue,
             };
             jobs.push(job);
@@ -469,6 +546,7 @@ impl FlowDelivery {
             seed,
             reached: HashSet::new(),
             steps: Vec::new(),
+            waits: Vec::new(),
             divergence: None,
         });
         self.state = State::Replaying;
@@ -490,9 +568,29 @@ impl FlowDelivery {
             });
             events.push(self.new_event(kind, step.id.0.clone(), now));
         }
+        for (id, resume_at) in &pass.waits {
+            let kind = EventKind::WaitCreated(WaitCreatedData {
+                resume_at: *resume_at,
+                creator_message_id: self.message_id(),
+            });
+            events.push(self.new_event(kind, id.0.clone(), now));
+        }
         let mut chunks = batch_chunks(events);
         if chunks.is_empty() {
             return self.queue_steps(now);
+        }
+        // The earliest new wait of the delivery's chain gets its timer before
+        // its creation lands, so a delivery that stops after the write leaves
+        // no wait without one.
+        let created: Vec<(String, Timestamp)> = pass
+            .waits
+            .iter()
+            .map(|(id, resume_at)| (id.0.clone(), *resume_at))
+            .collect();
+        let timers = self.arm_before_creation(&created, now);
+        if !timers.is_empty() {
+            self.state = State::ArmBeforeDeclare { chunks };
+            return Action::Effects(timers);
         }
         let chunk = chunks.remove(0);
         let call = self.create_batch(chunk);
@@ -504,9 +602,19 @@ impl FlowDelivery {
     /// redelivery those of steps a delivery that stopped created and may not
     /// have queued; then ends the delivery.
     fn queue_steps(&mut self, now: Timestamp) -> Action {
-        let messages = self.owed_messages(now);
+        let messages: Vec<QueueMessage> = self
+            .owed_messages(now)
+            .into_iter()
+            .filter(|message| {
+                let id = message
+                    .step_id
+                    .as_ref()
+                    .expect("a step message names its step");
+                self.queued.insert(id.0.clone())
+            })
+            .collect();
         if messages.is_empty() {
-            return Action::Done(DeliveryOutcome::Ack);
+            return self.after_pass(now);
         }
         let calls = messages
             .chunks(QUEUE_BATCH_SIZE)
@@ -623,6 +731,13 @@ impl FlowDelivery {
             });
             unawaited.push(self.new_event(kind, step.id.0.clone(), now));
         }
+        for (id, resume_at) in &pass.waits {
+            let kind = EventKind::WaitCreated(WaitCreatedData {
+                resume_at: *resume_at,
+                creator_message_id: String::new(),
+            });
+            unawaited.push(self.new_event(kind, id.0.clone(), now));
+        }
         let mut chunks = batch_chunks(unawaited);
         if chunks.is_empty() {
             self.state = State::End;
@@ -635,6 +750,19 @@ impl FlowDelivery {
             end: Box::new(end),
         };
         Action::Effects(vec![call])
+    }
+
+    /// Fails a run of a workflow the SDK did not register.
+    fn fail_unregistered(&mut self) -> Action {
+        let workflow = &self.run().workflow_name;
+        let error = ErrorRecord::runtime(
+            "WorkflowNotRegisteredError",
+            format!(
+                "Workflow \"{workflow}\" is not registered in the current deployment. This usually means a run was started against a deployment that does not have this workflow, or there was a build/bundling issue."
+            ),
+            "workflow-not-registered",
+        );
+        self.fail_run(None, error, "WORKFLOW_NOT_REGISTERED")
     }
 
     /// Fails the run with an error of the core's own, in-band.
@@ -908,6 +1036,11 @@ fn batch_chunks(events: Vec<NewEvent>) -> Vec<Vec<NewEvent>> {
         chunks.last_mut().expect("a chunk was pushed").push(event);
     }
     chunks
+}
+
+/// Retries the delivery after a failed queue call.
+fn retry_queue(call: &str, error: &WorldError) -> Action {
+    retry(call_failed(call, error))
 }
 
 /// Reports whether a refused write ends the delivery whatever comes next:
