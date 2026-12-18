@@ -212,6 +212,9 @@ pub struct EventPage {
     /// page returns. A flow fences its writes with the first page's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_band_count: Option<u64>,
+    /// The most events the World lets the run record, when it reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_events: Option<u32>,
 }
 
 /// The result of appending one event.
@@ -245,6 +248,10 @@ pub struct EventResult {
     pub step_created: bool,
     /// The run's in-band count after the call.
     pub in_band_count: u64,
+    /// The most events the World lets the run record, on a write of the
+    /// run's lifecycle such as `run_started`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_events: Option<u32>,
 }
 
 /// The result of appending a batch of events.

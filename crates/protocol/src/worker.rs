@@ -124,7 +124,9 @@ pub struct Limits {
     /// How long one replay may run before the delivery gives up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_timeout: Option<Millis>,
-    /// The most events a run may record.
+    /// The most events a run may record. It only lowers the World's own
+    /// ceiling (`maxEvents` on a log page or a `run_started` write), and
+    /// applies alone when the World reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_events: Option<u32>,
     /// The most deliveries of a message before the core gives up on it: 48,

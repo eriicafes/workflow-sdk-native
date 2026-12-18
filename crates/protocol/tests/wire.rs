@@ -152,6 +152,7 @@ fn events_round_trip() {
         data: vec![created],
         cursor: None,
         in_band_count: Some(3),
+        max_events: Some(5000),
     }));
 }
 

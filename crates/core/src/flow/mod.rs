@@ -17,7 +17,7 @@ mod timers;
 use crate::affinity::{self, Guard};
 use crate::delivery::{Action, call_failed, iso_8601, retry, wrap_payload};
 use crate::envelope::{self, Entropy, RunKeys};
-use crate::error::ErrorRecord;
+use crate::error::{ERROR_DOCS, ErrorRecord};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData, StepStartedData,
@@ -49,6 +49,22 @@ pub const MAX_RECOVERY_REPLAYS: usize = 3;
 /// How long a flow whose in-band write the World refused waits for its
 /// message again: long enough for the flow that wrote first to finish.
 pub const FENCE_REFUSAL_REDELIVERY: Millis = Millis(1000);
+/// How long a delivery may spend on everything but inline steps before it
+/// gives up, unless the host sets a time between [`MIN_REPLAY_TIMEOUT`] and
+/// [`MAX_REPLAY_TIMEOUT`].
+pub const DEFAULT_REPLAY_TIMEOUT: Millis = Millis(240_000);
+/// The shortest replay budget a host may set.
+pub const MIN_REPLAY_TIMEOUT: Millis = Millis(30_000);
+/// The longest replay budget a host may set.
+pub const MAX_REPLAY_TIMEOUT: Millis = Millis(780_000);
+/// The deliveries of a message that may run out of replay budget before
+/// its run fails.
+pub const REPLAY_TIMEOUT_MAX_RETRIES: u32 = 3;
+/// The first spec version whose runs this orchestrator runs: earlier runs
+/// have the Workflow SDK's earlier orchestrator.
+pub const SINGLE_ORCHESTRATOR_SPEC: u32 = 9;
+/// The SDK's advice to runs that outgrow their event ceiling.
+const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.";
 /// The most events one write of a flow's declarations holds.
 const MAX_BATCH_EVENTS: usize = 64;
 /// The most bytes one write of a flow's declarations holds, counting
@@ -91,6 +107,14 @@ pub(crate) struct FlowDelivery {
     ran_inline: HashSet<String>,
     /// The inline attempts the delivery runs next, in order.
     inline_queue: VecDeque<InlineRun>,
+    /// The most events the World lets the run record, as it last said.
+    world_max_events: Option<u32>,
+    /// The log read stopped at the run's event ceiling.
+    stopped_at_limit: bool,
+    /// Time charged to the replay budget so far, and since when it is being
+    /// charged; `None` while an inline step runs.
+    budget_spent: i64,
+    budget_since: Option<Timestamp>,
     state: State,
 }
 
@@ -139,6 +163,9 @@ enum State {
         rest: Vec<Vec<NewEvent>>,
         end: Box<NewEvent>,
     },
+    /// Waiting for the message handed to the orchestrator of the run's
+    /// spec version.
+    HandOn,
     /// Waiting for the message re-routed to the run's deployment.
     Reroute,
     /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
@@ -213,6 +240,10 @@ impl FlowDelivery {
             wake_up: start.message.complete_waits.iter().cloned().collect(),
             ran_inline: HashSet::new(),
             inline_queue: VecDeque::new(),
+            world_max_events: None,
+            stopped_at_limit: false,
+            budget_spent: 0,
+            budget_since: Some(start.now),
             state: State::ReadRun,
             start,
         };
@@ -235,6 +266,18 @@ impl FlowDelivery {
                 Some(Ok(WorldResult::Run(run))) => {
                     if run.status.is_terminal() {
                         return Action::Done(DeliveryOutcome::Ack);
+                    }
+                    // A run of an earlier spec reached this orchestrator on a
+                    // wrong routing hint: hand its message to the run's own.
+                    if run.spec_version != 0 && run.spec_version < SINGLE_ORCHESTRATOR_SPEC {
+                        let message = QueueMessage {
+                            run_spec_version: run.spec_version,
+                            deployment_id: run.deployment_id.clone(),
+                            delivery: None,
+                            ..self.start.message.clone()
+                        };
+                        self.state = State::HandOn;
+                        return Action::Effects(vec![WorldCall::Queue(message)]);
                     }
                     self.in_band = run.in_band_count;
                     self.run = Some(*run);
@@ -278,10 +321,23 @@ impl FlowDelivery {
                         self.in_band = count;
                     }
                 }
+                if first {
+                    self.stopped_at_limit = false;
+                }
+                if page.max_events.is_some() {
+                    self.world_max_events = page.max_events;
+                }
                 for event in page.data {
                     self.log.push(event);
                 }
-                if let Some(cursor) = page.cursor {
+                // A run past its ceiling fails on what the read holds,
+                // without reading the rest of its log.
+                let at_limit = self
+                    .event_limit()
+                    .is_some_and(|limit| self.workflow_events() >= limit as usize);
+                if page.cursor.is_some() && at_limit {
+                    self.stopped_at_limit = true;
+                } else if let Some(cursor) = page.cursor {
                     self.state = State::ReadLog {
                         first: false,
                         key: false,
@@ -309,6 +365,9 @@ impl FlowDelivery {
                         return Action::Effects(vec![WorldCall::Queue(*message)]);
                     }
                     Guard::Fail(error) => return self.fail_mismatch(now, error),
+                }
+                if self.stopped_at_limit {
+                    return self.fail_max_events();
                 }
                 if self.run().status == Status::Pending {
                     let event = self.new_event(EventKind::RunStarted(None), String::new(), now);
@@ -362,7 +421,7 @@ impl FlowDelivery {
                 Ok(()) => self.next_inline(now),
                 Err(action) => action,
             },
-            State::StartInline(run) => self.inline_started(*run, results.next()),
+            State::StartInline(run) => self.inline_started(now, *run, results.next()),
             State::RunningInline(_) => unreachable!("an inline step waits for the SDK"),
             State::InlineOutcome { handoff } => {
                 self.inline_written(now, handoff.map(|message| *message), results.next())
@@ -388,6 +447,11 @@ impl FlowDelivery {
                 self.state = State::RecordUnawaited { rest, end };
                 Action::Effects(vec![call])
             }
+            State::HandOn => match results.next() {
+                Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error)) => retry(call_failed("queue.queue", &error)),
+                None => retry("queue.queue returned nothing"),
+            },
             State::Reroute => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => match affinity::reroute_failed(&self.start, self.run(), &error)
@@ -581,6 +645,12 @@ impl FlowDelivery {
 
     /// Replays the workflow from its start against the log.
     fn replay(&mut self) -> Action {
+        if self
+            .event_limit()
+            .is_some_and(|limit| self.workflow_events() >= limit as usize)
+        {
+            return self.fail_max_events();
+        }
         let run = self.run();
         let seed = match RunSeed::new(&run.run_id.0, &run.workflow_name, &run.deployment_id) {
             Ok(seed) => seed,
@@ -906,6 +976,103 @@ impl FlowDelivery {
         self.fail_run(None, error, "WORKFLOW_NOT_REGISTERED")
     }
 
+    /// Stops charging the replay budget while an inline step runs.
+    pub(super) fn pause_budget(&mut self, now: Timestamp) {
+        if let Some(since) = self.budget_since.take() {
+            self.budget_spent += now.0 - since.0;
+        }
+    }
+
+    /// Charges the replay budget again once an inline step returns.
+    pub(super) fn resume_budget(&mut self, now: Timestamp) {
+        self.budget_since.get_or_insert(now);
+    }
+
+    fn replay_timeout(&self) -> i64 {
+        self.start
+            .limits
+            .replay_timeout
+            .map_or(DEFAULT_REPLAY_TIMEOUT.0, |limit| {
+                limit.0.clamp(MIN_REPLAY_TIMEOUT.0, MAX_REPLAY_TIMEOUT.0)
+            }) as i64
+    }
+
+    /// Ends a delivery that spent its replay budget: the queue delivers the
+    /// message again while retries remain, and then the run fails.
+    fn replay_timed_out(&mut self, now: Timestamp) -> Option<Action> {
+        let spent = self.budget_spent + self.budget_since.map_or(0, |since| now.0 - since.0);
+        let limit = self.replay_timeout();
+        if spent < limit {
+            return None;
+        }
+        let seconds = limit as f64 / 1000.0;
+        let attempt = self
+            .start
+            .message
+            .delivery
+            .as_ref()
+            .map_or(1, |delivery| delivery.attempt);
+        if attempt <= REPLAY_TIMEOUT_MAX_RETRIES {
+            return Some(retry(format!(
+                "Workflow replay exceeded maximum duration ({seconds}s)"
+            )));
+        }
+        let error = ErrorRecord::typed(
+            "FatalError",
+            format!(
+                "Workflow replay exceeded maximum duration ({seconds}s) after {attempt} attempts\n├▶ hint: Replay time grows with the size of the event log. {QUICKJS_SNAPSHOT_REMEDIATION}\n╰▶ docs: {ERROR_DOCS}/replay-timeout"
+            ),
+        );
+        let error = self.wrap(error.to_devalue().as_bytes());
+        let kind = EventKind::RunFailed(RunFailedData {
+            error: Some(error),
+            error_code: "REPLAY_TIMEOUT".into(),
+        });
+        let mut event = self.new_event(kind, String::new(), now);
+        event.spec_version = affinity::run_write_spec_version(self.run());
+        self.state = State::End;
+        Some(Action::Effects(vec![self.create_event(event)]))
+    }
+
+    /// Fails a run whose log holds as many events as its ceiling allows.
+    fn fail_max_events(&mut self) -> Action {
+        let limit = self.event_limit().expect("a run at its ceiling has one");
+        let count = self.workflow_events();
+        let title = if self.stopped_at_limit {
+            format!(
+                "Workflow exceeded the maximum of {limit} events per run (its event log holds at least {count} events)"
+            )
+        } else {
+            format!("Workflow exceeded the maximum of {limit} events per run")
+        };
+        let error = ErrorRecord::runtime(
+            "MaxEventsExceededError",
+            format!(
+                "{title}\n├▶ hint: {QUICKJS_SNAPSHOT_REMEDIATION} Alternatively, split the work into child workflows."
+            ),
+            "max-events-exceeded",
+        );
+        self.fail_run(None, error, "MAX_EVENTS_EXCEEDED")
+    }
+
+    /// The most events the run may record: the World's ceiling, lowered by
+    /// the host's.
+    fn event_limit(&self) -> Option<u32> {
+        match (self.world_max_events, self.start.limits.max_events) {
+            (Some(world), Some(host)) => Some(world.min(host)),
+            (world, host) => world.or(host),
+        }
+    }
+
+    /// The events the run's ceiling counts: all but `noop`s.
+    fn workflow_events(&self) -> usize {
+        self.log
+            .events
+            .iter()
+            .filter(|event| !matches!(event.kind, EventKind::Noop))
+            .count()
+    }
+
     /// Fails the run with an error of the core's own, in-band.
     fn fail_run(&mut self, now: Option<Timestamp>, error: ErrorRecord, code: &str) -> Action {
         let error = self.wrap(error.to_devalue().as_bytes());
@@ -1073,6 +1240,9 @@ impl FlowDelivery {
     }
 
     fn merge(&mut self, result: EventResult) {
+        if result.max_events.is_some() {
+            self.world_max_events = result.max_events;
+        }
         self.in_band = self.in_band.max(result.in_band_count);
         for event in result.events {
             self.log.merge(event);

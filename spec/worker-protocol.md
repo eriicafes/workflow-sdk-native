@@ -160,18 +160,25 @@ of a run overlap, the World refuses the later writer.
 
 1. Read the run (`runs.get`). A terminal run ends the delivery with `Ack`.
    The delivery of an intermediate hop of a wait's timer reads nothing: it
-   queues the next hop and acknowledges (see Waits).
+   queues the next hop and acknowledges (see Waits). A run of a spec version
+   before 9 belongs to the Workflow SDK's earlier orchestrator: the flow
+   queues its message again unchanged, with the run's spec version as
+   `runSpecVersion` and addressed to the run's deployment, and acknowledges.
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `inBandCount` fences the flow's writes (the
-   run's when the World gives none).
+   run's when the World gives none). The read stops early once it holds as
+   many events as the run's ceiling (see Event ceiling).
 3. Check the run's deployment (see Deployment affinity), before the flow
-   writes anything.
+   writes anything. Then fail a run whose read stopped at its ceiling.
 4. Append `run_started` on the run's first flow (a `pending` run).
 5. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
-   activating it.
+   activating it. Then check the replay budget (see Replay budget); this
+   step and the next run at the start of every replay of the delivery.
 6. Complete the waits that are due, or that the message names in
    `completeWaits` (see Waits).
+   Before the replay, fail a run whose log holds as many events as its
+   ceiling.
 7. Activate the workflow: `StartWorkflow` with the run's input, then a
    `ResolveStep` for each `step_completed` and `step_failed`, a
    `FireWait` for each `wait_completed`, and the hook jobs (see Hooks), in
@@ -209,8 +216,25 @@ another flow wrote first (`in_band_superseded`), the delivery ends with
 ended (`run_expired`) ends it with `Ack`, and any other failed call with
 `Retry`.
 
-Spec version checks, maximum events and the replay budget are not in the
-core yet.
+Run attributes and cancellation are not in the core yet.
+
+### Event ceiling
+
+A run may record at most the events its World reports as `maxEvents`, on a
+log page or on the result of `run_started`, lowered by `Limits.maxEvents`
+(which applies alone when the World reports none). Every event but a `noop`
+counts. A flow fails a run whose log holds that many with
+`MaxEventsExceededError` (`MAX_EVENTS_EXCEEDED`), in-band; when its read
+stopped at the ceiling, the message says the log holds at least that many.
+
+### Replay budget
+
+A flow delivery may spend `Limits.replayTimeout` (240 seconds by default,
+held between 30 and 780) on everything but its inline steps, measured by the
+`now` of the host's messages. A delivery that has spent it, at the start of a
+replay, ends with `Retry` ("Workflow replay exceeded maximum duration
+({seconds}s)") on its first three deliveries, and on later ones fails the
+run with a `FatalError` (`REPLAY_TIMEOUT`), in-band.
 
 ### Inline steps
 

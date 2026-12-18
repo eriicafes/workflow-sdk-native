@@ -475,6 +475,8 @@ type EventPage struct {
 	// The run's in-band count as of the read, which covers every event the
 	// page returns. A flow fences its writes with the first page's.
 	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
+	// The most events the World lets the run record, when it reports it.
+	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
 }
 
 // EventResult is the result of appending one event.
@@ -487,6 +489,9 @@ type EventResult struct {
 	Events []Event `cbor:"events,omitempty"`
 	// The hook a hook event created or changed.
 	Hook *Hook `cbor:"hook,omitempty"`
+	// The most events the World lets the run record, on a write of the
+	// run's lifecycle such as `run_started`.
+	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
 	// Reports that an in-band write's report of skipped slots is
 	// incomplete; the writer reads the log before relying on it.
 	MoreEvents bool `cbor:"moreEvents,omitempty"`
@@ -938,7 +943,9 @@ type Limits struct {
 	// The most deliveries of a message before the core gives up on it: 48,
 	// and a lower value only lowers it.
 	MaxDeliveries *uint32 `cbor:"maxDeliveries,omitempty"`
-	// The most events a run may record.
+	// The most events a run may record. It only lowers the World's own
+	// ceiling (`maxEvents` on a log page or a `run_started` write), and
+	// applies alone when the World reports none.
 	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
 	// The most steps a flow runs inline before handing the rest to step
 	// deliveries.

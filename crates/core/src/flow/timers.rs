@@ -42,6 +42,9 @@ impl FlowDelivery {
         if !self.registered {
             return self.fail_unregistered();
         }
+        if let Some(action) = self.replay_timed_out(now) {
+            return action;
+        }
         let due = self.due_waits(now);
         if due.is_empty() {
             return self.replay();

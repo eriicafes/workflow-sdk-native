@@ -1037,6 +1037,15 @@
             "integer",
             "null"
           ]
+        },
+        "maxEvents": {
+          "description": "The most events the World lets the run record, when it reports it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1074,6 +1083,15 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "maxEvents": {
+          "description": "The most events the World lets the run record, on a write of the\nrun's lifecycle such as `run_started`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "moreEvents": {
           "description": "Reports that an in-band write's report of skipped slots is\nincomplete; the writer reads the log before relying on it.",
@@ -1918,7 +1936,7 @@
           ]
         },
         "maxEvents": {
-          "description": "The most events a run may record.",
+          "description": "The most events a run may record. It only lowers the World's own\nceiling (`maxEvents` on a log page or a `run_started` write), and\napplies alone when the World reports none.",
           "format": "uint32",
           "minimum": 0,
           "type": [

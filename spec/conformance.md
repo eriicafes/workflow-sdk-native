@@ -204,3 +204,10 @@ once its vectors are converted.
 | go-workflow `runtime_test.go` `TestFlowStopsRunningStepsInlineHalfwayToItsDeadline` | Delivery deadlines are go-workflow's own; the core uses `maxInlineStepsDuration`. |
 | go-workflow `runtime_test.go` `TestRunCanCancelItselfThroughAnInlineStep` | Cancellation in the core is a later topic. |
 | go-workflow `worlds/local` `recovery_test.go` `TestRecoveryReleasesOrphanedInlineSteps`, `sdk_recovery_test.go` `TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun` | Recovery deliveries are part of the run-level rules. |
+
+### Run-level rules
+
+| Test | Why |
+|---|---|
+| go-workflow `budget_test.go` `TestReplayTimeoutReadsItsEnvironmentVariable`, `TestReplayTimeoutRetriesReadsItsEnvironmentVariable` | Environment variables are the host's; it passes the budget in `Limits.replayTimeout`. |
+| go-workflow `worlds/vercel` `world_storage_events_test.go` `TestEventsListReportsTheRunsEventLimit` | A World's own test; the core reads `maxEvents` from the page. |

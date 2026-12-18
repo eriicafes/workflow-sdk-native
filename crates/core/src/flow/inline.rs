@@ -152,7 +152,7 @@ impl FlowDelivery {
             return self.write_inline_failure(now, &run, error.to_devalue().into_bytes(), false);
         }
         if run.started {
-            return self.invoke(run);
+            return self.invoke(now, run);
         }
         let kind = EventKind::StepStarted(StepStartedData {
             step_name: run.name.clone(),
@@ -168,11 +168,12 @@ impl FlowDelivery {
     /// Takes the result of an inline attempt's `step_started`.
     pub(super) fn inline_started(
         &mut self,
+        now: Timestamp,
         run: InlineRun,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
         match self.written(result) {
-            Ok(()) => self.invoke(run),
+            Ok(()) => self.invoke(now, run),
             Err(action) => action,
         }
     }
@@ -182,6 +183,7 @@ impl FlowDelivery {
         let State::RunningInline(run) = std::mem::replace(&mut self.state, State::ReadRun) else {
             unreachable!("only a flow running a step inline takes an outcome");
         };
+        self.resume_budget(now);
         let max_retries = self.max_retries(&run.name);
         // A retry is carried by a message sent now.
         match attempt_result(&run.name, run.attempt, max_retries, now, Some(now), outcome) {
@@ -245,7 +247,10 @@ impl FlowDelivery {
         }
     }
 
-    fn invoke(&mut self, run: InlineRun) -> Action {
+    /// Has the SDK run an inline attempt, whose time the replay budget does
+    /// not charge.
+    fn invoke(&mut self, now: Timestamp, run: InlineRun) -> Action {
+        self.pause_budget(now);
         let started_at = self
             .step_events(&run.id.0)
             .find(|event| matches!(event.kind, EventKind::StepStarted(_)))
