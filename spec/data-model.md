@@ -218,3 +218,48 @@ HTTP `status`: 400 and 422 `invalid_argument`, 404 `not_found`, 409, 410 and
 412 `conflict`, 425 `too_early`, 429 `resource_exhausted`, and `internal`
 otherwise. A `retryAfter` in seconds becomes milliseconds, and a
 `retryAfter` time becomes `retryAt`.
+
+### Vercel's World
+
+`crates/world-vercel` answers World calls against Vercel's World over HTTP,
+without the SDK: it is a sans-IO port of `@workflow/world-vercel`'s client.
+An `Operation` builds each request and reads each response, and the host
+sends them, sleeping when the operation asks. It maps calls and errors as
+the SDK's World interface above does, and speaks the World's wire:
+
+- `runs.get` is `GET /v2/runs/<id>` in CBOR. Event calls go through
+  `/v5/runs/<id>/events` for runs of spec version 9 and later and `/v4`
+  before; `events.list` and `events.get` take the client's spec version,
+  writes their event's.
+- A write is one frame (`u32` meta length, CBOR meta, `u32` body length,
+  raw payload) with the SDK's meta keys in the SDK's order, encoded as
+  `cbor-x` encodes them: times as tag 1 dates, the in-band fence as
+  `inBand` and `expectedSeqInBand`, the writer's event count as `maxSlot`,
+  hook fields as `hookToken` and the like. `events.createBatch` sends its
+  frames back to back to `.../events/batch`; an in-band batch's events take
+  the slots after the expected count, one each.
+- Reads return frame streams ending in an `_end` frame, whose `snapshot`
+  (or the `x-wf-snapshot-*` headers) gives the page's `inBandCount`.
+  Writes return a CBOR map with the event and its entities.
+- Errors map by status and body code as `errorForResponse` does, then as
+  the table above. A `409 run-already-started` is `run_already_started`, a
+  404 on `runs.get` is `run_not_found`, and a 404 with a code on
+  `hook_received` or `hook_disposed` is `hook_not_found`. A request that
+  got no response is `TRANSPORT` (`internal`), `TIMEOUT`
+  (`deadline_exceeded`) or `ABORTED` (`cancelled`).
+- Retries follow the SDK: reads retry 500, 502, 503 and 504 and broken
+  connections five times (500 ms doubling, at most 30 s, or the
+  `Retry-After`), and a full-log read resumes a cut stream after its last
+  event twice. Writes wait out a 429 for at most 30 s in all (15 minutes
+  for a step's outcome) and a `503 start-hook-run-pending` for 30 s from
+  the first attempt, both stopping 15 s before the configured deadline,
+  and retry transient failures (no response, 5xx, an unreadable body)
+  twice after 100 and 200 ms, never for an in-band write and only for the
+  event types the SDK retries. The SDK adds up to 50 ms of jitter to the
+  last; the client, having no randomness, adds none.
+
+Payload envelopes pass through as bytes: the core opens their `gzip` and
+`zstd` layers itself. The client sends no preload, so a `run_started`
+answers no events, and it uses only HTTP, where the SDK writes over the
+run's WebSocket when one is open. Fetching a run's encryption key
+(`runs.encryptionKey`) and queues answer `unimplemented`.

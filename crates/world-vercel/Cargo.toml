@@ -1,0 +1,20 @@
+[package]
+name = "workflow-native-world-vercel"
+description = "A sans-IO client of Vercel's World, @workflow/world-vercel's wire protocol, answering the protocol's World calls."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+workflow-native-protocol.workspace = true
+ciborium.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+
+[lints]
+workspace = true

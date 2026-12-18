@@ -14,6 +14,7 @@ workflow-native-protocol = { path = "crates/protocol" }
 workflow-native-core = { path = "crates/core" }
 workflow-native-ffi = { path = "crates/ffi", default-features = false }
 workflow-native-world-sim = { path = "crates/world-sim" }
+workflow-native-world-vercel = { path = "crates/world-vercel" }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
 cbor4ii = { version = "1", features = ["serde1", "use_std"] }

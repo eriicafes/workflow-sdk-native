@@ -901,4 +901,13 @@ tools read their absence as not measured.
 
 ## Open questions
 
-None.
+- **Worlds without `events.createBatch`.** The core writes a flow's events
+  with `events.createBatch`. The SDK writes them one at a time when its
+  World has no batch method (`supportsBatch` in
+  `spec9/in-band-writer.ts`), as world-sim, world-local and world-postgres
+  do not have one. The core needs a capability for it before it can run
+  on those Worlds.
+- **Vercel's World against the live service.** `crates/world-vercel` is
+  checked against the SDK's client code and its encoding, not against
+  Vercel's servers. Its WebSocket writes, preloads and the run key fetch
+  are not ported.

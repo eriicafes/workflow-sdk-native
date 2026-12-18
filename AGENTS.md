@@ -24,6 +24,9 @@ the core here replaces, and its tests are what the core is checked against.
 - `crates/world-sim`: the Workflow SDK's reference World, a port of
   `@workflow/world-sim`'s in-memory store answering the protocol's World
   calls, for tests and local runs. The World vectors pin it.
+- `crates/world-vercel`: a sans-IO client of Vercel's World, a port of
+  `@workflow/world-vercel`'s HTTP wire answering the protocol's World
+  calls. It builds requests and reads responses; the host sends them.
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
   native hosts, with its cbindgen header in `include/`. Symbols start with
   `wfn_`.
