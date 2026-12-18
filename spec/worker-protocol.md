@@ -76,9 +76,9 @@ functions from a module with no imports. One session holds one delivery:
   session holds no delivery. In wasm a panic traps instead.
 - Input buffers stay the caller's. The output belongs to the session and
   stays valid until its next call.
-- The C library is built with JSON and the wasm module without it, which
-  makes the module a third smaller. Build `workflow-native-wasm` with the
-  `json` feature for a module that speaks JSON too.
+- Both builds speak CBOR only unless built with the `json` feature
+  (`workflow-native-ffi` or `workflow-native-wasm`), for a host without a
+  CBOR codec or for debugging. JSON is a third of the wasm module's size.
 - Commands cross one per call. A call costs decoding its message and
   encoding the next, not the crossing, which takes nanoseconds, so batching
   them would save nothing.

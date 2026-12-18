@@ -46,6 +46,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
+cargo test -p workflow-native-ffi --features json
 cargo build -p workflow-native-ffi --release
 cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
 (cd hosts/go && go generate ./... && go vet ./... && go test ./...)   # after the wasm build

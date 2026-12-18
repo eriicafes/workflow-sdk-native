@@ -21,7 +21,7 @@ Then:
 (cd js && npm install && node probe-node.mjs && bun probe-node.mjs && node probe-workerd.mjs)
 ```
 
-The native measurements come from `cargo bench -p workflow-native-ffi`.
+The native measurements come from `cargo bench -p workflow-native-ffi --features json`.
 
 ## Measurements
 
