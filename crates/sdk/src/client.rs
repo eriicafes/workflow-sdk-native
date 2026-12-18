@@ -1,0 +1,433 @@
+//! Starting runs, reading their results and resuming hooks.
+
+use std::marker::PhantomData;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use workflow_native_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use workflow_native_core::protocol::event::{
+    EventKind, HookReceivedData, NewEvent, RunCreatedData,
+};
+use workflow_native_core::protocol::ids::RunId;
+use workflow_native_core::protocol::payload::Payload;
+use workflow_native_core::protocol::queue::{QueueMessage, RunInput};
+use workflow_native_core::protocol::status::Status;
+use workflow_native_core::protocol::world::{
+    EventsCreateInput, EventsCreateOptions, EventsCreateRunInput, WorldCall, WorldError,
+    WorldErrorCode, WorldResult,
+};
+use workflow_native_core::protocol::{SPEC_VERSION, entities};
+
+use crate::registry::Workflow;
+use crate::world::{World, world_error};
+use crate::{Error, executor};
+
+/// A client of a World: starts runs and resumes hooks.
+#[derive(Clone)]
+pub struct Client {
+    world: Arc<dyn World>,
+}
+
+impl Client {
+    /// Returns a client of a World.
+    pub fn new(world: impl World) -> Self {
+        Client::from_arc(Arc::new(world))
+    }
+
+    pub(crate) fn from_arc(world: Arc<dyn World>) -> Self {
+        Client { world }
+    }
+
+    /// Starts a run of a workflow.
+    pub async fn start<W: Workflow>(
+        &self,
+        workflow: W,
+        args: W::Args,
+    ) -> Result<Run<W::Output>, Error> {
+        let _ = workflow;
+        let text = W::encode_args(&args)?;
+        let run_id = self.start_text(W::NAME, text).await?;
+        Ok(self.run(run_id.0))
+    }
+
+    /// Returns a run to read.
+    pub fn run<T>(&self, run_id: impl Into<String>) -> Run<T> {
+        Run {
+            id: RunId(run_id.into()),
+            world: self.world.clone(),
+            _output: PhantomData,
+        }
+    }
+
+    /// Sends a payload to the hook that holds `token`, which resumes its
+    /// workflow.
+    pub async fn resume_hook<T: Serialize + ?Sized>(
+        &self,
+        token: &str,
+        payload: &T,
+    ) -> Result<(), Error> {
+        let text = crate::api::encode_payload(payload)?;
+        self.resume_hook_text(token, text)
+            .await
+            .map_err(world_failure)
+    }
+
+    /// Starts a run of the workflow `name` with an argument list as devalue
+    /// text, as the Workflow SDK's `start` does: it creates the run and
+    /// queues its first delivery, which creates the run itself when the
+    /// creation does not land.
+    async fn start_text(&self, name: &str, text: String) -> Result<RunId, Error> {
+        if executor::in_workflow() {
+            return Err(Error::new(
+                "workflow::start is called in workflow code; start runs from a step",
+            ));
+        }
+        let run_id = RunId(format!("wrun_{}", ulid()));
+        let deployment_id = self.world.deployment_id();
+        let keys = self.run_keys(&run_id, &deployment_id).await?;
+        let input = wrap(&text, keys.as_ref());
+        let data = RunCreatedData {
+            workflow_name: name.to_owned(),
+            input: input.clone(),
+            attributes: Default::default(),
+            deployment_id: deployment_id.clone(),
+            encryption_public_key: keys
+                .as_ref()
+                .map(|keys| base64_encode(&keys.public_key()))
+                .unwrap_or_default(),
+            execution_context: Default::default(),
+            start_hook: None,
+            allow_reserved_attributes: false,
+        };
+        let message = QueueMessage {
+            run_id: run_id.clone(),
+            workflow_name: name.to_owned(),
+            idempotency_key: run_id.0.clone(),
+            deployment_id: deployment_id.clone(),
+            run_spec_version: SPEC_VERSION,
+            run_input: Some(RunInput {
+                input,
+                deployment_id,
+                workflow_name: name.to_owned(),
+                spec_version: SPEC_VERSION,
+                encryption_public_key: data.encryption_public_key.clone(),
+                environment: self.world.environment(),
+                ..RunInput::default()
+            }),
+            ..QueueMessage::default()
+        };
+        let create = WorldCall::EventsCreateRun(EventsCreateRunInput {
+            run_id: run_id.clone(),
+            data,
+            from_run_started: false,
+        });
+        let (created, queued) = tokio::join!(
+            self.world.call(create),
+            self.world.call(WorldCall::Queue(Box::new(message)))
+        );
+        queued.map_err(world_failure)?;
+        match created {
+            // The queued delivery's run_started creates the run when the
+            // creation failed for now, or created it first.
+            Err(error) if !retryable(&error) && error.code != WorldErrorCode::Conflict => {
+                Err(world_failure(error))
+            }
+            _ => Ok(run_id),
+        }
+    }
+
+    /// Resumes a hook with a payload as devalue text, as the Workflow SDK's
+    /// `resumeHook` does: it appends the hook's `hook_received` and queues
+    /// its run's orchestrator.
+    pub(crate) async fn resume_hook_text(
+        &self,
+        token: &str,
+        text: String,
+    ) -> Result<(), WorldError> {
+        let hook = self.world.hook_by_token(token).await?;
+        let keys = self
+            .run_keys(&hook.run_id, &hook.resume_context.deployment_id)
+            .await
+            .map_err(|error| world_error(WorldErrorCode::Internal, error.to_string()))?;
+        let event = NewEvent {
+            kind: EventKind::HookReceived(HookReceivedData {
+                payload: Some(wrap(&text, keys.as_ref())),
+                workflow_name: hook.resume_context.workflow_name.clone(),
+                token: hook.token.clone(),
+            }),
+            correlation_id: hook.hook_id.0.clone(),
+            occurred_at: None,
+            spec_version: SPEC_VERSION,
+        };
+        let create = EventsCreateInput {
+            run_id: hook.run_id.clone(),
+            event,
+            options: EventsCreateOptions::default(),
+        };
+        self.world.call(WorldCall::EventsCreate(create)).await?;
+        let mut message = QueueMessage {
+            run_id: hook.run_id.clone(),
+            workflow_name: hook.resume_context.workflow_name.clone(),
+            run_spec_version: SPEC_VERSION,
+            ..QueueMessage::default()
+        };
+        if self.world.capabilities().deployment_affinity {
+            message.deployment_id = hook.resume_context.deployment_id.clone();
+        }
+        self.world.call(WorldCall::Queue(Box::new(message))).await?;
+        Ok(())
+    }
+
+    async fn run_keys(
+        &self,
+        run_id: &RunId,
+        deployment_id: &str,
+    ) -> Result<Option<RunKeys>, Error> {
+        let call = WorldCall::EncryptionKey {
+            run_id: run_id.clone(),
+            deployment_id: deployment_id.to_owned(),
+        };
+        match self.world.call(call).await {
+            Ok(WorldResult::EncryptionKey(Some(Payload(key)))) => {
+                let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| {
+                    Error::new(format!("the run's key is {} bytes, not 32", key.len()))
+                })?;
+                Ok(Some(RunKeys::new(&key)))
+            }
+            Ok(_) => Ok(None),
+            Err(error) if error.code == WorldErrorCode::Unimplemented => Ok(None),
+            Err(error) => Err(world_failure(error)),
+        }
+    }
+}
+
+/// A run of a workflow that returns `T`.
+pub struct Run<T> {
+    id: RunId,
+    world: Arc<dyn World>,
+    _output: PhantomData<fn() -> T>,
+}
+
+impl<T> Clone for Run<T> {
+    fn clone(&self) -> Self {
+        Run {
+            id: self.id.clone(),
+            world: self.world.clone(),
+            _output: PhantomData,
+        }
+    }
+}
+
+/// Where a run is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStatus {
+    /// Queued, not started.
+    Pending,
+    /// Started.
+    Running,
+    /// Returned.
+    Completed,
+    /// Failed.
+    Failed,
+    /// Cancelled.
+    Cancelled,
+}
+
+impl<T: DeserializeOwned> Run<T> {
+    /// The run's ID.
+    pub fn id(&self) -> &str {
+        &self.id.0
+    }
+
+    /// Reads the run's status.
+    pub async fn status(&self) -> Result<RunStatus, Error> {
+        Ok(status(&self.read().await?))
+    }
+
+    /// Waits for the run to end and returns its result: what the workflow
+    /// returned, or the error it failed with.
+    pub async fn result(&self) -> Result<T, Error> {
+        let mut delay = Duration::from_millis(50);
+        loop {
+            match self.read().await {
+                Ok(run) => match status(&run) {
+                    RunStatus::Completed => return self.output(&run).await,
+                    RunStatus::Failed => {
+                        let text = self.open(run.error.as_ref(), &run).await?;
+                        return Err(match text {
+                            Some(text) => Error::from_devalue(&text),
+                            None => Error::new(format!("run {} failed", self.id)),
+                        });
+                    }
+                    RunStatus::Cancelled => {
+                        return Err(Error::named(
+                            "WorkflowRunCancelledError",
+                            format!("run {} was cancelled", self.id),
+                        ));
+                    }
+                    RunStatus::Pending | RunStatus::Running => {}
+                },
+                // A run whose creation did not land yet.
+                Err(error) if error.name() == "WorkflowRunNotFoundError" => {}
+                Err(error) => return Err(error),
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_secs(1));
+        }
+    }
+
+    async fn read(&self) -> Result<entities::Run, Error> {
+        let call = WorldCall::RunsGet {
+            run_id: self.id.clone(),
+        };
+        match self.world.call(call).await {
+            Ok(WorldResult::Run(run)) => Ok(*run),
+            Ok(other) => Err(Error::new(format!("runs.get answered {other:?}"))),
+            Err(error) if error.code == WorldErrorCode::NotFound => Err(Error::named(
+                "WorkflowRunNotFoundError",
+                format!("run {} not found", self.id),
+            )),
+            Err(error) => Err(world_failure(error)),
+        }
+    }
+
+    async fn output(&self, run: &entities::Run) -> Result<T, Error> {
+        let text = self.open(run.output.as_ref(), run).await?;
+        Ok(crate::devalue::from_str(text.as_deref().unwrap_or("-1"))?)
+    }
+
+    async fn open(
+        &self,
+        payload: Option<&Payload>,
+        run: &entities::Run,
+    ) -> Result<Option<String>, Error> {
+        let Some(payload) = payload else {
+            return Ok(None);
+        };
+        let client = Client::from_arc(self.world.clone());
+        let keys = if run.encryption_public_key.is_empty() {
+            None
+        } else {
+            client.run_keys(&run.run_id, &run.deployment_id).await?
+        };
+        let text = envelope::open(&payload.0, keys.as_ref())
+            .map_err(|error| Error::new(format!("open the run's payload: {error}")))?;
+        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+    }
+}
+
+/// Starts a run of a workflow on the default World: the World of the
+/// running step, or else the one [`set_world`] or the first
+/// [`Worker`](crate::Worker) set.
+pub async fn start<W: Workflow>(workflow: W, args: W::Args) -> Result<Run<W::Output>, Error> {
+    default_client()?.start(workflow, args).await
+}
+
+/// Sends a payload to a hook on the default World (see [`start`]).
+pub async fn resume_hook<T: Serialize + ?Sized>(token: &str, payload: &T) -> Result<(), Error> {
+    default_client()?.resume_hook(token, payload).await
+}
+
+/// Sets the World [`start`] and [`resume_hook`] use.
+pub fn set_world(world: impl World) {
+    set_default_world(Arc::new(world), true);
+}
+
+static DEFAULT_WORLD: RwLock<Option<Arc<dyn World>>> = RwLock::new(None);
+
+pub(crate) fn set_default_world(world: Arc<dyn World>, replace: bool) {
+    let mut default = DEFAULT_WORLD
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if replace || default.is_none() {
+        *default = Some(world);
+    }
+}
+
+fn default_client() -> Result<Client, Error> {
+    if let Some(world) = crate::step::world() {
+        return Ok(Client::from_arc(world));
+    }
+    let default = DEFAULT_WORLD
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    default
+        .clone()
+        .map(Client::from_arc)
+        .ok_or_else(|| Error::new("no World is set: call workflow::set_world or create a Worker"))
+}
+
+fn status(run: &entities::Run) -> RunStatus {
+    match run.status {
+        Status::Pending => RunStatus::Pending,
+        Status::Running => RunStatus::Running,
+        Status::Completed => RunStatus::Completed,
+        Status::Failed => RunStatus::Failed,
+        Status::Cancelled => RunStatus::Cancelled,
+    }
+}
+
+/// Wraps devalue text in the payload envelope, as the core wraps the
+/// payloads of runs of the current spec version.
+fn wrap(text: &str, keys: Option<&RunKeys>) -> Payload {
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).expect("the system has no randomness");
+    let encryption = keys.map_or(Encryption::None, Encryption::Run);
+    Payload(envelope::wrap(
+        text.as_bytes(),
+        Compression::Zstd,
+        encryption,
+        &mut Entropy::new(seed),
+    ))
+}
+
+fn retryable(error: &WorldError) -> bool {
+    matches!(
+        error.code,
+        WorldErrorCode::Internal
+            | WorldErrorCode::DeadlineExceeded
+            | WorldErrorCode::ResourceExhausted
+            | WorldErrorCode::Cancelled
+    )
+}
+
+fn world_failure(error: WorldError) -> Error {
+    Error::new(format!("{:?}: {}", error.code, error.message))
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Returns a new ULID: 48 bits of the time in milliseconds and 80 random
+/// bits, in Crockford's base32.
+pub(crate) fn ulid() -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let time = crate::runtime::now().0.max(0) as u128;
+    let mut random = [0u8; 10];
+    getrandom::fill(&mut random).expect("the system has no randomness");
+    let mut value = time << 80;
+    for (index, byte) in random.iter().enumerate() {
+        value |= (*byte as u128) << (8 * (9 - index));
+    }
+    (0..26)
+        .rev()
+        .map(|digit| ALPHABET[((value >> (5 * digit)) & 31) as usize] as char)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ulids_hold_their_time() {
+        let id = ulid();
+        assert_eq!(id.len(), 26);
+        let created = workflow_native_core::seed::ulid_time(&id).unwrap();
+        assert!((created - crate::runtime::now().0).abs() < 1000);
+    }
+}

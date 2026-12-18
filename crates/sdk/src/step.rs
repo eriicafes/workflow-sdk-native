@@ -1,0 +1,169 @@
+//! What step code reads about its step.
+//!
+//! A step function is a regular function: called outside a workflow it runs
+//! its body, and these functions report no step. Called by a worker for
+//! one of its step's attempts, they describe the attempt.
+
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::SystemTime;
+
+use workflow_native_core::delivery::Delivery;
+use workflow_native_core::protocol::worker::{
+    Command, CommandReply, StepCommand, StepInvocation, StepOutcome,
+};
+
+use crate::Error;
+use crate::api::system_time;
+use crate::executor::{encoded, panic_message, text};
+use crate::registry::{StepEntry, StepReturn};
+use crate::world::World;
+
+/// What step code reads about its attempt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepMetadata {
+    /// The step's ID.
+    pub step_id: String,
+    /// The step's registered name.
+    pub step_name: String,
+    /// This attempt, from 1.
+    pub attempt: u32,
+    /// The most attempts the step gets.
+    pub max_attempts: u32,
+    /// When the step's first attempt started.
+    pub started_at: SystemTime,
+    /// The step's run.
+    pub run_id: String,
+    /// The run's workflow.
+    pub workflow_name: String,
+    /// The first run of the run's lineage.
+    pub root_run_id: String,
+}
+
+/// Returns the running step's ID, or an empty string outside a step.
+pub fn id() -> String {
+    metadata()
+        .map(|metadata| metadata.step_id)
+        .unwrap_or_default()
+}
+
+/// Returns the running step's metadata, or `None` outside a step.
+pub fn metadata() -> Option<StepMetadata> {
+    STEP.try_with(|step| {
+        let invocation = &step.invocation;
+        StepMetadata {
+            step_id: invocation.step_id.0.clone(),
+            step_name: invocation.step_name.clone(),
+            attempt: invocation.attempt,
+            max_attempts: invocation.max_attempts,
+            started_at: system_time(invocation.started_at.0),
+            run_id: invocation.run.run_id.0.clone(),
+            workflow_name: invocation.run.workflow_name.clone(),
+            root_run_id: invocation.run.root_run_id.0.clone(),
+        }
+    })
+    .ok()
+}
+
+/// The step a task runs an attempt of.
+pub(crate) struct StepScope {
+    pub(crate) invocation: StepInvocation,
+    pub(crate) world: Arc<dyn World>,
+    pub(crate) delivery: Arc<Mutex<Delivery>>,
+}
+
+tokio::task_local! {
+    pub(crate) static STEP: Arc<StepScope>;
+}
+
+/// Returns the World of the running step.
+pub(crate) fn world() -> Option<Arc<dyn World>> {
+    STEP.try_with(|step| step.world.clone()).ok()
+}
+
+/// Runs an attempt of a step and returns how it ended. A panic fails the
+/// attempt, which is retried as any error is.
+pub(crate) async fn run(
+    entry: &'static StepEntry,
+    invocation: StepInvocation,
+    world: Arc<dyn World>,
+    delivery: Arc<Mutex<Delivery>>,
+) -> StepOutcome {
+    let input = text(&invocation.input);
+    let scope = Arc::new(StepScope {
+        invocation,
+        world,
+        delivery,
+    });
+    let returned = STEP
+        .scope(scope, CatchUnwind((entry.run)(input)))
+        .await
+        .unwrap_or_else(|panic| StepReturn::Err(Error::new(panic)));
+    match returned {
+        StepReturn::Ok(output) => StepOutcome::Completed {
+            output: encoded(output),
+        },
+        StepReturn::Err(error) => StepOutcome::Failed {
+            error: encoded(error.to_devalue()),
+            message: error.to_string(),
+            fatal: error.is_fatal(),
+            retry_after: error
+                .retry_delay()
+                .map(|delay| crate::error::timestamp(SystemTime::now() + delay)),
+        },
+    }
+}
+
+/// Sends a step's attribute write and makes the World call it answers with.
+///
+/// # Panics
+///
+/// Outside workflow and step code.
+pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
+    let (step, delivery, world) = STEP
+        .try_with(|step| {
+            (
+                step.invocation.step_id.clone(),
+                step.delivery.clone(),
+                step.world.clone(),
+            )
+        })
+        .expect("workflow::set_attributes is called outside workflow and step code");
+    let reply = delivery
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .step_command(StepCommand {
+            step_id: step,
+            command,
+        })
+        .map_err(|error| Error::new(error.to_string()))?;
+    match reply {
+        CommandReply::Call { call } => world
+            .call(*call)
+            .await
+            .map(|_| ())
+            .map_err(|error| Error::new(error.message)),
+        CommandReply::Rejected { message } => Err(Error::new(message)),
+        CommandReply::Ok => Ok(()),
+        other => Err(Error::new(format!("unexpected reply {other:?}"))),
+    }
+}
+
+/// Catches a panic of the future it polls.
+struct CatchUnwind<F>(F);
+
+impl<F: Future + Unpin> Future for CatchUnwind<F> {
+    type Output = Result<F::Output, String>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let future = &mut self.0;
+        match std::panic::catch_unwind(AssertUnwindSafe(|| Pin::new(future).poll(cx))) {
+            Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(panic) => Poll::Ready(Err(panic_message(panic.as_ref()))),
+        }
+    }
+}

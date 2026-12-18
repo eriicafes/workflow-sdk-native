@@ -1,0 +1,43 @@
+[package]
+name = "workflow-sdk-rs"
+description = "The Workflow SDK for Rust: durable workflows and steps on the Workflow SDK's native core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "workflow"
+
+[features]
+default = []
+# An in-memory World for tests: world-sim's store and an in-process queue.
+testing = ["dep:workflow-native-world-sim"]
+# Client builds: #[workflow] keeps only each workflow's name and
+# signature, so a crate that starts workflows compiles no workflow code.
+client = ["workflow-sdk-rs-macros/client"]
+# Conversions for anyhow's errors.
+anyhow = ["dep:anyhow"]
+
+[dependencies]
+workflow-native-core.workspace = true
+workflow-native-protocol.workspace = true
+workflow-native-world-sim = { workspace = true, optional = true }
+workflow-sdk-rs-macros.workspace = true
+anyhow = { version = "1", optional = true }
+base64.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+getrandom = "0.3"
+linkme = "0.3"
+serde.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tracing = "0.1"
+
+[dev-dependencies]
+workflow-sdk-rs = { path = ".", features = ["testing"] }
+serde_bytes = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

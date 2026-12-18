@@ -82,6 +82,14 @@ impl SimWorld {
         }
     }
 
+    /// Returns the live hook that holds `token`, as `hooks.getByToken`
+    /// reads it.
+    pub fn hook_by_token(&self, token: &str) -> Option<&Hook> {
+        self.token_owners
+            .get(token)
+            .and_then(|hook| self.hooks.get(hook))
+    }
+
     /// The capabilities the World declares, as `@workflow/world-sim` does:
     /// it fences in-band writes. It serves no `events.createBatch`, so the
     /// core writes events one at a time against it.

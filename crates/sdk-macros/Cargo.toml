@@ -1,0 +1,23 @@
+[package]
+name = "workflow-sdk-rs-macros"
+description = "The attribute macros of workflow-sdk-rs: #[workflow], #[step] and #[derive(StepError)]."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+
+[features]
+# Leaves workflow bodies out: see the workflow crate's client feature.
+client = []
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,115 @@
+//! The Workflow SDK for Rust: durable workflows and steps on the Workflow
+//! SDK's native core.
+//!
+//! A workflow is an async function that orchestrates steps; a step is an
+//! async function that does the work. Each step's result is recorded, so a
+//! workflow survives restarts and deploys, retries steps that fail, and
+//! sleeps for days at no cost. Runs are stored as the Workflow SDK stores
+//! them, so its web UI and Vercel's dashboard show Rust runs too.
+//!
+//! ```ignore
+//! use workflow::{step, workflow};
+//!
+//! #[step(max_retries = 5)]
+//! async fn charge_card(order_id: String, amount: u64) -> anyhow::Result<String> {
+//!     Ok(payments::charge(&order_id, amount).await?)
+//! }
+//!
+//! #[workflow]
+//! async fn place_order(order_id: String, amount: u64) -> anyhow::Result<String> {
+//!     let charge = charge_card(order_id, amount).await?;
+//!     workflow::sleep(std::time::Duration::from_secs(60 * 60 * 24)).await;
+//!     Ok(charge)
+//! }
+//!
+//! # async fn main() -> Result<(), workflow::Error> {
+//! let worker = workflow::Worker::new(workflow::testing::TestWorld::new());
+//! tokio::spawn({ let worker = worker.clone(); async move { worker.run().await } });
+//! let run = place_order.start("order_1".into(), 100).await?;
+//! let charge = run.result().await?;
+//! # Ok(()) }
+//! ```
+//!
+//! # Workflows
+//!
+//! `#[workflow]` turns an async function into a value that implements
+//! [`Workflow`]. Start it with its `start` method, which takes the
+//! function's arguments, or with [`start`] or [`Client::start`], which take
+//! them as one value: the argument itself for one, `()` for none and a
+//! tuple for more. Its name is `workflow//<module path>//<function>`.
+//!
+//! Workflow code replays from its start on every delivery, so it must
+//! reach the same steps, sleeps and hooks in the same order every time.
+//! Read the time with [`now`], draw randomness with [`random`],
+//! [`random_bytes`] and [`uuid`], and run futures concurrently with
+//! [`future::join`], [`future::select`] and the other combinators in
+//! [`future`], which poll in a fixed order. Never spawn tasks, read the
+//! system clock or use `futures::select!`, which picks at random.
+//!
+//! # Steps
+//!
+//! `#[step]` keeps a function as it is: called outside a workflow, it runs
+//! its body. Called in workflow code, it schedules the step at once, which
+//! fixes its place in the run, and returns a future of its recorded
+//! result. A worker runs it, on tokio, with its retries: 3 by default, or
+//! `#[step(max_retries = N)]`. [`step::metadata`] describes the attempt.
+//!
+//! A step that returns `Result<T, E>` hands its recorded failure back to the
+//! workflow as an `E`, so `E` must implement `From<workflow::Error>`:
+//! `anyhow::Error`, `Box<dyn Error + Send + Sync>`, `String`,
+//! `std::io::Error` and [`Error`] do, and an enum does with a variant that
+//! holds a [`Error`] and `#[derive(StepError)]` or thiserror's `#[from]`.
+//! A step that returns a plain value fails the run when it fails for good.
+//! Return [`fatal`] to fail without retrying, and [`retry_after`] to retry
+//! after a delay; either is found anywhere in the error's source chain.
+//! A panic fails the attempt.
+//!
+//! Arguments and results are serialized with serde as the Workflow SDK
+//! stores values ([`devalue`]), so they must be owned types that implement
+//! `Serialize` and `DeserializeOwned`.
+//!
+//! # Workers
+//!
+//! A [`Worker`] runs the deliveries of a World: every workflow and step
+//! linked into the binary, found at link time, or those [`Runners`] lists.
+//! A crate of workflows that the binary never names is dropped by the
+//! linker; `use my_workflows as _;` keeps it.
+//!
+//! The `testing` feature has an in-memory World ([`testing::TestWorld`]).
+//!
+//! # Client builds
+//!
+//! A binary that only starts workflows can leave their bodies out: with the
+//! `client` feature, `#[workflow]` keeps only each workflow's name and
+//! signature. Features are shared by every crate of a build, so a binary
+//! that also runs workflows leaves it off.
+
+pub mod devalue;
+pub mod future;
+pub mod step;
+pub mod world;
+
+mod api;
+mod client;
+mod error;
+mod executor;
+mod registry;
+mod runtime;
+
+#[cfg(feature = "testing")]
+pub mod testing;
+
+#[doc(hidden)]
+#[path = "private.rs"]
+pub mod __private;
+
+pub use api::{
+    Hook, HookOptions, Sleep, WorkflowMetadata, create_hook, create_hook_with, metadata, now,
+    random, random_bytes, set_attributes, sleep, sleep_until, uuid,
+};
+pub use client::{Client, Run, RunStatus, resume_hook, set_world, start};
+pub use error::{Error, fatal, retry_after};
+pub use registry::{DuplicateName, Runners, StepEntry, Workflow};
+pub use runtime::Worker;
+pub use workflow_native_core::protocol::worker::Limits;
+pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

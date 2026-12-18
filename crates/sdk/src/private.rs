@@ -1,0 +1,330 @@
+//! What the macros expand to. Not public API.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy};
+
+use crate::Error;
+use crate::executor::{self, encoded, text, with_replay};
+
+pub use crate::devalue::{Arguments, Error as DevalueError, from_str};
+pub use crate::registry::{STEPS, StepEntry, StepReturn, WORKFLOWS, WorkflowEntry, WorkflowFuture};
+pub use crate::world::BoxFuture;
+pub use linkme;
+
+/// Reports whether the current thread runs workflow code.
+pub fn in_workflow() -> bool {
+    executor::in_workflow()
+}
+
+/// The success and error types of a `Result`, under any alias.
+pub trait Outcome {
+    /// The success type.
+    type Ok;
+    /// The error type.
+    type Err;
+}
+
+impl<T, E> Outcome for Result<T, E> {
+    type Ok = T;
+    type Err = E;
+}
+
+/// A step's output as a step attempt returns it.
+pub fn step_ok<T: Serialize + ?Sized>(value: &T) -> StepReturn {
+    match crate::devalue::to_string(value) {
+        Ok(text) => StepReturn::Ok(text),
+        Err(error) => StepReturn::Err(serialization_error(
+            "Failed to serialize step return value",
+            error,
+        )),
+    }
+}
+
+/// A workflow's output as a replay returns it.
+pub fn workflow_ok<T: Serialize + ?Sized>(value: &T) -> Result<String, String> {
+    crate::devalue::to_string(value).map_err(|error| {
+        serialization_error("Failed to serialize workflow return value", error).to_devalue()
+    })
+}
+
+/// A workflow's arguments that did not decode, as its failure.
+pub fn workflow_arguments_error(error: DevalueError) -> String {
+    serialization_error("Failed to deserialize workflow arguments", error).to_devalue()
+}
+
+/// A step's arguments that did not decode, as its failure.
+pub fn step_arguments_error(error: DevalueError) -> StepReturn {
+    StepReturn::Err(serialization_error(
+        "Failed to deserialize step arguments",
+        error,
+    ))
+}
+
+/// A workflow's error as a replay returns it.
+pub fn workflow_err(error: Error) -> String {
+    error.to_devalue()
+}
+
+/// The call of a step function: in workflow code, the scheduled step's
+/// result; anywhere else, the function's body.
+pub enum StepCall<B, R> {
+    /// The step scheduled in workflow code.
+    Scheduled(Pin<Box<dyn Future<Output = R> + Send>>),
+    /// The body, run in place.
+    Body(Pin<Box<B>>),
+}
+
+impl<B: Future<Output = R>, R> Future for StepCall<B, R> {
+    type Output = R;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<R> {
+        match self.get_mut() {
+            StepCall::Scheduled(future) => future.as_mut().poll(cx),
+            StepCall::Body(future) => future.as_mut().poll(cx),
+        }
+    }
+}
+
+/// Schedules a step whose function returns a `Result`: a recorded failure
+/// converts into the function's error type.
+pub fn schedule_result<R>(
+    name: &'static str,
+    arguments: Result<String, DevalueError>,
+) -> Pin<Box<dyn Future<Output = R> + Send>>
+where
+    R: Outcome + From<Result<<R as Outcome>::Ok, <R as Outcome>::Err>> + Send + 'static,
+    R::Ok: DeserializeOwned,
+    R::Err: From<Error>,
+{
+    let scheduled = schedule(name, arguments);
+    Box::pin(async move {
+        let result = match scheduled.await {
+            Ok(output) => crate::devalue::from_str::<R::Ok>(&output).map_err(|error| {
+                R::Err::from(serialization_error(
+                    "Failed to deserialize step return value",
+                    error,
+                ))
+            }),
+            Err(error) => Err(R::Err::from(error)),
+        };
+        R::from(result)
+    })
+}
+
+/// Schedules a step whose function returns a value: a recorded failure
+/// fails the run, as an error the workflow does not catch.
+pub fn schedule_value<T>(
+    name: &'static str,
+    arguments: Result<String, DevalueError>,
+) -> Pin<Box<dyn Future<Output = T> + Send>>
+where
+    T: DeserializeOwned + Send + 'static,
+{
+    let scheduled = schedule(name, arguments);
+    Box::pin(async move {
+        let error = match scheduled.await {
+            Ok(output) => match crate::devalue::from_str::<T>(&output) {
+                Ok(value) => return value,
+                Err(error) => serialization_error("Failed to deserialize step return value", error),
+            },
+            Err(error) => error,
+        };
+        with_replay(|replay| replay.fail(error.to_devalue()));
+        crate::api::halt().await;
+        unreachable!("a halted replay never resumes")
+    })
+}
+
+/// Sends a step's `ScheduleStep` and returns the future of its result.
+fn schedule(
+    name: &'static str,
+    arguments: Result<String, DevalueError>,
+) -> impl Future<Output = Result<String, Error>> + Send + 'static {
+    let command = match arguments {
+        Ok(input) => Command::ScheduleStep {
+            name: name.to_owned(),
+            input: encoded(input),
+            inline: InlinePolicy::Auto,
+            input_error: None,
+        },
+        // The core records the step as failed with the error, as the SDK
+        // does.
+        Err(error) => Command::ScheduleStep {
+            name: name.to_owned(),
+            input: encoded(String::new()),
+            inline: InlinePolicy::Auto,
+            input_error: Some(encoded(
+                serialization_error("Failed to serialize step arguments", error).to_devalue(),
+            )),
+        },
+    };
+    let step = with_replay(|replay| match replay.command(command) {
+        Some(CommandReply::StepScheduled { step_id }) => Some(step_id),
+        _ => None,
+    })
+    .flatten();
+    async move {
+        let Some(step) = step else {
+            crate::api::halt().await;
+            unreachable!("a halted replay never resumes")
+        };
+        let result = std::future::poll_fn(|cx| {
+            match with_replay(|replay| replay.step_result(&step, cx)).flatten() {
+                Some(result) => Poll::Ready(result),
+                None => Poll::Pending,
+            }
+        })
+        .await;
+        result
+            .map(|output| text(&output))
+            .map_err(|error| Error::from_devalue(&text(&error)))
+    }
+}
+
+fn serialization_error(message: &str, cause: DevalueError) -> Error {
+    Error::named("SerializationError", message).with_cause(Error::new(cause.to_string()))
+}
+
+/// Converts a returned error to a recorded one, whatever its type: the
+/// macros call `(&&&&Encode(&error)).encode_error()`, which picks the most
+/// specific conversion the error's type has.
+pub mod encode {
+    use std::fmt::Display;
+
+    use crate::Error;
+
+    /// An error to convert.
+    pub struct Encode<'a, E: ?Sized>(pub &'a E);
+
+    /// An error type that derives `StepError`: the variant holding a
+    /// `workflow::Error` converts to it whatever the type's `source()`.
+    pub trait HoldsError {
+        /// Returns the held `workflow::Error`, when this value holds one.
+        fn held_error(&self) -> Option<&Error>;
+    }
+
+    /// A `StepError` type.
+    pub trait EncodeHeld {
+        /// Converts the error.
+        fn encode_error(&self) -> Error;
+    }
+
+    impl<E: HoldsError + std::error::Error + 'static> EncodeHeld for &&&Encode<'_, E> {
+        fn encode_error(&self) -> Error {
+            match self.0.held_error() {
+                Some(error) => error.clone(),
+                None => Error::from_dyn(self.0),
+            }
+        }
+    }
+
+    /// `Box<dyn Error>`, whose source chain is read.
+    pub trait EncodeBoxed {
+        /// Converts the error.
+        fn encode_error(&self) -> Error;
+    }
+
+    impl EncodeBoxed for &&&Encode<'_, Box<dyn std::error::Error + Send + Sync>> {
+        fn encode_error(&self) -> Error {
+            Error::from_dyn(self.0.as_ref())
+        }
+    }
+
+    impl EncodeBoxed for &&&Encode<'_, Box<dyn std::error::Error>> {
+        fn encode_error(&self) -> Error {
+            Error::from_dyn(self.0.as_ref())
+        }
+    }
+
+    /// `anyhow::Error`, whose chain is read.
+    #[cfg(feature = "anyhow")]
+    pub trait EncodeAnyhow {
+        /// Converts the error.
+        fn encode_error(&self) -> Error;
+    }
+
+    #[cfg(feature = "anyhow")]
+    impl EncodeAnyhow for &&&Encode<'_, anyhow::Error> {
+        fn encode_error(&self) -> Error {
+            let error: &(dyn std::error::Error + Send + Sync + 'static) = self.0.as_ref();
+            Error::from_dyn(error)
+        }
+    }
+
+    /// A `std::error::Error`, whose source chain is read.
+    pub trait EncodeStd {
+        /// Converts the error.
+        fn encode_error(&self) -> Error;
+    }
+
+    impl<E: std::error::Error + 'static> EncodeStd for &&Encode<'_, E> {
+        fn encode_error(&self) -> Error {
+            Error::from_dyn(self.0)
+        }
+    }
+
+    /// Any error that displays, such as a `String`.
+    pub trait EncodeDisplay {
+        /// Converts the error.
+        fn encode_error(&self) -> Error;
+    }
+
+    impl<E: Display + ?Sized> EncodeDisplay for &Encode<'_, E> {
+        fn encode_error(&self) -> Error {
+            Error::new(self.0.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+// The extra borrows pick the conversion, as the macros' calls do.
+#[allow(clippy::needless_borrow)]
+mod tests {
+    use super::encode::*;
+
+    #[test]
+    fn errors_convert_by_their_type() {
+        let boxed: Box<dyn std::error::Error + Send + Sync> =
+            crate::fatal(crate::Error::new("x")).into();
+        assert!((&&&&Encode(&boxed)).encode_error().is_fatal());
+        let io = std::io::Error::other("disk");
+        assert_eq!((&&&&Encode(&io)).encode_error().message(), "disk");
+        let text = String::from("plain");
+        assert_eq!((&&&&Encode(&text)).encode_error().message(), "plain");
+    }
+
+    #[derive(Debug)]
+    enum Held {
+        Failed(crate::Error),
+        Other,
+    }
+
+    impl std::fmt::Display for Held {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("held")
+        }
+    }
+
+    impl std::error::Error for Held {}
+
+    impl HoldsError for Held {
+        fn held_error(&self) -> Option<&crate::Error> {
+            match self {
+                Held::Failed(error) => Some(error),
+                Held::Other => None,
+            }
+        }
+    }
+
+    #[test]
+    fn held_errors_keep_their_marks_without_a_source() {
+        let held = Held::Failed(crate::fatal(crate::Error::new("x")));
+        assert!((&&&&Encode(&held)).encode_error().is_fatal());
+        assert_eq!((&&&&Encode(&Held::Other)).encode_error().message(), "held");
+    }
+}

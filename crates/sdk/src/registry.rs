@@ -1,0 +1,187 @@
+//! The workflows and steps a worker runs.
+//!
+//! `#[workflow]` and `#[step]` add each function to link-time lists, so a
+//! [`Worker`](crate::Worker) runs every workflow and step linked into the
+//! binary. A crate the binary links but never names is left out by the
+//! linker; `use my_workflows as _;` keeps it. [`Runners`] lists them by
+//! hand instead.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+
+use serde::de::DeserializeOwned;
+use workflow_native_core::protocol::worker::{RegisteredStep, Registry};
+
+use crate::Error;
+use crate::world::BoxFuture;
+
+/// A workflow function: `#[workflow]` turns one into a unit value that
+/// implements this trait.
+pub trait Workflow: Copy + Send + Sync + 'static {
+    /// The workflow's arguments: `()` for none, the argument itself for
+    /// one, and a tuple for more.
+    type Args: Send;
+    /// What the workflow returns when it succeeds.
+    type Output: DeserializeOwned + Send + 'static;
+    /// The workflow's name, `workflow//<module path>//<function>`.
+    const NAME: &'static str;
+
+    /// Returns the argument list as devalue text.
+    #[doc(hidden)]
+    fn encode_args(args: &Self::Args) -> Result<String, crate::devalue::Error>;
+
+    /// Returns the workflow's runner, which client builds lack.
+    #[doc(hidden)]
+    fn entry(self) -> Option<&'static WorkflowEntry>;
+}
+
+/// The future of one replay of a workflow: its return value or its error,
+/// as devalue text.
+#[doc(hidden)]
+pub type WorkflowFuture = Pin<Box<dyn Future<Output = Result<String, String>>>>;
+
+/// A registered workflow.
+#[doc(hidden)]
+pub struct WorkflowEntry {
+    /// The workflow's name.
+    pub name: &'static str,
+    /// Starts a replay with the run's argument list, as devalue text.
+    pub run: fn(String) -> WorkflowFuture,
+}
+
+/// How a step attempt returned.
+#[doc(hidden)]
+pub enum StepReturn {
+    /// Its return value as devalue text.
+    Ok(String),
+    /// Its error.
+    Err(Error),
+}
+
+/// A registered step.
+#[doc(hidden)]
+pub struct StepEntry {
+    /// The step's name.
+    pub name: &'static str,
+    /// Retries after the first attempt; the SDK's 3 when unset.
+    pub max_retries: Option<u32>,
+    /// Runs an attempt with the step's argument list, as devalue text.
+    pub run: fn(String) -> BoxFuture<'static, StepReturn>,
+}
+
+/// Every workflow `#[workflow]` registered in the binary.
+#[doc(hidden)]
+#[linkme::distributed_slice]
+pub static WORKFLOWS: [WorkflowEntry];
+
+/// Every step `#[step]` registered in the binary.
+#[doc(hidden)]
+#[linkme::distributed_slice]
+pub static STEPS: [StepEntry];
+
+/// The workflows and steps a worker runs.
+#[derive(Default)]
+pub struct Runners {
+    workflows: BTreeMap<&'static str, &'static WorkflowEntry>,
+    steps: BTreeMap<&'static str, &'static StepEntry>,
+    duplicate: Option<&'static str>,
+}
+
+impl Runners {
+    /// Returns an empty list.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns every workflow and step linked into the binary.
+    pub fn linked() -> Self {
+        let mut runners = Runners::new();
+        for entry in WORKFLOWS.iter() {
+            runners.add_workflow(entry);
+        }
+        for entry in STEPS.iter() {
+            runners.add_step(entry);
+        }
+        runners
+    }
+
+    /// Adds a workflow.
+    ///
+    /// # Panics
+    ///
+    /// In a client build, where workflows have no runner.
+    pub fn workflow(mut self, workflow: impl Workflow) -> Self {
+        let entry = workflow
+            .entry()
+            .expect("a client build of a workflow has no runner");
+        self.add_workflow(entry);
+        self
+    }
+
+    /// Adds a step, named with [`step_entry!`](crate::step_entry).
+    pub fn step(mut self, step: &'static StepEntry) -> Self {
+        self.add_step(step);
+        self
+    }
+
+    /// Checks that no name is registered twice.
+    pub(crate) fn check(&self) -> Result<(), DuplicateName> {
+        match self.duplicate {
+            Some(name) => Err(DuplicateName(name)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn workflow_entry(&self, name: &str) -> Option<&'static WorkflowEntry> {
+        self.workflows.get(name).copied()
+    }
+
+    pub(crate) fn step_entry(&self, name: &str) -> Option<&'static StepEntry> {
+        self.steps.get(name).copied()
+    }
+
+    /// The registry the core checks deliveries against.
+    pub(crate) fn protocol(&self) -> Registry {
+        Registry {
+            workflows: self.workflows.keys().map(|name| name.to_string()).collect(),
+            steps: self
+                .steps
+                .values()
+                .map(|step| RegisteredStep {
+                    name: step.name.to_owned(),
+                    max_retries: step.max_retries,
+                })
+                .collect(),
+        }
+    }
+
+    fn add_workflow(&mut self, entry: &'static WorkflowEntry) {
+        if let Some(existing) = self.workflows.insert(entry.name, entry)
+            && !std::ptr::eq(existing, entry)
+        {
+            self.duplicate.get_or_insert(entry.name);
+        }
+    }
+
+    fn add_step(&mut self, entry: &'static StepEntry) {
+        if let Some(existing) = self.steps.insert(entry.name, entry)
+            && !std::ptr::eq(existing, entry)
+        {
+            self.duplicate.get_or_insert(entry.name);
+        }
+    }
+}
+
+/// Two workflows or two steps registered under one name.
+#[derive(Debug)]
+pub struct DuplicateName(&'static str);
+
+impl fmt::Display for DuplicateName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "two workflows or steps are registered as {:?}", self.0)
+    }
+}
+
+impl std::error::Error for DuplicateName {}
