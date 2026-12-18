@@ -205,6 +205,8 @@ streams and encryption keys, which answer `unimplemented`.
 - **The Rust core**: a test in `crates/core` runs every vector.
 - **The protocol**: a test in `crates/protocol` decodes every World vector
   and encodes it back.
+- **World implementations**: `crates/world-sim` answers every World vector
+  as world-sim does.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
 

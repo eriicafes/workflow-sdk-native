@@ -1,0 +1,18 @@
+[package]
+name = "workflow-native-world-sim"
+description = "The Workflow SDK's reference World, world-sim's in-memory store, answering the protocol's World calls."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+workflow-native-protocol.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -21,6 +21,9 @@ the core here replaces, and its tests are what the core is checked against.
   protocol, written to `spec/schema/protocol.json`.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
   code: the host makes World calls for it and the SDK runs user code.
+- `crates/world-sim`: the Workflow SDK's reference World, a port of
+  `@workflow/world-sim`'s in-memory store answering the protocol's World
+  calls, for tests and local runs. The World vectors pin it.
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
   native hosts, with its cbindgen header in `include/`. Symbols start with
   `wfn_`.
