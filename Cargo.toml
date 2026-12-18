@@ -15,6 +15,7 @@ workflow-native-core = { path = "crates/core" }
 workflow-native-ffi = { path = "crates/ffi", default-features = false }
 workflow-native-world-sim = { path = "crates/world-sim" }
 workflow-native-world-vercel = { path = "crates/world-vercel" }
+workflow-native-world-local = { path = "crates/world-local" }
 workflow-sdk-rs-macros = { path = "crates/sdk-macros" }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"

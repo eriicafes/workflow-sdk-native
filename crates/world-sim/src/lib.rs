@@ -90,6 +90,82 @@ impl SimWorld {
             .and_then(|hook| self.hooks.get(hook))
     }
 
+    /// Rebuilds a World from the events another one committed, in the
+    /// order it committed them, and each run's in-band count: what a store
+    /// that persists the events reads back.
+    pub fn restore(
+        run_spec_version: u32,
+        events: impl IntoIterator<Item = Event>,
+        in_band: impl IntoIterator<Item = (RunId, u64)>,
+    ) -> Self {
+        let mut world = Self::with_run_spec_version(run_spec_version);
+        for event in events {
+            // A cancellation of a cancelled run is logged and changes
+            // nothing, as `append_event` takes it.
+            let repeated = matches!(event.kind, EventKind::RunCancelled(_))
+                && world
+                    .runs
+                    .get(&event.run_id)
+                    .is_some_and(|run| run.status == Status::Cancelled);
+            if !repeated {
+                world.apply(&event, event.created_at);
+            }
+            world.events.push(event);
+        }
+        world.seq_in_band.extend(in_band);
+        world
+    }
+
+    /// Returns a run as `runs.get` reads it.
+    pub fn run(&self, run_id: &RunId) -> Option<Run> {
+        self.runs.get(run_id).cloned().map(|run| self.counted(run))
+    }
+
+    /// Returns every run.
+    pub fn runs(&self) -> impl Iterator<Item = Run> + '_ {
+        self.runs.values().cloned().map(|run| self.counted(run))
+    }
+
+    /// Returns a run's events, in the order they were committed.
+    pub fn events(&self, run_id: &RunId) -> Vec<&Event> {
+        self.events
+            .iter()
+            .filter(|event| event.run_id == *run_id)
+            .collect()
+    }
+
+    /// Returns a run's steps.
+    pub fn steps<'a>(&'a self, run_id: &'a RunId) -> impl Iterator<Item = &'a Step> + 'a {
+        self.steps
+            .iter()
+            .filter(move |((owner, _), _)| owner == run_id)
+            .map(|(_, step)| step)
+    }
+
+    /// Returns a run's live waits.
+    pub fn waits<'a>(&'a self, run_id: &'a RunId) -> impl Iterator<Item = &'a Wait> + 'a {
+        self.waits
+            .values()
+            .filter(move |wait| wait.run_id == *run_id)
+    }
+
+    /// Returns every live hook.
+    pub fn hooks(&self) -> impl Iterator<Item = &Hook> {
+        self.hooks.values()
+    }
+
+    /// Returns each token's live hook.
+    pub fn token_owners(&self) -> impl Iterator<Item = (&str, &HookId)> {
+        self.token_owners
+            .iter()
+            .map(|(token, hook_id)| (token.as_str(), hook_id))
+    }
+
+    /// Reports whether a hook's disposal committed.
+    pub fn is_disposed(&self, hook_id: &HookId) -> bool {
+        self.disposed_hooks.contains(hook_id)
+    }
+
     /// The capabilities the World declares, as `@workflow/world-sim` does:
     /// it fences in-band writes. It serves no `events.createBatch`, so the
     /// core writes events one at a time against it.
