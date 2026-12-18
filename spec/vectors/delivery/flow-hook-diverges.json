@@ -172,6 +172,11 @@
             "type": "startWorkflow",
             "at": 1742984105076,
             "input": "W1sxXSwxMDBd"
+          },
+          {
+            "type": "hookCreated",
+            "at": 1742984105136,
+            "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
           }
         ]
       }
@@ -315,6 +320,11 @@
             "type": "startWorkflow",
             "at": 1742984105076,
             "input": "W1sxXSwxMDBd"
+          },
+          {
+            "type": "hookCreated",
+            "at": 1742984105136,
+            "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
           }
         ]
       }

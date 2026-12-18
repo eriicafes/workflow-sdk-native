@@ -552,6 +552,7 @@ impl FlowDelivery {
                 });
             }
             Command::DisposeHook { hook_id } => return self.dispose_hook(hook_id),
+            Command::AwaitHookCreation { hook_id } => return self.await_hook_creation(hook_id),
             Command::SetAttributes {
                 changes,
                 allow_reserved_attributes,
@@ -652,6 +653,7 @@ impl FlowDelivery {
             }
             Command::CreateHook { .. }
             | Command::DisposeHook { .. }
+            | Command::AwaitHookCreation { .. }
             | Command::SetAttributes { .. } => {
                 unreachable!("hook and attribute commands are answered above")
             }
@@ -757,7 +759,8 @@ impl FlowDelivery {
                     at: event.created_at,
                     wait_id: WaitId(event.correlation_id.clone()),
                 },
-                EventKind::HookReceived(_)
+                EventKind::HookCreated(_)
+                | EventKind::HookReceived(_)
                 | EventKind::HookConflict(_)
                 | EventKind::HookDisposed(_) => {
                     match self.hook_job(event, &mut disposed, &mut resumes) {

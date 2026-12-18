@@ -297,6 +297,14 @@ pub enum Job {
         /// The wait.
         wait_id: WaitId,
     },
+    /// A hook's creation is recorded: it holds its token. Settles what
+    /// waits on the creation, such as the SDK's `hook.getConflict()`.
+    HookCreated {
+        /// The replay clock.
+        at: Timestamp,
+        /// The hook.
+        hook_id: HookId,
+    },
     /// A hook received a payload. A hook may receive many.
     HookReceived {
         /// The replay clock.
@@ -391,6 +399,13 @@ pub enum Command {
     },
     /// Release a hook's token.
     DisposeHook {
+        /// The hook.
+        hook_id: HookId,
+    },
+    /// The workflow waits on a hook's creation, such as with the SDK's
+    /// `hook.getConflict()`: the flow that records the creation replays
+    /// again so the workflow sees it.
+    AwaitHookCreation {
         /// The hook.
         hook_id: HookId,
     },

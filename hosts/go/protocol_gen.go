@@ -79,6 +79,10 @@ type Command struct {
 	CreateHook *CommandCreateHook `cbor:"-"`
 	// Release a hook's token.
 	DisposeHook *CommandDisposeHook `cbor:"-"`
+	// The workflow waits on a hook's creation, such as with the SDK's
+	// `hook.getConflict()`: the flow that records the creation replays
+	// again so the workflow sees it.
+	AwaitHookCreation *CommandAwaitHookCreation `cbor:"-"`
 	// Change the run's attributes. An SDK sends no command for an empty
 	// change.
 	SetAttributes *CommandSetAttributes `cbor:"-"`
@@ -112,6 +116,11 @@ func (u Command) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*CommandDisposeHook
 		}{"disposeHook", u.DisposeHook})
+	case u.AwaitHookCreation != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandAwaitHookCreation
+		}{"awaitHookCreation", u.AwaitHookCreation})
 	case u.SetAttributes != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -146,6 +155,9 @@ func (u *Command) UnmarshalCBOR(data []byte) error {
 	case "disposeHook":
 		u.DisposeHook = new(CommandDisposeHook)
 		return decoding.Unmarshal(data, u.DisposeHook)
+	case "awaitHookCreation":
+		u.AwaitHookCreation = new(CommandAwaitHookCreation)
+		return decoding.Unmarshal(data, u.AwaitHookCreation)
 	case "setAttributes":
 		u.SetAttributes = new(CommandSetAttributes)
 		return decoding.Unmarshal(data, u.SetAttributes)
@@ -186,6 +198,11 @@ type CommandCreateHook struct {
 }
 
 type CommandDisposeHook struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
+type CommandAwaitHookCreation struct {
 	// The hook.
 	HookID HookID `cbor:"hookId"`
 }
@@ -847,6 +864,9 @@ type Job struct {
 	ResolveStep *JobResolveStep `cbor:"-"`
 	// A wait is due.
 	FireWait *JobFireWait `cbor:"-"`
+	// A hook's creation is recorded: it holds its token. Settles what
+	// waits on the creation, such as the SDK's `hook.getConflict()`.
+	HookCreated *JobHookCreated `cbor:"-"`
 	// A hook received a payload. A hook may receive many.
 	HookReceived *JobHookReceived `cbor:"-"`
 	// A hook could not claim its token because another run holds it.
@@ -880,6 +900,11 @@ func (u Job) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*JobFireWait
 		}{"fireWait", u.FireWait})
+	case u.HookCreated != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*JobHookCreated
+		}{"hookCreated", u.HookCreated})
 	case u.HookReceived != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -926,6 +951,9 @@ func (u *Job) UnmarshalCBOR(data []byte) error {
 	case "fireWait":
 		u.FireWait = new(JobFireWait)
 		return decoding.Unmarshal(data, u.FireWait)
+	case "hookCreated":
+		u.HookCreated = new(JobHookCreated)
+		return decoding.Unmarshal(data, u.HookCreated)
 	case "hookReceived":
 		u.HookReceived = new(JobHookReceived)
 		return decoding.Unmarshal(data, u.HookReceived)
@@ -966,6 +994,13 @@ type JobFireWait struct {
 	At Timestamp `cbor:"at"`
 	// The wait.
 	WaitID WaitID `cbor:"waitId"`
+}
+
+type JobHookCreated struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The hook.
+	HookID HookID `cbor:"hookId"`
 }
 
 type JobHookReceived struct {
@@ -1985,6 +2020,7 @@ var fieldKinds = map[string]map[string]string{
 	"JobFireWait":                     {"at": "time"},
 	"JobHookClaimed":                  {"at": "time", "claimedBy": "object:HookForceClaim"},
 	"JobHookConflict":                 {"at": "time"},
+	"JobHookCreated":                  {"at": "time"},
 	"JobHookReceived":                 {"at": "time", "payload": "bytes"},
 	"JobResolveStep":                  {"at": "time"},
 	"JobStartWorkflow":                {"at": "time", "input": "bytes"},

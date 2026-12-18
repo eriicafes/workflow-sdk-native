@@ -102,7 +102,8 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 | --- | --- | --- |
 | `ScheduleStep{name, input, inline}` | `StepScheduled{stepId}` | `ResolveStep` |
 | `Sleep{until}` | `WaitScheduled{waitId}` | `FireWait` |
-| `CreateHook{token?, metadata, webhook, force, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookReceived` (any number), `HookConflict`, `HookClaimed` |
+| `CreateHook{token?, metadata, webhook, force, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookCreated` or `HookConflict`, `HookReceived` (any number), `HookClaimed` |
+| `AwaitHookCreation{hookId}` | `Ok` | — |
 | `DisposeHook{hookId}` | `Ok` | — |
 | `SetAttributes{changes}` | `Ok` | — |
 | `Random{count}` | `Random{values}` | — |
@@ -191,8 +192,10 @@ of a run overlap, the World refuses the later writer.
    log's declarations: `step_created`, `wait_created`, `hook_created`,
    `hook_conflict`, and an inline step's first `step_started`.
 8. When it yields `Blocked`:
-   1. Record the hooks (see Hooks). When a new hook's token was taken, go
-      back to step 6 and replay again, so the workflow sees the conflict.
+   1. Record the hooks (see Hooks). When a new hook's token was taken, or
+      a creation the workflow awaits landed, go back to step 6 and replay
+      again, so the workflow sees it; when the World already held an
+      awaited creation, read the run again from step 1 first.
    2. Append the new steps' `step_created`, or an inline step's first
       `step_started`, then the new waits' `wait_created`, in-band, in
       batches of at most 64 events and 512 KiB (counting 1 KiB for each
@@ -380,6 +383,8 @@ No other hook draws that ID.
 Payloads sent to the token are appended out-of-band as `hook_received`, and
 each one queues a flow. The replay activates, in log order:
 
+- `HookCreated` for a `hook_created`, which moves the replay clock as the
+  SDK's delivery of a hook's registration does;
 - `HookReceived` for each `hook_received`, once per `resumeId`;
 - `HookConflict` for a `hook_conflict`, which the World appends in place of
   a `hook_created` whose token another run holds;
@@ -400,6 +405,14 @@ ended (`run_expired`) is skipped with its disposal, and one the World finds
 invalid (`invalid_argument`) fails the run with
 `FatalError("createHook failed World validation: <message>")`, the World's
 error as its cause. Other refusals follow the replay's rules above.
+
+`AwaitHookCreation` says the workflow waits on a hook's creation, as the
+SDK's `hook.getConflict()` does until the hook's `HookCreated` or
+`HookConflict`. A flow whose `hook_created` for an awaited hook lands
+replays again in the same delivery instead of declaring its steps and
+waits, so the workflow sees the creation; when the World already holds the
+creation (`entity_conflict`), the flow reads the run and its log again
+first.
 
 A flow whose replay completed or failed records its new hooks too, but only
 the disposals a later hook with the same token needs, or of a hook whose
@@ -574,11 +587,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Child runs and `start` from workflows.** The SDK starts child runs inside
   a step. Next to settle: whether the core needs a command for them, or they
   stay an SDK-level step.
-- **Waiting on a hook's creation.** The SDK's `hook.getConflict()` waits for
-  the hook's `hook_created` or `hook_conflict`, and a flow that wrote a
-  `hook_created` someone awaits replays again to settle it. The protocol has
-  no job for a creation and no way for the SDK to say it awaits one, so the
-  core replays again only after a conflict.
 - **Near-due timers sent once per process.** The SDK and go-workflow
   remember the near-due timers a process sent, so the re-runs of a busy
   run's deliveries don't each send them. The core keeps no state between

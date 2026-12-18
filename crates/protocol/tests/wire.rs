@@ -227,6 +227,10 @@ fn worker_messages_round_trip() {
                 step_id: StepId::from("step_01J"),
                 result: Ok(EncodedValue(b"[1]".to_vec())),
             },
+            Job::HookCreated {
+                at: Timestamp(15),
+                hook_id: HookId::from("hook_01J"),
+            },
             Job::HookReceived {
                 at: Timestamp(16),
                 hook_id: HookId::from("hook_01J"),
@@ -244,6 +248,9 @@ fn worker_messages_round_trip() {
         token: "tok".into(),
     });
     round_trip(&Command::Random { count: 2 });
+    round_trip(&Command::AwaitHookCreation {
+        hook_id: HookId::from("hook_01J"),
+    });
     round_trip(&Command::SetAttributes {
         changes: vec![
             AttributeChange {

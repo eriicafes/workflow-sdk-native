@@ -45,6 +45,8 @@ pub(super) struct PassHook {
     pub(super) dispose: bool,
     /// Reserves the token after the run ends.
     pub(super) retained: bool,
+    /// The workflow waits on the hook's creation.
+    pub(super) awaited: bool,
 }
 
 /// The hook writes of one pass, made one at a time.
@@ -56,6 +58,11 @@ pub(super) struct HookWrites {
     disposing: bool,
     /// A new hook's token was taken.
     conflicted: bool,
+    /// A creation the workflow waits on landed.
+    awaited_created: bool,
+    /// A creation the workflow waits on was already held, so the log is
+    /// read again before the replay.
+    reload: bool,
     /// The run's end, when the pass completed or failed: the hooks are
     /// recorded as the run ends, and a refused write does not stop it.
     pub(super) end: Option<Box<NewEvent>>,
@@ -114,6 +121,7 @@ impl FlowDelivery {
                 create: None,
                 dispose: false,
                 retained: false,
+                awaited: false,
             });
             return Ok(CommandReply::HookCreated {
                 hook_id: start_id.clone(),
@@ -145,6 +153,7 @@ impl FlowDelivery {
                 create: None,
                 dispose: false,
                 retained,
+                awaited: false,
             });
             return Ok(CommandReply::HookCreated { hook_id: id, token });
         }
@@ -164,6 +173,7 @@ impl FlowDelivery {
             }),
             dispose: false,
             retained: options.token_retention_until.is_some(),
+            awaited: false,
         });
         Ok(CommandReply::HookCreated { hook_id: id, token })
     }
@@ -188,10 +198,22 @@ impl FlowDelivery {
         Ok(CommandReply::Ok)
     }
 
-    /// Returns the job a hook event of the log activates, if any: a payload,
-    /// a conflict, or the loss of the token to a forced claim. `disposed`
-    /// holds the hooks whose disposal the replay passed, which receive
-    /// nothing after it, and `resumes` the resumes it delivered.
+    /// Answers `AwaitHookCreation`: a flow that records the hook's creation
+    /// replays again, as the SDK does for `hook.getConflict()`.
+    pub(super) fn await_hook_creation(&mut self, id: HookId) -> Result<CommandReply, String> {
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let Some(hook) = pass.hooks.iter_mut().find(|hook| hook.id == id) else {
+            return Err(format!("the workflow did not create hook {}", id.0));
+        };
+        hook.awaited = true;
+        Ok(CommandReply::Ok)
+    }
+
+    /// Returns the job a hook event of the log activates, if any: its
+    /// creation, a payload, a conflict, or the loss of the token to a forced
+    /// claim. `disposed` holds the hooks whose disposal the replay passed,
+    /// which receive nothing after it, and `resumes` the resumes it
+    /// delivered.
     pub(super) fn hook_job(
         &self,
         event: &Event,
@@ -224,6 +246,10 @@ impl FlowDelivery {
                     payload,
                 })
             }
+            EventKind::HookCreated(_) => Some(Job::HookCreated {
+                at: event.created_at,
+                hook_id,
+            }),
             EventKind::HookConflict(data) => Some(Job::HookConflict {
                 at: event.created_at,
                 hook_id,
@@ -263,6 +289,8 @@ impl FlowDelivery {
             next: 0,
             disposing: false,
             conflicted: false,
+            awaited_created: false,
+            reload: false,
             end: end.map(Box::new),
             skipped: HashSet::new(),
         };
@@ -324,13 +352,18 @@ impl FlowDelivery {
         let HookWrites {
             pass,
             conflicted,
+            awaited_created,
+            reload,
             end,
             ..
         } = writes;
         match end {
             Some(end) => self.record_unawaited(now, *pass, *end),
-            // The workflow sees the conflict in a replay of this delivery.
-            None if conflicted => self.begin_pass(now),
+            // The workflow sees the conflict, or the creation it waits on,
+            // in a replay of this delivery, after a read of a log the World
+            // already held the creation in.
+            None if reload => self.read_run(),
+            None if conflicted || awaited_created => self.begin_pass(now),
             None => self.declare_steps(now, *pass),
         }
     }
@@ -422,6 +455,8 @@ impl FlowDelivery {
                 if matches!(result.event.kind, EventKind::HookConflict(_)) {
                     writes.skipped.insert(id);
                     writes.conflicted = true;
+                } else if creating && writes.pass.hooks[index].awaited {
+                    writes.awaited_created = true;
                 }
                 self.merge(*result);
                 if creating {
@@ -440,7 +475,11 @@ impl FlowDelivery {
             // the World finds invalid fails the run. A disposal the World
             // already holds, of a run that ended or of a hook it no longer
             // has, is done.
-            Some(Err(error)) if creating && error.sentinel == ENTITY_CONFLICT => {}
+            Some(Err(error)) if creating && error.sentinel == ENTITY_CONFLICT => {
+                if writes.pass.hooks[index].awaited {
+                    writes.reload = true;
+                }
+            }
             Some(Err(error)) if creating && error.sentinel == RUN_EXPIRED => {
                 writes.skipped.insert(id);
             }

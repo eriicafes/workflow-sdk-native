@@ -242,6 +242,11 @@
             "input": "W1sxXSwxMDBd"
           },
           {
+            "type": "hookCreated",
+            "at": 1742984105136,
+            "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+          },
+          {
             "type": "hookReceived",
             "at": 1742984115076,
             "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",

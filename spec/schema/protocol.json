@@ -271,6 +271,24 @@
           "type": "object"
         },
         {
+          "description": "The workflow waits on a hook's creation, such as with the SDK's\n`hook.getConflict()`: the flow that records the creation replays\nagain so the workflow sees it.",
+          "properties": {
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "type": {
+              "const": "awaitHookCreation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "hookId"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Change the run's attributes. An SDK sends no command for an empty\nchange.",
           "properties": {
             "allowReservedAttributes": {
@@ -1896,6 +1914,29 @@
             "type",
             "at",
             "waitId"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A hook's creation is recorded: it holds its token. Settles what\nwaits on the creation, such as the SDK's `hook.getConflict()`.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            },
+            "type": {
+              "const": "hookCreated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "hookId"
           ],
           "type": "object"
         },
