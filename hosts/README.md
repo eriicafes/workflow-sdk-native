@@ -18,7 +18,7 @@ Then:
 
 ```sh
 (cd go && go test ./... && go test -run XXX -bench .)
-(cd js && npm install && node probe-node.mjs && bun probe-node.mjs && node probe-workerd.mjs)
+(cd js && pnpm install && node probe-node.mjs && bun probe-node.mjs && node probe-workerd.mjs)
 ```
 
 The native measurements come from `cargo bench -p workflow-native-ffi --features json`.

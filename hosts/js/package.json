@@ -14,5 +14,6 @@
   "devDependencies": {
     "esbuild": "^0.28.2",
     "workerd": "^1.20251210.0"
-  }
+  },
+  "packageManager": "pnpm@10.28.0"
 }

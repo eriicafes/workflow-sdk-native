@@ -6,7 +6,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/eriicafes/workflow-sdk-native.git",
-    "directory": "npm"
+    "directory": "js"
   },
   "type": "module",
   "exports": {
@@ -47,5 +47,6 @@
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "packageManager": "pnpm@10.28.0"
 }

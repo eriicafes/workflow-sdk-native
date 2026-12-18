@@ -3,7 +3,7 @@ Cargo.lock.bak
 .DS_Store
 /go/core/wasm/*
 !/go/core/wasm/.gitkeep
-/npm/core.wasm
-/npm/node_modules
-/npm/*.tgz
-/npm/LICENSE
+/js/core.wasm
+/js/node_modules
+/js/*.tgz
+/js/LICENSE

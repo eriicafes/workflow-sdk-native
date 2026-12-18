@@ -59,11 +59,16 @@ jobs:
           cache-dependency-path: |
             go/go.sum
             hosts/go/go.sum
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: npm/package-lock.json
+          cache: pnpm
+          cache-dependency-path: |
+            js/pnpm-lock.yaml
+            hosts/js/pnpm-lock.yaml
       - run: scripts/build-wasm.sh
       - name: Go module
         working-directory: go
@@ -73,19 +78,19 @@ jobs:
           git diff --exit-code .
           go vet ./...
           go test ./...
-      - name: npm package
-        working-directory: npm
+      - name: JavaScript package
+        working-directory: js
         run: |
-          npm ci
-          npm run generate
+          pnpm install --frozen-lockfile
+          pnpm generate
           git diff --exit-code protocol.d.ts
-          npm run check
-          npm test
+          pnpm check
+          pnpm test
       - name: Versions match
         run: |
           crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-native-core") | .version')
-          npm=$(node -p 'require("./npm/package.json").version')
-          test "$crates" = "$npm" || { echo "the crates are at $crates, the npm package at $npm"; exit 1; }
+          js=$(node -p 'require("./js/package.json").version')
+          test "$crates" = "$js" || { echo "the crates are at $crates, the JavaScript package at $js"; exit 1; }
       - name: Go host
         working-directory: hosts/go
         run: |
@@ -95,5 +100,5 @@ jobs:
       - name: JS probe
         working-directory: hosts/js
         run: |
-          npm ci --omit=dev
+          pnpm install --frozen-lockfile --prod
           node probe-node.mjs

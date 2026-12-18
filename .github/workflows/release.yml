@@ -1,13 +1,13 @@
 name: Release
 
-# A tag vX.Y.Z, at a commit whose crates and npm package have version X.Y.Z,
-# releases the core:
+# A tag vX.Y.Z, at a commit whose crates and JavaScript package have version
+# X.Y.Z, releases the core:
 # - the Go module, tagged go/vX.Y.Z on a commit that adds the wasm module it
 #   embeds;
-# - the npm package with the wasm module, published when the NPM_TOKEN
-#   secret is set;
-# - a GitHub release of the wasm module, the npm package's tarball, the C
-#   header and the protocol's schema.
+# - the JavaScript package with the wasm module, published to npm when the
+#   NPM_TOKEN secret is set;
+# - a GitHub release of the wasm module, the JavaScript package's tarball,
+#   the C header and the protocol's schema.
 
 on:
   push:
@@ -33,6 +33,9 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: js/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -40,23 +43,23 @@ jobs:
       - name: The tag names the release's version
         run: |
           crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-native-core") | .version')
-          npm=$(node -p 'require("./npm/package.json").version')
+          js=$(node -p 'require("./js/package.json").version')
           test "v$crates" = "$GITHUB_REF_NAME" || { echo "the crates are at $crates, the tag is $GITHUB_REF_NAME"; exit 1; }
-          test "v$npm" = "$GITHUB_REF_NAME" || { echo "the npm package is at $npm, the tag is $GITHUB_REF_NAME"; exit 1; }
+          test "v$js" = "$GITHUB_REF_NAME" || { echo "the JavaScript package is at $js, the tag is $GITHUB_REF_NAME"; exit 1; }
       - run: scripts/build-wasm.sh
       - name: Test the Go module
         working-directory: go
         run: |
           go vet ./...
           go test ./...
-      - name: Test and pack the npm package
-        working-directory: npm
+      - name: Test and pack the JavaScript package
+        working-directory: js
         run: |
-          npm ci
-          npm run check
-          npm test
+          pnpm install --frozen-lockfile
+          pnpm check
+          pnpm test
           cp ../LICENSE .
-          npm pack
+          pnpm pack
       - name: Tag the Go module
         run: |
           git config user.name "github-actions[bot]"
@@ -65,8 +68,8 @@ jobs:
           git commit -m "Release go/$GITHUB_REF_NAME"
           git tag "go/$GITHUB_REF_NAME"
           git push origin "go/$GITHUB_REF_NAME"
-      - name: Publish the npm package
-        working-directory: npm
+      - name: Publish the JavaScript package
+        working-directory: js
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -74,14 +77,14 @@ jobs:
             echo "NPM_TOKEN is not set: the package is only attached to the release"
             exit 0
           fi
-          npm publish ./*.tgz --access public
+          pnpm publish ./*.tgz --access public --no-git-checks
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
           cp go/core/wasm/core.wasm dist/workflow_native.wasm
-          cp npm/*.tgz dist/
+          cp js/*.tgz dist/
           cp crates/ffi/include/workflow_native.h dist/
           cp spec/schema/protocol.json dist/
           (cd dist && sha256sum * > SHA256SUMS)
