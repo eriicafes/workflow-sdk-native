@@ -185,6 +185,9 @@ fn world_calls_name_their_rpc_method() {
     assert_eq!(value["input"]["event"]["eventType"], "wait_completed");
     assert_eq!(value["input"]["options"]["inBandCount"], 3);
     round_trip(&call);
+    round_trip(&workflow_native_protocol::worker::CommandReply::Call {
+        call: Box::new(call),
+    });
     let get = WorldCall::EventsGet {
         run_id: RunId::from("wrun_01J"),
         event_id: EventId::from("evnt_01J"),

@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-mod attributes;
+pub(crate) mod attributes;
 mod hooks;
 mod inline;
 mod timers;
@@ -300,6 +300,11 @@ impl FlowDelivery {
         }
         let action = machine.read_run();
         Ok((machine, action))
+    }
+
+    /// Returns the run, once the delivery has read or been told it.
+    pub(crate) fn run_read(&self) -> Option<&Run> {
+        self.run.as_ref()
     }
 
     /// Takes the notice for the parent of the run this delivery ended.

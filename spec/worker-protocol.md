@@ -115,9 +115,17 @@ away (a hook's token, a step's ID, random values), and because every ID comes
 from the run's seed in declaration order.
 
 `Random` draws values in [0, 1) from the run's seed, the stream the
-Workflow SDK's `Math.random` reads, interleaved with the run's IDs. A random
-byte is the floor of a value times 256, as the SDK's `getRandomValues`
-makes it.
+Workflow SDK's `Math.random` reads, interleaved with the run's IDs. Every
+SDK builds its randomness from these values the way the SDK's sandbox does,
+so a workflow draws the same values in every language:
+
+- a byte is the floor of a value times 256 (`crypto.getRandomValues`);
+- a UUID takes 31 values: for each of its 36 characters, a `-` at 8, 13, 18
+  and 23, a `4` at 14 without a draw, `0123456789abcdef`[8 + floor(r × 4)]
+  at 19, and `0123456789abcdef`[floor(r × 16)] elsewhere
+  (`crypto.randomUUID`);
+- any other value (an integer in a range, a shuffle) is the SDK's own, made
+  from bytes or values in order.
 
 When the SDK can make no more progress, it yields:
 
@@ -599,6 +607,36 @@ call ends it with `Retry`.
 Outputs and errors are wrapped in the run's envelope: encrypted when the run
 has a key, and compressed from spec version 5.
 
+### While a step runs
+
+Step code talks to the World without the core, except for attributes:
+
+- **Attributes.** Step code sends `SetAttributes` while its `RunStep` is
+  outstanding, in a step delivery or a flow's inline step. The core checks
+  the changes as for the workflow, without the run's existing keys, and
+  answers `Rejected{message}` or `Call{call}`: the out-of-band
+  `events.create` of `attr_set{changes, writer: {type: step, stepId,
+  attempt}}`, with no correlation ID and the run's write spec version, as
+  the SDK's `setAttributes()` writes it in a step. The host makes the call
+  and its result answers step code, which throws on a failure. A replay
+  passes over these writes: they are not the workflow's.
+- **Streams.** Step code writes and closes run streams through the World
+  (`streams.write`, `streams.close`). A run's stream is named after
+  the run's ID with `strm_` in place of `wrun_`, then `_user`, then
+  `_<namespace in unpadded base64url>` for a namespace; each chunk is one frame, a 4-byte big-endian
+  length and the value in the payload envelope. Chunks carry no idempotency
+  key, so a retried attempt writes its chunks again. The SDK finishes a
+  step's stream writes before it sends `StepCompleted`, waiting at most 30
+  seconds. Workflow code writes no streams: it holds stream names and hands
+  them to steps.
+- **Cancellation.** A step's attempt runs to its end: the SDK gives step code
+  no signal of the run's cancellation, and the World refuses the outcome of
+  a run that ended (`run_expired`, then `Ack`). An `AbortSignal` the
+  workflow passes to a step is a value of the SDK's, backed by a stream and
+  a hook. A step that throws an `AbortError` fails for good: the SDK sends
+  `failed` with `fatal`, as the Workflow SDK makes it a
+  `FatalError("Aborted: <message>")`.
+
 go-workflow replays the workflow to reach the step. Its Go binding will
 register steps by name instead.
 
@@ -642,23 +680,29 @@ bytes differ where the SDK would have shared equal strings between the two.
   - the executor that applies jobs and sends commands;
   - the user-facing API.
 
+## Telemetry
+
+The core records no telemetry; the host and the SDK record what the
+Workflow SDK does, under its tracer `workflow` and its names, so traces of
+every language read alike:
+
+- a span `workflow.execute <workflow>` per delivery, with `workflow.name`
+  and the queue message's `messaging.*` attributes;
+- a span `workflow.run <workflow>` per replay of the workflow, with
+  `workflow.run.id`, `workflow.run.status` and `workflow.events.count`;
+- a span `step.execute <step>` per step attempt, with `step.name`,
+  `step.id`, `step.attempt`, `workflow.run.id` and the outcome's
+  `step.status`, and the histogram `workflow.step.execute.duration`.
+
+World calls have no spans of their own. A first `step_started` carries the
+step's `stepCreatedAt` option, as the SDK's does. The SDK also writes
+latency fields (`ttfs`, `stso`, `rsfs` and others) on the outcome of an
+inline step's first attempt, measured from its own wall clock around the
+replay; the core, which sees time only in host messages, writes none, and
+tools read their absence as not measured.
+
 ## Open questions
 
 - **Locks.** The lock rule for step deliveries (a retry after a held lock's
   lease passed fails with `LockLostError`) is not in the core yet. Locks are
   spec version 11.
-- **Attributes from step code.** Step code sets attributes in the SDK with
-  an `attr_set` whose writer is the step's attempt. The protocol has no way
-  for an SDK to send one while a step runs.
-- **Cancellation.** Steps receive an abort signal in the SDK, and go-workflow
-  has cancel contexts backed by streams. Next to settle: how a step learns its
-  run was cancelled mid-attempt, and whether the host polls for it.
-- **Streams.** Workflow and step code write to run streams. Writes from step
-  code can go straight to the World, but those from workflow code need
-  ordering rules.
-- **Draws by other SDKs.** `Random` hands out the floats JavaScript's
-  `Math.random` reads. Native SDKs build their randomness (bytes, integers,
-  UUIDs) from those values, so each draws in the same order on every
-  replay; whether the protocol should name those conversions is open.
-- **Telemetry.** Spans and step latency telemetry: which the core computes
-  and which the host records.

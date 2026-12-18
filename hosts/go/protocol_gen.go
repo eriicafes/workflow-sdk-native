@@ -84,7 +84,8 @@ type Command struct {
 	// again so the workflow sees it.
 	AwaitHookCreation *CommandAwaitHookCreation `cbor:"-"`
 	// Change the run's attributes. An SDK sends no command for an empty
-	// change.
+	// change. Step code sends it while its step runs too: the reply is
+	// then the out-of-band write to make (CommandReply::Call).
 	SetAttributes *CommandSetAttributes `cbor:"-"`
 	// Draw values in [0, 1) from the run's seed, as `Math.random` does in
 	// the Workflow SDK. Workflow code's randomness, IDs and tokens all come
@@ -234,6 +235,9 @@ type CommandReply struct {
 	// The command is invalid; the SDK throws a `FatalError` with the
 	// message where the workflow made the call.
 	Rejected *CommandReplyRejected `cbor:"-"`
+	// The World call that carries out a command step code sent: the host
+	// makes it, and its result is the answer step code awaits.
+	Call *CommandReplyCall `cbor:"-"`
 	// The command was accepted.
 	Ok *CommandReplyOk `cbor:"-"`
 	// The command does not match what the run's log recorded at this point,
@@ -276,6 +280,11 @@ func (u CommandReply) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*CommandReplyRejected
 		}{"rejected", u.Rejected})
+	case u.Call != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandReplyCall
+		}{"call", u.Call})
 	case u.Ok != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -316,6 +325,9 @@ func (u *CommandReply) UnmarshalCBOR(data []byte) error {
 	case "rejected":
 		u.Rejected = new(CommandReplyRejected)
 		return decoding.Unmarshal(data, u.Rejected)
+	case "call":
+		u.Call = new(CommandReplyCall)
+		return decoding.Unmarshal(data, u.Call)
 	case "ok":
 		u.Ok = new(CommandReplyOk)
 		return decoding.Unmarshal(data, u.Ok)
@@ -356,6 +368,11 @@ type CommandReplyAttributesScheduled struct {
 type CommandReplyRejected struct {
 	// Why.
 	Message string `cbor:"message"`
+}
+
+type CommandReplyCall struct {
+	// The call.
+	Call WorldCall `cbor:"call"`
 }
 
 type CommandReplyOk struct {

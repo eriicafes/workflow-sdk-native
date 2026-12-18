@@ -142,6 +142,11 @@ enum Decision {
 }
 
 impl StepDelivery {
+    /// Returns the run, once the delivery has read or been told it.
+    pub(crate) fn run_read(&self) -> Option<&Run> {
+        self.run.as_ref()
+    }
+
     /// Starts the machine; the message has a step ID.
     pub(crate) fn start(start: DeliveryStart) -> Result<(Self, Action), String> {
         let step_id = start

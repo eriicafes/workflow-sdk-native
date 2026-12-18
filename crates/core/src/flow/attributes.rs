@@ -4,12 +4,15 @@
 //! `setAttributes()`, draws the ID `attr_<ULID>`, and is matched against the
 //! log's `attr_set` of that ID. A new one is written in-band with the pass's
 //! other declarations; the workflow's call resolves when the replay reaches
-//! the recorded `attr_set` ([`Job::AttributesSet`]).
+//! the recorded `attr_set` ([`Job::AttributesSet`]). Step code's writes are
+//! [`step_write`]s, which the workflow never replays.
 
 use super::FlowDelivery;
-use crate::protocol::entities::{AttributeChange, AttributeWriter};
-use crate::protocol::event::{AttrSetData, Event, EventKind};
-use crate::protocol::worker::{CommandReply, Job};
+use crate::affinity::run_write_spec_version;
+use crate::protocol::entities::{AttributeChange, AttributeWriter, Run};
+use crate::protocol::event::{AttrSetData, Event, EventKind, NewEvent};
+use crate::protocol::worker::{CommandReply, Job, StepInvocation};
+use crate::protocol::world::{EventsCreateInput, EventsCreateOptions, WorldCall};
 
 /// The longest attribute key, in UTF-16 code units.
 pub const ATTRIBUTE_KEY_MAX_LENGTH: usize = 256;
@@ -70,6 +73,45 @@ impl FlowDelivery {
     }
 }
 
+/// Answers a `SetAttributes` step code sent while its attempt runs, as the
+/// Workflow SDK's `setAttributes()` does in a step: checked without the
+/// run's existing keys, and written out-of-band with the attempt as its
+/// writer and no correlation ID. The host makes the write.
+pub(crate) fn step_write(
+    run: &Run,
+    invocation: &StepInvocation,
+    changes: Vec<AttributeChange>,
+    allow_reserved_attributes: bool,
+) -> CommandReply {
+    if let Err(message) = check_changes(&changes, allow_reserved_attributes) {
+        return CommandReply::Rejected { message };
+    }
+    let data = AttrSetData {
+        changes,
+        writer: AttributeWriter {
+            kind: "step".into(),
+            step_id: Some(invocation.step_id.clone()),
+            attempt: Some(invocation.attempt),
+        },
+        allow_reserved_attributes,
+    };
+    if let Err(message) = check_size(&data) {
+        return CommandReply::Rejected { message };
+    }
+    CommandReply::Call {
+        call: Box::new(WorldCall::EventsCreate(EventsCreateInput {
+            run_id: run.run_id.clone(),
+            event: NewEvent {
+                kind: EventKind::AttrSet(data),
+                correlation_id: String::new(),
+                occurred_at: None,
+                spec_version: run_write_spec_version(run),
+            },
+            options: EventsCreateOptions::default(),
+        })),
+    }
+}
+
 /// Reports whether an event is an attribute write of the workflow's, which
 /// the workflow declares and replays.
 pub(super) fn workflow_write(event: &Event) -> bool {
@@ -84,7 +126,10 @@ pub(super) fn attributes_job(event: &Event) -> Job {
 }
 
 /// Checks changes as the Workflow SDK's `validateAttributeChanges` does.
-fn check_changes(changes: &[AttributeChange], allow_reserved: bool) -> Result<(), String> {
+pub(crate) fn check_changes(
+    changes: &[AttributeChange],
+    allow_reserved: bool,
+) -> Result<(), String> {
     for change in changes {
         let units: Vec<u16> = change.key.encode_utf16().collect();
         if units.is_empty() {
@@ -135,7 +180,7 @@ fn check_changes(changes: &[AttributeChange], allow_reserved: bool) -> Result<()
 
 /// Checks an `attr_set`'s size as the Workflow SDK's
 /// `validateAttributeEventDataSize` does.
-fn check_size(data: &AttrSetData) -> Result<(), String> {
+pub(crate) fn check_size(data: &AttrSetData) -> Result<(), String> {
     let bytes = serde_json::to_vec(data)
         .expect("attribute data serializes")
         .len();

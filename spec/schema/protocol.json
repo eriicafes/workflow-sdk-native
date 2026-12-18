@@ -289,7 +289,7 @@
           "type": "object"
         },
         {
-          "description": "Change the run's attributes. An SDK sends no command for an empty\nchange.",
+          "description": "Change the run's attributes. An SDK sends no command for an empty\nchange. Step code sends it while its step runs too: the reply is\nthen the out-of-band write to make ([`CommandReply::Call`]).",
           "properties": {
             "allowReservedAttributes": {
               "default": false,
@@ -453,6 +453,24 @@
           "required": [
             "type",
             "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The World call that carries out a command step code sent: the host\nmakes it, and its result is the answer step code awaits.",
+          "properties": {
+            "call": {
+              "$ref": "#/$defs/WorldCall",
+              "description": "The call."
+            },
+            "type": {
+              "const": "call",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "call"
           ],
           "type": "object"
         },

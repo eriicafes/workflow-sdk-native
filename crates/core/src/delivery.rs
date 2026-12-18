@@ -186,6 +186,31 @@ impl Delivery {
             (Machine::Flow(flow), Action::Activate(_)) => {
                 flow.on_command(command).map_err(ProtocolError)
             }
+            (machine, Action::RunStep(invocation)) => {
+                let run = match machine {
+                    Machine::Flow(flow) => flow.run_read(),
+                    Machine::Step(step) => step.run_read(),
+                    Machine::Done => None,
+                };
+                match (command, run) {
+                    (
+                        Command::SetAttributes {
+                            changes,
+                            allow_reserved_attributes,
+                        },
+                        Some(run),
+                    ) => Ok(crate::flow::attributes::step_write(
+                        run,
+                        invocation,
+                        changes,
+                        allow_reserved_attributes,
+                    )),
+                    (command, _) => Err(ProtocolError(format!(
+                        "step code cannot send {}",
+                        command_name(&command)
+                    ))),
+                }
+            }
             _ => Err(ProtocolError(format!(
                 "a command does not answer {}",
                 next_name(&self.next())
@@ -307,6 +332,18 @@ fn input_name(input: &HostInput) -> &'static str {
         HostInput::EffectCompleted { .. } => "effectCompleted",
         HostInput::Yield { .. } => "yield",
         HostInput::StepCompleted { .. } => "stepCompleted",
+    }
+}
+
+fn command_name(command: &Command) -> &'static str {
+    match command {
+        Command::ScheduleStep { .. } => "scheduleStep",
+        Command::Sleep { .. } => "sleep",
+        Command::CreateHook { .. } => "createHook",
+        Command::DisposeHook { .. } => "disposeHook",
+        Command::AwaitHookCreation { .. } => "awaitHookCreation",
+        Command::SetAttributes { .. } => "setAttributes",
+        Command::Random { .. } => "random",
     }
 }
 

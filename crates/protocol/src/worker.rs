@@ -436,7 +436,8 @@ pub enum Command {
         hook_id: HookId,
     },
     /// Change the run's attributes. An SDK sends no command for an empty
-    /// change.
+    /// change. Step code sends it while its step runs too: the reply is
+    /// then the out-of-band write to make ([`CommandReply::Call`]).
     SetAttributes {
         /// The changes, applied in order.
         changes: Vec<AttributeChange>,
@@ -509,6 +510,12 @@ pub enum CommandReply {
     Rejected {
         /// Why.
         message: String,
+    },
+    /// The World call that carries out a command step code sent: the host
+    /// makes it, and its result is the answer step code awaits.
+    Call {
+        /// The call.
+        call: Box<WorldCall>,
     },
     /// The command was accepted.
     Ok,
