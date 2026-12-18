@@ -706,8 +706,8 @@ export type EventsCreateOptions = {
    */
   eventCount?: number | null;
   /**
-   * Makes the write in-band: the World appends only while the run's
-   * in-band count equals it, so of two overlapping orchestrators only one writes.
+   * Makes the write in-band: the World appends only while the run's in-band
+   * count equals it, so of two overlapping orchestrators only one writes.
    * `None` makes it out-of-band, which is never refused.
    */
   inBandCount?: number | null;
@@ -1276,8 +1276,8 @@ export type Limits = {
    */
   maxEvents?: number | null;
   /**
-   * The most steps an orchestrator runs inline before handing the rest to step
-   * deliveries.
+   * The most steps an orchestrator runs inline before handing the rest to
+   * step deliveries.
    */
   maxInlineSteps?: number | null;
   /**
@@ -1285,10 +1285,10 @@ export type Limits = {
    */
   maxInlineStepsDuration?: Millis | null;
   /**
-   * How far ahead a rate limit call's slot may be for an orchestrator to wait for
-   * it in the delivery ([`Next::Wait`]) instead of ending and leaving it
-   * to the call's timer: 5 seconds by default, as the Workflow SDK's
-   * `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
+   * How far ahead a rate limit call's slot may be for an orchestrator to
+   * wait for it in the delivery ([`Next::Wait`]) instead of ending and
+   * leaving it to the call's timer: 5 seconds by default, as the Workflow
+   * SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
    */
   rateWait?: Millis | null;
   /**
@@ -1296,8 +1296,8 @@ export type Limits = {
    */
   replayTimeout?: Millis | null;
   /**
-   * How many inline results an orchestrator hands to the workflow ahead of their
-   * writes.
+   * How many inline results an orchestrator hands to the workflow ahead of
+   * their writes.
    */
   runAheadDepth?: number | null;
 };
@@ -1679,8 +1679,9 @@ export type QueueMessage = {
    */
   deploymentMismatchRetryCount?: number;
   /**
-   * A resume of a hook carried on an orchestrator message, as older producers
-   * send it: the orchestrator appends its `hook_received` when the log lacks it.
+   * A resume of a hook carried on an orchestrator message, as older
+   * producers send it: the orchestrator appends its `hook_received` when the
+   * log lacks it.
    */
   hookInput?: HookResumeInput | null;
   /**
@@ -1747,8 +1748,8 @@ export type QueueMessage = {
    */
   stepName?: string;
   /**
-   * Marks a step message sent again by an orchestrator that could not tell whether
-   * the first was sent; its delivery reads the log before it runs.
+   * Marks a step message sent again by an orchestrator that could not tell
+   * whether the first was sent; its delivery reads the log before it runs.
    */
   stepResent?: boolean;
   /**
@@ -2257,8 +2258,8 @@ export type StepCreatedData = {
    */
   creatorMessageId?: string;
   /**
-   * Reports that the orchestrator runs the step's attempts itself rather than
-   * handing them to step deliveries.
+   * Reports that the orchestrator runs the step's attempts itself rather
+   * than handing them to step deliveries.
    */
   inline?: boolean;
   /**
@@ -2534,8 +2535,8 @@ export type WaitContinuation = {
  */
 export type WaitCreatedData = {
   /**
-   * The queued message of the orchestrator that created the wait, whose chain of
-   * timer messages arms it.
+   * The queued message of the orchestrator that created the wait, whose
+   * chain of timer messages arms it.
    */
   creatorMessageId?: string;
   /**

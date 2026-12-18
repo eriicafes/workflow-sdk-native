@@ -719,8 +719,8 @@ type EventsCreateOptions struct {
 	// event after it, so the writer catches up without another read; for an
 	// in-band write, the events in the slots it skipped.
 	EventCount *uint64 `cbor:"eventCount,omitempty"`
-	// Makes the write in-band: the World appends only while the run's
-	// in-band count equals it, so of two overlapping orchestrators only one writes.
+	// Makes the write in-band: the World appends only while the run's in-band
+	// count equals it, so of two overlapping orchestrators only one writes.
 	// `None` makes it out-of-band, which is never refused.
 	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
 	// Names one logical resume of a hook, for deduplication.
@@ -1300,20 +1300,20 @@ type Limits struct {
 	// ceiling (`maxEvents` on a log page or a `run_started` write), and
 	// applies alone when the World reports none.
 	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
-	// The most steps an orchestrator runs inline before handing the rest to step
-	// deliveries.
+	// The most steps an orchestrator runs inline before handing the rest to
+	// step deliveries.
 	MaxInlineSteps *uint32 `cbor:"maxInlineSteps,omitempty"`
 	// How long an orchestrator keeps running steps inline.
 	MaxInlineStepsDuration *Millis `cbor:"maxInlineStepsDuration,omitempty"`
-	// How far ahead a rate limit call's slot may be for an orchestrator to wait for
-	// it in the delivery (Next::Wait) instead of ending and leaving it
-	// to the call's timer: 5 seconds by default, as the Workflow SDK's
-	// `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
+	// How far ahead a rate limit call's slot may be for an orchestrator to
+	// wait for it in the delivery (Next::Wait) instead of ending and
+	// leaving it to the call's timer: 5 seconds by default, as the Workflow
+	// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
 	RateWait *Millis `cbor:"rateWait,omitempty"`
 	// How long one replay may run before the delivery gives up.
 	ReplayTimeout *Millis `cbor:"replayTimeout,omitempty"`
-	// How many inline results an orchestrator hands to the workflow ahead of their
-	// writes.
+	// How many inline results an orchestrator hands to the workflow ahead of
+	// their writes.
 	RunAheadDepth *uint32 `cbor:"runAheadDepth,omitempty"`
 }
 
@@ -1573,8 +1573,9 @@ type QueueMessage struct {
 	DeploymentID string `cbor:"deploymentId,omitempty"`
 	// Re-routes of this message to its run's deployment so far.
 	DeploymentMismatchRetryCount uint32 `cbor:"deploymentMismatchRetryCount,omitempty"`
-	// A resume of a hook carried on an orchestrator message, as older producers
-	// send it: the orchestrator appends its `hook_received` when the log lacks it.
+	// A resume of a hook carried on an orchestrator message, as older
+	// producers send it: the orchestrator appends its `hook_received` when the
+	// log lacks it.
 	HookInput *HookResumeInput `cbor:"hookInput,omitempty"`
 	// Identifies retries of the same send to Worlds that deduplicate.
 	IdempotencyKey string `cbor:"idempotencyKey,omitempty"`
@@ -1607,8 +1608,8 @@ type QueueMessage struct {
 	StepInput *StepDispatchInput `cbor:"stepInput,omitempty"`
 	// The step's registered name, on a step message.
 	StepName string `cbor:"stepName,omitempty"`
-	// Marks a step message sent again by an orchestrator that could not tell whether
-	// the first was sent; its delivery reads the log before it runs.
+	// Marks a step message sent again by an orchestrator that could not tell
+	// whether the first was sent; its delivery reads the log before it runs.
 	StepResent bool `cbor:"stepResent,omitempty"`
 	// The trace context the message was sent in.
 	TraceCarrier map[string]string `cbor:"traceCarrier,omitempty"`
@@ -1912,8 +1913,8 @@ type StepCreatedData struct {
 	Input Payload `cbor:"input"`
 	// The queued message of the orchestrator that created the step.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
-	// Reports that the orchestrator runs the step's attempts itself rather than
-	// handing them to step deliveries.
+	// Reports that the orchestrator runs the step's attempts itself rather
+	// than handing them to step deliveries.
 	Inline bool `cbor:"inline,omitempty"`
 	// The workflow of the step's run.
 	WorkflowName string `cbor:"workflowName,omitempty"`
@@ -2105,8 +2106,8 @@ type WaitContinuation struct {
 type WaitCreatedData struct {
 	// When the wait is due.
 	ResumeAt Timestamp `cbor:"resumeAt"`
-	// The queued message of the orchestrator that created the wait, whose chain of
-	// timer messages arms it.
+	// The queued message of the orchestrator that created the wait, whose
+	// chain of timer messages arms it.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 }
 

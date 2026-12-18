@@ -1617,7 +1617,7 @@
           ]
         },
         "inBandCount": {
-          "description": "Makes the write in-band: the World appends only while the run's\nin-band count equals it, so of two overlapping orchestrators only one writes.\n`None` makes it out-of-band, which is never refused.",
+          "description": "Makes the write in-band: the World appends only while the run's in-band\ncount equals it, so of two overlapping orchestrators only one writes.\n`None` makes it out-of-band, which is never refused.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -2602,7 +2602,7 @@
           ]
         },
         "maxInlineSteps": {
-          "description": "The most steps an orchestrator runs inline before handing the rest to step\ndeliveries.",
+          "description": "The most steps an orchestrator runs inline before handing the rest to\nstep deliveries.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2630,7 +2630,7 @@
               "type": "null"
             }
           ],
-          "description": "How far ahead a rate limit call's slot may be for an orchestrator to wait for\nit in the delivery ([`Next::Wait`]) instead of ending and leaving it\nto the call's timer: 5 seconds by default, as the Workflow SDK's\n`WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
+          "description": "How far ahead a rate limit call's slot may be for an orchestrator to\nwait for it in the delivery ([`Next::Wait`]) instead of ending and\nleaving it to the call's timer: 5 seconds by default, as the Workflow\nSDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
         },
         "replayTimeout": {
           "anyOf": [
@@ -2644,7 +2644,7 @@
           "description": "How long one replay may run before the delivery gives up."
         },
         "runAheadDepth": {
-          "description": "How many inline results an orchestrator hands to the workflow ahead of their\nwrites.",
+          "description": "How many inline results an orchestrator hands to the workflow ahead of\ntheir writes.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -3620,7 +3620,7 @@
               "type": "null"
             }
           ],
-          "description": "A resume of a hook carried on an orchestrator message, as older producers\nsend it: the orchestrator appends its `hook_received` when the log lacks it."
+          "description": "A resume of a hook carried on an orchestrator message, as older\nproducers send it: the orchestrator appends its `hook_received` when the\nlog lacks it."
         },
         "idempotencyKey": {
           "description": "Identifies retries of the same send to Worlds that deduplicate.",
@@ -3741,7 +3741,7 @@
           "type": "string"
         },
         "stepResent": {
-          "description": "Marks a step message sent again by an orchestrator that could not tell whether\nthe first was sent; its delivery reads the log before it runs.",
+          "description": "Marks a step message sent again by an orchestrator that could not tell\nwhether the first was sent; its delivery reads the log before it runs.",
           "type": "boolean"
         },
         "traceCarrier": {
@@ -4684,7 +4684,7 @@
         },
         "inline": {
           "default": false,
-          "description": "Reports that the orchestrator runs the step's attempts itself rather than\nhanding them to step deliveries.",
+          "description": "Reports that the orchestrator runs the step's attempts itself rather\nthan handing them to step deliveries.",
           "type": "boolean"
         },
         "input": {
@@ -5157,7 +5157,7 @@
       "description": "The data of a wait_created event.",
       "properties": {
         "creatorMessageId": {
-          "description": "The queued message of the orchestrator that created the wait, whose chain of\ntimer messages arms it.",
+          "description": "The queued message of the orchestrator that created the wait, whose\nchain of timer messages arms it.",
           "type": "string"
         },
         "resumeAt": {
