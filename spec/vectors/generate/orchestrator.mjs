@@ -2234,3 +2234,45 @@ const claimed = (v, r, at, eventCount) => {
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${SPEC9} > acquireRate; runtime/spec9/live-feed.js (RATE_TOO_EARLY_RETRY_MS)`);
 }
+
+// Resilient start: the run's first message carries its creation data.
+const runInput = (fields = {}) => ({ input: b64('devl' + INPUT), deploymentId: '', workflowName: WORKFLOW, specVersion: 9, ...fields });
+const creationData = (input) => {
+  const { specVersion, environment, ...data } = input;
+  return data;
+};
+const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', message: 'run not found' } });
+{
+  const input = runInput({ attributes: { region: 'eu' } });
+  const v = new Vector('orchestrator-resilient-start', "a first message whose run_created never landed creates the run from its run_started, then reads it", deliveryStart({ message: { runInput: input } }));
+  const [get] = v.effects(call.runsGet());
+  v.reply(get, notFound());
+  const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 0, 1));
+  v.reply(s, eventResult(runStarted(), 2));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.yield({ type: 'blocked' });
+  v.done({ type: 'ack' }).write(`${SPEC9} > orchestrate (full load, resilient start), runStartedRequest; in-band-writer.js RESILIENT_START_SNAPSHOT`);
+}
+{
+  const input = runInput();
+  const v = new Vector('orchestrator-resilient-start-run-data', "a pending run's run_started carries the creation data of the run's first message", deliveryStart({ message: { runInput: input } }));
+  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1));
+  v.reply(s, eventResult(runStarted(), 2));
+  v.expect(activation());
+  v.yield({ type: 'blocked' });
+  v.done({ type: 'ack' }).write(`${SPEC9} > runStartedRequest`);
+}
+for (const [file, error] of [
+  ['orchestrator-resilient-start-hook-conflict', { err: { code: 'conflict', sentinel: 'hook_conflict', message: 'token taken', conflictingRunId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY' } }],
+  ['orchestrator-resilient-start-hook-rejected', { err: { code: 'invalid_argument', sentinel: 'START_HOOK_ADMISSION_REJECTED', message: 'start hook rejected' } }],
+]) {
+  const input = runInput({ startHook: { token: 'order-1' } });
+  const v = new Vector(file, 'a start hook candidate the World refuses never becomes a run, and its message is acknowledged', deliveryStart({ message: { runInput: input } }));
+  const [get] = v.effects(call.runsGet());
+  v.reply(get, notFound());
+  const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 0, 1));
+  v.reply(s, error);
+  v.done({ type: 'ack' }).write(`${SPEC9} > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
+}

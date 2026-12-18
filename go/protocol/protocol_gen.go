@@ -1642,6 +1642,11 @@ type QueueMessage struct {
 	// The run's immutable identity, on a step message, so its delivery
 	// starts the step without reading the run.
 	RunContext *RunDispatchContext `cbor:"runContext,omitempty"`
+	// The run's creation data, on the run's first orchestrator message only:
+	// when the run's `run_created` never landed, the orchestrator creates
+	// the run from it with its `run_started` (resilient start). A message
+	// that continues a run never carries it.
+	RunInput *RunInput `cbor:"runInput,omitempty"`
 	// The spec version of the message's run.
 	RunSpecVersion uint32 `cbor:"runSpecVersion,omitempty"`
 	// The attempt a step message is queued for, when above 1.
@@ -1893,6 +1898,32 @@ type RunInfo struct {
 	RootRunID RunID `cbor:"rootRunId"`
 	// The run's deployment.
 	DeploymentID string `cbor:"deploymentId,omitempty"`
+}
+
+// RunInput is a run's creation data, carried on its first orchestrator message.
+type RunInput struct {
+	// The run's argument list, `[input]`, as a payload.
+	Input Payload `cbor:"input"`
+	// The workflow the run executes.
+	WorkflowName string `cbor:"workflowName"`
+	// The run's spec version.
+	SpecVersion uint32 `cbor:"specVersion"`
+	// Permits attribute keys with the reserved `$` prefix.
+	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
+	// The run's initial attributes.
+	Attributes map[string]string `cbor:"attributes,omitempty"`
+	// The deployment the run is pinned to; empty leaves it unpinned.
+	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// The run's public key in base64, when its payloads are encrypted.
+	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
+	// The environment the creating client's writes are attributed to, when
+	// its World has one. A host compares it with its own and refuses a
+	// delivery from another environment, rather than create the run there.
+	Environment string `cbor:"environment,omitempty"`
+	// Plain-text metadata about how the run was started.
+	ExecutionContext map[string]Value `cbor:"executionContext,omitempty"`
+	// The run's start hook, created with the run.
+	StartHook *StartHook `cbor:"startHook,omitempty"`
 }
 
 // StartHook is a hook created with its run, which claims its token in the same write.
@@ -2666,7 +2697,7 @@ var FieldKinds = map[string]map[string]string{
 	"NextEffects":                     {"effects": "array:object:Effect"},
 	"NextWait":                        {"until": "time"},
 	"ParentNotice":                    {"payload": "bytes"},
-	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
+	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
 	"RateAcquiredData":                {"acquireAt": "time", "expiresAt": "time"},
 	"RateCreatedData":                 {"acquireAt": "time", "expiresAt": "time"},
 	"RateFailedData":                  {"acquireAt": "time", "expiresAt": "time"},
@@ -2677,6 +2708,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunDispatchContext":              {"startedAt": "time"},
 	"RunFailedData":                   {"error": "bytes"},
 	"RunInfo":                         {"startedAt": "time"},
+	"RunInput":                        {"input": "bytes", "startHook": "object:StartHook"},
 	"StartHook":                       {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"Step":                            {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
 	"StepCreatedData":                 {"input": "bytes"},

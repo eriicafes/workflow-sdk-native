@@ -223,7 +223,20 @@ writer.
    acknowledges. On a World without the `inBandFence` capability, the
    orchestrator of a later run writes nothing: the delivery ends with
    `Retry` and the SDK's message, as the SDK's in-band writer refuses such
-   a World (`assertWorldSupportsInBandFence`).
+   a World (`assertWorldSupportsInBandFence`). When the run can't be read
+   and the message carries `runInput`, the run's creation data on its first
+   orchestrator message, the run's `run_created` may never have landed: the
+   orchestrator writes a `run_started` carrying that data (resilient start),
+   fenced at an empty log and the in-band count right after a run's creation
+   (1), and the World creates the run and its `run_created` from it. Once
+   it is written, or refused with `run_already_started`, the delivery reads
+   the run again from step 1. A refusal of the start hook `runInput` carries
+   (`hook_conflict` or `START_HOOK_ADMISSION_REJECTED`) means the candidate
+   never becomes a run, and ends with `Ack`. Without `runInput`, a run that
+   can't be read ends with `Retry`. The messages the core queues to continue
+   a run never carry `runInput`. Its `environment` is for the host, which
+   refuses a delivery from another environment before the core runs, as the
+   SDK's runtime does.
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `inBandCount` fences the orchestrator's writes
    (the run's when the World gives none). The read stops early once it holds
@@ -231,10 +244,12 @@ writer.
 3. Check the run's deployment (see Deployment affinity), before the
    orchestrator writes anything. Then fail a run whose read stopped at its
    ceiling.
-4. Append `run_started` on the run's first orchestrator (a `pending` run). A
-   refusal because another delivery started the run (`run_already_started`)
-   reads the run again from step 1; one because the run ended
-   (`entity_conflict` or `run_expired`) ends with `Ack`. Then append the
+4. Append `run_started` on the run's first orchestrator (a `pending` run),
+   with the creation data and spec version of the message's `runInput`
+   when it carries one. A refusal because another delivery started the run
+   (`run_already_started`) reads the run again from step 1; one of the start
+   hook `runInput` carries ends with `Ack`, as in step 1; one because the run
+   ended (`entity_conflict` or `run_expired`) ends with `Ack`. Then append the
    `hook_received` of a resume carried on the message (see Hooks).
 5. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without

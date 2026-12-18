@@ -1739,6 +1739,13 @@ export type QueueMessage = {
    */
   runId: RunId;
   /**
+   * The run's creation data, on the run's first orchestrator message only:
+   * when the run's `run_created` never landed, the orchestrator creates
+   * the run from it with its `run_started` (resilient start). A message
+   * that continues a run never carries it.
+   */
+  runInput?: RunInput | null;
+  /**
    * The spec version of the message's run.
    */
   runSpecVersion?: number;
@@ -2177,6 +2184,54 @@ export type RunInfo = {
   startedAt: Timestamp;
   /**
    * The run's workflow.
+   */
+  workflowName: string;
+};
+
+/**
+ * A run's creation data, carried on its first orchestrator message.
+ */
+export type RunInput = {
+  /**
+   * Permits attribute keys with the reserved `$` prefix.
+   */
+  allowReservedAttributes?: boolean;
+  /**
+   * The run's initial attributes.
+   */
+  attributes?: { [key: string]: string };
+  /**
+   * The deployment the run is pinned to; empty leaves it unpinned.
+   */
+  deploymentId?: string;
+  /**
+   * The run's public key in base64, when its payloads are encrypted.
+   */
+  encryptionPublicKey?: string;
+  /**
+   * The environment the creating client's writes are attributed to, when
+   * its World has one. A host compares it with its own and refuses a
+   * delivery from another environment, rather than create the run there.
+   */
+  environment?: string;
+  /**
+   * Plain-text metadata about how the run was started.
+   */
+  executionContext?: { [key: string]: Value };
+  /**
+   * The run's argument list, `[input]`, as a payload.
+   */
+  input: Payload;
+  /**
+   * The run's spec version.
+   */
+  specVersion: number;
+  /**
+   * The run's start hook, created with the run.
+   */
+  startHook?: StartHook | null;
+  /**
+   * The workflow the run executes.
    */
   workflowName: string;
 };

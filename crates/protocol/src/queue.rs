@@ -7,6 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use crate::entities::StartHook;
+use crate::event::{JsonValue, RunCreatedData};
 use crate::ids::{EventId, HookId, RunId, StepId};
 use crate::payload::Payload;
 use crate::time::{Millis, Timestamp};
@@ -83,6 +87,12 @@ pub struct QueueMessage {
     /// log lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_input: Option<HookResumeInput>,
+    /// The run's creation data, on the run's first orchestrator message only:
+    /// when the run's `run_created` never landed, the orchestrator creates
+    /// the run from it with its `run_started` (resilient start). A message
+    /// that continues a run never carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_input: Option<RunInput>,
     /// How long the message may live, redeliveries included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention: Option<Millis>,
@@ -93,6 +103,58 @@ pub struct QueueMessage {
     /// message and ignores when it queues one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<DeliveryInfo>,
+}
+
+/// A run's creation data, carried on its first orchestrator message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunInput {
+    /// The run's argument list, `[input]`, as a payload.
+    pub input: Payload,
+    /// The deployment the run is pinned to; empty leaves it unpinned.
+    #[serde(default)]
+    pub deployment_id: String,
+    /// The workflow the run executes.
+    pub workflow_name: String,
+    /// The run's spec version.
+    pub spec_version: u32,
+    /// Plain-text metadata about how the run was started.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub execution_context: BTreeMap<String, JsonValue>,
+    /// The run's initial attributes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, String>,
+    /// Permits attribute keys with the reserved `$` prefix.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_reserved_attributes: bool,
+    /// The run's public key in base64, when its payloads are encrypted.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub encryption_public_key: String,
+    /// The run's start hook, created with the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_hook: Option<StartHook>,
+    /// The environment the creating client's writes are attributed to, when
+    /// its World has one. A host compares it with its own and refuses a
+    /// delivery from another environment, rather than create the run there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub environment: String,
+}
+
+impl RunInput {
+    /// The creation data a resilient `run_started` carries.
+    pub fn creation_data(&self) -> RunCreatedData {
+        RunCreatedData {
+            workflow_name: self.workflow_name.clone(),
+            input: self.input.clone(),
+            attributes: self.attributes.clone(),
+            deployment_id: self.deployment_id.clone(),
+            encryption_public_key: self.encryption_public_key.clone(),
+            execution_context: self.execution_context.clone(),
+            start_hook: self.start_hook.clone(),
+            allow_reserved_attributes: self.allow_reserved_attributes,
+        }
+    }
 }
 
 /// The most input bytes a step message carries.

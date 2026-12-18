@@ -6,7 +6,7 @@ use std::fmt::Debug;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use workflow_native_protocol::entities::AttributeChange;
+use workflow_native_protocol::entities::{AttributeChange, StartHook};
 use workflow_native_protocol::event::{
     Event, EventKind, HookCreatedData, LockAcquiredData, LockCreatedData, LockFailedData,
     LockReleasedData, RateAcquiredData, RateCreatedData, RateFailedData, RunCreatedData,
@@ -15,7 +15,7 @@ use workflow_native_protocol::event::{
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
 use workflow_native_protocol::queue::{
-    HookResumeInput, QueueMessage, RunDispatchContext, StepDispatchInput,
+    HookResumeInput, QueueMessage, RunDispatchContext, RunInput, StepDispatchInput,
 };
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
@@ -222,6 +222,22 @@ fn worker_messages_round_trip() {
                 payload: Payload(b"devl[5]".to_vec()),
                 payload_digest: "d5".into(),
                 deployment_id: Some("dpl_a".into()),
+            }),
+            run_input: Some(RunInput {
+                input: Payload(b"devl[[1]]".to_vec()),
+                deployment_id: "dpl_a".into(),
+                workflow_name: "onboard".into(),
+                spec_version: SPEC_VERSION,
+                attributes: [("region".to_string(), "eu".to_string())].into(),
+                allow_reserved_attributes: true,
+                start_hook: Some(StartHook {
+                    token: "onboard-1".into(),
+                    hook_id: None,
+                    token_retention_until: None,
+                    metadata: None,
+                }),
+                environment: "production".into(),
+                ..Default::default()
             }),
             step_created_event_id: Some(EventId::from("evnt_01J")),
             step_input: Some(StepDispatchInput {

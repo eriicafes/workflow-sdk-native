@@ -3722,6 +3722,17 @@
           "$ref": "#/$defs/RunId",
           "description": "The run the message belongs to."
         },
+        "runInput": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's creation data, on the run's first orchestrator message only:\nwhen the run's `run_created` never landed, the orchestrator creates\nthe run from it with its `run_started` (resilient start). A message\nthat continues a run never carries it."
+        },
         "runSpecVersion": {
           "description": "The spec version of the message's run.",
           "format": "uint32",
@@ -4523,6 +4534,73 @@
         "workflowName",
         "startedAt",
         "rootRunId"
+      ],
+      "type": "object"
+    },
+    "RunInput": {
+      "description": "A run's creation data, carried on its first orchestrator message.",
+      "properties": {
+        "allowReservedAttributes": {
+          "description": "Permits attribute keys with the reserved `$` prefix.",
+          "type": "boolean"
+        },
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's initial attributes.",
+          "type": "object"
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The deployment the run is pinned to; empty leaves it unpinned.",
+          "type": "string"
+        },
+        "encryptionPublicKey": {
+          "description": "The run's public key in base64, when its payloads are encrypted.",
+          "type": "string"
+        },
+        "environment": {
+          "description": "The environment the creating client's writes are attributed to, when\nits World has one. A host compares it with its own and refuses a\ndelivery from another environment, rather than create the run there.",
+          "type": "string"
+        },
+        "executionContext": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Plain-text metadata about how the run was started.",
+          "type": "object"
+        },
+        "input": {
+          "$ref": "#/$defs/Payload",
+          "description": "The run's argument list, `[input]`, as a payload."
+        },
+        "specVersion": {
+          "description": "The run's spec version.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "startHook": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartHook"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's start hook, created with the run."
+        },
+        "workflowName": {
+          "description": "The workflow the run executes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "input",
+        "workflowName",
+        "specVersion"
       ],
       "type": "object"
     },

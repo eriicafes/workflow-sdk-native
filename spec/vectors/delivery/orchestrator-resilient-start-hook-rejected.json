@@ -1,0 +1,138 @@
+{
+  "name": "a start hook candidate the World refuses never becomes a run, and its message is acknowledged",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105076
+      },
+      "runInput": {
+        "input": "ZGV2bFtbMV0sMTAwXQ==",
+        "deploymentId": "",
+        "workflowName": "order",
+        "specVersion": 9,
+        "startHook": {
+          "token": "order-1"
+        }
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    },
+    "capabilities": {
+      "inBandFence": true,
+      "batch": true
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "err": {
+              "code": "not_found",
+              "sentinel": "run_not_found",
+              "message": "run not found"
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "run_started",
+                  "data": {
+                    "input": "ZGV2bFtbMV0sMTAwXQ==",
+                    "deploymentId": "",
+                    "workflowName": "order",
+                    "startHook": {
+                      "token": "order-1"
+                    }
+                  },
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 0,
+                  "inBandCount": 1
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 2,
+          "result": {
+            "err": {
+              "code": "invalid_argument",
+              "sentinel": "START_HOOK_ADMISSION_REJECTED",
+              "message": "start hook rejected"
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        }
+      }
+    }
+  ]
+}

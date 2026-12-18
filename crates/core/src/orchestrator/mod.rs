@@ -29,8 +29,8 @@ use crate::protocol::event::{
 use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{
-    MAX_STEP_MESSAGE_INPUT_BYTES, QueueMessage, SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT,
-    StepDispatchInput,
+    MAX_STEP_MESSAGE_INPUT_BYTES, QueueMessage, RunInput,
+    SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT, StepDispatchInput,
 };
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
@@ -93,6 +93,16 @@ const HOOK_NOT_FOUND: &str = "hook_not_found";
 /// The World refused a `run_started` because another delivery started the
 /// run, which has not ended.
 const RUN_ALREADY_STARTED: &str = "run_already_started";
+
+/// The World refused a start hook candidate's token because another run
+/// holds it.
+const HOOK_CONFLICT: &str = "hook_conflict";
+
+/// The World refused a start hook candidate for good.
+const START_HOOK_ADMISSION_REJECTED: &str = "START_HOOK_ADMISSION_REJECTED";
+
+/// The in-band count right after a run's creation.
+const IN_BAND_COUNT_AT_RUN_CREATION: u64 = 1;
 const MAX_BATCH_EVENTS: usize = 64;
 
 /// Why an orchestrator writes nothing on a World without the in-band fence,
@@ -190,6 +200,9 @@ enum State {
     ReadLog { first: bool, key: bool },
     /// Waiting for `run_started`.
     StartRun,
+    /// Waiting for the `run_started` that creates a run whose `run_created`
+    /// never landed.
+    ResilientStart,
     /// Waiting for the next hop of a wait's timer to queue.
     Hop,
     /// Waiting for the timers of the chains of the waits `due`, which
@@ -437,6 +450,9 @@ impl OrchestratorDelivery {
                     self.state = State::ReadLog { first: true, key };
                     Action::Effects(calls)
                 }
+                // Resilient start: the run's first message carries what the
+                // World needs to create the run from its run_started.
+                _ if self.start.message.run_input.is_some() => self.start_resilient(now),
                 Some(Err(error)) => retry(call_failed("runs.get", &error)),
                 _ => retry("runs.get returned no run"),
             },
@@ -514,7 +530,7 @@ impl OrchestratorDelivery {
                     return self.fail_max_events();
                 }
                 if self.run().status == Status::Pending {
-                    let event = self.new_event(EventKind::RunStarted(None), String::new(), now);
+                    let event = self.run_started(now);
                     self.state = State::StartRun;
                     return Action::Effects(vec![self.create_event(event)]);
                 }
@@ -524,6 +540,9 @@ impl OrchestratorDelivery {
                 // Another delivery started the run: continue from a fresh
                 // read.
                 Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => self.read_run(),
+                Some(Err(error)) if self.start_hook_refused(&error) => {
+                    Action::Done(DeliveryOutcome::Ack)
+                }
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
@@ -540,6 +559,19 @@ impl OrchestratorDelivery {
                     Ok(()) => self.resume_hook(now),
                     Err(action) => action,
                 },
+            },
+            // The run exists now: set up from a fresh read, which reads its
+            // key and log as any delivery does.
+            State::ResilientStart => match results.next() {
+                Some(Ok(_)) => self.read_run(),
+                Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => self.read_run(),
+                Some(Err(error)) if self.start_hook_refused(&error) => {
+                    Action::Done(DeliveryOutcome::Ack)
+                }
+                Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
+                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                None => retry("events.create returned no event"),
             },
             State::ResumeHook => self.hook_resumed(now, results.next()),
             State::Hop => match timers::queued(results) {
@@ -1475,6 +1507,50 @@ impl OrchestratorDelivery {
             message: message.clone(),
         });
         CommandReply::Diverged { reason: message }
+    }
+
+    /// The run's `run_started`. On the run's first message it carries the
+    /// creation data, so a World that never saw `run_created` creates the
+    /// run from it.
+    fn run_started(&self, now: Timestamp) -> NewEvent {
+        let input = self.start.message.run_input.as_ref();
+        let mut event = self.new_event(
+            EventKind::RunStarted(input.map(RunInput::creation_data)),
+            String::new(),
+            now,
+        );
+        if let Some(input) = input.filter(|input| input.spec_version != 0) {
+            event.spec_version = input.spec_version;
+        }
+        event
+    }
+
+    /// Writes the `run_started` that creates a run the World could not
+    /// read, from the creation data of the run's first message. The run
+    /// holds no position yet, so the write is fenced at the count right after
+    /// the run's creation, as the SDK's resilient start is.
+    fn start_resilient(&mut self, now: Timestamp) -> Action {
+        if !self.start.capabilities.in_band_fence {
+            return retry(IN_BAND_FENCE_MISSING);
+        }
+        self.in_band = IN_BAND_COUNT_AT_RUN_CREATION;
+        self.log = Log::default();
+        let event = self.run_started(now);
+        self.state = State::ResilientStart;
+        Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Whether the World refused the start hook a run's first message
+    /// carries, so the candidate never becomes a run.
+    fn start_hook_refused(&self, error: &WorldError) -> bool {
+        let candidate = self
+            .start
+            .message
+            .run_input
+            .as_ref()
+            .is_some_and(|input| input.start_hook.is_some());
+        candidate
+            && (error.sentinel == HOOK_CONFLICT || error.sentinel == START_HOOK_ADMISSION_REJECTED)
     }
 
     fn read_run(&mut self) -> Action {
