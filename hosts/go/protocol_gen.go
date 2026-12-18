@@ -500,6 +500,10 @@ type Event struct {
 	CreatedAt Timestamp `cbor:"createdAt"`
 	// The spec version of the writer.
 	SpecVersion uint32 `cbor:"specVersion"`
+	// For a write the SDK's orchestrator made running ahead: the highest
+	// slot its log held when the workflow consumed this event. It orders
+	// the events another writer committed below it after it on replay.
+	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
 	// The step, hook or wait the event belongs to; empty for run events.
 	CorrelationID string `cbor:"correlationId,omitempty"`
 	// When the writer decided the event, when it said.

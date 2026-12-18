@@ -81,6 +81,13 @@ What they show:
   workflow's commands is the rest.
 - The wasm module runs the delivery as fast as native code, so the cost is
   the decoding itself, not the runtime.
+- The codec's own parsing is a tenth of the decoding: the same page decodes
+  into `serde::de::IgnoredAny` in 107 µs (CBOR) and 139 µs (JSON). The rest
+  is building the events: allocating their IDs, names and payloads (a
+  quarter of the time in a profile) and checking their strings' UTF-8.
+  Decoding events without `#[serde(flatten)]` saved 6%, so the wire shape
+  stays as the SDK stores events; a cheaper decode would borrow from the
+  message instead of owning its strings.
 - Against a World read of a 1,000-event log, which takes tens of
   milliseconds over the network, the core's cost stays small, but it grows
   with the log on every delivery.

@@ -119,6 +119,11 @@ pub struct Event {
     pub resume_id: Option<String>,
     /// The spec version of the writer.
     pub spec_version: u32,
+    /// For a write the SDK's orchestrator made running ahead: the highest
+    /// slot its log held when the workflow consumed this event. It orders
+    /// the events another writer committed below it after it on replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumed_through: Option<u64>,
 }
 
 /// An event to append: an [`Event`] before the World gives it an ID and a

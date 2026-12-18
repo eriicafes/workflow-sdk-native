@@ -758,7 +758,7 @@ impl FlowDelivery {
         }
         let mut disposed = HashSet::new();
         let mut resumes = HashSet::new();
-        for event in &self.log.events {
+        for event in consumption_order(&self.log.events) {
             let job = match &event.kind {
                 EventKind::StepCompleted(data) | EventKind::StepFailed(data) => {
                     let completed = matches!(event.kind, EventKind::StepCompleted(_));
@@ -1674,6 +1674,62 @@ fn parent_notice(run: &Run, end: &EventKind) -> Option<ParentNotice> {
     })
 }
 
+/// Returns the log in the order the workflow consumes it, as the Workflow
+/// SDK's `consumptionOrder` does: slot order, except that an event without
+/// `consumedThrough` whose slot is above the mark of the nearest marked event
+/// after it is consumed after that event. The SDK's orchestrator marks the
+/// writes it made running ahead, and another writer can commit an event
+/// below such a write after the workflow consumed it.
+fn consumption_order(events: &[Event]) -> Vec<&Event> {
+    let Some(last_marked) = events
+        .iter()
+        .rposition(|event| event.consumed_through.is_some())
+    else {
+        return events.iter().collect();
+    };
+    let mut slots = Vec::with_capacity(last_marked + 1);
+    for event in &events[..=last_marked] {
+        match event.event_id.slot() {
+            Some(slot) => slots.push(slot),
+            // Marks only exist on slot-numbered logs.
+            None => return events.iter().collect(),
+        }
+    }
+    let mut deferred = vec![false; last_marked + 1];
+    let mut next_mark = None;
+    for index in (0..=last_marked).rev() {
+        match events[index].consumed_through {
+            Some(mark) => next_mark = Some(mark),
+            None => deferred[index] = next_mark.is_some_and(|mark| mark < slots[index]),
+        }
+    }
+    let mut ordered = Vec::with_capacity(events.len());
+    let mut pending: VecDeque<usize> = VecDeque::new();
+    for index in 0..=last_marked {
+        let event = &events[index];
+        match event.consumed_through {
+            Some(mark) => {
+                while let Some(&held) = pending.front() {
+                    if slots[held] > mark {
+                        break;
+                    }
+                    ordered.push(&events[held]);
+                    pending.pop_front();
+                }
+                ordered.push(event);
+            }
+            None if deferred[index] => pending.push_back(index),
+            None => {
+                ordered.extend(pending.drain(..).map(|held| &events[held]));
+                ordered.push(event);
+            }
+        }
+    }
+    ordered.extend(pending.into_iter().map(|held| &events[held]));
+    ordered.extend(&events[last_marked + 1..]);
+    ordered
+}
+
 fn event_type_name(kind: &EventKind) -> &'static str {
     kind.event_type().as_str()
 }
@@ -1681,6 +1737,35 @@ fn event_type_name(kind: &EventKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consumes_events_in_the_order_their_marks_give() {
+        // The example of the SDK's consumptionOrder.
+        let marks = [None, None, None, Some(3), None, Some(3), None];
+        let events: Vec<Event> = marks
+            .iter()
+            .enumerate()
+            .map(|(index, mark)| {
+                let mut event: Event = serde_json::from_value(serde_json::json!({
+                    "runId": "wrun_01J",
+                    "eventId": format!("evnt_{:026}", index + 1),
+                    "eventType": "noop",
+                    "createdAt": 0,
+                    "specVersion": 9,
+                }))
+                .unwrap();
+                event.consumed_through = *mark;
+                event
+            })
+            .collect();
+        let order: Vec<u64> = consumption_order(&events)
+            .iter()
+            .map(|event| event.event_id.slot().unwrap())
+            .collect();
+        assert_eq!(order, [1, 2, 3, 4, 6, 5, 7]);
+        let unmarked = &events[..3];
+        assert_eq!(consumption_order(unmarked).len(), 3);
+    }
 
     #[test]
     fn keys_step_messages_as_the_sdk_does() {

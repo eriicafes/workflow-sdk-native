@@ -136,6 +136,17 @@ whose ID the log has already declared must agree with the declaration: same
 kind, and for a step, the same name. A command the log has not declared is
 new, and the core records it when the workflow yields.
 
+The jobs follow the log in slot order, except for events marked with
+`consumedThrough`. The SDK's orchestrator runs ahead on inline steps: it
+hands a step's result to the workflow before the write lands, and with
+speculative decisions on, marks the write with the highest slot its log
+held then. An event another writer committed in between, above that mark
+and below the marked event, reached the workflow after it, so a replay
+consumes it after the marked event too, as the SDK's `consumptionOrder`
+does. The core never runs ahead: it writes each result before the next
+replay, as the SDK does with `runAheadDepth` 0, so the logs it writes
+carry no marks.
+
 A mismatch is a divergence: the code is not deterministic, or it changed under
 a running run. The core replies `Diverged`, and the SDK stops running workflow
 code and yields `Stopped`. A replay that yields with a declaration of the log
@@ -639,9 +650,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Attributes from step code.** Step code sets attributes in the SDK with
   an `attr_set` whose writer is the step's attempt. The protocol has no way
   for an SDK to send one while a step runs.
-- **Run-ahead.** The SDK's `runAheadDepth` hands inline results to the
-  workflow before their writes land. The core writes each result before it
-  replays.
 - **Cancellation.** Steps receive an abort signal in the SDK, and go-workflow
   has cancel contexts backed by streams. Next to settle: how a step learns its
   run was cancelled mid-attempt, and whether the host polls for it.
@@ -652,11 +660,5 @@ bytes differ where the SDK would have shared equal strings between the two.
   `Math.random` reads. Native SDKs build their randomness (bytes, integers,
   UUIDs) from those values, so each draws in the same order on every
   replay; whether the protocol should name those conversions is open.
-- **Decoding cost.** A call costs its message's decoding, and serde's
-  flattened and internally tagged enums buffer each message before decoding
-  it. A flow delivery replaying 1,001 events spends three quarters of its
-  1.4 ms decoding the log's page, about 1 µs per event in CBOR and JSON
-  alike (`hosts/README.md`). Next to settle: whether cheaper wire shapes for
-  events (no flattening, adjacent tags) are worth a protocol change.
 - **Telemetry.** Spans and step latency telemetry: which the core computes
   and which the host records.

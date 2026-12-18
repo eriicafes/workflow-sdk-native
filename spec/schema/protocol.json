@@ -1003,6 +1003,15 @@
         }
       ],
       "properties": {
+        "consumedThrough": {
+          "description": "For a write the SDK's orchestrator made running ahead: the highest\nslot its log held when the workflow consumed this event. It orders\nthe events another writer committed below it after it on replay.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "correlationId": {
           "description": "The step, hook or wait the event belongs to; empty for run events.",
           "type": "string"

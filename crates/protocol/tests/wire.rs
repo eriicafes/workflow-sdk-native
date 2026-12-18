@@ -53,6 +53,7 @@ fn step_created_event() -> Event {
         occurred_at: None,
         resume_id: None,
         spec_version: SPEC_VERSION,
+        consumed_through: None,
     }
 }
 
@@ -133,6 +134,10 @@ fn step_telemetry_sits_beside_the_result() {
 #[test]
 fn events_round_trip() {
     round_trip(&step_created_event());
+    round_trip(&Event {
+        consumed_through: Some(1),
+        ..step_created_event()
+    });
     let mut created = step_created_event();
     created.kind = EventKind::RunCreated(RunCreatedData {
         workflow_name: "onboard".into(),

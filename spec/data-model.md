@@ -14,7 +14,8 @@ views record which event holds a payload and read it from there.
 Every event has a `runId`, an `eventId`, an `eventType` with its `data`, a
 `correlationId` (the step, hook or wait it belongs to; empty for run events),
 a `createdAt` and the writer's `specVersion`. `occurredAt` and `resumeId` are
-set when the writer gave them.
+set when the writer gave them, and `consumedThrough` on a write the SDK's
+orchestrator made running ahead (see the worker protocol's Replay).
 
 | Event | Correlation | Data | Payload field |
 | --- | --- | --- | --- |
