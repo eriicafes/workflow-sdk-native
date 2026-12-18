@@ -6,7 +6,7 @@
 //! decides each write in a SQLite transaction, as world-local does, so
 //! processes may share a data directory. Its queue is in memory and
 //! delivers to this process: opening a data directory releases the steps an
-//! earlier process left running inline and queues every run of its tag
+//! earlier process owned and left running, and queues every run of its tag
 //! that has not ended again, with a wake for each of their open waits, as
 //! world-local does after a restart. Only one process should run workflows
 //! on a data directory and tag at a time.

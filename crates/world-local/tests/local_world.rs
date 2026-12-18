@@ -273,7 +273,7 @@ fn tagged_worlds_keep_to_their_runs() {
 }
 
 #[test]
-fn reopening_releases_inline_steps_and_wakes_open_waits() {
+fn reopening_wakes_runs_and_their_open_waits() {
     let dir = data_dir("recovery");
     let mut world = open(&dir, None);
     let run = start(&mut world, 1);
@@ -310,6 +310,55 @@ fn reopening_releases_inline_steps_and_wakes_open_waits() {
         messages[1].idempotency_key,
         format!("recovery-wait:{run}:{run}-wait_1:{}", T0 + 5_000)
     );
+    // A single-orchestrator run's inline start carries no owner: its
+    // recovered orchestrator starts the step again itself.
+    let log = ok(world.call(
+        Timestamp(T0 + 1_000),
+        serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
+    ));
+    let last = log["data"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["eventType"], "wait_created");
+}
+
+#[test]
+fn reopening_releases_steps_an_earlier_process_owned() {
+    let dir = data_dir("owned");
+    let config = |now| {
+        LocalWorld::open(
+            Config {
+                spec_version: 8,
+                ..Config::new(&dir)
+            },
+            Timestamp(now),
+        )
+        .unwrap()
+    };
+    let mut world = config(T0);
+    let run = start(&mut world, 1);
+    for event in [
+        (json!({"eventType": "step_created", "correlationId": "step_1", "specVersion": 8,
+                "data": {"stepName": "charge", "input": "ZGV2bFtbN11d"}})),
+        (json!({"eventType": "step_started", "correlationId": "step_1", "specVersion": 8,
+                "data": {"attempt": 1}})),
+    ] {
+        world
+            .call(Timestamp(T0), create(&run, event, None))
+            .unwrap();
+    }
+    drop(world);
+    // The JavaScript SDK stamps a spec 8 inline start with its queue
+    // message; the protocol's events don't carry the stamp.
+    let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
+    db.execute(
+        "UPDATE events SET doc = json_set(doc, '$.eventData.ownerMessageId', 'msg_1')
+         WHERE run_id = ? AND event_type = 'step_started' AND correlation_id = 'step_1'",
+        [&run],
+    )
+    .unwrap();
+    drop(db);
+
+    let mut world = config(T0 + 1_000);
+    world.recovery(Timestamp(T0 + 1_000)).unwrap();
     let log = ok(world.call(
         Timestamp(T0 + 1_000),
         serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
@@ -317,6 +366,16 @@ fn reopening_releases_inline_steps_and_wakes_open_waits() {
     let last = log["data"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["eventType"], "step_retrying");
     assert_eq!(last["correlationId"], "step_1");
+    assert_eq!(last["data"]["stepName"], "charge");
+
+    // Released once: a second restart leaves it queue-owned.
+    let mut world = config(T0 + 2_000);
+    world.recovery(Timestamp(T0 + 2_000)).unwrap();
+    let log = ok(world.call(
+        Timestamp(T0 + 2_000),
+        serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
+    ));
+    assert_eq!(log["data"].as_array().unwrap().len(), 5);
 }
 
 #[test]

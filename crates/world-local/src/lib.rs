@@ -25,7 +25,7 @@ mod ulid;
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use workflow_native_protocol::entities::{Hook, Run};
 use workflow_native_protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use workflow_native_protocol::payload::Payload;
@@ -531,9 +531,14 @@ impl LocalWorld {
             .collect()
     }
 
-    /// `releaseOrphanedSteps`: a running step whose latest start ran inline
-    /// before this World opened belongs to a process that is gone, so it gets
-    /// a `step_retrying` and the run's next delivery runs it again.
+    /// `releaseOrphanedSteps`: a running step that an earlier process ran
+    /// inline gets a `step_retrying`, so the run's next delivery dispatches
+    /// it at once instead of waiting out its inline-ownership lease. That is
+    /// a step whose latest `step_started` carries an owner
+    /// (`ownerMessageId`, which spec 8 runs stamp on inline starts), was
+    /// written before this World opened, and has no `step_retrying` or
+    /// result. A single-orchestrator run's starts carry no owner: its
+    /// recovered orchestrator starts the step again on its own.
     fn release_orphaned_steps(&mut self, now: Timestamp, run: &Run) -> Result<(), Error> {
         let run_id = run.run_id.0.as_str();
         let mut orphaned = Vec::new();
@@ -541,9 +546,9 @@ impl LocalWorld {
             if step.status != Status::Running {
                 continue;
             }
-            let started = latest_start(&self.db, run_id, &step.step_id.0)?;
-            if started.is_some_and(|(inline, at)| inline && at < self.booted_at) {
-                orphaned.push(step.step_id.0);
+            let ownership = step_ownership(&self.db, run_id, &step.step_id.0)?;
+            if ownership.is_orphaned(self.booted_at) {
+                orphaned.push((step.step_id.0, ownership.step_name));
             }
         }
         // The run's own version, so a reader of an older run never meets an
@@ -551,11 +556,12 @@ impl LocalWorld {
         let spec_version = run
             .spec_version
             .clamp(SPEC_VERSION_LEGACY, events::SPEC_VERSION_MAX_SUPPORTED);
-        for step_id in orphaned {
+        for (step_id, step_name) in orphaned {
             let input = EventsCreateInput {
                 run_id: run.run_id.clone(),
                 event: NewEvent {
                     kind: EventKind::StepRetrying(StepResultData {
+                        step_name,
                         error: Some(Payload(ORPHANED_STEP_ERROR.to_vec())),
                         ..StepResultData::default()
                     }),
@@ -635,28 +641,69 @@ fn create_run_input(input: EventsCreateRunInput, spec_version: u32) -> EventsCre
     }
 }
 
-/// Whether a step's latest `step_started` ran inline, and when it was
-/// written.
-fn latest_start(
-    db: &Connection,
-    run_id: &str,
-    step_id: &str,
-) -> Result<Option<(bool, Timestamp)>, Error> {
-    let doc: Option<String> = db
-        .query_row(
-            "SELECT doc FROM events INDEXED BY events_by_correlation
-             WHERE run_id = ? AND correlation_id = ? AND event_type = 'step_started'
-             ORDER BY seq DESC LIMIT 1",
-            [run_id, step_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(doc) = doc else {
-        return Ok(None);
-    };
-    let event = store::decode_event(&doc)?;
-    let inline = matches!(&event.kind, EventKind::StepStarted(data) if data.inline);
-    Ok(Some((inline, event.created_at)))
+/// What a step's events say about who runs it (`StepOwnership`).
+#[derive(Default)]
+struct StepOwnership {
+    /// The `ownerMessageId` of the latest `step_started`.
+    owner: Option<String>,
+    /// When the latest `step_started` was written.
+    started_at: Option<Timestamp>,
+    step_name: String,
+    retried: bool,
+    finished: bool,
+}
+
+impl StepOwnership {
+    /// `isOrphaned`: owned by a queue message of a process that is gone.
+    fn is_orphaned(&self, booted_at: Timestamp) -> bool {
+        self.owner.is_some()
+            && !self.retried
+            && !self.finished
+            && self.started_at.is_some_and(|at| at < booted_at)
+    }
+}
+
+/// Reads a step's events in log order into its [`StepOwnership`]. The
+/// owner is read from the stored document: the protocol's events don't carry
+/// it, since only spec 8 runs, which the JavaScript SDK drives, stamp it.
+fn step_ownership(db: &Connection, run_id: &str, step_id: &str) -> Result<StepOwnership, Error> {
+    let mut select = db.prepare_cached(
+        "SELECT event_type, doc FROM events INDEXED BY events_by_correlation
+         WHERE run_id = ? AND correlation_id = ? ORDER BY seq",
+    )?;
+    let rows: Vec<(String, String)> = select
+        .query_map([run_id, step_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut step = StepOwnership::default();
+    for (event_type, doc) in rows {
+        let value = codec::decode(&doc).map_err(|error| Error(error.to_string()))?;
+        let data = value.get("data");
+        if step.step_name.is_empty()
+            && let Some(name) = data
+                .and_then(|data| data.get("stepName"))
+                .and_then(|name| name.as_str())
+        {
+            step.step_name = name.to_owned();
+        }
+        match event_type.as_str() {
+            "step_started" => {
+                // The latest start wins: an unstamped one leaves the step
+                // queue-owned.
+                step.owner = data
+                    .and_then(|data| data.get("ownerMessageId"))
+                    .and_then(|owner| owner.as_str())
+                    .map(str::to_owned);
+                step.started_at = value
+                    .get("createdAt")
+                    .and_then(serde_json::Value::as_i64)
+                    .map(Timestamp);
+            }
+            "step_retrying" => step.retried = true,
+            "step_completed" | "step_failed" => step.finished = true,
+            _ => {}
+        }
+    }
+    Ok(step)
 }
 
 /// `backstopWakeDelaySeconds`: the delay of a recovered wait's wake, or
