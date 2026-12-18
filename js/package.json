@@ -1,5 +1,5 @@
 {
-  "name": "@workflow-sdk-native/core",
+  "name": "@workflow/native",
   "version": "0.0.0",
   "description": "The Workflow SDK native core's WebAssembly module, its loader and the worker protocol's types.",
   "license": "MIT",

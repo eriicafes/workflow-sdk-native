@@ -32,7 +32,7 @@ the core here replaces, and its tests are what the core is checked against.
   `go/protocol` holds the protocol types (`protocol_gen.go`), generated
   from the schema by `go/internal/protogen`.
 - `js/`: the JavaScript package JavaScript SDKs build on
-  (`@workflow-sdk-native/core`): the wasm module (`js/core.wasm`), its
+  (`@workflow/native`): the wasm module (`js/core.wasm`), its
   loader for each runtime (`module/`, chosen by the `#module` import
   conditions), the protocol's CBOR codec, and the protocol types
   (`protocol.d.ts`), generated from the schema by `js/scripts/typegen.mjs`.

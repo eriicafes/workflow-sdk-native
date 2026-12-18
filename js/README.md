@@ -1,11 +1,11 @@
-# @workflow-sdk-native/core
+# @workflow/native
 
 The Workflow SDK native core as a WebAssembly module, for JavaScript
 runtimes: the module, a loader for Node, Bun, Deno, workerd, edge runtimes
 and browsers, the worker protocol's CBOR codec, and its TypeScript types.
 
 ```js
-import { decode, encode, Instance } from "@workflow-sdk-native/core";
+import { decode, encode, Instance } from "@workflow/native";
 
 const instance = await Instance.create();
 const [session, first] = instance.start(encode(deliveryStart));

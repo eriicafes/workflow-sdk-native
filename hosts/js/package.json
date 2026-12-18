@@ -1,5 +1,5 @@
 {
-  "name": "@workflow-sdk-native/js-probe",
+  "name": "js-probe",
   "private": true,
   "type": "module",
   "description": "Loads the core's wasm module in JavaScript runtimes and measures it.",
