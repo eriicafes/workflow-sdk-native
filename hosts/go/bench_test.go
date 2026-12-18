@@ -74,10 +74,8 @@ func BenchmarkEmptyCall(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer instance.Close(ctx)
-	version := instance.module.ExportedFunction("wfn_protocol_version")
-	stack := make([]uint64, 1)
 	for b.Loop() {
-		if err := version.CallWithStack(ctx, stack); err != nil {
+		if _, err := instance.ProtocolVersion(ctx); err != nil {
 			b.Fatal(err)
 		}
 	}

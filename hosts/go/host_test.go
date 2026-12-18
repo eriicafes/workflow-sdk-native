@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -15,30 +14,34 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
+
+	"github.com/eriicafes/workflow-sdk-native/go/core"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// The core's module, built by
-// cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
-// or named by WFN_WASM.
+// The core's module: the one scripts/build-go-wasm.sh embeds, or the one
+// WFN_WASM names.
 var (
 	loadOnce   sync.Once
-	loadedCore *Core
+	loadedCore *core.Core
 	loadErr    error
 )
 
-func testCore(t testing.TB) *Core {
+func testCore(t testing.TB) *core.Core {
 	t.Helper()
 	loadOnce.Do(func() {
+		ctx := context.Background()
 		path := os.Getenv("WFN_WASM")
 		if path == "" {
-			path = filepath.Join("..", "..", "target", "wasm32-unknown-unknown", "release", "workflow_native_wasm.wasm")
+			loadedCore, loadErr = core.New(ctx)
+			return
 		}
 		module, err := os.ReadFile(path)
 		if err != nil {
 			loadErr = err
 			return
 		}
-		loadedCore, loadErr = Load(context.Background(), module)
+		loadedCore, loadErr = core.Load(ctx, module)
 	})
 	if loadErr != nil {
 		t.Fatalf("load the core: %v", loadErr)
@@ -75,11 +78,11 @@ func startStep(t testing.TB, world worlds.World) worlds.QueueInput {
 }
 
 // charge returns its argument doubled.
-func charge(_ context.Context, invocation StepInvocation) StepOutcome {
+func charge(_ context.Context, invocation protocol.StepInvocation) protocol.StepOutcome {
 	if !bytes.Equal(invocation.Input, []byte(`[{"args":1},[2],5]`)) {
-		return StepOutcome{Failed: &StepOutcomeFailed{Error: EncodedValue(`[["Error",1],{"message":2,"stack":-1},"unexpected input"]`), Message: "unexpected input " + string(invocation.Input), Fatal: true}}
+		return protocol.StepOutcome{Failed: &protocol.StepOutcomeFailed{Error: protocol.EncodedValue(`[["Error",1],{"message":2,"stack":-1},"unexpected input"]`), Message: "unexpected input " + string(invocation.Input), Fatal: true}}
 	}
-	return StepOutcome{Completed: &StepOutcomeCompleted{Output: EncodedValue(`[10]`)}}
+	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: protocol.EncodedValue(`[10]`)}}
 }
 
 func newHost(t testing.TB, world worlds.World) *Host {
@@ -170,12 +173,12 @@ func TestEventDataRoundTrips(t *testing.T) {
 	if string(fields["error"].([]byte)) != "devl[1]" || fields["retryAfter"] != int64(1742984105176) || fields["attempt"] != int64(2) {
 		t.Fatalf("converted %#v", fields)
 	}
-	encoded, err := encoding.Marshal(converted)
+	encoded, err := protocol.Marshal(converted)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var decoded any
-	if err := decoding.Unmarshal(encoded, &decoded); err != nil {
+	if err := protocol.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatal(err)
 	}
 	back, err := toEventData("NewEvent", "step_retrying", decoded)
@@ -205,15 +208,15 @@ func equal(a, b []string) bool {
 }
 
 func TestUnionTagReadAnywhere(t *testing.T) {
-	encoded, err := encoding.Marshal(struct {
+	encoded, err := protocol.Marshal(struct {
 		Outcome map[string]string `cbor:"outcome"`
 		Type    string            `cbor:"type"`
 	}{map[string]string{"type": "ack"}, "done"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var next Next
-	if err := decoding.Unmarshal(encoded, &next); err != nil {
+	var next protocol.Next
+	if err := protocol.Unmarshal(encoded, &next); err != nil {
 		t.Fatal(err)
 	}
 	if next.Done == nil || next.Done.Outcome.Ack == nil {
@@ -234,7 +237,7 @@ func TestParentNoticeResumesTheParentsCompletionHook(t *testing.T) {
 	}
 	host := newHost(t, world)
 	payload := `[{"runId":1,"status":2},"wrun_child","completed"]`
-	host.notifyParent(ctx, ParentNotice{ParentRunID: RunID(parent), Token: token, Payload: EncodedValue(payload)})
+	host.notifyParent(ctx, protocol.ParentNotice{ParentRunID: protocol.RunID(parent), Token: token, Payload: protocol.EncodedValue(payload)})
 	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: parent, ResolveData: worlds.EventsResolveDataAll})
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +268,7 @@ func TestParentNoticeWithoutAHookEndsQuietly(t *testing.T) {
 	defer world.Close()
 	host := newHost(t, world)
 	started := time.Now()
-	host.notifyParent(context.Background(), ParentNotice{ParentRunID: "wrun_gone", Token: "wkf_child_run_completion:wrun_gone", Payload: EncodedValue(`[1]`)})
+	host.notifyParent(context.Background(), protocol.ParentNotice{ParentRunID: "wrun_gone", Token: "wkf_child_run_completion:wrun_gone", Payload: protocol.EncodedValue(`[1]`)})
 	if time.Since(started) > 200*time.Millisecond {
 		t.Fatal("a missing hook was retried")
 	}

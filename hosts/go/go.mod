@@ -4,14 +4,18 @@ go 1.26.0
 
 require (
 	github.com/eriicafes/go-workflow v0.13.0
-	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/oklog/ulid/v2 v2.1.1
-	github.com/tetratelabs/wazero v1.12.0
+)
+
+require (
+	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
+	github.com/tetratelabs/wazero v1.12.0 // indirect
 )
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.14 // indirect
+	github.com/eriicafes/workflow-sdk-native/go v0.0.0
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
@@ -22,3 +26,5 @@ require (
 	go.opentelemetry.io/otel/trace v1.46.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 )
+
+replace github.com/eriicafes/workflow-sdk-native/go => ../../go

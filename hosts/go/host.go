@@ -1,3 +1,9 @@
+// Package host runs Workflow SDK deliveries through the native core
+// (go/core), making the World calls it asks for on a go-workflow World.
+//
+// It is the Go host of the worker protocol (spec/worker-protocol.md): the
+// core decides, this package carries out its effects and calls step
+// functions.
 package host
 
 import (
@@ -11,11 +17,14 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+
+	"github.com/eriicafes/workflow-sdk-native/go/core"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // StepFunc runs one attempt of a step. Its input and output are devalue
 // text; the core wraps and opens payloads.
-type StepFunc func(ctx context.Context, invocation StepInvocation) StepOutcome
+type StepFunc func(ctx context.Context, invocation protocol.StepInvocation) protocol.StepOutcome
 
 // StepRegistration is a registered step function.
 type StepRegistration struct {
@@ -27,11 +36,11 @@ type StepRegistration struct {
 // Host executes a World's deliveries through the core. It is a
 // worlds.Executor.
 type Host struct {
-	core      *Core
+	core      *core.Core
 	world     worlds.World
 	steps     map[string]StepRegistration
 	workflows []string
-	instances chan *Instance
+	instances chan *core.Instance
 	// Now is the host's clock.
 	Now func() time.Time
 	// trace, when set, sees each message sent to the core.
@@ -42,8 +51,8 @@ type Host struct {
 
 // New returns a Host that runs steps on world through core, with up to
 // concurrency instances of the core at once.
-func New(core *Core, world worlds.World, workflows []string, steps map[string]StepRegistration, concurrency int) *Host {
-	return &Host{core: core, world: world, steps: steps, workflows: workflows, instances: make(chan *Instance, max(concurrency, 1)), Now: time.Now}
+func New(c *core.Core, world worlds.World, workflows []string, steps map[string]StepRegistration, concurrency int) *Host {
+	return &Host{core: c, world: world, steps: steps, workflows: workflows, instances: make(chan *core.Instance, max(concurrency, 1)), Now: time.Now}
 }
 
 // Execute executes a delivery: nil acknowledges it, a *worlds.Redelivery
@@ -66,10 +75,10 @@ func (h *Host) Execute(ctx context.Context, _ worlds.Runtime, input worlds.Queue
 
 // Deliver runs one delivery through the core and returns its outcome,
 // after resuming the parent's completion hook when the core asks for it.
-func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (DeliveryOutcome, error) {
+func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (protocol.DeliveryOutcome, error) {
 	done, err := h.deliver(ctx, input)
 	if err != nil {
-		return DeliveryOutcome{}, err
+		return protocol.DeliveryOutcome{}, err
 	}
 	if done.NotifyParent != nil {
 		h.notifyParent(ctx, *done.NotifyParent)
@@ -78,10 +87,10 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (DeliveryOu
 }
 
 // deliver runs one delivery through the core and returns how it ended.
-func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ NextDone, err error) {
+func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ protocol.NextDone, err error) {
 	instance, err := h.instance(ctx)
 	if err != nil {
-		return NextDone{}, err
+		return protocol.NextDone{}, err
 	}
 	// An instance whose delivery failed may hold a trapped module.
 	defer func() {
@@ -94,13 +103,13 @@ func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ NextDone
 
 	capabilities := h.world.Capabilities()
 	message := fromQueueInput(input)
-	start := DeliveryStart{
-		ProtocolVersion: ProtocolVersion,
+	start := protocol.DeliveryStart{
+		ProtocolVersion: protocol.Version,
 		Message:         &message,
 		Now:             h.now(),
-		Entropy:         make(Payload, 32),
+		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    h.world.DeploymentID(),
-		Capabilities: &Capabilities{
+		Capabilities: &protocol.Capabilities{
 			SetAttributes:      capabilities.SetAttributes,
 			DeploymentAffinity: capabilities.DeploymentAffinity,
 			StartHook:          capabilities.StartHook,
@@ -110,74 +119,74 @@ func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ NextDone
 			HookRetention:  true,
 			HookForceClaim: true,
 		},
-		Registry: Registry{Workflows: h.workflows},
+		Registry: protocol.Registry{Workflows: h.workflows},
 	}
 	rand.Read(start.Entropy)
 	for name, step := range h.steps {
-		start.Registry.Steps = append(start.Registry.Steps, RegisteredStep{Name: name, MaxRetries: step.MaxRetries})
+		start.Registry.Steps = append(start.Registry.Steps, protocol.RegisteredStep{Name: name, MaxRetries: step.MaxRetries})
 	}
-	encoded, err := encoding.Marshal(start)
+	encoded, err := protocol.Marshal(start)
 	if err != nil {
-		return NextDone{}, err
+		return protocol.NextDone{}, err
 	}
 	if h.trace != nil {
 		h.trace(encoded)
 	}
 	session, output, err := instance.Start(ctx, encoded)
 	if err != nil {
-		return NextDone{}, err
+		return protocol.NextDone{}, err
 	}
 	defer session.Free(ctx)
 	for {
-		var next Next
-		if err := decoding.Unmarshal(output, &next); err != nil {
-			return NextDone{}, fmt.Errorf("decode the core's request: %w", err)
+		var next protocol.Next
+		if err := protocol.Unmarshal(output, &next); err != nil {
+			return protocol.NextDone{}, fmt.Errorf("decode the core's request: %w", err)
 		}
-		var answers []HostInput
+		var answers []protocol.HostInput
 		switch {
 		case next.Done != nil:
 			return *next.Done, nil
 		case next.Effects != nil:
 			for _, effect := range next.Effects.Effects {
-				answers = append(answers, HostInput{EffectCompleted: &HostInputEffectCompleted{ID: effect.ID, Result: h.call(ctx, effect.Call)}})
+				answers = append(answers, protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: h.call(ctx, effect.Call)}})
 			}
 		case next.RunStep != nil:
 			step, ok := h.steps[next.RunStep.StepName]
 			if !ok {
-				return NextDone{}, fmt.Errorf("the core ran an unregistered step %q", next.RunStep.StepName)
+				return protocol.NextDone{}, fmt.Errorf("the core ran an unregistered step %q", next.RunStep.StepName)
 			}
-			answers = append(answers, HostInput{StepCompleted: &HostInputStepCompleted{Outcome: step.Func(ctx, *next.RunStep)}})
+			answers = append(answers, protocol.HostInput{StepCompleted: &protocol.HostInputStepCompleted{Outcome: step.Func(ctx, *next.RunStep)}})
 		case next.Wait != nil:
 			wait := time.UnixMilli(int64(next.Wait.Until)).Sub(h.Now())
 			select {
 			case <-ctx.Done():
-				return NextDone{}, ctx.Err()
+				return protocol.NextDone{}, ctx.Err()
 			case <-time.After(wait):
 			}
-			answers = append(answers, HostInput{Woke: &HostInputWoke{}})
+			answers = append(answers, protocol.HostInput{Woke: &protocol.HostInputWoke{}})
 		default:
-			return NextDone{}, errors.New("the host cannot run workflow code yet")
+			return protocol.NextDone{}, errors.New("the host cannot run workflow code yet")
 		}
 		for _, answer := range answers {
-			message, err := encoding.Marshal(HostMessage{Now: h.now(), Input: answer})
+			message, err := protocol.Marshal(protocol.HostMessage{Now: h.now(), Input: answer})
 			if err != nil {
-				return NextDone{}, err
+				return protocol.NextDone{}, err
 			}
 			if h.trace != nil {
 				h.trace(message)
 			}
 			if output, err = session.Send(ctx, message); err != nil {
-				return NextDone{}, err
+				return protocol.NextDone{}, err
 			}
 		}
 	}
 }
 
-func (h *Host) now() Timestamp {
-	return Timestamp(h.Now().UnixMilli())
+func (h *Host) now() protocol.Timestamp {
+	return protocol.Timestamp(h.Now().UnixMilli())
 }
 
-func (h *Host) instance(ctx context.Context) (*Instance, error) {
+func (h *Host) instance(ctx context.Context) (*core.Instance, error) {
 	select {
 	case instance := <-h.instances:
 		return instance, nil
@@ -186,7 +195,7 @@ func (h *Host) instance(ctx context.Context) (*Instance, error) {
 	}
 }
 
-func (h *Host) release(ctx context.Context, instance *Instance) {
+func (h *Host) release(ctx context.Context, instance *core.Instance) {
 	select {
 	case h.instances <- instance:
 	default:
@@ -202,7 +211,7 @@ var notifyRetryDelays = []time.Duration{250 * time.Millisecond, time.Second, 3 *
 // the run this delivery ended. A hook or run that is gone ends it, a
 // conflict or retryable failure is tried again, and a failure is logged:
 // the delivery never fails for it.
-func (h *Host) notifyParent(ctx context.Context, notice ParentNotice) {
+func (h *Host) notifyParent(ctx context.Context, notice protocol.ParentNotice) {
 	resumeID := worlds.NewResumeID()
 	for attempt := 0; ; attempt++ {
 		err := h.resumeParent(ctx, notice, resumeID)
@@ -227,7 +236,7 @@ func (h *Host) notifyParent(ctx context.Context, notice ParentNotice) {
 
 // resumeParent resumes the parent's hook with the notice's payload, wrapped
 // for the parent's run as a client's resume wraps it.
-func (h *Host) resumeParent(ctx context.Context, notice ParentNotice, resumeID string) error {
+func (h *Host) resumeParent(ctx context.Context, notice protocol.ParentNotice, resumeID string) error {
 	hook, err := h.world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: notice.Token})
 	if err != nil {
 		return err
@@ -247,13 +256,13 @@ func (h *Host) resumeParent(ctx context.Context, notice ParentNotice, resumeID s
 // call makes a World call, skipping a near-due timer this process already
 // sent, as the Workflow SDK's sendNearDueTimerOnce does: the queue would
 // drop the repeat by its key anyway.
-func (h *Host) call(ctx context.Context, request WorldCall) ResultWorldResultOrWorldError {
+func (h *Host) call(ctx context.Context, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
 	if request.QueueQueue == nil || !nearDueKey(request.QueueQueue.Input.IdempotencyKey) {
 		return call(ctx, h.world, request)
 	}
 	key := request.QueueQueue.Input.IdempotencyKey
 	if !h.sentTimers.add(key) {
-		return ResultWorldResultOrWorldError{Ok: &WorldResult{Queued: &QueueResult{}}}
+		return protocol.ResultWorldResultOrWorldError{Ok: &protocol.WorldResult{Queued: &protocol.QueueResult{}}}
 	}
 	result := call(ctx, h.world, request)
 	if result.Err != nil {
@@ -316,4 +325,8 @@ func (s *sentKeys) remove(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.keys, key)
+}
+
+func errNoVariant(union string) error {
+	return fmt.Errorf("%s: no variant is set", union)
 }

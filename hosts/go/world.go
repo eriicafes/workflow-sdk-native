@@ -12,26 +12,28 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // call makes one World call the core asked for and returns its result.
-func call(ctx context.Context, world worlds.World, request WorldCall) ResultWorldResultOrWorldError {
+func call(ctx context.Context, world worlds.World, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
 	result, err := dispatch(ctx, world, request)
 	if err != nil {
-		return ResultWorldResultOrWorldError{Err: worldError(err)}
+		return protocol.ResultWorldResultOrWorldError{Err: worldError(err)}
 	}
-	return ResultWorldResultOrWorldError{Ok: &result}
+	return protocol.ResultWorldResultOrWorldError{Ok: &result}
 }
 
-func dispatch(ctx context.Context, world worlds.World, request WorldCall) (WorldResult, error) {
+func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCall) (protocol.WorldResult, error) {
 	switch {
 	case request.RunsGet != nil:
 		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
-			return WorldResult{}, err
+			return protocol.WorldResult{}, err
 		}
 		converted := fromRun(run)
-		return WorldResult{Run: &converted}, nil
+		return protocol.WorldResult{Run: &converted}, nil
 	case request.EventsList != nil:
 		input := request.EventsList.Input
 		list := worlds.EventsListInput{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveDataAll}
@@ -43,13 +45,13 @@ func dispatch(ctx context.Context, world worlds.World, request WorldCall) (World
 		}
 		page, err := world.EventsList(ctx, list)
 		if err != nil {
-			return WorldResult{}, err
+			return protocol.WorldResult{}, err
 		}
-		result := EventPage{Data: make([]Event, 0, len(page.Data))}
+		result := protocol.EventPage{Data: make([]protocol.Event, 0, len(page.Data))}
 		for _, event := range page.Data {
 			converted, err := fromEvent(event)
 			if err != nil {
-				return WorldResult{}, err
+				return protocol.WorldResult{}, err
 			}
 			result.Data = append(result.Data, converted)
 		}
@@ -60,51 +62,51 @@ func dispatch(ctx context.Context, world worlds.World, request WorldCall) (World
 			count := uint64(page.Snapshot.InBandCount)
 			result.InBandCount = &count
 		}
-		return WorldResult{Events: &result}, nil
+		return protocol.WorldResult{Events: &result}, nil
 	case request.EventsGet != nil:
 		input := request.EventsGet.Input
 		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: worlds.RunID(input.RunID), EventID: worlds.EventID(input.EventID), ResolveData: worlds.EventsResolveDataAll})
 		if err != nil {
-			return WorldResult{}, err
+			return protocol.WorldResult{}, err
 		}
 		converted, err := fromEvent(event)
 		if err != nil {
-			return WorldResult{}, err
+			return protocol.WorldResult{}, err
 		}
-		return WorldResult{Event: &EventResult{Event: converted}}, nil
+		return protocol.WorldResult{Event: &protocol.EventResult{Event: converted}}, nil
 	case request.EventsCreate != nil:
 		result, err := createEvent(ctx, world, request.EventsCreate.Input)
 		if err != nil {
-			return WorldResult{}, err
+			return protocol.WorldResult{}, err
 		}
-		return WorldResult{Event: &result}, nil
+		return protocol.WorldResult{Event: &result}, nil
 	case request.QueueQueue != nil:
 		queued, err := world.Queue(ctx, toQueueInput(request.QueueQueue.Input))
 		if err != nil {
-			return WorldResult{}, err
+			return protocol.WorldResult{}, err
 		}
-		return WorldResult{Queued: &QueueResult{MessageID: queued.MessageID}}, nil
+		return protocol.WorldResult{Queued: &protocol.QueueResult{MessageID: queued.MessageID}}, nil
 	case request.RunsEncryptionKey != nil:
 		input := request.RunsEncryptionKey.Input
 		var key []byte
 		if keys, ok := world.(worlds.EncryptionKeys); ok {
 			var err error
 			if key, err = keys.EncryptionKeyForRun(ctx, worlds.RunID(input.RunID), input.DeploymentID); err != nil {
-				return WorldResult{}, err
+				return protocol.WorldResult{}, err
 			}
 		}
 		if len(key) == 0 {
 			key = nil
 		}
-		return WorldResult{EncryptionKey: key, EncryptionKeySet: true}, nil
+		return protocol.WorldResult{EncryptionKey: key, EncryptionKeySet: true}, nil
 	}
-	return WorldResult{}, fmt.Errorf("%w: the host does not make this World call", errors.ErrUnsupported)
+	return protocol.WorldResult{}, fmt.Errorf("%w: the host does not make this World call", errors.ErrUnsupported)
 }
 
-func createEvent(ctx context.Context, world worlds.World, input EventsCreateInput) (EventResult, error) {
+func createEvent(ctx context.Context, world worlds.World, input protocol.EventsCreateInput) (protocol.EventResult, error) {
 	data, err := toEventData("NewEvent", input.Event.EventType, input.Event.Data)
 	if err != nil {
-		return EventResult{}, err
+		return protocol.EventResult{}, err
 	}
 	event := worlds.EventsCreateEvent{
 		EventType:     worlds.EventType(input.Event.EventType),
@@ -133,20 +135,20 @@ func createEvent(ctx context.Context, world worlds.World, input EventsCreateInpu
 	runID := worlds.RunID(input.RunID)
 	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, Options: options})
 	if err != nil {
-		return EventResult{}, err
+		return protocol.EventResult{}, err
 	}
 	written := worlds.Event{RunID: runID, EventID: created.EventID, EventType: created.EventType, CorrelationID: input.Event.CorrelationID, Data: created.Data, CreatedAt: created.CreatedAt, SpecVersion: int(input.Event.SpecVersion)}
 	if created.Event != nil {
 		written = *created.Event
 	}
-	result := EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: uint64(created.InBandCount)}
+	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: uint64(created.InBandCount)}
 	if result.Event, err = fromEvent(written); err != nil {
-		return EventResult{}, err
+		return protocol.EventResult{}, err
 	}
 	for _, event := range created.Events {
 		converted, err := fromEvent(event)
 		if err != nil {
-			return EventResult{}, err
+			return protocol.EventResult{}, err
 		}
 		result.Events = append(result.Events, converted)
 	}
@@ -162,8 +164,8 @@ func createEvent(ctx context.Context, world worlds.World, input EventsCreateInpu
 }
 
 // worldError returns the protocol's form of a World error.
-func worldError(err error) *WorldError {
-	failure := &WorldError{Code: "internal", Message: err.Error()}
+func worldError(err error) *protocol.WorldError {
+	failure := &protocol.WorldError{Code: "internal", Message: err.Error()}
 	var throttle *worlds.ThrottleError
 	var early *worlds.TooEarlyError
 	var expired *worlds.RunExpiredError
@@ -200,9 +202,9 @@ func worldError(err error) *WorldError {
 	return failure
 }
 
-func fromRun(run worlds.Run) Run {
-	return Run{
-		RunID: RunID(run.RunID), WorkflowName: run.WorkflowName, Status: Status(run.Status),
+func fromRun(run worlds.Run) protocol.Run {
+	return protocol.Run{
+		RunID: protocol.RunID(run.RunID), WorkflowName: run.WorkflowName, Status: protocol.Status(run.Status),
 		Input: run.Input, Output: run.Output, Error: run.Error, ErrorCode: run.ErrorCode,
 		Attributes: run.Attributes, DeploymentID: run.DeploymentID, EncryptionPublicKey: run.EncryptionPublicKey,
 		InBandCount: uint64(run.InBandCount), SpecVersion: uint32(run.SpecVersion),
@@ -212,22 +214,22 @@ func fromRun(run worlds.Run) Run {
 	}
 }
 
-func fromStep(step worlds.Step) Step {
-	return Step{
-		RunID: RunID(step.RunID), StepID: StepID(step.StepID), StepName: step.StepName, Status: Status(step.Status),
+func fromStep(step worlds.Step) protocol.Step {
+	return protocol.Step{
+		RunID: protocol.RunID(step.RunID), StepID: protocol.StepID(step.StepID), StepName: step.StepName, Status: protocol.Status(step.Status),
 		Input: step.Input, Output: step.Output, Error: step.Error, Attempt: uint32(step.Attempt), SpecVersion: uint32(step.SpecVersion),
 		CreatedAt: timestamp(step.CreatedAt), UpdatedAt: timestamp(step.UpdatedAt),
 		StartedAt: optionalTimestamp(step.StartedAt), CompletedAt: optionalTimestamp(step.CompletedAt), RetryAfter: optionalTimestamp(step.RetryAfter),
 	}
 }
 
-func fromEvent(event worlds.Event) (Event, error) {
+func fromEvent(event worlds.Event) (protocol.Event, error) {
 	data, err := fromEventData("Event", string(event.EventType), event.Data)
 	if err != nil {
-		return Event{}, fmt.Errorf("event %s: %w", event.EventID, err)
+		return protocol.Event{}, fmt.Errorf("event %s: %w", event.EventID, err)
 	}
-	converted := Event{
-		RunID: RunID(event.RunID), EventID: EventID(event.EventID), EventType: string(event.EventType),
+	converted := protocol.Event{
+		RunID: protocol.RunID(event.RunID), EventID: protocol.EventID(event.EventID), EventType: string(event.EventType),
 		Data: data, CorrelationID: event.CorrelationID, CreatedAt: timestamp(event.CreatedAt),
 		OccurredAt: optionalTimestamp(event.OccurredAt), SpecVersion: uint32(event.SpecVersion),
 	}
@@ -237,7 +239,7 @@ func fromEvent(event worlds.Event) (Event, error) {
 	return converted, nil
 }
 
-func toQueueInput(message QueueMessage) worlds.QueueInput {
+func toQueueInput(message protocol.QueueMessage) worlds.QueueInput {
 	input := worlds.QueueInput{
 		RunID: worlds.RunID(message.RunID), QueueName: message.QueueName, WorkflowName: message.WorkflowName,
 		IdempotencyKey: message.IdempotencyKey, DeploymentID: message.DeploymentID,
@@ -266,22 +268,22 @@ func toQueueInput(message QueueMessage) worlds.QueueInput {
 }
 
 // fromQueueInput returns the protocol's form of a delivered message.
-func fromQueueInput(input worlds.QueueInput) QueueMessage {
-	message := QueueMessage{
-		RunID: RunID(input.RunID), WorkflowName: input.WorkflowName, QueueName: input.QueueName,
+func fromQueueInput(input worlds.QueueInput) protocol.QueueMessage {
+	message := protocol.QueueMessage{
+		RunID: protocol.RunID(input.RunID), WorkflowName: input.WorkflowName, QueueName: input.QueueName,
 		StepName: input.StepName, StepResent: input.StepResent,
 		NotBefore: optionalTimestamp(input.NotBefore), IdempotencyKey: input.IdempotencyKey, DeploymentID: input.DeploymentID,
 		DeploymentMismatchRetryCount: uint32(input.DeploymentMismatchRetryCount), ReplayDivergenceCount: uint32(input.ReplayDivergenceCount),
 		RunSpecVersion: uint32(input.RunSpecVersion), CompleteWaits: input.CompleteWaits, Recovery: input.Recovery,
 		TraceCarrier: input.TraceCarrier,
-		Delivery:     &DeliveryInfo{MessageID: input.MessageID, Attempt: uint32(input.Attempt), DeliveryCount: uint32(input.DeliveryCount)},
+		Delivery:     &protocol.DeliveryInfo{MessageID: input.MessageID, Attempt: uint32(input.Attempt), DeliveryCount: uint32(input.DeliveryCount)},
 	}
 	if input.StepAttempt != 0 {
 		attempt := uint32(input.StepAttempt)
 		message.StepAttempt = &attempt
 	}
 	if input.StepID != nil {
-		stepID := StepID(*input.StepID)
+		stepID := protocol.StepID(*input.StepID)
 		message.StepID = &stepID
 	}
 	if !input.StepCreatedAt.IsZero() {
@@ -291,11 +293,11 @@ func fromQueueInput(input worlds.QueueInput) QueueMessage {
 		message.Delivery.CreatedAt = optionalTimestamp(&input.CreatedAt)
 	}
 	if input.Retention > 0 {
-		retention := Millis(input.Retention.Milliseconds())
+		retention := protocol.Millis(input.Retention.Milliseconds())
 		message.Retention = &retention
 	}
 	if wait := input.WaitContinuation; wait != nil {
-		message.WaitContinuation = &WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: uint32(wait.Attempt), ResumeAt: optionalTimestamp(wait.ResumeAt), HopAt: optionalTimestamp(wait.HopAt)}
+		message.WaitContinuation = &protocol.WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: uint32(wait.Attempt), ResumeAt: optionalTimestamp(wait.ResumeAt), HopAt: optionalTimestamp(wait.HopAt)}
 	}
 	return message
 }
@@ -401,7 +403,7 @@ func toJSON(value any, kind string) any {
 
 // dataKind returns the kind of a union variant's data.
 func dataKind(union, variant string) string {
-	if name := contentTypes[union][variant]; name != "" {
+	if name := protocol.ContentTypes[union][variant]; name != "" {
 		return "object:" + name
 	}
 	return ""
@@ -410,7 +412,7 @@ func dataKind(union, variant string) string {
 // memberKind returns the kind of a member of a value of kind.
 func memberKind(kind, name string) string {
 	if object, ok := strings.CutPrefix(kind, "object:"); ok {
-		return fieldKinds[object][name]
+		return protocol.FieldKinds[object][name]
 	}
 	if value, ok := strings.CutPrefix(kind, "map:"); ok {
 		return value
@@ -420,16 +422,16 @@ func memberKind(kind, name string) string {
 
 var mapType = reflect.TypeOf(map[string]any(nil))
 
-func millis(duration time.Duration) *Millis {
-	value := Millis(duration.Milliseconds())
+func millis(duration time.Duration) *protocol.Millis {
+	value := protocol.Millis(duration.Milliseconds())
 	return &value
 }
 
-func timestamp(t time.Time) Timestamp {
-	return Timestamp(t.UnixMilli())
+func timestamp(t time.Time) protocol.Timestamp {
+	return protocol.Timestamp(t.UnixMilli())
 }
 
-func optionalTimestamp(t *time.Time) *Timestamp {
+func optionalTimestamp(t *time.Time) *protocol.Timestamp {
 	if t == nil {
 		return nil
 	}
@@ -437,7 +439,7 @@ func optionalTimestamp(t *time.Time) *Timestamp {
 	return &value
 }
 
-func optionalTime(ms *Timestamp) *time.Time {
+func optionalTime(ms *protocol.Timestamp) *time.Time {
 	if ms == nil {
 		return nil
 	}

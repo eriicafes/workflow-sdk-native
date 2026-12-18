@@ -1,0 +1,60 @@
+name: Release
+
+# A tag vX.Y.Z, at a commit whose crates have version X.Y.Z, releases the
+# core: the Go module, tagged go/vX.Y.Z on a commit that adds the wasm module
+# it embeds, and a GitHub release of the wasm module, the C header and the
+# protocol's schema.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # A pinned toolchain, so a release's module can be built again.
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: The tag names the crates' version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-native-core") | .version')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "the crates are at $version, the tag is $GITHUB_REF_NAME"; exit 1; }
+      - run: scripts/build-go-wasm.sh
+      - name: Test the Go module
+        working-directory: go
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Tag the Go module
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f go/core/wasm/core.wasm
+          git commit -m "Release go/$GITHUB_REF_NAME"
+          git tag "go/$GITHUB_REF_NAME"
+          git push origin "go/$GITHUB_REF_NAME"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          cp go/core/wasm/core.wasm dist/workflow_native.wasm
+          cp crates/ffi/include/workflow_native.h dist/
+          cp spec/schema/protocol.json dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes "Go module: github.com/eriicafes/workflow-sdk-native/go@$GITHUB_REF_NAME"

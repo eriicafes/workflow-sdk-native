@@ -1,18 +1,17 @@
-// Package host runs Workflow SDK deliveries through the native core's
-// WebAssembly module on wazero, making the World calls it asks for on a
-// go-workflow World.
+// Package core runs the Workflow SDK native core's WebAssembly module on
+// wazero. A session is one delivery: the host starts it with a
+// DeliveryStart and answers what it asks for next, all in the worker
+// protocol's CBOR (see the protocol package and spec/worker-protocol.md).
 //
-// It is the Go host of the worker protocol (spec/worker-protocol.md): the
-// core decides, this package carries out its effects and calls step
-// functions.
-package host
+// The module is embedded in release versions of this package; New loads
+// it, and Load loads another build.
+package core
 
 import (
 	"context"
 	"errors"
 	"fmt"
 
-	"github.com/fxamacker/cbor/v2"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 )
@@ -46,7 +45,7 @@ type Instance struct {
 	module api.Module
 	memory api.Memory
 	fns    struct {
-		new, start, send, command, next, output, outputLen, free, alloc, dealloc api.Function
+		version, new, start, send, command, next, output, outputLen, free, alloc, dealloc api.Function
 	}
 	// input is a buffer in the module's memory that inputs are written to,
 	// grown as needed.
@@ -63,6 +62,7 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 	}
 	instance := &Instance{module: module, memory: module.Memory(), stack: make([]uint64, 3)}
 	for name, fn := range map[string]*api.Function{
+		"wfn_protocol_version":    &instance.fns.version,
 		"wfn_delivery_new":        &instance.fns.new,
 		"wfn_delivery_start":      &instance.fns.start,
 		"wfn_delivery_send":       &instance.fns.send,
@@ -83,6 +83,14 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 }
 
 // Close releases the instance.
+// ProtocolVersion returns the worker protocol version the module speaks.
+func (i *Instance) ProtocolVersion(ctx context.Context) (uint32, error) {
+	if err := i.fns.version.CallWithStack(ctx, i.stack); err != nil {
+		return 0, err
+	}
+	return uint32(i.stack[0]), nil
+}
+
 func (i *Instance) Close(ctx context.Context) error {
 	return i.module.Close(ctx)
 }
@@ -204,21 +212,3 @@ func (i *Instance) reserve(ctx context.Context, size uint32) error {
 	i.input, i.inputCap = uint32(i.stack[0]), capacity
 	return nil
 }
-
-// Wire encodings of the protocol's CBOR.
-var (
-	encoding = func() cbor.EncMode {
-		mode, err := cbor.EncOptions{}.EncMode()
-		if err != nil {
-			panic(err)
-		}
-		return mode
-	}()
-	decoding = func() cbor.DecMode {
-		mode, err := cbor.DecOptions{DefaultMapType: mapType}.DecMode()
-		if err != nil {
-			panic(err)
-		}
-		return mode
-	}()
-)

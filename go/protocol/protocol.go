@@ -1,19 +1,53 @@
-package host
+// Package protocol holds the Go types of the worker protocol
+// (spec/worker-protocol.md) between the core, its host and the SDK, and
+// their CBOR encoding.
+//
+// The types are generated from the protocol's JSON Schema into
+// protocol_gen.go. They cross the core's boundary in CBOR: times are Unix
+// milliseconds, payloads byte strings, and a union sets one of its variant
+// fields.
+package protocol
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/fxamacker/cbor/v2"
 )
 
-// The worker protocol's types are generated from its JSON Schema into
-// protocol_gen.go. They cross the core's boundary in CBOR: times are Unix
-// milliseconds, payloads byte strings, and a union sets one of its variant
-// fields.
-//go:generate go run ./internal/protogen ../../spec/schema/protocol.json protocol_gen.go
+//go:generate go run ../internal/protogen ../../spec/schema/protocol.json protocol_gen.go
 
-// ProtocolVersion is the worker protocol version this host speaks.
-const ProtocolVersion = 0
+// Version is the worker protocol version these types describe.
+const Version = 0
+
+// Marshal encodes a protocol value in CBOR, as the core reads it.
+func Marshal(value any) ([]byte, error) {
+	return encoding.Marshal(value)
+}
+
+// Unmarshal decodes a protocol value from CBOR, as the core writes it.
+func Unmarshal(data []byte, value any) error {
+	return decoding.Unmarshal(data, value)
+}
+
+// Wire encodings of the protocol's CBOR. Maps of unknown shape decode to
+// map[string]any, as JSON's do.
+var (
+	encoding = func() cbor.EncMode {
+		mode, err := cbor.EncOptions{}.EncMode()
+		if err != nil {
+			panic(err)
+		}
+		return mode
+	}()
+	decoding = func() cbor.DecMode {
+		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeOf(map[string]any(nil))}.DecMode()
+		if err != nil {
+			panic(err)
+		}
+		return mode
+	}()
+)
 
 func errNoVariant(union string) error {
 	return fmt.Errorf("%s: no variant is set", union)
