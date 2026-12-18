@@ -493,11 +493,14 @@ A step's retries come from its registration (`Registry.steps[].maxRetries`,
 3 when unset), never from the call that scheduled it, so a step delivery
 knows them without the workflow.
 
-1. Read the run (`runs.get`). A run that is not `running` ends the delivery
-   with `Ack`. Then check its deployment (see Deployment affinity).
-2. Read the whole log (`events.list`, page by page) and the run's key
-   (`runs.encryptionKey`), the first page and the key together.
-3. Decide from the log, in order:
+1. Take the run's identity from the message's `runContext`, or read the run
+   (`runs.get`) when it carries none; a run that is not `running` ends the
+   delivery with `Ack`. Then check its deployment (see Deployment affinity).
+2. On the first delivery of a message (`deliveryCount` 1) that is not a
+   retry's (`stepAttempt` above 1), not `stepResent` and not past
+   `maxDeliveries`, run the message's attempt (`stepAttempt`, or 1) without
+   reading the log. Any other delivery reads the whole log (`events.list`,
+   page by page) and decides from it, in order:
 
    | Log shows | Delivery |
    | --- | --- |
@@ -511,13 +514,20 @@ knows them without the workflow.
    An event of the run that ended it ends the delivery even while the run's
    status lags. Activity is a `step_created`, `step_started` or
    `step_retrying`, or a `retryAfter` within the hour.
-4. Find the step's input in the event that created it: its `step_created`,
-   or an inline step's first `step_started`. A step without one ends the
-   delivery with `Retry`. An unregistered step gets `step_failed` without
-   starting.
-5. Append `step_started` with the attempt (and `stepCreatedAt` on the first
-   attempt), then `RunStep` with the recorded input, opened from its
-   envelope. `startedAt` is the first attempt's start. The step's run
+3. The run's key (`runs.encryptionKey`) is read with the delivery's first
+   read of the log or of the step's creation, or alone when it needs it
+   before then.
+4. Take the step's input from the message's `stepInput`. Without one, read
+   the event that created the step (`events.get`): the one the message
+   names in `stepCreatedEventId`, else the first the log shows, reading the
+   log for it when the delivery did not. The creation is a `step_created`,
+   or an inline step's first `step_started`; a step without one, or a
+   message that names another event, ends the delivery with `Retry`. An
+   unregistered step gets `step_failed` without starting.
+5. Append `step_started` with the attempt (and on the first attempt
+   `stepCreatedAt`, from the message or from a log the delivery read), then
+   `RunStep` with the input, opened from its envelope. `startedAt` is the
+   first attempt's start as the log shows it, else this `step_started`'s. The step's run
    carries the run's `startedAt`, or the delivery's `now` when the run has
    none, and its `rootRunId`.
 6. Append the outcome the SDK returned:
@@ -586,9 +596,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 
 ## Open questions
 
-- **Step deliveries without a log read.** The SDK skips the log on a
-  message's first delivery and carries small inputs on the message. The core
-  always reads the log; carrying the input needs message fields first.
 - **Locks.** The lock rule for step deliveries (a retry after a held lock's
   lease passed fails with `LockLostError`) is not in the core yet. Locks are
   spec version 11.

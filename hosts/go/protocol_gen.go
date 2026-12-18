@@ -1750,6 +1750,8 @@ type WorldCall struct {
 	RunsGet *WorldCallRunsGet `cbor:"-"`
 	// Reads a page of a run's events in log order.
 	EventsList *WorldCallEventsList `cbor:"-"`
+	// Reads one event of a run, with its data.
+	EventsGet *WorldCallEventsGet `cbor:"-"`
 	// Creates a run and its run_created event.
 	EventsCreateRun *WorldCallEventsCreateRun `cbor:"-"`
 	// Appends one event.
@@ -1779,6 +1781,11 @@ func (u WorldCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*WorldCallEventsList
 		}{"events.list", u.EventsList})
+	case u.EventsGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*WorldCallEventsGet
+		}{"events.get", u.EventsGet})
 	case u.EventsCreateRun != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
@@ -1832,6 +1839,9 @@ func (u *WorldCall) UnmarshalCBOR(data []byte) error {
 	case "events.list":
 		u.EventsList = new(WorldCallEventsList)
 		return decoding.Unmarshal(data, u.EventsList)
+	case "events.get":
+		u.EventsGet = new(WorldCallEventsGet)
+		return decoding.Unmarshal(data, u.EventsGet)
 	case "events.createRun":
 		u.EventsCreateRun = new(WorldCallEventsCreateRun)
 		return decoding.Unmarshal(data, u.EventsCreateRun)
@@ -1865,6 +1875,10 @@ type WorldCallEventsList struct {
 	Input EventsListInput `cbor:"input"`
 }
 
+type WorldCallEventsGet struct {
+	Input WorldCallEventsGetInput `cbor:"input"`
+}
+
 type WorldCallEventsCreateRun struct {
 	Input EventsCreateRunInput `cbor:"input"`
 }
@@ -1896,6 +1910,13 @@ type WorldCallStreamsWriteMulti struct {
 type WorldCallRunsGetInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
+}
+
+type WorldCallEventsGetInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The event.
+	EventID EventID `cbor:"eventId"`
 }
 
 type WorldCallQueueQueueBatchInput struct {
@@ -1970,7 +1991,7 @@ type WorldResult struct {
 	Run *Run `cbor:"run,omitempty"`
 	// The result of `events.list`.
 	Events *EventPage `cbor:"events,omitempty"`
-	// The result of `events.create` and `events.createRun`.
+	// The result of `events.create`, `events.createRun` and `events.get`.
 	Event *EventResult `cbor:"event,omitempty"`
 	// The result of `events.createBatch`: one result per event.
 	EventBatch *EventBatchResult `cbor:"eventBatch,omitempty"`

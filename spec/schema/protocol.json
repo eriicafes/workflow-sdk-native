@@ -4097,6 +4097,37 @@
           "type": "object"
         },
         {
+          "description": "Reads one event of a run, with its data.",
+          "properties": {
+            "input": {
+              "properties": {
+                "eventId": {
+                  "$ref": "#/$defs/EventId",
+                  "description": "The event."
+                },
+                "runId": {
+                  "$ref": "#/$defs/RunId",
+                  "description": "The run."
+                }
+              },
+              "required": [
+                "runId",
+                "eventId"
+              ],
+              "type": "object"
+            },
+            "method": {
+              "const": "events.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Creates a run and its run_created event.",
           "properties": {
             "input": {
@@ -4408,7 +4439,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The result of `events.create` and `events.createRun`.",
+          "description": "The result of `events.create`, `events.createRun` and `events.get`.",
           "properties": {
             "event": {
               "$ref": "#/$defs/EventResult"

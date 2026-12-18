@@ -1,0 +1,107 @@
+{
+  "name": "a step whose message names its run's deployment is re-routed there without reading the run",
+  "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage (runContext); runtime/spec9/delivery.js > guardDeployment",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+      "stepName": "charge",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105176
+      },
+      "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000052",
+      "stepCreatedAt": 1742984105176,
+      "stepInput": {
+        "input": "ZGV2bFtbMV0sMTAwXQ=="
+      },
+      "runContext": {
+        "deploymentId": "dpl_a",
+        "specVersion": 9,
+        "startedAt": 1742984105126,
+        "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "deploymentId": "dpl_b",
+    "capabilities": {
+      "deploymentAffinity": true
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "queue.queue",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                "stepName": "charge",
+                "stepCreatedAt": 1742984105176,
+                "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000052",
+                "stepInput": {
+                  "input": "ZGV2bFtbMV0sMTAwXQ=="
+                },
+                "runContext": {
+                  "deploymentId": "dpl_a",
+                  "specVersion": 9,
+                  "startedAt": 1742984105126,
+                  "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                },
+                "notBefore": 1742984116076,
+                "deploymentId": "dpl_a",
+                "deploymentMismatchRetryCount": 1,
+                "runSpecVersion": 9,
+                "retention": 604800000
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "ok": {
+              "queued": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        }
+      }
+    }
+  ]
+}

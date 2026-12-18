@@ -179,6 +179,15 @@ fn world_calls_name_their_rpc_method() {
     assert_eq!(value["input"]["event"]["eventType"], "wait_completed");
     assert_eq!(value["input"]["options"]["inBandCount"], 3);
     round_trip(&call);
+    let get = WorldCall::EventsGet {
+        run_id: RunId::from("wrun_01J"),
+        event_id: EventId::from("evnt_01J"),
+    };
+    assert_eq!(
+        serde_json::to_value(&get).unwrap(),
+        json!({"method": "events.get", "input": {"runId": "wrun_01J", "eventId": "evnt_01J"}})
+    );
+    round_trip(&get);
 }
 
 #[test]

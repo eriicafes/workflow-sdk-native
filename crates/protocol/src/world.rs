@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::entities::{Hook, Run, Step, Wait};
 use crate::event::{Event, NewEvent, RunCreatedData};
-use crate::ids::{RunId, StepId};
+use crate::ids::{EventId, RunId, StepId};
 use crate::queue::{QueueMessage, QueueResult};
 use crate::time::Timestamp;
 
@@ -34,6 +34,16 @@ pub enum WorldCall {
     /// Reads a page of a run's events in log order.
     #[serde(rename = "events.list")]
     EventsList(EventsListInput),
+    /// Reads one event of a run, with its data.
+    #[serde(rename = "events.get")]
+    EventsGet {
+        /// The run.
+        #[serde(rename = "runId")]
+        run_id: RunId,
+        /// The event.
+        #[serde(rename = "eventId")]
+        event_id: EventId,
+    },
     /// Creates a run and its run_created event.
     #[serde(rename = "events.createRun")]
     EventsCreateRun(EventsCreateRunInput),
@@ -176,7 +186,7 @@ pub enum WorldResult {
     Run(Box<Run>),
     /// The result of `events.list`.
     Events(EventPage),
-    /// The result of `events.create` and `events.createRun`.
+    /// The result of `events.create`, `events.createRun` and `events.get`.
     Event(Box<EventResult>),
     /// The result of `events.createBatch`: one result per event.
     EventBatch(EventBatchResult),

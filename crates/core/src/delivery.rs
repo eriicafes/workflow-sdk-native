@@ -314,7 +314,7 @@ fn next_name(next: &Next) -> &'static str {
 }
 
 /// The attribute naming the first run of a run's lineage.
-const ROOT_RUN_ID_ATTRIBUTE: &str = "$rootRunId";
+pub(crate) const ROOT_RUN_ID_ATTRIBUTE: &str = "$rootRunId";
 
 /// Returns the identity a step message carries of its run, as the Workflow
 /// SDK's `runDispatchContext` builds it.

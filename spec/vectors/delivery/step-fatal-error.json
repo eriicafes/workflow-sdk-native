@@ -14,7 +14,9 @@
         "attempt": 1,
         "deliveryCount": 1,
         "createdAt": 1742984105176
-      }
+      },
+      "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000010",
+      "stepCreatedAt": 1742984105176
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -76,9 +78,10 @@
           {
             "id": 2,
             "call": {
-              "method": "events.list",
+              "method": "events.get",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_01JQ8Z5K3M0000000000000010"
               }
             }
           },
@@ -103,22 +106,21 @@
           "id": 2,
           "result": {
             "ok": {
-              "events": {
-                "data": [
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000010",
-                    "eventType": "step_created",
-                    "data": {
-                      "stepName": "charge",
-                      "workflowName": "order",
-                      "input": "ZGV2bFtbMV0sMTAwXQ=="
-                    },
-                    "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                    "createdAt": 1742984105176,
-                    "specVersion": 9
-                  }
-                ]
+              "event": {
+                "event": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "eventId": "evnt_01JQ8Z5K3M0000000000000010",
+                  "eventType": "step_created",
+                  "data": {
+                    "stepName": "charge",
+                    "workflowName": "order",
+                    "input": "ZGV2bFtbMV0sMTAwXQ=="
+                  },
+                  "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "createdAt": 1742984105176,
+                  "specVersion": 9
+                },
+                "inBandCount": 3
               }
             }
           }

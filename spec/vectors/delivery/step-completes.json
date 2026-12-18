@@ -1,6 +1,6 @@
 {
-  "name": "a step completes on its first attempt",
-  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage",
+  "name": "a step completes on its first attempt, from the run's identity and the input its message carries",
+  "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage (resolveRunIdentity, readDeliveryDecision, resolveStepInput); runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -14,6 +14,17 @@
         "attempt": 1,
         "deliveryCount": 1,
         "createdAt": 1742984105176
+      },
+      "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000001",
+      "stepCreatedAt": 1742984105176,
+      "stepInput": {
+        "input": "ZGV2bFtbMV0sMTAwXQ=="
+      },
+      "runContext": {
+        "deploymentId": "",
+        "specVersion": 9,
+        "startedAt": 1742984105126,
+        "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
       }
     },
     "now": 1742984115076,
@@ -37,114 +48,6 @@
         "effects": [
           {
             "id": 1,
-            "call": {
-              "method": "runs.get",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "effectCompleted",
-          "id": 1,
-          "result": {
-            "ok": {
-              "run": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "status": "running",
-                "inBandCount": 3,
-                "specVersion": 9,
-                "createdAt": 1742984105076,
-                "updatedAt": 1742984105076
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
-          {
-            "id": 2,
-            "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          },
-          {
-            "id": 3,
-            "call": {
-              "method": "runs.encryptionKey",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "deploymentId": ""
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "effectCompleted",
-          "id": 2,
-          "result": {
-            "ok": {
-              "events": {
-                "data": [
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000001",
-                    "eventType": "step_created",
-                    "data": {
-                      "stepName": "charge",
-                      "workflowName": "order",
-                      "input": "ZGV2bFtbMV0sMTAwXQ=="
-                    },
-                    "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                    "createdAt": 1742984105176,
-                    "specVersion": 9
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "effectCompleted",
-          "id": 3,
-          "result": {
-            "ok": {
-              "encryptionKey": null
-            }
-          }
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
-          {
-            "id": 4,
             "call": {
               "method": "events.create",
               "input": {
@@ -172,7 +75,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 4,
+          "id": 1,
           "result": {
             "ok": {
               "event": {
@@ -197,11 +100,42 @@
     },
     {
       "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "runs.encryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 2,
+          "result": {
+            "ok": {
+              "encryptionKey": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
         "type": "runStep",
         "run": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
           "workflowName": "order",
-          "startedAt": 1742984115076,
+          "startedAt": 1742984105126,
           "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
         },
         "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
@@ -230,7 +164,7 @@
         "type": "effects",
         "effects": [
           {
-            "id": 5,
+            "id": 3,
             "call": {
               "method": "events.create",
               "input": {
@@ -257,7 +191,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 5,
+          "id": 3,
           "result": {
             "ok": {
               "event": {
@@ -286,7 +220,7 @@
         "type": "effects",
         "effects": [
           {
-            "id": 6,
+            "id": 4,
             "call": {
               "method": "queue.queue",
               "input": {
@@ -304,7 +238,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 6,
+          "id": 4,
           "result": {
             "ok": {
               "queued": {}

@@ -61,6 +61,17 @@ func dispatch(ctx context.Context, world worlds.World, request WorldCall) (World
 			result.InBandCount = &count
 		}
 		return WorldResult{Events: &result}, nil
+	case request.EventsGet != nil:
+		input := request.EventsGet.Input
+		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: worlds.RunID(input.RunID), EventID: worlds.EventID(input.EventID), ResolveData: worlds.EventsResolveDataAll})
+		if err != nil {
+			return WorldResult{}, err
+		}
+		converted, err := fromEvent(event)
+		if err != nil {
+			return WorldResult{}, err
+		}
+		return WorldResult{Event: &EventResult{Event: converted}}, nil
 	case request.EventsCreate != nil:
 		result, err := createEvent(ctx, world, request.EventsCreate.Input)
 		if err != nil {

@@ -11,8 +11,8 @@
       "stepName": "charge",
       "delivery": {
         "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
+        "attempt": 2,
+        "deliveryCount": 2,
         "createdAt": 1742984105176
       }
     },
@@ -194,6 +194,52 @@
           {
             "id": 5,
             "call": {
+              "method": "events.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_01JQ8Z5K3M0000000000000041"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 5,
+          "result": {
+            "ok": {
+              "event": {
+                "event": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "eventId": "evnt_01JQ8Z5K3M0000000000000041",
+                  "eventType": "step_created",
+                  "data": {
+                    "stepName": "charge",
+                    "workflowName": "order",
+                    "input": "ZGV2bFtbMV0sMTAwXQ=="
+                  },
+                  "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "createdAt": 1742984105176,
+                  "specVersion": 9
+                },
+                "inBandCount": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 6,
+            "call": {
               "method": "events.create",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -220,7 +266,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 5,
+          "id": 6,
           "result": {
             "ok": {
               "event": {
@@ -278,7 +324,7 @@
         "type": "effects",
         "effects": [
           {
-            "id": 6,
+            "id": 7,
             "call": {
               "method": "events.create",
               "input": {
@@ -305,7 +351,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 6,
+          "id": 7,
           "result": {
             "ok": {
               "event": {
@@ -334,7 +380,7 @@
         "type": "effects",
         "effects": [
           {
-            "id": 7,
+            "id": 8,
             "call": {
               "method": "queue.queue",
               "input": {
@@ -352,7 +398,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 7,
+          "id": 8,
           "result": {
             "ok": {
               "queued": {}

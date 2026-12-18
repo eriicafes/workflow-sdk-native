@@ -14,6 +14,11 @@
         "attempt": 1,
         "deliveryCount": 1,
         "createdAt": 1742984105176
+      },
+      "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000037",
+      "stepCreatedAt": 1742984105176,
+      "stepInput": {
+        "input": "ZGV2bFtbMV0sMTAwXQ=="
       }
     },
     "now": 1742984115076,
@@ -76,76 +81,6 @@
           {
             "id": 2,
             "call": {
-              "method": "events.list",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          },
-          {
-            "id": 3,
-            "call": {
-              "method": "runs.encryptionKey",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "deploymentId": ""
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "effectCompleted",
-          "id": 2,
-          "result": {
-            "ok": {
-              "events": {
-                "data": [
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000037",
-                    "eventType": "step_created",
-                    "data": {
-                      "stepName": "charge",
-                      "workflowName": "order",
-                      "input": "ZGV2bFtbMV0sMTAwXQ=="
-                    },
-                    "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                    "createdAt": 1742984105176,
-                    "specVersion": 9
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "effectCompleted",
-          "id": 3,
-          "result": {
-            "ok": {
-              "encryptionKey": null
-            }
-          }
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
-          {
-            "id": 4,
-            "call": {
               "method": "events.create",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -172,7 +107,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 4,
+          "id": 2,
           "result": {
             "err": {
               "code": "resource_exhausted",

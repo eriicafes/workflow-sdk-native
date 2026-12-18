@@ -2,13 +2,16 @@
 //!
 //! A step delivery runs one attempt of one step by its registered name,
 //! without replaying the workflow, as the Workflow SDK's step handler does.
-//! It reads the run and its log, decides from the log what the delivery may
-//! do, writes `step_started`, has the SDK run the step, writes the outcome,
-//! and queues a flow to consume it. Every write is out-of-band.
+//! It reads the run, unless its message carries the run's identity, and on
+//! any delivery but a plain first one the log, from which it decides what
+//! the delivery may do. It writes `step_started`, has the SDK run the step,
+//! writes the outcome, and queues a flow to consume it. Every write is
+//! out-of-band.
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
-    Action, call_failed, iso_8601, redeliver_after, retry, run_context, wake_message, wrap_payload,
+    Action, ROOT_RUN_ID_ATTRIBUTE, call_failed, iso_8601, redeliver_after, retry, run_context,
+    wake_message, wrap_payload,
 };
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
@@ -19,7 +22,7 @@ use crate::protocol::event::{
 };
 use crate::protocol::ids::{RunId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
-use crate::protocol::queue::QueueMessage;
+use crate::protocol::queue::{QueueMessage, RunDispatchContext};
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
@@ -57,6 +60,12 @@ pub(crate) struct StepDelivery {
     entropy: Entropy,
     run: Option<Run>,
     keys: Option<RunKeys>,
+    /// The run's key was asked for.
+    key_requested: bool,
+    /// The last result of the effects in flight is the run's key.
+    key_in_flight: bool,
+    /// The log was read into `events`.
+    log_read: bool,
     events: Vec<Event>,
     state: State,
 }
@@ -64,15 +73,22 @@ pub(crate) struct StepDelivery {
 enum State {
     /// Waiting for `runs.get`.
     ReadRun,
-    /// Waiting for a page of the log, and on the first page for the run's key.
-    ReadLog { first: bool },
+    /// Waiting for a page of the log; then go on with `then`.
+    ReadLog { then: AfterLog },
+    /// Waiting for `events.get` of the step's creation.
+    ReadInput {
+        attempt: u32,
+        first_started_at: Option<Timestamp>,
+    },
     /// Waiting for `step_started`.
     Start {
         attempt: u32,
         first_started_at: Option<Timestamp>,
-        input: EncodedValue,
+        input: Payload,
         run: RunInfo,
     },
+    /// Waiting for the run's key alone; then go on with `then`.
+    Key { then: AfterKey },
     /// Waiting for the SDK to run the step.
     Running { attempt: u32 },
     /// Waiting for the outcome's event; then wake the flow and end with
@@ -84,6 +100,30 @@ enum State {
     Reroute,
     /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
     Mismatch,
+}
+
+/// What a delivery does once it read the log.
+enum AfterLog {
+    /// Decide from the log.
+    Decide,
+    /// Find the step's creation in the log, to read its input.
+    Input {
+        attempt: u32,
+        first_started_at: Option<Timestamp>,
+    },
+}
+
+/// What a delivery does once it has the run's key.
+enum AfterKey {
+    /// Have the SDK run the attempt that started.
+    Run {
+        attempt: u32,
+        started_at: Timestamp,
+        input: Payload,
+        run: RunInfo,
+    },
+    /// Fail the attempt of a step this deployment does not register.
+    Unregistered { attempt: u32 },
 }
 
 /// What the log says a delivery may do.
@@ -121,7 +161,7 @@ impl StepDelivery {
             .steps
             .iter()
             .find(|step| step.name == step_name);
-        let machine = StepDelivery {
+        let mut machine = StepDelivery {
             step_id,
             max_retries: registration
                 .and_then(|step| step.max_retries)
@@ -131,10 +171,21 @@ impl StepDelivery {
             entropy: Entropy::new(seed),
             run: None,
             keys: None,
+            key_requested: false,
+            key_in_flight: false,
+            log_read: false,
             events: Vec::new(),
             state: State::ReadRun,
             start,
         };
+        // As the SDK does, a message that carries the run's identity starts
+        // the step without reading the run.
+        if let Some(context) = &machine.start.message.run_context {
+            machine.run = Some(context_run(&machine.start.message, context));
+            let now = machine.start.now;
+            let action = machine.run_known(now);
+            return Ok((machine, action));
+        }
         let call = WorldCall::RunsGet {
             run_id: machine.start.message.run_id.clone(),
         };
@@ -147,6 +198,12 @@ impl StepDelivery {
         now: Timestamp,
         results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
+        let mut results = results;
+        if std::mem::take(&mut self.key_in_flight) {
+            if let Err(action) = self.take_key(results.pop()) {
+                return action;
+            }
+        }
         let mut results = results.into_iter();
         match std::mem::replace(&mut self.state, State::ReadRun) {
             State::ReadRun => match results.next() {
@@ -154,65 +211,58 @@ impl StepDelivery {
                     if run.status != Status::Running {
                         return Action::Done(DeliveryOutcome::Ack);
                     }
-                    match affinity::guard(&self.start, &run, now, self.reroute_message()) {
-                        Guard::Continue => {}
-                        Guard::Reroute(message) => {
-                            self.run = Some(*run);
-                            self.state = State::Reroute;
-                            return Action::Effects(vec![WorldCall::Queue(message)]);
-                        }
-                        Guard::Fail(error) => {
-                            self.run = Some(*run);
-                            return self.fail_mismatch(error);
-                        }
-                    }
-                    let calls = vec![
-                        self.list_events(None),
-                        WorldCall::EncryptionKey {
-                            run_id: run.run_id.clone(),
-                            deployment_id: run.deployment_id.clone(),
-                        },
-                    ];
                     self.run = Some(*run);
-                    self.state = State::ReadLog { first: true };
-                    Action::Effects(calls)
+                    self.run_known(now)
                 }
                 Some(Err(error)) => retry(call_failed("runs.get", &error)),
                 _ => retry("runs.get returned no run"),
             },
-            State::ReadLog { first } => {
+            State::ReadLog { then } => {
                 let page = match results.next() {
                     Some(Ok(WorldResult::Events(page))) => page,
                     Some(Err(error)) => return retry(call_failed("events.list", &error)),
                     _ => return retry("events.list returned no events"),
                 };
-                if first {
-                    match results.next() {
-                        Some(Ok(WorldResult::EncryptionKey(key))) => match key {
-                            None => {}
-                            Some(Payload(key)) => match <[u8; 32]>::try_from(key.as_slice()) {
-                                Ok(key) => self.keys = Some(RunKeys::new(&key)),
-                                Err(_) => {
-                                    return retry(format!(
-                                        "the run's key is {} bytes, not 32",
-                                        key.len()
-                                    ));
-                                }
-                            },
-                        },
-                        Some(Err(error)) => {
-                            return retry(call_failed("runs.encryptionKey", &error));
-                        }
-                        _ => return retry("runs.encryptionKey returned no key"),
-                    }
-                }
                 self.events.extend(page.data);
                 if let Some(cursor) = page.cursor {
-                    self.state = State::ReadLog { first: false };
+                    self.state = State::ReadLog { then };
                     return Action::Effects(vec![self.list_events(Some(cursor))]);
                 }
-                self.decide(now)
+                self.log_read = true;
+                match then {
+                    AfterLog::Decide => self.decide(now),
+                    AfterLog::Input {
+                        attempt,
+                        first_started_at,
+                    } => self.read_input(attempt, first_started_at),
+                }
             }
+            State::ReadInput {
+                attempt,
+                first_started_at,
+            } => match results.next() {
+                Some(Ok(WorldResult::Event(result))) => {
+                    let event = result.event;
+                    let input = match &event.kind {
+                        EventKind::StepCreated(data) => Some(data.input.clone()),
+                        EventKind::StepStarted(data)
+                            if data.inline && !data.step_name.is_empty() =>
+                        {
+                            data.input.clone()
+                        }
+                        _ => None,
+                    };
+                    let Some(input) = input else {
+                        return retry(format!(
+                            "event {} of run {} is not the creation of step {}",
+                            event.event_id.0, self.start.message.run_id.0, self.step_id.0
+                        ));
+                    };
+                    self.start_attempt(now, attempt, first_started_at, input)
+                }
+                Some(Err(error)) => retry(call_failed("events.get", &error)),
+                _ => retry("events.get returned no event"),
+            },
             State::Start {
                 attempt,
                 first_started_at,
@@ -220,17 +270,17 @@ impl StepDelivery {
                 run,
             } => match results.next() {
                 Some(Ok(WorldResult::Event(result))) => {
-                    self.state = State::Running { attempt };
-                    Action::RunStep(Box::new(StepInvocation {
-                        run,
-                        step_id: self.step_id.clone(),
-                        step_name: self.step_name.clone(),
-                        input,
+                    let started_at = first_started_at.unwrap_or(result.event.created_at);
+                    let then = AfterKey::Run {
                         attempt,
-                        max_attempts: self.max_retries + 1,
-                        started_at: first_started_at.unwrap_or(result.event.created_at),
-                        inline: false,
-                    }))
+                        started_at,
+                        input,
+                        run,
+                    };
+                    if self.key_requested {
+                        return self.after_key(then);
+                    }
+                    self.read_key(then)
                 }
                 Some(Err(error)) => match error.sentinel.as_str() {
                     "throttled" | "too_early" => {
@@ -241,6 +291,7 @@ impl StepDelivery {
                 },
                 _ => retry("events.create returned no event"),
             },
+            State::Key { then } => self.after_key(then),
             State::Running { .. } => unreachable!("a running step waits for the SDK"),
             State::Outcome { then } => match results.next() {
                 Some(Ok(_)) => self.wake(then),
@@ -395,11 +446,7 @@ impl StepDelivery {
             .delivery
             .as_ref()
             .map_or(0, |delivery| delivery.attempt);
-        let max_deliveries = self
-            .start
-            .limits
-            .max_deliveries
-            .map_or(MAX_DELIVERIES, |limit| limit.clamp(1, MAX_DELIVERIES));
+        let max_deliveries = self.max_deliveries();
         if deliveries > max_deliveries && self.stalled(now) {
             let message = format!(
                 "Step \"{}\" failed with MAX_DELIVERIES_EXCEEDED: its queue message was delivered {deliveries} times (more than {max_deliveries}) without the step starting",
@@ -433,38 +480,123 @@ impl StepDelivery {
         last.is_none_or(|last| last.0 < now.0 - STALL_WINDOW)
     }
 
-    /// Writes `step_started` for an attempt the log lets the delivery run.
+    /// Goes on once the run is known: checks its deployment, then reads the
+    /// log, or on a plain first delivery runs the message's attempt without
+    /// it, as the SDK's step handler does.
+    fn run_known(&mut self, now: Timestamp) -> Action {
+        let run = self.run.as_ref().expect("the run is known");
+        match affinity::guard(&self.start, run, now, self.reroute_message()) {
+            Guard::Continue => {}
+            Guard::Reroute(message) => {
+                self.state = State::Reroute;
+                return Action::Effects(vec![WorldCall::Queue(message)]);
+            }
+            Guard::Fail(error) => return self.fail_mismatch(error),
+        }
+        if self.needs_log() {
+            return self.read_log(AfterLog::Decide);
+        }
+        let attempt = self.start.message.step_attempt.unwrap_or(1);
+        self.begin(now, attempt, None)
+    }
+
+    /// Reports whether the delivery reads the log before it decides: any
+    /// delivery but the first of a message that marks neither a retry nor a
+    /// resend, and any delivery past the most deliveries.
+    fn needs_log(&self) -> bool {
+        let message = &self.start.message;
+        let (deliveries, delivery_count) = message.delivery.as_ref().map_or((0, 0), |delivery| {
+            (delivery.attempt, delivery.delivery_count)
+        });
+        deliveries > self.max_deliveries()
+            || delivery_count != 1
+            || message.step_attempt.unwrap_or(1) > 1
+            || message.step_resent
+    }
+
+    /// Reads the log, then goes on with `then`.
+    fn read_log(&mut self, then: AfterLog) -> Action {
+        self.state = State::ReadLog { then };
+        let call = self.list_events(None);
+        self.effects_with_key(vec![call])
+    }
+
+    /// Runs an attempt the delivery may run, with the step's input: the one
+    /// the message carries, else the one its creation event holds.
     fn begin(
         &mut self,
         now: Timestamp,
         attempt: u32,
         first_started_at: Option<Timestamp>,
     ) -> Action {
-        // The step's input, from the event that created it: its step_created,
-        // or an inline step's first step_started.
-        let creation = self.step_events().find_map(|event| match &event.kind {
-            EventKind::StepCreated(data) => Some((data.input.clone(), Some(event.created_at))),
-            EventKind::StepStarted(StepStartedData {
-                input: Some(input), ..
-            }) => Some((input.clone(), None)),
-            _ => None,
+        match self.start.message.step_input.clone() {
+            Some(carried) => self.start_attempt(now, attempt, first_started_at, carried.input),
+            None => self.read_input(attempt, first_started_at),
+        }
+    }
+
+    /// Reads the step's input from the event that created it: the one the
+    /// message names, else the one the log shows, reading the log for it
+    /// when the delivery has not.
+    fn read_input(&mut self, attempt: u32, first_started_at: Option<Timestamp>) -> Action {
+        let named = self.start.message.step_created_event_id.clone();
+        let found = named.or_else(|| {
+            self.step_events()
+                .find(|event| match &event.kind {
+                    EventKind::StepCreated(_) => true,
+                    EventKind::StepStarted(data) => data.inline && !data.step_name.is_empty(),
+                    _ => false,
+                })
+                .map(|event| event.event_id.clone())
         });
-        let Some((input, created_at)) = creation else {
-            return retry(format!(
+        match found {
+            Some(event_id) => {
+                self.state = State::ReadInput {
+                    attempt,
+                    first_started_at,
+                };
+                let call = WorldCall::EventsGet {
+                    run_id: self.start.message.run_id.clone(),
+                    event_id,
+                };
+                self.effects_with_key(vec![call])
+            }
+            None if !self.log_read => self.read_log(AfterLog::Input {
+                attempt,
+                first_started_at,
+            }),
+            None => retry(format!(
                 "step {} of run {} has no creation event",
                 self.step_id.0, self.start.message.run_id.0
-            ));
-        };
-        if !self.registered {
-            let error = self.wrap(not_registered(&self.step_name).to_devalue().as_bytes());
-            return self.write_failure(attempt, error, false);
+            )),
         }
-        let input = match envelope::open(&input.0, self.keys.as_ref()) {
-            Ok(text) => EncodedValue(text),
-            Err(error) => return retry(format!("step {}'s input: {error}", self.step_id.0)),
-        };
+    }
+
+    /// Writes `step_started` for the attempt, or fails a step this
+    /// deployment does not register.
+    fn start_attempt(
+        &mut self,
+        now: Timestamp,
+        attempt: u32,
+        first_started_at: Option<Timestamp>,
+        input: Payload,
+    ) -> Action {
+        if !self.registered {
+            let then = AfterKey::Unregistered { attempt };
+            if self.key_requested {
+                return self.after_key(then);
+            }
+            return self.read_key(then);
+        }
+        // The step's creation time, as the message carries it or the log
+        // read anyway shows it, on its first attempt.
         let step_created_at = if attempt == 1 {
-            self.start.message.step_created_at.or(created_at)
+            self.start.message.step_created_at.or_else(|| {
+                self.step_events().find_map(|event| match event.kind {
+                    EventKind::StepCreated(_) => Some(event.created_at),
+                    _ => None,
+                })
+            })
         } else {
             None
         };
@@ -486,6 +618,89 @@ impl StepDelivery {
                 ..Default::default()
             },
         )])
+    }
+
+    /// Reads the run's key alone, then goes on with `then`.
+    fn read_key(&mut self, then: AfterKey) -> Action {
+        self.state = State::Key { then };
+        self.effects_with_key(Vec::new())
+    }
+
+    /// Goes on once the run's key is known.
+    fn after_key(&mut self, then: AfterKey) -> Action {
+        match then {
+            AfterKey::Run {
+                attempt,
+                started_at,
+                input,
+                run,
+            } => {
+                let input = match envelope::open(&input.0, self.keys.as_ref()) {
+                    Ok(text) => EncodedValue(text),
+                    Err(error) => {
+                        return retry(format!("step {}'s input: {error}", self.step_id.0));
+                    }
+                };
+                self.state = State::Running { attempt };
+                Action::RunStep(Box::new(StepInvocation {
+                    run,
+                    step_id: self.step_id.clone(),
+                    step_name: self.step_name.clone(),
+                    input,
+                    attempt,
+                    max_attempts: self.max_retries + 1,
+                    started_at,
+                    inline: false,
+                }))
+            }
+            AfterKey::Unregistered { attempt } => {
+                let error = self.wrap(not_registered(&self.step_name).to_devalue().as_bytes());
+                self.write_failure(attempt, error, false)
+            }
+        }
+    }
+
+    /// Returns `calls`, with the run's key asked for after them the first
+    /// time.
+    fn effects_with_key(&mut self, mut calls: Vec<WorldCall>) -> Action {
+        if !self.key_requested {
+            let run = self.run.as_ref().expect("the run is known");
+            calls.push(WorldCall::EncryptionKey {
+                run_id: run.run_id.clone(),
+                deployment_id: run.deployment_id.clone(),
+            });
+            self.key_requested = true;
+            self.key_in_flight = true;
+        }
+        Action::Effects(calls)
+    }
+
+    /// Takes the result of `runs.encryptionKey`.
+    fn take_key(&mut self, result: Option<Result<WorldResult, WorldError>>) -> Result<(), Action> {
+        match result {
+            Some(Ok(WorldResult::EncryptionKey(None))) => Ok(()),
+            Some(Ok(WorldResult::EncryptionKey(Some(Payload(key))))) => {
+                match <[u8; 32]>::try_from(key.as_slice()) {
+                    Ok(key) => {
+                        self.keys = Some(RunKeys::new(&key));
+                        Ok(())
+                    }
+                    Err(_) => Err(retry(format!(
+                        "the run's key is {} bytes, not 32",
+                        key.len()
+                    ))),
+                }
+            }
+            Some(Err(error)) => Err(retry(call_failed("runs.encryptionKey", &error))),
+            _ => Err(retry("runs.encryptionKey returned no key")),
+        }
+    }
+
+    fn max_deliveries(&self) -> u32 {
+        self.start
+            .limits
+            .max_deliveries
+            .map_or(MAX_DELIVERIES, |limit| limit.clamp(1, MAX_DELIVERIES))
     }
 
     /// Returns the run as step code sees it, as the Workflow SDK's step
@@ -621,6 +836,36 @@ impl StepDelivery {
             event,
             options,
         })
+    }
+}
+
+/// Returns the run a step message's run context names, as far as the
+/// delivery needs it: a running run of the message's workflow.
+fn context_run(message: &QueueMessage, context: &RunDispatchContext) -> Run {
+    Run {
+        run_id: message.run_id.clone(),
+        workflow_name: message.workflow_name.clone(),
+        status: Status::Running,
+        input: None,
+        output: None,
+        error: None,
+        error_code: String::new(),
+        attributes: [(
+            ROOT_RUN_ID_ATTRIBUTE.to_owned(),
+            context.root_run_id.clone(),
+        )]
+        .into(),
+        deployment_id: context.deployment_id.clone(),
+        encryption_public_key: String::new(),
+        in_band_count: 0,
+        spec_version: context.spec_version,
+        created_at: Timestamp(0),
+        updated_at: Timestamp(0),
+        started_at: context.started_at,
+        completed_at: None,
+        execution_context: Default::default(),
+        expired_at: None,
+        start_hook: None,
     }
 }
 
