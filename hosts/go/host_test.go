@@ -219,3 +219,53 @@ func TestUnionTagReadAnywhere(t *testing.T) {
 		t.Fatalf("decoded %+v, want done with ack", next)
 	}
 }
+
+func TestParentNoticeResumesTheParentsCompletionHook(t *testing.T) {
+	ctx := context.Background()
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	parent := startStep(t, world).RunID
+	token := "wkf_child_run_completion:" + string(parent)
+	hookID := "hook_" + ulid.Make().String()
+	data, _ := json.Marshal(worlds.DataHookCreated{Token: token, IsSystem: true})
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: parent, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: data}}); err != nil {
+		t.Fatalf("create the hook: %v", err)
+	}
+	host := newHost(t, world)
+	payload := `[{"runId":1,"status":2},"wrun_child","completed"]`
+	host.notifyParent(ctx, ParentNotice{ParentRunID: RunID(parent), Token: token, Payload: EncodedValue(payload)})
+	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: parent, ResolveData: worlds.EventsResolveDataAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received *worlds.DataHookReceived
+	for _, event := range page.Data {
+		if event.EventType == worlds.EventTypeHookReceived {
+			received = new(worlds.DataHookReceived)
+			if err := json.Unmarshal(event.Data, received); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if received == nil || received.Token != token {
+		t.Fatalf("received %+v, want the parent's hook resumed", received)
+	}
+	var value map[string]string
+	if err := worlds.DecodePayload(received.Payload, nil, &value); err != nil {
+		t.Fatal(err)
+	}
+	if value["runId"] != "wrun_child" || value["status"] != "completed" {
+		t.Fatalf("payload %v", value)
+	}
+}
+
+func TestParentNoticeWithoutAHookEndsQuietly(t *testing.T) {
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	host := newHost(t, world)
+	started := time.Now()
+	host.notifyParent(context.Background(), ParentNotice{ParentRunID: "wrun_gone", Token: "wkf_child_run_completion:wrun_gone", Payload: EncodedValue(`[1]`)})
+	if time.Since(started) > 200*time.Millisecond {
+		t.Fatal("a missing hook was retried")
+	}
+}

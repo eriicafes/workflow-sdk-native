@@ -32,9 +32,10 @@ use crate::protocol::queue::{
 };
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, Job, RunInfo,
-    WorkflowYield,
+    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, Job,
+    ParentNotice, RunInfo, WorkflowYield,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -67,6 +68,13 @@ pub const REPLAY_TIMEOUT_MAX_RETRIES: u32 = 3;
 /// The first spec version whose runs this orchestrator runs: earlier runs
 /// have the Workflow SDK's earlier orchestrator.
 pub const SINGLE_ORCHESTRATOR_SPEC: u32 = 9;
+/// The execution context key naming the workflow that started a run and
+/// waits for it through its child-run completion hook.
+const COMPLETION_PARENT_RUN_ID: &str = "completionParentRunId";
+/// The prefix of a parent's child-run completion hook token, before its run
+/// ID.
+const CHILD_RUN_COMPLETION_TOKEN_PREFIX: &str = "wkf_child_run_completion:";
+
 /// The SDK's advice to runs that outgrow their event ceiling.
 const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.";
 /// The most events one write of a flow's declarations holds.
@@ -140,6 +148,8 @@ pub(crate) struct FlowDelivery {
     budget_since: Option<Timestamp>,
     /// Whether each event of the batch last written is an `attr_set`.
     batch_attributes: Vec<bool>,
+    /// The notice for the parent of the run this delivery ended.
+    parent_notice: Option<ParentNotice>,
     state: State,
 }
 
@@ -281,6 +291,7 @@ impl FlowDelivery {
             budget_spent: 0,
             budget_since: Some(start.now),
             batch_attributes: Vec::new(),
+            parent_notice: None,
             state: State::ReadRun,
             start,
         };
@@ -289,6 +300,11 @@ impl FlowDelivery {
         }
         let action = machine.read_run();
         Ok((machine, action))
+    }
+
+    /// Takes the notice for the parent of the run this delivery ended.
+    pub(crate) fn take_parent_notice(&mut self) -> Option<ParentNotice> {
+        self.parent_notice.take()
     }
 
     /// Takes the results of the effects the machine asked for, in order.
@@ -531,6 +547,7 @@ impl FlowDelivery {
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
                 Some(Ok(WorldResult::Event(result))) => {
+                    self.parent_notice = parent_notice(self.run(), &result.event.kind);
                     self.merge(*result);
                     Action::Done(DeliveryOutcome::Ack)
                 }
@@ -1629,6 +1646,32 @@ pub(super) fn carried_input(run: &Run, input: Option<&Payload>) -> Option<StepDi
         .map(|input| StepDispatchInput {
             input: input.clone(),
         })
+}
+
+/// Returns the notice for the workflow that started `run`, after this
+/// delivery wrote the run's end, as the Workflow SDK's `afterRunCompleted`
+/// and `afterRunFailed` send it: to the hook `wkf_child_run_completion:` and
+/// the parent's run ID, named by the run's execution context.
+fn parent_notice(run: &Run, end: &EventKind) -> Option<ParentNotice> {
+    let status = match end {
+        EventKind::RunCompleted(_) => "completed",
+        EventKind::RunFailed(_) => "failed",
+        _ => return None,
+    };
+    let parent = run
+        .execution_context
+        .get(COMPLETION_PARENT_RUN_ID)
+        .and_then(|parent| match parent {
+            JsonValue::String(parent) if !parent.is_empty() => Some(parent.as_str()),
+            _ => None,
+        })?;
+    let run_id = serde_json::to_string(run.run_id.as_str()).expect("a string serializes");
+    let payload = format!(r#"[{{"runId":1,"status":2}},{run_id},"{status}"]"#);
+    Some(ParentNotice {
+        parent_run_id: RunId::from(parent),
+        token: format!("{CHILD_RUN_COMPLETION_TOKEN_PREFIX}{parent}"),
+        payload: EncodedValue::from(payload.into_bytes()),
+    })
 }
 
 fn event_type_name(kind: &EventKind) -> &'static str {

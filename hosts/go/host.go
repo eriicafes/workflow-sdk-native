@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -59,11 +60,24 @@ func (h *Host) Execute(ctx context.Context, _ worlds.Runtime, input worlds.Queue
 	return errNoVariant("DeliveryOutcome")
 }
 
-// Deliver runs one delivery through the core and returns its outcome.
-func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (_ DeliveryOutcome, err error) {
-	instance, err := h.instance(ctx)
+// Deliver runs one delivery through the core and returns its outcome,
+// after resuming the parent's completion hook when the core asks for it.
+func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (DeliveryOutcome, error) {
+	done, err := h.deliver(ctx, input)
 	if err != nil {
 		return DeliveryOutcome{}, err
+	}
+	if done.NotifyParent != nil {
+		h.notifyParent(ctx, *done.NotifyParent)
+	}
+	return done.Outcome, nil
+}
+
+// deliver runs one delivery through the core and returns how it ended.
+func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ NextDone, err error) {
+	instance, err := h.instance(ctx)
+	if err != nil {
+		return NextDone{}, err
 	}
 	// An instance whose delivery failed may hold a trapped module.
 	defer func() {
@@ -99,25 +113,25 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (_ Delivery
 	}
 	encoded, err := encoding.Marshal(start)
 	if err != nil {
-		return DeliveryOutcome{}, err
+		return NextDone{}, err
 	}
 	if h.trace != nil {
 		h.trace(encoded)
 	}
 	session, output, err := instance.Start(ctx, encoded)
 	if err != nil {
-		return DeliveryOutcome{}, err
+		return NextDone{}, err
 	}
 	defer session.Free(ctx)
 	for {
 		var next Next
 		if err := decoding.Unmarshal(output, &next); err != nil {
-			return DeliveryOutcome{}, fmt.Errorf("decode the core's request: %w", err)
+			return NextDone{}, fmt.Errorf("decode the core's request: %w", err)
 		}
 		var answers []HostInput
 		switch {
 		case next.Done != nil:
-			return next.Done.Outcome, nil
+			return *next.Done, nil
 		case next.Effects != nil:
 			for _, effect := range next.Effects.Effects {
 				answers = append(answers, HostInput{EffectCompleted: &HostInputEffectCompleted{ID: effect.ID, Result: call(ctx, h.world, effect.Call)}})
@@ -125,22 +139,22 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (_ Delivery
 		case next.RunStep != nil:
 			step, ok := h.steps[next.RunStep.StepName]
 			if !ok {
-				return DeliveryOutcome{}, fmt.Errorf("the core ran an unregistered step %q", next.RunStep.StepName)
+				return NextDone{}, fmt.Errorf("the core ran an unregistered step %q", next.RunStep.StepName)
 			}
 			answers = append(answers, HostInput{StepCompleted: &HostInputStepCompleted{Outcome: step.Func(ctx, *next.RunStep)}})
 		default:
-			return DeliveryOutcome{}, errors.New("the host cannot run workflow code yet")
+			return NextDone{}, errors.New("the host cannot run workflow code yet")
 		}
 		for _, answer := range answers {
 			message, err := encoding.Marshal(HostMessage{Now: h.now(), Input: answer})
 			if err != nil {
-				return DeliveryOutcome{}, err
+				return NextDone{}, err
 			}
 			if h.trace != nil {
 				h.trace(message)
 			}
 			if output, err = session.Send(ctx, message); err != nil {
-				return DeliveryOutcome{}, err
+				return NextDone{}, err
 			}
 		}
 	}
@@ -165,4 +179,54 @@ func (h *Host) release(ctx context.Context, instance *Instance) {
 	default:
 		instance.Close(ctx)
 	}
+}
+
+// notifyRetryDelays are the waits before each retry of a parent notice, as
+// the Workflow SDK's notifyParentOfRunCompletion spaces them.
+var notifyRetryDelays = []time.Duration{250 * time.Millisecond, time.Second, 3 * time.Second, 6 * time.Second}
+
+// notifyParent resumes the child-run completion hook of the run that started
+// the run this delivery ended. A hook or run that is gone ends it, a
+// conflict or retryable failure is tried again, and a failure is logged:
+// the delivery never fails for it.
+func (h *Host) notifyParent(ctx context.Context, notice ParentNotice) {
+	resumeID := worlds.NewResumeID()
+	for attempt := 0; ; attempt++ {
+		err := h.resumeParent(ctx, notice, resumeID)
+		var notFound *worlds.HookNotFoundError
+		var expired *worlds.RunExpiredError
+		if err == nil || errors.As(err, &notFound) || errors.As(err, &expired) {
+			return
+		}
+		retryable := errors.Is(err, worlds.ErrEntityConflict) || worlds.IsRetryableWorldError(err)
+		if attempt >= len(notifyRetryDelays) || !retryable {
+			slog.ErrorContext(ctx, "Failed to resume the parent workflow's child-run completion hook",
+				"parentRunId", notice.ParentRunID, "error", err)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(notifyRetryDelays[attempt]):
+		}
+	}
+}
+
+// resumeParent resumes the parent's hook with the notice's payload, wrapped
+// for the parent's run as a client's resume wraps it.
+func (h *Host) resumeParent(ctx context.Context, notice ParentNotice, resumeID string) error {
+	hook, err := h.world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: notice.Token})
+	if err != nil {
+		return err
+	}
+	options, err := worlds.HookPayloadOptions(ctx, worlds.NewClient(h.world), hook)
+	if err != nil {
+		return err
+	}
+	payload, err := worlds.EncodeDevaluePayload(notice.Payload, options)
+	if err != nil {
+		return err
+	}
+	_, err = worlds.ResumeHook(ctx, h.world, hook, payload, resumeID)
+	return err
 }

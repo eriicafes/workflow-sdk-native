@@ -16,7 +16,7 @@ use crate::protocol::queue::{QueueMessage, RunDispatchContext};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput,
-    HostMessage, Next, StepInvocation,
+    HostMessage, Next, ParentNotice, StepInvocation,
 };
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -29,6 +29,7 @@ pub struct Delivery {
     now: Timestamp,
     machine: Machine,
     action: Action,
+    notify_parent: Option<ParentNotice>,
     next_effect: u32,
     effects: Vec<(Effect, Option<Result<WorldResult, WorldError>>)>,
 }
@@ -85,6 +86,7 @@ impl Delivery {
             now,
             machine,
             action: Action::Done(DeliveryOutcome::Ack),
+            notify_parent: None,
             next_effect: 1,
             effects: Vec::new(),
         };
@@ -109,6 +111,7 @@ impl Delivery {
             Action::RunStep(invocation) => Next::RunStep((**invocation).clone()),
             Action::Done(outcome) => Next::Done {
                 outcome: outcome.clone(),
+                notify_parent: self.notify_parent.clone(),
             },
         }
     }
@@ -206,6 +209,9 @@ impl Delivery {
             }
         }
         if let Action::Done(_) = action {
+            if let Machine::Flow(flow) = &mut self.machine {
+                self.notify_parent = flow.take_parent_notice();
+            }
             self.machine = Machine::Done;
         }
         self.action = action;
@@ -413,7 +419,8 @@ mod tests {
             assert!(matches!(
                 Delivery::start(start).next(),
                 Next::Done {
-                    outcome: DeliveryOutcome::Retry { .. }
+                    outcome: DeliveryOutcome::Retry { .. },
+                    ..
                 }
             ));
         }

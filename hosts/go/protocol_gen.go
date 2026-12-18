@@ -1157,6 +1157,24 @@ type NextEffects struct {
 type NextDone struct {
 	// What to do with the message.
 	Outcome DeliveryOutcome `cbor:"outcome"`
+	// The resume the host makes before it acknowledges, when this
+	// delivery ended a run another workflow started.
+	NotifyParent *ParentNotice `cbor:"notifyParent,omitempty"`
+}
+
+// ParentNotice is tells the workflow that started a run that the run ended, through the
+// parent's child-run completion hook. The host resumes the hook by its
+// token with the payload, as the client's hook resume does, and never fails
+// the delivery for it: a hook or run that is gone ends the notice, and a
+// conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
+// 6 s before the host logs it and gives up.
+type ParentNotice struct {
+	// The parent run.
+	ParentRunID RunID `cbor:"parentRunId"`
+	// The token of the parent's child-run completion hook.
+	Token string `cbor:"token"`
+	// The hook's payload, `{ runId, status }`.
+	Payload EncodedValue `cbor:"payload"`
 }
 
 // Payload is bytes: a byte string in CBOR, standard base64 in JSON.
@@ -2077,7 +2095,9 @@ var fieldKinds = map[string]map[string]string{
 	"JobResolveStep":                  {"at": "time"},
 	"JobStartWorkflow":                {"at": "time", "input": "bytes"},
 	"NewEvent":                        {"occurredAt": "time"},
+	"NextDone":                        {"notifyParent": "object:ParentNotice"},
 	"NextEffects":                     {"effects": "array:object:Effect"},
+	"ParentNotice":                    {"payload": "bytes"},
 	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
 	"Registry":                        {"steps": "array:object:RegisteredStep"},
 	"Run":                             {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},

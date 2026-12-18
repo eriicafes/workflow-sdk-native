@@ -2562,6 +2562,17 @@
         {
           "description": "The delivery is over.",
           "properties": {
+            "notifyParent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ParentNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The resume the host makes before it acknowledges, when this\ndelivery ended a run another workflow started."
+            },
             "outcome": {
               "$ref": "#/$defs/DeliveryOutcome",
               "description": "What to do with the message."
@@ -2578,6 +2589,29 @@
           "type": "object"
         }
       ]
+    },
+    "ParentNotice": {
+      "description": "Tells the workflow that started a run that the run ended, through the\nparent's child-run completion hook. The host resumes the hook by its\ntoken with the payload, as the client's hook resume does, and never fails\nthe delivery for it: a hook or run that is gone ends the notice, and a\nconflict or retryable failure is tried again after 250 ms, 1 s, 3 s and\n6 s before the host logs it and gives up.",
+      "properties": {
+        "parentRunId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The parent run."
+        },
+        "payload": {
+          "$ref": "#/$defs/EncodedValue",
+          "description": "The hook's payload, `{ runId, status }`."
+        },
+        "token": {
+          "description": "The token of the parent's child-run completion hook.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "parentRunId",
+        "token",
+        "payload"
+      ],
+      "type": "object"
     },
     "Payload": {
       "contentEncoding": "base64",

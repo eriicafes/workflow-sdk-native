@@ -34,7 +34,9 @@ loop:
                          machine.send(Yield{result})
     RunStep(step)     -> outcome = sdk.run_step(step)
                          machine.send(StepCompleted{outcome})
-    Done{outcome}     -> ack, redeliver or fail the message; stop
+    Done{outcome, notifyParent}
+                      -> resume the parent's hook if asked (see Child runs);
+                         ack, redeliver or fail the message; stop
 ```
 
 - Every `HostMessage` carries the host's `now`. That is the core's only
@@ -461,6 +463,33 @@ holds one with that `resumeId`: the payload as carried, with `resumeId` and
 (`hook_not_found` or `run_expired`) ends with `Ack`, a fence refusal asks
 for the message again, and anything else retries.
 
+### Child runs
+
+Workflow code starts a child run from a step, with the SDK's `start()`,
+which stamps the child's `executionContext` with `completionParentRunId`,
+the parent's run ID. The parent waits for its children through one hook
+of its own, with the token `wkf_child_run_completion:` and its run ID
+(`isSystem`), and through safety-net sleeps and a step that reads the
+children's status, all of them ordinary hooks, waits and steps to the core.
+
+A flow that writes its run's `run_completed` or `run_failed` (any of them:
+the workflow's result, a failure of the core's own, or a deployment
+mismatch) tells the parent, when the run names a non-empty
+`completionParentRunId`: its `Done` carries `notifyParent`, with the
+parent's run ID, the hook's token and the payload `{ runId, status }` as
+devalue text, `status` being `completed` or `failed`. The host resumes the
+hook by its token before it acknowledges, as a client's resume does: it
+looks the hook up, wraps the payload for the parent's run, appends the
+`hook_received` and queues the parent's flow. A hook or run that is gone
+ends the notice; a conflict or retryable failure is tried again after
+250 ms, 1 s, 3 s and 6 s; any other failure is logged. The delivery's
+outcome never depends on it. A write refused because another writer ended
+the run first leaves the notice to that writer, and step deliveries,
+which fail a run only for its deployment, send none, as in the SDK.
+
+The core runs no compensations: the SDK has none, and go-workflow's
+rollbacks are its own.
+
 ## Deployment affinity
 
 In a World that declares `deploymentAffinity`, a run executes only on the
@@ -587,7 +616,9 @@ bytes differ where the SDK would have shared equal strings between the two.
     converts it to the protocol's form and back. `hosts/go` does this for
     go-workflow's Worlds;
   - the queue consumer that turns deliveries into `DeliveryStart` and
-    outcomes into acks.
+    outcomes into acks;
+  - the resume of a parent's completion hook that `Done` asks for (see
+    Child runs).
 - **SDK**:
   - workflow and step registration;
   - value conversion to and from devalue text;
@@ -611,9 +642,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Streams.** Workflow and step code write to run streams. Writes from step
   code can go straight to the World, but those from workflow code need
   ordering rules.
-- **Child runs and `start` from workflows.** The SDK starts child runs inside
-  a step. Next to settle: whether the core needs a command for them, or they
-  stay an SDK-level step.
 - **Near-due timers sent once per process.** The SDK and go-workflow
   remember the near-due timers a process sent, so the re-runs of a busy
   run's deliveries don't each send them. The core keeps no state between
@@ -628,7 +656,5 @@ bytes differ where the SDK would have shared equal strings between the two.
   1.4 ms decoding the log's page, about 1 µs per event in CBOR and JSON
   alike (`hosts/README.md`). Next to settle: whether cheaper wire shapes for
   events (no flattening, adjacent tags) are worth a protocol change.
-- **Rollbacks.** go-workflow runs compensations registered by workflow code.
-  The SDK has none today.
 - **Telemetry.** Spans and step latency telemetry: which the core computes
   and which the host records.

@@ -28,7 +28,8 @@
 //!                            (each answered at once by a CommandReply), then
 //!                            answer Yield
 //!         RunStep(step)   => SDK calls the step function, answer StepCompleted
-//!         Done{outcome}   => acknowledge or redeliver the message; stop
+//!         Done{outcome}   => resume the parent's hook if asked, then
+//!                            acknowledge or redeliver the message; stop
 //!     }
 //! }
 //! ```
@@ -163,7 +164,29 @@ pub enum Next {
     Done {
         /// What to do with the message.
         outcome: DeliveryOutcome,
+        /// The resume the host makes before it acknowledges, when this
+        /// delivery ended a run another workflow started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notify_parent: Option<ParentNotice>,
     },
+}
+
+/// Tells the workflow that started a run that the run ended, through the
+/// parent's child-run completion hook. The host resumes the hook by its
+/// token with the payload, as the client's hook resume does, and never fails
+/// the delivery for it: a hook or run that is gone ends the notice, and a
+/// conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
+/// 6 s before the host logs it and gives up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ParentNotice {
+    /// The parent run.
+    pub parent_run_id: RunId,
+    /// The token of the parent's child-run completion hook.
+    pub token: String,
+    /// The hook's payload, `{ runId, status }`.
+    pub payload: EncodedValue,
 }
 
 /// One World call the machine asks for.

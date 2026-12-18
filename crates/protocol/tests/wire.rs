@@ -19,7 +19,8 @@ use workflow_native_protocol::queue::{
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, HostInput, HostMessage,
-    InlinePolicy, Job, Next, RegisteredStep, Registry, RunInfo, StepOutcome, WorkflowYield,
+    InlinePolicy, Job, Next, ParentNotice, RegisteredStep, Registry, RunInfo, StepOutcome,
+    WorkflowYield,
 };
 use workflow_native_protocol::world::{
     EventPage, EventsCreateInput, EventsCreateOptions, WorldCall, WorldError, WorldErrorCode,
@@ -335,6 +336,15 @@ fn worker_messages_round_trip() {
         outcome: DeliveryOutcome::Redeliver {
             after: Millis(1000),
         },
+        notify_parent: None,
+    });
+    round_trip(&Next::Done {
+        outcome: DeliveryOutcome::Ack,
+        notify_parent: Some(ParentNotice {
+            parent_run_id: RunId::from("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"),
+            token: "wkf_child_run_completion:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX".into(),
+            payload: EncodedValue(br#"[{"runId":1,"status":2},"wrun_01J","completed"]"#.to_vec()),
+        }),
     });
 }
 
