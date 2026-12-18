@@ -7,6 +7,7 @@ use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{WorldCall, WorldErrorCode, WorldResult};
 use workflow_native_world_vercel::{
     Config, Failure, FailureKind, Method, Operation, Outcome, Project, Request, Response, Step,
+    hook_request, read_hook, read_stream_close, stream_close_request,
 };
 
 const NOW: Timestamp = Timestamp(1_742_984_105_076);
@@ -440,6 +441,95 @@ fn batch() {
     );
     let error = failed(Operation::new(&config(), refused).start(NOW));
     assert_eq!(error.code, WorldErrorCode::InvalidArgument);
+}
+
+#[test]
+fn lock_ticks() {
+    let tick =
+        call(json!({"method": "locks.tick", "input": {"id": "lock:a", "deploymentId": "dpl_1"}}));
+    let mut operation = Operation::new(&config(), tick);
+    let request = sent(operation.start(NOW));
+    assert_eq!(request.method, Method::Post);
+    assert_eq!(
+        request.url,
+        "https://api.vercel.com/v1/workflow/v5/lock-ticks"
+    );
+    assert_eq!(request.header("content-type"), Some("application/cbor"));
+    let body: Value = ciborium::de::from_reader(request.body.as_slice()).unwrap();
+    assert_eq!(field(&body, "id"), Some(&text("lock:a")));
+    assert_eq!(field(&body, "deploymentId"), Some(&text("dpl_1")));
+    let answer = map(vec![
+        (
+            "lockHandoffs",
+            Value::Array(vec![map(vec![
+                ("runId", text(RUN)),
+                ("correlationId", text("lock_1")),
+                ("fencingToken", Value::Integer(3.into())),
+            ])]),
+        ),
+        ("next", map(vec![("at", Value::Integer(5_000.into()))])),
+    ]);
+    let Step::Done(Ok(WorldResult::LockTick(result))) =
+        operation.receive(NOW, cbor_response(200, &answer))
+    else {
+        panic!("a lock tick result");
+    };
+    assert_eq!(result.lock_handoffs.len(), 1);
+    assert_eq!(result.lock_handoffs[0].fencing_token, 3);
+    let next = result.next.unwrap();
+    assert_eq!((next.id.as_str(), next.at), ("lock:a", Timestamp(5_000)));
+}
+
+#[test]
+fn stream_writes_send_pages_of_chunks() {
+    let chunks: Vec<String> = (0..1001)
+        .map(|i| if i == 0 { "AQI=".into() } else { "".into() })
+        .collect();
+    let write = call(json!({"method": "streams.writeMulti", "input": {
+        "runId": RUN, "name": "out/1", "chunks": chunks,
+    }}));
+    let mut operation = Operation::new(&config(), write);
+    let first = sent(operation.start(NOW));
+    assert_eq!(first.method, Method::Put);
+    assert_eq!(
+        first.url,
+        format!("https://api.vercel.com/v1/workflow/v2/runs/{RUN}/stream/out%2F1")
+    );
+    assert_eq!(first.header("x-stream-multi"), Some("true"));
+    // Each chunk is its big-endian u32 length and its bytes.
+    assert_eq!(&first.body[..6], &[0, 0, 0, 2, 1, 2]);
+    assert_eq!(first.body.len(), 6 + 999 * 4);
+    let second = sent(operation.receive(NOW, json_response(200, json!({}))));
+    assert_eq!(second.body, vec![0, 0, 0, 0]);
+    assert!(matches!(
+        operation.receive(NOW, json_response(200, json!({}))),
+        Step::Done(Ok(WorldResult::Done))
+    ));
+    let close = stream_close_request(&config(), RUN, "out/1", NOW);
+    assert_eq!(close.method, Method::Put);
+    assert_eq!(close.header("x-stream-done"), Some("true"));
+    assert!(read_stream_close(&json_response(200, json!({})), NOW).is_ok());
+}
+
+#[test]
+fn hooks_by_token() {
+    let request = hook_request(&config(), "tok en", NOW);
+    assert_eq!(request.method, Method::Get);
+    assert_eq!(
+        request.url,
+        "https://api.vercel.com/v1/workflow/v2/hooks/by-token?token=tok%20en"
+    );
+    let hook = json_response(
+        200,
+        json!({"runId": RUN, "hookId": "hook_1", "token": "tok en", "ownerId": "o",
+               "projectId": "p", "environment": "production", "createdAt": "2025-03-26T10:15:05.076Z",
+               "specVersion": 9}),
+    );
+    let read = read_hook("tok en", &hook, NOW).unwrap();
+    assert_eq!(read.hook_id.as_str(), "hook_1");
+    assert_eq!(read.created_at, NOW);
+    let missing = read_hook("tok en", &json_response(404, json!({})), NOW).unwrap_err();
+    assert_eq!(missing.code, WorldErrorCode::NotFound);
 }
 
 #[test]

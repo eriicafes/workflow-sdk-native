@@ -902,8 +902,10 @@ version = "0.0.0"
 dependencies = [
  "ciborium",
  "hex",
+ "hkdf",
  "serde",
  "serde_json",
+ "sha2",
  "workflow-native-protocol",
 ]
 

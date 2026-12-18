@@ -33,22 +33,35 @@
 //! reads retry server failures and lost connections, event writes wait out
 //! throttling and retry transient failures where the SDK does. It serves
 //! `runs.get`, `events.list`, `events.get`, `events.create`,
-//! `events.createRun` and `events.createBatch` over HTTP; other calls
-//! answer `unimplemented`.
+//! `events.createRun`, `events.createBatch`, `locks.tick` and
+//! `streams.writeMulti` over HTTP; other calls answer `unimplemented`.
+//!
+//! The rest of the World is in its modules: [`queue`] builds and reads the
+//! requests of Vercel Queues, which carries the World's messages, and its
+//! push deliveries; [`keys`] resolves a run's encryption key; [`run_id`]
+//! mints run IDs tagged with their region. [`hook_request`] and
+//! [`stream_close_request`] build the World's other requests.
 
 mod errors;
+pub mod keys;
 mod meta;
+pub mod queue;
+pub mod run_id;
 mod time;
 mod wire;
 
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
+use workflow_native_protocol::entities::Hook;
 use workflow_native_protocol::event::{Event, EventKind, EventType, NewEvent};
 use workflow_native_protocol::ids::RunId;
+use workflow_native_protocol::payload::Payload;
+use workflow_native_protocol::queue::LockTickMessage;
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{
     Capabilities, EventBatchResult, EventPage, EventResult, EventsCreateBatchInput,
-    EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
+    EventsCreateInput, EventsCreateOptions, EventsListInput, LockTickRef, LockTickResult,
+    WorldCall, WorldError, WorldResult,
 };
 
 use errors::{Refusal, refusal};
@@ -213,6 +226,25 @@ pub enum Method {
     Get,
     /// POST.
     Post,
+    /// PUT.
+    Put,
+    /// PATCH.
+    Patch,
+    /// DELETE.
+    Delete,
+}
+
+impl Method {
+    /// The method's name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Patch => "PATCH",
+            Method::Delete => "DELETE",
+        }
+    }
 }
 
 /// A request for the host to send. It must not follow redirects.
@@ -336,6 +368,14 @@ enum Call {
     Get(RunId, String),
     Create(Box<EventsCreateInput>),
     Batch(EventsCreateBatchInput),
+    LockTick(LockTickMessage),
+    Stream {
+        run_id: RunId,
+        name: String,
+        chunks: Vec<Payload>,
+        /// The chunks the pages sent so far hold.
+        sent: usize,
+    },
     Unimplemented(String),
 }
 
@@ -393,6 +433,17 @@ impl Operation {
                 }))
             }
             WorldCall::EventsCreateBatch(input) => Call::Batch(input),
+            WorldCall::LocksTick(tick) => Call::LockTick(tick),
+            WorldCall::StreamsWrite {
+                run_id,
+                name,
+                chunks,
+            } => Call::Stream {
+                run_id,
+                name,
+                chunks,
+                sent: 0,
+            },
             other => Call::Unimplemented(method_name(&other)),
         };
         Self {
@@ -414,6 +465,9 @@ impl Operation {
         }
         if let Err(error) = self.check() {
             return Step::Done(Err(error));
+        }
+        if matches!(&self.call, Call::Stream { chunks, .. } if chunks.is_empty()) {
+            return Step::Done(Ok(WorldResult::Done));
         }
         self.send(now)
     }
@@ -486,14 +540,19 @@ impl Operation {
         let read = Config::route(self.config.spec_version);
         let request = |method, url: String, body: Vec<u8>| {
             let mut headers = self.config.headers.clone();
-            match method {
-                Method::Post => {
+            match (method, &self.call) {
+                (Method::Post, Call::LockTick(_)) => {
+                    headers.push(("Content-Type".into(), "application/cbor".into()));
+                    headers.push(("Accept".into(), "application/cbor".into()));
+                }
+                (Method::Post, _) => {
                     headers.push(("Content-Type".into(), "application/octet-stream".into()))
                 }
-                Method::Get if matches!(self.call, Call::RunsGet(_)) && self.pending.is_none() => {
+                (Method::Put, _) => headers.push(("X-Stream-Multi".into(), "true".into())),
+                (Method::Get, Call::RunsGet(_)) if self.pending.is_none() => {
                     headers.push(("Accept".into(), "application/cbor".into()))
                 }
-                Method::Get => {}
+                _ => {}
             }
             headers.push(("X-Request-Time".into(), now.0.to_string()));
             Step::Send(Request {
@@ -631,6 +690,33 @@ impl Operation {
                     component(input.run_id.as_str())
                 );
                 request(Method::Post, url, body)
+            }
+            Call::LockTick(tick) => {
+                let mut body = Vec::new();
+                wire::encode(
+                    &Value::Map(vec![
+                        (Value::Text("id".into()), Value::Text(tick.id.clone())),
+                        (
+                            Value::Text("deploymentId".into()),
+                            Value::Text(tick.deployment_id.clone()),
+                        ),
+                    ]),
+                    &mut body,
+                );
+                request(Method::Post, format!("{base}/v5/lock-ticks"), body)
+            }
+            Call::Stream {
+                run_id,
+                name,
+                chunks,
+                sent,
+            } => {
+                let mut body = Vec::new();
+                for chunk in chunks.iter().skip(*sent).take(MAX_CHUNKS_PER_STREAM_WRITE) {
+                    body.extend_from_slice(&(chunk.0.len() as u32).to_be_bytes());
+                    body.extend_from_slice(&chunk.0);
+                }
+                request(Method::Put, stream_url(base, run_id.as_str(), name), body)
             }
             Call::Unimplemented(_) => unreachable!("answered at start"),
         }
@@ -829,6 +915,29 @@ impl Operation {
                     }))
                 })
             }
+            Call::LockTick(tick) => {
+                let body = match body_value(response) {
+                    Ok(body) => normalize(body),
+                    Err(error) => return Handled::Fault(parse_fault(error)),
+                };
+                let next = field(&body, "next")
+                    .and_then(|next| uint(field(next, "at")))
+                    .map(|at| LockTickRef {
+                        id: tick.id.clone(),
+                        at: Timestamp(at as i64),
+                    });
+                Handled::Done(Ok(WorldResult::LockTick(LockTickResult {
+                    lock_handoffs: errors::lock_handoffs(field(&body, "lockHandoffs")),
+                    next,
+                })))
+            }
+            Call::Stream { chunks, sent, .. } => {
+                *sent += MAX_CHUNKS_PER_STREAM_WRITE;
+                if *sent < chunks.len() {
+                    return Handled::Resend;
+                }
+                Handled::Done(Ok(WorldResult::Done))
+            }
             Call::Unimplemented(_) => unreachable!("answered at start"),
         }
     }
@@ -1005,7 +1114,8 @@ impl Operation {
             Call::List { input, .. } => input.run_id.as_str(),
             Call::Create(input) => input.run_id.as_str(),
             Call::Batch(input) => input.run_id.as_str(),
-            Call::Unimplemented(_) => "",
+            Call::Stream { run_id, .. } => run_id.as_str(),
+            Call::LockTick(_) | Call::Unimplemented(_) => "",
         }
     }
 
@@ -1016,9 +1126,94 @@ impl Operation {
             Call::Get(..) => "v4 getEvent",
             Call::Create(_) => "v4 createEvent",
             Call::Batch(_) => "v4 createEventBatch",
+            Call::LockTick(_) => "POST /v5/lock-ticks",
+            Call::Stream { .. } => "PUT /v2/runs/stream",
             Call::Unimplemented(_) => "",
         }
     }
+}
+
+/// The request of `hooks.getByToken`: `GET /v2/hooks/by-token`. Read its
+/// response with [`read_hook`].
+pub fn hook_request(config: &Config, token: &str, now: Timestamp) -> Request {
+    let mut headers = config.headers.clone();
+    headers.push(("Accept".into(), "application/cbor".into()));
+    headers.push(("X-Request-Time".into(), now.0.to_string()));
+    Request {
+        method: Method::Get,
+        url: format!(
+            "{}/v2/hooks/by-token?token={}",
+            config.base_url,
+            component(token)
+        ),
+        headers,
+        body: Vec::new(),
+    }
+}
+
+/// Reads the response to a [`hook_request`]: the hook, or `hook_not_found`
+/// when the World has no live hook of the token. A hook an older server
+/// answers without its `resumeContext` has an empty one, whose
+/// `workflowName` the caller reads from the hook's run.
+pub fn read_hook(token: &str, response: &Response, now: Timestamp) -> Result<Hook, WorldError> {
+    if response.status == 404 {
+        return Err(errors::hook_not_found(token));
+    }
+    if !(200..300).contains(&response.status) {
+        return Err(refusal(response, "GET /v2/hooks/by-token", now).error);
+    }
+    let mut hook = normalize(body_value(response)?);
+    if field(&hook, "isWebhook").is_none() {
+        set_field(&mut hook, "isWebhook", Value::Bool(false));
+    }
+    if field(&hook, "resumeContext").is_none() {
+        let empty = Value::Map(vec![
+            (
+                Value::Text("workflowName".into()),
+                Value::Text(String::new()),
+            ),
+            (
+                Value::Text("runSpecVersion".into()),
+                Value::Integer(0.into()),
+            ),
+        ]);
+        set_field(&mut hook, "resumeContext", empty);
+    }
+    entity(hook, "hook")
+}
+
+/// The request that closes a run's stream (`streams.close`): `PUT` with
+/// `X-Stream-Done`.
+pub fn stream_close_request(config: &Config, run_id: &str, name: &str, now: Timestamp) -> Request {
+    let mut headers = config.headers.clone();
+    headers.push(("X-Stream-Done".into(), "true".into()));
+    headers.push(("X-Request-Time".into(), now.0.to_string()));
+    Request {
+        method: Method::Put,
+        url: stream_url(&config.base_url, run_id, name),
+        headers,
+        body: Vec::new(),
+    }
+}
+
+/// Reads the response to a [`stream_close_request`].
+pub fn read_stream_close(response: &Response, now: Timestamp) -> Result<(), WorldError> {
+    if (200..300).contains(&response.status) {
+        Ok(())
+    } else {
+        Err(refusal(response, "PUT /v2/runs/stream", now).error)
+    }
+}
+
+/// The most chunks one stream write sends.
+const MAX_CHUNKS_PER_STREAM_WRITE: usize = 1000;
+
+fn stream_url(base: &str, run_id: &str, name: &str) -> String {
+    format!(
+        "{base}/v2/runs/{}/stream/{}",
+        component(run_id),
+        component(name)
+    )
 }
 
 /// An event write's answer before the run's in-band count is known.
