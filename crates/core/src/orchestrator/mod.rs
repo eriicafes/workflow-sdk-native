@@ -1,12 +1,12 @@
-//! Flow deliveries.
+//! Orchestrator deliveries.
 //!
-//! A flow delivery is the run's orchestrator. It reads the run and its log,
-//! starts the run on its first flow, and replays the workflow: it activates
-//! the SDK with the jobs the log resolves, matches the commands the workflow
-//! sends against the log's declarations, and, when the workflow yields,
-//! records what it declared, queues its steps, or ends the run. Its writes
-//! are in-band, fenced by the run's in-band count, so of two overlapping
-//! flows only one writes.
+//! An orchestrator delivery is the run's orchestrator. It reads the run and its
+//! log, starts the run on its first orchestrator, and replays the workflow: it
+//! activates the SDK with the jobs the log resolves, matches the commands the
+//! workflow sends against the log's declarations, and, when the workflow
+//! yields, records what it declared, queues its steps, or ends the run. Its
+//! writes are in-band, fenced by the run's in-band count, so of two overlapping
+//! orchestrators only one writes.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -53,8 +53,8 @@ use timers::OpenWait;
 /// How many replays a delivery makes after its replay diverged before it
 /// fails the run with a corrupted event log, as the Workflow SDK does.
 pub const MAX_RECOVERY_REPLAYS: usize = 3;
-/// How long a flow whose in-band write the World refused waits for its
-/// message again: long enough for the flow that wrote first to finish.
+/// How long an orchestrator whose in-band write the World refused waits for its
+/// message again: long enough for the orchestrator that wrote first to finish.
 pub const FENCE_REFUSAL_REDELIVERY: Millis = Millis(1000);
 /// How long a delivery may spend on everything but inline steps before it
 /// gives up, unless the host sets a time between [`MIN_REPLAY_TIMEOUT`] and
@@ -79,10 +79,10 @@ const CHILD_RUN_COMPLETION_TOKEN_PREFIX: &str = "wkf_child_run_completion:";
 
 /// The SDK's advice to runs that outgrow their event ceiling.
 const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.";
-/// The most events one write of a flow's declarations holds.
+/// The most events one write of an orchestrator's declarations holds.
 /// The run error code of a failure the workflow's code or its World caused.
 pub(super) const USER_ERROR: &str = "USER_ERROR";
-/// The World refused a write because another flow wrote first.
+/// The World refused a write because another orchestrator wrote first.
 const IN_BAND_SUPERSEDED: &str = "in_band_superseded";
 /// The World already holds the write, or the run ended.
 pub(super) const ENTITY_CONFLICT: &str = "entity_conflict";
@@ -94,7 +94,7 @@ const HOOK_NOT_FOUND: &str = "hook_not_found";
 /// run, which has not ended.
 const RUN_ALREADY_STARTED: &str = "run_already_started";
 const MAX_BATCH_EVENTS: usize = 64;
-/// The most bytes one write of a flow's declarations holds, counting
+/// The most bytes one write of an orchestrator's declarations holds, counting
 /// [`BATCH_EVENT_ALLOWANCE`] for each event besides its payload.
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 const BATCH_EVENT_ALLOWANCE: usize = 1024;
@@ -102,12 +102,12 @@ const BATCH_EVENT_ALLOWANCE: usize = 1024;
 const MAX_RANDOM_DRAWS: u32 = 1 << 16;
 /// The most step messages one `queue.queueBatch` carries.
 const QUEUE_BATCH_SIZE: usize = 16;
-/// How old a step's last send may be for a flow to send its message again:
-/// inside the day every World deduplicates a step's message key for.
+/// How old a step's last send may be for an orchestrator to send its message
+/// again: inside the day every World deduplicates a step's message key for.
 const RESEND_MAX_AGE: i64 = 23 * 60 * 60 * 1000;
 
-/// The machine of one flow delivery.
-pub(crate) struct FlowDelivery {
+/// The machine of one orchestrator delivery.
+pub(crate) struct OrchestratorDelivery {
     start: DeliveryStart,
     entropy: Entropy,
     registered: bool,
@@ -116,7 +116,7 @@ pub(crate) struct FlowDelivery {
     keys_read: bool,
     log: Log,
     /// The run's in-band count as of the last read or write, which fences
-    /// the flow's writes.
+    /// the orchestrator's writes.
     in_band: u64,
     pass: Option<Pass>,
     /// The divergences of the delivery's replays, oldest first.
@@ -307,7 +307,7 @@ struct Log {
     declarations: HashMap<String, usize>,
 }
 
-impl FlowDelivery {
+impl OrchestratorDelivery {
     /// Starts the machine; the message has no step ID.
     pub(crate) fn start(start: DeliveryStart) -> Result<(Self, Action), String> {
         let seed: [u8; 32] = start.entropy.0.as_slice().try_into().map_err(|_| {
@@ -320,7 +320,7 @@ impl FlowDelivery {
             .registry
             .workflows
             .contains(&start.message.workflow_name);
-        let mut machine = FlowDelivery {
+        let mut machine = OrchestratorDelivery {
             entropy: Entropy::new(seed),
             registered,
             run: None,
@@ -527,7 +527,7 @@ impl FlowDelivery {
                 Err(action) => action,
             },
             State::Waiting { .. } | State::RateRetry { .. } => {
-                unreachable!("a waiting flow waits for the host")
+                unreachable!("a waiting orchestrator waits for the host")
             }
             State::ArmChains { due } => match timers::queued(results) {
                 Ok(()) => self.complete_waits(now, due),
@@ -557,9 +557,9 @@ impl FlowDelivery {
                 Action::Effects(vec![call])
             }
             State::WriteHooks(writes) => self.hook_written(now, *writes, results.next()),
-            // A run that is not woken reads its loss on its next flow.
+            // A run that is not woken reads its loss on its next orchestrator.
             State::WakeVictims(writes) => self.write_hooks(now, *writes),
-            State::Replaying => unreachable!("a replaying flow waits for the SDK"),
+            State::Replaying => unreachable!("a replaying orchestrator waits for the SDK"),
             State::Declare { mut rest } => {
                 if let Err(action) = self.written_batch(now, results.next(), false) {
                     return action;
@@ -643,7 +643,10 @@ impl FlowDelivery {
 
     /// Answers a command the workflow sent while it runs.
     pub(crate) fn on_command(&mut self, command: Command) -> Result<CommandReply, String> {
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         if let Some(divergence) = &pass.divergence {
             return Ok(CommandReply::Diverged {
                 reason: divergence.message.clone(),
@@ -673,7 +676,10 @@ impl FlowDelivery {
             } => return self.set_attributes(changes, allow_reserved_attributes),
             command => command,
         };
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         match command {
             Command::ScheduleStep {
                 name,
@@ -809,7 +815,10 @@ impl FlowDelivery {
         now: Timestamp,
         result: WorkflowYield,
     ) -> Result<Action, String> {
-        let pass = self.pass.take().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .take()
+            .expect("a replaying orchestrator has a pass");
         if let Some(divergence) = pass.divergence {
             return Ok(self.recover(now, divergence));
         }
@@ -1001,8 +1010,8 @@ impl FlowDelivery {
             let input = self.wrap(&step.input.0);
             let workflow_name = self.run().workflow_name.clone();
             let kind = if inline {
-                // An inline step's first start creates it, and the flow runs
-                // the attempt.
+                // An inline step's first start creates it, and the orchestrator
+                // runs the attempt.
                 self.ran_inline.insert(step.id.0.clone());
                 self.inline_queue.push_back(InlineRun {
                     id: step.id.clone(),
@@ -1090,14 +1099,14 @@ impl FlowDelivery {
         Action::Effects(calls)
     }
 
-    /// Returns the messages of the steps that run from step deliveries and
-    /// that a delivery of this flow may owe, as the Workflow SDK sends them:
+    /// Returns the messages of the steps that run from step deliveries and that
+    /// a delivery of this orchestrator may owe, as the Workflow SDK sends them:
     /// those this delivery created; on a redelivery, those created within
-    /// [`RESEND_MAX_AGE`] that haven't started, and inline steps a flow's
-    /// retry handed over within it that haven't started again; and on a
-    /// recovery, every step without a result that runs from its own message.
-    /// Every send of a step's message has the same key, so a World that
-    /// deduplicates stores one.
+    /// [`RESEND_MAX_AGE`] that haven't started, and inline steps an
+    /// orchestrator's retry handed over within it that haven't started again;
+    /// and on a recovery, every step without a result that runs from its own
+    /// message. Every send of a step's message has the same key, so a World
+    /// that deduplicates stores one.
     fn owed_messages(&self, now: Timestamp) -> Vec<QueueMessage> {
         let message_id = self.message_id();
         let recovery = self.start.message.recovery;
@@ -1164,7 +1173,7 @@ impl FlowDelivery {
             .collect()
     }
 
-    /// Reports whether this flow's message created a step.
+    /// Reports whether this orchestrator's message created a step.
     fn own_creation(&self, id: &str, message_id: &str) -> bool {
         self.log.events.iter().any(|event| {
             event.correlation_id == id
@@ -1419,7 +1428,10 @@ impl FlowDelivery {
 
     fn diverge(&mut self, index: usize, message: String) -> CommandReply {
         let event_id = self.log.events[index].event_id.clone();
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         pass.divergence = Some(Divergence {
             event_id,
             message: message.clone(),
@@ -1567,7 +1579,7 @@ impl FlowDelivery {
 
     /// Returns the run as workflow and step code see it. Its start is the
     /// run's `startedAt`, else its `run_started`, else the delivery's start,
-    /// as the Workflow SDK's flow takes it.
+    /// as the Workflow SDK's orchestrator takes it.
     fn run_info(&self) -> RunInfo {
         let run = self.run();
         let context = run_context(run);
@@ -1686,7 +1698,7 @@ impl Log {
     }
 }
 
-/// Splits events into the batches a flow writes one after another, in
+/// Splits events into the batches an orchestrator writes one after another, in
 /// order: each holds at most [`MAX_BATCH_EVENTS`] events and
 /// [`MAX_BATCH_BYTES`] bytes, and an event over the byte limit goes alone.
 fn batch_chunks(events: Vec<NewEvent>) -> Vec<Vec<NewEvent>> {

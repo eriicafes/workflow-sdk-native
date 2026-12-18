@@ -165,7 +165,7 @@
             "inline": {
               "$ref": "#/$defs/InlinePolicy",
               "default": "auto",
-              "description": "Whether the flow may run the step itself."
+              "description": "Whether the orchestrator may run the step itself."
             },
             "input": {
               "$ref": "#/$defs/EncodedValue",
@@ -276,7 +276,7 @@
           "type": "object"
         },
         {
-          "description": "The workflow waits on a hook's creation, such as with the SDK's\n`hook.getConflict()`: the flow that records the creation replays\nagain so the workflow sees it.",
+          "description": "The workflow waits on a hook's creation, such as with the SDK's\n`hook.getConflict()`: the orchestrator that records the creation replays\nagain so the workflow sees it.",
           "properties": {
             "hookId": {
               "$ref": "#/$defs/HookId",
@@ -1409,7 +1409,7 @@
           "type": "array"
         },
         "inBandCount": {
-          "description": "The run's in-band count as of the read, which covers every event the\npage returns. A flow fences its writes with the first page's.",
+          "description": "The run's in-band count as of the read, which covers every event the\npage returns. An orchestrator fences its writes with the first page's.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1617,7 +1617,7 @@
           ]
         },
         "inBandCount": {
-          "description": "Makes the write in-band: the World appends only while the run's\nin-band count equals it, so of two overlapping flows only one writes.\n`None` makes it out-of-band, which is never refused.",
+          "description": "Makes the write in-band: the World appends only while the run's\nin-band count equals it, so of two overlapping orchestrators only one writes.\n`None` makes it out-of-band, which is never refused.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -2025,7 +2025,7 @@
       "type": "object"
     },
     "HookResumeInput": {
-      "description": "A resume of a hook carried on a flow message.",
+      "description": "A resume of a hook carried on an orchestrator message.",
       "properties": {
         "deploymentId": {
           "description": "The deployment of the hook's run, when the resume knew it.",
@@ -2164,11 +2164,11 @@
       "type": "object"
     },
     "InlinePolicy": {
-      "description": "Whether a flow may run a step's attempts itself.",
+      "description": "Whether an orchestrator may run a step's attempts itself.",
       "oneOf": [
         {
           "const": "auto",
-          "description": "Inline within the flow's limits.",
+          "description": "Inline within the orchestrator's limits.",
           "type": "string"
         },
         {
@@ -2602,7 +2602,7 @@
           ]
         },
         "maxInlineSteps": {
-          "description": "The most steps a flow runs inline before handing the rest to step\ndeliveries.",
+          "description": "The most steps an orchestrator runs inline before handing the rest to step\ndeliveries.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2619,7 +2619,7 @@
               "type": "null"
             }
           ],
-          "description": "How long a flow keeps running steps inline."
+          "description": "How long an orchestrator keeps running steps inline."
         },
         "rateWait": {
           "anyOf": [
@@ -2630,7 +2630,7 @@
               "type": "null"
             }
           ],
-          "description": "How far ahead a rate limit call's slot may be for a flow to wait for\nit in the delivery ([`Next::Wait`]) instead of ending and leaving it\nto the call's timer: 5 seconds by default, as the Workflow SDK's\n`WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
+          "description": "How far ahead a rate limit call's slot may be for an orchestrator to wait for\nit in the delivery ([`Next::Wait`]) instead of ending and leaving it\nto the call's timer: 5 seconds by default, as the Workflow SDK's\n`WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
         },
         "replayTimeout": {
           "anyOf": [
@@ -2644,7 +2644,7 @@
           "description": "How long one replay may run before the delivery gives up."
         },
         "runAheadDepth": {
-          "description": "How many inline results a flow hands to the workflow ahead of their\nwrites.",
+          "description": "How many inline results an orchestrator hands to the workflow ahead of their\nwrites.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2656,7 +2656,7 @@
       "type": "object"
     },
     "LockAcquiredData": {
-      "description": "The data of a lock_acquired event. A flow's claim carries only\n`createdSlot` (and `lockTicks`); the World fills in the slot.",
+      "description": "The data of a lock_acquired event. An orchestrator's claim carries only\n`createdSlot` (and `lockTicks`); the World fills in the slot.",
       "properties": {
         "concurrency": {
           "description": "How many calls may hold the key at once.",
@@ -2744,7 +2744,7 @@
           "type": "integer"
         },
         "creatorMessageId": {
-          "description": "The queued message of the flow that made the call.",
+          "description": "The queued message of the orchestrator that made the call.",
           "type": "string"
         },
         "key": {
@@ -3584,7 +3584,7 @@
       "description": "A message to queue, and a delivery of one.",
       "properties": {
         "completeWaits": {
-          "description": "Waits a flow that wakes the run completes first, due or not.",
+          "description": "Waits an orchestrator that wakes the run completes first, due or not.",
           "items": {
             "type": "string"
           },
@@ -3620,7 +3620,7 @@
               "type": "null"
             }
           ],
-          "description": "A resume of a hook carried on a flow message, as older producers\nsend it: the flow appends its `hook_received` when the log lacks it."
+          "description": "A resume of a hook carried on an orchestrator message, as older producers\nsend it: the orchestrator appends its `hook_received` when the log lacks it."
         },
         "idempotencyKey": {
           "description": "Identifies retries of the same send to Worlds that deduplicate.",
@@ -3642,7 +3642,7 @@
           "type": "string"
         },
         "recovery": {
-          "description": "Marks a flow a World queued after it lost the messages it held.",
+          "description": "Marks an orchestrator a World queued after it lost the messages it held.",
           "type": "boolean"
         },
         "replayDivergenceCount": {
@@ -3723,7 +3723,7 @@
               "type": "null"
             }
           ],
-          "description": "The step a step message runs; `None` makes it a flow message."
+          "description": "The step a step message runs; `None` makes it an orchestrator message."
         },
         "stepInput": {
           "anyOf": [
@@ -3741,7 +3741,7 @@
           "type": "string"
         },
         "stepResent": {
-          "description": "Marks a step message sent again by a flow that could not tell whether\nthe first was sent; its delivery reads the log before it runs.",
+          "description": "Marks a step message sent again by an orchestrator that could not tell whether\nthe first was sent; its delivery reads the log before it runs.",
           "type": "boolean"
         },
         "traceCarrier": {
@@ -3787,7 +3787,7 @@
       "type": "object"
     },
     "RateAcquiredData": {
-      "description": "The data of a rate_acquired event. A flow's claim carries only\n`createdSlot`; the World fills in the call.",
+      "description": "The data of a rate_acquired event. An orchestrator's claim carries only\n`createdSlot`; the World fills in the call.",
       "properties": {
         "acquireAt": {
           "anyOf": [
@@ -3885,7 +3885,7 @@
           ]
         },
         "creatorMessageId": {
-          "description": "The queued message of the flow that made the call.",
+          "description": "The queued message of the orchestrator that made the call.",
           "type": "string"
         },
         "expiresAt": {
@@ -4278,7 +4278,7 @@
               "type": "null"
             }
           ],
-          "description": "When a flow first started the run."
+          "description": "When an orchestrator first started the run."
         },
         "status": {
           "$ref": "#/$defs/Status",
@@ -4413,7 +4413,7 @@
               "type": "null"
             }
           ],
-          "description": "When a flow first started the run, when the sender knew it."
+          "description": "When an orchestrator first started the run, when the sender knew it."
         }
       },
       "required": [
@@ -4679,12 +4679,12 @@
       "description": "The data of a step_created event.",
       "properties": {
         "creatorMessageId": {
-          "description": "The queued message of the flow that created the step.",
+          "description": "The queued message of the orchestrator that created the step.",
           "type": "string"
         },
         "inline": {
           "default": false,
-          "description": "Reports that the flow runs the step's attempts itself rather than\nhanding them to step deliveries.",
+          "description": "Reports that the orchestrator runs the step's attempts itself rather than\nhanding them to step deliveries.",
           "type": "boolean"
         },
         "input": {
@@ -4733,7 +4733,7 @@
           "type": "integer"
         },
         "inline": {
-          "description": "Reports that the flow runs the attempt inline.",
+          "description": "Reports that the orchestrator runs the attempt inline.",
           "type": "boolean"
         },
         "input": {
@@ -4847,7 +4847,7 @@
           "type": "integer"
         },
         "creatorMessageId": {
-          "description": "The queued message of the flow that ran an inline attempt.",
+          "description": "The queued message of the orchestrator that ran an inline attempt.",
           "type": "string"
         },
         "error": {
@@ -5157,7 +5157,7 @@
       "description": "The data of a wait_created event.",
       "properties": {
         "creatorMessageId": {
-          "description": "The queued message of the flow that created the wait, whose chain of\ntimer messages arms it.",
+          "description": "The queued message of the orchestrator that created the wait, whose chain of\ntimer messages arms it.",
           "type": "string"
         },
         "resumeAt": {

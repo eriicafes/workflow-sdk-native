@@ -21,7 +21,8 @@ Then:
 (cd js && pnpm install && node probe-node.mjs && bun probe-node.mjs && node probe-workerd.mjs)
 ```
 
-The native measurements come from `cargo bench -p workflow-native-ffi --features json`.
+The native measurements come from `cargo bench -p workflow-native-ffi
+--features json`.
 
 ## Measurements
 
@@ -61,10 +62,10 @@ What they show:
 
 ### Long replay
 
-Taken on 2026-12-18 on the same machine. A flow delivery replays
-`spec/vectors/bench/flow-replay.json`: a log of 1,001 events in one page
-(333 steps), the workflow's 333 commands, and the run's end. Times are per
-delivery; "core only" sends bytes already encoded.
+Taken on 2026-12-18 on the same machine. An orchestrator delivery replays
+`spec/vectors/bench/orchestrator-replay.json`: a log of 1,001 events in one
+page (333 steps), the workflow's 333 commands, and the run's end. Times are
+per delivery; "core only" sends bytes already encoded.
 
 | | Node 22 | Bun 1.4 | workerd | Native |
 |---|---|---|---|---|

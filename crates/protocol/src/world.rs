@@ -157,8 +157,8 @@ pub struct EventsCreateOptions {
     /// in-band write, the events in the slots it skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_count: Option<u64>,
-    /// Makes the write in-band: the World appends only while the run's
-    /// in-band count equals it, so of two overlapping flows only one writes.
+    /// Makes the write in-band: the World appends only while the run's in-band
+    /// count equals it, so of two overlapping orchestrators only one writes.
     /// `None` makes it out-of-band, which is never refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_band_count: Option<u64>,
@@ -238,7 +238,7 @@ pub struct EventPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
     /// The run's in-band count as of the read, which covers every event the
-    /// page returns. A flow fences its writes with the first page's.
+    /// page returns. An orchestrator fences its writes with the first page's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_band_count: Option<u64>,
     /// The most events the World lets the run record, when it reports it.

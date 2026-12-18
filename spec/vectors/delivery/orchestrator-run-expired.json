@@ -1,6 +1,6 @@
 {
-  "name": "a flow delivered to a deployment other than its run's is queued again on the run's deployment before it writes",
-  "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment; go-workflow worlds/core runtime_test.go TestDeploymentAffinityReroutesDeliveriesToTheRunsDeployment",
+  "name": "an orchestrator whose run expired under it is acknowledged",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery (run_completed refused)",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -29,10 +29,6 @@
     },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "deploymentId": "dpl_b",
-    "capabilities": {
-      "deploymentAffinity": true
     }
   },
   "script": [
@@ -63,12 +59,11 @@
               "run": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
-                "status": "pending",
+                "status": "running",
                 "inBandCount": 2,
                 "specVersion": 9,
                 "createdAt": 1742984105076,
-                "updatedAt": 1742984105076,
-                "deploymentId": "dpl_a"
+                "updatedAt": 1742984105076
               }
             }
           }
@@ -94,7 +89,7 @@
               "method": "runs.encryptionKey",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "deploymentId": "dpl_a"
+                "deploymentId": ""
               }
             }
           }
@@ -113,13 +108,20 @@
                 "data": [
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000089",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000026",
                     "eventType": "run_created",
                     "data": {
                       "workflowName": "order",
                       "input": "ZGV2bFtbMV0sMTAwXQ=="
                     },
                     "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000027",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
                     "specVersion": 9
                   }
                 ],
@@ -146,19 +148,57 @@
     },
     {
       "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "startedAt": 1742984105126,
+          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "completed",
+            "output": "WzFd"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
         "type": "effects",
         "effects": [
           {
             "id": 4,
             "call": {
-              "method": "queue.queue",
+              "method": "events.create",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "notBefore": 1742984116076,
-                "deploymentId": "dpl_a",
-                "deploymentMismatchRetryCount": 1,
-                "runSpecVersion": 9
+                "event": {
+                  "eventType": "run_completed",
+                  "data": {
+                    "output": "ZGV2bFsxXQ=="
+                  },
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBandCount": 2
+                }
               }
             }
           }
@@ -172,8 +212,10 @@
           "type": "effectCompleted",
           "id": 4,
           "result": {
-            "ok": {
-              "queued": {}
+            "err": {
+              "code": "conflict",
+              "sentinel": "run_expired",
+              "message": "run expired"
             }
           }
         }

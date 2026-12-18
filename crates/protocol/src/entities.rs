@@ -52,7 +52,7 @@ pub struct Run {
     pub created_at: Timestamp,
     /// When the run last changed.
     pub updated_at: Timestamp,
-    /// When a flow first started the run.
+    /// When an orchestrator first started the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Timestamp>,
     /// When the run reached a terminal status.

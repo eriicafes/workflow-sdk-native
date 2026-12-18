@@ -1,9 +1,9 @@
 //! Queue messages.
 //!
-//! Every unit of work is a queued message delivered at least once. A flow
-//! message replays a run's workflow; a step message runs one attempt of one
-//! step. Whether a delivery may do anything is decided from the event log,
-//! so duplicate and stale deliveries are safe.
+//! Every unit of work is a queued message delivered at least once. An
+//! orchestrator message replays a run's workflow; a step message runs one
+//! attempt of one step. Whether a delivery may do anything is decided from the
+//! event log, so duplicate and stale deliveries are safe.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ pub struct QueueMessage {
     /// The queue to use; empty selects the World's default.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub queue_name: String,
-    /// The step a step message runs; `None` makes it a flow message.
+    /// The step a step message runs; `None` makes it an orchestrator message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_id: Option<StepId>,
     /// The step's registered name, on a step message.
@@ -32,8 +32,8 @@ pub struct QueueMessage {
     /// The attempt a step message is queued for, when above 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_attempt: Option<u32>,
-    /// Marks a step message sent again by a flow that could not tell whether
-    /// the first was sent; its delivery reads the log before it runs.
+    /// Marks a step message sent again by an orchestrator that could not tell
+    /// whether the first was sent; its delivery reads the log before it runs.
     #[serde(default, skip_serializing_if = "is_false")]
     pub step_resent: bool,
     /// When the step was created, on its first attempt's message.
@@ -69,17 +69,18 @@ pub struct QueueMessage {
     /// The spec version of the message's run.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub run_spec_version: u32,
-    /// Waits a flow that wakes the run completes first, due or not.
+    /// Waits an orchestrator that wakes the run completes first, due or not.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub complete_waits: Vec<String>,
-    /// Marks a flow a World queued after it lost the messages it held.
+    /// Marks an orchestrator a World queued after it lost the messages it held.
     #[serde(default, skip_serializing_if = "is_false")]
     pub recovery: bool,
     /// Marks a timer message of a wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_continuation: Option<WaitContinuation>,
-    /// A resume of a hook carried on a flow message, as older producers
-    /// send it: the flow appends its `hook_received` when the log lacks it.
+    /// A resume of a hook carried on an orchestrator message, as older
+    /// producers send it: the orchestrator appends its `hook_received` when the
+    /// log lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_input: Option<HookResumeInput>,
     /// How long the message may live, redeliveries included.
@@ -118,7 +119,7 @@ pub struct RunDispatchContext {
     pub deployment_id: String,
     /// The run's spec version.
     pub spec_version: u32,
-    /// When a flow first started the run, when the sender knew it.
+    /// When an orchestrator first started the run, when the sender knew it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Timestamp>,
     /// The first run of the run's lineage: its `$rootRunId` attribute, or
@@ -165,7 +166,7 @@ pub struct WaitContinuation {
     pub hop_at: Option<Timestamp>,
 }
 
-/// A resume of a hook carried on a flow message.
+/// A resume of a hook carried on an orchestrator message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]

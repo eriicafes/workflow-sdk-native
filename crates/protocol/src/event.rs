@@ -22,7 +22,7 @@ pub enum EventType {
     /// A new run with its workflow name, input and attributes; always the
     /// first event of a run.
     RunCreated,
-    /// A flow started replaying the run.
+    /// An orchestrator started replaying the run.
     RunStarted,
     /// The run's output.
     RunCompleted,
@@ -58,15 +58,15 @@ pub enum EventType {
     /// Fills a slot whose writer allocated it and stopped. Only a World
     /// writes it, and replay ignores it.
     Noop,
-    /// A rate limit call that waits for its slot. Requested by the flow; the
-    /// World commits what it decided in place of the request.
+    /// A rate limit call that waits for its slot. Requested by the
+    /// orchestrator; the World commits what it decided in place of the request.
     RateCreated,
     /// A rate limit call goes ahead.
     RateAcquired,
     /// A rate limit call's slot is past its longest wait.
     RateFailed,
-    /// A lock call that waits for a slot. Requested by the flow; the World
-    /// commits what it decided in place of the request.
+    /// A lock call that waits for a slot. Requested by the orchestrator; the
+    /// World commits what it decided in place of the request.
     LockCreated,
     /// A lock call holds a slot.
     LockAcquired,
@@ -352,11 +352,11 @@ pub struct StepCreatedData {
     pub workflow_name: String,
     /// The step's argument list as a payload.
     pub input: Payload,
-    /// Reports that the flow runs the step's attempts itself rather than
-    /// handing them to step deliveries.
+    /// Reports that the orchestrator runs the step's attempts itself rather
+    /// than handing them to step deliveries.
     #[serde(default)]
     pub inline: bool,
-    /// The queued message of the flow that created the step.
+    /// The queued message of the orchestrator that created the step.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub creator_message_id: String,
 }
@@ -407,7 +407,7 @@ pub struct StepResultData {
     /// When the next attempt may start, on step_retrying.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<Timestamp>,
-    /// The queued message of the flow that ran an inline attempt.
+    /// The queued message of the orchestrator that ran an inline attempt.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub creator_message_id: String,
     /// Latency telemetry recorded on a step's final event.
@@ -520,8 +520,8 @@ pub struct HookDisposedData {
 pub struct WaitCreatedData {
     /// When the wait is due.
     pub resume_at: Timestamp,
-    /// The queued message of the flow that created the wait, whose chain of
-    /// timer messages arms it.
+    /// The queued message of the orchestrator that created the wait, whose
+    /// chain of timer messages arms it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub creator_message_id: String,
 }
@@ -560,7 +560,7 @@ pub struct RateCreatedData {
     /// When the call's slot comes; set by the World on a committed event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acquire_at: Option<Timestamp>,
-    /// The queued message of the flow that made the call.
+    /// The queued message of the orchestrator that made the call.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub creator_message_id: String,
     /// How often the World reserved the call again after a late wake.
@@ -571,7 +571,7 @@ pub struct RateCreatedData {
     pub allow_reserved_key: bool,
 }
 
-/// The data of a rate_acquired event. A flow's claim carries only
+/// The data of a rate_acquired event. An orchestrator's claim carries only
 /// `createdSlot`; the World fills in the call.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -647,7 +647,7 @@ pub struct LockCreatedData {
     /// committed event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_at: Option<Timestamp>,
-    /// The queued message of the flow that made the call.
+    /// The queued message of the orchestrator that made the call.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub creator_message_id: String,
     /// The writer arms the lock ticks the World names.
@@ -658,7 +658,7 @@ pub struct LockCreatedData {
     pub allow_reserved_key: bool,
 }
 
-/// The data of a lock_acquired event. A flow's claim carries only
+/// The data of a lock_acquired event. An orchestrator's claim carries only
 /// `createdSlot` (and `lockTicks`); the World fills in the slot.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

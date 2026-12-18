@@ -1,6 +1,6 @@
 {
-  "name": "a redelivered flow arms near-due waits of every chain, keyed by its second",
-  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > nearDueTimerIdempotencyKey; go-workflow worlds/core timers_test.go TestDeliveryThatMayHoldACoalescedTimerArmsNearDueWaitsByTheSecond",
+  "name": "an orchestrator whose write the fence refuses waits for its message again",
+  "source": "go-workflow worlds/core runtime_test.go TestSupersededFlowAsksForItsMessageAgain, TestSupersededFlowReplaysInsteadOfDuplicatingDeclarations, TestConcurrentFlowsOfARunKeepOneWriter",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -9,8 +9,8 @@
       "workflowName": "order",
       "delivery": {
         "messageId": "msg_1",
-        "attempt": 2,
-        "deliveryCount": 2,
+        "attempt": 1,
+        "deliveryCount": 1,
         "createdAt": 1742984105076
       }
     },
@@ -108,7 +108,7 @@
                 "data": [
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000091",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000024",
                     "eventType": "run_created",
                     "data": {
                       "workflowName": "order",
@@ -119,49 +119,13 @@
                   },
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000092",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000025",
                     "eventType": "run_started",
                     "createdAt": 1742984105126,
                     "specVersion": 9
-                  },
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000093",
-                    "eventType": "wait_created",
-                    "data": {
-                      "resumeAt": 1742984117076,
-                      "creatorMessageId": "other"
-                    },
-                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "createdAt": 1742984105136,
-                    "specVersion": 9
-                  },
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000094",
-                    "eventType": "wait_created",
-                    "data": {
-                      "resumeAt": 1742987715076,
-                      "creatorMessageId": "msg_1"
-                    },
-                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                    "createdAt": 1742984105136,
-                    "specVersion": 9
-                  },
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000095",
-                    "eventType": "wait_created",
-                    "data": {
-                      "resumeAt": 1742987715076,
-                      "creatorMessageId": "other"
-                    },
-                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1E",
-                    "createdAt": 1742984105136,
-                    "specVersion": 9
                   }
                 ],
-                "inBandCount": 5
+                "inBandCount": 2
               }
             }
           }
@@ -203,32 +167,13 @@
     },
     {
       "command": {
-        "type": "sleep",
-        "until": 1742984117076
+        "type": "scheduleStep",
+        "name": "charge",
+        "input": "W1s3XV0="
       },
       "reply": {
-        "type": "waitScheduled",
-        "waitId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C"
-      }
-    },
-    {
-      "command": {
-        "type": "sleep",
-        "until": 1742987715076
-      },
-      "reply": {
-        "type": "waitScheduled",
-        "waitId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D"
-      }
-    },
-    {
-      "command": {
-        "type": "sleep",
-        "until": 1742987715076
-      },
-      "reply": {
-        "type": "waitScheduled",
-        "waitId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1E"
+        "type": "stepScheduled",
+        "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C"
       }
     },
     {
@@ -249,34 +194,25 @@
           {
             "id": 4,
             "call": {
-              "method": "queue.queue",
+              "method": "events.createBatch",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "runSpecVersion": 9,
-                "notBefore": 1742984117076,
-                "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742984117076:s1742984115",
-                "waitContinuation": {
-                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "attempt": 0
-                }
-              }
-            }
-          },
-          {
-            "id": 5,
-            "call": {
-              "method": "queue.queue",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "runSpecVersion": 9,
-                "notBefore": 1742987715076,
-                "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1D:1742987715076:s1742984115",
-                "waitContinuation": {
-                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "attempt": 0
-                }
+                "inBandCount": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "step_created",
+                    "data": {
+                      "stepName": "charge",
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
               }
             }
           }
@@ -291,21 +227,17 @@
           "id": 4,
           "result": {
             "ok": {
-              "queued": {}
-            }
-          }
-        }
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "effectCompleted",
-          "id": 5,
-          "result": {
-            "ok": {
-              "queued": {}
+              "eventBatch": {
+                "results": [
+                  {
+                    "err": {
+                      "code": "conflict",
+                      "sentinel": "in_band_superseded",
+                      "message": "in-band count 2 is behind 3"
+                    }
+                  }
+                ]
+              }
             }
           }
         }
@@ -315,7 +247,8 @@
       "expect": {
         "type": "done",
         "outcome": {
-          "type": "ack"
+          "type": "redeliver",
+          "after": 1000
         }
       }
     }

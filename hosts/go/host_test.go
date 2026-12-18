@@ -142,7 +142,7 @@ func TestStepDeliveryCompletes(t *testing.T) {
 
 			queued := world.QueuedMessages()
 			if len(queued) != 1 || queued[0].Input.StepID != nil || queued[0].Input.RunID != input.RunID {
-				t.Fatalf("queued %+v, want the run's flow woken", queued)
+				t.Fatalf("queued %+v, want the run's orchestrator woken", queued)
 			}
 		})
 	}

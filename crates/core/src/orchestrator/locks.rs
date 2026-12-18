@@ -2,7 +2,7 @@
 //! makes them.
 //!
 //! A call is one correlation ID, `rate_<ulid>` or `lock_<ulid>`, drawn from
-//! the run's seed like a step's. The flow writes the call's request
+//! the run's seed like a step's. The orchestrator writes the call's request
 //! (`rate_created` or `lock_created`) and the World commits what it decided
 //! in its place: the call goes ahead (`rate_acquired`, `lock_acquired`),
 //! fails (`rate_failed`, `lock_failed`), or waits (the request, with the
@@ -14,7 +14,8 @@
 use std::collections::HashSet;
 
 use super::{
-    ENTITY_CONFLICT, FlowDelivery, Pass, State, USER_ERROR, event_type_name, validation_failure,
+    ENTITY_CONFLICT, OrchestratorDelivery, Pass, State, USER_ERROR, event_type_name,
+    validation_failure,
 };
 use crate::delivery::{Action, iso_8601, retry};
 use crate::error::ErrorRecord;
@@ -75,7 +76,7 @@ pub(super) struct CallWrites {
     pub(super) settled: bool,
 }
 
-impl FlowDelivery {
+impl OrchestratorDelivery {
     /// Answers a rate limit call.
     pub(super) fn rate_limit(&mut self, mut call: RateCreatedData) -> Result<CommandReply, String> {
         if let Err(message) = check_rate_call(&call) {
@@ -87,13 +88,19 @@ impl FlowDelivery {
         if call.burst == Some(1) {
             call.burst = None;
         }
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
         let id = format!("rate_{ulid}");
         pass.reached.insert(ulid.clone());
         let Some(&index) = self.log.declarations.get(&ulid) else {
             call.creator_message_id = self.message_id();
-            let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+            let pass = self
+                .pass
+                .as_mut()
+                .expect("a replaying orchestrator has a pass");
             pass.rates.push((id.clone(), call));
             return Ok(CommandReply::RateScheduled { rate_id: id });
         };
@@ -125,13 +132,19 @@ impl FlowDelivery {
                 message: format!("experimental_lock(): {message}"),
             });
         }
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
         let id = format!("lock_{ulid}");
         pass.reached.insert(ulid.clone());
         let Some(&index) = self.log.declarations.get(&ulid) else {
             call.creator_message_id = self.message_id();
-            let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+            let pass = self
+                .pass
+                .as_mut()
+                .expect("a replaying orchestrator has a pass");
             pass.locks.push((id.clone(), call));
             return Ok(CommandReply::LockScheduled { lock_id: id });
         };
@@ -190,7 +203,10 @@ impl FlowDelivery {
             return Ok(CommandReply::Ok);
         }
         let acquired_slot = self.log.events[acquired].event_id.slot();
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         if !pass.releases.iter().any(|(id, _)| *id == lock_id) {
             pass.releases.push((
                 lock_id,

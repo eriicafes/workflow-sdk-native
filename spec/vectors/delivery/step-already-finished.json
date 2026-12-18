@@ -1,5 +1,5 @@
 {
-  "name": "a finished step wakes the flow and runs nothing",
+  "name": "a finished step wakes the orchestrator and runs nothing",
   "source": "@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage; runtime/spec9/step-delivery.js > decideStepDelivery",
   "kind": "delivery",
   "start": {

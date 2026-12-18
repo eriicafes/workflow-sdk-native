@@ -6,7 +6,7 @@ import { probe } from "./probe.mjs";
 const wasmPath = process.argv[2] ?? new URL("../../target/wasm32-unknown-unknown/release/workflow_native_wasm.wasm", import.meta.url);
 const vectorDir = new URL("../../spec/vectors/delivery/", import.meta.url);
 const vectors = readdirSync(vectorDir).sort().map((name) => JSON.parse(readFileSync(new URL(name, vectorDir))));
-const bench = JSON.parse(readFileSync(new URL("../../spec/vectors/bench/flow-replay.json", import.meta.url)));
+const bench = JSON.parse(readFileSync(new URL("../../spec/vectors/bench/orchestrator-replay.json", import.meta.url)));
 
 const bytes = readFileSync(wasmPath);
 const runtime = typeof Bun !== "undefined" ? `bun ${Bun.version}` : `node ${process.version}`;

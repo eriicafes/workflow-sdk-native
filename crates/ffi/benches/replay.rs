@@ -1,5 +1,5 @@
-//! Measures a flow delivery that replays a long log, over bytes as a host
-//! drives it: `spec/vectors/bench/flow-replay.json`, 1,001 events.
+//! Measures an orchestrator delivery that replays a long log, over bytes as a
+//! host drives it: `spec/vectors/bench/orchestrator-replay.json`, 1,001 events.
 //!
 //! For CBOR and JSON it reports the whole delivery, the decoding of the
 //! log's page alone, and the cost per event. Run it with
@@ -18,7 +18,7 @@ const BUDGET: Duration = Duration::from_secs(2);
 fn main() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../spec/vectors/bench/flow-replay.json"
+        "/../../spec/vectors/bench/orchestrator-replay.json"
     );
     let vector: Vector = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let events = vector.events();

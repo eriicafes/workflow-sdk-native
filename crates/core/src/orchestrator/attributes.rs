@@ -7,7 +7,7 @@
 //! the recorded `attr_set` ([`Job::AttributesSet`]). Step code's writes are
 //! [`step_write`]s, which the workflow never replays.
 
-use super::FlowDelivery;
+use super::OrchestratorDelivery;
 use crate::affinity::run_write_spec_version;
 use crate::protocol::entities::{AttributeChange, AttributeWriter, Run};
 use crate::protocol::event::{AttrSetData, Event, EventKind, NewEvent};
@@ -25,7 +25,7 @@ pub const ATTRIBUTE_EVENT_DATA_MAX_BYTES: usize = 8192;
 /// The prefix of the keys reserved for framework code.
 const RESERVED_PREFIX: char = '$';
 
-impl FlowDelivery {
+impl OrchestratorDelivery {
     /// Answers a `SetAttributes` command.
     pub(super) fn set_attributes(
         &mut self,
@@ -35,7 +35,10 @@ impl FlowDelivery {
         if let Err(message) = check_changes(&changes, allow_reserved_attributes) {
             return Ok(CommandReply::Rejected { message });
         }
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
         let id = format!("attr_{ulid}");
         pass.reached.insert(ulid.clone());
@@ -56,7 +59,10 @@ impl FlowDelivery {
             }
         }
         let Some(index) = recorded else {
-            let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+            let pass = self
+                .pass
+                .as_mut()
+                .expect("a replaying orchestrator has a pass");
             pass.attributes.push((id.clone(), data));
             return Ok(CommandReply::AttributesScheduled { attributes_id: id });
         };

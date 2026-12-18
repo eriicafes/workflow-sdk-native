@@ -1,17 +1,17 @@
-//! Inline steps: steps a flow runs itself instead of queueing them.
+//! Inline steps: steps an orchestrator runs itself instead of queueing them.
 //!
-//! A flow runs up to `Limits.maxInlineSteps` new steps inline while it is
-//! within `maxInlineStepsDuration` of its start. An inline step's first
+//! An orchestrator runs up to `Limits.maxInlineSteps` new steps inline while it
+//! is within `maxInlineStepsDuration` of its start. An inline step's first
 //! `step_started`, with its input, creates it in the declarations' batch. The
-//! flow runs its attempts one at a time, writes each outcome in-band, and
-//! replays, so the workflow takes the result in the same delivery. An attempt
-//! that fails with a retry hands the step to step deliveries for good, and a
-//! flow that finds an inline attempt started without a result (its delivery
-//! stopped) runs the next attempt.
+//! orchestrator runs its attempts one at a time, writes each outcome in-band,
+//! and replays, so the workflow takes the result in the same delivery. An
+//! attempt that fails with a retry hands the step to step deliveries for good,
+//! and a orchestrator that finds an inline attempt started without a result
+//! (its delivery stopped) runs the next attempt.
 
 use std::collections::HashMap;
 
-use super::{FlowDelivery, State, carried_input, step_message_key};
+use super::{OrchestratorDelivery, State, carried_input, step_message_key};
 use crate::delivery::run_context;
 use crate::delivery::{Action, retry};
 use crate::envelope;
@@ -27,15 +27,15 @@ use crate::step::{
     step_retention,
 };
 
-/// How many new steps a flow runs inline at once when the host sets no
+/// How many new steps an orchestrator runs inline at once when the host sets no
 /// limit, and the most it may set.
 pub const DEFAULT_MAX_INLINE_STEPS: u32 = 3;
 const MAX_INLINE_STEPS_LIMIT: u32 = 16;
-/// How long after its start a flow starts new steps inline when the host
-/// sets no duration.
+/// How long after its start an orchestrator starts new steps inline when the
+/// host sets no duration.
 pub const DEFAULT_MAX_INLINE_STEPS_DURATION: Millis = Millis(2 * 60 * 1000);
 
-/// An attempt of an inline step the flow runs.
+/// An attempt of an inline step the orchestrator runs.
 pub(super) struct InlineRun {
     pub(super) id: StepId,
     pub(super) name: String,
@@ -65,13 +65,14 @@ pub(super) struct LogStep<'a> {
     pub(super) terminal: bool,
     pub(super) retried: bool,
     /// The last of its events is a `step_retrying`, and the message of the
-    /// flow that wrote it, when a flow did.
+    /// orchestrator that wrote it, when an orchestrator did.
     pub(super) retrying: Option<(Timestamp, &'a str)>,
 }
 
-impl FlowDelivery {
+impl OrchestratorDelivery {
     /// Decides which of the pass's new steps run inline, in order: those the
-    /// workflow asks to, and the rest while the flow has inline slots left.
+    /// workflow asks to, and the rest while the orchestrator has inline slots
+    /// left.
     pub(super) fn plan_inline(&self, now: Timestamp, policies: &[InlinePolicy]) -> Vec<bool> {
         let limits = &self.start.limits;
         let max = limits
@@ -194,7 +195,7 @@ impl FlowDelivery {
     /// Takes the outcome of the inline attempt the SDK ran and writes it.
     pub(crate) fn on_step(&mut self, now: Timestamp, outcome: StepOutcome) -> Action {
         let State::RunningInline(run) = std::mem::replace(&mut self.state, State::ReadRun) else {
-            unreachable!("only a flow running a step inline takes an outcome");
+            unreachable!("only an orchestrator running a step inline takes an outcome");
         };
         self.resume_budget(now);
         let max_retries = self.max_retries(&run.name);
@@ -434,8 +435,8 @@ pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
         .collect()
 }
 
-/// Reports whether a flow runs a step's next attempt inline: an inline step
-/// with no result whose attempts never retried.
+/// Reports whether an orchestrator runs a step's next attempt inline: an inline
+/// step with no result whose attempts never retried.
 pub(super) fn runnable(step: &LogStep<'_>) -> bool {
     step.inline && !step.terminal && !step.retried
 }

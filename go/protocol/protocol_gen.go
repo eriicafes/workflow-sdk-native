@@ -83,7 +83,7 @@ type Command struct {
 	// Release a hook's token.
 	DisposeHook *CommandDisposeHook `cbor:"-"`
 	// The workflow waits on a hook's creation, such as with the SDK's
-	// `hook.getConflict()`: the flow that records the creation replays
+	// `hook.getConflict()`: the orchestrator that records the creation replays
 	// again so the workflow sees it.
 	AwaitHookCreation *CommandAwaitHookCreation `cbor:"-"`
 	// Change the run's attributes. An SDK sends no command for an empty
@@ -208,7 +208,7 @@ type CommandScheduleStep struct {
 	Name string `cbor:"name"`
 	// The step's argument list.
 	Input EncodedValue `cbor:"input"`
-	// Whether the flow may run the step itself.
+	// Whether the orchestrator may run the step itself.
 	Inline InlinePolicy `cbor:"inline,omitempty"`
 }
 
@@ -649,7 +649,7 @@ type EventPage struct {
 	// Continues with the next page; `None` on the last.
 	Cursor *string `cbor:"cursor,omitempty"`
 	// The run's in-band count as of the read, which covers every event the
-	// page returns. A flow fences its writes with the first page's.
+	// page returns. An orchestrator fences its writes with the first page's.
 	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
 	// The most events the World lets the run record, when it reports it.
 	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
@@ -720,7 +720,7 @@ type EventsCreateOptions struct {
 	// in-band write, the events in the slots it skipped.
 	EventCount *uint64 `cbor:"eventCount,omitempty"`
 	// Makes the write in-band: the World appends only while the run's
-	// in-band count equals it, so of two overlapping flows only one writes.
+	// in-band count equals it, so of two overlapping orchestrators only one writes.
 	// `None` makes it out-of-band, which is never refused.
 	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
 	// Names one logical resume of a hook, for deduplication.
@@ -873,7 +873,7 @@ type HookResumeContext struct {
 	WorkflowCoreVersion string `cbor:"workflowCoreVersion,omitempty"`
 }
 
-// HookResumeInput is a resume of a hook carried on a flow message.
+// HookResumeInput is a resume of a hook carried on an orchestrator message.
 type HookResumeInput struct {
 	// Names the resume, so its `hook_received` is written once. A ULID,
 	// whose time is when the resume happened.
@@ -984,11 +984,11 @@ type HostMessage struct {
 	Input HostInput `cbor:"input"`
 }
 
-// InlinePolicy is whether a flow may run a step's attempts itself.
+// InlinePolicy is whether an orchestrator may run a step's attempts itself.
 type InlinePolicy string
 
 const (
-	// Inline within the flow's limits.
+	// Inline within the orchestrator's limits.
 	InlinePolicyAuto InlinePolicy = "auto"
 	// Inline regardless of the limits.
 	InlinePolicyAlways InlinePolicy = "always"
@@ -1300,24 +1300,24 @@ type Limits struct {
 	// ceiling (`maxEvents` on a log page or a `run_started` write), and
 	// applies alone when the World reports none.
 	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
-	// The most steps a flow runs inline before handing the rest to step
+	// The most steps an orchestrator runs inline before handing the rest to step
 	// deliveries.
 	MaxInlineSteps *uint32 `cbor:"maxInlineSteps,omitempty"`
-	// How long a flow keeps running steps inline.
+	// How long an orchestrator keeps running steps inline.
 	MaxInlineStepsDuration *Millis `cbor:"maxInlineStepsDuration,omitempty"`
-	// How far ahead a rate limit call's slot may be for a flow to wait for
+	// How far ahead a rate limit call's slot may be for an orchestrator to wait for
 	// it in the delivery (Next::Wait) instead of ending and leaving it
 	// to the call's timer: 5 seconds by default, as the Workflow SDK's
 	// `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
 	RateWait *Millis `cbor:"rateWait,omitempty"`
 	// How long one replay may run before the delivery gives up.
 	ReplayTimeout *Millis `cbor:"replayTimeout,omitempty"`
-	// How many inline results a flow hands to the workflow ahead of their
+	// How many inline results an orchestrator hands to the workflow ahead of their
 	// writes.
 	RunAheadDepth *uint32 `cbor:"runAheadDepth,omitempty"`
 }
 
-// LockAcquiredData is the data of a lock_acquired event. A flow's claim carries only
+// LockAcquiredData is the data of a lock_acquired event. An orchestrator's claim carries only
 // `createdSlot` (and `lockTicks`); the World fills in the slot.
 type LockAcquiredData struct {
 	// How many calls may hold the key at once.
@@ -1349,7 +1349,7 @@ type LockCreatedData struct {
 	LeaseTtlMs uint64 `cbor:"leaseTtlMs"`
 	// Permits keys with the reserved `$` prefix.
 	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
-	// The queued message of the flow that made the call.
+	// The queued message of the orchestrator that made the call.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 	// The writer arms the lock ticks the World names.
 	LockTicks bool `cbor:"lockTicks,omitempty"`
@@ -1564,7 +1564,7 @@ type QueueMessage struct {
 	RunID RunID `cbor:"runId"`
 	// The workflow of the run, so a World can route its messages.
 	WorkflowName string `cbor:"workflowName"`
-	// Waits a flow that wakes the run completes first, due or not.
+	// Waits an orchestrator that wakes the run completes first, due or not.
 	CompleteWaits []string `cbor:"completeWaits,omitempty"`
 	// Facts about this delivery, which the World sets when it delivers the
 	// message and ignores when it queues one.
@@ -1573,8 +1573,8 @@ type QueueMessage struct {
 	DeploymentID string `cbor:"deploymentId,omitempty"`
 	// Re-routes of this message to its run's deployment so far.
 	DeploymentMismatchRetryCount uint32 `cbor:"deploymentMismatchRetryCount,omitempty"`
-	// A resume of a hook carried on a flow message, as older producers
-	// send it: the flow appends its `hook_received` when the log lacks it.
+	// A resume of a hook carried on an orchestrator message, as older producers
+	// send it: the orchestrator appends its `hook_received` when the log lacks it.
 	HookInput *HookResumeInput `cbor:"hookInput,omitempty"`
 	// Identifies retries of the same send to Worlds that deduplicate.
 	IdempotencyKey string `cbor:"idempotencyKey,omitempty"`
@@ -1582,7 +1582,7 @@ type QueueMessage struct {
 	NotBefore *Timestamp `cbor:"notBefore,omitempty"`
 	// The queue to use; empty selects the World's default.
 	QueueName string `cbor:"queueName,omitempty"`
-	// Marks a flow a World queued after it lost the messages it held.
+	// Marks an orchestrator a World queued after it lost the messages it held.
 	Recovery bool `cbor:"recovery,omitempty"`
 	// Recovery deliveries queued after this message's replay diverged.
 	ReplayDivergenceCount uint32 `cbor:"replayDivergenceCount,omitempty"`
@@ -1600,14 +1600,14 @@ type QueueMessage struct {
 	// The `step_created` event of a step message's step, which its
 	// delivery reads the input from when the message does not carry it.
 	StepCreatedEventID *EventID `cbor:"stepCreatedEventId,omitempty"`
-	// The step a step message runs; `None` makes it a flow message.
+	// The step a step message runs; `None` makes it an orchestrator message.
 	StepID *StepID `cbor:"stepId,omitempty"`
 	// The step's input, on a step message of a run whose spec carries it
 	// when it fits MAX_STEP_MESSAGE_INPUT_BYTES.
 	StepInput *StepDispatchInput `cbor:"stepInput,omitempty"`
 	// The step's registered name, on a step message.
 	StepName string `cbor:"stepName,omitempty"`
-	// Marks a step message sent again by a flow that could not tell whether
+	// Marks a step message sent again by an orchestrator that could not tell whether
 	// the first was sent; its delivery reads the log before it runs.
 	StepResent bool `cbor:"stepResent,omitempty"`
 	// The trace context the message was sent in.
@@ -1622,7 +1622,7 @@ type QueueResult struct {
 	MessageID string `cbor:"messageId,omitempty"`
 }
 
-// RateAcquiredData is the data of a rate_acquired event. A flow's claim carries only
+// RateAcquiredData is the data of a rate_acquired event. An orchestrator's claim carries only
 // `createdSlot`; the World fills in the call.
 type RateAcquiredData struct {
 	// The call's slot.
@@ -1658,7 +1658,7 @@ type RateCreatedData struct {
 	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
 	// The calls the key may save up, when more than 1.
 	Burst *uint64 `cbor:"burst,omitempty"`
-	// The queued message of the flow that made the call.
+	// The queued message of the orchestrator that made the call.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 	// How often the World reserved the call again after a late wake.
 	LateWakes *uint32 `cbor:"lateWakes,omitempty"`
@@ -1767,7 +1767,7 @@ type Run struct {
 	Output Payload `cbor:"output,omitempty"`
 	// The run's start hook, without its metadata.
 	StartHook *StartHook `cbor:"startHook,omitempty"`
-	// When a flow first started the run.
+	// When an orchestrator first started the run.
 	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
 }
 
@@ -1813,7 +1813,7 @@ type RunDispatchContext struct {
 	// The first run of the run's lineage: its `$rootRunId` attribute, or
 	// the run itself.
 	RootRunID string `cbor:"rootRunId"`
-	// When a flow first started the run, when the sender knew it.
+	// When an orchestrator first started the run, when the sender knew it.
 	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
 }
 
@@ -1910,9 +1910,9 @@ type StepCreatedData struct {
 	StepName string `cbor:"stepName"`
 	// The step's argument list as a payload.
 	Input Payload `cbor:"input"`
-	// The queued message of the flow that created the step.
+	// The queued message of the orchestrator that created the step.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
-	// Reports that the flow runs the step's attempts itself rather than
+	// Reports that the orchestrator runs the step's attempts itself rather than
 	// handing them to step deliveries.
 	Inline bool `cbor:"inline,omitempty"`
 	// The workflow of the step's run.
@@ -1945,7 +1945,7 @@ type StepInvocation struct {
 	MaxAttempts uint32 `cbor:"maxAttempts"`
 	// When the step's first attempt started.
 	StartedAt Timestamp `cbor:"startedAt"`
-	// Reports that the flow runs the attempt inline.
+	// Reports that the orchestrator runs the attempt inline.
 	Inline bool `cbor:"inline"`
 }
 
@@ -2013,7 +2013,7 @@ type StepOutcomeFailed struct {
 type StepResultData struct {
 	// The attempt the result belongs to.
 	Attempt uint32 `cbor:"attempt,omitempty"`
-	// The queued message of the flow that ran an inline attempt.
+	// The queued message of the orchestrator that ran an inline attempt.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 	// The step's error, on step_failed and step_retrying.
 	Error Payload `cbor:"error,omitempty"`
@@ -2105,7 +2105,7 @@ type WaitContinuation struct {
 type WaitCreatedData struct {
 	// When the wait is due.
 	ResumeAt Timestamp `cbor:"resumeAt"`
-	// The queued message of the flow that created the wait, whose chain of
+	// The queued message of the orchestrator that created the wait, whose chain of
 	// timer messages arms it.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 }

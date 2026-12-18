@@ -14,7 +14,7 @@ const dir = mkdtempSync(join(tmpdir(), "wfn-workerd-"));
 
 await build({ entryPoints: [join(here, "worker.mjs")], bundle: true, format: "esm", outfile: join(dir, "worker.mjs"), external: ["./core.wasm", "./vectors.json", "./bench.json"], logLevel: "error" });
 copyFileSync(wasmPath, join(dir, "core.wasm"));
-copyFileSync(join(here, "../../spec/vectors/bench/flow-replay.json"), join(dir, "bench.json"));
+copyFileSync(join(here, "../../spec/vectors/bench/orchestrator-replay.json"), join(dir, "bench.json"));
 writeFileSync(join(dir, "vectors.json"), JSON.stringify(readdirSync(vectorDir).sort().map((name) => JSON.parse(readFileSync(join(vectorDir, name))))));
 const port = 8787 + Math.floor(Math.random() * 1000);
 writeFileSync(

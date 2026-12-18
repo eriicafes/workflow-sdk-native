@@ -1,21 +1,22 @@
 //! Waits: completing the ones that are due and arming their timers.
 //!
-//! A wait's timer is a flow message due when the wait is. A wait further away
-//! than the World's `maxQueueDelay` is reached in hops anchored on its
-//! deadline: the last hop is due when the wait is, and each earlier one a
+//! A wait's timer is an orchestrator message due when the wait is. A wait
+//! further away than the World's `maxQueueDelay` is reached in hops anchored on
+//! its deadline: the last hop is due when the wait is, and each earlier one a
 //! maximum delay before the next. Every sender of one hop computes the same
 //! deadline, and so the same key, `wait:<id>:<resumeAtMs>:<hopAtMs>`, so the
 //! timers they send are one message. A re-arm after a timer that came before
 //! its wait was due appends `:a<attempt>`.
 //!
-//! The waits a flow message's deliveries create form its chain, and only the
-//! chain's owners arm its timers, and only its earliest open wait's: the
-//! message's own deliveries, a flow that completes one of the chain's waits,
-//! which first arms the chain's next, and a redelivery of the chain's timer.
+//! The waits an orchestrator message's deliveries create form its chain, and
+//! only the chain's owners arm its timers, and only its earliest open wait's:
+//! the message's own deliveries, an orchestrator that completes one of the
+//! chain's waits, which first arms the chain's next, and a redelivery of the
+//! chain's timer.
 
 use std::collections::HashSet;
 
-use super::{ENTITY_CONFLICT, FlowDelivery, State, USER_ERROR, locks, retry_queue};
+use super::{ENTITY_CONFLICT, OrchestratorDelivery, State, USER_ERROR, locks, retry_queue};
 use crate::delivery::Action;
 use crate::protocol::event::{EventKind, WaitCompletedData};
 use crate::protocol::queue::{QueueMessage, WaitContinuation};
@@ -63,7 +64,7 @@ pub(super) struct OpenWait {
     pub(super) creator: String,
 }
 
-impl FlowDelivery {
+impl OrchestratorDelivery {
     /// Starts a pass over the log: fails a run of an unregistered workflow,
     /// completes the waits that are due, and replays.
     pub(super) fn begin_pass(&mut self, now: Timestamp) -> Action {
@@ -266,7 +267,7 @@ impl FlowDelivery {
                 };
                 Action::Effects(vec![call])
             }
-            _ => unreachable!("only a waiting flow is woken"),
+            _ => unreachable!("only a waiting orchestrator is woken"),
         }
     }
 
@@ -309,7 +310,7 @@ impl FlowDelivery {
     }
 
     /// How far ahead a rate limit slot may be to wait for it in the
-    /// delivery; `0` when the flow never does.
+    /// delivery; `0` when the orchestrator never does.
     pub(super) fn rate_wait_window(&self) -> i64 {
         self.start.limits.rate_wait.unwrap_or(DEFAULT_RATE_WAIT).0 as i64
     }
@@ -545,7 +546,7 @@ impl FlowDelivery {
 
     /// Returns the waits that are due by `now`, or that the message asks to
     /// complete early, in the order they were created. A waiting lock call
-    /// is due as [`FlowDelivery::lock_due`] says.
+    /// is due as [`OrchestratorDelivery::lock_due`] says.
     fn due_waits(&self, now: Timestamp) -> Vec<OpenWait> {
         self.open_waits()
             .into_iter()
@@ -632,7 +633,7 @@ impl FlowDelivery {
 
 /// Starts a delivery of an intermediate hop of a wait's timer, which only
 /// queues the next hop.
-pub(super) fn continue_hop(machine: &mut FlowDelivery) -> Option<Action> {
+pub(super) fn continue_hop(machine: &mut OrchestratorDelivery) -> Option<Action> {
     let continuation = machine.start.message.wait_continuation.clone()?;
     let (Some(resume_at), Some(hop_at)) = (continuation.resume_at, continuation.hop_at) else {
         return None;

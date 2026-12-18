@@ -115,15 +115,15 @@ pub struct RegisteredStep {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
-    /// The most steps a flow runs inline before handing the rest to step
-    /// deliveries.
+    /// The most steps an orchestrator runs inline before handing the rest to
+    /// step deliveries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inline_steps: Option<u32>,
-    /// How long a flow keeps running steps inline.
+    /// How long an orchestrator keeps running steps inline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inline_steps_duration: Option<Millis>,
-    /// How many inline results a flow hands to the workflow ahead of their
-    /// writes.
+    /// How many inline results an orchestrator hands to the workflow ahead of
+    /// their writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_ahead_depth: Option<u32>,
     /// How long one replay may run before the delivery gives up.
@@ -142,10 +142,10 @@ pub struct Limits {
     /// run's queues its message again before the run fails: 3 by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment_mismatch_max_retries: Option<u32>,
-    /// How far ahead a rate limit call's slot may be for a flow to wait for
-    /// it in the delivery ([`Next::Wait`]) instead of ending and leaving it
-    /// to the call's timer: 5 seconds by default, as the Workflow SDK's
-    /// `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
+    /// How far ahead a rate limit call's slot may be for an orchestrator to
+    /// wait for it in the delivery ([`Next::Wait`]) instead of ending and
+    /// leaving it to the call's timer: 5 seconds by default, as the Workflow
+    /// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_wait: Option<Millis>,
 }
@@ -473,7 +473,7 @@ pub enum Command {
         name: String,
         /// The step's argument list.
         input: EncodedValue,
-        /// Whether the flow may run the step itself.
+        /// Whether the orchestrator may run the step itself.
         #[serde(default)]
         inline: InlinePolicy,
     },
@@ -508,7 +508,7 @@ pub enum Command {
         hook_id: HookId,
     },
     /// The workflow waits on a hook's creation, such as with the SDK's
-    /// `hook.getConflict()`: the flow that records the creation replays
+    /// `hook.getConflict()`: the orchestrator that records the creation replays
     /// again so the workflow sees it.
     AwaitHookCreation {
         /// The hook.
@@ -572,12 +572,12 @@ pub enum Command {
     },
 }
 
-/// Whether a flow may run a step's attempts itself.
+/// Whether an orchestrator may run a step's attempts itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum InlinePolicy {
-    /// Inline within the flow's limits.
+    /// Inline within the orchestrator's limits.
     #[default]
     Auto,
     /// Inline regardless of the limits.
@@ -702,7 +702,7 @@ pub struct StepInvocation {
     pub max_attempts: u32,
     /// When the step's first attempt started.
     pub started_at: Timestamp,
-    /// Reports that the flow runs the attempt inline.
+    /// Reports that the orchestrator runs the attempt inline.
     pub inline: bool,
 }
 

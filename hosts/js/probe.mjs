@@ -61,7 +61,7 @@ export async function probe(module, vectors, { clock, settle = async () => {}, b
     ));
   result.callsPerRound = calls;
 
-  // A flow delivery that replays a long log, whole: milliseconds per
+  // An orchestrator delivery that replays a long log, whole: milliseconds per
   // delivery.
   if (bench) {
     const benchScripts = [script(bench)];

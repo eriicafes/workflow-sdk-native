@@ -1,6 +1,6 @@
 {
-  "name": "a flow that writes hooks wakes again the runs its forced claims of the last day took tokens from",
-  "source": "@workflow/core 5.13.0 workflow/hook.js, runtime/suspension-hooks.js and runtime/spec9/suspension-handler.js; runtime/hook-wake.js > republishOwedForceClaimVictimWakes",
+  "name": "a redelivered orchestrator arms near-due waits of every chain, keyed by its second",
+  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > nearDueTimerIdempotencyKey; go-workflow worlds/core timers_test.go TestDeliveryThatMayHoldACoalescedTimerArmsNearDueWaitsByTheSecond",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -9,8 +9,8 @@
       "workflowName": "order",
       "delivery": {
         "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
+        "attempt": 2,
+        "deliveryCount": 2,
         "createdAt": 1742984105076
       }
     },
@@ -29,9 +29,6 @@
     },
     "limits": {
       "maxInlineSteps": 0
-    },
-    "capabilities": {
-      "hookForceClaim": true
     }
   },
   "script": [
@@ -111,7 +108,7 @@
                 "data": [
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000072",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000091",
                     "eventType": "run_created",
                     "data": {
                       "workflowName": "order",
@@ -122,33 +119,49 @@
                   },
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000073",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000092",
                     "eventType": "run_started",
                     "createdAt": 1742984105126,
                     "specVersion": 9
                   },
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000074",
-                    "eventType": "hook_created",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000093",
+                    "eventType": "wait_created",
                     "data": {
-                      "isWebhook": false,
-                      "token": "order-1",
-                      "force": true,
-                      "forceClaimedFrom": {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
-                        "hookId": "hook_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
-                        "workflowName": "refund",
-                        "deploymentId": "dpl_1",
-                        "runSpecVersion": 9
-                      }
+                      "resumeAt": 1742984117076,
+                      "creatorMessageId": "other"
                     },
-                    "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984105136,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000094",
+                    "eventType": "wait_created",
+                    "data": {
+                      "resumeAt": 1742987715076,
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                    "createdAt": 1742984105136,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000095",
+                    "eventType": "wait_created",
+                    "data": {
+                      "resumeAt": 1742987715076,
+                      "creatorMessageId": "other"
+                    },
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1E",
                     "createdAt": 1742984105136,
                     "specVersion": 9
                   }
                 ],
-                "inBandCount": 3
+                "inBandCount": 5
               }
             }
           }
@@ -184,39 +197,38 @@
             "type": "startWorkflow",
             "at": 1742984105076,
             "input": "W1sxXSwxMDBd"
-          },
-          {
-            "type": "hookCreated",
-            "at": 1742984105136,
-            "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
           }
         ]
       }
     },
     {
       "command": {
-        "type": "createHook",
-        "webhook": false,
-        "force": true,
-        "token": "order-1"
+        "type": "sleep",
+        "until": 1742984117076
       },
       "reply": {
-        "type": "hookCreated",
-        "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-        "token": "order-1"
+        "type": "waitScheduled",
+        "waitId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C"
       }
     },
     {
       "command": {
-        "type": "createHook",
-        "webhook": false,
-        "force": false,
-        "token": "order-2"
+        "type": "sleep",
+        "until": 1742987715076
       },
       "reply": {
-        "type": "hookCreated",
-        "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-        "token": "order-2"
+        "type": "waitScheduled",
+        "waitId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D"
+      }
+    },
+    {
+      "command": {
+        "type": "sleep",
+        "until": 1742987715076
+      },
+      "reply": {
+        "type": "waitScheduled",
+        "waitId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1E"
       }
     },
     {
@@ -239,10 +251,32 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
-                "workflowName": "refund",
-                "deploymentId": "dpl_1",
-                "runSpecVersion": 9
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "runSpecVersion": 9,
+                "notBefore": 1742984117076,
+                "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742984117076:s1742984115",
+                "waitContinuation": {
+                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "attempt": 0
+                }
+              }
+            }
+          },
+          {
+            "id": 5,
+            "call": {
+              "method": "queue.queue",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "runSpecVersion": 9,
+                "notBefore": 1742987715076,
+                "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1D:1742987715076:s1742984115",
+                "waitContinuation": {
+                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                  "attempt": 0
+                }
               }
             }
           }
@@ -264,36 +298,6 @@
       }
     },
     {
-      "expect": {
-        "type": "effects",
-        "effects": [
-          {
-            "id": 5,
-            "call": {
-              "method": "events.create",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "event": {
-                  "eventType": "hook_created",
-                  "data": {
-                    "token": "order-2",
-                    "isWebhook": false
-                  },
-                  "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "occurredAt": 1742984115076,
-                  "specVersion": 9
-                },
-                "options": {
-                  "eventCount": 3,
-                  "inBandCount": 3
-                }
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
       "send": {
         "now": 1742984115076,
         "input": {
@@ -301,21 +305,7 @@
           "id": 5,
           "result": {
             "ok": {
-              "event": {
-                "event": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "eventId": "evnt_01JQ8Z5K3M0000000000000075",
-                  "eventType": "hook_created",
-                  "data": {
-                    "token": "order-2",
-                    "isWebhook": false
-                  },
-                  "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                  "createdAt": 1742984115076,
-                  "specVersion": 9
-                },
-                "inBandCount": 4
-              }
+              "queued": {}
             }
           }
         }

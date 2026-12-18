@@ -1,5 +1,5 @@
 {
-  "name": "a redelivered flow sends again the message of an inline step its retry handed to step deliveries",
+  "name": "a redelivered orchestrator sends again the message of an inline step its retry handed to step deliveries",
   "source": "runtime/spec9/creator-rules.js > stepsToReenqueue",
   "kind": "delivery",
   "start": {

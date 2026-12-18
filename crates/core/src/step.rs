@@ -5,7 +5,7 @@
 //! It reads the run, unless its message carries the run's identity, and on
 //! any delivery but a plain first one the log, from which it decides what
 //! the delivery may do. It writes `step_started`, has the SDK run the step,
-//! writes the outcome, and queues a flow to consume it. Every write is
+//! writes the outcome, and queues an orchestrator to consume it. Every write is
 //! out-of-band.
 
 use crate::affinity::{self, Guard};
@@ -91,10 +91,10 @@ enum State {
     Key { then: AfterKey },
     /// Waiting for the SDK to run the step.
     Running { attempt: u32 },
-    /// Waiting for the outcome's event; then wake the flow and end with
+    /// Waiting for the outcome's event; then wake the orchestrator and end with
     /// `then`.
     Outcome { then: DeliveryOutcome },
-    /// Waiting for the flow message; then end with `then`.
+    /// Waiting for the orchestrator message; then end with `then`.
     Wake { then: DeliveryOutcome },
     /// Waiting for the message re-routed to the run's deployment.
     Reroute,
@@ -439,7 +439,7 @@ impl StepDelivery {
         }
         let attempt = starts + 1;
         if let Some(lost) =
-            crate::flow::locks::lost_lock_at_retry(&self.events, &self.step_id.0, now)
+            crate::orchestrator::locks::lost_lock_at_retry(&self.events, &self.step_id.0, now)
         {
             return Decision::Fail {
                 attempt,
@@ -763,8 +763,8 @@ impl StepDelivery {
         )])
     }
 
-    /// Queues a flow to consume what the delivery recorded, then ends with
-    /// `then`.
+    /// Queues an orchestrator to consume what the delivery recorded, then ends
+    /// with `then`.
     fn wake(&mut self, then: DeliveryOutcome) -> Action {
         let run = self.run.as_ref().expect("the run was read");
         let call = WorldCall::Queue(Box::new(wake_message(run)));

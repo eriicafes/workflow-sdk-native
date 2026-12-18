@@ -121,7 +121,7 @@ export type Capabilities = {
  */
 export type Command = {
   /**
-   * Whether the flow may run the step itself.
+   * Whether the orchestrator may run the step itself.
    */
   inline?: InlinePolicy;
   /**
@@ -582,7 +582,7 @@ export type EventPage = {
   data: Event[];
   /**
    * The run's in-band count as of the read, which covers every event the
-   * page returns. A flow fences its writes with the first page's.
+   * page returns. An orchestrator fences its writes with the first page's.
    */
   inBandCount?: number | null;
   /**
@@ -707,7 +707,7 @@ export type EventsCreateOptions = {
   eventCount?: number | null;
   /**
    * Makes the write in-band: the World appends only while the run's
-   * in-band count equals it, so of two overlapping flows only one writes.
+   * in-band count equals it, so of two overlapping orchestrators only one writes.
    * `None` makes it out-of-band, which is never refused.
    */
   inBandCount?: number | null;
@@ -984,7 +984,7 @@ export type HookResumeContext = {
 };
 
 /**
- * A resume of a hook carried on a flow message.
+ * A resume of a hook carried on an orchestrator message.
  */
 export type HookResumeInput = {
   /**
@@ -1063,7 +1063,7 @@ export type HostMessage = {
 };
 
 /**
- * Whether a flow may run a step's attempts itself.
+ * Whether an orchestrator may run a step's attempts itself.
  */
 export type InlinePolicy = "auto" | "always" | "never";
 
@@ -1276,16 +1276,16 @@ export type Limits = {
    */
   maxEvents?: number | null;
   /**
-   * The most steps a flow runs inline before handing the rest to step
+   * The most steps an orchestrator runs inline before handing the rest to step
    * deliveries.
    */
   maxInlineSteps?: number | null;
   /**
-   * How long a flow keeps running steps inline.
+   * How long an orchestrator keeps running steps inline.
    */
   maxInlineStepsDuration?: Millis | null;
   /**
-   * How far ahead a rate limit call's slot may be for a flow to wait for
+   * How far ahead a rate limit call's slot may be for an orchestrator to wait for
    * it in the delivery ([`Next::Wait`]) instead of ending and leaving it
    * to the call's timer: 5 seconds by default, as the Workflow SDK's
    * `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
@@ -1296,14 +1296,14 @@ export type Limits = {
    */
   replayTimeout?: Millis | null;
   /**
-   * How many inline results a flow hands to the workflow ahead of their
+   * How many inline results an orchestrator hands to the workflow ahead of their
    * writes.
    */
   runAheadDepth?: number | null;
 };
 
 /**
- * The data of a lock_acquired event. A flow's claim carries only
+ * The data of a lock_acquired event. An orchestrator's claim carries only
  * `createdSlot` (and `lockTicks`); the World fills in the slot.
  */
 export type LockAcquiredData = {
@@ -1355,7 +1355,7 @@ export type LockCreatedData = {
    */
   concurrency: number;
   /**
-   * The queued message of the flow that made the call.
+   * The queued message of the orchestrator that made the call.
    */
   creatorMessageId?: string;
   /**
@@ -1662,7 +1662,7 @@ export type Payload = Uint8Array;
  */
 export type QueueMessage = {
   /**
-   * Waits a flow that wakes the run completes first, due or not.
+   * Waits an orchestrator that wakes the run completes first, due or not.
    */
   completeWaits?: string[];
   /**
@@ -1679,8 +1679,8 @@ export type QueueMessage = {
    */
   deploymentMismatchRetryCount?: number;
   /**
-   * A resume of a hook carried on a flow message, as older producers
-   * send it: the flow appends its `hook_received` when the log lacks it.
+   * A resume of a hook carried on an orchestrator message, as older producers
+   * send it: the orchestrator appends its `hook_received` when the log lacks it.
    */
   hookInput?: HookResumeInput | null;
   /**
@@ -1696,7 +1696,7 @@ export type QueueMessage = {
    */
   queueName?: string;
   /**
-   * Marks a flow a World queued after it lost the messages it held.
+   * Marks an orchestrator a World queued after it lost the messages it held.
    */
   recovery?: boolean;
   /**
@@ -1734,7 +1734,7 @@ export type QueueMessage = {
    */
   stepCreatedEventId?: EventId | null;
   /**
-   * The step a step message runs; `None` makes it a flow message.
+   * The step a step message runs; `None` makes it an orchestrator message.
    */
   stepId?: StepId | null;
   /**
@@ -1747,7 +1747,7 @@ export type QueueMessage = {
    */
   stepName?: string;
   /**
-   * Marks a step message sent again by a flow that could not tell whether
+   * Marks a step message sent again by an orchestrator that could not tell whether
    * the first was sent; its delivery reads the log before it runs.
    */
   stepResent?: boolean;
@@ -1776,7 +1776,7 @@ export type QueueResult = {
 };
 
 /**
- * The data of a rate_acquired event. A flow's claim carries only
+ * The data of a rate_acquired event. An orchestrator's claim carries only
  * `createdSlot`; the World fills in the call.
  */
 export type RateAcquiredData = {
@@ -1828,7 +1828,7 @@ export type RateCreatedData = {
    */
   burst?: number | null;
   /**
-   * The queued message of the flow that made the call.
+   * The queued message of the orchestrator that made the call.
    */
   creatorMessageId?: string;
   /**
@@ -2013,7 +2013,7 @@ export type Run = {
    */
   startHook?: StartHook | null;
   /**
-   * When a flow first started the run.
+   * When an orchestrator first started the run.
    */
   startedAt?: Timestamp | null;
   /**
@@ -2107,7 +2107,7 @@ export type RunDispatchContext = {
    */
   specVersion: number;
   /**
-   * When a flow first started the run, when the sender knew it.
+   * When an orchestrator first started the run, when the sender knew it.
    */
   startedAt?: Timestamp | null;
 };
@@ -2253,11 +2253,11 @@ export type Step = {
  */
 export type StepCreatedData = {
   /**
-   * The queued message of the flow that created the step.
+   * The queued message of the orchestrator that created the step.
    */
   creatorMessageId?: string;
   /**
-   * Reports that the flow runs the step's attempts itself rather than
+   * Reports that the orchestrator runs the step's attempts itself rather than
    * handing them to step deliveries.
    */
   inline?: boolean;
@@ -2299,7 +2299,7 @@ export type StepInvocation = {
    */
   attempt: number;
   /**
-   * Reports that the flow runs the attempt inline.
+   * Reports that the orchestrator runs the attempt inline.
    */
   inline: boolean;
   /**
@@ -2368,7 +2368,7 @@ export type StepResultData = {
    */
   attempt?: number;
   /**
-   * The queued message of the flow that ran an inline attempt.
+   * The queued message of the orchestrator that ran an inline attempt.
    */
   creatorMessageId?: string;
   /**
@@ -2534,7 +2534,7 @@ export type WaitContinuation = {
  */
 export type WaitCreatedData = {
   /**
-   * The queued message of the flow that created the wait, whose chain of
+   * The queued message of the orchestrator that created the wait, whose chain of
    * timer messages arms it.
    */
   creatorMessageId?: string;

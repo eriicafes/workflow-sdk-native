@@ -1,18 +1,20 @@
 //! Hooks: declaring them, replaying what they received, and recording their
 //! creations and disposals.
 //!
-//! A hook claims its token when its `hook_created` lands. The flow writes the
-//! hooks a pass declared one event at a time, before the pass's steps and
-//! waits, in the order the workflow reached them: a new hook's `hook_created`,
-//! then its `hook_disposed` when the workflow disposed of it. A World that
-//! finds the token taken appends a `hook_conflict` in its place, and the flow
-//! replays again, so the workflow sees the conflict in the same delivery.
+//! A hook claims its token when its `hook_created` lands. The orchestrator
+//! writes the hooks a pass declared one event at a time, before the pass's
+//! steps and waits, in the order the workflow reached them: a new hook's
+//! `hook_created`, then its `hook_disposed` when the workflow disposed of it. A
+//! World that finds the token taken appends a `hook_conflict` in its place, and
+//! the orchestrator replays again, so the workflow sees the conflict in the
+//! same delivery.
 
 use std::collections::HashSet;
 
 use super::{
-    ENTITY_CONFLICT, FlowDelivery, HOOK_NOT_FOUND, IN_BAND_SUPERSEDED, Pass, RUN_EXPIRED, State,
-    USER_ERROR, event_type_name, fatal_validation, run_ended, superseded, validation_failure,
+    ENTITY_CONFLICT, HOOK_NOT_FOUND, IN_BAND_SUPERSEDED, OrchestratorDelivery, Pass, RUN_EXPIRED,
+    State, USER_ERROR, event_type_name, fatal_validation, run_ended, superseded,
+    validation_failure,
 };
 use crate::delivery::{Action, call_failed, retry};
 use crate::envelope;
@@ -28,8 +30,8 @@ use crate::protocol::worker::{CommandReply, DeliveryOutcome, Job};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 use crate::seed::ulid_time;
 
-/// How long after a forced claim the claimant keeps waking the run it took
-/// the token from, on every flow that writes hook events, in case the first
+/// How long after a forced claim the claimant keeps waking the run it took the
+/// token from, on every orchestrator that writes hook events, in case the first
 /// wake was lost.
 const FORCE_CLAIM_WAKE_WINDOW: i64 = 24 * 60 * 60 * 1000;
 
@@ -78,7 +80,7 @@ pub(super) struct HookOptions {
     pub(super) token_retention_until: Option<Timestamp>,
 }
 
-impl FlowDelivery {
+impl OrchestratorDelivery {
     /// Answers `CreateHook`: draws the hook's ID, and its token when the
     /// workflow gave none, and matches it against the log's declaration.
     pub(super) fn create_hook(&mut self, options: HookOptions) -> Result<CommandReply, String> {
@@ -98,7 +100,10 @@ impl FlowDelivery {
             });
         }
         let start = self.start_hook();
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         // A hook with the start hook's token, before any other, opens the
         // start hook, which the run's creation claimed.
         if let Some((start_id, start_token)) = start.as_ref().filter(|(_, token)| {
@@ -144,7 +149,10 @@ impl FlowDelivery {
                 return Ok(reply);
             }
             let retained = matches!(&self.log.events[index].kind, EventKind::HookCreated(data) if data.token_retention_until.is_some());
-            let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+            let pass = self
+                .pass
+                .as_mut()
+                .expect("a replaying orchestrator has a pass");
             pass.hooks.push(PassHook {
                 id: id.clone(),
                 token: token.clone(),
@@ -156,7 +164,10 @@ impl FlowDelivery {
             return Ok(CommandReply::HookCreated { hook_id: id, token });
         }
         let metadata = options.metadata.map(|metadata| self.wrap(&metadata.0));
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         pass.hooks.push(PassHook {
             id: id.clone(),
             token: token.clone(),
@@ -186,7 +197,10 @@ impl FlowDelivery {
                     EventKind::HookDisposed(_) | EventKind::HookConflict(_)
                 )
         });
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         let Some(hook) = pass.hooks.iter_mut().find(|hook| hook.id == id) else {
             return Err(format!("the workflow did not create hook {}", id.0));
         };
@@ -196,10 +210,13 @@ impl FlowDelivery {
         Ok(CommandReply::Ok)
     }
 
-    /// Answers `AwaitHookCreation`: a flow that records the hook's creation
-    /// replays again, as the SDK does for `hook.getConflict()`.
+    /// Answers `AwaitHookCreation`: an orchestrator that records the hook's
+    /// creation replays again, as the SDK does for `hook.getConflict()`.
     pub(super) fn await_hook_creation(&mut self, id: HookId) -> Result<CommandReply, String> {
-        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let pass = self
+            .pass
+            .as_mut()
+            .expect("a replaying orchestrator has a pass");
         let Some(hook) = pass.hooks.iter_mut().find(|hook| hook.id == id) else {
             return Err(format!("the workflow did not create hook {}", id.0));
         };

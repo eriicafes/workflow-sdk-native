@@ -180,25 +180,28 @@ on every replay:
 | Rust | A single-threaded executor polled in a fixed order; time and randomness through the SDK |
 | Swift | A custom serial executor for workflow tasks; time and randomness through the SDK |
 
-## Flow deliveries
+## Orchestrator deliveries
 
-A flow delivery (a message without `stepId`) is the run's orchestrator. Its
-writes are **in-band**: fenced by the run's in-band count, so when two flows
-of a run overlap, the World refuses the later writer.
+An orchestrator delivery (a message without `stepId`) is the run's
+orchestrator. Its writes are **in-band**: fenced by the run's in-band count,
+so when two orchestrators of a run overlap, the World refuses the later
+writer.
 
 1. Read the run (`runs.get`). A terminal run ends the delivery with `Ack`.
    The delivery of an intermediate hop of a wait's timer reads nothing: it
    queues the next hop and acknowledges (see Waits). A run of a spec version
-   before 9 belongs to the Workflow SDK's earlier orchestrator: the flow
-   queues its message again unchanged, with the run's spec version as
-   `runSpecVersion` and addressed to the run's deployment, and acknowledges.
+   before 9 belongs to the Workflow SDK's earlier orchestrator: the
+   orchestrator queues its message again unchanged, with the run's spec
+   version as `runSpecVersion` and addressed to the run's deployment, and
+   acknowledges.
 2. Read the whole log and the run's key, the first page and the key
-   together. The first page's `inBandCount` fences the flow's writes (the
-   run's when the World gives none). The read stops early once it holds as
-   many events as the run's ceiling (see Event ceiling).
-3. Check the run's deployment (see Deployment affinity), before the flow
-   writes anything. Then fail a run whose read stopped at its ceiling.
-4. Append `run_started` on the run's first flow (a `pending` run). A
+   together. The first page's `inBandCount` fences the orchestrator's writes
+   (the run's when the World gives none). The read stops early once it holds
+   as many events as the run's ceiling (see Event ceiling).
+3. Check the run's deployment (see Deployment affinity), before the
+   orchestrator writes anything. Then fail a run whose read stopped at its
+   ceiling.
+4. Append `run_started` on the run's first orchestrator (a `pending` run). A
    refusal because another delivery started the run (`run_already_started`)
    reads the run again from step 1; one because the run ended
    (`entity_conflict` or `run_expired`) ends with `Ack`. Then append the
@@ -256,15 +259,16 @@ Every in-band write carries the fence and the log's length, and each event
 its `occurredAt`, the host's `now`. A write the World refuses during the
 replay (steps 6 to 9) ends the delivery as the SDK's replay does:
 
-- Another flow wrote first (`in_band_superseded`): `Redeliver{after: 1000}`,
-  without retrying the write.
+- Another orchestrator wrote first (`in_band_superseded`): `Redeliver{after:
+  1000}`, without retrying the write.
 - A transient failure (`throttled`, or the codes `resource_exhausted`,
   `internal`, `deadline_exceeded` and `cancelled`): `Retry`.
-- A refusal that may mean the run ended under the delivery (`entity_conflict`
-  or `run_expired`): the flow reads the run again (`runs.get`). A run that
-  ended, or a read the World refuses with `run_expired`, ends with `Ack`, and
-  a transient failure of the read with `Retry`. A run still going, or a read
-  that fails otherwise, fails the run with the refusal.
+- A refusal that may mean the run ended under the delivery
+  (`entity_conflict` or `run_expired`): the orchestrator reads the run again
+  (`runs.get`). A run that ended, or a read the World refuses with
+  `run_expired`, ends with `Ack`, and a transient failure of the read with
+  `Retry`. A run still going, or a read that fails otherwise, fails the run
+  with the refusal.
 - Anything else fails the run with the refusal.
 
 A run failed by a refusal records it as the SDK does: a plain error named
@@ -276,7 +280,7 @@ else from its sentinel: `EntityConflictError`, `RunExpiredError`,
 the run ended (`entity_conflict` or `run_expired`), since another writer
 ended it first, and with `Retry` otherwise.
 
-This is how a flow meets cancellation. `run_cancelled` is written
+This is how an orchestrator meets cancellation. `run_cancelled` is written
 out-of-band, by `runs.cancel`, and is terminal: workflow code never sees it.
 A delivery that reads a cancelled run acknowledges in step 1, and one whose
 run is cancelled while it replays acknowledges when the World refuses its
@@ -298,30 +302,29 @@ A write the log holds must match: an `attr_set` of that ID, written by the
 workflow, with the same changes and `allowReservedAttributes`; otherwise the
 replay diverges ("Unexpected attribute event"). A new write is recorded as
 `attr_set{changes, writer: {type: workflow}}` in-band, first in the pass's
-batch, and the flow replays again in the same delivery. A write the World
-already holds (`entity_conflict`) stands, and the next pass reads the log
-again to find it; one the World finds invalid (`invalid_argument`, such as
-its per-run limit) fails the run with
-`FatalError("setAttributes failed World validation: <message>")`, the
-World's error as its cause. The workflow's call
-resolves with `AttributesSet{attributesId}`, in log order, which does not
-move the replay clock. Writes made as the run ends are recorded before its
-end.
+batch, and the orchestrator replays again in the same delivery. A write the
+World already holds (`entity_conflict`) stands, and the next pass reads the
+log again to find it; one the World finds invalid (`invalid_argument`, such
+as its per-run limit) fails the run with `FatalError("setAttributes failed
+World validation: <message>")`, the World's error as its cause. The
+workflow's call resolves with `AttributesSet{attributesId}`, in log order,
+which does not move the replay clock. Writes made as the run ends are
+recorded before its end.
 
 ### Event ceiling
 
 A run may record at most the events its World reports as `maxEvents`, on a
 log page or on the result of `run_started`, lowered by `Limits.maxEvents`
 (which applies alone when the World reports none). Every event but a `noop`
-counts. A flow fails a run whose log holds that many with
+counts. An orchestrator fails a run whose log holds that many with
 `MaxEventsExceededError` (`MAX_EVENTS_EXCEEDED`), in-band; when its read
 stopped at the ceiling, the message says the log holds at least that many.
 
 ### Replay budget
 
-A flow delivery may spend `Limits.replayTimeout` (240 seconds by default,
-held between 30 and 780) on everything but its inline steps and its waits
-for rate limit slots, measured by the `now` of the host's messages. A
+An orchestrator delivery may spend `Limits.replayTimeout` (240 seconds by
+default, held between 30 and 780) on everything but its inline steps and its
+waits for rate limit slots, measured by the `now` of the host's messages. A
 delivery that has spent it, at the start of a replay, ends with `Retry`
 ("Workflow replay exceeded maximum duration ({seconds}s)") on its first
 three deliveries, and on later ones fails the run with a `FatalError`
@@ -329,33 +332,34 @@ three deliveries, and on later ones fails the run with a `FatalError`
 
 ### Inline steps
 
-A flow runs a new step itself instead of queueing it when the step's
-`inline` policy is `always`, or when it is `auto` and a slot is free: the
-flow has `Limits.maxInlineSteps` slots (3 by default, at most 16), less the
-open steps it could run and the steps it queues in the same pass, and only
-until `maxInlineStepsDuration` (2 minutes by default) has passed since the
-delivery began. `never` always queues.
+An orchestrator runs a new step itself instead of queueing it when the
+step's `inline` policy is `always`, or when it is `auto` and a slot is free:
+the orchestrator has `Limits.maxInlineSteps` slots (3 by default, at most
+16), less the open steps it could run and the steps it queues in the same
+pass, and only until `maxInlineStepsDuration` (2 minutes by default) has
+passed since the delivery began. `never` always queues.
 
 An inline step's first `step_started{attempt: 1, inline: true}`, with its
 name, workflow and input, creates it, in the batch with the pass's other
 declarations; there is no `step_created`. The core sends `RunStep{inline:
-true}` and writes the outcome as a step delivery does (see Step
-deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
-`step_retrying` with the flow's message ID as `creatorMessageId`. After each
-write the flow replays, so the workflow takes the result in the same
-delivery. A retry hands the step to step deliveries for good: the flow queues
-its next attempt's message, `notBefore` the retry time.
+true}` and writes the outcome as a step delivery does (see Step deliveries):
+`step_completed`, `step_failed` (with `afterStepBody`), or `step_retrying`
+with the orchestrator's message ID as `creatorMessageId`. After each write
+the orchestrator replays, so the workflow takes the result in the same
+delivery. A retry hands the step to step deliveries for good: the
+orchestrator queues its next attempt's message, `notBefore` the retry time.
 
 A step the log shows started inline, without a result and never retried (a
-stopped delivery left it), runs again in the next flow: the core writes its
-next `step_started` and runs that attempt. Each step runs at most once per
-delivery.
+stopped delivery left it), runs again in the next orchestrator: the core
+writes its next `step_started` and runs that attempt. Each step runs at most
+once per delivery.
 
 ### Step messages
 
-A flow queues a step's message again when its own message may have been
-lost. Each new step's message is queued once. On a redelivered flow
-(`deliveryCount` other than 1) the core also queues, marked `stepResent`:
+An orchestrator queues a step's message again when its own message may have
+been lost. Each new step's message is queued once. On a redelivered
+orchestrator (`deliveryCount` other than 1) the core also queues, marked
+`stepResent`:
 
 - steps not run inline that were created in the last 23 hours and haven't
   started;
@@ -364,19 +368,19 @@ lost. Each new step's message is queued once. On a redelivered flow
 
 with `stepAttempt` the attempt after the last start, and `stepCreatedAt`
 for steps created with `step_created` when the message is for their first
-attempt. A recovery flow queues every step that is neither finished nor
+attempt. A recovery orchestrator queues every step that is neither finished nor
 running inline.
 
 Every step message carries, as the SDK's `stepDispatchMessage` writes it:
 
 - `runContext`: the run's deployment, spec version (1 when the run names
-  none), `startedAt` when the run has one, and `rootRunId`, its
-  `$rootRunId` attribute or the run's own ID. The run is the one the flow
-  read, or the one the World answered its `run_started` with;
+  none), `startedAt` when the run has one, and `rootRunId`, its `$rootRunId`
+  attribute or the run's own ID. The run is the one the orchestrator read,
+  or the one the World answered its `run_started` with;
 - `stepCreatedEventId`: the event that created the step, its `step_created`
   or an inline step's first `step_started`;
 - `stepInput`: the step's input from that event, when the message is the
-  first this flow sends for the step (not `stepResent`), the run's spec
+  first this orchestrator sends for the step (not `stepResent`), the run's spec
   version is 3 or later, and the input is at most 128 KiB.
 
 A step message re-routed to its run's deployment keeps these fields.
@@ -388,7 +392,7 @@ matches it against the log's `wait_created`, whose `resumeAt` stands for the
 replay's; a `wait_completed` that names another `resumeAt` than its
 `wait_created` diverges.
 
-A wait is armed by a timer: a flow message `notBefore` the wait's
+A wait is armed by a timer: an orchestrator message `notBefore` the wait's
 `resumeAt`, with a `waitContinuation` naming the wait. A wait further ahead
 than the World's `maxQueueDelay` is reached in hops anchored on its
 deadline: the last hop is due with the wait and each earlier one a maximum
@@ -398,25 +402,28 @@ it. Every hop but the last carries the wait's `resumeAt` and its own
 `wait:<waitId>:<resumeAtMs>:<hopAtMs>`, so every sender of one hop sends one
 message.
 
-Before it replays, a flow completes every open wait that is due, or that the
-message names in `completeWaits`, in the order they were created: it appends
-`wait_completed` with the wait's `resumeAt`, in-band, one at a time.
+Before it replays, an orchestrator completes every open wait that is due, or
+that the message names in `completeWaits`, in the order they were created:
+it appends `wait_completed` with the wait's `resumeAt`, in-band, one at a
+time.
 
 The waits a message's deliveries create form its chain (`creatorMessageId`),
 and only the chain's owners arm its timers, and only its earliest open
 wait's, so a chain has one timer out at a time:
 
-- A flow that creates waits first queues the timer of its chain's earliest
-  open wait when that is one of them and not due yet, then records them.
-- A flow that completes a wait first queues the timer of the next open wait
-  of its chain, and owns the chain from then on.
-- As it ends, a flow queues the timer of the earliest open wait of each
-  chain it owns (every chain, for a `recovery` message). A timer delivered
-  before its wait was due arms the wait again, keyed with `:a<attempt>`.
+- An orchestrator that creates waits first queues the timer of its chain's
+  earliest open wait when that is one of them and not due yet, then records
+  them.
+- An orchestrator that completes a wait first queues the timer of the next
+  open wait of its chain, and owns the chain from then on.
+- As it ends, an orchestrator queues the timer of the earliest open wait of
+  each chain it owns (every chain, for a `recovery` message). A timer
+  delivered before its wait was due arms the wait again, keyed with
+  `:a<attempt>`.
 - A redelivered message may hold a timer the queue coalesced into it, so its
-  flow also arms every open wait due within 5 seconds, whatever its chain,
-  and keys those and any last hop it arms `wait:<waitId>:<resumeAtMs>:s<second>`
-  by the second of its `now`.
+  orchestrator also arms every open wait due within 5 seconds, whatever its
+  chain, and keys those and any last hop it arms
+  `wait:<waitId>:<resumeAtMs>:s<second>` by the second of its `now`.
 
 A delivery arms each wait once. The core keeps nothing between deliveries,
 so the re-runs of a busy run's deliveries each send their near-due timers.
@@ -439,7 +446,7 @@ ID's ULID, and records nothing, as the run's creation claimed the token.
 No other hook draws that ID.
 
 Payloads sent to the token are appended out-of-band as `hook_received`, and
-each one queues a flow. The replay activates, in log order:
+each one queues an orchestrator. The replay activates, in log order:
 
 - `HookCreated` for a `hook_created`, which moves the replay clock as the
   SDK's delivery of a hook's registration does;
@@ -451,8 +458,8 @@ each one queues a flow. The replay activates, in log order:
 
 A hook receives nothing after its `hook_disposed`.
 
-A blocked flow records the hooks its replay reached before its steps and
-waits, one in-band `events.create` at a time, in the order the workflow
+A blocked orchestrator records the hooks its replay reached before its steps
+and waits, one in-band `events.create` at a time, in the order the workflow
 reached them: a new hook's `hook_created`, then the `hook_disposed` of one
 the workflow disposed of, unless its creation conflicted or the log records
 the disposal. A disposal before a new hook with the same token lets that
@@ -460,46 +467,47 @@ hook claim it. A write the World already holds (`entity_conflict`), and a
 disposal of a hook the World no longer has (`not_found`) or of a run that
 ended (`run_expired`), are taken as done. A creation refused because the run
 ended (`run_expired`) is skipped with its disposal, and one the World finds
-invalid (`invalid_argument`) fails the run with
-`FatalError("createHook failed World validation: <message>")`, the World's
-error as its cause. Other refusals follow the replay's rules above.
+invalid (`invalid_argument`) fails the run with `FatalError("createHook
+failed World validation: <message>")`, the World's error as its cause. Other
+refusals follow the replay's rules above.
 
 `AwaitHookCreation` says the workflow waits on a hook's creation, as the
 SDK's `hook.getConflict()` does until the hook's `HookCreated` or
-`HookConflict`. A flow whose `hook_created` for an awaited hook lands
+`HookConflict`. An orchestrator whose `hook_created` for an awaited hook lands
 replays again in the same delivery instead of declaring its steps and
 waits, so the workflow sees the creation; when the World already holds the
-creation (`entity_conflict`), the flow reads the run and its log again
+creation (`entity_conflict`), the orchestrator reads the run and its log again
 first.
 
-A flow whose replay completed or failed records its new hooks too, but only
-the disposals a later hook with the same token needs, or of a hook whose
-token is retained; the run's end releases the rest.
+An orchestrator whose replay completed or failed records its new hooks too,
+but only the disposals a later hook with the same token needs, or of a hook
+whose token is retained; the run's end releases the rest.
 
 `force` takes the token from the run that holds it, and needs the World's
 `hookForceClaim` capability; retention needs `hookRetention`. Without it,
 `CreateHook` answers `Rejected` before it draws an ID, with the SDK's
 message ("The configured World does not support `experimental_force` for
-Hooks.", or `minRetention`). The World records the
-victim on the new `hook_created` (`forceClaimedFrom`) and appends the
-victim's `hook_disposed`, and the flow wakes the victim with a flow message
-(`queue.queue`), keyed `hook-force-claim-<hookId>` only for a run before
-spec version 9. A flow that records hooks first wakes again every run its
-forced claims of the last 24 hours took a token from, in case a wake was
-lost. A wake that fails is not retried: the victim reads its loss on its
-next flow.
+Hooks.", or `minRetention`). The World records the victim on the new
+`hook_created` (`forceClaimedFrom`) and appends the victim's
+`hook_disposed`, and the orchestrator wakes the victim with an orchestrator
+message (`queue.queue`), keyed `hook-force-claim-<hookId>` only for a run
+before spec version 9. An orchestrator that records hooks first wakes again
+every run its forced claims of the last 24 hours took a token from, in case
+a wake was lost. A wake that fails is not retried: the victim reads its loss
+on its next orchestrator.
 
 Retention (`tokenRetentionUntil`) keeps a token reserved after its run ends.
 
-A resume normally appends its `hook_received` before it queues the flow.
-Older producers instead carry the resume on the flow message (`hookInput`:
-its `resumeId`, `hookId`, `token`, `payload` and `payloadDigest`), and the
-flow appends the `hook_received` in-band before the replay unless the log
-holds one with that `resumeId`: the payload as carried, with `resumeId` and
-`resumePayloadDigest` as write options, at the time of the resume ID's ULID
-(none when it is not one). A refusal because the hook or the run is gone
-(`hook_not_found` or `run_expired`) ends with `Ack`, a fence refusal asks
-for the message again, and anything else retries.
+A resume normally appends its `hook_received` before it queues the
+orchestrator. Older producers instead carry the resume on the orchestrator
+message (`hookInput`: its `resumeId`, `hookId`, `token`, `payload` and
+`payloadDigest`), and the orchestrator appends the `hook_received` in-band
+before the replay unless the log holds one with that `resumeId`: the payload
+as carried, with `resumeId` and `resumePayloadDigest` as write options, at
+the time of the resume ID's ULID (none when it is not one). A refusal
+because the hook or the run is gone (`hook_not_found` or `run_expired`) ends
+with `Ack`, a fence refusal asks for the message again, and anything else
+retries.
 
 ### Rate limits and locks
 
@@ -523,12 +531,12 @@ key, diverges, as does a `lock_acquired` without a fencing token or lease.
 `ReleaseLock` gives back the slot the call holds; a call that holds none is
 the SDK's error.
 
-A blocked flow records, after its hooks, the pass's attribute writes, then
-`rate_created{key, limit, periodMs, expiresAt, burst, creatorMessageId}`
-(spec version 10), `lock_created{key, concurrency, leaseTtlMs,
-creatorMessageId}` and `lock_released{fencingToken, acquiredSlot}` (spec
-version 11), in-band, one at a time. The World commits its decision in
-place of a request:
+A blocked orchestrator records, after its hooks, the pass's attribute
+writes, then `rate_created{key, limit, periodMs, expiresAt, burst,
+creatorMessageId}` (spec version 10), `lock_created{key, concurrency,
+leaseTtlMs, creatorMessageId}` and `lock_released{fencingToken,
+acquiredSlot}` (spec version 11), in-band, one at a time. The World commits
+its decision in place of a request:
 
 - `rate_acquired` or `lock_acquired{fencingToken, leaseExpiresAt}`: the
   call goes ahead;
@@ -536,7 +544,7 @@ place of a request:
   `lock_failed{reason, maxConcurrency}`: the call fails;
 - the request itself, with `acquireAt` or `retryAt`: the call waits.
 
-When a write settled a call (acquired, failed or released), the flow
+When a write settled a call (acquired, failed or released), the orchestrator
 replays again so the workflow sees it. A write the World already holds
 (`entity_conflict`) stands. A rate limit call the World finds invalid fails
 the run with `FatalError("experimental_rateLimit() failed World
@@ -557,7 +565,7 @@ reason, maxConcurrency}` and `LockReleased{lockId, released,
 leaseExpired}`, each at its event's time.
 
 **Waiting calls.** A waiting call is an open wait. Before it replays, a
-flow claims each one that is due, with `rate_acquired{createdSlot}` or
+orchestrator claims each one that is due, with `rate_acquired{createdSlot}` or
 `lock_acquired{createdSlot}` naming the request's slot:
 
 - a rate limit call when its `acquireAt` has come. A claim the World finds
@@ -575,50 +583,51 @@ flow claims each one that is due, with `rate_acquired{createdSlot}` or
   `now` plus `retryAfter`, at least a second), which the call is not asked
   again before, and arms its timer.
 
-A claim the World already holds (`entity_conflict`) reads the run again.
-A lock claim refused for good fails the run with `FatalError("experimental_lock()
-claim was refused by the World: <message>")`.
+A claim the World already holds (`entity_conflict`) reads the run again. A
+lock claim refused for good fails the run with
+`FatalError("experimental_lock() claim was refused by the World:
+<message>")`.
 
 Every delivery that sees a call waiting arms its timer, keyed like a wait's
 (`wait:<id>:<resumeAtMs>:<hopAtMs>`). A rate limit call's timer is at its
 `acquireAt`, or, when that is further than `Limits.rateWait` away, one
 `rateWait` before it (`notBefore`; the key keeps `acquireAt`), so the
-delivery it starts waits the rest in process. A lock call's is on the call's grid: from its logged
-`retryAt`, in steps of a minute doubled up to 6 times while the retry time
-is that far ahead, at the latest point before the retry time that is more
-than 2 seconds away, else the retry time itself; so every delivery arms the
-one timer the call has. A lock call without a retry time has no timer: a
-handoff wakes it.
+delivery it starts waits the rest in process. A lock call's is on the call's
+grid: from its logged `retryAt`, in steps of a minute doubled up to 6 times
+while the retry time is that far ahead, at the latest point before the retry
+time that is more than 2 seconds away, else the retry time itself; so every
+delivery arms the one timer the call has. A lock call without a retry time
+has no timer: a handoff wakes it.
 
 **Waiting for a slot.** A pass that blocks with a rate limit call whose
 `acquireAt` is after `now` and at most `Limits.rateWait` (5 seconds by
 default; 0 turns it off) away, its 15 ms margin included, and within the
-inline window, waits for it in the delivery instead of ending. It first
-arms the timers it would arm on ending, so the run is woken if the delivery
+inline window, waits for it in the delivery instead of ending. It first arms
+the timers it would arm on ending, so the run is woken if the delivery
 stops, then asks the host to `Wait` until 15 ms past the nearest such slot,
 or until another wait falls due first (a sleep's `resumeAt`, a lock call's
 retry time), which the run sees before the call goes ahead. Waiting doesn't
-count against the replay budget. Woken at that time, the flow starts a new
-pass, which claims the slot. Woken before it with `logGrew`, it reads the
-run and its log again and replays, so another writer's event (a hook
+count against the replay budget. Woken at that time, the orchestrator starts
+a new pass, which claims the slot. Woken before it with `logGrew`, it reads
+the run and its log again and replays, so another writer's event (a hook
 payload, a step's outcome) is ordered before the call; woken before it
 without, it waits on. A host that sees no other writer only wakes it on
-time. A rate limit call already due when a pass blocks is left to its
-timer: its claim was refused.
+time. A rate limit call already due when a pass blocks is left to its timer:
+its claim was refused.
 
 **Handoffs.** A lock write's result, or a too-early claim's refusal, can
-name slots it handed to waiting calls (`lockHandoffs`). The flow claims its
-own run's in the same delivery, and before it ends, however it ends, wakes
-each other run once: a flow message `{runId, workflowName, deploymentId,
-runSpecVersion: 11}` without an idempotency key, as the SDK's wakes are. A
-run whose workflow the World did not name claims its slot at its timer. A
-wake that fails is let go: the waiter's timer finds the slot, which the
-World keeps for it. This includes the write that ends the run, which
-releases its slots.
+name slots it handed to waiting calls (`lockHandoffs`). The orchestrator
+claims its own run's in the same delivery, and before it ends, however it
+ends, wakes each other run once: an orchestrator message `{runId,
+workflowName, deploymentId, runSpecVersion: 11}` without an idempotency key,
+as the SDK's wakes are. A run whose workflow the World did not name claims
+its slot at its timer. A wake that fails is let go: the waiter's timer finds
+the slot, which the World keeps for it. This includes the write that ends
+the run, which releases its slots.
 
 **Lock ticks.** A World that declares `lockTicks` runs one recurring wake
 per waiting lock queue and deployment instead of a timer per waiting call.
-The flow then marks its `lock_created` and `lock_acquired` claims
+The orchestrator then marks its `lock_created` and `lock_acquired` claims
 `lockTicks: true`, and the World may answer a waiting call with the tick
 that serves its queue (`lockTick{id, at}`, on an event's result or a
 too-early claim's refusal) instead of a retry time: the call then has no
@@ -648,10 +657,10 @@ while the run holds the slot, nothing more may run under it:
   clock and the `LockAcquired` job's lease, as the SDK's `lockLeaseLost`
   does. System hooks are not refused.
 - A step created while the run held the slot, and still holds it, does not
-  run a retry after the lease: its step delivery, or the flow that re-runs
-  it inline, writes `step_failed` with `LockLostError` (`key`,
-  `fencingToken`, `leaseExpiresAt`) for the attempt instead. A first
-  attempt runs whenever it starts.
+  run a retry after the lease: its step delivery, or the orchestrator that
+  re-runs it inline, writes `step_failed` with `LockLostError` (`key`,
+  `fencingToken`, `leaseExpiresAt`) for the attempt instead. A first attempt
+  runs whenever it starts.
 
 ### Child runs
 
@@ -662,20 +671,20 @@ of its own, with the token `wkf_child_run_completion:` and its run ID
 (`isSystem`), and through safety-net sleeps and a step that reads the
 children's status, all of them ordinary hooks, waits and steps to the core.
 
-A flow that writes its run's `run_completed` or `run_failed` (any of them:
-the workflow's result, a failure of the core's own, or a deployment
+An orchestrator that writes its run's `run_completed` or `run_failed` (any
+of them: the workflow's result, a failure of the core's own, or a deployment
 mismatch) tells the parent, when the run names a non-empty
 `completionParentRunId`: its `Done` carries `notifyParent`, with the
 parent's run ID, the hook's token and the payload `{ runId, status }` as
 devalue text, `status` being `completed` or `failed`. The host resumes the
 hook by its token before it acknowledges, as a client's resume does: it
 looks the hook up, wraps the payload for the parent's run, appends the
-`hook_received` and queues the parent's flow. A hook or run that is gone
-ends the notice; a conflict or retryable failure is tried again after
+`hook_received` and queues the parent's orchestrator. A hook or run that is
+gone ends the notice; a conflict or retryable failure is tried again after
 250 ms, 1 s, 3 s and 6 s; any other failure is logged. The delivery's
 outcome never depends on it. A write refused because another writer ended
-the run first leaves the notice to that writer, and step deliveries,
-which fail a run only for its deployment, send none, as in the SDK.
+the run first leaves the notice to that writer, and step deliveries, which
+fail a run only for its deployment, send none, as in the SDK.
 
 The core runs no compensations: the SDK has none, and go-workflow's
 rollbacks are its own.
@@ -687,7 +696,7 @@ deployment it is pinned to (`Run.deploymentId`). A delivery whose
 `DeliveryStart.deploymentId` differs queues its message again (`queue.queue`)
 addressed to the run's deployment, with `deploymentMismatchRetryCount` one
 higher, `notBefore` 1, 2, 4, then at most 8 seconds later, and the run's spec
-version, and ends with `Ack`. A flow's copy is a plain wake, with the
+version, and ends with `Ack`. An orchestrator's copy is a plain wake, with the
 resume it carried (`hookInput`); a step's keeps
 its step fields and retention but not its idempotency key, which the queue
 holds for the message being acknowledged.
@@ -698,9 +707,10 @@ times, or when the queue refuses a re-route because the deployment is gone
 `WorkflowDeploymentMismatchError` (`DEPLOYMENT_MISMATCH`), with the enqueue
 error as its cause in the second case. The error is written unencrypted,
 since the run's key comes from its deployment, with the run's spec version
-(at most 11; 8 when the run names none): in-band from a flow, out-of-band
-from a step. A refusal because the run already ended (`run_expired` or
-`entity_conflict`) acknowledges; any other failed call retries.
+(at most 11; 8 when the run names none): in-band from an orchestrator,
+out-of-band from a step. A refusal because the run already ended
+(`run_expired` or `entity_conflict`) acknowledges; any other failed call
+retries.
 
 ## Step deliveries
 
@@ -724,11 +734,17 @@ knows them without the workflow.
    | Log shows | Delivery |
    | --- | --- |
    | `run_completed`, `run_failed` or `run_cancelled` | `Ack` |
-   | `step_completed` or `step_failed` for the step | queue a flow, `Ack` |
-   | the step's last event is a `step_retrying` whose `retryAfter` is after `now` | `Redeliver` when it is due |
-   | a retry of a step created under a lock slot the run still holds, whose lease has passed | `step_failed` with `LockLostError`, queue a flow, `Ack` |
-   | the next attempt (`step_started` count + 1) above `maxRetries + 1` | `step_failed`, queue a flow, `Ack` |
-   | a message past `maxDeliveries` (48) whose step shows no activity for an hour | `step_failed`, queue a flow, `Ack` |
+   | `step_completed` or `step_failed` for the step | queue an orchestrator,
+   `Ack` |
+   | the step's last event is a `step_retrying` whose `retryAfter` is after
+   `now` | `Redeliver` when it is due |
+   | a retry of a step created under a lock slot the run still holds, whose
+   lease has passed | `step_failed` with `LockLostError`, queue an
+   orchestrator, `Ack` |
+   | the next attempt (`step_started` count + 1) above `maxRetries + 1` |
+   `step_failed`, queue an orchestrator, `Ack` |
+   | a message past `maxDeliveries` (48) whose step shows no activity for an
+   hour | `step_failed`, queue an orchestrator, `Ack` |
    | otherwise | run the next attempt |
 
    An event of the run that ended it ends the delivery even while the run's
@@ -747,9 +763,9 @@ knows them without the workflow.
 5. Append `step_started` with the attempt (and on the first attempt
    `stepCreatedAt`, from the message or from a log the delivery read), then
    `RunStep` with the input, opened from its envelope. `startedAt` is the
-   first attempt's start as the log shows it, else this `step_started`'s. The step's run
-   carries the run's `startedAt`, or the delivery's `now` when the run has
-   none, and its `rootRunId`.
+   first attempt's start as the log shows it, else this `step_started`'s.
+   The step's run carries the run's `startedAt`, or the delivery's `now`
+   when the run has none, and its `rootRunId`.
 6. Append the outcome the SDK returned:
    - `completed`: `step_completed` with the output;
    - `failed` and `fatal`: `step_failed` with the error;
@@ -760,9 +776,9 @@ knows them without the workflow.
      second after `now`. A retry due after the step's message expires (7
      days after it was queued, 1 day for a step without retries, less 30
      minutes) fails the step instead, like the last attempt.
-7. Queue a flow to consume the outcome (`queue.queue`, unkeyed), then `Ack`,
-   or after `step_retrying`, `Redeliver` when the retry is due: a retrying
-   step stays on its message until it ends.
+7. Queue an orchestrator to consume the outcome (`queue.queue`, unkeyed),
+   then `Ack`, or after `step_retrying`, `Redeliver` when the retry is due:
+   a retrying step stays on its message until it ends.
 
 `Redeliver` delays are whole seconds, at least one, as the SDK asks its
 queue. A start the World throttles (`throttled` or `too_early`) redelivers
@@ -778,23 +794,23 @@ has a key, and compressed from spec version 5.
 Step code talks to the World without the core, except for attributes:
 
 - **Attributes.** Step code sends `SetAttributes` while its `RunStep` is
-  outstanding, in a step delivery or a flow's inline step. The core checks
-  the changes as for the workflow, without the run's existing keys, and
-  answers `Rejected{message}` or `Call{call}`: the out-of-band
+  outstanding, in a step delivery or an orchestrator's inline step. The core
+  checks the changes as for the workflow, without the run's existing keys,
+  and answers `Rejected{message}` or `Call{call}`: the out-of-band
   `events.create` of `attr_set{changes, writer: {type: step, stepId,
   attempt}}`, with no correlation ID and the run's write spec version, as
   the SDK's `setAttributes()` writes it in a step. The host makes the call
   and its result answers step code, which throws on a failure. A replay
   passes over these writes: they are not the workflow's.
 - **Streams.** Step code writes and closes run streams through the World
-  (`streams.write`, `streams.close`). A run's stream is named after
-  the run's ID with `strm_` in place of `wrun_`, then `_user`, then
-  `_<namespace in unpadded base64url>` for a namespace; each chunk is one frame, a 4-byte big-endian
-  length and the value in the payload envelope. Chunks carry no idempotency
-  key, so a retried attempt writes its chunks again. The SDK finishes a
-  step's stream writes before it sends `StepCompleted`, waiting at most 30
-  seconds. Workflow code writes no streams: it holds stream names and hands
-  them to steps.
+  (`streams.write`, `streams.close`). A run's stream is named after the
+  run's ID with `strm_` in place of `wrun_`, then `_user`, then `_<namespace
+  in unpadded base64url>` for a namespace; each chunk is one frame, a 4-byte
+  big-endian length and the value in the payload envelope. Chunks carry no
+  idempotency key, so a retried attempt writes its chunks again. The SDK
+  finishes a step's stream writes before it sends `StepCompleted`, waiting
+  at most 30 seconds. Workflow code writes no streams: it holds stream names
+  and hands them to steps.
 - **Cancellation.** A step's attempt runs to its end: the SDK gives step code
   no signal of the run's cancellation, and the World refuses the outcome of
   a run that ended (`run_expired`, then `Ack`). An `AbortSignal` the

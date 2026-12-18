@@ -1,6 +1,6 @@
 {
-  "name": "a flow whose run was cancelled under it reads the run again and is acknowledged",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay",
+  "name": "an orchestrator whose run expired under the replay is acknowledged",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay (readRunAgain)",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -108,7 +108,7 @@
                 "data": [
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000086",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000088",
                     "eventType": "run_created",
                     "data": {
                       "workflowName": "order",
@@ -119,7 +119,7 @@
                   },
                   {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M0000000000000087",
+                    "eventId": "evnt_01JQ8Z5K3M0000000000000089",
                     "eventType": "run_started",
                     "createdAt": 1742984105126,
                     "specVersion": 9
@@ -232,8 +232,8 @@
                   {
                     "err": {
                       "code": "conflict",
-                      "sentinel": "entity_conflict",
-                      "message": "run is cancelled"
+                      "sentinel": "run_expired",
+                      "message": "run expired"
                     }
                   }
                 ]
@@ -266,16 +266,10 @@
           "type": "effectCompleted",
           "id": 5,
           "result": {
-            "ok": {
-              "run": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "status": "cancelled",
-                "inBandCount": 2,
-                "specVersion": 9,
-                "createdAt": 1742984105076,
-                "updatedAt": 1742984105076
-              }
+            "err": {
+              "code": "conflict",
+              "sentinel": "run_expired",
+              "message": "run expired"
             }
           }
         }

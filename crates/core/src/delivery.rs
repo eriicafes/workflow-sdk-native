@@ -9,8 +9,8 @@
 use std::fmt;
 
 use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
-use crate::flow::FlowDelivery;
 use crate::lock_tick::LockTickDelivery;
+use crate::orchestrator::OrchestratorDelivery;
 use crate::protocol::entities::Run;
 use crate::protocol::payload::Payload;
 use crate::protocol::queue::{QueueMessage, RunDispatchContext};
@@ -58,7 +58,7 @@ pub(crate) enum Action {
 
 enum Machine {
     Step(Box<StepDelivery>),
-    Flow(Box<FlowDelivery>),
+    Orchestrator(Box<OrchestratorDelivery>),
     LockTick(Box<LockTickDelivery>),
     Done,
 }
@@ -78,8 +78,8 @@ impl Delivery {
             let (machine, action) = LockTickDelivery::start(start);
             (Machine::LockTick(Box::new(machine)), action)
         } else if start.message.step_id.is_none() {
-            match FlowDelivery::start(start) {
-                Ok((machine, action)) => (Machine::Flow(Box::new(machine)), action),
+            match OrchestratorDelivery::start(start) {
+                Ok((machine, action)) => (Machine::Orchestrator(Box::new(machine)), action),
                 Err(message) => (Machine::Done, retry(message)),
             }
         } else {
@@ -150,7 +150,9 @@ impl Delivery {
                         .collect();
                     let action = match &mut self.machine {
                         Machine::Step(step) => step.on_effects(self.now, results),
-                        Machine::Flow(flow) => flow.on_effects(self.now, results),
+                        Machine::Orchestrator(orchestrator) => {
+                            orchestrator.on_effects(self.now, results)
+                        }
                         Machine::LockTick(tick) => tick.on_effects(self.now, results),
                         Machine::Done => unreachable!("a done machine asks for no effects"),
                     };
@@ -161,9 +163,9 @@ impl Delivery {
             (HostInput::StepCompleted { outcome }, Action::RunStep(_)) => {
                 let action = match &mut self.machine {
                     Machine::Step(step) => step.on_step(self.now, outcome),
-                    Machine::Flow(flow) => flow.on_step(self.now, outcome),
+                    Machine::Orchestrator(orchestrator) => orchestrator.on_step(self.now, outcome),
                     Machine::LockTick(_) | Machine::Done => {
-                        unreachable!("only a step or flow runs steps")
+                        unreachable!("only a step or orchestrator runs steps")
                     }
                 };
                 self.enter(action);
@@ -171,9 +173,9 @@ impl Delivery {
             }
             (HostInput::Woke { log_grew }, Action::Wait(_)) => {
                 let action = match &mut self.machine {
-                    Machine::Flow(flow) => flow.on_woke(self.now, log_grew),
+                    Machine::Orchestrator(orchestrator) => orchestrator.on_woke(self.now, log_grew),
                     Machine::Step(_) | Machine::LockTick(_) | Machine::Done => {
-                        unreachable!("only a flow waits")
+                        unreachable!("only an orchestrator waits")
                     }
                 };
                 self.enter(action);
@@ -181,11 +183,11 @@ impl Delivery {
             }
             (HostInput::Yield { result }, Action::Activate(_)) => {
                 let action = match &mut self.machine {
-                    Machine::Flow(flow) => {
-                        flow.on_yield(self.now, result).map_err(ProtocolError)?
-                    }
+                    Machine::Orchestrator(orchestrator) => orchestrator
+                        .on_yield(self.now, result)
+                        .map_err(ProtocolError)?,
                     Machine::Step(_) | Machine::LockTick(_) | Machine::Done => {
-                        unreachable!("only a flow activates the workflow")
+                        unreachable!("only an orchestrator activates the workflow")
                     }
                 };
                 self.enter(action);
@@ -203,12 +205,12 @@ impl Delivery {
     /// activated.
     pub fn command(&mut self, command: Command) -> Result<CommandReply, ProtocolError> {
         match (&mut self.machine, &self.action) {
-            (Machine::Flow(flow), Action::Activate(_)) => {
-                flow.on_command(command).map_err(ProtocolError)
+            (Machine::Orchestrator(orchestrator), Action::Activate(_)) => {
+                orchestrator.on_command(command).map_err(ProtocolError)
             }
             (machine, Action::RunStep(invocation)) => {
                 let run = match machine {
-                    Machine::Flow(flow) => flow.run_read(),
+                    Machine::Orchestrator(orchestrator) => orchestrator.run_read(),
                     Machine::Step(step) => step.run_read(),
                     Machine::LockTick(_) | Machine::Done => None,
                 };
@@ -219,7 +221,7 @@ impl Delivery {
                             allow_reserved_attributes,
                         },
                         Some(run),
-                    ) => Ok(crate::flow::attributes::step_write(
+                    ) => Ok(crate::orchestrator::attributes::step_write(
                         run,
                         invocation,
                         changes,
@@ -254,12 +256,12 @@ impl Delivery {
             }
         }
         if let Action::Done(outcome) = &action {
-            if let Machine::Flow(flow) = &mut self.machine {
-                // However the flow ends, it first sends what it owes.
-                if let Some(owed) = flow.owed_sends(outcome) {
+            if let Machine::Orchestrator(orchestrator) = &mut self.machine {
+                // However the orchestrator ends, it first sends what it owes.
+                if let Some(owed) = orchestrator.owed_sends(outcome) {
                     return self.enter(owed);
                 }
-                self.notify_parent = flow.take_parent_notice();
+                self.notify_parent = orchestrator.take_parent_notice();
             }
             self.machine = Machine::Done;
         }
@@ -311,7 +313,7 @@ pub(crate) fn call_failed(call: &str, error: &WorldError) -> String {
     format!("{call} failed{sentinel}: {}", error.message)
 }
 
-/// The flow message that consumes what a step delivery recorded.
+/// The orchestrator message that consumes what a step delivery recorded.
 pub(crate) fn wake_message(run: &crate::protocol::entities::Run) -> QueueMessage {
     QueueMessage {
         run_id: run.run_id.clone(),
