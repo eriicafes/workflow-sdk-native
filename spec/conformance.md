@@ -235,8 +235,8 @@ pinned in its `package.json`. `pnpm generate` writes them again:
   types.
 
 CI generates them and fails when the output differs from what is committed.
-The seed vectors are copied from go-workflow's `worlds/core/testdata` and
-have no generator.
+The seed vectors were copied from go-workflow's `worlds/core/testdata`,
+before go-workflow ran on this core, and have no generator.
 
 ## Upstream tests not converted
 

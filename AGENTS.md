@@ -8,9 +8,9 @@ core decides how they execute. Runs store the data the Workflow SDK stores
 (event shapes, payload envelope, stream names, attributes), so the SDK's web
 UI and Vercel's dashboard read runs of every language.
 
-go-workflow (`github.com/eriicafes/go-workflow`) is the first native
-implementation and the reference behavior: its `worlds/core` package is what
-the core here replaces, and its tests are what the core is checked against.
+go-workflow (`github.com/eriicafes/go-workflow`) is the first native SDK:
+its runtime executes deliveries through this core, and its tests and its
+run of the Workflow SDK's e2e suite check the core from Go.
 
 ## Layout
 

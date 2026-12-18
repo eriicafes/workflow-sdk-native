@@ -76,7 +76,8 @@ one generator, so every replay draws the same values in the same order:
   seedrandom, ulid's `monotonicFactory` and Nano ID. The seed vectors in
   `vectors/seed/` hold their output.
 
-The reference implementation is go-workflow's `worlds/core/seed.go`.
+The core's implementation is `crates/core/src/seed.rs`, checked against
+the seed vectors.
 
 ## Payloads
 
