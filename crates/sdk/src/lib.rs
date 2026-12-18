@@ -93,7 +93,9 @@
 //! A crate of workflows that the binary never names is dropped by the
 //! linker; `use my_workflows as _;` keeps it.
 //!
-//! The `testing` feature has an in-memory World ([`testing::TestWorld`]).
+//! The `testing` feature has an in-memory World ([`testing::TestWorld`]),
+//! and the `local` feature the Local World ([`local::LocalWorld`]), which
+//! stores runs in the database the Workflow SDK's Local World keeps.
 //!
 //! # Client builds
 //!
@@ -111,9 +113,13 @@ mod api;
 mod client;
 mod error;
 mod executor;
+#[cfg(any(feature = "testing", feature = "local"))]
+mod queue;
 mod registry;
 mod runtime;
 
+#[cfg(feature = "local")]
+pub mod local;
 #[cfg(feature = "testing")]
 pub mod testing;
 
