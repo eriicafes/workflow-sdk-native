@@ -9,8 +9,8 @@ import (
 
 // ErrNotEmbedded is returned by Module and New in a checkout whose module
 // has not been built: release versions embed it, and
-// scripts/build-go-wasm.sh builds it into a checkout.
-var ErrNotEmbedded = errors.New("core: no module is embedded; use a release version or run scripts/build-go-wasm.sh")
+// scripts/build-wasm.sh builds it into a checkout.
+var ErrNotEmbedded = errors.New("core: no module is embedded; use a release version or run scripts/build-wasm.sh")
 
 // New compiles the embedded module.
 func New(ctx context.Context) (*Core, error) {

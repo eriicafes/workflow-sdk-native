@@ -1,0 +1,51 @@
+{
+  "name": "@workflow-sdk-native/core",
+  "version": "0.0.0",
+  "description": "The Workflow SDK native core's WebAssembly module, its loader and the worker protocol's types.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eriicafes/workflow-sdk-native.git",
+    "directory": "npm"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    },
+    "./core.wasm": "./core.wasm"
+  },
+  "imports": {
+    "#module": {
+      "workerd": "./module/import.mjs",
+      "edge-light": "./module/import.mjs",
+      "node": "./module/node.mjs",
+      "bun": "./module/node.mjs",
+      "deno": "./module/node.mjs",
+      "default": "./module/fetch.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "protocol.d.ts",
+    "module/",
+    "core.wasm",
+    "README.md"
+  ],
+  "scripts": {
+    "generate": "node scripts/typegen.mjs ../spec/schema/protocol.json protocol.d.ts",
+    "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts",
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "cbor-x": "^1.6.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

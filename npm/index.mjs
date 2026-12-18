@@ -1,0 +1,154 @@
+// The Workflow SDK native core for JavaScript: its WebAssembly module, a
+// loader for any runtime, and the worker protocol's CBOR codec. See
+// spec/worker-protocol.md for the messages.
+import { Decoder, Encoder } from "cbor-x";
+import { readModule } from "#module";
+
+/** The worker protocol version the packaged module and these types speak. */
+export const PROTOCOL_VERSION = 0;
+
+/** The package holds no module: a checkout that has not built it. */
+export class ModuleNotPackagedError extends Error {
+  constructor() {
+    super("no core module is packaged; use a published version or run scripts/build-wasm.sh");
+    this.name = "ModuleNotPackagedError";
+  }
+}
+
+let compiled;
+
+/** Compiles the packaged module, once. A failed load is tried again. */
+export function loadModule() {
+  if (!compiled) {
+    compiled = readModule().then((module) => {
+      if (!module) throw new ModuleNotPackagedError();
+      return module;
+    });
+    compiled.catch(() => {
+      compiled = undefined;
+    });
+  }
+  return compiled;
+}
+
+const encoder = new Encoder({ useRecords: false, tagUint8Array: false });
+const decoder = new Decoder({ useRecords: false, mapsAsObjects: true, int64AsNumber: true });
+
+/**
+ * Encodes a protocol message in CBOR, as the core reads it. Fields left
+ * undefined are left out, and undefined array items written as null, as
+ * JSON.stringify does.
+ */
+export function encode(message) {
+  return encoder.encode(defined(message));
+}
+
+/** Decodes a protocol message from CBOR, as the core writes it. */
+export function decode(bytes) {
+  return decoder.decode(bytes);
+}
+
+/** A call the core refused, with its status and message. */
+export class CoreError extends Error {
+  constructor(status, message) {
+    super(`core status ${status}: ${message}`);
+    this.name = "CoreError";
+    this.status = status;
+  }
+}
+
+/** An instance of the module, running one delivery at a time. */
+export class Instance {
+  /** Instantiates `module`, or the packaged module. */
+  static async create(module) {
+    const instance = await WebAssembly.instantiate(module ?? (await loadModule()), {});
+    return new Instance(instance.exports);
+  }
+
+  constructor(exports) {
+    this.exports = exports;
+    this.input = 0;
+    this.inputCap = 0;
+  }
+
+  /** The worker protocol version the module speaks. */
+  protocolVersion() {
+    return this.exports.wfn_protocol_version();
+  }
+
+  /**
+   * Starts a delivery from an encoded DeliveryStart; returns its session and
+   * the encoded first Next.
+   */
+  start(bytes) {
+    const handle = this.exports.wfn_delivery_new(0);
+    if (handle === 0) throw new Error("the core refused CBOR");
+    const session = new Session(this, handle);
+    try {
+      return [session, session.call(this.exports.wfn_delivery_start, bytes)];
+    } catch (error) {
+      session.free();
+      throw error;
+    }
+  }
+
+  // Copies bytes into the module's input buffer, growing it as needed.
+  write(bytes) {
+    if (bytes.length > this.inputCap) {
+      if (this.input) this.exports.wfn_free(this.input, this.inputCap);
+      this.inputCap = Math.max(bytes.length, 4096);
+      this.input = this.exports.wfn_alloc(this.inputCap);
+    }
+    new Uint8Array(this.exports.memory.buffer, this.input, bytes.length).set(bytes);
+    return this.input;
+  }
+}
+
+/** One delivery's session. */
+export class Session {
+  constructor(instance, handle) {
+    this.instance = instance;
+    this.handle = handle;
+  }
+
+  /** Answers the machine with an encoded HostMessage; returns the encoded Next. */
+  send(bytes) {
+    return this.call(this.instance.exports.wfn_delivery_send, bytes);
+  }
+
+  /** Answers a Command the workflow sent; returns the encoded CommandReply. */
+  command(bytes) {
+    return this.call(this.instance.exports.wfn_delivery_command, bytes);
+  }
+
+  /** Releases the session. */
+  free() {
+    this.instance.exports.wfn_delivery_free(this.handle);
+  }
+
+  call(fn, bytes) {
+    const exports = this.instance.exports;
+    const pointer = this.instance.write(bytes);
+    const status = fn(this.handle, pointer, bytes.length);
+    const output = new Uint8Array(
+      exports.memory.buffer,
+      exports.wfn_delivery_output(this.handle),
+      exports.wfn_delivery_output_len(this.handle),
+    ).slice();
+    if (status !== 0) throw new CoreError(status, new TextDecoder().decode(output));
+    return output;
+  }
+}
+
+// Copies plain objects and arrays without their undefined values, sharing
+// everything else.
+function defined(value) {
+  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : defined(item)));
+  if (value === null || typeof value !== "object" || ArrayBuffer.isView(value)) return value;
+  const copy = {};
+  for (const key in value) {
+    const item = value[key];
+    if (item !== undefined) copy[key] = defined(item);
+  }
+  return copy;
+}

@@ -19,7 +19,7 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// The core's module: the one scripts/build-go-wasm.sh embeds, or the one
+// The core's module: the one scripts/build-wasm.sh embeds, or the one
 // WFN_WASM names.
 var (
 	loadOnce   sync.Once

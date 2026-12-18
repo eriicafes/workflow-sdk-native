@@ -27,10 +27,17 @@ the core here replaces, and its tests are what the core is checked against.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
   through wazero. Exports start with `wfn_`.
 - `go/`: the Go module Go SDKs build on
-  (`github.com/eriicafes/workflow-sdk-native/go`). `go/core` runs the wasm module on wazero and embeds it from
-  `go/core/wasm/core.wasm`, which `scripts/build-go-wasm.sh` builds and git
-  ignores outside release commits. `go/protocol` holds the protocol types
-  (`protocol_gen.go`), generated from the schema by `go/internal/protogen`.
+  (`github.com/eriicafes/workflow-sdk-native/go`). `go/core` runs the wasm
+  module on wazero and embeds it from `go/core/wasm/core.wasm`.
+  `go/protocol` holds the protocol types (`protocol_gen.go`), generated
+  from the schema by `go/internal/protogen`.
+- `npm/`: the npm package JavaScript SDKs build on
+  (`@workflow-sdk-native/core`): the wasm module (`npm/core.wasm`), its
+  loader for each runtime (`module/`, chosen by the `#module` import
+  conditions), the protocol's CBOR codec, and the protocol types
+  (`protocol.d.ts`), generated from the schema by `npm/scripts/typegen.mjs`.
+- `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/` and
+  `npm/`, where git ignores it; releases add it.
 - `hosts/`: hosts of the wasm module, and their measurements in
   `hosts/README.md`. `hosts/go` runs deliveries through `go/core` against a
   go-workflow World; its tests run step deliveries end to end on
@@ -52,19 +59,22 @@ cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo test -p workflow-native-ffi --features json
 cargo build -p workflow-native-ffi --release
 cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
-scripts/build-go-wasm.sh
+scripts/build-wasm.sh
 (cd go && go generate ./... && go vet ./... && go test ./...)
+(cd npm && npm ci && npm run generate && npm run check && npm test)
 (cd hosts/go && go vet ./... && go test ./...)
 (cd hosts/js && npm ci && node probe-node.mjs)    # after the wasm build
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of these.
 
-A tag `vX.Y.Z` at a commit whose crates have version `X.Y.Z` releases the
-core (`.github/workflows/release.yml`): it tags the Go module `go/vX.Y.Z` on
-a commit that adds its wasm module, and publishes a GitHub release of the
-module, the C header and the schema. SDKs consume these, never build the
-core.
+The crates and the npm package share one version. A tag `vX.Y.Z` at a
+commit where both have version `X.Y.Z` releases the core
+(`.github/workflows/release.yml`): it tags the Go module `go/vX.Y.Z` on a
+commit that adds its wasm module, publishes the npm package (when the
+`NPM_TOKEN` secret is set), and publishes a GitHub release of the module,
+the npm package's tarball, the C header and the schema. SDKs consume these,
+never build the core.
 
 ## Rules
 
