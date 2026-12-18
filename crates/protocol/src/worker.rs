@@ -325,6 +325,12 @@ pub enum Job {
         /// The hook that took the token.
         claimed_by: HookForceClaim,
     },
+    /// An attribute write the workflow made is recorded. It does not move
+    /// the replay clock.
+    AttributesSet {
+        /// The write.
+        attributes_id: String,
+    },
     /// The run was cancelled. Workflow code sees cancellation where it
     /// awaits.
     Cancel {
@@ -388,10 +394,14 @@ pub enum Command {
         /// The hook.
         hook_id: HookId,
     },
-    /// Change the run's attributes.
+    /// Change the run's attributes. An SDK sends no command for an empty
+    /// change.
     SetAttributes {
         /// The changes, applied in order.
         changes: Vec<AttributeChange>,
+        /// Permits keys with the reserved `$` prefix.
+        #[serde(default)]
+        allow_reserved_attributes: bool,
     },
     /// Draw values in [0, 1) from the run's seed, as `Math.random` does in
     /// the Workflow SDK. Workflow code's randomness, IDs and tokens all come
@@ -447,6 +457,17 @@ pub enum CommandReply {
     Random {
         /// The values, in draw order.
         values: Vec<f64>,
+    },
+    /// The attribute write's ID, which its [`Job::AttributesSet`] names.
+    AttributesScheduled {
+        /// The write.
+        attributes_id: String,
+    },
+    /// The command is invalid; the SDK throws a `FatalError` with the
+    /// message where the workflow made the call.
+    Rejected {
+        /// Why.
+        message: String,
     },
     /// The command was accepted.
     Ok,

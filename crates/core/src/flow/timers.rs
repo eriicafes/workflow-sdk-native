@@ -39,6 +39,7 @@ impl FlowDelivery {
     /// Starts a pass over the log: fails a run of an unregistered workflow,
     /// completes the waits that are due, and replays.
     pub(super) fn begin_pass(&mut self, now: Timestamp) -> Action {
+        self.wrote_attributes = false;
         if !self.registered {
             return self.fail_unregistered();
         }
@@ -91,7 +92,7 @@ impl FlowDelivery {
     /// by now, such as one the pass created already due, and otherwise
     /// arms the timers the delivery owns and acknowledges.
     pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
-        if !self.due_waits(now).is_empty() {
+        if self.wrote_attributes || !self.due_waits(now).is_empty() {
             return self.begin_pass(now);
         }
         let timers = self.arm_timers(now);

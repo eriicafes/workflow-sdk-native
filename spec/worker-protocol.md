@@ -216,7 +216,27 @@ another flow wrote first (`in_band_superseded`), the delivery ends with
 ended (`run_expired`) ends it with `Ack`, and any other failed call with
 `Retry`.
 
-Run attributes and cancellation are not in the core yet.
+Cancellation is not in the core yet.
+
+### Attributes
+
+`SetAttributes{changes, allowReservedAttributes}` changes the run's
+attributes. The core checks the changes as the Workflow SDK does: keys of 1
+to 256 UTF-16 units, without the reserved `$` prefix unless allowed, values
+of at most 256 UTF-8 bytes, no key twice, at most 64 values. A failed check
+answers `Rejected{message}`, for the SDK to throw as a `FatalError`, without
+drawing an ID. Otherwise the core draws the write's ID, `attr_<ULID>`, and
+rejects data over 8192 UTF-8 JSON bytes unless the log already holds the
+write. It answers `AttributesScheduled{attributesId}`.
+
+A write the log holds must match: an `attr_set` of that ID, written by the
+workflow, with the same changes and `allowReservedAttributes`; otherwise the
+replay diverges ("Unexpected attribute event"). A new write is recorded as
+`attr_set{changes, writer: {type: workflow}}` in-band, first in the pass's
+batch, and the flow replays again in the same delivery. The workflow's call
+resolves with `AttributesSet{attributesId}`, in log order, which does not
+move the replay clock. Writes made as the run ends are recorded before its
+end.
 
 ### Event ceiling
 
@@ -488,6 +508,13 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Locks.** The lock rule for step deliveries (a retry after a held lock's
   lease passed fails with `LockLostError`) is not in the core yet. Locks are
   spec version 11.
+- **Attributes from step code.** Step code sets attributes in the SDK with
+  an `attr_set` whose writer is the step's attempt. The protocol has no way
+  for an SDK to send one while a step runs.
+- **Attribute writes the World refuses.** The SDK fails the run with
+  `FatalError("setAttributes failed World validation: …")` when the World
+  rejects an `attr_set` (its per-run limit, which only the World can check).
+  The core retries the delivery.
 - **Run-ahead.** The SDK's `runAheadDepth` hands inline results to the
   workflow before their writes land. The core writes each result before it
   replays.

@@ -74,7 +74,8 @@ type Command struct {
 	CreateHook *CommandCreateHook `cbor:"-"`
 	// Release a hook's token.
 	DisposeHook *CommandDisposeHook `cbor:"-"`
-	// Change the run's attributes.
+	// Change the run's attributes. An SDK sends no command for an empty
+	// change.
 	SetAttributes *CommandSetAttributes `cbor:"-"`
 	// Draw values in [0, 1) from the run's seed, as `Math.random` does in
 	// the Workflow SDK. Workflow code's randomness, IDs and tokens all come
@@ -187,6 +188,8 @@ type CommandDisposeHook struct {
 type CommandSetAttributes struct {
 	// The changes, applied in order.
 	Changes []AttributeChange `cbor:"changes"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
 }
 
 type CommandRandom struct {
@@ -204,6 +207,11 @@ type CommandReply struct {
 	HookCreated *CommandReplyHookCreated `cbor:"-"`
 	// The drawn values.
 	Random *CommandReplyRandom `cbor:"-"`
+	// The attribute write's ID, which its Job::AttributesSet names.
+	AttributesScheduled *CommandReplyAttributesScheduled `cbor:"-"`
+	// The command is invalid; the SDK throws a `FatalError` with the
+	// message where the workflow made the call.
+	Rejected *CommandReplyRejected `cbor:"-"`
 	// The command was accepted.
 	Ok *CommandReplyOk `cbor:"-"`
 	// The command does not match what the run's log recorded at this point,
@@ -236,6 +244,16 @@ func (u CommandReply) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*CommandReplyRandom
 		}{"random", u.Random})
+	case u.AttributesScheduled != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandReplyAttributesScheduled
+		}{"attributesScheduled", u.AttributesScheduled})
+	case u.Rejected != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandReplyRejected
+		}{"rejected", u.Rejected})
 	case u.Ok != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -270,6 +288,12 @@ func (u *CommandReply) UnmarshalCBOR(data []byte) error {
 	case "random":
 		u.Random = new(CommandReplyRandom)
 		return decoding.Unmarshal(data, u.Random)
+	case "attributesScheduled":
+		u.AttributesScheduled = new(CommandReplyAttributesScheduled)
+		return decoding.Unmarshal(data, u.AttributesScheduled)
+	case "rejected":
+		u.Rejected = new(CommandReplyRejected)
+		return decoding.Unmarshal(data, u.Rejected)
 	case "ok":
 		u.Ok = new(CommandReplyOk)
 		return decoding.Unmarshal(data, u.Ok)
@@ -300,6 +324,16 @@ type CommandReplyHookCreated struct {
 type CommandReplyRandom struct {
 	// The values, in draw order.
 	Values []float64 `cbor:"values"`
+}
+
+type CommandReplyAttributesScheduled struct {
+	// The write.
+	AttributesID string `cbor:"attributesId"`
+}
+
+type CommandReplyRejected struct {
+	// Why.
+	Message string `cbor:"message"`
 }
 
 type CommandReplyOk struct {
@@ -798,6 +832,9 @@ type Job struct {
 	// A hook lost its token to another hook's forced claim; it receives no
 	// more payloads.
 	HookClaimed *JobHookClaimed `cbor:"-"`
+	// An attribute write the workflow made is recorded. It does not move
+	// the replay clock.
+	AttributesSet *JobAttributesSet `cbor:"-"`
 	// The run was cancelled. Workflow code sees cancellation where it
 	// awaits.
 	Cancel *JobCancel `cbor:"-"`
@@ -836,6 +873,11 @@ func (u Job) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*JobHookClaimed
 		}{"hookClaimed", u.HookClaimed})
+	case u.AttributesSet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*JobAttributesSet
+		}{"attributesSet", u.AttributesSet})
 	case u.Cancel != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -871,6 +913,9 @@ func (u *Job) UnmarshalCBOR(data []byte) error {
 	case "hookClaimed":
 		u.HookClaimed = new(JobHookClaimed)
 		return decoding.Unmarshal(data, u.HookClaimed)
+	case "attributesSet":
+		u.AttributesSet = new(JobAttributesSet)
+		return decoding.Unmarshal(data, u.AttributesSet)
 	case "cancel":
 		u.Cancel = new(JobCancel)
 		return decoding.Unmarshal(data, u.Cancel)
@@ -926,6 +971,11 @@ type JobHookClaimed struct {
 	HookID HookID `cbor:"hookId"`
 	// The hook that took the token.
 	ClaimedBy HookForceClaim `cbor:"claimedBy"`
+}
+
+type JobAttributesSet struct {
+	// The write.
+	AttributesID string `cbor:"attributesId"`
 }
 
 type JobCancel struct {

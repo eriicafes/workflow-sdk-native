@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+mod attributes;
 mod hooks;
 mod inline;
 mod timers;
@@ -20,8 +21,8 @@ use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::{ERROR_DOCS, ErrorRecord};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
-    Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData, StepStartedData,
-    WaitCompletedData, WaitCreatedData,
+    AttrSetData, Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData,
+    StepStartedData, WaitCompletedData, WaitCreatedData,
 };
 use crate::protocol::ids::{EventId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -111,6 +112,9 @@ pub(crate) struct FlowDelivery {
     world_max_events: Option<u32>,
     /// The log read stopped at the run's event ceiling.
     stopped_at_limit: bool,
+    /// The pass wrote attributes, so the delivery replays again for the
+    /// workflow to take them.
+    wrote_attributes: bool,
     /// Time charged to the replay budget so far, and since when it is being
     /// charged; `None` while an inline step runs.
     budget_spent: i64,
@@ -185,6 +189,9 @@ struct Pass {
     waits: Vec<(WaitId, Timestamp)>,
     /// The hooks the replay reached, in order.
     hooks: Vec<PassHook>,
+    /// The attribute writes the replay made that the log does not hold, in
+    /// order.
+    attributes: Vec<(String, AttrSetData)>,
     /// A hook of the replay opened the run's start hook.
     start_hook_bound: bool,
     divergence: Option<Divergence>,
@@ -242,6 +249,7 @@ impl FlowDelivery {
             inline_queue: VecDeque::new(),
             world_max_events: None,
             stopped_at_limit: false,
+            wrote_attributes: false,
             budget_spent: 0,
             budget_since: Some(start.now),
             state: State::ReadRun,
@@ -502,6 +510,10 @@ impl FlowDelivery {
                 });
             }
             Command::DisposeHook { hook_id } => return self.dispose_hook(hook_id),
+            Command::SetAttributes {
+                changes,
+                allow_reserved_attributes,
+            } => return self.set_attributes(changes, allow_reserved_attributes),
             command => command,
         };
         let pass = self.pass.as_mut().expect("a replaying flow has a pass");
@@ -596,11 +608,10 @@ impl FlowDelivery {
                 }
                 Ok(CommandReply::WaitScheduled { wait_id: id })
             }
-            Command::CreateHook { .. } | Command::DisposeHook { .. } => {
-                unreachable!("hook commands are answered above")
-            }
-            Command::SetAttributes { .. } => {
-                Err("the core does not run this command in flows yet".into())
+            Command::CreateHook { .. }
+            | Command::DisposeHook { .. }
+            | Command::SetAttributes { .. } => {
+                unreachable!("hook and attribute commands are answered above")
             }
         }
     }
@@ -697,6 +708,9 @@ impl FlowDelivery {
                         result: if completed { Ok(text) } else { Err(text) },
                     }
                 }
+                EventKind::AttrSet(_) if attributes::workflow_write(event) => {
+                    attributes::attributes_job(event)
+                }
                 EventKind::WaitCompleted(_) => Job::FireWait {
                     at: event.created_at,
                     wait_id: WaitId(event.correlation_id.clone()),
@@ -726,6 +740,7 @@ impl FlowDelivery {
         self.pass = Some(Pass {
             seed,
             reached: HashSet::new(),
+            attributes: Vec::new(),
             steps: Vec::new(),
             waits: Vec::new(),
             hooks: Vec::new(),
@@ -751,6 +766,11 @@ impl FlowDelivery {
         let policies: Vec<InlinePolicy> = pass.steps.iter().map(|step| step.inline).collect();
         let inline = self.plan_inline(now, &policies);
         let mut events = Vec::new();
+        self.wrote_attributes = !pass.attributes.is_empty();
+        for (id, data) in &pass.attributes {
+            let kind = EventKind::AttrSet(data.clone());
+            events.push(self.new_event(kind, id.clone(), now));
+        }
         for (step, inline) in pass.steps.iter().zip(inline) {
             let input = self.wrap(&step.input.0);
             let workflow_name = self.run().workflow_name.clone();
@@ -932,6 +952,10 @@ impl FlowDelivery {
     /// run with `end`.
     fn record_unawaited(&mut self, now: Timestamp, pass: Pass, end: NewEvent) -> Action {
         let mut unawaited = Vec::new();
+        for (id, data) in &pass.attributes {
+            let kind = EventKind::AttrSet(data.clone());
+            unawaited.push(self.new_event(kind, id.clone(), now));
+        }
         for step in &pass.steps {
             let input = self.wrap(&step.input.0);
             let kind = EventKind::StepCreated(StepCreatedData {
@@ -1317,6 +1341,7 @@ impl Log {
             | EventKind::HookConflict(_) => true,
             // An inline step's first step_started creates it.
             EventKind::StepStarted(data) => data.input.is_some(),
+            EventKind::AttrSet(_) => attributes::workflow_write(&event),
             _ => false,
         };
         if declares {

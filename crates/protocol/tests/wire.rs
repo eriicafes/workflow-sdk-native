@@ -6,6 +6,7 @@ use std::fmt::Debug;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use workflow_native_protocol::entities::AttributeChange;
 use workflow_native_protocol::event::{
     Event, EventKind, HookCreatedData, RunCreatedData, StepCreatedData, StepResultData,
     StepTelemetry,
@@ -235,6 +236,28 @@ fn worker_messages_round_trip() {
         token: "tok".into(),
     });
     round_trip(&Command::Random { count: 2 });
+    round_trip(&Command::SetAttributes {
+        changes: vec![
+            AttributeChange {
+                key: "phase".into(),
+                value: Some("init".into()),
+            },
+            AttributeChange {
+                key: "old".into(),
+                value: None,
+            },
+        ],
+        allow_reserved_attributes: true,
+    });
+    round_trip(&CommandReply::AttributesScheduled {
+        attributes_id: "attr_01J".into(),
+    });
+    round_trip(&CommandReply::Rejected {
+        message: "Attribute key must not be empty".into(),
+    });
+    round_trip(&Job::AttributesSet {
+        attributes_id: "attr_01J".into(),
+    });
     round_trip(&CommandReply::Random {
         values: vec![0.25, 0.8125],
     });
