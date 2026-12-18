@@ -71,8 +71,8 @@ async fn main() -> Result<(), workflow::Error> {
 Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`. The
-`local` feature stores runs in the database the Workflow SDK's Local World
-keeps, and `testing` has an in-memory World. See `crates/sdk/examples/`.
+`local` feature is the Workflow SDK's Local World, which stores runs in
+SQLite where the SDK's CLI and web UI read them, and `testing` has an in-memory World. See `crates/sdk/examples/`.
 
 - `spec/` describes the protocol.
 - `crates/protocol` holds its types.

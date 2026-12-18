@@ -16,7 +16,7 @@ default = []
 # An in-memory World for tests: world-sim's store and an in-process queue.
 testing = ["dep:workflow-native-world-sim"]
 # The Local World: runs stored in world-local's SQLite database.
-local = ["dep:workflow-native-world-local", "dep:rusqlite"]
+local = ["dep:workflow-native-world-local"]
 # Client builds: #[workflow] keeps only each workflow's name and
 # signature, so a crate that starts workflows compiles no workflow code.
 client = ["workflow-sdk-rs-macros/client"]
@@ -34,7 +34,6 @@ base64.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = "0.3"
 linkme = "0.3"
-rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 tracing = "0.1"
@@ -42,6 +41,7 @@ tracing = "0.1"
 [dev-dependencies]
 workflow-sdk-rs = { path = ".", features = ["testing", "local"] }
 serde_bytes = "0.11"
+rusqlite.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [[example]]

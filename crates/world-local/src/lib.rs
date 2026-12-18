@@ -1,34 +1,47 @@
-//! The Workflow SDK's Local World (`@workflow/world-local`) as a sans-IO
-//! store: it answers the protocol's World calls as world-sim does and says
-//! what to write to world-local's SQLite database, `world.db` in the data
-//! directory, so the Workflow SDK's tools read the runs it stores.
+//! The Workflow SDK's Local World (`@workflow/world-local`): runs stored in
+//! SQLite, in the database world-local keeps (`world.db` in its data
+//! directory), so the SDK's CLI and web UI read the runs it stores.
 //!
-//! The host owns the database: it creates it with [`MIGRATIONS`], rebuilds
-//! the store from it with [`LocalWorld::restore`], and runs the
-//! [`Statement`]s each call returns in one transaction before it answers
-//! the call. The store holds every run in memory and is the database's only
-//! writer while it is open.
+//! [`LocalWorld`] answers the protocol's World calls the way world-local's
+//! storage does: each write is one SQLite transaction that checks it against
+//! the stored run, appends its events and updates the run, step, wait, hook,
+//! rate limit and lock rows that follow. SQLite's write lock serializes
+//! writers, so several processes may share a data directory. It holds no
+//! queue: the host delivers its messages, and after a restart re-enqueues
+//! the messages [`LocalWorld::recovery`] lists.
 //!
-//! It keeps world-local's tables and documents (see [`codec`]) for runs,
-//! events, steps, waits, hooks, hook tokens, hook disposals and stream
-//! chunks. It answers what world-sim answers, so it serves no batches,
-//! rate limits or locks; the core does without them.
+//! Documents are stored as world-local stores them (see [`codec`]).
 
+mod attributes;
 pub mod codec;
+mod errors;
+mod events;
+mod locks;
+mod rates;
+mod retention;
 mod schema;
+mod store;
+mod ulid;
 
-use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use workflow_native_protocol::entities::{Hook, Run};
-use workflow_native_protocol::event::{Event, EventType};
-use workflow_native_protocol::ids::RunId;
+use workflow_native_protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use workflow_native_protocol::payload::Payload;
+use workflow_native_protocol::queue::QueueMessage;
+use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{Capabilities, WorldCall, WorldError, WorldResult};
-use workflow_native_world_sim::{SPEC_VERSION_SINGLE_ORCHESTRATOR, SimWorld};
+use workflow_native_protocol::world::{
+    Capabilities, EventResult, EventsCreateInput, EventsCreateRunInput, WorldCall, WorldError,
+    WorldErrorCode, WorldResult,
+};
+use workflow_native_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
 pub use schema::{MIGRATIONS, SCHEMA_VERSION};
+
+use crate::events::{Created, Ctx, Fail, Limits, Params};
+use crate::store::{Store, StoreError};
 
 /// The data directory world-local uses when none is set.
 pub const DEFAULT_DATA_DIR: &str = ".workflow-data";
@@ -39,319 +52,660 @@ pub const DATA_DIR_ENV: &str = "WORKFLOW_LOCAL_DATA_DIR";
 /// The database's file in the data directory.
 pub const DATABASE_FILE_NAME: &str = "world.db";
 
-/// Reads every stored event's document, for [`LocalWorld::restore`].
-pub const SELECT_EVENTS: &str = "SELECT doc FROM events";
+/// The most events a run records unless `WORKFLOW_MAX_EVENTS` says
+/// otherwise.
+pub const DEFAULT_MAX_EVENTS: u32 = 25_000;
 
-/// Reads each run's ID and in-band count, for [`LocalWorld::restore`].
-pub const SELECT_IN_BAND: &str = "SELECT run_id, seq_in_band FROM runs";
+/// The longest a hook's token is kept past its run, in days, unless
+/// `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` says otherwise.
+pub const DEFAULT_HOOK_RETENTION_LIMIT_DAYS: f64 = 30.0;
 
-/// A value bound to a statement's parameter.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SqlValue {
-    /// NULL.
-    Null,
-    /// An integer.
-    Integer(i64),
-    /// Text.
-    Text(String),
-    /// Bytes.
-    Blob(Vec<u8>),
+/// The spec version new runs get unless `WORKFLOW_SPEC_VERSION` says
+/// otherwise: world-local declares the fence, rate limits and locks.
+pub const DEFAULT_SPEC_VERSION: u32 = SPEC_VERSION_LOCKS;
+
+/// How long a write waits for another connection's lock, in milliseconds.
+const BUSY_TIMEOUT_MS: u32 = 30_000;
+
+/// The queue's longest timer (`MAX_TIMER_MS`): a backstop wake of a wait due
+/// later is not sent.
+const MAX_TIMER_MS: i64 = 2_147_483_647;
+
+/// The lowest spec version `WORKFLOW_SPEC_VERSION` may ask for.
+const SPEC_VERSION_SUPPORTS_SLOT_IDENTITY: u32 = 6;
+
+/// The spec version an unreadable `WORKFLOW_SPEC_VERSION` falls back to
+/// (`SPEC_VERSION_DEFAULT_MINTED`).
+const SPEC_VERSION_DEFAULT_MINTED: u32 = 8;
+
+/// The error a step released after a restart records, devalue-encoded.
+const ORPHANED_STEP_ERROR: &[u8] = br#"devl[["Error",1],{"name":2,"message":3},"Error","The process running this step exited before it finished."]"#;
+
+/// How a [`LocalWorld`] is set up.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The data directory.
+    pub data_dir: PathBuf,
+    /// The tag the World's runs carry. A tagged World sees untagged runs and
+    /// its own; an untagged World sees untagged runs only.
+    pub tag: Option<String>,
+    /// The spec version new runs get.
+    pub spec_version: u32,
+    /// The most events a run records.
+    pub max_events: u32,
+    /// The longest a hook's token is kept past its run, in days.
+    pub hook_retention_limit_days: f64,
 }
 
-/// A statement for the host to run, with its parameters bound in order.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Statement {
-    /// The SQL, with `?` for each parameter.
-    pub sql: &'static str,
-    /// The parameters.
-    pub params: Vec<SqlValue>,
+impl Config {
+    /// The default configuration for a data directory.
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Config {
+            data_dir: data_dir.into(),
+            tag: None,
+            spec_version: DEFAULT_SPEC_VERSION,
+            max_events: DEFAULT_MAX_EVENTS,
+            hook_retention_limit_days: DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
+        }
+    }
+
+    /// The configuration world-local reads from the environment:
+    /// `WORKFLOW_LOCAL_DATA_DIR`, `WORKFLOW_SPEC_VERSION`,
+    /// `WORKFLOW_MAX_EVENTS` and `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`.
+    pub fn from_env() -> Self {
+        let var = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+        let data_dir = var(DATA_DIR_ENV).unwrap_or_else(|| DEFAULT_DATA_DIR.into());
+        Config {
+            spec_version: var("WORKFLOW_SPEC_VERSION").map_or(DEFAULT_SPEC_VERSION, |value| {
+                value
+                    .parse()
+                    .ok()
+                    .filter(|version| {
+                        (SPEC_VERSION_SUPPORTS_SLOT_IDENTITY..=SPEC_VERSION_LOCKS).contains(version)
+                    })
+                    .unwrap_or(SPEC_VERSION_DEFAULT_MINTED)
+            }),
+            max_events: var("WORKFLOW_MAX_EVENTS")
+                .and_then(|value| value.parse().ok())
+                .filter(|max| *max > 0)
+                .unwrap_or(DEFAULT_MAX_EVENTS),
+            hook_retention_limit_days: var("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS")
+                .and_then(|value| value.parse().ok())
+                .filter(|days: &f64| days.is_finite() && *days >= 0.0)
+                .unwrap_or(DEFAULT_HOOK_RETENTION_LIMIT_DAYS),
+            ..Config::new(data_dir)
+        }
+    }
 }
 
-/// A stored document the store cannot read.
+/// A database that cannot be opened, read or written.
 #[derive(Debug)]
-pub struct RestoreError(String);
+pub struct Error(String);
 
-impl std::fmt::Display for RestoreError {
+impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "world-local: {}", self.0)
     }
 }
 
-impl std::error::Error for RestoreError {}
+impl std::error::Error for Error {}
 
-/// The store: every run, in memory, and the events of each already written.
-#[derive(Clone, Debug)]
-pub struct LocalWorld {
-    sim: SimWorld,
-    /// How many of each run's events the database holds.
-    written: BTreeMap<RunId, usize>,
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Error(error.to_string())
+    }
 }
 
-impl Default for LocalWorld {
-    fn default() -> Self {
-        Self::new()
+impl From<StoreError> for Error {
+    fn from(error: StoreError) -> Self {
+        Error(error.to_string())
     }
+}
+
+/// The Local World: one connection to a data directory's database.
+pub struct LocalWorld {
+    db: Connection,
+    config: Config,
+    limits: Limits,
+    /// When this World opened: a step started inline before it belongs to a
+    /// process that is gone.
+    booted_at: Timestamp,
 }
 
 impl LocalWorld {
-    /// Returns an empty store whose runs have the single-orchestrator spec
-    /// version.
-    pub fn new() -> Self {
-        LocalWorld {
-            sim: SimWorld::new(),
-            written: BTreeMap::new(),
-        }
-    }
-
-    /// Rebuilds the store from the documents [`SELECT_EVENTS`] reads and the
-    /// rows [`SELECT_IN_BAND`] reads.
-    pub fn restore(
-        events: impl IntoIterator<Item = String>,
-        in_band: impl IntoIterator<Item = (String, i64)>,
-    ) -> Result<Self, RestoreError> {
-        let mut read = Vec::new();
-        for doc in events {
-            let value = codec::decode(&doc).map_err(|error| RestoreError(error.to_string()))?;
-            let event: Event = serde_json::from_value(value)
-                .map_err(|error| RestoreError(format!("an event does not read: {error}")))?;
-            read.push(event);
-        }
-        // The order events were committed in: by time, then by their run's
-        // log.
-        read.sort_by(|a, b| {
-            (a.created_at, &a.run_id, a.event_id.slot()).cmp(&(
-                b.created_at,
-                &b.run_id,
-                b.event_id.slot(),
+    /// Opens a data directory, creating it and its database when missing,
+    /// and brings the database's schema up to date. `now` is the World's
+    /// clock as it opens.
+    pub fn open(config: Config, now: Timestamp) -> Result<Self, Error> {
+        std::fs::create_dir_all(&config.data_dir).map_err(|error| {
+            Error(format!(
+                "cannot create the data directory {}: {error}",
+                config.data_dir.display()
             ))
-        });
-        let mut written = BTreeMap::new();
-        for event in &read {
-            *written.entry(event.run_id.clone()).or_insert(0) += 1;
-        }
-        let in_band = in_band
-            .into_iter()
-            .map(|(run_id, count)| (RunId(run_id), count.max(0) as u64));
+        })?;
+        let db = Connection::open(config.data_dir.join(DATABASE_FILE_NAME))?;
+        db.execute_batch(&format!(
+            "PRAGMA busy_timeout = {BUSY_TIMEOUT_MS};
+             PRAGMA auto_vacuum = INCREMENTAL;
+             PRAGMA journal_size_limit = 67108864;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA secure_delete = ON;
+             PRAGMA foreign_keys = ON;"
+        ))?;
+        migrate(&db)?;
+        let limits = Limits {
+            max_events: config.max_events,
+            hook_retention_days: config.hook_retention_limit_days,
+        };
         Ok(LocalWorld {
-            sim: SimWorld::restore(SPEC_VERSION_SINGLE_ORCHESTRATOR, read, in_band),
-            written,
+            db,
+            config,
+            limits,
+            booted_at: now,
         })
     }
 
-    /// The capabilities the store declares: world-sim's.
+    /// The data directory.
+    pub fn data_dir(&self) -> &Path {
+        &self.config.data_dir
+    }
+
+    /// The capabilities world-local declares: the in-band fence, hook token
+    /// retention and forced hook claims. Its rate limits and locks need no
+    /// capability: the World decides them in its writes.
     pub fn capabilities(&self) -> Capabilities {
-        self.sim.capabilities()
-    }
-
-    /// Returns the live hook that holds `token`.
-    pub fn hook_by_token(&self, token: &str) -> Option<&Hook> {
-        self.sim.hook_by_token(token)
-    }
-
-    /// Returns every run.
-    pub fn runs(&self) -> impl Iterator<Item = Run> + '_ {
-        self.sim.runs()
-    }
-
-    /// Answers a World call made when the clock reads `now`, with the
-    /// statements that store what it changed. The host runs them before it
-    /// answers; when they fail, it rebuilds the store from the database.
-    pub fn call(
-        &mut self,
-        now: Timestamp,
-        call: WorldCall,
-    ) -> (Result<WorldResult, WorldError>, Vec<Statement>) {
-        if let WorldCall::StreamsWrite {
-            run_id,
-            name,
-            chunks,
-        } = &call
-        {
-            return (Ok(WorldResult::Done), stream_writes(run_id, name, chunks));
+        Capabilities {
+            in_band_fence: true,
+            hook_retention: true,
+            hook_force_claim: true,
+            ..Capabilities::default()
         }
-        // Other calls world-sim answers, refusing those it does not serve.
-        let run_id = match &call {
-            WorldCall::EventsCreate(input) => Some(input.run_id.clone()),
-            WorldCall::EventsCreateRun(input) => Some(input.run_id.clone()),
-            _ => None,
-        };
-        let result = self.sim.call(now, call);
-        let statements = match run_id {
-            Some(run_id) => self.writes(&run_id),
-            None => Vec::new(),
-        };
-        (result, statements)
     }
 
-    /// The statements that store a run after a write: its row, its new
-    /// events, its steps and waits, and the hooks and tokens of every run,
-    /// which a write to one run can change.
-    fn writes(&mut self, run_id: &RunId) -> Vec<Statement> {
-        let mut statements = Vec::new();
-        let events = self.sim.events(run_id);
-        let written = self.written.entry(run_id.clone()).or_insert(0);
-        if events.len() == *written {
-            return statements;
+    /// Answers a World call made when the World's clock reads `now`. Queue
+    /// calls and `runs.encryptionKey` are the host's: the Local World holds
+    /// no queue and encrypts nothing.
+    pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
+        match call {
+            WorldCall::RunsGet { run_id } => {
+                let row = self
+                    .store()
+                    .get_run(&run_id.0)
+                    .map_err(store_error)?
+                    .ok_or_else(|| errors::run_not_found(&run_id.0))?;
+                Ok(WorldResult::Run(Box::new(row.run)))
+            }
+            WorldCall::EventsList(input) => events::list(
+                &self.store(),
+                &self.limits,
+                &input.run_id.0,
+                input.cursor.as_deref(),
+                input.limit,
+            )
+            .map(WorldResult::Events)
+            .map_err(fail_error),
+            WorldCall::EventsGet { run_id, event_id } => {
+                let store = self.store();
+                let event = match event_id.slot() {
+                    Some(seq) => store.get_event_at(&run_id.0, seq).map_err(store_error)?,
+                    None => None,
+                };
+                let event = event.ok_or_else(|| {
+                    errors::world_error(
+                        404,
+                        "",
+                        format!("Event {event_id} in run {run_id} not found"),
+                    )
+                })?;
+                let in_band_count = store
+                    .get_run(&run_id.0)
+                    .map_err(store_error)?
+                    .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band);
+                Ok(WorldResult::Event(Box::new(EventResult {
+                    in_band_count,
+                    ..event_result(event)
+                })))
+            }
+            WorldCall::EventsCreateRun(input) => {
+                let input = create_run_input(input, self.config.spec_version);
+                self.create(now, input)
+                    .map(|result| WorldResult::Event(Box::new(result)))
+            }
+            WorldCall::EventsCreate(input) => self
+                .create(now, input)
+                .map(|result| WorldResult::Event(Box::new(result))),
+            WorldCall::StreamsWrite {
+                run_id,
+                name,
+                chunks,
+            } => {
+                self.write_stream(&run_id.0, &name, &chunks)
+                    .map_err(store_error)?;
+                Ok(WorldResult::Done)
+            }
+            other => Err(errors::unimplemented(method(&other))),
         }
-        let Some(run) = self.sim.run(run_id) else {
-            return statements;
+    }
+
+    /// The live hook that holds `token`, with its run's resume context.
+    pub fn hook_by_token(&self, token: &str) -> Result<Option<Hook>, Error> {
+        let store = self.store();
+        let Some(hook) = store.hook_by_token(token)? else {
+            return Ok(None);
         };
-        let seq = events
-            .iter()
-            .filter_map(|event| event.event_id.slot())
-            .max()
-            .unwrap_or(events.len() as u64);
-        statements.push(Statement {
-            sql: "INSERT INTO runs (run_id, tag, workflow_name, status, created_at, seq, seq_in_band, doc)
-                  VALUES (?, NULL, ?, ?, ?, ?, ?, ?)
-                  ON CONFLICT (run_id) DO UPDATE SET status = excluded.status, seq = excluded.seq,
-                  seq_in_band = excluded.seq_in_band, doc = excluded.doc",
-            params: vec![
-                text(&run.run_id.0),
-                text(&run.workflow_name),
-                text(&json_text(&run.status)),
-                SqlValue::Integer(run.created_at.0),
-                SqlValue::Integer(seq as i64),
-                SqlValue::Integer(run.in_band_count as i64),
-                text(&codec::encode_entity(to_json(&run))),
-            ],
-        });
-        for (index, event) in events.iter().enumerate().skip(*written) {
-            let seq = event.event_id.slot().unwrap_or(index as u64 + 1);
-            statements.push(Statement {
-                sql: "INSERT INTO events (run_id, seq, event_type, correlation_id, doc) VALUES (?, ?, ?, ?, ?)",
-                params: vec![
-                    text(&event.run_id.0),
-                    SqlValue::Integer(seq as i64),
-                    text(&json_text(&event.kind.event_type())),
-                    if event.correlation_id.is_empty() {
-                        SqlValue::Null
-                    } else {
-                        text(&event.correlation_id)
-                    },
-                    text(&codec::encode_event(to_json(event))),
-                ],
+        Ok(Some(events::with_context(&store, hook)?))
+    }
+
+    /// Prepares the runs a restart left behind, as world-local's `start()`
+    /// does, and returns the messages to queue. Each run of this World's own
+    /// tag that has not ended first has its steps that were running inline
+    /// in an earlier process released with a `step_retrying`; it then gets a
+    /// recovery message, followed by a wake of its own for each open wait
+    /// due within the queue's longest timer, as a backstop. It assumes no
+    /// other process runs workflows on this data directory and tag.
+    pub fn recovery(&mut self, now: Timestamp) -> Result<Vec<QueueMessage>, Error> {
+        let mut messages = Vec::new();
+        for run in self.active_runs()? {
+            self.release_orphaned_steps(now, &run)?;
+            let message = QueueMessage {
+                run_id: run.run_id.clone(),
+                workflow_name: run.workflow_name.clone(),
+                deployment_id: run.deployment_id.clone(),
+                run_spec_version: run.spec_version,
+                ..QueueMessage::default()
+            };
+            let waits = self.store().waits(&run.run_id.0)?;
+            messages.push(QueueMessage {
+                recovery: true,
+                ..message.clone()
             });
-            if event.kind.event_type() == EventType::HookDisposed {
-                statements.push(Statement {
-                    sql: "INSERT OR IGNORE INTO hook_disposals (hook_id, run_id, force_claimed_by) VALUES (?, ?, NULL)",
-                    params: vec![text(&event.correlation_id), text(&event.run_id.0)],
+            for wait in waits {
+                if wait.status != WaitStatus::Waiting {
+                    continue;
+                }
+                let resume_at = wait.resume_at.map_or(now.0, |at| at.0);
+                let Some(delay_s) = backstop_wake_delay_seconds(resume_at, now.0) else {
+                    continue;
+                };
+                messages.push(QueueMessage {
+                    not_before: Some(Timestamp(now.0 + delay_s * 1000)),
+                    idempotency_key: format!(
+                        "recovery-wait:{}:{}:{resume_at}",
+                        run.run_id, wait.wait_id
+                    ),
+                    ..message.clone()
                 });
             }
         }
-        *written = events.len();
-        statements.push(Statement {
-            sql: "DELETE FROM steps WHERE run_id = ?",
-            params: vec![text(&run_id.0)],
-        });
-        for step in self.sim.steps(run_id) {
-            statements.push(Statement {
-                sql: "INSERT INTO steps (run_id, step_id, created_at, doc) VALUES (?, ?, ?, ?)",
-                params: vec![
-                    text(&step.run_id.0),
-                    text(&step.step_id.0),
-                    SqlValue::Integer(step.created_at.0),
-                    text(&codec::encode_entity(to_json(step))),
-                ],
-            });
-        }
-        statements.push(Statement {
-            sql: "DELETE FROM waits WHERE run_id = ?",
-            params: vec![text(&run_id.0)],
-        });
-        for wait in self.sim.waits(run_id) {
-            statements.push(Statement {
-                sql: "INSERT INTO waits (run_id, wait_id, doc) VALUES (?, ?, ?)",
-                params: vec![
-                    text(&wait.run_id.0),
-                    text(&wait.wait_id),
-                    text(&codec::encode_entity(to_json(wait))),
-                ],
-            });
-        }
-        statements.push(Statement {
-            sql: "DELETE FROM hooks",
-            params: Vec::new(),
-        });
-        let mut hook_runs = BTreeMap::new();
-        for hook in self.sim.hooks() {
-            hook_runs.insert(hook.hook_id.clone(), hook);
-            statements.push(Statement {
-                sql: "INSERT INTO hooks (hook_id, run_id, token, tag, created_at, doc) VALUES (?, ?, ?, NULL, ?, ?)",
-                params: vec![
-                    text(&hook.hook_id.0),
-                    text(&hook.run_id.0),
-                    text(&hook.token),
-                    SqlValue::Integer(hook.created_at.0),
-                    text(&codec::encode_entity(to_json(hook))),
-                ],
-            });
-        }
-        statements.push(Statement {
-            sql: "DELETE FROM hook_tokens",
-            params: Vec::new(),
-        });
-        for (token, hook_id) in self.sim.token_owners() {
-            let Some(hook) = hook_runs.get(hook_id) else {
-                continue;
-            };
-            statements.push(Statement {
-                sql: "INSERT INTO hook_tokens (token, hook_id, run_id, retention_until) VALUES (?, ?, ?, ?)",
-                params: vec![
-                    text(token),
-                    text(&hook_id.0),
-                    text(&hook.run_id.0),
-                    hook.token_retention_until
-                        .map_or(SqlValue::Null, |until| SqlValue::Integer(until.0)),
-                ],
-            });
-        }
-        statements
+        Ok(messages)
     }
-}
 
-/// Returns the migrations a database at `PRAGMA user_version` still needs,
-/// as one script that ends by setting it to [`SCHEMA_VERSION`], or refuses
-/// a database a newer release migrated. The host runs it in a transaction.
-pub fn migration_script(user_version: usize) -> Result<String, RestoreError> {
-    if user_version > SCHEMA_VERSION {
-        return Err(RestoreError(format!(
-            "the workflow database was written by a newer version of world-local (schema {user_version}; this version knows schema {SCHEMA_VERSION})"
-        )));
+    /// Deletes this World's runs and everything they stored: a tagged
+    /// World's own tag, an untagged World's untagged runs. Other runs stay.
+    pub fn clear(&mut self) -> Result<(), Error> {
+        let tag = self.config.tag.clone();
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let runs = match tag {
+            Some(_) => "SELECT run_id FROM runs WHERE tag = ?1",
+            None => "SELECT run_id FROM runs WHERE tag IS NULL AND ?1 = ''",
+        };
+        let tag_key = tag.clone().unwrap_or_default();
+        for table in [
+            "events",
+            "steps",
+            "waits",
+            "hooks",
+            "hook_resumes",
+            "hook_disposals",
+            "hook_tokens",
+            "lock_calls",
+            "snapshots",
+            "stream_chunks",
+            "start_hook_rejections",
+        ] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE run_id IN ({runs})"),
+                [&tag_key],
+            )?;
+        }
+        tx.execute(
+            &format!("DELETE FROM runs WHERE run_id IN ({runs})"),
+            [&tag_key],
+        )?;
+        tx.execute("DELETE FROM rate_limits WHERE tag = ?", [&tag_key])?;
+        tx.execute("DELETE FROM locks WHERE tag = ?", [&tag_key])?;
+        tx.commit()?;
+        Ok(())
     }
-    let mut script: String = MIGRATIONS[user_version..].concat();
-    script.push_str(&format!("PRAGMA user_version = {SCHEMA_VERSION};"));
-    Ok(script)
-}
 
-fn stream_writes(run_id: &RunId, name: &str, chunks: &[Payload]) -> Vec<Statement> {
-    chunks
-        .iter()
-        .map(|chunk| Statement {
-            sql: "INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof)
-                  VALUES (?, (SELECT COALESCE(MAX(idx), -1) + 1 FROM stream_chunks WHERE name = ?), ?, NULL, ?, 0)",
-            params: vec![
-                text(name),
-                text(name),
-                text(&run_id.0),
-                SqlValue::Blob(chunk.0.clone()),
-            ],
+    /// One `events.create` in its own transaction.
+    fn create(
+        &mut self,
+        now: Timestamp,
+        input: EventsCreateInput,
+    ) -> Result<EventResult, WorldError> {
+        let EventsCreateInput {
+            run_id,
+            event,
+            options,
+        } = input;
+        let params = Params {
+            in_band: options.in_band_count.is_some(),
+            expected_seq_in_band: options.in_band_count,
+            occurred_at: event.occurred_at,
+            event_count: options.event_count,
+            resume_id: options.resume_id,
+            resume_payload_digest: options.resume_payload_digest,
+        };
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| store_error(error.into()))?;
+        let ctx = Ctx {
+            store: Store {
+                db: &tx,
+                tag: self.config.tag.as_deref(),
+            },
+            now,
+            limits: &self.limits,
+        };
+        let outcome = events::create(&ctx, &run_id.0, event, &params);
+        let in_band_count = match &outcome {
+            Ok(_) => ctx
+                .store
+                .get_run(&run_id.0)
+                .map_err(store_error)?
+                .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
+            Err(_) => 0,
+        };
+        let created = match outcome {
+            Ok(created) => created,
+            Err(Fail::Recorded(error)) => {
+                tx.commit().map_err(|error| store_error(error.into()))?;
+                return Err(error);
+            }
+            Err(Fail::Refuse(error)) => return Err(error),
+            Err(Fail::Store(error)) => return Err(store_error(error)),
+        };
+        tx.commit().map_err(|error| store_error(error.into()))?;
+        let Created {
+            event,
+            run,
+            step,
+            hook,
+            wait,
+            step_created,
+            max_events,
+            lock_handoffs,
+            events,
+            more_events,
+        } = created;
+        let Some(event) = event else {
+            return Err(errors::run_already_started(&run_id.0));
+        };
+        Ok(EventResult {
+            event,
+            events,
+            more_events,
+            run: run.map(|run| Run {
+                in_band_count,
+                ..run
+            }),
+            step,
+            hook,
+            wait,
+            step_created,
+            in_band_count,
+            max_events,
+            lock_handoffs,
+            lock_tick: None,
         })
-        .collect()
+    }
+
+    /// Appends chunks to a stream, as world-local's streamer does: indexes
+    /// continue from the stream's last chunk, nothing is appended after its
+    /// end, and the stream of a run whose data was deleted is ended instead.
+    fn write_stream(
+        &mut self,
+        run_id: &str,
+        name: &str,
+        chunks: &[Payload],
+    ) -> Result<(), StoreError> {
+        let tag = self.config.tag.as_deref();
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ended: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM stream_chunks WHERE name = ? AND eof = 1)",
+            [name],
+            |row| row.get(0),
+        )?;
+        if !ended {
+            let purged = Store { db: &tx, tag }
+                .get_run_any_tag(run_id)?
+                .is_some_and(|row| row.run.expired_at.is_some());
+            let mut next: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(idx), -1) + 1 FROM stream_chunks WHERE name = ?",
+                [name],
+                |row| row.get(0),
+            )?;
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, ?, ?, ?, ?, ?)",
+            )?;
+            if purged {
+                insert.execute(params![name, next, run_id, tag, Vec::<u8>::new(), true])?;
+            } else {
+                for chunk in chunks {
+                    insert.execute(params![name, next, run_id, tag, chunk.0, false])?;
+                    next += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every run of this World's own tag that has not ended, oldest first.
+    fn active_runs(&self) -> Result<Vec<Run>, Error> {
+        let mut select = self.db.prepare(
+            "SELECT doc, seq, seq_in_band FROM runs
+             WHERE (tag = ?1 OR (tag IS NULL AND ?1 IS NULL)) AND status IN ('pending', 'running')
+             ORDER BY created_at, run_id",
+        )?;
+        let rows: Vec<(String, i64, i64)> = select
+            .query_map([&self.config.tag], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.into_iter()
+            .map(|row| Ok(store::run_row(row)?.run))
+            .collect()
+    }
+
+    /// `releaseOrphanedSteps`: a running step whose latest start ran inline
+    /// before this World opened belongs to a process that is gone, so it gets
+    /// a `step_retrying` and the run's next delivery runs it again.
+    fn release_orphaned_steps(&mut self, now: Timestamp, run: &Run) -> Result<(), Error> {
+        let run_id = run.run_id.0.as_str();
+        let mut orphaned = Vec::new();
+        for step in self.store().steps(run_id)? {
+            if step.status != Status::Running {
+                continue;
+            }
+            let started = latest_start(&self.db, run_id, &step.step_id.0)?;
+            if started.is_some_and(|(inline, at)| inline && at < self.booted_at) {
+                orphaned.push(step.step_id.0);
+            }
+        }
+        // The run's own version, so a reader of an older run never meets an
+        // event stamped above what it supports.
+        let spec_version = run
+            .spec_version
+            .clamp(SPEC_VERSION_LEGACY, events::SPEC_VERSION_MAX_SUPPORTED);
+        for step_id in orphaned {
+            let input = EventsCreateInput {
+                run_id: run.run_id.clone(),
+                event: NewEvent {
+                    kind: EventKind::StepRetrying(StepResultData {
+                        error: Some(Payload(ORPHANED_STEP_ERROR.to_vec())),
+                        ..StepResultData::default()
+                    }),
+                    correlation_id: step_id,
+                    occurred_at: None,
+                    spec_version,
+                },
+                options: Default::default(),
+            };
+            // A step another process moved on meanwhile is left as it is.
+            if let Err(error) = self.create(now, input)
+                && error.code != WorldErrorCode::Conflict
+            {
+                return Err(Error(error.message));
+            }
+        }
+        Ok(())
+    }
+
+    fn store(&self) -> Store<'_> {
+        Store {
+            db: &self.db,
+            tag: self.config.tag.as_deref(),
+        }
+    }
 }
 
-fn text(value: &str) -> SqlValue {
-    SqlValue::Text(value.to_owned())
+/// Brings the database's schema up to world-local's in one transaction,
+/// refusing a database a newer release migrated.
+fn migrate(db: &Connection) -> Result<(), Error> {
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    let migrated = (|| {
+        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let version = version.max(0) as usize;
+        if version > SCHEMA_VERSION {
+            return Err(Error(format!(
+                "the workflow database was written by a newer version of world-local (schema {version}; this version knows schema {SCHEMA_VERSION})"
+            )));
+        }
+        for migration in &MIGRATIONS[version..] {
+            db.execute_batch(migration)?;
+        }
+        db.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+        Ok(())
+    })();
+    match migrated {
+        Ok(()) => db.execute_batch("COMMIT").map_err(Error::from),
+        Err(error) => {
+            let _ = db.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
 }
 
-fn to_json(value: &impl serde::Serialize) -> Value {
-    serde_json::to_value(value).expect("protocol types serialize")
+/// The `events.create` an `events.createRun` makes, stamping the run with
+/// the World's spec version.
+fn create_run_input(input: EventsCreateRunInput, spec_version: u32) -> EventsCreateInput {
+    let EventsCreateRunInput {
+        run_id,
+        data,
+        from_run_started,
+    } = input;
+    let kind = if from_run_started {
+        EventKind::RunStarted(Some(data))
+    } else {
+        EventKind::RunCreated(data)
+    };
+    EventsCreateInput {
+        run_id,
+        event: NewEvent {
+            kind,
+            correlation_id: String::new(),
+            occurred_at: None,
+            spec_version,
+        },
+        options: Default::default(),
+    }
 }
 
-/// A unit enum's JSON name, such as a status's.
-fn json_text(value: &impl serde::Serialize) -> String {
-    match to_json(value) {
-        Value::String(text) => text,
-        other => other.to_string(),
+/// Whether a step's latest `step_started` ran inline, and when it was
+/// written.
+fn latest_start(
+    db: &Connection,
+    run_id: &str,
+    step_id: &str,
+) -> Result<Option<(bool, Timestamp)>, Error> {
+    let doc: Option<String> = db
+        .query_row(
+            "SELECT doc FROM events INDEXED BY events_by_correlation
+             WHERE run_id = ? AND correlation_id = ? AND event_type = 'step_started'
+             ORDER BY seq DESC LIMIT 1",
+            [run_id, step_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(doc) = doc else {
+        return Ok(None);
+    };
+    let event = store::decode_event(&doc)?;
+    let inline = matches!(&event.kind, EventKind::StepStarted(data) if data.inline);
+    Ok(Some((inline, event.created_at)))
+}
+
+/// `backstopWakeDelaySeconds`: the delay of a recovered wait's wake, or
+/// `None` past the queue's longest timer.
+fn backstop_wake_delay_seconds(resume_at: i64, now: i64) -> Option<i64> {
+    let delay = (resume_at - now).max(0);
+    (delay <= MAX_TIMER_MS).then(|| (delay + 999) / 1000)
+}
+
+fn event_result(event: Event) -> EventResult {
+    EventResult {
+        event,
+        events: Vec::new(),
+        more_events: false,
+        run: None,
+        step: None,
+        hook: None,
+        wait: None,
+        step_created: false,
+        in_band_count: 0,
+        max_events: None,
+        lock_handoffs: Vec::new(),
+        lock_tick: None,
+    }
+}
+
+fn store_error(error: StoreError) -> WorldError {
+    errors::internal(format!("world-local: {error}"))
+}
+
+fn fail_error(fail: Fail) -> WorldError {
+    match fail {
+        Fail::Refuse(error) | Fail::Recorded(error) => error,
+        Fail::Store(error) => store_error(error),
+    }
+}
+
+fn method(call: &WorldCall) -> &'static str {
+    match call {
+        WorldCall::RunsGet { .. } => "runs.get",
+        WorldCall::EventsList(_) => "events.list",
+        WorldCall::EventsGet { .. } => "events.get",
+        WorldCall::EventsCreateRun(_) => "events.createRun",
+        WorldCall::EventsCreate(_) => "events.create",
+        WorldCall::EventsCreateBatch(_) => "events.createBatch",
+        WorldCall::Queue(_) => "queue.queue",
+        WorldCall::QueueLockTick { .. } => "queue.lockTick",
+        WorldCall::LocksTick(_) => "locks.tick",
+        WorldCall::QueueBatch { .. } => "queue.queueBatch",
+        WorldCall::EncryptionKey { .. } => "runs.encryptionKey",
+        WorldCall::StreamsWrite { .. } => "streams.writeMulti",
     }
 }

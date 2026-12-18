@@ -27,9 +27,13 @@ run of the Workflow SDK's e2e suite check the core from Go.
 - `crates/world-vercel`: a sans-IO client of Vercel's World, a port of
   `@workflow/world-vercel`'s HTTP wire answering the protocol's World
   calls. It builds requests and reads responses; the host sends them.
-- `crates/world-local`: world-sim's store persisted in `@workflow/world-local`'s
-  SQLite schema (`world.db`), so the SDK's web UI reads its runs. It turns
-  each World call into the SQL statements that store it; the host runs them.
+- `crates/world-local`: the Workflow SDK's Local World, a port of
+  `@workflow/world-local`'s storage on SQLite (`world.db` in its data
+  directory, in world-local's schema and documents, so the SDK's web UI
+  reads its runs). It does I/O: each write is one SQLite transaction that
+  decides it as world-local does, locks and rate limits included. The host
+  holds the queue and queues the runs `LocalWorld::recovery` returns after
+  a restart.
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
   the core, devalue (`workflow::devalue`), and the `local`, `testing` and
