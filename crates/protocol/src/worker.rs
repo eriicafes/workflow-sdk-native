@@ -27,7 +27,10 @@
 //!                            can make no progress, sending Commands as it goes
 //!                            (each answered at once by a CommandReply), then
 //!                            answer Yield
-//!         RunStep(step)   => SDK calls the step function, answer StepCompleted
+//!         AwaitSteps(new) => SDK starts each new step function alongside those
+//!                            already running, then answers StepsCompleted
+//!                            once at least one has returned, or Woke at
+//!                            `until` or when the run's log grows
 //!         Done{outcome}   => resume the parent's hook if asked, then
 //!                            acknowledge or redeliver the message; stop
 //!     }
@@ -167,9 +170,21 @@ pub enum Next {
     },
     /// Workflow code to run. The host answers with [`HostInput::Yield`].
     Activate(Activation),
-    /// A step function to call. The host answers with
-    /// [`HostInput::StepCompleted`].
-    RunStep(StepInvocation),
+    /// Step functions to run. The host starts each step in `start`
+    /// alongside the steps it already runs for the machine, then waits until
+    /// at least one of them returns, and answers with
+    /// [`HostInput::StepsCompleted`] holding every step that returned. It
+    /// answers [`HostInput::Woke`] instead when `until` passes first, or
+    /// sooner when it learns the run's log grew; the steps run on, and a
+    /// step that returns meanwhile is held for the next `AwaitSteps`. Step
+    /// code sends its commands with [`StepCommand`] while it runs.
+    AwaitSteps {
+        /// The steps to start.
+        start: Vec<StepInvocation>,
+        /// When the machine goes on without a step returning, if ever.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<Timestamp>,
+    },
     /// Nothing to do before `until`. The host waits, then answers with
     /// [`HostInput::Woke`]; it may answer sooner when it learns the run's
     /// log grew.
@@ -260,10 +275,10 @@ pub enum HostInput {
         /// Where it stopped.
         result: WorkflowYield,
     },
-    /// The step function returned.
-    StepCompleted {
-        /// How the attempt ended.
-        outcome: StepOutcome,
+    /// Step functions returned.
+    StepsCompleted {
+        /// The steps that returned since the last answer, at least one.
+        completed: Vec<StepCompletion>,
     },
     /// The wait is over.
     Woke {
@@ -717,6 +732,28 @@ pub struct StepInvocation {
     pub started_at: Timestamp,
     /// Reports that the orchestrator runs the attempt inline.
     pub inline: bool,
+}
+
+/// A step attempt that returned.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StepCompletion {
+    /// The step.
+    pub step_id: StepId,
+    /// How the attempt ended.
+    pub outcome: StepOutcome,
+}
+
+/// A command step code sends while its step runs, naming the step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StepCommand {
+    /// The running step.
+    pub step_id: StepId,
+    /// The command.
+    pub command: Command,
 }
 
 /// How a step attempt ended.

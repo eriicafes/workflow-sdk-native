@@ -834,11 +834,18 @@ const writeHook = (v, e, eventCount, inBandCount, answer) => {
 const INLINE_SOURCE = '@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js';
 const inlineStart = (fields = {}) => deliveryStart({ limits: {}, ...fields });
 const inlineStarted = (id, at = NOW) => createdEvents[id] = event('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, at, id);
-const runStep = (id, attempt, startedAt, inline = true) => ({
-  type: 'runStep', run: runInfo(),
-  stepId: id, stepName: STEP, input: b64(STEP_INPUT), attempt, maxAttempts: 3, startedAt, inline,
-});
-const stepOutcome = (v, outcome) => { v.script.push({ send: { now: v.now, input: { type: 'stepCompleted', outcome } } }); };
+// The host starts the step, and answers once it returns.
+let awaitedStep;
+const runStep = (id, attempt, startedAt, inline = true) => {
+  awaitedStep = id;
+  return {
+    type: 'awaitSteps',
+    start: [{ run: runInfo(), stepId: id, stepName: STEP, input: b64(STEP_INPUT), attempt, maxAttempts: 3, startedAt, inline }],
+  };
+};
+const stepOutcome = (v, outcome) => {
+  v.script.push({ send: { now: v.now, input: { type: 'stepsCompleted', completed: [{ stepId: awaitedStep, outcome }] } } });
+};
 // Writes the inline batch of `steps`: inline ones started, the rest created.
 const declareInline = (v, steps, eventCount, inBandCount) => {
   const events = steps.map(([id, inline]) => inline
@@ -889,6 +896,130 @@ const writeOutcome = (v, e, eventCount, inBandCount, options = {}) => {
   v.command(schedule(), scheduled(s2));
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (inlineSlots); ${GW} runtime_test.go TestFlowRunsTheFirstStepsInlineAndQueuesTheRest`);
+}
+
+// Inline steps run at the same time, and the workflow replays as each returns.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-inline-parallel', 'inline steps run at the same time: the workflow replays as soon as one returns, while the other still runs', inlineStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true], [s2, true]], 2, 2);
+  v.expect({ type: 'awaitSteps', start: [runStep(s1, 1, NOW).start[0], runStep(s2, 1, NOW).start[0]] });
+  awaitedStep = s1;
+  stepOutcome(v, { type: 'completed', output: b64('[1]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]') }, s1), 4, 4);
+  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  v.expect({ type: 'awaitSteps', start: [] });
+  awaitedStep = s2;
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s2), 5, 5);
+  v.expect(activation(
+    { type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } },
+    { type: 'resolveStep', at: NOW, stepId: s2, result: { ok: b64('[2]') } },
+  ));
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  completeRun(v, 6, 6);
+  v.write(`${INLINE_SOURCE} (runInlineSteps; inline-steps-in-flight.ts in vercel/workflow main)`);
+}
+
+// A run that ends while an inline step runs waits for the step before it acknowledges.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-inline-race', 'a run that ends while an inline step still runs, as a race loser, waits for the step and records its outcome before the delivery acknowledges', inlineStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true], [s2, true]], 2, 2);
+  v.expect({ type: 'awaitSteps', start: [runStep(s1, 1, NOW).start[0], runStep(s2, 1, NOW).start[0]] });
+  awaitedStep = s1;
+  stepOutcome(v, { type: 'completed', output: b64('[1]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]') }, s1), 4, 4);
+  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'completed', output: b64('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
+  const [c] = v.effects(call.create(end, 5, 5));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW), 6));
+  v.expect({ type: 'awaitSteps', start: [] });
+  awaitedStep = s2;
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s2), 6, 6);
+  v.done({ type: 'ack' });
+  v.write(`${INLINE_SOURCE} (drainInline: every running body settles and writes its outcome before the delivery acknowledges); @workflow/world-local events-storage.js (a running step may still finish on a terminal run)`);
+}
+
+// A wait that falls due while an inline step runs reaches the workflow.
+{
+  const [s, w] = idsOf('step', 'wait');
+  const resumeAt = NOW + 5000;
+  const v = new Vector('orchestrator-inline-timer', 'a wait that falls due while an inline step runs is completed and replayed without waiting for the step', inlineStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s));
+  v.command(sleep(resumeAt), waitScheduled(w));
+  v.yield({ type: 'blocked' });
+  queued(v, v.effects(timer(w, resumeAt)));
+  const events = [
+    newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s),
+    newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w),
+  ];
+  const [b] = v.effects(call.batch(events, 2, 2));
+  v.reply(b, batchResult([inlineStarted(s), event('wait_created', events[1].data, NOW, w)], 3));
+  v.expect({ ...runStep(s, 1, NOW), until: resumeAt });
+  v.woke(resumeAt);
+  const [c] = v.effects(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
+  v.reply(c, eventResult(waitCompleted(w, resumeAt, resumeAt), 5));
+  v.expect(activation({ type: 'fireWait', at: resumeAt, waitId: w }));
+  v.command(schedule(), scheduled(s));
+  v.command(sleep(resumeAt), waitScheduled(w));
+  v.yield({ type: 'completed', output: b64('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, resumeAt);
+  const [e] = v.effects(call.create(end, 5, 5));
+  v.reply(e, eventResult(event('run_completed', end.data, resumeAt), 6));
+  v.expect({ type: 'awaitSteps', start: [] });
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, resumeAt), 6, 6);
+  v.done({ type: 'ack' });
+  v.write(`${INLINE_SOURCE} (awaitInlineProgress: armTimers, then wake for a settled body, a due timer or another writer's event)`);
+}
+
+// A hook payload another writer records while an inline step runs reaches the workflow.
+{
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-inline-hook', "a hook payload recorded while an inline step runs is read and replayed without waiting for the step, which the workflow then abandons", inlineStart());
+  const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
+  read(v, {}, before, 3);
+  v.expect(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s, true]], 3, 3);
+  v.expect(runStep(s, 1, NOW));
+  v.woke(NOW + 10, true);
+  read(v, {}, [...before, createdEvents[s], hookReceived(h, t, '[5]', NOW + 5)], 5, false);
+  v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW + 5, hookId: h, payload: b64('[5]') }));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'completed', output: b64('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
+  const [e] = v.effects(call.create(end, 5, 5));
+  v.reply(e, eventResult(event('run_completed', end.data, NOW + 10), 6));
+  v.expect({ type: 'awaitSteps', start: [] });
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, NOW + 10), 6, 6);
+  v.done({ type: 'ack' });
+  v.write(`${INLINE_SOURCE} (awaitInlineProgress); inline-step-abort.runtime.test.ts (a hook wins a race against a running inline step)`);
 }
 
 // A step the workflow asks to run inline does, past the orchestrator's window.

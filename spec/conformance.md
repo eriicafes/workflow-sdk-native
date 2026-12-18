@@ -68,6 +68,8 @@ delivery in order:
 - `send` holds a `HostMessage` to feed it.
 - `command` and `reply` hold a `Command` the SDK sends while the workflow
   runs and the `CommandReply` the machine must answer with.
+- `stepCommand` and `reply` hold a `StepCommand` step code sends while its
+  step runs and the `CommandReply` the machine must answer with.
 
 A script ends with the `done` the delivery ends with. Its runs are not
 encrypted, so every payload the core writes is the same bytes in every

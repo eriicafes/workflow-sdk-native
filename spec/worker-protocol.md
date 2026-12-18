@@ -32,8 +32,12 @@ loop:
                            machine.send(EffectCompleted{id, result})
     Activate(act)     -> sdk.activate(act)             // may call machine.command(..)
                          machine.send(Yield{result})
-    RunStep(step)     -> outcome = sdk.run_step(step)
-                         machine.send(StepCompleted{outcome})
+    AwaitSteps{start, until}
+                      -> start each step in `start` beside the steps
+                         already running; wait until at least one returns
+                         machine.send(StepsCompleted{completed})
+                         or, at `until` or when the run's log grows first
+                         machine.send(Woke{logGrew})   // steps run on
     Wait{until}       -> sleep until `until`, or less when the run's log
                          grows (another writer's event)
                          machine.send(Woke{logGrew})
@@ -64,14 +68,15 @@ functions from a module with no imports. One session holds one delivery:
 | `wfn_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
 | `wfn_delivery_send(session, input, len)` | Answers with a `HostMessage`. |
 | `wfn_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while an `Activate` is outstanding. |
+| `wfn_delivery_step_command(session, input, len)` | Answers a `StepCommand` with its `CommandReply`, while the step it names runs. |
 | `wfn_delivery_next(session)` | Writes the current `Next` again. |
 | `wfn_delivery_output(session)`, `wfn_delivery_output_len(session)` | The output of the last call. |
 | `wfn_delivery_free(session)` | Frees the session. |
 | `wfn_alloc(len)`, `wfn_free(ptr, len)` | wasm only: memory for the host's input. |
 
 - `start`, `send` and `next` write the machine's `Next` to the output when
-  they succeed, so each answer costs one call. `command` writes the
-  `CommandReply`.
+  they succeed, so each answer costs one call. `command` and
+  `step_command` write the `CommandReply`.
 - Every call returns a status: 0 succeeded, 1 the input did not decode, 2
   the machine refused the message (`ProtocolError`), 3 the call was out of
   order or its arguments invalid, 4 the core panicked. On 1 to 3 the output
@@ -368,13 +373,35 @@ passed since the delivery began. `never` always queues.
 
 An inline step's first `step_started{attempt: 1, inline: true}`, with its
 name, workflow and input, creates it, in the batch with the pass's other
-declarations; there is no `step_created`. The core sends `RunStep{inline:
-true}` and writes the outcome as a step delivery does (see Step deliveries):
-`step_completed`, `step_failed` (with `afterStepBody`), or `step_retrying`
-with the orchestrator's message ID as `creatorMessageId`. After each write
-the orchestrator replays, so the workflow takes the result in the same
-delivery. A retry hands the step to step deliveries for good: the
-orchestrator queues its next attempt's message, `notBefore` the retry time.
+declarations; there is no `step_created`. A pass's inline steps run in
+parallel, as the SDK runs them: the core sends `AwaitSteps{start}` with the
+steps to start (each with `inline: true`), and the host runs them beside the
+steps already running and answers `StepsCompleted` with every outcome it
+has, at least one. `AwaitSteps{start: []}` waits on the running steps
+alone. While they run the workflow still reacts to the rest of the run, as
+the SDK's `awaitInlineProgress` does: before it waits the core arms the
+timers it owns, as it would were the delivery ending, and sets `until` to
+when the run's next wait falls due. The host answers `Woke` at `until`, or
+with `logGrew` as soon as it learns another writer added to the run's log
+(a hook payload, a cancellation). The core then reads the log again when it
+grew and replays with the steps still running; that pass may complete the
+run or start more steps. A step that returns while the machine is not
+awaiting is held for the next `AwaitSteps`. The core writes each outcome as a step delivery does (see Step
+deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
+`step_retrying` with the orchestrator's message ID as `creatorMessageId`.
+Once a reply's outcomes are written the orchestrator replays, so the
+workflow takes the results in the same delivery, and the next pass's steps
+start while the others still run; the slots count the running steps. A
+retry hands the step to step deliveries for good: the orchestrator queues
+its next attempt's message, `notBefore` the retry time.
+
+When the delivery ends while steps still run (the run completed, failed or
+was cancelled, or the delivery stops), the core waits for them with
+`AwaitSteps{start: []}` and no `until`, and writes each outcome as it
+returns, without replaying, as the SDK's `drainInline` lets every running
+body write its own: a World takes a running step's result on a run that
+has ended. A retry queues no message then, and a write the World refuses
+leaves the delivery's end as it was. Then it returns `Done`.
 
 A step the log shows started inline, without a result and never retried (a
 stopped delivery left it), runs again in the next orchestrator: the core
@@ -789,7 +816,7 @@ knows them without the workflow.
    unregistered step gets `step_failed` without starting.
 5. Append `step_started` with the attempt (and on the first attempt
    `stepCreatedAt`, from the message or from a log the delivery read), then
-   `RunStep` with the input, opened from its envelope. `startedAt` is the
+   `AwaitSteps` with the step's input, opened from its envelope. `startedAt` is the
    first attempt's start as the log shows it, else this `step_started`'s.
    The step's run carries the run's `startedAt`, or the delivery's `now`
    when the run has none, and its `rootRunId`.
@@ -820,8 +847,9 @@ has a key, and compressed from spec version 5.
 
 Step code talks to the World without the core, except for attributes:
 
-- **Attributes.** Step code sends `SetAttributes` while its `RunStep` is
-  outstanding, in a step delivery or an orchestrator's inline step. The core
+- **Attributes.** Step code sends `SetAttributes` as a `StepCommand` with
+  its step ID while it runs, in a step delivery or an orchestrator's inline
+  step (`wfn_delivery_step_command`); several steps may send them at once. The core
   checks the changes as for the workflow, without the run's existing keys,
   and answers `Rejected{message}` or `Call{call}`: the out-of-band
   `events.create` of `attr_set{changes, writer: {type: step, stepId,
@@ -835,7 +863,7 @@ Step code talks to the World without the core, except for attributes:
   in unpadded base64url>` for a namespace; each chunk is one frame, a 4-byte
   big-endian length and the value in the payload envelope. Chunks carry no
   idempotency key, so a retried attempt writes its chunks again. The SDK
-  finishes a step's stream writes before it sends `StepCompleted`, waiting
+  finishes a step's stream writes before it sends `StepsCompleted`, waiting
   at most 30 seconds. Workflow code writes no streams: it holds stream names
   and hands them to steps.
 - **Cancellation.** A step's attempt runs to its end: the SDK gives step code

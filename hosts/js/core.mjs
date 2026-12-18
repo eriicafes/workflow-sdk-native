@@ -69,6 +69,12 @@ export class Session {
     return this.call(this.instance.exports.wfn_delivery_command, bytes);
   }
 
+  // Answers a StepCommand a running step sent with its encoded
+  // CommandReply.
+  stepCommand(bytes) {
+    return this.call(this.instance.exports.wfn_delivery_step_command, bytes);
+  }
+
   free() {
     this.instance.exports.wfn_delivery_free(this.handle);
   }

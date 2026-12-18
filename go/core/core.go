@@ -45,7 +45,7 @@ type Instance struct {
 	module api.Module
 	memory api.Memory
 	fns    struct {
-		version, new, start, send, command, next, output, outputLen, free, alloc, dealloc api.Function
+		version, new, start, send, command, stepCommand, next, output, outputLen, free, alloc, dealloc api.Function
 	}
 	// input is a buffer in the module's memory that inputs are written to,
 	// grown as needed.
@@ -62,17 +62,18 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 	}
 	instance := &Instance{module: module, memory: module.Memory(), stack: make([]uint64, 3)}
 	for name, fn := range map[string]*api.Function{
-		"wfn_protocol_version":    &instance.fns.version,
-		"wfn_delivery_new":        &instance.fns.new,
-		"wfn_delivery_start":      &instance.fns.start,
-		"wfn_delivery_send":       &instance.fns.send,
-		"wfn_delivery_command":    &instance.fns.command,
-		"wfn_delivery_next":       &instance.fns.next,
-		"wfn_delivery_output":     &instance.fns.output,
-		"wfn_delivery_output_len": &instance.fns.outputLen,
-		"wfn_delivery_free":       &instance.fns.free,
-		"wfn_alloc":               &instance.fns.alloc,
-		"wfn_free":                &instance.fns.dealloc,
+		"wfn_protocol_version":      &instance.fns.version,
+		"wfn_delivery_new":          &instance.fns.new,
+		"wfn_delivery_start":        &instance.fns.start,
+		"wfn_delivery_send":         &instance.fns.send,
+		"wfn_delivery_command":      &instance.fns.command,
+		"wfn_delivery_step_command": &instance.fns.stepCommand,
+		"wfn_delivery_next":         &instance.fns.next,
+		"wfn_delivery_output":       &instance.fns.output,
+		"wfn_delivery_output_len":   &instance.fns.outputLen,
+		"wfn_delivery_free":         &instance.fns.free,
+		"wfn_alloc":                 &instance.fns.alloc,
+		"wfn_free":                  &instance.fns.dealloc,
 	} {
 		if *fn = module.ExportedFunction(name); *fn == nil {
 			module.Close(ctx)
@@ -140,6 +141,12 @@ func (s *Session) Send(ctx context.Context, message []byte) ([]byte, error) {
 // outstanding, and returns the encoded CommandReply.
 func (s *Session) Command(ctx context.Context, command []byte) ([]byte, error) {
 	return s.call(ctx, s.instance.fns.command, command)
+}
+
+// StepCommand answers a StepCommand a running step sent, and returns the
+// encoded CommandReply.
+func (s *Session) StepCommand(ctx context.Context, command []byte) ([]byte, error) {
+	return s.call(ctx, s.instance.fns.stepCommand, command)
 }
 
 // Free frees the session.

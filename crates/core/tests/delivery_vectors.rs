@@ -13,19 +13,19 @@ use serde::{Deserialize, Serialize};
 use workflow_native_core::delivery::Delivery;
 use workflow_native_core::envelope;
 use workflow_native_core::protocol::worker::{
-    Command, CommandReply, DeliveryStart, HostMessage, Next,
+    Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
 };
 
 #[derive(Deserialize)]
 struct Vector {
     name: String,
     start: DeliveryStart,
-    script: Vec<Step>,
+    script: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Step {
+enum Entry {
     Expect {
         expect: Next,
     },
@@ -34,6 +34,11 @@ enum Step {
     },
     Command {
         command: Command,
+        reply: CommandReply,
+    },
+    StepCommand {
+        #[serde(rename = "stepCommand")]
+        step_command: StepCommand,
         reply: CommandReply,
     },
 }
@@ -72,19 +77,28 @@ fn play(vector: &Vector) {
     let mut delivery = Delivery::start(vector.start.clone());
     for (index, step) in vector.script.iter().enumerate() {
         match step {
-            Step::Expect { expect } => {
+            Entry::Expect { expect } => {
                 assert_eq!(
                     opened(&delivery.next()),
                     opened(expect),
                     "{name}: step {index}"
                 )
             }
-            Step::Send { send } => delivery
+            Entry::Send { send } => delivery
                 .send(send.clone())
                 .unwrap_or_else(|error| panic!("{name}: step {index}: {error}")),
-            Step::Command { command, reply } => {
+            Entry::Command { command, reply } => {
                 let got = delivery
                     .command(command.clone())
+                    .unwrap_or_else(|error| panic!("{name}: step {index}: {error}"));
+                assert_eq!(opened(&got), opened(reply), "{name}: step {index}");
+            }
+            Entry::StepCommand {
+                step_command,
+                reply,
+            } => {
+                let got = delivery
+                    .step_command(step_command.clone())
                     .unwrap_or_else(|error| panic!("{name}: step {index}: {error}"));
                 assert_eq!(opened(&got), opened(reply), "{name}: step {index}");
             }
@@ -93,7 +107,7 @@ fn play(vector: &Vector) {
     assert!(
         matches!(
             vector.script.last(),
-            Some(Step::Expect {
+            Some(Entry::Expect {
                 expect: Next::Done { .. }
             })
         ),

@@ -933,8 +933,8 @@ type HostInput struct {
 	EffectCompleted *HostInputEffectCompleted `cbor:"-"`
 	// The workflow ran as far as it could.
 	Yield *HostInputYield `cbor:"-"`
-	// The step function returned.
-	StepCompleted *HostInputStepCompleted `cbor:"-"`
+	// Step functions returned.
+	StepsCompleted *HostInputStepsCompleted `cbor:"-"`
 	// The wait is over.
 	Woke *HostInputWoke `cbor:"-"`
 }
@@ -952,11 +952,11 @@ func (u HostInput) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*HostInputYield
 		}{"yield", u.Yield})
-	case u.StepCompleted != nil:
+	case u.StepsCompleted != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
-			*HostInputStepCompleted
-		}{"stepCompleted", u.StepCompleted})
+			*HostInputStepsCompleted
+		}{"stepsCompleted", u.StepsCompleted})
 	case u.Woke != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -980,9 +980,9 @@ func (u *HostInput) UnmarshalCBOR(data []byte) error {
 	case "yield":
 		u.Yield = new(HostInputYield)
 		return decoding.Unmarshal(data, u.Yield)
-	case "stepCompleted":
-		u.StepCompleted = new(HostInputStepCompleted)
-		return decoding.Unmarshal(data, u.StepCompleted)
+	case "stepsCompleted":
+		u.StepsCompleted = new(HostInputStepsCompleted)
+		return decoding.Unmarshal(data, u.StepsCompleted)
 	case "woke":
 		u.Woke = new(HostInputWoke)
 		return decoding.Unmarshal(data, u.Woke)
@@ -1002,9 +1002,9 @@ type HostInputYield struct {
 	Result WorkflowYield `cbor:"result"`
 }
 
-type HostInputStepCompleted struct {
-	// How the attempt ended.
-	Outcome StepOutcome `cbor:"outcome"`
+type HostInputStepsCompleted struct {
+	// The steps that returned since the last answer, at least one.
+	Completed []StepCompletion `cbor:"completed"`
 }
 
 type HostInputWoke struct {
@@ -1489,9 +1489,15 @@ type Next struct {
 	Effects *NextEffects `cbor:"-"`
 	// Workflow code to run. The host answers with HostInput::Yield.
 	Activate *Activation `cbor:"-"`
-	// A step function to call. The host answers with
-	// HostInput::StepCompleted.
-	RunStep *StepInvocation `cbor:"-"`
+	// Step functions to run. The host starts each step in `start`
+	// alongside the steps it already runs for the machine, then waits until
+	// at least one of them returns, and answers with
+	// HostInput::StepsCompleted holding every step that returned. It
+	// answers HostInput::Woke instead when `until` passes first, or
+	// sooner when it learns the run's log grew; the steps run on, and a
+	// step that returns meanwhile is held for the next `AwaitSteps`. Step
+	// code sends its commands with StepCommand while it runs.
+	AwaitSteps *NextAwaitSteps `cbor:"-"`
 	// Nothing to do before `until`. The host waits, then answers with
 	// HostInput::Woke; it may answer sooner when it learns the run's
 	// log grew.
@@ -1513,11 +1519,11 @@ func (u Next) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*Activation
 		}{"activate", u.Activate})
-	case u.RunStep != nil:
+	case u.AwaitSteps != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
-			*StepInvocation
-		}{"runStep", u.RunStep})
+			*NextAwaitSteps
+		}{"awaitSteps", u.AwaitSteps})
 	case u.Wait != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -1546,9 +1552,9 @@ func (u *Next) UnmarshalCBOR(data []byte) error {
 	case "activate":
 		u.Activate = new(Activation)
 		return decoding.Unmarshal(data, u.Activate)
-	case "runStep":
-		u.RunStep = new(StepInvocation)
-		return decoding.Unmarshal(data, u.RunStep)
+	case "awaitSteps":
+		u.AwaitSteps = new(NextAwaitSteps)
+		return decoding.Unmarshal(data, u.AwaitSteps)
 	case "wait":
 		u.Wait = new(NextWait)
 		return decoding.Unmarshal(data, u.Wait)
@@ -1562,6 +1568,13 @@ func (u *Next) UnmarshalCBOR(data []byte) error {
 type NextEffects struct {
 	// The calls.
 	Effects []Effect `cbor:"effects"`
+}
+
+type NextAwaitSteps struct {
+	// The steps to start.
+	Start []StepInvocation `cbor:"start"`
+	// When the machine goes on without a step returning, if ever.
+	Until *Timestamp `cbor:"until,omitempty"`
 }
 
 type NextWait struct {
@@ -1940,6 +1953,14 @@ type Step struct {
 	RetryAfter *Timestamp `cbor:"retryAfter,omitempty"`
 	// When the step's first attempt started.
 	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
+}
+
+// StepCompletion is a step attempt that returned.
+type StepCompletion struct {
+	// The step.
+	StepID StepID `cbor:"stepId"`
+	// How the attempt ended.
+	Outcome StepOutcome `cbor:"outcome"`
 }
 
 // StepCreatedData is the data of a step_created event.
@@ -2612,6 +2633,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookDisposedData":                {"forceClaimedBy": "object:HookForceClaim"},
 	"HookReceivedData":                {"payload": "bytes"},
 	"HookResumeInput":                 {"payload": "bytes"},
+	"HostInputStepsCompleted":         {"completed": "array:object:StepCompletion"},
 	"HostMessage":                     {"now": "time"},
 	"JobCancel":                       {"at": "time"},
 	"JobFireWait":                     {"at": "time"},
@@ -2631,6 +2653,7 @@ var FieldKinds = map[string]map[string]string{
 	"LockTickRef":                     {"at": "time"},
 	"LockTickResult":                  {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
 	"NewEvent":                        {"occurredAt": "time"},
+	"NextAwaitSteps":                  {"start": "array:object:StepInvocation", "until": "time"},
 	"NextDone":                        {"notifyParent": "object:ParentNotice"},
 	"NextEffects":                     {"effects": "array:object:Effect"},
 	"NextWait":                        {"until": "time"},

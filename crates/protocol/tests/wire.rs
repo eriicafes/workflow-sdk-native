@@ -20,8 +20,8 @@ use workflow_native_protocol::queue::{
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, HostInput, HostMessage,
-    InlinePolicy, Job, Next, ParentNotice, RegisteredStep, Registry, RunInfo, StepOutcome,
-    WorkflowYield,
+    InlinePolicy, Job, Next, ParentNotice, RegisteredStep, Registry, RunInfo, StepCommand,
+    StepCompletion, StepOutcome, WorkflowYield,
 };
 use workflow_native_protocol::world::{
     EventPage, EventResult, EventsCreateInput, EventsCreateOptions, LockHandoff, LockTickRef,
@@ -341,12 +341,30 @@ fn worker_messages_round_trip() {
     round_trip(&HostInput::Yield {
         result: WorkflowYield::Blocked,
     });
-    round_trip(&HostInput::StepCompleted {
-        outcome: StepOutcome::Failed {
-            error: EncodedValue(b"{}".to_vec()),
-            message: "boom".into(),
-            fatal: false,
-            retry_after: Some(Timestamp(40)),
+    round_trip(&HostInput::StepsCompleted {
+        completed: vec![StepCompletion {
+            step_id: StepId::from("step_01J"),
+            outcome: StepOutcome::Failed {
+                error: EncodedValue(b"{}".to_vec()),
+                message: "boom".into(),
+                fatal: false,
+                retry_after: Some(Timestamp(40)),
+            },
+        }],
+    });
+    round_trip(&Next::AwaitSteps {
+        start: vec![],
+        until: None,
+    });
+    round_trip(&Next::AwaitSteps {
+        start: vec![],
+        until: Some(Timestamp(1)),
+    });
+    round_trip(&StepCommand {
+        step_id: StepId::from("step_01J"),
+        command: Command::SetAttributes {
+            changes: vec![],
+            allow_reserved_attributes: false,
         },
     });
     round_trip(&Next::Done {

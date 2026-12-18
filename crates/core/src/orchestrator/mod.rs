@@ -37,7 +37,7 @@ use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, Job,
-    ParentNotice, RunInfo, WorkflowYield,
+    ParentNotice, RunInfo, StepOutcome, WorkflowYield,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -138,6 +138,17 @@ pub(crate) struct OrchestratorDelivery {
     ran_inline: HashSet<String>,
     /// The inline attempts the delivery runs next, in order.
     inline_queue: VecDeque<InlineRun>,
+    /// The inline attempts whose start is written, which the host starts
+    /// next.
+    starting: Vec<InlineRun>,
+    /// The inline attempts the host runs.
+    running: Vec<InlineRun>,
+    /// The inline attempts that returned, whose outcomes the delivery writes
+    /// before it replays.
+    outcomes: VecDeque<(InlineRun, StepOutcome)>,
+    /// How the delivery ends once its running inline attempts have returned
+    /// and their outcomes are written, while it drains them.
+    draining: Option<DeliveryOutcome>,
     /// The most events the World lets the run record, as it last said.
     world_max_events: Option<u32>,
     /// The log read stopped at the run's event ceiling.
@@ -223,8 +234,12 @@ enum State {
     QueueSteps,
     /// Waiting for an inline attempt's `step_started`.
     StartInline(Box<InlineRun>),
-    /// Waiting for the SDK to run an inline attempt.
-    RunningInline(Box<InlineRun>),
+    /// Waiting for the timers queued before the delivery waits on its
+    /// inline attempts.
+    ArmBeforeAwait,
+    /// Waiting for an inline attempt the host runs to return, or, short of
+    /// that, for `until` or the run's log to grow.
+    AwaitingInline { until: Option<Timestamp> },
     /// Waiting for an inline attempt's outcome; `handoff` is the step's
     /// message to its next attempt, when it retries.
     InlineOutcome { handoff: Option<Box<QueueMessage>> },
@@ -340,6 +355,10 @@ impl OrchestratorDelivery {
             wake_up: start.message.complete_waits.iter().cloned().collect(),
             ran_inline: HashSet::new(),
             inline_queue: VecDeque::new(),
+            starting: Vec::new(),
+            running: Vec::new(),
+            outcomes: VecDeque::new(),
+            draining: None,
             world_max_events: None,
             stopped_at_limit: false,
             wrote_attributes: false,
@@ -586,12 +605,16 @@ impl OrchestratorDelivery {
                 Err(action) => action,
             },
             State::StartInline(run) => self.inline_started(now, *run, results.next()),
-            State::RunningInline(_) => unreachable!("an inline step waits for the SDK"),
+            State::ArmBeforeAwait => match timers::queued(results) {
+                Ok(()) => self.wait_inline(now),
+                Err(action) => action,
+            },
+            State::AwaitingInline { .. } => unreachable!("inline steps wait for the SDK"),
             State::InlineOutcome { handoff } => {
                 self.inline_written(now, handoff.map(|message| *message), results.next())
             }
             State::HandOff => match timers::queued(results) {
-                Ok(()) => self.begin_pass(now),
+                Ok(()) => self.write_next_outcome(now),
                 Err(action) => action,
             },
             State::RecordUnawaited { mut rest, end } => {

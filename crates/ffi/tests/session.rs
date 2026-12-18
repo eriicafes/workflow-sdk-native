@@ -13,19 +13,22 @@ use workflow_native_ffi::session::{Format, Session, Status};
 use workflow_native_ffi::{
     wfn_delivery_command, wfn_delivery_free, wfn_delivery_new, wfn_delivery_next,
     wfn_delivery_output, wfn_delivery_output_len, wfn_delivery_send, wfn_delivery_start,
+    wfn_delivery_step_command,
 };
-use workflow_native_protocol::worker::{Command, CommandReply, DeliveryStart, HostMessage, Next};
+use workflow_native_protocol::worker::{
+    Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
+};
 
 #[derive(Deserialize)]
 struct Vector {
     name: String,
     start: DeliveryStart,
-    script: Vec<Step>,
+    script: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Step {
+enum Entry {
     Expect {
         expect: Next,
     },
@@ -34,6 +37,11 @@ enum Step {
     },
     Command {
         command: Command,
+        reply: CommandReply,
+    },
+    StepCommand {
+        #[serde(rename = "stepCommand")]
+        step_command: StepCommand,
         reply: CommandReply,
     },
 }
@@ -61,7 +69,7 @@ fn vectors_over_the_c_abi() {
             assert_eq!(wfn_delivery_start(session, start.as_ptr(), start.len()), 0);
             for (index, step) in vector.script.iter().enumerate() {
                 match step {
-                    Step::Expect { expect } => {
+                    Entry::Expect { expect } => {
                         let output = std::slice::from_raw_parts(
                             wfn_delivery_output(session),
                             wfn_delivery_output_len(session),
@@ -69,14 +77,29 @@ fn vectors_over_the_c_abi() {
                         let next: Next = ciborium::from_reader(output).unwrap();
                         assert_eq!(opened(&next), opened(expect), "{name}: step {index}");
                     }
-                    Step::Send { send } => {
+                    Entry::Send { send } => {
                         let input = cbor(send);
                         let status = wfn_delivery_send(session, input.as_ptr(), input.len());
                         assert_eq!(status, 0, "{name}: step {index}");
                     }
-                    Step::Command { command, reply } => {
+                    Entry::Command { command, reply } => {
                         let input = cbor(command);
                         let status = wfn_delivery_command(session, input.as_ptr(), input.len());
+                        assert_eq!(status, 0, "{name}: step {index}");
+                        let output = std::slice::from_raw_parts(
+                            wfn_delivery_output(session),
+                            wfn_delivery_output_len(session),
+                        );
+                        let got: CommandReply = ciborium::from_reader(output).unwrap();
+                        assert_eq!(opened(&got), opened(reply), "{name}: step {index}");
+                    }
+                    Entry::StepCommand {
+                        step_command,
+                        reply,
+                    } => {
+                        let input = cbor(step_command);
+                        let status =
+                            wfn_delivery_step_command(session, input.as_ptr(), input.len());
                         assert_eq!(status, 0, "{name}: step {index}");
                         let output = std::slice::from_raw_parts(
                             wfn_delivery_output(session),
@@ -109,8 +132,7 @@ fn errors_leave_their_message_in_the_output() {
     assert_eq!(text(&session), "the delivery has already started");
 
     // The machine asks for the run first; a step result is out of order.
-    let step_result =
-        br#"{"now":0,"input":{"type":"stepCompleted","outcome":{"type":"completed","output":""}}}"#;
+    let step_result = br#"{"now":0,"input":{"type":"stepsCompleted","completed":[{"stepId":"step_1","outcome":{"type":"completed","output":""}}]}}"#;
     assert_eq!(session.send(step_result), Status::Protocol);
     assert!(text(&session).starts_with("worker protocol:"));
 
@@ -174,7 +196,7 @@ fn play(vector: &Vector, format: Format) {
     );
     for (index, step) in vector.script.iter().enumerate() {
         match step {
-            Step::Expect { expect } => {
+            Entry::Expect { expect } => {
                 let next: Next = decode(format, session.output());
                 assert_eq!(
                     opened(&next),
@@ -182,7 +204,25 @@ fn play(vector: &Vector, format: Format) {
                     "{name} ({format:?}): step {index}"
                 );
             }
-            Step::Command { command, reply } => {
+            Entry::StepCommand {
+                step_command,
+                reply,
+            } => {
+                let status = session.step_command(&encode(format, step_command));
+                assert_eq!(
+                    status,
+                    Status::Ok,
+                    "{name}: step {index}: {}",
+                    text(&session)
+                );
+                let got: CommandReply = decode(format, session.output());
+                assert_eq!(
+                    opened(&got),
+                    opened(reply),
+                    "{name} ({format:?}): step {index}"
+                );
+            }
+            Entry::Command { command, reply } => {
                 let status = session.command(&encode(format, command));
                 assert_eq!(
                     status,
@@ -197,7 +237,7 @@ fn play(vector: &Vector, format: Format) {
                     "{name} ({format:?}): step {index}"
                 );
             }
-            Step::Send { send } => {
+            Entry::Send { send } => {
                 let status = session.send(&encode(format, send));
                 assert_eq!(
                     status,

@@ -26,7 +26,7 @@ use crate::protocol::queue::{QueueMessage, RunDispatchContext};
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, RunInfo, StepInvocation, StepOutcome,
+    DeliveryOutcome, DeliveryStart, RunInfo, StepCompletion, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
@@ -336,10 +336,15 @@ impl StepDelivery {
     }
 
     /// Takes the outcome of the attempt the SDK ran.
-    pub(crate) fn on_step(&mut self, now: Timestamp, outcome: StepOutcome) -> Action {
+    pub(crate) fn on_steps(&mut self, now: Timestamp, completed: Vec<StepCompletion>) -> Action {
         let State::Running { attempt } = self.state else {
             unreachable!("only a running step completes");
         };
+        let outcome = completed
+            .into_iter()
+            .next()
+            .expect("the delivery takes at least one completion")
+            .outcome;
         let message_created_at = self
             .start
             .message
@@ -655,16 +660,19 @@ impl StepDelivery {
                     }
                 };
                 self.state = State::Running { attempt };
-                Action::RunStep(Box::new(StepInvocation {
-                    run,
-                    step_id: self.step_id.clone(),
-                    step_name: self.step_name.clone(),
-                    input,
-                    attempt,
-                    max_attempts: self.max_retries + 1,
-                    started_at,
-                    inline: false,
-                }))
+                Action::AwaitSteps {
+                    start: vec![StepInvocation {
+                        run,
+                        step_id: self.step_id.clone(),
+                        step_name: self.step_name.clone(),
+                        input,
+                        attempt,
+                        max_attempts: self.max_retries + 1,
+                        started_at,
+                        inline: false,
+                    }],
+                    until: None,
+                }
             }
             AfterKey::Unregistered { attempt } => {
                 let error = self.wrap(not_registered(&self.step_name).to_devalue().as_bytes());

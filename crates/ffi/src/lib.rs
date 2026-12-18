@@ -109,6 +109,23 @@ pub unsafe extern "C" fn wfn_delivery_command(
     unsafe { call(session, input, len, Session::command) }
 }
 
+/// Sends the encoded `StepCommand` at `input`, `len` bytes long, of a step
+/// the host runs for the delivery, and writes the `CommandReply` to the
+/// output.
+///
+/// # Safety
+///
+/// As for `wfn_delivery_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_delivery_step_command(
+    session: *mut Session,
+    input: *const u8,
+    len: usize,
+) -> WfnStatus {
+    // SAFETY: as in `wfn_delivery_start`.
+    unsafe { call(session, input, len, Session::step_command) }
+}
+
 /// Writes the delivery's current `Next` to the output again.
 ///
 /// # Safety

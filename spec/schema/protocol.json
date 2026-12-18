@@ -2133,20 +2133,23 @@
           "type": "object"
         },
         {
-          "description": "The step function returned.",
+          "description": "Step functions returned.",
           "properties": {
-            "outcome": {
-              "$ref": "#/$defs/StepOutcome",
-              "description": "How the attempt ended."
+            "completed": {
+              "description": "The steps that returned since the last answer, at least one.",
+              "items": {
+                "$ref": "#/$defs/StepCompletion"
+              },
+              "type": "array"
             },
             "type": {
-              "const": "stepCompleted",
+              "const": "stepsCompleted",
               "type": "string"
             }
           },
           "required": [
             "type",
-            "outcome"
+            "completed"
           ],
           "type": "object"
         },
@@ -3514,16 +3517,34 @@
           "type": "object"
         },
         {
-          "$ref": "#/$defs/StepInvocation",
-          "description": "A step function to call. The host answers with\n[`HostInput::StepCompleted`].",
+          "description": "Step functions to run. The host starts each step in `start`\nalongside the steps it already runs for the machine, then waits until\nat least one of them returns, and answers with\n[`HostInput::StepsCompleted`] holding every step that returned. It\nanswers [`HostInput::Woke`] instead when `until` passes first, or\nsooner when it learns the run's log grew; the steps run on, and a\nstep that returns meanwhile is held for the next `AwaitSteps`. Step\ncode sends its commands with [`StepCommand`] while it runs.",
           "properties": {
+            "start": {
+              "description": "The steps to start.",
+              "items": {
+                "$ref": "#/$defs/StepInvocation"
+              },
+              "type": "array"
+            },
             "type": {
-              "const": "runStep",
+              "const": "awaitSteps",
               "type": "string"
+            },
+            "until": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the machine goes on without a step returning, if ever."
             }
           },
           "required": [
-            "type"
+            "type",
+            "start"
           ],
           "type": "object"
         },
@@ -4696,6 +4717,24 @@
         "specVersion",
         "createdAt",
         "updatedAt"
+      ],
+      "type": "object"
+    },
+    "StepCompletion": {
+      "description": "A step attempt that returned.",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/StepOutcome",
+          "description": "How the attempt ended."
+        },
+        "stepId": {
+          "$ref": "#/$defs/StepId",
+          "description": "The step."
+        }
+      },
+      "required": [
+        "stepId",
+        "outcome"
       ],
       "type": "object"
     },

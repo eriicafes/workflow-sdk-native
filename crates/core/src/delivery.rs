@@ -4,7 +4,8 @@
 //! asks [`Delivery::next`] what the machine needs and answers with
 //! [`Delivery::send`], until `next` returns [`Next::Done`]. The machine does
 //! no I/O: every World call is an effect the host makes, and every step
-//! function is a [`Next::RunStep`] the host hands to its SDK.
+//! function is a [`Next::AwaitSteps`] the host hands to its SDK, which runs
+//! the steps concurrently.
 
 use std::fmt;
 
@@ -17,7 +18,7 @@ use crate::protocol::queue::{QueueMessage, RunDispatchContext};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput,
-    HostMessage, Next, ParentNotice, StepInvocation,
+    HostMessage, Next, ParentNotice, StepCommand, StepCompletion, StepInvocation,
 };
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -33,6 +34,8 @@ pub struct Delivery {
     notify_parent: Option<ParentNotice>,
     next_effect: u32,
     effects: Vec<(Effect, Option<Result<WorldResult, WorldError>>)>,
+    /// The steps the host runs for the machine.
+    running: Vec<StepInvocation>,
 }
 
 /// A host message the machine cannot accept in its state.
@@ -51,7 +54,10 @@ impl std::error::Error for ProtocolError {}
 pub(crate) enum Action {
     Effects(Vec<WorldCall>),
     Activate(Activation),
-    RunStep(Box<StepInvocation>),
+    AwaitSteps {
+        start: Vec<StepInvocation>,
+        until: Option<Timestamp>,
+    },
     Wait(Timestamp),
     Done(DeliveryOutcome),
 }
@@ -95,6 +101,7 @@ impl Delivery {
             notify_parent: None,
             next_effect: 1,
             effects: Vec::new(),
+            running: Vec::new(),
         };
         delivery.enter(action);
         delivery
@@ -114,7 +121,10 @@ impl Delivery {
                     .collect(),
             },
             Action::Activate(activation) => Next::Activate(activation.clone()),
-            Action::RunStep(invocation) => Next::RunStep((**invocation).clone()),
+            Action::AwaitSteps { start, until } => Next::AwaitSteps {
+                start: start.clone(),
+                until: *until,
+            },
             Action::Wait(until) => Next::Wait { until: *until },
             Action::Done(outcome) => Next::Done {
                 outcome: outcome.clone(),
@@ -160,10 +170,13 @@ impl Delivery {
                 }
                 Ok(())
             }
-            (HostInput::StepCompleted { outcome }, Action::RunStep(_)) => {
+            (HostInput::StepsCompleted { completed }, Action::AwaitSteps { .. }) => {
+                let completed = self.take_completed(completed)?;
                 let action = match &mut self.machine {
-                    Machine::Step(step) => step.on_step(self.now, outcome),
-                    Machine::Orchestrator(orchestrator) => orchestrator.on_step(self.now, outcome),
+                    Machine::Step(step) => step.on_steps(self.now, completed),
+                    Machine::Orchestrator(orchestrator) => {
+                        orchestrator.on_steps(self.now, completed)
+                    }
                     Machine::LockTick(_) | Machine::Done => {
                         unreachable!("only a step or orchestrator runs steps")
                     }
@@ -171,10 +184,14 @@ impl Delivery {
                 self.enter(action);
                 Ok(())
             }
-            (HostInput::Woke { log_grew }, Action::Wait(_)) => {
+            (HostInput::Woke { log_grew }, Action::Wait(_) | Action::AwaitSteps { .. }) => {
                 let action = match &mut self.machine {
                     Machine::Orchestrator(orchestrator) => orchestrator.on_woke(self.now, log_grew),
-                    Machine::Step(_) | Machine::LockTick(_) | Machine::Done => {
+                    Machine::Step(_) => {
+                        // A step delivery waits on its step alone.
+                        return Err(ProtocolError("woke does not answer a step delivery".into()));
+                    }
+                    Machine::LockTick(_) | Machine::Done => {
                         unreachable!("only an orchestrator waits")
                     }
                 };
@@ -208,36 +225,66 @@ impl Delivery {
             (Machine::Orchestrator(orchestrator), Action::Activate(_)) => {
                 orchestrator.on_command(command).map_err(ProtocolError)
             }
-            (machine, Action::RunStep(invocation)) => {
-                let run = match machine {
-                    Machine::Orchestrator(orchestrator) => orchestrator.run_read(),
-                    Machine::Step(step) => step.run_read(),
-                    Machine::LockTick(_) | Machine::Done => None,
-                };
-                match (command, run) {
-                    (
-                        Command::SetAttributes {
-                            changes,
-                            allow_reserved_attributes,
-                        },
-                        Some(run),
-                    ) => Ok(crate::orchestrator::attributes::step_write(
-                        run,
-                        invocation,
-                        changes,
-                        allow_reserved_attributes,
-                    )),
-                    (command, _) => Err(ProtocolError(format!(
-                        "step code cannot send {}",
-                        command_name(&command)
-                    ))),
-                }
-            }
             _ => Err(ProtocolError(format!(
                 "a command does not answer {}",
                 next_name(&self.next())
             ))),
         }
+    }
+
+    /// Answers a command step code sends while its step runs. It may come at
+    /// any point of the loop: the step runs alongside the machine.
+    pub fn step_command(&mut self, command: StepCommand) -> Result<CommandReply, ProtocolError> {
+        let invocation = self
+            .running
+            .iter()
+            .find(|invocation| invocation.step_id == command.step_id)
+            .ok_or_else(|| ProtocolError(format!("step {} is not running", command.step_id.0)))?;
+        let run = match &self.machine {
+            Machine::Orchestrator(orchestrator) => orchestrator.run_read(),
+            Machine::Step(step) => step.run_read(),
+            Machine::LockTick(_) | Machine::Done => None,
+        };
+        match (command.command, run) {
+            (
+                Command::SetAttributes {
+                    changes,
+                    allow_reserved_attributes,
+                },
+                Some(run),
+            ) => Ok(crate::orchestrator::attributes::step_write(
+                run,
+                invocation,
+                changes,
+                allow_reserved_attributes,
+            )),
+            (command, _) => Err(ProtocolError(format!(
+                "step code cannot send {}",
+                command_name(&command)
+            ))),
+        }
+    }
+
+    /// Takes the steps that returned off the running ones, refusing a step
+    /// that is not running or an empty answer.
+    fn take_completed(
+        &mut self,
+        completed: Vec<StepCompletion>,
+    ) -> Result<Vec<StepCompletion>, ProtocolError> {
+        if completed.is_empty() {
+            return Err(ProtocolError("stepsCompleted names no step".into()));
+        }
+        for completion in &completed {
+            let index = self
+                .running
+                .iter()
+                .position(|invocation| invocation.step_id == completion.step_id)
+                .ok_or_else(|| {
+                    ProtocolError(format!("step {} is not running", completion.step_id.0))
+                })?;
+            self.running.remove(index);
+        }
+        Ok(completed)
     }
 
     fn enter(&mut self, action: Action) {
@@ -255,7 +302,21 @@ impl Delivery {
                 ));
             }
         }
+        if let Action::AwaitSteps { start, .. } = &action {
+            self.running.extend(start.iter().cloned());
+            debug_assert!(!self.running.is_empty(), "a machine awaits running steps");
+        }
         if let Action::Done(outcome) = &action {
+            if !self.running.is_empty() {
+                // Every step the host runs returns before the delivery ends,
+                // and its outcome is written, as the SDK settles its inline
+                // steps before it acknowledges.
+                let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+                    unreachable!("only an orchestrator ends with steps running")
+                };
+                let action = orchestrator.drain_inline(outcome.clone());
+                return self.enter(action);
+            }
             if let Machine::Orchestrator(orchestrator) = &mut self.machine {
                 // However the orchestrator ends, it first sends what it owes.
                 if let Some(owed) = orchestrator.owed_sends(outcome) {
@@ -357,7 +418,7 @@ fn input_name(input: &HostInput) -> &'static str {
     match input {
         HostInput::EffectCompleted { .. } => "effectCompleted",
         HostInput::Yield { .. } => "yield",
-        HostInput::StepCompleted { .. } => "stepCompleted",
+        HostInput::StepsCompleted { .. } => "stepsCompleted",
         HostInput::Woke { .. } => "woke",
     }
 }
@@ -382,7 +443,7 @@ fn next_name(next: &Next) -> &'static str {
     match next {
         Next::Effects { .. } => "effects",
         Next::Activate(_) => "activate",
-        Next::RunStep(_) => "runStep",
+        Next::AwaitSteps { .. } => "awaitSteps",
         Next::Wait { .. } => "wait",
         Next::Done { .. } => "done",
     }
@@ -467,10 +528,13 @@ mod tests {
         let mut delivery = Delivery::start(step_start());
         let step = HostMessage {
             now: Timestamp(0),
-            input: HostInput::StepCompleted {
-                outcome: crate::protocol::worker::StepOutcome::Completed {
-                    output: crate::protocol::payload::EncodedValue(b"[1]".to_vec()),
-                },
+            input: HostInput::StepsCompleted {
+                completed: vec![StepCompletion {
+                    step_id: crate::protocol::ids::StepId("step_1".into()),
+                    outcome: crate::protocol::worker::StepOutcome::Completed {
+                        output: crate::protocol::payload::EncodedValue(b"[1]".to_vec()),
+                    },
+                }],
             },
         };
         assert!(delivery.send(step).is_err());

@@ -3,8 +3,10 @@
 //! An orchestrator runs up to `Limits.maxInlineSteps` new steps inline while it
 //! is within `maxInlineStepsDuration` of its start. An inline step's first
 //! `step_started`, with its input, creates it in the declarations' batch. The
-//! orchestrator runs its attempts one at a time, writes each outcome in-band,
-//! and replays, so the workflow takes the result in the same delivery. An
+//! host runs the orchestrator's inline attempts concurrently; as soon as one
+//! returns, the orchestrator writes its outcome in-band and replays, with the
+//! others still running, so the workflow takes each result in the same
+//! delivery and parallel branches don't advance in lockstep. An
 //! attempt that fails with a retry hands the step to step deliveries for good,
 //! and a orchestrator that finds an inline attempt started without a result
 //! (its delivery stopped) runs the next attempt.
@@ -20,7 +22,9 @@ use crate::protocol::ids::{EventId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::QueueMessage;
 use crate::protocol::time::{Millis, Timestamp};
-use crate::protocol::worker::{InlinePolicy, StepInvocation, StepOutcome};
+use crate::protocol::worker::{
+    DeliveryOutcome, InlinePolicy, StepCompletion, StepInvocation, StepOutcome,
+};
 use crate::protocol::world::{WorldError, WorldResult};
 use crate::step::{
     AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries, not_registered,
@@ -88,7 +92,9 @@ impl OrchestratorDelivery {
             .filter(|step| runnable(step) && !self.ran_inline.contains(step.id))
             .count();
         let mut slots = if in_window {
-            max.saturating_sub(open + self.inline_queue.len())
+            max.saturating_sub(
+                open + self.inline_queue.len() + self.starting.len() + self.running.len(),
+            )
         } else {
             0
         };
@@ -133,50 +139,67 @@ impl OrchestratorDelivery {
         Ok(())
     }
 
-    /// Runs the next queued inline attempt, or ends the pass.
+    /// Writes the start of each queued inline attempt and has the host run
+    /// them, or ends the pass when no inline step runs.
     pub(super) fn next_inline(&mut self, now: Timestamp) -> Action {
-        let Some(run) = self.inline_queue.pop_front() else {
-            return self.after_pass(now);
-        };
-        let max_retries = self.max_retries(&run.name);
-        if !self
-            .start
-            .registry
-            .steps
-            .iter()
-            .any(|step| step.name == run.name)
-        {
-            let error = not_registered(&run.name);
-            return self.write_inline_failure(now, &run, error.to_devalue().into_bytes(), false);
-        }
-        if run.attempt > 1 {
-            let lost = super::locks::lost_lock_at_retry(&self.log.events, &run.id.0, now);
-            if let Some(lost) = lost {
-                let error = lost.error().to_devalue().into_bytes();
-                return self.write_inline_failure(now, &run, error, false);
+        loop {
+            let Some(run) = self.inline_queue.pop_front() else {
+                if self.starting.is_empty() && self.running.is_empty() {
+                    return self.after_pass(now);
+                }
+                return self.await_inline(now);
+            };
+            let max_retries = self.max_retries(&run.name);
+            if !self
+                .start
+                .registry
+                .steps
+                .iter()
+                .any(|step| step.name == run.name)
+            {
+                let error = not_registered(&run.name);
+                return self.write_inline_failure(
+                    now,
+                    &run,
+                    error.to_devalue().into_bytes(),
+                    false,
+                );
             }
+            if run.attempt > 1 {
+                let lost = super::locks::lost_lock_at_retry(&self.log.events, &run.id.0, now);
+                if let Some(lost) = lost {
+                    let error = lost.error().to_devalue().into_bytes();
+                    return self.write_inline_failure(now, &run, error, false);
+                }
+            }
+            if run.attempt > max_retries + 1 {
+                let last_started_at = self
+                    .step_events(&run.id.0)
+                    .filter(|event| matches!(event.kind, EventKind::StepStarted(_)))
+                    .map(|event| event.created_at)
+                    .last();
+                let error = exceeded_retries(&run.name, max_retries, run.attempt, last_started_at);
+                return self.write_inline_failure(
+                    now,
+                    &run,
+                    error.to_devalue().into_bytes(),
+                    false,
+                );
+            }
+            if run.started {
+                self.starting.push(run);
+                continue;
+            }
+            let kind = EventKind::StepStarted(StepStartedData {
+                step_name: run.name.clone(),
+                attempt: run.attempt,
+                ..Default::default()
+            });
+            let event = self.new_event(kind, run.id.0.clone(), now);
+            let call = self.create_event(event);
+            self.state = State::StartInline(Box::new(run));
+            return Action::Effects(vec![call]);
         }
-        if run.attempt > max_retries + 1 {
-            let last_started_at = self
-                .step_events(&run.id.0)
-                .filter(|event| matches!(event.kind, EventKind::StepStarted(_)))
-                .map(|event| event.created_at)
-                .last();
-            let error = exceeded_retries(&run.name, max_retries, run.attempt, last_started_at);
-            return self.write_inline_failure(now, &run, error.to_devalue().into_bytes(), false);
-        }
-        if run.started {
-            return self.invoke(now, run);
-        }
-        let kind = EventKind::StepStarted(StepStartedData {
-            step_name: run.name.clone(),
-            attempt: run.attempt,
-            ..Default::default()
-        });
-        let event = self.new_event(kind, run.id.0.clone(), now);
-        let call = self.create_event(event);
-        self.state = State::StartInline(Box::new(run));
-        Action::Effects(vec![call])
     }
 
     /// Takes the result of an inline attempt's `step_started`.
@@ -187,17 +210,117 @@ impl OrchestratorDelivery {
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
         match self.written(now, result) {
-            Ok(()) => self.invoke(now, run),
+            Ok(()) => {
+                self.starting.push(run);
+                self.next_inline(now)
+            }
             Err(action) => action,
         }
     }
 
-    /// Takes the outcome of the inline attempt the SDK ran and writes it.
-    pub(crate) fn on_step(&mut self, now: Timestamp, outcome: StepOutcome) -> Action {
-        let State::RunningInline(run) = std::mem::replace(&mut self.state, State::ReadRun) else {
-            unreachable!("only an orchestrator running a step inline takes an outcome");
-        };
+    /// Arms the timers the delivery owns, as it would were it ending, then
+    /// waits on its inline attempts: the timers cover the run's waits should
+    /// the delivery stop while the attempts run.
+    pub(super) fn await_inline(&mut self, now: Timestamp) -> Action {
+        let timers = self.arm_timers(now);
+        if timers.is_empty() {
+            return self.wait_inline(now);
+        }
+        self.state = State::ArmBeforeAwait;
+        Action::Effects(timers)
+    }
+
+    /// Has the host start the attempts whose start is written and wait for
+    /// one of its running attempts to return, the next wait of the run to
+    /// fall due, or another writer's event, as the SDK's
+    /// `awaitInlineProgress` waits. Their time is not replay work.
+    pub(super) fn wait_inline(&mut self, now: Timestamp) -> Action {
+        self.pause_budget(now);
+        let starting = std::mem::take(&mut self.starting);
+        let start = starting.iter().map(|run| self.invocation(run)).collect();
+        self.running.extend(starting);
+        let until = self.next_due(now);
+        self.state = State::AwaitingInline { until };
+        Action::AwaitSteps { start, until }
+    }
+
+    /// Goes on after the host woke the orchestrator while inline attempts
+    /// run: reads the log again when it grew, replays once a wait is due,
+    /// and otherwise waits on.
+    pub(super) fn woke_inline(
+        &mut self,
+        now: Timestamp,
+        until: Option<Timestamp>,
+        log_grew: bool,
+    ) -> Action {
+        if self.draining.is_some() {
+            return self.drain_wait();
+        }
         self.resume_budget(now);
+        if log_grew {
+            return self.read_run();
+        }
+        if until.is_some_and(|until| now.0 >= until.0) {
+            return self.begin_pass(now);
+        }
+        self.wait_inline(now)
+    }
+
+    /// Waits for the delivery's running inline attempts to return before it
+    /// ends with `outcome`, writing each outcome without replaying, as the
+    /// SDK's `drainInline` lets every running body write its own.
+    pub(crate) fn drain_inline(&mut self, outcome: DeliveryOutcome) -> Action {
+        debug_assert!(!self.running.is_empty());
+        self.draining = Some(outcome);
+        self.drain_wait()
+    }
+
+    fn drain_wait(&mut self) -> Action {
+        self.state = State::AwaitingInline { until: None };
+        Action::AwaitSteps {
+            start: Vec::new(),
+            until: None,
+        }
+    }
+
+    /// Takes the inline attempts that returned and writes their outcomes.
+    pub(crate) fn on_steps(&mut self, now: Timestamp, completed: Vec<StepCompletion>) -> Action {
+        debug_assert!(matches!(self.state, State::AwaitingInline { .. }));
+        self.state = State::ReadRun;
+        if self.draining.is_none() {
+            self.resume_budget(now);
+        }
+        for completion in completed {
+            let index = self
+                .running
+                .iter()
+                .position(|run| run.id == completion.step_id)
+                .expect("the delivery takes completions of running steps only");
+            let run = self.running.remove(index);
+            self.outcomes.push_back((run, completion.outcome));
+        }
+        self.write_next_outcome(now)
+    }
+
+    /// Writes the next outcome of an attempt that returned, or replays once
+    /// every outcome is written. A drain instead waits for the next attempt,
+    /// and ends once none runs.
+    pub(super) fn write_next_outcome(&mut self, now: Timestamp) -> Action {
+        if let Some((run, outcome)) = self.outcomes.pop_front() {
+            return self.write_outcome(now, run, outcome);
+        }
+        if self.draining.is_some() {
+            if self.running.is_empty() {
+                let outcome = self.draining.take().expect("a drain has an outcome");
+                return Action::Done(outcome);
+            }
+            return self.drain_wait();
+        }
+        self.begin_pass(now)
+    }
+
+    /// Writes the outcome of an inline attempt the SDK ran.
+    fn write_outcome(&mut self, now: Timestamp, run: InlineRun, outcome: StepOutcome) -> Action {
         let max_retries = self.max_retries(&run.name);
         // A retry is carried by a message sent now.
         match attempt_result(&run.name, run.attempt, max_retries, now, Some(now), outcome) {
@@ -254,6 +377,14 @@ impl OrchestratorDelivery {
         handoff: Option<QueueMessage>,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
+        if self.draining.is_some() {
+            // The run has ended: nothing runs the step's retry, and the
+            // delivery's end stands whatever the World answered.
+            if let Some(Ok(WorldResult::Event(result))) = result {
+                self.merge(*result);
+            }
+            return self.write_next_outcome(now);
+        }
         if let Err(action) = self.written(now, result) {
             return action;
         }
@@ -264,19 +395,17 @@ impl OrchestratorDelivery {
                     message,
                 ))])
             }
-            None => self.begin_pass(now),
+            None => self.write_next_outcome(now),
         }
     }
 
-    /// Has the SDK run an inline attempt, whose time the replay budget does
-    /// not charge.
-    fn invoke(&mut self, now: Timestamp, run: InlineRun) -> Action {
-        self.pause_budget(now);
+    /// Returns the invocation of an inline attempt for the SDK.
+    fn invocation(&self, run: &InlineRun) -> StepInvocation {
         let started_at = self
             .step_events(&run.id.0)
             .find(|event| matches!(event.kind, EventKind::StepStarted(_)))
             .map_or(self.start.now, |event| event.created_at);
-        let invocation = StepInvocation {
+        StepInvocation {
             run: self.run_info(),
             step_id: run.id.clone(),
             step_name: run.name.clone(),
@@ -285,9 +414,7 @@ impl OrchestratorDelivery {
             max_attempts: self.max_retries(&run.name) + 1,
             started_at,
             inline: true,
-        };
-        self.state = State::RunningInline(Box::new(run));
-        Action::RunStep(Box::new(invocation))
+        }
     }
 
     fn write_inline_failure(

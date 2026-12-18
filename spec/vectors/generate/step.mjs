@@ -63,7 +63,7 @@ class Vector {
   reply(id, result) { this.script.push({ send: { now: this.now, input: { type: 'effectCompleted', id, result } } }); return this; }
   expect(next) { this.script.push({ expect: next }); return this; }
   send(input) { this.script.push({ send: { now: this.now, input } }); return this; }
-  command(command, reply) { this.script.push({ command, reply }); return this; }
+  stepCommand(command, reply) { this.script.push({ stepCommand: { stepId: STEP_ID, command }, reply }); return this; }
   done(outcome) { return this.expect({ type: 'done', outcome }); }
   write(source) {
     writeFileSync(`${OUT}/${this.file}.json`, JSON.stringify({ name: this.name, source, kind: 'delivery', start: this.start, script: this.script }, null, 2) + '\n');
@@ -110,9 +110,11 @@ const startAttempt = (v, attempt, options, startedAt, firstStartedAt = startedAt
     v.reply(k, ok({ encryptionKey: null }));
   }
   v.expect({
-    type: 'runStep',
-    run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: runStartedAt, rootRunId },
-    stepId: STEP_ID, stepName: STEP, input: b64(INPUT), attempt, maxAttempts: 3, startedAt: firstStartedAt, inline: false,
+    type: 'awaitSteps',
+    start: [{
+      run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: runStartedAt, rootRunId },
+      stepId: STEP_ID, stepName: STEP, input: b64(INPUT), attempt, maxAttempts: 3, startedAt: firstStartedAt, inline: false,
+    }],
   });
 };
 // Reads the run, then the step's creation the message names.
@@ -135,7 +137,7 @@ const wake = (v) => { const [w] = v.effects(call.wake()); v.reply(w, ok({ queued
   const creation = created();
   const v = new Vector('step-completes', "a step completes on its first attempt, from the run's identity and the input its message carries", deliveryStart({ message: sdkMessage(creation) }));
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5, NOW + 5, { key: true, runStartedAt: RUN_STARTED });
-  v.send({ type: 'stepCompleted', outcome: { type: 'completed', output: b64('[42]') } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.reply(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
   wake(v);
@@ -150,7 +152,7 @@ const boom = await stepError(new Error('boom'));
   readRunAndInput(v, creation);
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
   v.now = NOW + 20;
-  v.send({ type: 'stepCompleted', outcome: { type: 'failed', error: b64(boom), message: 'boom', fatal: false } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'failed', error: b64(boom), message: 'boom', fatal: false } }] });
   const data = { stepName: STEP, attempt: 1, error: b64('devl' + boom), retryAfter: NOW + 1020 };
   const [w] = v.effects(call.create('step_retrying', data));
   v.reply(w, eventResult(event('step_retrying', data, NOW + 21)));
@@ -166,7 +168,7 @@ const boom = await stepError(new Error('boom'));
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
   const retryAfter = NOW + 5_500;
   const err = await stepError(new errs.RetryableError('later', { retryAfter: new Date(retryAfter) }));
-  v.send({ type: 'stepCompleted', outcome: { type: 'failed', error: b64(err), message: 'later', fatal: false, retryAfter } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'failed', error: b64(err), message: 'later', fatal: false, retryAfter } }] });
   const data = { stepName: STEP, attempt: 1, error: b64('devl' + err), retryAfter };
   const [w] = v.effects(call.create('step_retrying', data));
   v.reply(w, eventResult(event('step_retrying', data, NOW + 21)));
@@ -181,7 +183,7 @@ const boom = await stepError(new Error('boom'));
   readRunAndInput(v, creation);
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
   const err = await stepError(new errs.FatalError('declined'));
-  v.send({ type: 'stepCompleted', outcome: { type: 'failed', error: b64(err), message: 'declined', fatal: true } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'failed', error: b64(err), message: 'declined', fatal: true } }] });
   const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + err) };
   const [w] = v.effects(call.create('step_failed', data, { afterStepBody: true }));
   v.reply(w, eventResult(event('step_failed', data, NOW + 21)));
@@ -200,7 +202,7 @@ const boom = await stepError(new Error('boom'));
   readRunAndLog(v, log);
   readInput(v, log[0], false);
   startAttempt(v, 3, {}, NOW + 5, CREATED + 10);
-  v.send({ type: 'stepCompleted', outcome: { type: 'failed', error: b64(boom), message: 'boom', fatal: false } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'failed', error: b64(boom), message: 'boom', fatal: false } }] });
   const msg = `Step "${STEP}" failed after 2 retries: boom`;
   const stack = 'Error: boom';
   const core = `[["FatalError",1],{"message":2,"stack":3,"cause":4},${JSON.stringify(msg)},${JSON.stringify(stack)},${boom.slice(1, -1).replace(/(-?\d+)(?=[,}\]])/g, (n) => (+n >= 0 ? String(+n + 4) : n))}]`;
@@ -324,7 +326,7 @@ const boom = await stepError(new Error('boom'));
   v.reply(list2, ok({ events: { data: [creation] } }));
   readInput(v, creation, false);
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
-  v.send({ type: 'stepCompleted', outcome: { type: 'completed', output: b64('[42]') } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.reply(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
   wake(v);
@@ -337,7 +339,7 @@ const boom = await stepError(new Error('boom'));
   const v = new Vector('step-run-expired', 'an outcome the World refuses because the run ended acknowledges the message', deliveryStart({ message: { stepCreatedEventId: creation.eventId, stepCreatedAt: CREATED } }));
   readRunAndInput(v, creation);
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
-  v.send({ type: 'stepCompleted', outcome: { type: 'completed', output: b64('[42]') } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.reply(w, { err: { code: 'conflict', message: 'run is completed', sentinel: 'run_expired' } });
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep`);
@@ -392,7 +394,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   v.reply(list, ok({ events: { data: [creation] } })).reply(key, ok({ encryptionKey: null }));
   readInput(v, creation, false);
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
-  v.send({ type: 'stepCompleted', outcome: { type: 'completed', output: b64('[42]') } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.reply(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
   wake(v);
@@ -431,7 +433,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const [list, key] = v.effects(call.list(), call.key());
   v.reply(list, ok({ events: { data: log } })).reply(key, ok({ encryptionKey: null }));
   startAttempt(v, 2, {}, NOW + 5, CREATED + 10, { runStartedAt: RUN_STARTED, rootRunId: context.rootRunId });
-  v.send({ type: 'stepCompleted', outcome: { type: 'completed', output: b64('[42]') } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.reply(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
   wake(v);
@@ -449,7 +451,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   v.reply(list, ok({ events: { data: log } })).reply(key, ok({ encryptionKey: null }));
   readInput(v, first, false);
   startAttempt(v, 2, {}, NOW + 5, CREATED, { runStartedAt: RUN_STARTED });
-  v.send({ type: 'stepCompleted', outcome: { type: 'completed', output: b64('[42]') } });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.reply(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
   wake(v);
@@ -481,12 +483,12 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   const v = new Vector('step-sets-attributes', 'step code sets attributes with an out-of-band write naming its attempt', deliveryStart({ message: sdkMessage(creation) }));
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5, NOW + 5, { key: true, runStartedAt: RUN_STARTED });
   const changes = [{ key: 'region', value: 'eu' }, { key: 'plan', value: null }];
-  v.command({ type: 'setAttributes', changes }, {
+  v.stepCommand({ type: 'setAttributes', changes }, {
     type: 'call',
     call: { method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'attr_set', data: { changes, writer: { type: 'step', stepId: STEP_ID, attempt: 1 } }, specVersion: 9 }, options: {} } },
   });
-  v.command({ type: 'setAttributes', changes: reserved }, { type: 'rejected', message });
-  v.send({ type: 'stepCompleted', outcome: { type: 'completed', output: b64('[42]') } });
+  v.stepCommand({ type: 'setAttributes', changes: reserved }, { type: 'rejected', message });
+  v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.reply(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 6)));
   wake(v);

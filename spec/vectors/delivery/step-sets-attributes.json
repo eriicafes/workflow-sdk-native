@@ -131,35 +131,42 @@
     },
     {
       "expect": {
-        "type": "runStep",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
-        "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-        "stepName": "charge",
-        "input": "W1sxXSwxMDBd",
-        "attempt": 1,
-        "maxAttempts": 3,
-        "startedAt": 1742984115081,
-        "inline": false
+        "type": "awaitSteps",
+        "start": [
+          {
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+            },
+            "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+            "stepName": "charge",
+            "input": "W1sxXSwxMDBd",
+            "attempt": 1,
+            "maxAttempts": 3,
+            "startedAt": 1742984115081,
+            "inline": false
+          }
+        ]
       }
     },
     {
-      "command": {
-        "type": "setAttributes",
-        "changes": [
-          {
-            "key": "region",
-            "value": "eu"
-          },
-          {
-            "key": "plan",
-            "value": null
-          }
-        ]
+      "stepCommand": {
+        "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+        "command": {
+          "type": "setAttributes",
+          "changes": [
+            {
+              "key": "region",
+              "value": "eu"
+            },
+            {
+              "key": "plan",
+              "value": null
+            }
+          ]
+        }
       },
       "reply": {
         "type": "call",
@@ -194,14 +201,17 @@
       }
     },
     {
-      "command": {
-        "type": "setAttributes",
-        "changes": [
-          {
-            "key": "$tenant",
-            "value": "acme"
-          }
-        ]
+      "stepCommand": {
+        "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+        "command": {
+          "type": "setAttributes",
+          "changes": [
+            {
+              "key": "$tenant",
+              "value": "acme"
+            }
+          ]
+        }
       },
       "reply": {
         "type": "rejected",
@@ -212,11 +222,16 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "stepCompleted",
-          "outcome": {
-            "type": "completed",
-            "output": "WzQyXQ=="
-          }
+          "type": "stepsCompleted",
+          "completed": [
+            {
+              "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+              "outcome": {
+                "type": "completed",
+                "output": "WzQyXQ=="
+              }
+            }
+          ]
         }
       }
     },

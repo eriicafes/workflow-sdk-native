@@ -1048,10 +1048,10 @@ export type HostInput = {
   type: "yield";
 } | {
   /**
-   * How the attempt ended.
+   * The steps that returned since the last answer, at least one.
    */
-  outcome: StepOutcome;
-  type: "stepCompleted";
+  completed: StepCompletion[];
+  type: "stepsCompleted";
 } | {
   /**
    * The host woke the machine early because another writer appended
@@ -1621,8 +1621,16 @@ export type Next = {
   type: "effects";
 } | Activation & {
   type: "activate";
-} | StepInvocation & {
-  type: "runStep";
+} | {
+  /**
+   * The steps to start.
+   */
+  start: StepInvocation[];
+  type: "awaitSteps";
+  /**
+   * When the machine goes on without a step returning, if ever.
+   */
+  until?: Timestamp | null;
 } | {
   type: "wait";
   /**
@@ -2260,6 +2268,20 @@ export type Step = {
    * When the step last changed.
    */
   updatedAt: Timestamp;
+};
+
+/**
+ * A step attempt that returned.
+ */
+export type StepCompletion = {
+  /**
+   * How the attempt ended.
+   */
+  outcome: StepOutcome;
+  /**
+   * The step.
+   */
+  stepId: StepId;
 };
 
 /**

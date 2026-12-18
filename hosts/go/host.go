@@ -149,12 +149,21 @@ func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ protocol
 			for _, effect := range next.Effects.Effects {
 				answers = append(answers, protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: h.call(ctx, effect.Call)}})
 			}
-		case next.RunStep != nil:
-			step, ok := h.steps[next.RunStep.StepName]
-			if !ok {
-				return protocol.NextDone{}, fmt.Errorf("the core ran an unregistered step %q", next.RunStep.StepName)
+		case next.AwaitSteps != nil:
+			// Step deliveries start one step at a time, so the host runs each
+			// step to its end before it answers.
+			completed := []protocol.StepCompletion{}
+			for _, invocation := range next.AwaitSteps.Start {
+				step, ok := h.steps[invocation.StepName]
+				if !ok {
+					return protocol.NextDone{}, fmt.Errorf("the core ran an unregistered step %q", invocation.StepName)
+				}
+				completed = append(completed, protocol.StepCompletion{StepID: invocation.StepID, Outcome: step.Func(ctx, invocation)})
 			}
-			answers = append(answers, protocol.HostInput{StepCompleted: &protocol.HostInputStepCompleted{Outcome: step.Func(ctx, *next.RunStep)}})
+			if len(completed) == 0 {
+				return protocol.NextDone{}, errors.New("the core awaits steps the host is not running")
+			}
+			answers = append(answers, protocol.HostInput{StepsCompleted: &protocol.HostInputStepsCompleted{Completed: completed}})
 		case next.Wait != nil:
 			wait := time.UnixMilli(int64(next.Wait.Until)).Sub(h.Now())
 			select {

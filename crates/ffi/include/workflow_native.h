@@ -64,6 +64,15 @@ WfnStatus wfn_delivery_send(WfnSession *session, const uint8_t *input, size_t le
 // As for `wfn_delivery_start`.
 WfnStatus wfn_delivery_command(WfnSession *session, const uint8_t *input, size_t len);
 
+// Sends the encoded `StepCommand` at `input`, `len` bytes long, of a step
+// the host runs for the delivery, and writes the `CommandReply` to the
+// output.
+//
+// # Safety
+//
+// As for `wfn_delivery_start`.
+WfnStatus wfn_delivery_step_command(WfnSession *session, const uint8_t *input, size_t len);
+
 // Writes the delivery's current `Next` to the output again.
 //
 // # Safety

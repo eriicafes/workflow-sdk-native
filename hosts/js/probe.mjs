@@ -80,8 +80,10 @@ function script(vector) {
   return {
     start: vector.start,
     sends: vector.script
-      .filter((step) => step.send || step.command)
-      .map((step) => (step.send ? { send: step.send } : { command: step.command })),
+      .filter((step) => step.send || step.command || step.stepCommand)
+      .map((step) =>
+        step.send ? { send: step.send } : step.command ? { command: step.command } : { stepCommand: step.stepCommand },
+      ),
   };
 }
 
@@ -89,7 +91,7 @@ function encodeScripts(scripts) {
   const encodeAll = (encode) =>
     scripts.map((s) => ({
       start: encode(s.start),
-      sends: s.sends.map((m) => (m.send ? { send: encode(m.send) } : { command: encode(m.command) })),
+      sends: s.sends.map((m) => Object.fromEntries(Object.entries(m).map(([kind, value]) => [kind, encode(value)]))),
     }));
   return { json: encodeAll((v) => text.encode(JSON.stringify(v))), cbor: encodeAll(cborEncode) };
 }
@@ -104,7 +106,7 @@ function supports(instance, format) {
 function replay(instance, scripts, format) {
   for (const script of scripts) {
     const [session] = instance.start(script.start, format);
-    for (const message of script.sends) message.send ? session.send(message.send) : session.command(message.command);
+    for (const message of script.sends) deliver(session, message, (v) => v);
     session.free();
   }
 }
@@ -113,8 +115,7 @@ function replayObjects(instance, scripts, format, encode, decode) {
   for (const script of scripts) {
     const [session, first] = instance.start(encode(script.start), format);
     decode(first);
-    for (const message of script.sends)
-      decode(message.send ? session.send(encode(message.send)) : session.command(encode(message.command)));
+    for (const message of script.sends) decode(deliver(session, message, encode));
     session.free();
   }
 }
@@ -133,4 +134,11 @@ async function perCall(round, callsPerRound, { clock, settle, budgetMs }) {
     if (elapsed >= budgetMs) return (elapsed * 1000) / (rounds * callsPerRound);
     rounds *= elapsed > 0 ? Math.min(Math.ceil((budgetMs * 1.2) / elapsed), 16) : 16;
   }
+}
+
+// Sends one scripted message to a session through the call its kind uses.
+function deliver(session, message, encode) {
+  if (message.send) return session.send(encode(message.send));
+  if (message.command) return session.command(encode(message.command));
+  return session.stepCommand(encode(message.stepCommand));
 }

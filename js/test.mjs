@@ -30,6 +30,8 @@ test("the delivery vectors play through the package", async () => {
           if (next.type === "done") assert.deepEqual(next.outcome, step.expect.outcome, at);
         } else if (step.send) {
           next = decode(session.send(encode(step.send)));
+        } else if (step.stepCommand) {
+          assert.equal(decode(session.stepCommand(encode(step.stepCommand))).type, step.reply.type, at);
         } else {
           assert.equal(decode(session.command(encode(step.command))).type, step.reply.type, at);
         }

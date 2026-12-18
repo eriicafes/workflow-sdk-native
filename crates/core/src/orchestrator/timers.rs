@@ -267,6 +267,7 @@ impl OrchestratorDelivery {
                 };
                 Action::Effects(vec![call])
             }
+            State::AwaitingInline { until } => self.woke_inline(now, until, log_grew),
             _ => unreachable!("only a waiting orchestrator is woken"),
         }
     }
@@ -307,6 +308,28 @@ impl OrchestratorDelivery {
             until = until.min(due.max(now.0));
         }
         Some(Timestamp(until))
+    }
+
+    /// When the next of the run's waits falls due, for a delivery that
+    /// waits on its inline attempts: `now` when one is due already, as a pass
+    /// would complete it. A rate limit call due by now is left to its timer,
+    /// as `after_pass` leaves it.
+    pub(super) fn next_due(&self, now: Timestamp) -> Option<Timestamp> {
+        if self
+            .due_waits(now)
+            .iter()
+            .any(|wait| wait.kind != WaitKind::Rate)
+        {
+            return Some(now);
+        }
+        self.open_waits()
+            .iter()
+            .filter_map(|wait| match wait.kind {
+                WaitKind::Wait | WaitKind::Rate => Some(wait.resume_at),
+                WaitKind::Lock => self.lock_not_before.get(&wait.id).copied().flatten(),
+            })
+            .filter(|at| at.0 > now.0)
+            .min_by_key(|at| at.0)
     }
 
     /// How far ahead a rate limit slot may be to wait for it in the
@@ -372,7 +395,7 @@ impl OrchestratorDelivery {
     /// when that came before the wait was due. A delivery that may hold a
     /// coalesced timer first arms every open wait due within
     /// [`NEAR_DUE_WINDOW`], whatever its chain.
-    fn arm_timers(&mut self, now: Timestamp) -> Vec<WorldCall> {
+    pub(super) fn arm_timers(&mut self, now: Timestamp) -> Vec<WorldCall> {
         let message = &self.start.message;
         let recovery = message.recovery;
         let may_hold = self.may_hold_coalesced_timer();

@@ -10,7 +10,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_core::delivery::Delivery;
-use workflow_native_core::protocol::worker::{Command, DeliveryStart, HostMessage, Next};
+use workflow_native_core::protocol::worker::{
+    Command, DeliveryStart, HostMessage, Next, StepCommand,
+};
 
 /// How messages are encoded across the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +111,20 @@ impl Session {
             let delivery = session.delivery.as_mut().ok_or_else(not_started)?;
             delivery
                 .command(command)
+                .map_err(|error| (Status::Protocol, error.to_string()))
+        })
+    }
+
+    /// Sends the machine an encoded [`StepCommand`] of a step the host runs
+    /// for it, and writes its [`CommandReply`] to the output.
+    ///
+    /// [`CommandReply`]: workflow_native_core::protocol::worker::CommandReply
+    pub fn step_command(&mut self, input: &[u8]) -> Status {
+        self.guard(|session| {
+            let command: StepCommand = session.decode(input)?;
+            let delivery = session.delivery.as_mut().ok_or_else(not_started)?;
+            delivery
+                .step_command(command)
                 .map_err(|error| (Status::Protocol, error.to_string()))
         })
     }

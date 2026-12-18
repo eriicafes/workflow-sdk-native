@@ -43,6 +43,8 @@ export declare class Session {
   send(message: Uint8Array): Uint8Array;
   /** Answers a Command the workflow sent; returns the encoded CommandReply. */
   command(command: Uint8Array): Uint8Array;
+  /** Answers a StepCommand a running step sent; returns the encoded CommandReply. */
+  stepCommand(command: Uint8Array): Uint8Array;
   /** Releases the session. */
   free(): void;
 }
