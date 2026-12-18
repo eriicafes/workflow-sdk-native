@@ -980,6 +980,12 @@ batches, and the queue's concurrency.
   - the executor that applies jobs and sends commands;
   - the user-facing API.
 
+The Rust SDK (`crates/sdk`) is a binding that links the core as a crate: its
+host loop is `runtime.rs`, which runs step functions on tokio, and its
+executor is `executor.rs`, which polls workflow code on the delivery's
+thread and lets it reach the replay through a thread-local while it does.
+Go and JavaScript reach the core through the wasm module.
+
 ## Telemetry
 
 The core records no telemetry; the host and the SDK record what the

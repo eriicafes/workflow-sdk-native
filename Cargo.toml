@@ -10,13 +10,13 @@ license = "MIT"
 repository = "https://github.com/eriicafes/workflow-sdk-native"
 
 [workspace.dependencies]
-workflow-native-protocol = { path = "crates/protocol" }
-workflow-native-core = { path = "crates/core" }
+workflow-native-protocol = { path = "crates/protocol", version = "0.0.0" }
+workflow-native-core = { path = "crates/core", version = "0.0.0" }
 workflow-native-ffi = { path = "crates/ffi", default-features = false }
-workflow-native-world-sim = { path = "crates/world-sim" }
-workflow-native-world-vercel = { path = "crates/world-vercel" }
-workflow-native-world-local = { path = "crates/world-local" }
-workflow-sdk-rs-macros = { path = "crates/sdk-macros" }
+workflow-native-world-sim = { path = "crates/world-sim", version = "0.0.0" }
+workflow-native-world-vercel = { path = "crates/world-vercel", version = "0.0.0" }
+workflow-native-world-local = { path = "crates/world-local", version = "0.0.0" }
+workflow-sdk-rs-macros = { path = "crates/sdk-macros", version = "0.0.0" }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.22"
 cbor4ii = { version = "1", features = ["serde1", "use_std"] }

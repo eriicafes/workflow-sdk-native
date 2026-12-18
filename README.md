@@ -9,8 +9,8 @@ every language the same execution: the same event log, the same replay rules,
 retries, timers and hooks, and the same stored data, so runs of every language
 show up in the Workflow SDK's tooling.
 
-> Status: early design. The wire types and the protocol draft are in place;
-> the core is not written yet.
+> Status: pre-1.0. The core runs go-workflow and the Rust SDK; the protocol
+> may still change between releases.
 
 ## How it fits together
 
@@ -31,6 +31,48 @@ show up in the Workflow SDK's tooling.
 The core ships as a Rust crate, a C library (`crates/ffi`, header in
 `crates/ffi/include/workflow_native.h`) and a WebAssembly module
 (`crates/wasm`).
+
+## The Rust SDK
+
+`crates/sdk` is the Workflow SDK for Rust (`workflow-sdk-rs`, used as
+`workflow`):
+
+```sh
+cargo add workflow-sdk-rs --features local
+cargo add tokio --features macros,rt-multi-thread
+```
+
+```rust
+use std::time::Duration;
+use workflow::{step, workflow, Worker};
+
+#[step(max_retries = 5)]
+async fn charge(order_id: String, cents: u64) -> Result<String, workflow::Error> {
+    Ok(format!("{order_id}: charged {cents}"))
+}
+
+#[workflow]
+async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::Error> {
+    let receipt = charge(order_id, cents).await?;
+    workflow::sleep(Duration::from_secs(60)).await;
+    Ok(receipt)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), workflow::Error> {
+    let worker = Worker::new(workflow::local::LocalWorld::open_default()?);
+    tokio::spawn({ let worker = worker.clone(); async move { worker.run().await } });
+    let run = place_order.start("order_1".into(), 4200).await?;
+    println!("{}", run.result().await?);
+    Ok(())
+}
+```
+
+Steps stay regular functions: called outside a workflow they run their
+body. Workflows and steps are found at link time, and named
+`workflow//<module>//<function>` and `step//<module>//<function>`. The
+`local` feature stores runs in the database the Workflow SDK's Local World
+keeps, and `testing` has an in-memory World. See `crates/sdk/examples/`.
 
 - `spec/` describes the protocol.
 - `crates/protocol` holds its types.

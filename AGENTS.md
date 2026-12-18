@@ -27,6 +27,15 @@ run of the Workflow SDK's e2e suite check the core from Go.
 - `crates/world-vercel`: a sans-IO client of Vercel's World, a port of
   `@workflow/world-vercel`'s HTTP wire answering the protocol's World
   calls. It builds requests and reads responses; the host sends them.
+- `crates/world-local`: world-sim's store persisted in `@workflow/world-local`'s
+  SQLite schema (`world.db`), so the SDK's web UI reads its runs. It turns
+  each World call into the SQL statements that store it; the host runs them.
+- `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
+  `#[workflow]` and `#[step]` functions, the worker that runs them through
+  the core, devalue (`workflow::devalue`), and the `local`, `testing` and
+  `client` features. Its examples are in `examples/`.
+- `crates/sdk-macros`: the SDK's procedural macros
+  (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
   native hosts, with its cbindgen header in `include/`. Symbols start with
   `wfn_`.
@@ -64,6 +73,7 @@ run of the Workflow SDK's e2e suite check the core from Go.
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo test -p workflow-sdk-rs --features client --test client_build
 UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo test -p workflow-native-ffi --features json,world-sim
@@ -83,7 +93,9 @@ The crates and the JavaScript package share one version. A tag `vX.Y.Z` at
 a commit where both have version `X.Y.Z` releases the core
 (`.github/workflows/release.yml`): it tags the Go module `go/vX.Y.Z` on a
 commit that adds its wasm module, publishes the JavaScript package to npm
-(when the `NPM_TOKEN` secret is set), and publishes a GitHub release of the
+(when the `NPM_TOKEN` secret is set), publishes the crates to crates.io
+(when the `CARGO_REGISTRY_TOKEN` secret is set; ffi and wasm aren't
+published), and publishes a GitHub release of the
 module, the JavaScript package's tarball, the C header and the schema. SDKs
 consume these, never build the core.
 

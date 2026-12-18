@@ -3,7 +3,8 @@ name = "workflow-sdk-rs-macros"
 description = "The attribute macros of workflow-sdk-rs: #[workflow], #[step] and #[derive(StepError)]."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Let chains.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 

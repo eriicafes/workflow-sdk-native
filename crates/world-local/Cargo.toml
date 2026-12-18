@@ -3,7 +3,8 @@ name = "workflow-native-world-local"
 description = "The Workflow SDK's Local World as a sans-IO store: world-sim's behavior, persisted in world-local's SQLite schema."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Let chains.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 

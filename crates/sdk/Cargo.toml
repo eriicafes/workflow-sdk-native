@@ -3,7 +3,8 @@ name = "workflow-sdk-rs"
 description = "The Workflow SDK for Rust: durable workflows and steps on the Workflow SDK's native core."
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Let chains.
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 
@@ -42,6 +43,14 @@ tracing = "0.1"
 workflow-sdk-rs = { path = ".", features = ["testing", "local"] }
 serde_bytes = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[[example]]
+name = "order"
+required-features = ["local"]
+
+[[example]]
+name = "approval"
+required-features = ["testing"]
 
 [lints]
 workspace = true

@@ -1,0 +1,99 @@
+//! An order workflow on the Local World: steps with retries, a fatal
+//! error the workflow handles, and a durable sleep. Runs are stored in
+//! `.workflow-data/world.db`, which the Workflow SDK's tools read.
+//!
+//! ```sh
+//! cargo run -p workflow-sdk-rs --example order --features local
+//! ```
+
+use std::time::Duration;
+
+use workflow::{StepError, Worker, step, workflow};
+
+#[derive(Debug, StepError)]
+enum PaymentError {
+    #[allow(dead_code)]
+    Declined(String),
+    Failed(workflow::Error),
+}
+
+impl std::fmt::Display for PaymentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PaymentError::Declined(reason) => write!(f, "declined: {reason}"),
+            PaymentError::Failed(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for PaymentError {}
+
+/// Reserves stock; a failed attempt is retried up to 5 times.
+#[step(max_retries = 5)]
+async fn reserve(order_id: String, items: u32) -> Result<String, workflow::Error> {
+    let attempt = workflow::step::metadata().map_or(1, |metadata| metadata.attempt);
+    if attempt < 2 {
+        return Err(workflow::retry_after(
+            workflow::Error::new("the warehouse is busy"),
+            Duration::from_millis(100),
+        ));
+    }
+    Ok(format!(
+        "{order_id}: {items} items reserved on attempt {attempt}"
+    ))
+}
+
+/// Charges the card; a declined card fails without retrying.
+#[step]
+async fn charge(order_id: String, cents: u64) -> Result<String, PaymentError> {
+    if cents > 100_000 {
+        return Err(PaymentError::Failed(workflow::fatal(workflow::Error::new(
+            "card declined",
+        ))));
+    }
+    Ok(format!("{order_id}: charged {cents} cents"))
+}
+
+#[workflow]
+async fn place_order(
+    order_id: String,
+    items: u32,
+    cents: u64,
+) -> Result<Vec<String>, workflow::Error> {
+    let mut log = vec![reserve(order_id.clone(), items).await?];
+    match charge(order_id.clone(), cents).await {
+        Ok(charged) => log.push(charged),
+        Err(error) => {
+            log.push(format!("{order_id}: not charged ({error})"));
+            return Ok(log);
+        }
+    }
+    // Durable: a restart resumes the run after the sleep.
+    workflow::sleep(Duration::from_secs(1)).await;
+    let shipped = workflow::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    log.push(format!("{order_id}: shipped at {}s", shipped.as_secs()));
+    Ok(log)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), workflow::Error> {
+    let world = workflow::local::LocalWorld::open_default()?;
+    let worker = Worker::new(world.clone());
+    tokio::spawn({
+        let worker = worker.clone();
+        async move { worker.run().await }
+    });
+
+    let small = place_order.start("order_1".into(), 2, 4_200).await?;
+    let large = place_order.start("order_2".into(), 1, 250_000).await?;
+    for run in [small, large] {
+        println!("{}:", run.id());
+        for line in run.result().await? {
+            println!("  {line}");
+        }
+    }
+    world.close();
+    Ok(())
+}

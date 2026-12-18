@@ -6,6 +6,9 @@ name: Release
 #   embeds;
 # - the JavaScript package with the wasm module, published to npm when the
 #   NPM_TOKEN secret is set;
+# - the Rust crates, the Rust SDK among them, published to crates.io when
+#   the CARGO_REGISTRY_TOKEN secret is set (the C ABI and wasm crates stay
+#   unpublished);
 # - a GitHub release of the wasm module, the JavaScript package's tarball,
 #   the C header and the protocol's schema.
 
@@ -46,6 +49,9 @@ jobs:
           js=$(node -p 'require("./js/package.json").version')
           test "v$crates" = "$GITHUB_REF_NAME" || { echo "the crates are at $crates, the tag is $GITHUB_REF_NAME"; exit 1; }
           test "v$js" = "$GITHUB_REF_NAME" || { echo "the JavaScript package is at $js, the tag is $GITHUB_REF_NAME"; exit 1; }
+          # The crates name each other at the release's version.
+          stale=$(grep -E '^workflow-(native|sdk)-[a-z-]+ = \{ path = .*version = ' Cargo.toml | grep -v "version = \"${GITHUB_REF_NAME#v}\"" || true)
+          test -z "$stale" || { echo "Cargo.toml names other versions: $stale"; exit 1; }
       - run: scripts/build-wasm.sh
       - name: Test the Go module
         working-directory: go
@@ -78,6 +84,19 @@ jobs:
             exit 0
           fi
           pnpm publish ./*.tgz --access public --no-git-checks
+      - name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "CARGO_REGISTRY_TOKEN is not set: the crates are not published"
+            exit 0
+          fi
+          # Each after the crates it depends on.
+          for crate in workflow-native-protocol workflow-native-core workflow-native-world-sim \
+            workflow-native-world-vercel workflow-native-world-local workflow-sdk-rs-macros workflow-sdk-rs; do
+            cargo publish -p "$crate" --locked
+          done
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

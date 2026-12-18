@@ -267,10 +267,11 @@ impl Node {
         }
         // An integer written as a float, such as 1e3, or out of range.
         let float: f64 = text.parse().map_err(|_| invalid_number(text))?;
-        if float.fract() == 0.0 && float.abs() < 9.007_199_254_740_992e15 {
-            if let Ok(value) = format!("{}", float as i64).parse() {
-                return Ok(value);
-            }
+        if float.fract() == 0.0
+            && float.abs() < 9.007_199_254_740_992e15
+            && let Ok(value) = format!("{}", float as i64).parse()
+        {
+            return Ok(value);
         }
         Err(Error::message(format!(
             "{text} does not fit the integer type"
