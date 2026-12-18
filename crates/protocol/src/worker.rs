@@ -76,6 +76,12 @@ pub struct DeliveryStart {
     /// deployments.
     #[serde(default)]
     pub deployment_id: String,
+    /// The environment the host's World writes in, such as Vercel's
+    /// `production` or `preview`; empty when the World has no environments.
+    /// A run's first message from a client in another environment is refused
+    /// (see [`RunInput::environment`](crate::queue::RunInput::environment)).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub environment: String,
     /// What the World supports.
     #[serde(default)]
     pub capabilities: Capabilities,
@@ -200,6 +206,10 @@ pub enum Next {
         /// delivery ended a run another workflow started.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notify_parent: Option<ParentNotice>,
+        /// Why the delivery discarded its message without running it, which
+        /// the host logs as an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refusal: Option<String>,
     },
 }
 

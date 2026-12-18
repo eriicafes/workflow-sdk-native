@@ -41,8 +41,9 @@ loop:
     Wait{until}       -> sleep until `until`, or less when the run's log
                          grows (another writer's event)
                          machine.send(Woke{logGrew})
-    Done{outcome, notifyParent}
+    Done{outcome, notifyParent, refusal}
                       -> resume the parent's hook if asked (see Child runs);
+                         log a refusal as an error;
                          ack, redeliver or fail the message; stop
 ```
 
@@ -234,9 +235,13 @@ writer.
    (`hook_conflict` or `START_HOOK_ADMISSION_REJECTED`) means the candidate
    never becomes a run, and ends with `Ack`. Without `runInput`, a run that
    can't be read ends with `Retry`. The messages the core queues to continue
-   a run never carry `runInput`. Its `environment` is for the host, which
-   refuses a delivery from another environment before the core runs, as the
-   SDK's runtime does.
+   a run never carry `runInput`. Before reading anything, a delivery whose
+   `runInput.environment` differs from the host's (`DeliveryStart`'s
+   `environment`, the environment its World writes in) ends with `Ack` and
+   a `refusal` the host logs as an error: the client created the run in
+   another environment, and a resilient `run_started` here would create a
+   second copy of it. The check is skipped when either environment is
+   unknown, as the SDK's runtime skips it (`refuseCrossEnvironmentDelivery`).
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `inBandCount` fences the orchestrator's writes
    (the run's when the World gives none). The read stops early once it holds

@@ -32,6 +32,7 @@ pub struct Delivery {
     machine: Machine,
     action: Action,
     notify_parent: Option<ParentNotice>,
+    refusal: Option<String>,
     next_effect: u32,
     effects: Vec<(Effect, Option<Result<WorldResult, WorldError>>)>,
     /// The steps the host runs for the machine.
@@ -73,6 +74,7 @@ impl Delivery {
     /// Starts the machine for a delivery.
     pub fn start(start: DeliveryStart) -> Self {
         let now = start.now;
+        let refusal = cross_environment(&start);
         let (machine, action) = if start.protocol_version != crate::PROTOCOL_VERSION {
             let message = format!(
                 "the host speaks worker protocol {}, the core {}",
@@ -80,6 +82,8 @@ impl Delivery {
                 crate::PROTOCOL_VERSION
             );
             (Machine::Done, retry(message))
+        } else if refusal.is_some() {
+            (Machine::Done, Action::Done(DeliveryOutcome::Ack))
         } else if start.lock_tick.is_some() {
             let (machine, action) = LockTickDelivery::start(start);
             (Machine::LockTick(Box::new(machine)), action)
@@ -99,6 +103,7 @@ impl Delivery {
             machine,
             action: Action::Done(DeliveryOutcome::Ack),
             notify_parent: None,
+            refusal,
             next_effect: 1,
             effects: Vec::new(),
             running: Vec::new(),
@@ -129,6 +134,7 @@ impl Delivery {
             Action::Done(outcome) => Next::Done {
                 outcome: outcome.clone(),
                 notify_parent: self.notify_parent.clone(),
+                refusal: self.refusal.clone(),
             },
         }
     }
@@ -471,6 +477,34 @@ pub(crate) fn run_context(run: &Run) -> RunDispatchContext {
     }
 }
 
+/// Why a run's first message must not run in this delivery: its client
+/// created the run in another environment than the host's World writes in,
+/// so the run's `run_created` is in that environment, and a resilient
+/// `run_started` here would create a second copy of the run. As the SDK's
+/// runtime does (`refuseCrossEnvironmentDelivery`), the check is skipped
+/// when either environment is unknown, and the message is acknowledged
+/// without a write.
+fn cross_environment(start: &DeliveryStart) -> Option<String> {
+    if start.lock_tick.is_some() || start.message.step_id.is_some() {
+        return None;
+    }
+    let creator = &start.message.run_input.as_ref()?.environment;
+    let current = &start.environment;
+    if creator.is_empty() || current.is_empty() || creator == current {
+        return None;
+    }
+    Some(format!(
+        "Refusing to run this workflow: it was created in the \"{creator}\" environment but this \
+         deployment runs in \"{current}\". Executing it here would create a second copy of the \
+         same run id in both environments, one pending forever, one running, so the queue \
+         message is being discarded without executing and without retrying. The client that \
+         called start() wrote the run to its own environment but addressed the queue message \
+         to a deployment in another one. Check that the environment that client authenticates \
+         as matches the environment of the deployment it targets. The run it created is still \
+         pending in \"{creator}\" and will not run."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,6 +541,7 @@ mod tests {
             now: Timestamp(0),
             entropy: crate::protocol::payload::Payload(vec![0; 32]),
             deployment_id: String::new(),
+            environment: String::new(),
             capabilities: Default::default(),
             registry: Default::default(),
             limits: Default::default(),

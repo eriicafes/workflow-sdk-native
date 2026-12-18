@@ -391,6 +391,13 @@ export type DeliveryStart = {
    */
   entropy: Payload;
   /**
+   * The environment the host's World writes in, such as Vercel's
+   * `production` or `preview`; empty when the World has no environments.
+   * A run's first message from a client in another environment is refused
+   * (see [`RunInput::environment`](crate::queue::RunInput::environment)).
+   */
+  environment?: string;
+  /**
    * Execution limits; defaults apply to unset fields.
    */
   limits?: Limits;
@@ -1647,6 +1654,11 @@ export type Next = {
    * What to do with the message.
    */
   outcome: DeliveryOutcome;
+  /**
+   * Why the delivery discarded its message without running it, which
+   * the host logs as an error.
+   */
+  refusal?: string | null;
   type: "done";
 };
 
@@ -2210,8 +2222,9 @@ export type RunInput = {
   encryptionPublicKey?: string;
   /**
    * The environment the creating client's writes are attributed to, when
-   * its World has one. A host compares it with its own and refuses a
-   * delivery from another environment, rather than create the run there.
+   * its World has one. A delivery in another environment (its
+   * `DeliveryStart::environment`) acknowledges the message without
+   * running it, rather than create a second copy of the run there.
    */
   environment?: string;
   /**

@@ -135,8 +135,9 @@ pub struct RunInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_hook: Option<StartHook>,
     /// The environment the creating client's writes are attributed to, when
-    /// its World has one. A host compares it with its own and refuses a
-    /// delivery from another environment, rather than create the run there.
+    /// its World has one. A delivery in another environment (its
+    /// `DeliveryStart::environment`) acknowledges the message without
+    /// running it, rather than create a second copy of the run there.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub environment: String,
 }

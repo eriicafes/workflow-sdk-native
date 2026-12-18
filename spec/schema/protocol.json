@@ -796,6 +796,10 @@
           "$ref": "#/$defs/Payload",
           "description": "32 random bytes from the host, which seed the core's nonces and\nephemeral keys when it encrypts payloads. Workflow code never sees\nthem: its randomness comes from the run's seed."
         },
+        "environment": {
+          "description": "The environment the host's World writes in, such as Vercel's\n`production` or `preview`; empty when the World has no environments.\nA run's first message from a client in another environment is refused\n(see [`RunInput::environment`](crate::queue::RunInput::environment)).",
+          "type": "string"
+        },
         "limits": {
           "$ref": "#/$defs/Limits",
           "default": {},
@@ -3584,6 +3588,13 @@
               "$ref": "#/$defs/DeliveryOutcome",
               "description": "What to do with the message."
             },
+            "refusal": {
+              "description": "Why the delivery discarded its message without running it, which\nthe host logs as an error.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "type": {
               "const": "done",
               "type": "string"
@@ -4561,7 +4572,7 @@
           "type": "string"
         },
         "environment": {
-          "description": "The environment the creating client's writes are attributed to, when\nits World has one. A host compares it with its own and refuses a\ndelivery from another environment, rather than create the run there.",
+          "description": "The environment the creating client's writes are attributed to, when\nits World has one. A delivery in another environment (its\n`DeliveryStart::environment`) acknowledges the message without\nrunning it, rather than create a second copy of the run there.",
           "type": "string"
         },
         "executionContext": {

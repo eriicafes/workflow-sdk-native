@@ -617,6 +617,11 @@ type DeliveryStart struct {
 	// The deployment whose code the host runs; empty when the World has no
 	// deployments.
 	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// The environment the host's World writes in, such as Vercel's
+	// `production` or `preview`; empty when the World has no environments.
+	// A run's first message from a client in another environment is refused
+	// (see RunInput::environment(crate::queue::RunInput::environment)).
+	Environment string `cbor:"environment,omitempty"`
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits,omitempty"`
 	// The delivered lock tick message, which belongs to no run.
@@ -1588,6 +1593,9 @@ type NextDone struct {
 	// The resume the host makes before it acknowledges, when this
 	// delivery ended a run another workflow started.
 	NotifyParent *ParentNotice `cbor:"notifyParent,omitempty"`
+	// Why the delivery discarded its message without running it, which
+	// the host logs as an error.
+	Refusal *string `cbor:"refusal,omitempty"`
 }
 
 // ParentNotice is tells the workflow that started a run that the run ended, through the
@@ -1917,8 +1925,9 @@ type RunInput struct {
 	// The run's public key in base64, when its payloads are encrypted.
 	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
 	// The environment the creating client's writes are attributed to, when
-	// its World has one. A host compares it with its own and refuses a
-	// delivery from another environment, rather than create the run there.
+	// its World has one. A delivery in another environment (its
+	// `DeliveryStart::environment`) acknowledges the message without
+	// running it, rather than create a second copy of the run there.
 	Environment string `cbor:"environment,omitempty"`
 	// Plain-text metadata about how the run was started.
 	ExecutionContext map[string]Value `cbor:"executionContext,omitempty"`

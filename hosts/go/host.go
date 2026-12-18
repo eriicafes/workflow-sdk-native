@@ -74,7 +74,8 @@ func (h *Host) Execute(ctx context.Context, _ worlds.Runtime, input worlds.Queue
 }
 
 // Deliver runs one delivery through the core and returns its outcome,
-// after resuming the parent's completion hook when the core asks for it.
+// after resuming the parent's completion hook when the core asks for it and
+// logging a message the core refused.
 func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (protocol.DeliveryOutcome, error) {
 	done, err := h.deliver(ctx, input)
 	if err != nil {
@@ -82,6 +83,9 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (protocol.D
 	}
 	if done.NotifyParent != nil {
 		h.notifyParent(ctx, *done.NotifyParent)
+	}
+	if done.Refusal != nil {
+		slog.ErrorContext(ctx, *done.Refusal, "runId", input.RunID)
 	}
 	return done.Outcome, nil
 }

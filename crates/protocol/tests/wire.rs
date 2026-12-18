@@ -254,6 +254,7 @@ fn worker_messages_round_trip() {
         now: Timestamp(20),
         entropy: Payload(vec![7; 32]),
         deployment_id: String::new(),
+        environment: "production".into(),
         capabilities: Default::default(),
         registry: Registry {
             workflows: vec!["onboard".into()],
@@ -388,6 +389,7 @@ fn worker_messages_round_trip() {
             after: Millis(1000),
         },
         notify_parent: None,
+        refusal: Some("created in another environment".into()),
     });
     round_trip(&Next::Done {
         outcome: DeliveryOutcome::Ack,
@@ -396,6 +398,7 @@ fn worker_messages_round_trip() {
             token: "wkf_child_run_completion:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX".into(),
             payload: EncodedValue(br#"[{"runId":1,"status":2},"wrun_01J","completed"]"#.to_vec()),
         }),
+        refusal: None,
     });
 }
 

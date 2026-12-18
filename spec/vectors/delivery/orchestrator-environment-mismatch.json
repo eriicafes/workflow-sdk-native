@@ -1,0 +1,57 @@
+{
+  "name": "a run's first message created in another environment is acknowledged without a write",
+  "source": "@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105076
+      },
+      "runInput": {
+        "input": "ZGV2bFtbMV0sMTAwXQ==",
+        "deploymentId": "",
+        "workflowName": "order",
+        "specVersion": 9,
+        "environment": "production"
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    },
+    "environment": "preview",
+    "capabilities": {
+      "inBandFence": true,
+      "batch": true
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        },
+        "refusal": "Refusing to run this workflow: it was created in the \"production\" environment but this deployment runs in \"preview\". Executing it here would create a second copy of the same run id in both environments, one pending forever, one running, so the queue message is being discarded without executing and without retrying. The client that called start() wrote the run to its own environment but addressed the queue message to a deployment in another one. Check that the environment that client authenticates as matches the environment of the deployment it targets. The run it created is still pending in \"production\" and will not run."
+      }
+    }
+  ]
+}

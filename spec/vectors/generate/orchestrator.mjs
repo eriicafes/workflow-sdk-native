@@ -2276,3 +2276,32 @@ for (const [file, error] of [
   v.reply(s, error);
   v.done({ type: 'ack' }).write(`${SPEC9} > orchestrate; runtime/start-hook-delivery.js ackRefusedStartHookCandidate`);
 }
+
+// A run's first message from a client in another environment is refused
+// before anything is written, as runtime.js refuseCrossEnvironmentDelivery
+// does; an unknown environment on either side skips the check.
+const crossEnvironment = (creator, current) =>
+  `Refusing to run this workflow: it was created in the "${creator}" environment but this deployment runs in "${current}". ` +
+  'Executing it here would create a second copy of the same run id in both environments, one pending forever, one running, ' +
+  'so the queue message is being discarded without executing and without retrying. The client that called start() wrote the run ' +
+  'to its own environment but addressed the queue message to a deployment in another one. Check that the environment that client ' +
+  `authenticates as matches the environment of the deployment it targets. The run it created is still pending in "${creator}" and will not run.`;
+{
+  const v = new Vector('orchestrator-environment-mismatch', "a run's first message created in another environment is acknowledged without a write",
+    deliveryStart({ environment: 'preview', message: { runInput: runInput({ environment: 'production' }) } }));
+  v.expect({ type: 'done', outcome: { type: 'ack' }, refusal: crossEnvironment('production', 'preview') });
+  v.write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
+}
+for (const [file, name, environment, creator] of [
+  ['orchestrator-environment-match', "a run's first message created in the host's environment runs", 'production', 'production'],
+  ['orchestrator-environment-unknown', "a host whose World has no environment runs a run's first message from any", '', 'production'],
+]) {
+  const input = runInput({ environment: creator });
+  const v = new Vector(file, name, deliveryStart({ ...(environment ? { environment } : {}), message: { runInput: input } }));
+  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1));
+  v.reply(s, eventResult(runStarted(), 2));
+  v.expect(activation());
+  v.yield({ type: 'blocked' });
+  v.done({ type: 'ack' }).write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
+}
