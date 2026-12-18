@@ -45,6 +45,24 @@
 //! [`future::join`], [`future::select`] and the other combinators in
 //! [`future`], which poll in a fixed order. Never spawn tasks, read the
 //! system clock or use `futures::select!`, which picks at random.
+//! `#[workflow]` refuses the spawns and `select!` it sees:
+//!
+//! ```compile_fail
+//! #[workflow::workflow]
+//! async fn racy() -> u32 {
+//!     tokio::spawn(async { 1 }).await.unwrap()
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! #[workflow::workflow]
+//! async fn racy() -> u32 {
+//!     tokio::select! {
+//!         one = async { 1 } => one,
+//!         two = async { 2 } => two,
+//!     }
+//! }
+//! ```
 //!
 //! # Steps
 //!

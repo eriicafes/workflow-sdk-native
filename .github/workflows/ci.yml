@@ -23,6 +23,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo test -p workflow-native-ffi --features json,world-sim
+      - run: cargo test -p workflow-sdk-rs --features client --test client_build
       - run: cargo clippy -p workflow-native-ffi --features json,world-sim --all-targets -- -D warnings
       - run: cargo clippy -p workflow-native-protocol --features schema --all-targets -- -D warnings
       - name: Schema is current
