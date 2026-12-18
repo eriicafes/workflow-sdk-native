@@ -74,6 +74,8 @@ pub enum FieldValue {
     Int(i64),
     /// A boolean.
     Bool(bool),
+    /// A time, written as the SDK's `Date` reducer writes one.
+    Date(crate::protocol::time::Timestamp),
 }
 
 impl ErrorRecord {
@@ -216,16 +218,8 @@ impl Writer {
             "stack".into(),
             self.primitive(&string_literal(&error.stack())),
         ));
-        if error.r#type != PLAIN_ERROR {
-            for (key, value) in &error.fields {
-                let literal = match value {
-                    FieldValue::String(value) => string_literal(value),
-                    FieldValue::Int(value) => value.to_string(),
-                    FieldValue::Bool(value) => value.to_string(),
-                };
-                entries.push((key.clone(), self.primitive(&literal)));
-            }
-        }
+        // The SDK writes an error's own fields after its base: message,
+        // stack and cause.
         if let Some(cause) = &error.cause {
             let index = match cause.as_ref() {
                 Cause::Record(cause) => self.error(cause) as i64,
@@ -233,6 +227,25 @@ impl Writer {
                 Cause::Undefined => UNDEFINED,
             };
             entries.push(("cause".into(), index));
+        }
+        if error.r#type != PLAIN_ERROR {
+            for (key, value) in &error.fields {
+                let index = match value {
+                    FieldValue::String(value) => self.primitive(&string_literal(value)),
+                    FieldValue::Int(value) => self.primitive(&value.to_string()),
+                    FieldValue::Bool(value) => self.primitive(&value.to_string()),
+                    // The SDK's `Date` reducer writes the ISO time as its
+                    // own value.
+                    FieldValue::Date(time) => {
+                        let index = self.reserve();
+                        let iso =
+                            self.primitive(&string_literal(&crate::delivery::iso_8601(*time)));
+                        self.items[index] = format!("[\"Date\",{iso}]");
+                        index as i64
+                    }
+                };
+                entries.push((key.clone(), index));
+            }
         }
         let mut body = String::from("{");
         for (position, (key, value)) in entries.iter().enumerate() {
@@ -327,13 +340,13 @@ mod tests {
     }
 
     #[test]
-    fn fields_come_before_the_cause() {
+    fn fields_follow_the_cause() {
         let error = ErrorRecord::typed("HookConflictError", "m")
             .with_field("token", FieldValue::String("t".into()))
             .with_cause(ErrorRecord::typed("FatalError", "c"));
         assert_eq!(
             error.to_devalue(),
-            r#"[["HookConflictError",1],{"message":2,"stack":3,"token":4,"cause":5},"m","HookConflictError: m","t",["FatalError",6],{"message":7,"stack":8},"c","FatalError: c"]"#
+            r#"[["HookConflictError",1],{"message":2,"stack":3,"cause":4,"token":8},"m","HookConflictError: m",["FatalError",5],{"message":6,"stack":7},"c","FatalError: c","t"]"#
         );
     }
 }

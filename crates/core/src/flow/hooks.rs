@@ -362,7 +362,7 @@ impl FlowDelivery {
             // already held the creation in.
             None if reload => self.read_run(),
             None if conflicted || awaited_created => self.begin_pass(now),
-            None => self.declare_steps(now, *pass),
+            None => self.declare_calls(now, *pass),
         }
     }
 

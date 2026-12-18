@@ -58,6 +58,22 @@ pub enum EventType {
     /// Fills a slot whose writer allocated it and stopped. Only a World
     /// writes it, and replay ignores it.
     Noop,
+    /// A rate limit call that waits for its slot. Requested by the flow; the
+    /// World commits what it decided in place of the request.
+    RateCreated,
+    /// A rate limit call goes ahead.
+    RateAcquired,
+    /// A rate limit call's slot is past its longest wait.
+    RateFailed,
+    /// A lock call that waits for a slot. Requested by the flow; the World
+    /// commits what it decided in place of the request.
+    LockCreated,
+    /// A lock call holds a slot.
+    LockAcquired,
+    /// A lock call gave its slot back.
+    LockReleased,
+    /// A lock call ended without holding a slot.
+    LockFailed,
 }
 
 impl EventType {
@@ -82,6 +98,13 @@ impl EventType {
             Self::WaitCreated => "wait_created",
             Self::WaitCompleted => "wait_completed",
             Self::Noop => "noop",
+            Self::RateCreated => "rate_created",
+            Self::RateAcquired => "rate_acquired",
+            Self::RateFailed => "rate_failed",
+            Self::LockCreated => "lock_created",
+            Self::LockAcquired => "lock_acquired",
+            Self::LockReleased => "lock_released",
+            Self::LockFailed => "lock_failed",
         }
     }
 
@@ -190,6 +213,20 @@ pub enum EventKind {
     WaitCompleted(#[serde(default)] Option<WaitCompletedData>),
     /// See [`EventType::Noop`].
     Noop,
+    /// See [`EventType::RateCreated`].
+    RateCreated(RateCreatedData),
+    /// See [`EventType::RateAcquired`].
+    RateAcquired(RateAcquiredData),
+    /// See [`EventType::RateFailed`].
+    RateFailed(RateFailedData),
+    /// See [`EventType::LockCreated`].
+    LockCreated(LockCreatedData),
+    /// See [`EventType::LockAcquired`].
+    LockAcquired(LockAcquiredData),
+    /// See [`EventType::LockReleased`].
+    LockReleased(LockReleasedData),
+    /// See [`EventType::LockFailed`].
+    LockFailed(LockFailedData),
 }
 
 impl EventKind {
@@ -214,6 +251,13 @@ impl EventKind {
             Self::WaitCreated(_) => EventType::WaitCreated,
             Self::WaitCompleted(_) => EventType::WaitCompleted,
             Self::Noop => EventType::Noop,
+            Self::RateCreated(_) => EventType::RateCreated,
+            Self::RateAcquired(_) => EventType::RateAcquired,
+            Self::RateFailed(_) => EventType::RateFailed,
+            Self::LockCreated(_) => EventType::LockCreated,
+            Self::LockAcquired(_) => EventType::LockAcquired,
+            Self::LockReleased(_) => EventType::LockReleased,
+            Self::LockFailed(_) => EventType::LockFailed,
         }
     }
 }
@@ -495,6 +539,196 @@ pub struct WaitCompletedData {
 /// An arbitrary JSON value carried in plain-text metadata, such as a run's
 /// execution context.
 pub type JsonValue = crate::value::Value;
+
+/// The data of a rate_created event: the call, and on a committed one the
+/// slot it waits for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RateCreatedData {
+    /// The rate limit's key.
+    pub key: String,
+    /// The calls the key lets through per period.
+    pub limit: u64,
+    /// The period, in milliseconds.
+    pub period_ms: u64,
+    /// The latest the call waits for its slot.
+    pub expires_at: Timestamp,
+    /// The calls the key may save up, when more than 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burst: Option<u64>,
+    /// When the call's slot comes; set by the World on a committed event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquire_at: Option<Timestamp>,
+    /// The queued message of the flow that made the call.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creator_message_id: String,
+    /// How often the World reserved the call again after a late wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_wakes: Option<u32>,
+    /// Permits keys with the reserved `$` prefix.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_reserved_key: bool,
+}
+
+/// The data of a rate_acquired event. A flow's claim carries only
+/// `createdSlot`; the World fills in the call.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RateAcquiredData {
+    /// The rate limit's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The calls the key lets through per period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    /// The period, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_ms: Option<u64>,
+    /// The latest the call waited for its slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
+    /// The calls the key may save up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burst: Option<u64>,
+    /// The call's slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquire_at: Option<Timestamp>,
+    /// The slot of the rate_created whose wait this ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_slot: Option<u64>,
+}
+
+/// The data of a rate_failed event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RateFailedData {
+    /// The rate limit's key.
+    #[serde(default)]
+    pub key: String,
+    /// The calls the key lets through per period.
+    #[serde(default)]
+    pub limit: u64,
+    /// The period, in milliseconds.
+    #[serde(default)]
+    pub period_ms: u64,
+    /// The latest the call would wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
+    /// The calls the key may save up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burst: Option<u64>,
+    /// Why: `max_wait`.
+    #[serde(default)]
+    pub reason: String,
+    /// The slot that was past the call's longest wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquire_at: Option<Timestamp>,
+    /// How often the World reserved the call again after a late wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_wakes: Option<u32>,
+}
+
+/// The data of a lock_created event: the call, and on a committed one when
+/// it asks again for its slot.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockCreatedData {
+    /// The lock's key.
+    pub key: String,
+    /// How many calls may hold the key at once.
+    pub concurrency: u64,
+    /// How long a held slot lasts, in milliseconds.
+    pub lease_ttl_ms: u64,
+    /// When the call asks again for its slot; set by the World on a
+    /// committed event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<Timestamp>,
+    /// The queued message of the flow that made the call.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub creator_message_id: String,
+    /// The writer arms the lock ticks the World names.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lock_ticks: bool,
+    /// Permits keys with the reserved `$` prefix.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_reserved_key: bool,
+}
+
+/// The data of a lock_acquired event. A flow's claim carries only
+/// `createdSlot` (and `lockTicks`); the World fills in the slot.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockAcquiredData {
+    /// The lock's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// How many calls may hold the key at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<u64>,
+    /// How long the slot lasts, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_ttl_ms: Option<u64>,
+    /// The slot's fencing token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fencing_token: Option<u64>,
+    /// When the call took the slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_at: Option<Timestamp>,
+    /// When the slot's lease runs out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_expires_at: Option<Timestamp>,
+    /// The slot of the lock_created whose wait this ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_slot: Option<u64>,
+    /// The writer arms the lock ticks the World names.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lock_ticks: bool,
+}
+
+/// The data of a lock_released event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockReleasedData {
+    /// The token of the slot given back.
+    pub fencing_token: u64,
+    /// The slot of the slot's lock_acquired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquired_slot: Option<u64>,
+    /// Whether the slot was still held; set by the World.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released: Option<bool>,
+    /// Whether the slot's lease had run out; set by the World.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_expired: Option<bool>,
+}
+
+/// The data of a lock_failed event.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockFailedData {
+    /// The lock's key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// How many calls may hold the key at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<u64>,
+    /// How long a held slot lasts, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_ttl_ms: Option<u64>,
+    /// Why: `waitlist_full`, `concurrency_too_high`, `expired`,
+    /// `reclaimed`, `released` or `withdrawn`, or a reason of a newer World.
+    pub reason: String,
+    /// The most concurrency the World accepts, with `concurrency_too_high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_concurrency: Option<u64>,
+}
 
 fn is_false(value: &bool) -> bool {
     !*value

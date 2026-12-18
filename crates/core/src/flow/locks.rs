@@ -1,0 +1,895 @@
+//! Rate limit and lock calls, as the Workflow SDK's single orchestrator
+//! makes them.
+//!
+//! A call is one correlation ID, `rate_<ulid>` or `lock_<ulid>`, drawn from
+//! the run's seed like a step's. The flow writes the call's request
+//! (`rate_created` or `lock_created`) and the World commits what it decided
+//! in its place: the call goes ahead (`rate_acquired`, `lock_acquired`),
+//! fails (`rate_failed`, `lock_failed`), or waits (the request, with the
+//! time its slot comes or when it asks again). A waiting call is an open
+//! wait: a later delivery claims its slot with `rate_acquired` or
+//! `lock_acquired` naming the request's slot. A lock write that hands slots
+//! to other runs' waiting calls wakes those runs.
+
+use std::collections::HashSet;
+
+use super::{
+    ENTITY_CONFLICT, FlowDelivery, Pass, State, USER_ERROR, event_type_name, validation_failure,
+};
+use crate::delivery::{Action, iso_8601, retry};
+use crate::error::ErrorRecord;
+use crate::protocol::event::{
+    AttrSetData, Event, EventKind, LockAcquiredData, LockCreatedData, LockReleasedData,
+    RateAcquiredData, RateCreatedData,
+};
+use crate::protocol::queue::QueueMessage;
+use crate::protocol::time::Timestamp;
+use crate::protocol::worker::CommandReply;
+use crate::protocol::world::{LockHandoff, WorldCall, WorldError, WorldErrorCode, WorldResult};
+use crate::protocol::{SPEC_VERSION_LOCKS, SPEC_VERSION_RATE_LIMITS};
+
+/// The longest rate limit or lock key, in UTF-8 bytes.
+const MAX_KEY_BYTES: usize = 512;
+/// Keys with this prefix are reserved for the SDK's own libraries.
+const RESERVED_KEY_PREFIX: &str = "$";
+/// The longest rate limit period: a day.
+const MAX_RATE_PERIOD_MS: u64 = 24 * 60 * 60 * 1000;
+/// Lease bounds of a lock call.
+const MIN_LOCK_LEASE_MS: u64 = 60_000;
+const MAX_LOCK_LEASE_MS: u64 = 24 * 60 * 60_000;
+/// JavaScript's largest safe integer, which the SDK's checks bound counts by.
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+/// The finest step of a lock call's timer grid, and the most it doubles.
+const LOCK_TIMER_GRID: i64 = 60_000;
+const LOCK_TIMER_MAX_GRID_LEVEL: u32 = 6;
+/// How far past the sender's clock a lock timer must be.
+const LOCK_TIMER_MARGIN: i64 = 2_000;
+/// The World's refusal of a release whose slot the call no longer holds.
+const LOCK_NOT_HELD: &str = "lock-not-held";
+/// The World's refusals of a lock write that hold on every replay.
+const LOCK_REFUSALS: [&str; 4] = [
+    "lock-request-mismatch",
+    "lock-acquired-without-lock-created",
+    LOCK_NOT_HELD,
+    "lock-call-unknown",
+];
+
+/// One rate limit or lock write the workflow's replay asked for.
+pub(super) enum CallWrite {
+    /// An attribute write of the same pass, which the SDK makes first.
+    Attributes(String, AttrSetData),
+    Rate(String, RateCreatedData),
+    Lock(String, LockCreatedData),
+    Release(String, LockReleasedData),
+}
+
+/// The writes of a pass's calls, made one at a time.
+pub(super) struct CallWrites {
+    pub(super) pass: Box<Pass>,
+    pub(super) writes: Vec<CallWrite>,
+    pub(super) next: usize,
+    /// A write settled a call, so the workflow replays again.
+    pub(super) settled: bool,
+}
+
+impl FlowDelivery {
+    /// Answers a rate limit call.
+    pub(super) fn rate_limit(&mut self, mut call: RateCreatedData) -> Result<CommandReply, String> {
+        if let Err(message) = check_rate_call(&call) {
+            return Ok(CommandReply::Rejected {
+                message: format!("experimental_rateLimit(): {message}"),
+            });
+        }
+        // A burst of 1 is no burst.
+        if call.burst == Some(1) {
+            call.burst = None;
+        }
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+        let id = format!("rate_{ulid}");
+        pass.reached.insert(ulid.clone());
+        let Some(&index) = self.log.declarations.get(&ulid) else {
+            call.creator_message_id = self.message_id();
+            let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+            pass.rates.push((id.clone(), call));
+            return Ok(CommandReply::RateScheduled { rate_id: id });
+        };
+        let event = &self.log.events[index];
+        let recorded = match &event.kind {
+            EventKind::RateCreated(data) => Some(data.key.clone()),
+            EventKind::RateAcquired(data) => data.key.clone(),
+            EventKind::RateFailed(data) => Some(data.key.clone()).filter(|key| !key.is_empty()),
+            kind => {
+                let message = format!(
+                    "Replay divergence: Unexpected event type for rate limit call {id} \"{}\"",
+                    event_type_name(kind)
+                );
+                return Ok(self.diverge(index, message));
+            }
+        };
+        if let Some(diverged) =
+            self.key_mismatch(index, &id, "rate limit", recorded.as_deref(), &call.key)
+        {
+            return Ok(diverged);
+        }
+        Ok(CommandReply::RateScheduled { rate_id: id })
+    }
+
+    /// Answers a lock call.
+    pub(super) fn lock(&mut self, mut call: LockCreatedData) -> Result<CommandReply, String> {
+        if let Err(message) = check_lock_call(&call) {
+            return Ok(CommandReply::Rejected {
+                message: format!("experimental_lock(): {message}"),
+            });
+        }
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+        let id = format!("lock_{ulid}");
+        pass.reached.insert(ulid.clone());
+        let Some(&index) = self.log.declarations.get(&ulid) else {
+            call.creator_message_id = self.message_id();
+            let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+            pass.locks.push((id.clone(), call));
+            return Ok(CommandReply::LockScheduled { lock_id: id });
+        };
+        let event = &self.log.events[index];
+        let recorded = match &event.kind {
+            EventKind::LockCreated(data) => Some(data.key.clone()),
+            EventKind::LockAcquired(data) => data.key.clone(),
+            EventKind::LockFailed(data) => data.key.clone(),
+            kind => {
+                let message = format!(
+                    "Replay divergence: Unexpected event type for lock call {id} \"{}\"",
+                    event_type_name(kind)
+                );
+                return Ok(self.diverge(index, message));
+            }
+        };
+        if let Some(diverged) =
+            self.key_mismatch(index, &id, "lock", recorded.as_deref(), &call.key)
+        {
+            return Ok(diverged);
+        }
+        // A held slot names its token and lease.
+        let unheld = self.log.events.iter().position(|event| {
+            event.correlation_id == id
+                && matches!(&event.kind, EventKind::LockAcquired(data)
+                    if data.fencing_token.is_none() || data.lease_expires_at.is_none())
+        });
+        if let Some(index) = unheld {
+            let message = format!(
+                "Replay divergence: lock_acquired for {id} carries no fencing token or lease"
+            );
+            return Ok(self.diverge(index, message));
+        }
+        Ok(CommandReply::LockScheduled { lock_id: id })
+    }
+
+    /// Answers the release of a held slot.
+    pub(super) fn release_lock(&mut self, lock_id: String) -> Result<CommandReply, String> {
+        let Some((acquired, held)) = held_slot(&self.log.events, &lock_id) else {
+            return Err(format!("lock call {lock_id} holds no slot to release"));
+        };
+        let released = self.log.events.iter().position(|event| {
+            event.correlation_id == lock_id && matches!(event.kind, EventKind::LockReleased(_))
+        });
+        if let Some(index) = released {
+            let EventKind::LockReleased(data) = &self.log.events[index].kind else {
+                unreachable!("the event is a lock_released");
+            };
+            if data.fencing_token != held {
+                let message = format!(
+                    "Replay divergence: lock_released for {lock_id} gives back token {}, but the call holds {held}",
+                    data.fencing_token
+                );
+                return Ok(self.diverge(index, message));
+            }
+            return Ok(CommandReply::Ok);
+        }
+        let acquired_slot = self.log.events[acquired].event_id.slot();
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        if !pass.releases.iter().any(|(id, _)| *id == lock_id) {
+            pass.releases.push((
+                lock_id,
+                LockReleasedData {
+                    fencing_token: held,
+                    acquired_slot,
+                    released: None,
+                    lease_expired: None,
+                },
+            ));
+        }
+        Ok(CommandReply::Ok)
+    }
+
+    fn key_mismatch(
+        &mut self,
+        index: usize,
+        id: &str,
+        what: &str,
+        recorded: Option<&str>,
+        key: &str,
+    ) -> Option<CommandReply> {
+        let recorded = recorded.filter(|recorded| *recorded != key)?;
+        let message = format!(
+            "Replay divergence: {} for {id} is for {what} key {}, but the current call is for {}",
+            event_type_name(&self.log.events[index].kind),
+            json_string(recorded),
+            json_string(key)
+        );
+        Some(self.diverge(index, message))
+    }
+
+    /// Reports whether a pass made calls to write before its steps.
+    pub(super) fn has_call_writes(pass: &Pass) -> bool {
+        !pass.rates.is_empty() || !pass.locks.is_empty() || !pass.releases.is_empty()
+    }
+
+    /// Writes the pass's attribute changes and calls, one at a time, in the
+    /// SDK's order: attributes, rate limit calls, lock calls, releases.
+    pub(super) fn begin_call_writes(&mut self, now: Timestamp, mut pass: Pass) -> Action {
+        let mut writes: Vec<CallWrite> = std::mem::take(&mut pass.attributes)
+            .into_iter()
+            .map(|(id, data)| CallWrite::Attributes(id, data))
+            .collect();
+        writes.extend(
+            std::mem::take(&mut pass.rates)
+                .into_iter()
+                .map(|(id, data)| CallWrite::Rate(id, data)),
+        );
+        writes.extend(
+            std::mem::take(&mut pass.locks)
+                .into_iter()
+                .map(|(id, data)| CallWrite::Lock(id, data)),
+        );
+        writes.extend(
+            std::mem::take(&mut pass.releases)
+                .into_iter()
+                .map(|(id, data)| CallWrite::Release(id, data)),
+        );
+        let settled = writes
+            .iter()
+            .any(|write| matches!(write, CallWrite::Attributes(..)));
+        self.write_calls(
+            now,
+            CallWrites {
+                pass: Box::new(pass),
+                writes,
+                next: 0,
+                settled,
+            },
+        )
+    }
+
+    /// Makes the next call write, or goes on once none is left: the
+    /// workflow replays again over a call the World settled, and otherwise
+    /// the pass's steps and waits are written.
+    fn write_calls(&mut self, now: Timestamp, writes: CallWrites) -> Action {
+        let Some(write) = writes.writes.get(writes.next) else {
+            if writes.settled {
+                return self.begin_pass(now);
+            }
+            return self.declare_steps(now, *writes.pass);
+        };
+        let lock_ticks = false;
+        let (kind, id, spec_version) = match write {
+            CallWrite::Attributes(id, data) => (EventKind::AttrSet(data.clone()), id.clone(), None),
+            CallWrite::Rate(id, data) => (
+                EventKind::RateCreated(data.clone()),
+                id.clone(),
+                Some(SPEC_VERSION_RATE_LIMITS),
+            ),
+            CallWrite::Lock(id, data) => (
+                EventKind::LockCreated(LockCreatedData {
+                    lock_ticks,
+                    ..data.clone()
+                }),
+                id.clone(),
+                Some(SPEC_VERSION_LOCKS),
+            ),
+            CallWrite::Release(id, data) => (
+                EventKind::LockReleased(data.clone()),
+                id.clone(),
+                Some(SPEC_VERSION_LOCKS),
+            ),
+        };
+        let mut event = self.new_event(kind, id, now);
+        if let Some(version) = spec_version {
+            event.spec_version = version;
+        }
+        self.state = State::WriteCalls(Box::new(writes));
+        Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Takes the result of a call write.
+    pub(super) fn call_written(
+        &mut self,
+        now: Timestamp,
+        mut writes: CallWrites,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        let write = &writes.writes[writes.next];
+        writes.next += 1;
+        match result {
+            Some(Ok(WorldResult::Event(result))) => {
+                let event = result.event.clone();
+                self.merge(*result);
+                match &event.kind {
+                    EventKind::LockCreated(data) => {
+                        // This delivery just heard where the call stands: it
+                        // asks again at its retry time, or when woken.
+                        self.lock_not_before
+                            .insert(event.correlation_id.clone(), data.retry_at);
+                    }
+                    EventKind::RateCreated(_) => {}
+                    _ => writes.settled = true,
+                }
+                self.write_calls(now, writes)
+            }
+            Some(Ok(_)) | None => retry("events.create returned no event"),
+            Some(Err(error)) => {
+                let refusal = match write {
+                    _ if error.sentinel == ENTITY_CONFLICT => None,
+                    CallWrite::Attributes(..) if validation_failure(&error) => {
+                        Some(super::fatal_validation("setAttributes", &error))
+                    }
+                    CallWrite::Rate(..) if validation_failure(&error) => Some(fatal(
+                        if mentions_spec(&error.message, SPEC_VERSION_RATE_LIMITS) {
+                            format!(
+                                "{} (The World refused it: {})",
+                                rate_spec_message(self.run().spec_version),
+                                error.message
+                            )
+                        } else {
+                            format!(
+                                "experimental_rateLimit() failed World validation: {}",
+                                error.message
+                            )
+                        },
+                        &error,
+                    )),
+                    // A release after the run ended has nothing left to do.
+                    CallWrite::Release(..) if error.sentinel == LOCK_NOT_HELD => {
+                        self.state = State::ReleaseRefused {
+                            writes: Box::new(writes),
+                            error,
+                        };
+                        return Action::Effects(vec![WorldCall::RunsGet {
+                            run_id: self.start.message.run_id.clone(),
+                        }]);
+                    }
+                    CallWrite::Lock(..) if validation_failure(&error) || lock_refusal(&error) => {
+                        Some(self.lock_refused("call", &error))
+                    }
+                    CallWrite::Release(..)
+                        if validation_failure(&error) || lock_refusal(&error) =>
+                    {
+                        Some(self.lock_refused("release", &error))
+                    }
+                    _ => return self.refused(now, "events.create", &error),
+                };
+                match refusal {
+                    // Another delivery recorded it.
+                    None => self.write_calls(now, writes),
+                    Some(error) => self.fail_run(Some(now), error, USER_ERROR),
+                }
+            }
+        }
+    }
+
+    /// Takes the run read after the World refused a release as not held:
+    /// the release is let go when the run has ended, and fails the run
+    /// otherwise.
+    pub(super) fn release_refused(
+        &mut self,
+        now: Timestamp,
+        writes: CallWrites,
+        error: WorldError,
+        run: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        // A run that can't be read counts as running.
+        let ended = matches!(run, Some(Ok(WorldResult::Run(run))) if run.status.is_terminal());
+        if ended {
+            return self.write_calls(now, writes);
+        }
+        let error = self.lock_refused("release", &error);
+        self.fail_run(Some(now), error, USER_ERROR)
+    }
+
+    /// The `FatalError` of a lock call or release the World refused.
+    fn lock_refused(&self, what: &str, error: &WorldError) -> ErrorRecord {
+        fatal(
+            if mentions_spec(&error.message, SPEC_VERSION_LOCKS) {
+                format!(
+                    "{} (The World refused it: {})",
+                    lock_spec_message(self.run().spec_version),
+                    error.message
+                )
+            } else {
+                format!(
+                    "experimental_lock() {what} was refused by the World: {}",
+                    error.message
+                )
+            },
+            error,
+        )
+    }
+
+    /// Claims the slot of a waiting rate limit call whose slot came.
+    pub(super) fn claim_rate(&self, id: &str, created_slot: u64, now: Timestamp) -> WorldCall {
+        let kind = EventKind::RateAcquired(RateAcquiredData {
+            created_slot: Some(created_slot),
+            ..Default::default()
+        });
+        let mut event = self.new_event(kind, id.to_owned(), now);
+        event.spec_version = SPEC_VERSION_RATE_LIMITS;
+        self.create_event(event)
+    }
+
+    /// Asks the World again for a waiting lock call's slot.
+    pub(super) fn claim_lock(&mut self, id: &str, created_slot: u64, now: Timestamp) -> WorldCall {
+        self.own_handoffs.remove(id);
+        let kind = EventKind::LockAcquired(LockAcquiredData {
+            created_slot: Some(created_slot),
+            ..Default::default()
+        });
+        let mut event = self.new_event(kind, id.to_owned(), now);
+        event.spec_version = SPEC_VERSION_LOCKS;
+        self.create_event(event)
+    }
+
+    /// What a refused lock claim leaves: the time the call asks again, or
+    /// `None` when only a wake asks, and the timer to arm for it.
+    pub(super) fn lock_claim_refused(
+        &mut self,
+        id: &str,
+        anchor: Option<Timestamp>,
+        error: &WorldError,
+        now: Timestamp,
+    ) -> Option<Timestamp> {
+        self.take_handoffs(&error.lock_handoffs);
+        if error.retry_at.is_none() && error.lock_tick.is_some() {
+            self.lock_not_before.insert(id.to_owned(), None);
+            return None;
+        }
+        let retry_at = error.retry_at.unwrap_or(Timestamp(
+            now.0
+                + error
+                    .retry_after
+                    .map_or(1000, |after| after.0 as i64)
+                    .max(1000),
+        ));
+        self.lock_not_before.insert(id.to_owned(), Some(retry_at));
+        Some(lock_timer_at(anchor, retry_at, now))
+    }
+
+    /// Notes the slots a write handed to waiting calls: this run's own are
+    /// claimed in this delivery, and every other run is woken once before
+    /// the delivery ends.
+    pub(super) fn take_handoffs(&mut self, handoffs: &[LockHandoff]) {
+        let own = self.start.message.run_id.clone();
+        for handoff in handoffs {
+            if handoff.run_id == own {
+                self.own_handoffs.insert(handoff.correlation_id.clone());
+                continue;
+            }
+            // A run whose workflow is unknown claims its slot at its backstop.
+            let Some(workflow_name) = &handoff.workflow_name else {
+                continue;
+            };
+            if self
+                .lock_wakes
+                .iter()
+                .any(|wake| wake.run_id == handoff.run_id)
+            {
+                continue;
+            }
+            self.lock_wakes.push(QueueMessage {
+                run_id: handoff.run_id.clone(),
+                workflow_name: workflow_name.clone(),
+                deployment_id: handoff.deployment_id.clone().unwrap_or_default(),
+                run_spec_version: SPEC_VERSION_LOCKS,
+                ..Default::default()
+            });
+        }
+    }
+
+    /// Sends the wakes owed to runs this delivery handed lock slots to, then
+    /// ends with `outcome`. A wake that fails is let go: the waiter's
+    /// backstop finds the slot, which the World keeps for it.
+    pub(super) fn end_with_wakes(
+        &mut self,
+        outcome: crate::protocol::worker::DeliveryOutcome,
+    ) -> Action {
+        if self.lock_wakes.is_empty() {
+            return Action::Done(outcome);
+        }
+        let wakes = std::mem::take(&mut self.lock_wakes)
+            .into_iter()
+            .map(|message| WorldCall::Queue(Box::new(message)))
+            .collect();
+        self.state = State::LockWakes { outcome };
+        Action::Effects(wakes)
+    }
+
+    /// Reports whether this delivery asks for a waiting lock call's slot
+    /// now: once per delivery whatever its backstop, at once for a slot this
+    /// run's own write handed it, and otherwise not before the retry time the
+    /// World last answered.
+    pub(super) fn lock_due(&self, id: &str, now: Timestamp) -> bool {
+        if self.own_handoffs.contains(id) {
+            return true;
+        }
+        match self.lock_not_before.get(id) {
+            None => true,
+            Some(None) => false,
+            Some(Some(at)) => at.0 <= now.0,
+        }
+    }
+}
+
+/// The token and `lock_acquired` index of the slot a lock call holds.
+fn held_slot(events: &[Event], id: &str) -> Option<(usize, u64)> {
+    events
+        .iter()
+        .enumerate()
+        .find_map(|(index, event)| match &event.kind {
+            EventKind::LockAcquired(data) if event.correlation_id == id => {
+                data.fencing_token.map(|token| (index, token))
+            }
+            _ => None,
+        })
+}
+
+/// Checks a rate limit call as the SDK and the World do.
+fn check_rate_call(call: &RateCreatedData) -> Result<(), String> {
+    if let Some(burst) = call.burst {
+        if !(1..=MAX_SAFE_INTEGER).contains(&burst) {
+            return Err(format!(
+                "burst must be a whole number of at least 1, got {burst}"
+            ));
+        }
+    }
+    if call.key.is_empty() {
+        return Err("rate limit key must be a non-empty string".into());
+    }
+    if call.key.len() > MAX_KEY_BYTES {
+        return Err(format!(
+            "rate limit key is {} bytes, more than the {MAX_KEY_BYTES} allowed",
+            call.key.len()
+        ));
+    }
+    if !(1..=MAX_SAFE_INTEGER).contains(&call.limit) {
+        return Err(format!(
+            "rate limit must be a positive integer, got {}",
+            call.limit
+        ));
+    }
+    if !(1..=MAX_SAFE_INTEGER).contains(&call.period_ms) {
+        return Err(format!(
+            "rate limit period must be a positive whole number of milliseconds, got {}",
+            call.period_ms
+        ));
+    }
+    if call.period_ms > MAX_RATE_PERIOD_MS {
+        return Err(format!(
+            "rate limit period of {}ms is longer than the 24 hours allowed",
+            call.period_ms
+        ));
+    }
+    if let Some(burst) = call.burst.filter(|burst| *burst > 1) {
+        if (burst - 1) as u128 * call.period_ms as u128
+            > MAX_RATE_PERIOD_MS as u128 * call.limit as u128
+        {
+            return Err(format!(
+                "rate limit burst of {burst} saves up more than 24 hours of a limit of {} per {}ms",
+                call.limit, call.period_ms
+            ));
+        }
+    }
+    if !call.allow_reserved_key && call.key.starts_with(RESERVED_KEY_PREFIX) {
+        return Err(format!(
+            "rate limit key {} starts with the reserved prefix \"{RESERVED_KEY_PREFIX}\": that namespace is reserved for Workflow SDK libraries. Set {{ allowReservedKey: true }} only if your caller is one.",
+            json_string(utf16_prefix(&call.key, 64))
+        ));
+    }
+    Ok(())
+}
+
+/// Checks a lock call as the SDK and the World do.
+fn check_lock_call(call: &LockCreatedData) -> Result<(), String> {
+    if call.key.is_empty() {
+        return Err("lock key must be a non-empty string".into());
+    }
+    if call.key.len() > MAX_KEY_BYTES {
+        return Err(format!(
+            "lock key is {} bytes, over the limit of {MAX_KEY_BYTES}",
+            call.key.len()
+        ));
+    }
+    if !call.allow_reserved_key && call.key.starts_with(RESERVED_KEY_PREFIX) {
+        return Err(format!(
+            "lock key {} starts with the reserved prefix \"{RESERVED_KEY_PREFIX}\": that namespace is reserved for Workflow SDK libraries. Set {{ allowReservedKey: true }} only if your caller is one.",
+            json_string(utf16_prefix(&call.key, 64))
+        ));
+    }
+    if !(1..=MAX_SAFE_INTEGER).contains(&call.concurrency) {
+        return Err(format!(
+            "lock concurrency must be a whole number of at least 1, got {}",
+            call.concurrency
+        ));
+    }
+    if !(MIN_LOCK_LEASE_MS..=MAX_LOCK_LEASE_MS).contains(&call.lease_ttl_ms) {
+        return Err(format!(
+            "lock lease must be from 1 minute to 1 day, got {} ms",
+            call.lease_ttl_ms
+        ));
+    }
+    Ok(())
+}
+
+/// When to send a waiting lock call's backstop timer for the retry time the
+/// World answered: on the call's own grid, anchored at its `lock_created`'s
+/// logged retry time, so every delivery that asks within one step arms the
+/// same point (the SDK's `lockTimerAtMs`).
+pub(super) fn lock_timer_at(
+    anchor: Option<Timestamp>,
+    retry_at: Timestamp,
+    now: Timestamp,
+) -> Timestamp {
+    let earliest = now.0 + LOCK_TIMER_MARGIN;
+    let remaining = retry_at.0 - now.0;
+    let Some(anchor) = anchor else {
+        return retry_at;
+    };
+    if remaining < LOCK_TIMER_GRID {
+        return retry_at;
+    }
+    let level = ((remaining as f64 / LOCK_TIMER_GRID as f64).log2().floor() as u32)
+        .min(LOCK_TIMER_MAX_GRID_LEVEL);
+    for level in (0..=level).rev() {
+        let step = LOCK_TIMER_GRID << level;
+        let at = anchor.0 + (retry_at.0 - anchor.0).div_euclid(step) * step;
+        if at > earliest {
+            return Timestamp(at);
+        }
+    }
+    retry_at
+}
+
+/// Reports a World refusal of a lock write that every replay meets again.
+pub(super) fn lock_refusal(error: &WorldError) -> bool {
+    LOCK_REFUSALS.contains(&error.sentinel.as_str())
+}
+
+/// Reports a too-early refusal.
+pub(super) fn too_early(error: &WorldError) -> bool {
+    error.code == WorldErrorCode::TooEarly
+}
+
+/// The SDK's `FatalError` with `message`, caused by the World's `error`.
+pub(super) fn fatal(message: String, error: &WorldError) -> ErrorRecord {
+    ErrorRecord::typed("FatalError", message).with_cause(super::world_error(error))
+}
+
+/// Whether a World's message names spec `version`, as the SDK's
+/// `/spec[ -]?(version )?N/i` matches it.
+fn mentions_spec(message: &str, version: u32) -> bool {
+    let lower = message.to_lowercase();
+    let version = version.to_string();
+    lower.match_indices("spec").any(|(at, _)| {
+        let mut rest = &lower[at + 4..];
+        if let Some(stripped) = rest.strip_prefix([' ', '-']) {
+            rest = stripped;
+        }
+        rest.strip_prefix("version ")
+            .unwrap_or(rest)
+            .starts_with(&version)
+            || rest.starts_with(&version)
+    })
+}
+
+fn rate_spec_message(spec_version: u32) -> String {
+    format!(
+        "experimental_rateLimit() needs a run at spec version {SPEC_VERSION_RATE_LIMITS} or later, and this run is at {}. A World that supports rate limits creates spec {SPEC_VERSION_RATE_LIMITS} runs by default, unless WORKFLOW_SPEC_VERSION selects an earlier version.",
+        known_version(spec_version)
+    )
+}
+
+fn lock_spec_message(spec_version: u32) -> String {
+    format!(
+        "experimental_lock() needs a run at spec version {SPEC_VERSION_LOCKS} or later, and this run is at {}. A World that keeps locks creates spec {SPEC_VERSION_LOCKS} runs by default, unless WORKFLOW_SPEC_VERSION selects an earlier version.",
+        known_version(spec_version)
+    )
+}
+
+fn known_version(spec_version: u32) -> String {
+    if spec_version == 0 {
+        "an unknown version".into()
+    } else {
+        spec_version.to_string()
+    }
+}
+
+/// `value` as `JSON.stringify` writes a string.
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).expect("a string serializes")
+}
+
+/// The first `units` UTF-16 code units of `value`, as `String.slice` takes
+/// them, without splitting a character.
+fn utf16_prefix(value: &str, units: usize) -> &str {
+    let mut count = 0;
+    for (at, character) in value.char_indices() {
+        count += character.len_utf16();
+        if count > units {
+            return &value[..at];
+        }
+    }
+    value
+}
+
+/// The run's held-slot timeline as a step delivery reads it: the slots
+/// held when `step_id` was created, in acquisition order, that are still
+/// held, with their key, token and lease (the SDK's `lockLostAtRetry`).
+pub(crate) fn lost_lock_at_retry(
+    events: &[Event],
+    step_id: &str,
+    now: Timestamp,
+) -> Option<LostLock> {
+    let mut held: Vec<(String, LostLock)> = Vec::new();
+    let mut keys: Vec<(String, String)> = Vec::new();
+    let mut held_at_creation: Option<Vec<String>> = None;
+    let mut starts = 0;
+    for event in events {
+        match &event.kind {
+            EventKind::LockCreated(data) => {
+                keys.push((event.correlation_id.clone(), data.key.clone()))
+            }
+            EventKind::LockAcquired(data) => {
+                if let (Some(token), Some(lease)) = (data.fencing_token, data.lease_expires_at) {
+                    let key = data.key.clone().unwrap_or_else(|| {
+                        keys.iter()
+                            .rev()
+                            .find(|(id, _)| *id == event.correlation_id)
+                            .map(|(_, key)| key.clone())
+                            .unwrap_or_default()
+                    });
+                    held.retain(|(id, _)| *id != event.correlation_id);
+                    held.push((
+                        event.correlation_id.clone(),
+                        LostLock {
+                            key,
+                            fencing_token: token,
+                            lease_expires_at: lease,
+                        },
+                    ));
+                }
+            }
+            EventKind::LockReleased(_) => held.retain(|(id, _)| *id != event.correlation_id),
+            _ => {}
+        }
+        if event.correlation_id != step_id {
+            continue;
+        }
+        let creation = match &event.kind {
+            EventKind::StepCreated(_) => true,
+            EventKind::StepStarted(data) => data.input.is_some(),
+            _ => false,
+        };
+        if held_at_creation.is_none() && creation {
+            held_at_creation = Some(held.iter().map(|(id, _)| id.clone()).collect());
+        }
+        if matches!(event.kind, EventKind::StepStarted(_)) {
+            starts += 1;
+        }
+    }
+    let held_at_creation = held_at_creation.filter(|_| starts > 0)?;
+    let still: HashSet<&String> = held_at_creation.iter().collect();
+    held.into_iter()
+        .filter(|(id, _)| still.contains(id))
+        .map(|(_, slot)| slot)
+        .find(|slot| slot.lease_expires_at.0 <= now.0)
+}
+
+/// A held slot whose lease passed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LostLock {
+    pub(crate) key: String,
+    pub(crate) fencing_token: u64,
+    pub(crate) lease_expires_at: Timestamp,
+}
+
+impl LostLock {
+    /// The SDK's `LockLostError` for the slot, as a step's error.
+    pub(crate) fn error(&self) -> ErrorRecord {
+        use crate::error::{Cause, ERROR_DOCS, FieldValue};
+        let mut error = ErrorRecord::typed(
+            "LockLostError",
+            format!(
+                "Lock {}: its lease expired at {} while held. A step that was already running could finish, but nothing more can run under it\n╰▶ docs: {ERROR_DOCS}/lock-lost",
+                json_string(&self.key),
+                iso_8601(self.lease_expires_at)
+            ),
+        )
+        .with_field("key", FieldValue::String(self.key.clone()))
+        .with_field("fencingToken", FieldValue::Int(self.fencing_token as i64))
+        .with_field("leaseExpiresAt", FieldValue::Date(self.lease_expires_at));
+        error.cause = Some(Box::new(Cause::Undefined));
+        error
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_timers_sit_on_the_calls_grid() {
+        let minute = LOCK_TIMER_GRID;
+        // Too close for a grid point.
+        assert_eq!(
+            lock_timer_at(Some(Timestamp(0)), Timestamp(30_000), Timestamp(0)),
+            Timestamp(30_000)
+        );
+        // No anchor: the retry time itself.
+        assert_eq!(
+            lock_timer_at(None, Timestamp(10 * minute), Timestamp(0)),
+            Timestamp(10 * minute)
+        );
+        // Ten minutes out: the 8-minute grid point after the anchor.
+        assert_eq!(
+            lock_timer_at(
+                Some(Timestamp(1_000)),
+                Timestamp(10 * minute + 5_000),
+                Timestamp(0)
+            ),
+            Timestamp(8 * minute + 1_000)
+        );
+    }
+
+    #[test]
+    fn spec_mentions_match_the_sdks_pattern() {
+        assert!(mentions_spec("needs Spec 11", 11));
+        assert!(mentions_spec("spec-11 only", 11));
+        assert!(mentions_spec("SPEC VERSION 11", 11));
+        assert!(mentions_spec("specversion 11", 11));
+        assert!(!mentions_spec("spec  11", 11));
+        assert!(!mentions_spec("spec 10", 11));
+    }
+
+    #[test]
+    fn calls_are_checked_as_the_world_checks_them() {
+        let lock = LockCreatedData {
+            key: "$k".into(),
+            concurrency: 1,
+            lease_ttl_ms: MIN_LOCK_LEASE_MS,
+            ..Default::default()
+        };
+        assert!(
+            check_lock_call(&lock)
+                .unwrap_err()
+                .starts_with("lock key \"$k\" starts with")
+        );
+        let lock = LockCreatedData {
+            key: "k".into(),
+            lease_ttl_ms: 1,
+            ..lock
+        };
+        assert_eq!(
+            check_lock_call(&lock).unwrap_err(),
+            "lock lease must be from 1 minute to 1 day, got 1 ms"
+        );
+        let rate = RateCreatedData {
+            key: "k".into(),
+            limit: 1,
+            period_ms: 1000,
+            burst: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(
+            check_rate_call(&rate).unwrap_err(),
+            "burst must be a whole number of at least 1, got 0"
+        );
+    }
+}

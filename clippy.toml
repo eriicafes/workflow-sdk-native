@@ -1,3 +1,3 @@
-# A World error carries the fields the Workflow SDK's errors do, and results
-# of World calls return it by value.
-large-error-threshold = 160
+# A World error carries the fields the Workflow SDK's errors do, lock
+# handoffs included, and results of World calls return it by value.
+large-error-threshold = 256

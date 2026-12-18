@@ -15,22 +15,41 @@
 
 use std::collections::HashSet;
 
-use super::{FlowDelivery, State, retry_queue};
+use super::{ENTITY_CONFLICT, FlowDelivery, State, USER_ERROR, locks, retry_queue};
 use crate::delivery::Action;
 use crate::protocol::event::{EventKind, WaitCompletedData};
 use crate::protocol::queue::{QueueMessage, WaitContinuation};
 use crate::protocol::time::{Millis, Timestamp};
-use crate::protocol::world::WorldCall;
+use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 
 /// How close to due an open wait is when a delivery that may hold a
 /// coalesced timer arms it, whatever chain it is in.
 const NEAR_DUE_WINDOW: i64 = 5_000;
+
+/// What an open wait waits for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WaitKind {
+    /// A sleep, completed with `wait_completed`.
+    Wait,
+    /// A rate limit call whose slot is later, claimed with `rate_acquired`.
+    Rate,
+    /// A lock call that waits for a slot, claimed with `lock_acquired`.
+    Lock,
+}
+
+/// The `resumeAt` of a waiting lock call the World gave no retry time:
+/// never due by the clock, and never timed.
+pub(super) const UNTIMED: Timestamp = Timestamp(i64::MAX);
 
 /// A wait the log records that has not completed.
 #[derive(Clone)]
 pub(super) struct OpenWait {
     pub(super) id: String,
     pub(super) resume_at: Timestamp,
+    /// What waits: a sleep, or a rate limit or lock call.
+    pub(super) kind: WaitKind,
+    /// The slot of the event that opened it, which a claim names.
+    pub(super) slot: Option<u64>,
     /// The message whose delivery created it: its chain.
     pub(super) creator: String,
 }
@@ -62,8 +81,8 @@ impl FlowDelivery {
             let next = earliest(open.iter().filter(|other| {
                 other.creator == wait.creator && !completing.contains(other.id.as_str())
             }));
-            if let Some(next) = next {
-                timers.extend(self.arm(next.id.clone(), next.resume_at, 0, false, now));
+            if let Some(next) = next.cloned() {
+                timers.extend(self.arm(&next, 0, false, now));
             }
         }
         if timers.is_empty() {
@@ -73,19 +92,87 @@ impl FlowDelivery {
         Action::Effects(timers)
     }
 
-    /// Appends the `wait_completed` of each of `due` in turn, then replays.
+    /// Appends the `wait_completed` of each of `due` in turn, or claims the
+    /// slot of a waiting call, then replays.
     pub(super) fn complete_waits(&mut self, now: Timestamp, mut due: Vec<OpenWait>) -> Action {
         if due.is_empty() {
             return self.replay();
         }
         let wait = due.remove(0);
         self.wake_up.remove(&wait.id);
-        let kind = EventKind::WaitCompleted(Some(WaitCompletedData {
-            resume_at: Some(wait.resume_at),
-        }));
-        let event = self.new_event(kind, wait.id, now);
-        self.state = State::CompleteWaits { rest: due };
-        Action::Effects(vec![self.create_event(event)])
+        let call = match (wait.kind, wait.slot) {
+            (WaitKind::Wait, _) => {
+                let kind = EventKind::WaitCompleted(Some(WaitCompletedData {
+                    resume_at: Some(wait.resume_at),
+                }));
+                let event = self.new_event(kind, wait.id.clone(), now);
+                self.create_event(event)
+            }
+            (WaitKind::Rate, Some(slot)) => self.claim_rate(&wait.id, slot, now),
+            (WaitKind::Lock, Some(slot)) => self.claim_lock(&wait.id, slot, now),
+            // A call whose event has no slot ID cannot be claimed.
+            (_, None) => return self.complete_waits(now, due),
+        };
+        self.state = State::CompleteWaits {
+            current: Box::new(wait),
+            rest: due,
+        };
+        Action::Effects(vec![call])
+    }
+
+    /// Takes the result of a wait's completion or a call's claim, then goes
+    /// on with `rest`. A claim the World finds too early arms the call's
+    /// timer for when it asks again; one another delivery made reads the log
+    /// again.
+    pub(super) fn wait_completed(
+        &mut self,
+        now: Timestamp,
+        wait: OpenWait,
+        rest: Vec<OpenWait>,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        let error = match result {
+            Some(Err(error)) if wait.kind != WaitKind::Wait => error,
+            result => {
+                return match self.written(now, result) {
+                    Ok(()) => self.complete_waits(now, rest),
+                    Err(action) => action,
+                };
+            }
+        };
+        if error.sentinel == ENTITY_CONFLICT {
+            return self.read_run();
+        }
+        if !locks::too_early(&error) {
+            if wait.kind == WaitKind::Lock && locks::lock_refusal(&error) {
+                let message = format!(
+                    "experimental_lock() claim was refused by the World: {}",
+                    error.message
+                );
+                return self.fail_run(Some(now), locks::fatal(message, &error), USER_ERROR);
+            }
+            return self.refused(now, "events.create", &error);
+        }
+        let timer_at = match wait.kind {
+            WaitKind::Lock => {
+                let anchor = (wait.resume_at != UNTIMED).then_some(wait.resume_at);
+                self.lock_claim_refused(&wait.id, anchor, &error, now)
+            }
+            _ => {
+                let after = error
+                    .retry_after
+                    .map_or(1000, |after| after.0 as i64)
+                    .max(1000);
+                Some(Timestamp(wait.resume_at.0.max(now.0 + after)))
+            }
+        };
+        let Some(timer_at) = timer_at else {
+            return self.complete_waits(now, rest);
+        };
+        self.armed.insert(wait.id.clone());
+        let timer = self.wait_timer(&wait.id, timer_at, 0, None, now);
+        self.state = State::RearmClaim { rest };
+        Action::Effects(vec![WorldCall::Queue(Box::new(timer))])
     }
 
     /// Ends a pass whose workflow blocked: reads the log again when the
@@ -102,7 +189,7 @@ impl FlowDelivery {
         }
         let timers = self.arm_timers(now);
         if timers.is_empty() {
-            return Action::Done(crate::protocol::worker::DeliveryOutcome::Ack);
+            return self.end_with_wakes(crate::protocol::worker::DeliveryOutcome::Ack);
         }
         self.state = State::ArmTimers;
         Action::Effects(timers)
@@ -121,7 +208,7 @@ impl FlowDelivery {
         let mut open: Vec<OpenWait> = self
             .open_waits()
             .into_iter()
-            .filter(|wait| wait.creator == own)
+            .filter(|wait| wait.creator == own && wait.kind == WaitKind::Wait)
             .collect();
         let creating: HashSet<&str> = created
             .iter()
@@ -135,13 +222,15 @@ impl FlowDelivery {
                 .map(|(id, resume_at)| OpenWait {
                     id: id.clone(),
                     resume_at: *resume_at,
+                    kind: WaitKind::Wait,
+                    slot: None,
                     creator: own.clone(),
                 }),
         );
         match earliest(open.iter()) {
             Some(wait) if creating.contains(wait.id.as_str()) => {
-                let (id, resume_at) = (wait.id.clone(), wait.resume_at);
-                self.arm(id, resume_at, 0, false, now).into_iter().collect()
+                let wait = wait.clone();
+                self.arm(&wait, 0, false, now).into_iter().collect()
             }
             _ => Vec::new(),
         }
@@ -172,13 +261,8 @@ impl FlowDelivery {
                 }
                 // The timer came before its wait was due: the delivery left
                 // it open, so it arms it again.
-                timers.extend(self.arm(
-                    wait.id.clone(),
-                    wait.resume_at,
-                    continuation.attempt + 1,
-                    false,
-                    now,
-                ));
+                let wait = wait.clone();
+                timers.extend(self.arm(&wait, continuation.attempt + 1, false, now));
             }
             timer_for = Some(continuation.correlation_id);
         }
@@ -187,14 +271,15 @@ impl FlowDelivery {
                 .iter()
                 .filter(|wait| wait.resume_at.0 <= now.0 + NEAR_DUE_WINDOW)
             {
-                timers.extend(self.arm(wait.id.clone(), wait.resume_at, 0, true, now));
+                let wait = wait.clone();
+                timers.extend(self.arm(&wait, 0, true, now));
             }
         }
         // The earliest open wait of each owned chain, in the order the
         // chains' first waits were created. A recovery delivery owns every
         // chain: the queue that held their timers is gone.
         let mut chains: Vec<&str> = Vec::new();
-        for wait in &open {
+        for wait in open.iter().filter(|wait| wait.kind == WaitKind::Wait) {
             let mine = recovery || owned.contains(&wait.creator);
             if mine
                 && timer_for.as_deref() != Some(wait.id.as_str())
@@ -203,17 +288,32 @@ impl FlowDelivery {
                 chains.push(&wait.creator);
             }
         }
-        let earliest: Vec<(String, Timestamp)> = chains
+        let earliest: Vec<OpenWait> = chains
             .iter()
             .filter_map(|chain| {
                 earliest(open.iter().filter(|wait| {
-                    wait.creator == *chain && timer_for.as_deref() != Some(wait.id.as_str())
+                    wait.kind == WaitKind::Wait
+                        && wait.creator == *chain
+                        && timer_for.as_deref() != Some(wait.id.as_str())
                 }))
             })
-            .map(|wait| (wait.id.clone(), wait.resume_at))
+            .cloned()
             .collect();
-        for (id, resume_at) in earliest {
-            timers.extend(self.arm(id, resume_at, 0, false, now));
+        for wait in earliest {
+            timers.extend(self.arm(&wait, 0, false, now));
+        }
+        // A rate limit or lock call is its own chain, which every delivery
+        // that sees it open arms: its slot is known only once its request
+        // commits, so its timer cannot go out before the creation.
+        let calls: Vec<OpenWait> = open
+            .iter()
+            .filter(|wait| {
+                wait.kind != WaitKind::Wait && timer_for.as_deref() != Some(wait.id.as_str())
+            })
+            .cloned()
+            .collect();
+        for wait in &calls {
+            timers.extend(self.arm(wait, 0, false, now));
         }
         timers
     }
@@ -228,14 +328,23 @@ impl FlowDelivery {
     /// keeps its hop's key.
     fn arm(
         &mut self,
-        id: String,
-        resume_at: Timestamp,
+        wait: &OpenWait,
         attempt: u32,
         near_due: bool,
         now: Timestamp,
     ) -> Option<WorldCall> {
+        let (id, resume_at) = (wait.id.clone(), wait.resume_at);
         if !self.armed.insert(id.clone()) {
             return None;
+        }
+        // A waiting lock call without a retry time has no timer, and a timed
+        // one is keyed by its grid point alone.
+        if wait.kind == WaitKind::Lock {
+            if resume_at == UNTIMED {
+                return None;
+            }
+            let timer = self.wait_timer(&id, resume_at, 0, None, now);
+            return Some(WorldCall::Queue(Box::new(timer)));
         }
         let mut timer = self.wait_timer(&id, resume_at, attempt, None, now);
         let intermediate = timer
@@ -293,31 +402,76 @@ impl FlowDelivery {
     }
 
     /// Returns the waits that are due by `now`, or that the message asks to
-    /// complete early, in the order they were created.
+    /// complete early, in the order they were created. A waiting lock call
+    /// is due as [`FlowDelivery::lock_due`] says.
     fn due_waits(&self, now: Timestamp) -> Vec<OpenWait> {
         self.open_waits()
             .into_iter()
-            .filter(|wait| wait.resume_at.0 <= now.0 || self.wake_up.contains(&wait.id))
+            .filter(|wait| match wait.kind {
+                WaitKind::Wait => wait.resume_at.0 <= now.0 || self.wake_up.contains(&wait.id),
+                // A rate limit call is never woken early: the World refuses
+                // a claim before its slot.
+                WaitKind::Rate => wait.resume_at.0 <= now.0,
+                WaitKind::Lock => self.lock_due(&wait.id, now),
+            })
             .collect()
     }
 
     /// Returns the waits the log records that have not completed, in the
-    /// order they were created.
+    /// order they were created: sleeps, rate limit calls whose slot is
+    /// later, and lock calls that wait for a slot.
     pub(super) fn open_waits(&self) -> Vec<OpenWait> {
+        let completed: HashSet<&str> = self
+            .log
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.kind,
+                    EventKind::WaitCompleted(_)
+                        | EventKind::RateAcquired(_)
+                        | EventKind::RateFailed(_)
+                        | EventKind::LockAcquired(_)
+                        | EventKind::LockFailed(_)
+                )
+            })
+            .map(|event| event.correlation_id.as_str())
+            .collect();
         let mut open: Vec<OpenWait> = Vec::new();
         for event in &self.log.events {
-            match &event.kind {
+            if event.correlation_id.is_empty() || completed.contains(event.correlation_id.as_str())
+            {
+                continue;
+            }
+            let (kind, resume_at, creator) = match &event.kind {
                 EventKind::WaitCreated(data) => {
-                    if !open.iter().any(|wait| wait.id == event.correlation_id) {
-                        open.push(OpenWait {
-                            id: event.correlation_id.clone(),
-                            resume_at: data.resume_at,
-                            creator: data.creator_message_id.clone(),
-                        });
-                    }
+                    (WaitKind::Wait, data.resume_at, &data.creator_message_id)
                 }
-                EventKind::WaitCompleted(_) => open.retain(|wait| wait.id != event.correlation_id),
-                _ => {}
+                EventKind::RateCreated(data) => match data.acquire_at {
+                    Some(at) => (WaitKind::Rate, at, &data.creator_message_id),
+                    None => continue,
+                },
+                EventKind::LockCreated(data) => (
+                    WaitKind::Lock,
+                    data.retry_at.unwrap_or(UNTIMED),
+                    &data.creator_message_id,
+                ),
+                _ => continue,
+            };
+            let wait = OpenWait {
+                id: event.correlation_id.clone(),
+                resume_at,
+                kind,
+                slot: event.event_id.slot(),
+                creator: creator.clone(),
+            };
+            match open.iter().position(|known| known.id == wait.id) {
+                // A rate limit call the World reserved again after a late
+                // wake waits for its newest slot; a repeated creation of
+                // anything else keeps the first.
+                Some(at) if kind == WaitKind::Rate => open[at] = wait,
+                Some(_) => {}
+                None => open.push(wait),
             }
         }
         open

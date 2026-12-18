@@ -262,6 +262,47 @@ pub struct EventResult {
     /// run's lifecycle such as `run_started`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_events: Option<u32>,
+    /// The waiting lock calls a lock write handed a slot to. The writer
+    /// wakes each one's run so it claims the slot; the World never stores
+    /// these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lock_handoffs: Vec<LockHandoff>,
+    /// On a lock write's answer, from a World that runs lock ticks: the tick
+    /// that serves the key's queue, which the writer arms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_tick: Option<LockTickRef>,
+}
+
+/// A slot a lock write handed to a waiting call.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockHandoff {
+    /// The waiting call's run.
+    pub run_id: RunId,
+    /// The waiting call.
+    pub correlation_id: String,
+    /// The token the call's claim then holds.
+    #[serde(default)]
+    pub fencing_token: u64,
+    /// The run's workflow, which names the queue its wake goes to; a run
+    /// without one claims its slot at its backstop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_name: Option<String>,
+    /// The run's deployment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment_id: Option<String>,
+}
+
+/// A lock tick a World names.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockTickRef {
+    /// The tick, chosen by the World.
+    pub id: String,
+    /// When the tick should run.
+    pub at: Timestamp,
 }
 
 /// The result of appending a batch of events.
@@ -310,6 +351,16 @@ pub struct WorldError {
     /// when the World names one. A run the error fails records it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// With `too_early` on a lock claim: when the call asks again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<Timestamp>,
+    /// With `too_early` on a lock claim: the tick that wakes the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_tick: Option<LockTickRef>,
+    /// With `too_early` on a lock claim: slots the refused write handed to
+    /// waiting calls all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lock_handoffs: Vec<LockHandoff>,
 }
 
 /// The class of a failed World call.

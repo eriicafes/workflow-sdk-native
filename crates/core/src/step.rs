@@ -438,6 +438,14 @@ impl StepDelivery {
             }
         }
         let attempt = starts + 1;
+        if let Some(lost) =
+            crate::flow::locks::lost_lock_at_retry(&self.events, &self.step_id.0, now)
+        {
+            return Decision::Fail {
+                attempt,
+                error: lost.error(),
+            };
+        }
         let retries = self.max_retries;
         if attempt > retries + 1 {
             return Decision::Fail {

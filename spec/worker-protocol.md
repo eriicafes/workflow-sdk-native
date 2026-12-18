@@ -107,7 +107,10 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 | `CreateHook{token?, metadata, webhook, force, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookCreated` or `HookConflict`, `HookReceived` (any number), `HookClaimed` |
 | `AwaitHookCreation{hookId}` | `Ok` | — |
 | `DisposeHook{hookId}` | `Ok` | — |
-| `SetAttributes{changes}` | `Ok` | — |
+| `SetAttributes{changes, allowReservedAttributes}` | `AttributesScheduled{attributesId}` | `AttributesSet` |
+| `RateLimit{key, limit, periodMs, expiresAt, burst?, allowReservedKey}` | `RateScheduled{rateId}` | `RateAcquired` or `RateFailed` |
+| `Lock{key, concurrency, leaseTtlMs, allowReservedKey}` | `LockScheduled{lockId}` | `LockAcquired` or `LockFailed`, then `LockReleased` |
+| `ReleaseLock{lockId}` | `Ok` | `LockReleased` |
 | `Random{count}` | `Random{values}` | — |
 
 Commands are synchronous because workflow code needs the answers straight
@@ -202,7 +205,8 @@ of a run overlap, the World refuses the later writer.
    activating it. Then check the replay budget (see Replay budget); this
    step and the next run at the start of every replay of the delivery.
 6. Complete the waits that are due, or that the message names in
-   `completeWaits` (see Waits).
+   `completeWaits` (see Waits), and claim the slots of waiting rate limit
+   and lock calls (see Rate limits and locks).
    Before the replay, fail a run whose log holds as many events as its
    ceiling.
 7. Activate the workflow: `StartWorkflow` with the run's input, then a
@@ -212,14 +216,18 @@ of a run overlap, the World refuses the later writer.
    code reads as `workflowStartedAt`: the run's `startedAt`, else its
    `run_started`'s time, else the delivery's `now`; and its `rootRunId`, as
    step messages carry it (see Step messages). Inline steps get the same.
-   Commands are matched by the ULID of their correlation ID against the
-   log's declarations: `step_created`, `wait_created`, `hook_created`,
-   `hook_conflict`, and an inline step's first `step_started`.
+   The rate limit and lock jobs follow their events (see Rate limits and
+   locks). Commands are matched by the ULID of their correlation ID against
+   the log's declarations: `step_created`, `wait_created`, `hook_created`,
+   `hook_conflict`, an inline step's first `step_started`, and the first
+   event of a rate limit or lock call.
 8. When it yields `Blocked`:
    1. Record the hooks (see Hooks). When a new hook's token was taken, or
       a creation the workflow awaits landed, go back to step 6 and replay
       again, so the workflow sees it; when the World already held an
-      awaited creation, read the run again from step 1 first.
+      awaited creation, read the run again from step 1 first. Then record
+      the pass's rate limit and lock calls (see Rate limits and locks); when
+      the World settled one at once, go back to step 6.
    2. Append the new steps' `step_created`, or an inline step's first
       `step_started`, then the new waits' `wait_created`, in-band, in
       batches of at most 64 events and 512 KiB (counting 1 KiB for each
@@ -238,7 +246,8 @@ of a run overlap, the World refuses the later writer.
    `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
    declared but never awaited are recorded first, as the SDK records them,
    without messages or timers; a step or wait the World refuses because it
-   holds it or the run ended is left unrecorded. End with `Ack`.
+   holds it or the run ended is left unrecorded. End with `Ack`, after
+   waking the runs the write handed lock slots to.
 
 Every in-band write carries the fence and the log's length, and each event
 its `occurredAt`, the host's `now`. A write the World refuses during the
@@ -488,6 +497,111 @@ holds one with that `resumeId`: the payload as carried, with `resumeId` and
 (`hook_not_found` or `run_expired`) ends with `Ack`, a fence refusal asks
 for the message again, and anything else retries.
 
+### Rate limits and locks
+
+Rate limits (spec version 10) and locks (spec version 11) are calls the
+World decides. Each call is one correlation ID, `rate_<ULID>` or
+`lock_<ULID>`, drawn from the run's seed like a step's. The language layer
+does what the SDK's `experimental_rateLimit()` and `experimental_lock()` do
+before they draw it: refusing a run below spec 9 (the single orchestrator),
+turning `maxWait` into the call's `expiresAt`, and refusing protected work
+once a held slot's lease has passed (see Leases).
+
+`RateLimit` and `Lock` are checked as the World checks them: a key of 1 to
+512 UTF-8 bytes without the reserved `$` prefix unless allowed, a whole
+`limit` and `concurrency` from 1 to 2^53 - 1, a `periodMs` of at most a day,
+a `burst` of at least 1 that saves up no more than a day of the limit, a
+`leaseTtlMs` from a minute to a day. A failed
+check answers `Rejected{message}`, which the SDK throws as a `RangeError`,
+without drawing an ID. A `burst` of 1 is written as none. A call the log
+holds must match: an event of another type for its ID, or one for another
+key, diverges, as does a `lock_acquired` without a fencing token or lease.
+`ReleaseLock` gives back the slot the call holds; a call that holds none is
+the SDK's error.
+
+A blocked flow records, after its hooks, the pass's attribute writes, then
+`rate_created{key, limit, periodMs, expiresAt, burst, creatorMessageId}`
+(spec version 10), `lock_created{key, concurrency, leaseTtlMs,
+creatorMessageId}` and `lock_released{fencingToken, acquiredSlot}` (spec
+version 11), in-band, one at a time. The World commits its decision in
+place of a request:
+
+- `rate_acquired` or `lock_acquired{fencingToken, leaseExpiresAt}`: the
+  call goes ahead;
+- `rate_failed` (its slot comes after `expiresAt`) or
+  `lock_failed{reason, maxConcurrency}`: the call fails;
+- the request itself, with `acquireAt` or `retryAt`: the call waits.
+
+When a write settled a call (acquired, failed or released), the flow
+replays again so the workflow sees it. A write the World already holds
+(`entity_conflict`) stands. A rate limit call the World finds invalid fails
+the run with `FatalError("experimental_rateLimit() failed World
+validation: <message>")`; a lock call or release it finds invalid or
+refuses for good (`lock-request-mismatch`,
+`lock-acquired-without-lock-created`, `lock-not-held`,
+`lock-call-unknown`) fails it with `FatalError("experimental_lock() call
+was refused by the World: <message>")`, or `release`. Either message is
+the SDK's spec version message instead when the World's names the spec
+(`/spec[ -]?(version )?1[01]/i`), and the World's error is the cause. A
+release refused as `lock-not-held` reads the run first: one that ended
+lets the release go.
+
+The replay activates `RateAcquired{rateId}` for a `rate_acquired`,
+`RateFailed{rateId, acquireAt}` for a `rate_failed`,
+`LockAcquired{lockId, fencingToken, leaseExpiresAt}`, `LockFailed{lockId,
+reason, maxConcurrency}` and `LockReleased{lockId, released,
+leaseExpired}`, each at its event's time.
+
+**Waiting calls.** A waiting call is an open wait. Before it replays, a
+flow claims each one that is due, with `rate_acquired{createdSlot}` or
+`lock_acquired{createdSlot}` naming the request's slot:
+
+- a rate limit call when its `acquireAt` has come. A claim the World finds
+  too early (`too_early`) re-arms its timer at the later of `acquireAt` and
+  `now` plus `retryAfter` (at least a second);
+- a lock call once per delivery, unless this delivery heard a retry time
+  for it (from its own `lock_created` or an earlier claim) that has not
+  come, and at once when a write of this delivery handed it a slot. A claim
+  still too early carries the World's next retry time (`retryAt`, else
+  `now` plus `retryAfter`, at least a second), which the call is not asked
+  again before, and arms its timer.
+
+A claim the World already holds (`entity_conflict`) reads the run again.
+A lock claim refused for good fails the run with `FatalError("experimental_lock()
+claim was refused by the World: <message>")`.
+
+Every delivery that sees a call waiting arms its timer, keyed like a wait's
+(`wait:<id>:<resumeAtMs>:<hopAtMs>`). A rate limit call's timer is at its
+`acquireAt`. A lock call's is on the call's grid: from its logged
+`retryAt`, in steps of a minute doubled up to 6 times while the retry time
+is that far ahead, at the latest point before the retry time that is more
+than 2 seconds away, else the retry time itself; so every delivery arms the
+one timer the call has. A lock call without a retry time has no timer: a
+handoff wakes it.
+
+**Handoffs.** A lock write's result, or a too-early claim's refusal, can
+name slots it handed to waiting calls (`lockHandoffs`). The flow claims its
+own run's in the same delivery, and before it ends wakes each other run
+once: a flow message `{runId, workflowName, deploymentId, runSpecVersion:
+11}` without an idempotency key, as the SDK's wakes are. A wake that fails
+is let go: the waiter's timer finds the slot, which the World keeps for it.
+This includes the write that ends the run, which releases its slots. The
+core writes no `lockTicks`, as the SDK does for a World that runs no lock
+ticks: waiting calls are asked again by their timers and by wakes.
+
+**Leases.** A slot's lease ends at its `leaseExpiresAt`. Once it has passed
+while the run holds the slot, nothing more may run under it:
+
+- In workflow code, the language layer refuses a step, sleep, hook,
+  rate limit or lock call with the SDK's `LockLostError`, by the replay
+  clock and the `LockAcquired` job's lease, as the SDK's `lockLeaseLost`
+  does. System hooks are not refused.
+- A step created while the run held the slot, and still holds it, does not
+  run a retry after the lease: its step delivery, or the flow that re-runs
+  it inline, writes `step_failed` with `LockLostError` (`key`,
+  `fencingToken`, `leaseExpiresAt`) for the attempt instead. A first
+  attempt runs whenever it starts.
+
 ### Child runs
 
 Workflow code starts a child run from a step, with the SDK's `start()`,
@@ -561,6 +675,7 @@ knows them without the workflow.
    | `run_completed`, `run_failed` or `run_cancelled` | `Ack` |
    | `step_completed` or `step_failed` for the step | queue a flow, `Ack` |
    | the step's last event is a `step_retrying` whose `retryAfter` is after `now` | `Redeliver` when it is due |
+   | a retry of a step created under a lock slot the run still holds, whose lease has passed | `step_failed` with `LockLostError`, queue a flow, `Ack` |
    | the next attempt (`step_started` count + 1) above `maxRetries + 1` | `step_failed`, queue a flow, `Ack` |
    | a message past `maxDeliveries` (48) whose step shows no activity for an hour | `step_failed`, queue a flow, `Ack` |
    | otherwise | run the next attempt |
@@ -703,6 +818,4 @@ tools read their absence as not measured.
 
 ## Open questions
 
-- **Locks.** The lock rule for step deliveries (a retry after a held lock's
-  lease passed fails with `LockLostError`) is not in the core yet. Locks are
-  spec version 11.
+None.

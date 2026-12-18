@@ -87,6 +87,13 @@ type Command struct {
 	// change. Step code sends it while its step runs too: the reply is
 	// then the out-of-band write to make (CommandReply::Call).
 	SetAttributes *CommandSetAttributes `cbor:"-"`
+	// Make a rate limit call: go ahead once the key lets the call through.
+	// The SDK turns its duration options into milliseconds and times.
+	RateLimit *CommandRateLimit `cbor:"-"`
+	// Make a lock call: hold one of the key's slots.
+	Lock *CommandLock `cbor:"-"`
+	// Give back the slot a lock call holds.
+	ReleaseLock *CommandReleaseLock `cbor:"-"`
 	// Draw values in [0, 1) from the run's seed, as `Math.random` does in
 	// the Workflow SDK. Workflow code's randomness, IDs and tokens all come
 	// from one generator, so draws must go through the machine in order. A
@@ -127,6 +134,21 @@ func (u Command) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*CommandSetAttributes
 		}{"setAttributes", u.SetAttributes})
+	case u.RateLimit != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandRateLimit
+		}{"rateLimit", u.RateLimit})
+	case u.Lock != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandLock
+		}{"lock", u.Lock})
+	case u.ReleaseLock != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandReleaseLock
+		}{"releaseLock", u.ReleaseLock})
 	case u.Random != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -162,6 +184,15 @@ func (u *Command) UnmarshalCBOR(data []byte) error {
 	case "setAttributes":
 		u.SetAttributes = new(CommandSetAttributes)
 		return decoding.Unmarshal(data, u.SetAttributes)
+	case "rateLimit":
+		u.RateLimit = new(CommandRateLimit)
+		return decoding.Unmarshal(data, u.RateLimit)
+	case "lock":
+		u.Lock = new(CommandLock)
+		return decoding.Unmarshal(data, u.Lock)
+	case "releaseLock":
+		u.ReleaseLock = new(CommandReleaseLock)
+		return decoding.Unmarshal(data, u.ReleaseLock)
 	case "random":
 		u.Random = new(CommandRandom)
 		return decoding.Unmarshal(data, u.Random)
@@ -215,6 +246,38 @@ type CommandSetAttributes struct {
 	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
 }
 
+type CommandRateLimit struct {
+	// The rate limit's key.
+	Key string `cbor:"key"`
+	// The calls the key lets through per period.
+	Limit uint64 `cbor:"limit"`
+	// The period, in milliseconds.
+	PeriodMs uint64 `cbor:"periodMs"`
+	// The latest the call waits: the replay clock plus its longest
+	// wait, at most 30 days.
+	ExpiresAt Timestamp `cbor:"expiresAt"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
+	// The calls the key may save up.
+	Burst *uint64 `cbor:"burst,omitempty"`
+}
+
+type CommandLock struct {
+	// The lock's key.
+	Key string `cbor:"key"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
+	// How many calls may hold the key at once.
+	Concurrency uint64 `cbor:"concurrency,omitempty"`
+	// How long a held slot lasts, in milliseconds.
+	LeaseTtlMs uint64 `cbor:"leaseTtlMs,omitempty"`
+}
+
+type CommandReleaseLock struct {
+	// The call.
+	LockID string `cbor:"lockId"`
+}
+
 type CommandRandom struct {
 	// How many values.
 	Count uint32 `cbor:"count"`
@@ -228,12 +291,17 @@ type CommandReply struct {
 	WaitScheduled *CommandReplyWaitScheduled `cbor:"-"`
 	// The hook's ID and the token it claims.
 	HookCreated *CommandReplyHookCreated `cbor:"-"`
+	// The rate limit call's ID, which its jobs name.
+	RateScheduled *CommandReplyRateScheduled `cbor:"-"`
+	// The lock call's ID, which its jobs and its release name.
+	LockScheduled *CommandReplyLockScheduled `cbor:"-"`
 	// The drawn values.
 	Random *CommandReplyRandom `cbor:"-"`
 	// The attribute write's ID, which its Job::AttributesSet names.
 	AttributesScheduled *CommandReplyAttributesScheduled `cbor:"-"`
-	// The command is invalid; the SDK throws a `FatalError` with the
-	// message where the workflow made the call.
+	// The command is invalid; the SDK throws an error with the message
+	// where the workflow made the call: a `RangeError` for a rate limit
+	// or lock call, a `FatalError` otherwise.
 	Rejected *CommandReplyRejected `cbor:"-"`
 	// The World call that carries out a command step code sent: the host
 	// makes it, and its result is the answer step code awaits.
@@ -265,6 +333,16 @@ func (u CommandReply) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*CommandReplyHookCreated
 		}{"hookCreated", u.HookCreated})
+	case u.RateScheduled != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandReplyRateScheduled
+		}{"rateScheduled", u.RateScheduled})
+	case u.LockScheduled != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandReplyLockScheduled
+		}{"lockScheduled", u.LockScheduled})
 	case u.Random != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -316,6 +394,12 @@ func (u *CommandReply) UnmarshalCBOR(data []byte) error {
 	case "hookCreated":
 		u.HookCreated = new(CommandReplyHookCreated)
 		return decoding.Unmarshal(data, u.HookCreated)
+	case "rateScheduled":
+		u.RateScheduled = new(CommandReplyRateScheduled)
+		return decoding.Unmarshal(data, u.RateScheduled)
+	case "lockScheduled":
+		u.LockScheduled = new(CommandReplyLockScheduled)
+		return decoding.Unmarshal(data, u.LockScheduled)
 	case "random":
 		u.Random = new(CommandReplyRandom)
 		return decoding.Unmarshal(data, u.Random)
@@ -353,6 +437,16 @@ type CommandReplyHookCreated struct {
 	HookID HookID `cbor:"hookId"`
 	// Its token.
 	Token string `cbor:"token"`
+}
+
+type CommandReplyRateScheduled struct {
+	// The call.
+	RateID string `cbor:"rateId"`
+}
+
+type CommandReplyLockScheduled struct {
+	// The call.
+	LockID string `cbor:"lockId"`
 }
 
 type CommandReplyRandom struct {
@@ -566,6 +660,13 @@ type EventResult struct {
 	Events []Event `cbor:"events,omitempty"`
 	// The hook a hook event created or changed.
 	Hook *Hook `cbor:"hook,omitempty"`
+	// The waiting lock calls a lock write handed a slot to. The writer
+	// wakes each one's run so it claims the slot; the World never stores
+	// these.
+	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
+	// On a lock write's answer, from a World that runs lock ticks: the tick
+	// that serves the key's queue, which the writer arms.
+	LockTick *LockTickRef `cbor:"lockTick,omitempty"`
 	// The most events the World lets the run record, on a write of the
 	// run's lifecycle such as `run_started`.
 	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
@@ -898,6 +999,19 @@ type Job struct {
 	// An attribute write the workflow made is recorded. It does not move
 	// the replay clock.
 	AttributesSet *JobAttributesSet `cbor:"-"`
+	// A rate limit call goes ahead.
+	RateAcquired *JobRateAcquired `cbor:"-"`
+	// A rate limit call's slot is past its longest wait; the SDK rejects
+	// the call with its `RateLimitMaxWaitError`.
+	RateFailed *JobRateFailed `cbor:"-"`
+	// A lock call holds a slot. The SDK resolves the call with the slot,
+	// held from then until workflow code releases it.
+	LockAcquired *JobLockAcquired `cbor:"-"`
+	// A lock call ended without holding a slot; the SDK rejects the call
+	// with the error its reason names.
+	LockFailed *JobLockFailed `cbor:"-"`
+	// A held slot was given back; the SDK resolves the release.
+	LockReleased *JobLockReleased `cbor:"-"`
 	// The run was cancelled. Workflow code sees cancellation where it
 	// awaits.
 	Cancel *JobCancel `cbor:"-"`
@@ -946,6 +1060,31 @@ func (u Job) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*JobAttributesSet
 		}{"attributesSet", u.AttributesSet})
+	case u.RateAcquired != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*JobRateAcquired
+		}{"rateAcquired", u.RateAcquired})
+	case u.RateFailed != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*JobRateFailed
+		}{"rateFailed", u.RateFailed})
+	case u.LockAcquired != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*JobLockAcquired
+		}{"lockAcquired", u.LockAcquired})
+	case u.LockFailed != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*JobLockFailed
+		}{"lockFailed", u.LockFailed})
+	case u.LockReleased != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*JobLockReleased
+		}{"lockReleased", u.LockReleased})
 	case u.Cancel != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -987,6 +1126,21 @@ func (u *Job) UnmarshalCBOR(data []byte) error {
 	case "attributesSet":
 		u.AttributesSet = new(JobAttributesSet)
 		return decoding.Unmarshal(data, u.AttributesSet)
+	case "rateAcquired":
+		u.RateAcquired = new(JobRateAcquired)
+		return decoding.Unmarshal(data, u.RateAcquired)
+	case "rateFailed":
+		u.RateFailed = new(JobRateFailed)
+		return decoding.Unmarshal(data, u.RateFailed)
+	case "lockAcquired":
+		u.LockAcquired = new(JobLockAcquired)
+		return decoding.Unmarshal(data, u.LockAcquired)
+	case "lockFailed":
+		u.LockFailed = new(JobLockFailed)
+		return decoding.Unmarshal(data, u.LockFailed)
+	case "lockReleased":
+		u.LockReleased = new(JobLockReleased)
+		return decoding.Unmarshal(data, u.LockReleased)
 	case "cancel":
 		u.Cancel = new(JobCancel)
 		return decoding.Unmarshal(data, u.Cancel)
@@ -1056,6 +1210,56 @@ type JobAttributesSet struct {
 	AttributesID string `cbor:"attributesId"`
 }
 
+type JobRateAcquired struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The call.
+	RateID string `cbor:"rateId"`
+}
+
+type JobRateFailed struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The call.
+	RateID string `cbor:"rateId"`
+	// The slot that was too late, when the World said.
+	AcquireAt *Timestamp `cbor:"acquireAt,omitempty"`
+}
+
+type JobLockAcquired struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The call.
+	LockID string `cbor:"lockId"`
+	// The slot's fencing token.
+	FencingToken uint64 `cbor:"fencingToken"`
+	// When the slot's lease runs out.
+	LeaseExpiresAt Timestamp `cbor:"leaseExpiresAt"`
+}
+
+type JobLockFailed struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The call.
+	LockID string `cbor:"lockId"`
+	// Why, as the World recorded it.
+	Reason string `cbor:"reason"`
+	// The most concurrency the World accepts, with
+	// `concurrency_too_high`.
+	MaxConcurrency *uint64 `cbor:"maxConcurrency,omitempty"`
+}
+
+type JobLockReleased struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The call.
+	LockID string `cbor:"lockId"`
+	// Whether the slot was still held.
+	Released bool `cbor:"released"`
+	// Whether its lease had run out.
+	LeaseExpired bool `cbor:"leaseExpired"`
+}
+
 type JobCancel struct {
 	// The replay clock.
 	At Timestamp `cbor:"at"`
@@ -1085,6 +1289,97 @@ type Limits struct {
 	// How many inline results a flow hands to the workflow ahead of their
 	// writes.
 	RunAheadDepth *uint32 `cbor:"runAheadDepth,omitempty"`
+}
+
+// LockAcquiredData is the data of a lock_acquired event. A flow's claim carries only
+// `createdSlot` (and `lockTicks`); the World fills in the slot.
+type LockAcquiredData struct {
+	// How many calls may hold the key at once.
+	Concurrency *uint64 `cbor:"concurrency,omitempty"`
+	// The slot of the lock_created whose wait this ends.
+	CreatedSlot *uint64 `cbor:"createdSlot,omitempty"`
+	// The slot's fencing token.
+	FencingToken *uint64 `cbor:"fencingToken,omitempty"`
+	// When the call took the slot.
+	HeldAt *Timestamp `cbor:"heldAt,omitempty"`
+	// The lock's key.
+	Key *string `cbor:"key,omitempty"`
+	// When the slot's lease runs out.
+	LeaseExpiresAt *Timestamp `cbor:"leaseExpiresAt,omitempty"`
+	// How long the slot lasts, in milliseconds.
+	LeaseTtlMs *uint64 `cbor:"leaseTtlMs,omitempty"`
+	// The writer arms the lock ticks the World names.
+	LockTicks bool `cbor:"lockTicks,omitempty"`
+}
+
+// LockCreatedData is the data of a lock_created event: the call, and on a committed one when
+// it asks again for its slot.
+type LockCreatedData struct {
+	// The lock's key.
+	Key string `cbor:"key"`
+	// How many calls may hold the key at once.
+	Concurrency uint64 `cbor:"concurrency"`
+	// How long a held slot lasts, in milliseconds.
+	LeaseTtlMs uint64 `cbor:"leaseTtlMs"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
+	// The queued message of the flow that made the call.
+	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
+	// The writer arms the lock ticks the World names.
+	LockTicks bool `cbor:"lockTicks,omitempty"`
+	// When the call asks again for its slot; set by the World on a
+	// committed event.
+	RetryAt *Timestamp `cbor:"retryAt,omitempty"`
+}
+
+// LockFailedData is the data of a lock_failed event.
+type LockFailedData struct {
+	// Why: `waitlist_full`, `concurrency_too_high`, `expired`,
+	// `reclaimed`, `released` or `withdrawn`, or a reason of a newer World.
+	Reason string `cbor:"reason"`
+	// How many calls may hold the key at once.
+	Concurrency *uint64 `cbor:"concurrency,omitempty"`
+	// The lock's key.
+	Key *string `cbor:"key,omitempty"`
+	// How long a held slot lasts, in milliseconds.
+	LeaseTtlMs *uint64 `cbor:"leaseTtlMs,omitempty"`
+	// The most concurrency the World accepts, with `concurrency_too_high`.
+	MaxConcurrency *uint64 `cbor:"maxConcurrency,omitempty"`
+}
+
+// LockHandoff is a slot a lock write handed to a waiting call.
+type LockHandoff struct {
+	// The waiting call's run.
+	RunID RunID `cbor:"runId"`
+	// The waiting call.
+	CorrelationID string `cbor:"correlationId"`
+	// The run's deployment.
+	DeploymentID *string `cbor:"deploymentId,omitempty"`
+	// The token the call's claim then holds.
+	FencingToken uint64 `cbor:"fencingToken,omitempty"`
+	// The run's workflow, which names the queue its wake goes to; a run
+	// without one claims its slot at its backstop.
+	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// LockReleasedData is the data of a lock_released event.
+type LockReleasedData struct {
+	// The token of the slot given back.
+	FencingToken uint64 `cbor:"fencingToken"`
+	// The slot of the slot's lock_acquired.
+	AcquiredSlot *uint64 `cbor:"acquiredSlot,omitempty"`
+	// Whether the slot's lease had run out; set by the World.
+	LeaseExpired *bool `cbor:"leaseExpired,omitempty"`
+	// Whether the slot was still held; set by the World.
+	Released *bool `cbor:"released,omitempty"`
+}
+
+// LockTickRef is a lock tick a World names.
+type LockTickRef struct {
+	// The tick, chosen by the World.
+	ID string `cbor:"id"`
+	// When the tick should run.
+	At Timestamp `cbor:"at"`
 }
 
 // Millis is a span of milliseconds.
@@ -1263,6 +1558,68 @@ type QueueMessage struct {
 type QueueResult struct {
 	// The stored message's ID, when the queue named it.
 	MessageID string `cbor:"messageId,omitempty"`
+}
+
+// RateAcquiredData is the data of a rate_acquired event. A flow's claim carries only
+// `createdSlot`; the World fills in the call.
+type RateAcquiredData struct {
+	// The call's slot.
+	AcquireAt *Timestamp `cbor:"acquireAt,omitempty"`
+	// The calls the key may save up.
+	Burst *uint64 `cbor:"burst,omitempty"`
+	// The slot of the rate_created whose wait this ends.
+	CreatedSlot *uint64 `cbor:"createdSlot,omitempty"`
+	// The latest the call waited for its slot.
+	ExpiresAt *Timestamp `cbor:"expiresAt,omitempty"`
+	// The rate limit's key.
+	Key *string `cbor:"key,omitempty"`
+	// The calls the key lets through per period.
+	Limit *uint64 `cbor:"limit,omitempty"`
+	// The period, in milliseconds.
+	PeriodMs *uint64 `cbor:"periodMs,omitempty"`
+}
+
+// RateCreatedData is the data of a rate_created event: the call, and on a committed one the
+// slot it waits for.
+type RateCreatedData struct {
+	// The rate limit's key.
+	Key string `cbor:"key"`
+	// The calls the key lets through per period.
+	Limit uint64 `cbor:"limit"`
+	// The period, in milliseconds.
+	PeriodMs uint64 `cbor:"periodMs"`
+	// The latest the call waits for its slot.
+	ExpiresAt Timestamp `cbor:"expiresAt"`
+	// When the call's slot comes; set by the World on a committed event.
+	AcquireAt *Timestamp `cbor:"acquireAt,omitempty"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
+	// The calls the key may save up, when more than 1.
+	Burst *uint64 `cbor:"burst,omitempty"`
+	// The queued message of the flow that made the call.
+	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
+	// How often the World reserved the call again after a late wake.
+	LateWakes *uint32 `cbor:"lateWakes,omitempty"`
+}
+
+// RateFailedData is the data of a rate_failed event.
+type RateFailedData struct {
+	// The slot that was past the call's longest wait.
+	AcquireAt *Timestamp `cbor:"acquireAt,omitempty"`
+	// The calls the key may save up.
+	Burst *uint64 `cbor:"burst,omitempty"`
+	// The latest the call would wait.
+	ExpiresAt *Timestamp `cbor:"expiresAt,omitempty"`
+	// The rate limit's key.
+	Key string `cbor:"key,omitempty"`
+	// How often the World reserved the call again after a late wake.
+	LateWakes *uint32 `cbor:"lateWakes,omitempty"`
+	// The calls the key lets through per period.
+	Limit uint64 `cbor:"limit,omitempty"`
+	// The period, in milliseconds.
+	PeriodMs uint64 `cbor:"periodMs,omitempty"`
+	// Why: `max_wait`.
+	Reason string `cbor:"reason,omitempty"`
 }
 
 // RegisteredStep is a step an SDK has registered.
@@ -1987,11 +2344,18 @@ type WorldError struct {
 	Message string `cbor:"message"`
 	// The run holding a hook token, for `hook_conflict`.
 	ConflictingRunID *RunID `cbor:"conflictingRunId,omitempty"`
+	// With `too_early` on a lock claim: slots the refused write handed to
+	// waiting calls all the same.
+	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
+	// With `too_early` on a lock claim: the tick that wakes the call.
+	LockTick *LockTickRef `cbor:"lockTick,omitempty"`
 	// The SDK's class of the error, such as `AttributeValidationError`,
 	// when the World names one. A run the error fails records it.
 	Name *string `cbor:"name,omitempty"`
 	// How long a throttled or too-early call asks the caller to wait.
 	RetryAfter *Millis `cbor:"retryAfter,omitempty"`
+	// With `too_early` on a lock claim: when the call asks again.
+	RetryAt *Timestamp `cbor:"retryAt,omitempty"`
 	// The specific error, such as `run_not_found`, `in_band_superseded`,
 	// `hook_conflict` or `step_not_startable`, which the core branches on.
 	Sentinel string `cbor:"sentinel,omitempty"`
@@ -2088,6 +2452,7 @@ var fieldKinds = map[string]map[string]string{
 	"Activation":                      {"run": "object:RunInfo"},
 	"AttrSetData":                     {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
 	"CommandCreateHook":               {"metadata": "bytes", "tokenRetentionUntil": "time"},
+	"CommandRateLimit":                {"expiresAt": "time"},
 	"CommandScheduleStep":             {"input": "bytes"},
 	"CommandSetAttributes":            {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                    {"until": "time"},
@@ -2096,7 +2461,7 @@ var fieldKinds = map[string]map[string]string{
 	"Event":                           {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                {"events": "array:object:Event"},
 	"EventPage":                       {"data": "array:object:Event"},
-	"EventResult":                     {"event": "object:Event", "events": "array:object:Event", "hook": "object:Hook", "run": "object:Run", "step": "object:Step", "wait": "object:Wait"},
+	"EventResult":                     {"event": "object:Event", "events": "array:object:Event", "hook": "object:Hook", "lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "run": "object:Run", "step": "object:Step", "wait": "object:Wait"},
 	"EventsCreateBatchInput":          {"events": "array:object:NewEvent"},
 	"EventsCreateInput":               {"event": "object:NewEvent", "options": "object:EventsCreateOptions"},
 	"EventsCreateOptions":             {"stepCreatedAt": "time"},
@@ -2113,13 +2478,24 @@ var fieldKinds = map[string]map[string]string{
 	"JobHookConflict":                 {"at": "time"},
 	"JobHookCreated":                  {"at": "time"},
 	"JobHookReceived":                 {"at": "time", "payload": "bytes"},
+	"JobLockAcquired":                 {"at": "time", "leaseExpiresAt": "time"},
+	"JobLockFailed":                   {"at": "time"},
+	"JobLockReleased":                 {"at": "time"},
+	"JobRateAcquired":                 {"at": "time"},
+	"JobRateFailed":                   {"acquireAt": "time", "at": "time"},
 	"JobResolveStep":                  {"at": "time"},
 	"JobStartWorkflow":                {"at": "time", "input": "bytes"},
+	"LockAcquiredData":                {"heldAt": "time", "leaseExpiresAt": "time"},
+	"LockCreatedData":                 {"retryAt": "time"},
+	"LockTickRef":                     {"at": "time"},
 	"NewEvent":                        {"occurredAt": "time"},
 	"NextDone":                        {"notifyParent": "object:ParentNotice"},
 	"NextEffects":                     {"effects": "array:object:Effect"},
 	"ParentNotice":                    {"payload": "bytes"},
 	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
+	"RateAcquiredData":                {"acquireAt": "time", "expiresAt": "time"},
+	"RateCreatedData":                 {"acquireAt": "time", "expiresAt": "time"},
+	"RateFailedData":                  {"acquireAt": "time", "expiresAt": "time"},
 	"Registry":                        {"steps": "array:object:RegisteredStep"},
 	"Run":                             {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
 	"RunCompletedData":                {"output": "bytes"},
@@ -2149,6 +2525,7 @@ var fieldKinds = map[string]map[string]string{
 	"WorldCallQueueQueue":             {"input": "object:QueueMessage"},
 	"WorldCallQueueQueueBatchInput":   {"items": "array:object:QueueMessage"},
 	"WorldCallStreamsWriteMultiInput": {"chunks": "array:bytes"},
+	"WorldError":                      {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
 }
 
 // contentTypes names, per union with shared fields, the type of each
@@ -2173,6 +2550,13 @@ var contentTypes = map[string]map[string]string{
 		"wait_created":   "WaitCreatedData",
 		"wait_completed": "WaitCompletedData",
 		"noop":           "",
+		"rate_created":   "RateCreatedData",
+		"rate_acquired":  "RateAcquiredData",
+		"rate_failed":    "RateFailedData",
+		"lock_created":   "LockCreatedData",
+		"lock_acquired":  "LockAcquiredData",
+		"lock_released":  "LockReleasedData",
+		"lock_failed":    "LockFailedData",
 	},
 	"NewEvent": {
 		"run_created":    "RunCreatedData",
@@ -2193,5 +2577,12 @@ var contentTypes = map[string]map[string]string{
 		"wait_created":   "WaitCreatedData",
 		"wait_completed": "WaitCompletedData",
 		"noop":           "",
+		"rate_created":   "RateCreatedData",
+		"rate_acquired":  "RateAcquiredData",
+		"rate_failed":    "RateFailedData",
+		"lock_created":   "LockCreatedData",
+		"lock_acquired":  "LockAcquiredData",
+		"lock_released":  "LockReleasedData",
+		"lock_failed":    "LockFailedData",
 	},
 }

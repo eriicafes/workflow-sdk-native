@@ -344,6 +344,9 @@ fn command_name(command: &Command) -> &'static str {
         Command::AwaitHookCreation { .. } => "awaitHookCreation",
         Command::SetAttributes { .. } => "setAttributes",
         Command::Random { .. } => "random",
+        Command::RateLimit { .. } => "rateLimit",
+        Command::Lock { .. } => "lock",
+        Command::ReleaseLock { .. } => "releaseLock",
     }
 }
 

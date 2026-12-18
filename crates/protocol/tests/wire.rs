@@ -8,8 +8,9 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 use workflow_native_protocol::entities::AttributeChange;
 use workflow_native_protocol::event::{
-    Event, EventKind, HookCreatedData, RunCreatedData, StepCreatedData, StepResultData,
-    StepTelemetry,
+    Event, EventKind, HookCreatedData, LockAcquiredData, LockCreatedData, LockFailedData,
+    LockReleasedData, RateAcquiredData, RateCreatedData, RateFailedData, RunCreatedData,
+    StepCreatedData, StepResultData, StepTelemetry,
 };
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
@@ -23,8 +24,8 @@ use workflow_native_protocol::worker::{
     WorkflowYield,
 };
 use workflow_native_protocol::world::{
-    EventPage, EventsCreateInput, EventsCreateOptions, WorldCall, WorldError, WorldErrorCode,
-    WorldResult,
+    EventPage, EventResult, EventsCreateInput, EventsCreateOptions, LockHandoff, LockTickRef,
+    WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_native_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
 
@@ -319,6 +320,9 @@ fn worker_messages_round_trip() {
                 retry_after: None,
                 step_id: None,
                 name: Some("InBandSupersededError".into()),
+                retry_at: None,
+                lock_tick: None,
+                lock_handoffs: Vec::new(),
             }),
         },
     });
@@ -396,6 +400,9 @@ fn results_are_tagged_ok_or_err() {
         retry_after: None,
         step_id: None,
         name: None,
+        retry_at: None,
+        lock_tick: None,
+        lock_handoffs: Vec::new(),
     })]);
     assert_eq!(
         serde_json::to_value(&batch).unwrap(),
@@ -418,4 +425,156 @@ fn times_read_from_whole_floats() {
     assert!(serde_json::from_str::<Timestamp>("1.5").is_err());
     assert!(serde_json::from_str::<Millis>("-1").is_err());
     assert!(serde_json::from_str::<Timestamp>("\"1\"").is_err());
+}
+
+#[test]
+fn rate_limits_and_locks_round_trip() {
+    let at = Timestamp(1_000);
+    let kinds = [
+        EventKind::RateCreated(RateCreatedData {
+            key: "api".into(),
+            limit: 5,
+            period_ms: 60_000,
+            expires_at: Timestamp(61_000),
+            burst: Some(2),
+            acquire_at: Some(at),
+            ..Default::default()
+        }),
+        EventKind::RateAcquired(RateAcquiredData {
+            key: Some("api".into()),
+            ..Default::default()
+        }),
+        EventKind::RateFailed(RateFailedData {
+            key: "api".into(),
+            limit: 5,
+            period_ms: 60_000,
+            ..Default::default()
+        }),
+        EventKind::LockCreated(LockCreatedData {
+            key: "db".into(),
+            concurrency: 1,
+            lease_ttl_ms: 60_000,
+            retry_at: Some(at),
+            creator_message_id: "msg_1".into(),
+            ..Default::default()
+        }),
+        EventKind::LockAcquired(LockAcquiredData {
+            fencing_token: Some(3),
+            lease_expires_at: Some(Timestamp(61_000)),
+            ..Default::default()
+        }),
+        EventKind::LockReleased(LockReleasedData {
+            fencing_token: 3,
+            acquired_slot: Some(0),
+            released: Some(true),
+            lease_expired: Some(false),
+        }),
+        EventKind::LockFailed(LockFailedData {
+            reason: "max_concurrency".into(),
+            ..Default::default()
+        }),
+    ];
+    for kind in kinds {
+        let mut event = step_created_event();
+        event.correlation_id = "lock_01J".into();
+        event.kind = kind;
+        round_trip(&event);
+    }
+    round_trip(&Command::RateLimit {
+        key: "api".into(),
+        limit: 5,
+        period_ms: 60_000,
+        expires_at: Timestamp(61_000),
+        burst: None,
+        allow_reserved_key: false,
+    });
+    round_trip(&Command::Lock {
+        key: "db".into(),
+        concurrency: 2,
+        lease_ttl_ms: 60_000,
+        allow_reserved_key: true,
+    });
+    round_trip(&Command::ReleaseLock {
+        lock_id: "lock_01J".into(),
+    });
+    round_trip(&CommandReply::RateScheduled {
+        rate_id: "rate_01J".into(),
+    });
+    round_trip(&CommandReply::LockScheduled {
+        lock_id: "lock_01J".into(),
+    });
+    round_trip(&Job::RateAcquired {
+        at,
+        rate_id: "rate_01J".into(),
+    });
+    round_trip(&Job::RateFailed {
+        at,
+        rate_id: "rate_01J".into(),
+        acquire_at: Some(Timestamp(5_000)),
+    });
+    round_trip(&Job::LockAcquired {
+        at,
+        lock_id: "lock_01J".into(),
+        fencing_token: 3,
+        lease_expires_at: Timestamp(61_000),
+    });
+    round_trip(&Job::LockFailed {
+        at,
+        lock_id: "lock_01J".into(),
+        reason: "max_concurrency".into(),
+        max_concurrency: Some(4),
+    });
+    round_trip(&Job::LockReleased {
+        at,
+        lock_id: "lock_01J".into(),
+        released: true,
+        lease_expired: false,
+    });
+    let handoff = LockHandoff {
+        run_id: RunId("wrun_2".into()),
+        correlation_id: "lock_01K".into(),
+        fencing_token: 4,
+        workflow_name: Some("sync".into()),
+        deployment_id: None,
+    };
+    round_trip(&EventResult {
+        event: step_created_event(),
+        events: Vec::new(),
+        more_events: false,
+        run: None,
+        step: None,
+        hook: None,
+        wait: None,
+        step_created: false,
+        in_band_count: 2,
+        max_events: None,
+        lock_handoffs: vec![handoff.clone()],
+        lock_tick: Some(LockTickRef {
+            id: "tick_1".into(),
+            at,
+        }),
+    });
+    round_trip(&WorldError {
+        code: WorldErrorCode::TooEarly,
+        message: "not yet".into(),
+        sentinel: String::new(),
+        conflicting_run_id: None,
+        retry_after: None,
+        step_id: None,
+        name: None,
+        retry_at: Some(Timestamp(9_000)),
+        lock_tick: None,
+        lock_handoffs: vec![handoff],
+    });
+    // A lock call without concurrency or lease takes the SDK's defaults.
+    let lock: Command = serde_json::from_value(json!({"type": "lock", "key": "db"})).unwrap();
+    assert_eq!(
+        lock,
+        Command::Lock {
+            key: "db".into(),
+            concurrency: 1,
+            lease_ttl_ms: 3_600_000,
+            allow_reserved_key: false,
+        }
+    );
 }

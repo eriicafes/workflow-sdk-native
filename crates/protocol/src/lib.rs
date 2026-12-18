@@ -31,6 +31,14 @@ pub mod world;
 /// record it, and the core refuses deliveries of runs with a newer one.
 pub const SPEC_VERSION: u32 = 9;
 
+/// The spec version from which a run may make rate limit calls; their
+/// events are written with it.
+pub const SPEC_VERSION_RATE_LIMITS: u32 = 10;
+
+/// The spec version from which a run may make lock calls; their events are
+/// written with it.
+pub const SPEC_VERSION_LOCKS: u32 = 11;
+
 /// The spec version of a run that does not name one.
 pub const SPEC_VERSION_LEGACY: u32 = 1;
 

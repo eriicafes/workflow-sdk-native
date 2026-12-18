@@ -1,0 +1,304 @@
+{
+  "name": "a lock call the World refuses for good fails the run",
+  "source": "@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js; runtime/spec9/suspension-handler.js > lockRefusal; runtime/lock-wake.js > isLockRefusal",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105076
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    }
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 2,
+                "specVersion": 11,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "id": 3,
+            "call": {
+              "method": "runs.encryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 2,
+          "result": {
+            "ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000206",
+                    "eventType": "run_created",
+                    "data": {
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000207",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
+                    "specVersion": 9
+                  }
+                ],
+                "inBandCount": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 3,
+          "result": {
+            "ok": {
+              "encryptionKey": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "startedAt": 1742984105126,
+          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "lock",
+        "key": "db",
+        "concurrency": 1,
+        "leaseTtlMs": 3600000
+      },
+      "reply": {
+        "type": "lockScheduled",
+        "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "blocked"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 4,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "lock_created",
+                  "data": {
+                    "key": "db",
+                    "concurrency": 1,
+                    "leaseTtlMs": 3600000,
+                    "creatorMessageId": "msg_1"
+                  },
+                  "correlationId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                  "occurredAt": 1742984115076,
+                  "specVersion": 11
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBandCount": 2
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 4,
+          "result": {
+            "err": {
+              "code": "conflict",
+              "message": "lock call was already asked for with another key",
+              "sentinel": "lock-request-mismatch"
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 5,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "run_failed",
+                  "data": {
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiZXhwZXJpbWVudGFsX2xvY2soKSBjYWxsIHdhcyByZWZ1c2VkIGJ5IHRoZSBXb3JsZDogbG9jayBjYWxsIHdhcyBhbHJlYWR5IGFza2VkIGZvciB3aXRoIGFub3RoZXIga2V5IiwiRmF0YWxFcnJvcjogZXhwZXJpbWVudGFsX2xvY2soKSBjYWxsIHdhcyByZWZ1c2VkIGJ5IHRoZSBXb3JsZDogbG9jayBjYWxsIHdhcyBhbHJlYWR5IGFza2VkIGZvciB3aXRoIGFub3RoZXIga2V5IixbIkVycm9yIiw1XSx7Im5hbWUiOjYsIm1lc3NhZ2UiOjcsInN0YWNrIjo4LCJjYXVzZSI6LTF9LCJXb3JrZmxvd1dvcmxkRXJyb3IiLCJsb2NrIGNhbGwgd2FzIGFscmVhZHkgYXNrZWQgZm9yIHdpdGggYW5vdGhlciBrZXkiLCJXb3JrZmxvd1dvcmxkRXJyb3I6IGxvY2sgY2FsbCB3YXMgYWxyZWFkeSBhc2tlZCBmb3Igd2l0aCBhbm90aGVyIGtleSJd",
+                    "errorCode": "USER_ERROR"
+                  },
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBandCount": 2
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 5,
+          "result": {
+            "ok": {
+              "event": {
+                "event": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "eventId": "evnt_01JQ8Z5K3M00000000000000208",
+                  "eventType": "run_failed",
+                  "data": {
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiZXhwZXJpbWVudGFsX2xvY2soKSBjYWxsIHdhcyByZWZ1c2VkIGJ5IHRoZSBXb3JsZDogbG9jayBjYWxsIHdhcyBhbHJlYWR5IGFza2VkIGZvciB3aXRoIGFub3RoZXIga2V5IiwiRmF0YWxFcnJvcjogZXhwZXJpbWVudGFsX2xvY2soKSBjYWxsIHdhcyByZWZ1c2VkIGJ5IHRoZSBXb3JsZDogbG9jayBjYWxsIHdhcyBhbHJlYWR5IGFza2VkIGZvciB3aXRoIGFub3RoZXIga2V5IixbIkVycm9yIiw1XSx7Im5hbWUiOjYsIm1lc3NhZ2UiOjcsInN0YWNrIjo4LCJjYXVzZSI6LTF9LCJXb3JrZmxvd1dvcmxkRXJyb3IiLCJsb2NrIGNhbGwgd2FzIGFscmVhZHkgYXNrZWQgZm9yIHdpdGggYW5vdGhlciBrZXkiLCJXb3JrZmxvd1dvcmxkRXJyb3I6IGxvY2sgY2FsbCB3YXMgYWxyZWFkeSBhc2tlZCBmb3Igd2l0aCBhbm90aGVyIGtleSJd",
+                    "errorCode": "USER_ERROR"
+                  },
+                  "createdAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "inBandCount": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        }
+      }
+    }
+  ]
+}

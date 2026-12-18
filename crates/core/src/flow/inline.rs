@@ -148,6 +148,13 @@ impl FlowDelivery {
             let error = not_registered(&run.name);
             return self.write_inline_failure(now, &run, error.to_devalue().into_bytes(), false);
         }
+        if run.attempt > 1 {
+            let lost = super::locks::lost_lock_at_retry(&self.log.events, &run.id.0, now);
+            if let Some(lost) = lost {
+                let error = lost.error().to_devalue().into_bytes();
+                return self.write_inline_failure(now, &run, error, false);
+            }
+        }
         if run.attempt > max_retries + 1 {
             let last_started_at = self
                 .step_events(&run.id.0)

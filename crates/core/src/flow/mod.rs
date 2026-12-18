@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub(crate) mod attributes;
 mod hooks;
 mod inline;
+pub(crate) mod locks;
 mod timers;
 
 use crate::affinity::{self, Guard};
@@ -21,8 +22,9 @@ use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
-    AttrSetData, Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData,
-    StepStartedData, WaitCompletedData, WaitCreatedData,
+    AttrSetData, Event, EventKind, LockAcquiredData, LockCreatedData, LockReleasedData, NewEvent,
+    RateCreatedData, RunCompletedData, RunFailedData, StepCreatedData, StepStartedData,
+    WaitCompletedData, WaitCreatedData,
 };
 use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -150,6 +152,13 @@ pub(crate) struct FlowDelivery {
     batch_attributes: Vec<bool>,
     /// The notice for the parent of the run this delivery ended.
     parent_notice: Option<ParentNotice>,
+    /// The waiting lock calls this delivery asked for their slot, and when
+    /// the World said each asks again; `None` when only a wake asks.
+    lock_not_before: HashMap<String, Option<Timestamp>>,
+    /// The waiting lock calls one of this run's own writes handed a slot.
+    own_handoffs: HashSet<String>,
+    /// The wakes owed to other runs this delivery handed lock slots to.
+    lock_wakes: Vec<QueueMessage>,
     state: State,
 }
 
@@ -166,8 +175,25 @@ enum State {
     /// Waiting for the timers of the chains of the waits `due`, which
     /// complete next.
     ArmChains { due: Vec<OpenWait> },
-    /// Waiting for a `wait_completed`; `rest` follow it, then the replay.
-    CompleteWaits { rest: Vec<OpenWait> },
+    /// Waiting for the completion or claim of `current`; `rest` follow it,
+    /// then the replay.
+    CompleteWaits {
+        current: Box<OpenWait>,
+        rest: Vec<OpenWait>,
+    },
+    /// Waiting for the timer of a claim the World found too early; `rest`
+    /// follow it.
+    RearmClaim { rest: Vec<OpenWait> },
+    /// Waiting for a rate limit, lock or attribute write of a pass.
+    WriteCalls(Box<locks::CallWrites>),
+    /// Waiting for the run, after the World refused a release as not held.
+    ReleaseRefused {
+        writes: Box<locks::CallWrites>,
+        error: WorldError,
+    },
+    /// Waiting for the wakes of runs this delivery handed lock slots to,
+    /// then ending with `outcome`.
+    LockWakes { outcome: DeliveryOutcome },
     /// Waiting for the workflow to yield.
     Replaying,
     /// Waiting for the `hook_received` of a resume carried on the message.
@@ -229,6 +255,12 @@ struct Pass {
     /// The attribute writes the replay made that the log does not hold, in
     /// order.
     attributes: Vec<(String, AttrSetData)>,
+    /// The rate limit calls the replay made that the log does not hold.
+    rates: Vec<(String, RateCreatedData)>,
+    /// The lock calls the replay made that the log does not hold.
+    locks: Vec<(String, LockCreatedData)>,
+    /// The releases the replay made that the log does not hold.
+    releases: Vec<(String, LockReleasedData)>,
     /// A hook of the replay opened the run's start hook.
     start_hook_bound: bool,
     divergence: Option<Divergence>,
@@ -292,6 +324,9 @@ impl FlowDelivery {
             budget_since: Some(start.now),
             batch_attributes: Vec::new(),
             parent_notice: None,
+            lock_not_before: HashMap::new(),
+            own_handoffs: HashSet::new(),
+            lock_wakes: Vec::new(),
             state: State::ReadRun,
             start,
         };
@@ -457,18 +492,32 @@ impl FlowDelivery {
                 },
             },
             State::ResumeHook => self.hook_resumed(now, results.next()),
-            State::Hop | State::ArmTimers => match timers::queued(results) {
+            State::Hop => match timers::queued(results) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
+                Err(action) => action,
+            },
+            State::ArmTimers => match timers::queued(results) {
+                Ok(()) => self.end_with_wakes(DeliveryOutcome::Ack),
                 Err(action) => action,
             },
             State::ArmChains { due } => match timers::queued(results) {
                 Ok(()) => self.complete_waits(now, due),
                 Err(action) => action,
             },
-            State::CompleteWaits { rest } => match self.written(now, results.next()) {
+            State::CompleteWaits { current, rest } => {
+                self.wait_completed(now, *current, rest, results.next())
+            }
+            State::RearmClaim { rest } => match timers::queued(results) {
                 Ok(()) => self.complete_waits(now, rest),
                 Err(action) => action,
             },
+            State::WriteCalls(writes) => self.call_written(now, *writes, results.next()),
+            State::ReleaseRefused { writes, error } => {
+                self.release_refused(now, *writes, error, results.next())
+            }
+            // A wake that fails is let go: the waiter's backstop finds its
+            // slot.
+            State::LockWakes { outcome } => Action::Done(outcome),
             State::ArmBeforeDeclare { mut chunks } => {
                 if let Err(action) = timers::queued(results) {
                     return action;
@@ -553,8 +602,10 @@ impl FlowDelivery {
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
                 Some(Ok(WorldResult::Event(result))) => {
                     self.parent_notice = parent_notice(self.run(), &result.event.kind);
+                    // The run's end released its lock slots: wake the runs
+                    // they went to.
                     self.merge(*result);
-                    Action::Done(DeliveryOutcome::Ack)
+                    self.end_with_wakes(DeliveryOutcome::Ack)
                 }
                 _ => retry("events.create returned no event"),
             },
@@ -685,6 +736,35 @@ impl FlowDelivery {
                 }
                 Ok(CommandReply::WaitScheduled { wait_id: id })
             }
+            Command::RateLimit {
+                key,
+                limit,
+                period_ms,
+                expires_at,
+                burst,
+                allow_reserved_key,
+            } => self.rate_limit(RateCreatedData {
+                key,
+                limit,
+                period_ms,
+                expires_at,
+                burst,
+                allow_reserved_key,
+                ..Default::default()
+            }),
+            Command::Lock {
+                key,
+                concurrency,
+                lease_ttl_ms,
+                allow_reserved_key,
+            } => self.lock(LockCreatedData {
+                key,
+                concurrency,
+                lease_ttl_ms,
+                allow_reserved_key,
+                ..Default::default()
+            }),
+            Command::ReleaseLock { lock_id } => self.release_lock(lock_id),
             Command::CreateHook { .. }
             | Command::DisposeHook { .. }
             | Command::AwaitHookCreation { .. }
@@ -793,6 +873,37 @@ impl FlowDelivery {
                     at: event.created_at,
                     wait_id: WaitId(event.correlation_id.clone()),
                 },
+                EventKind::RateAcquired(_) => Job::RateAcquired {
+                    at: event.created_at,
+                    rate_id: event.correlation_id.clone(),
+                },
+                EventKind::RateFailed(data) => Job::RateFailed {
+                    at: event.created_at,
+                    rate_id: event.correlation_id.clone(),
+                    acquire_at: data.acquire_at,
+                },
+                EventKind::LockAcquired(LockAcquiredData {
+                    fencing_token: Some(fencing_token),
+                    lease_expires_at: Some(lease_expires_at),
+                    ..
+                }) => Job::LockAcquired {
+                    at: event.created_at,
+                    lock_id: event.correlation_id.clone(),
+                    fencing_token: *fencing_token,
+                    lease_expires_at: *lease_expires_at,
+                },
+                EventKind::LockFailed(data) => Job::LockFailed {
+                    at: event.created_at,
+                    lock_id: event.correlation_id.clone(),
+                    reason: data.reason.clone(),
+                    max_concurrency: data.max_concurrency,
+                },
+                EventKind::LockReleased(data) => Job::LockReleased {
+                    at: event.created_at,
+                    lock_id: event.correlation_id.clone(),
+                    released: data.released.unwrap_or(true),
+                    lease_expired: data.lease_expired.unwrap_or(false),
+                },
                 EventKind::HookCreated(_)
                 | EventKind::HookReceived(_)
                 | EventKind::HookConflict(_)
@@ -815,6 +926,9 @@ impl FlowDelivery {
             seed,
             reached: HashSet::new(),
             attributes: Vec::new(),
+            rates: Vec::new(),
+            locks: Vec::new(),
+            releases: Vec::new(),
             steps: Vec::new(),
             waits: Vec::new(),
             hooks: Vec::new(),
@@ -830,6 +944,15 @@ impl FlowDelivery {
     fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
         if Self::has_hook_writes(&pass) {
             return self.begin_hook_writes(now, pass, None);
+        }
+        self.declare_calls(now, pass)
+    }
+
+    /// Records the rate limit and lock calls the workflow made, then its
+    /// steps and waits.
+    fn declare_calls(&mut self, now: Timestamp, pass: Pass) -> Action {
+        if Self::has_call_writes(&pass) {
+            return self.begin_call_writes(now, pass);
         }
         self.declare_steps(now, pass)
     }
@@ -1396,6 +1519,7 @@ impl FlowDelivery {
             self.world_max_events = result.max_events;
         }
         self.in_band = self.in_band.max(result.in_band_count);
+        self.take_handoffs(&result.lock_handoffs);
         for event in result.events {
             self.log.merge(event);
         }
@@ -1495,7 +1619,13 @@ impl Log {
             EventKind::StepCreated(_)
             | EventKind::WaitCreated(_)
             | EventKind::HookCreated(_)
-            | EventKind::HookConflict(_) => true,
+            | EventKind::HookConflict(_)
+            | EventKind::RateCreated(_)
+            | EventKind::RateAcquired(_)
+            | EventKind::RateFailed(_)
+            | EventKind::LockCreated(_)
+            | EventKind::LockAcquired(_)
+            | EventKind::LockFailed(_) => true,
             // An inline step's first step_started creates it.
             EventKind::StepStarted(data) => data.input.is_some(),
             EventKind::AttrSet(_) => attributes::workflow_write(&event),

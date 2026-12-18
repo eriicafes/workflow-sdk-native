@@ -365,6 +365,61 @@ pub enum Job {
         /// The write.
         attributes_id: String,
     },
+    /// A rate limit call goes ahead.
+    RateAcquired {
+        /// The replay clock.
+        at: Timestamp,
+        /// The call.
+        rate_id: String,
+    },
+    /// A rate limit call's slot is past its longest wait; the SDK rejects
+    /// the call with its `RateLimitMaxWaitError`.
+    RateFailed {
+        /// The replay clock.
+        at: Timestamp,
+        /// The call.
+        rate_id: String,
+        /// The slot that was too late, when the World said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        acquire_at: Option<Timestamp>,
+    },
+    /// A lock call holds a slot. The SDK resolves the call with the slot,
+    /// held from then until workflow code releases it.
+    LockAcquired {
+        /// The replay clock.
+        at: Timestamp,
+        /// The call.
+        lock_id: String,
+        /// The slot's fencing token.
+        fencing_token: u64,
+        /// When the slot's lease runs out.
+        lease_expires_at: Timestamp,
+    },
+    /// A lock call ended without holding a slot; the SDK rejects the call
+    /// with the error its reason names.
+    LockFailed {
+        /// The replay clock.
+        at: Timestamp,
+        /// The call.
+        lock_id: String,
+        /// Why, as the World recorded it.
+        reason: String,
+        /// The most concurrency the World accepts, with
+        /// `concurrency_too_high`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_concurrency: Option<u64>,
+    },
+    /// A held slot was given back; the SDK resolves the release.
+    LockReleased {
+        /// The replay clock.
+        at: Timestamp,
+        /// The call.
+        lock_id: String,
+        /// Whether the slot was still held.
+        released: bool,
+        /// Whether its lease had run out.
+        lease_expired: bool,
+    },
     /// The run was cancelled. Workflow code sees cancellation where it
     /// awaits.
     Cancel {
@@ -445,6 +500,44 @@ pub enum Command {
         #[serde(default)]
         allow_reserved_attributes: bool,
     },
+    /// Make a rate limit call: go ahead once the key lets the call through.
+    /// The SDK turns its duration options into milliseconds and times.
+    RateLimit {
+        /// The rate limit's key.
+        key: String,
+        /// The calls the key lets through per period.
+        limit: u64,
+        /// The period, in milliseconds.
+        period_ms: u64,
+        /// The latest the call waits: the replay clock plus its longest
+        /// wait, at most 30 days.
+        expires_at: Timestamp,
+        /// The calls the key may save up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        burst: Option<u64>,
+        /// Permits keys with the reserved `$` prefix.
+        #[serde(default)]
+        allow_reserved_key: bool,
+    },
+    /// Make a lock call: hold one of the key's slots.
+    Lock {
+        /// The lock's key.
+        key: String,
+        /// How many calls may hold the key at once.
+        #[serde(default = "default_lock_concurrency")]
+        concurrency: u64,
+        /// How long a held slot lasts, in milliseconds.
+        #[serde(default = "default_lock_lease")]
+        lease_ttl_ms: u64,
+        /// Permits keys with the reserved `$` prefix.
+        #[serde(default)]
+        allow_reserved_key: bool,
+    },
+    /// Give back the slot a lock call holds.
+    ReleaseLock {
+        /// The call.
+        lock_id: String,
+    },
     /// Draw values in [0, 1) from the run's seed, as `Math.random` does in
     /// the Workflow SDK. Workflow code's randomness, IDs and tokens all come
     /// from one generator, so draws must go through the machine in order. A
@@ -495,6 +588,16 @@ pub enum CommandReply {
         /// Its token.
         token: String,
     },
+    /// The rate limit call's ID, which its jobs name.
+    RateScheduled {
+        /// The call.
+        rate_id: String,
+    },
+    /// The lock call's ID, which its jobs and its release name.
+    LockScheduled {
+        /// The call.
+        lock_id: String,
+    },
     /// The drawn values.
     Random {
         /// The values, in draw order.
@@ -505,8 +608,9 @@ pub enum CommandReply {
         /// The write.
         attributes_id: String,
     },
-    /// The command is invalid; the SDK throws a `FatalError` with the
-    /// message where the workflow made the call.
+    /// The command is invalid; the SDK throws an error with the message
+    /// where the workflow made the call: a `RangeError` for a rate limit
+    /// or lock call, a `FatalError` otherwise.
     Rejected {
         /// Why.
         message: String,
@@ -631,4 +735,18 @@ pub enum DeliveryOutcome {
         /// Why.
         message: String,
     },
+}
+
+/// A lock call's concurrency when it names none.
+pub const DEFAULT_LOCK_CONCURRENCY: u64 = 1;
+
+/// A lock call's lease when it names none: an hour.
+pub const DEFAULT_LOCK_LEASE_MS: u64 = 60 * 60 * 1000;
+
+fn default_lock_concurrency() -> u64 {
+    DEFAULT_LOCK_CONCURRENCY
+}
+
+fn default_lock_lease() -> u64 {
+    DEFAULT_LOCK_LEASE_MS
 }
