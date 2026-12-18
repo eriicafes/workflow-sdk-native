@@ -1,6 +1,6 @@
 {
-  "name": "a refused write on a run that has not ended is retried",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay",
+  "name": "a write refused on a run that has not ended fails the run with the refusal",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay, failRun",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -282,10 +282,65 @@
     },
     {
       "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 6,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "run_failed",
+                  "data": {
+                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjotMSwiY2F1c2UiOi0xfSwiRW50aXR5Q29uZmxpY3RFcnJvciIsInN0ZXAgZXhpc3RzIl0=",
+                    "errorCode": "USER_ERROR"
+                  },
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 2,
+                  "inBandCount": 2
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 6,
+          "result": {
+            "ok": {
+              "event": {
+                "event": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "eventId": "evnt_01JQ8Z5K3M0000000000000092",
+                  "eventType": "run_failed",
+                  "data": {
+                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjotMSwiY2F1c2UiOi0xfSwiRW50aXR5Q29uZmxpY3RFcnJvciIsInN0ZXAgZXhpc3RzIl0=",
+                    "errorCode": "USER_ERROR"
+                  },
+                  "createdAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "inBandCount": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
         "type": "done",
         "outcome": {
-          "type": "retry",
-          "message": "events.createBatch failed (entity_conflict): step exists"
+          "type": "ack"
         }
       }
     }

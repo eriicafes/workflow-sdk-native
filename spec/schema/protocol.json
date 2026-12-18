@@ -107,9 +107,19 @@
           "description": "Deliveries can be addressed to a deployment, and runs replay only on\nthe deployment they are pinned to.",
           "type": "boolean"
         },
+        "hookForceClaim": {
+          "default": false,
+          "description": "A hook can take its token from the run that holds it (`force`).",
+          "type": "boolean"
+        },
         "hookResumeDedup": {
           "default": false,
           "description": "The World deduplicates a hook_received by its resume ID.",
+          "type": "boolean"
+        },
+        "hookRetention": {
+          "default": false,
+          "description": "The World keeps a hook's token past the hook's end\n(`tokenRetentionUntil`).",
           "type": "boolean"
         },
         "maxQueueDelay": {
@@ -560,7 +570,9 @@
           "$ref": "#/$defs/Capabilities",
           "default": {
             "deploymentAffinity": false,
+            "hookForceClaim": false,
             "hookResumeDedup": false,
+            "hookRetention": false,
             "regionalRunIds": false,
             "setAttributes": false,
             "startHook": false
@@ -4095,6 +4107,13 @@
         "message": {
           "description": "A description for people.",
           "type": "string"
+        },
+        "name": {
+          "description": "The SDK's class of the error, such as `AttributeValidationError`,\nwhen the World names one. A run the error fails records it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "retryAfter": {
           "anyOf": [

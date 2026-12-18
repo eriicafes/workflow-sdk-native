@@ -170,7 +170,10 @@ of a run overlap, the World refuses the later writer.
    many events as the run's ceiling (see Event ceiling).
 3. Check the run's deployment (see Deployment affinity), before the flow
    writes anything. Then fail a run whose read stopped at its ceiling.
-4. Append `run_started` on the run's first flow (a `pending` run).
+4. Append `run_started` on the run's first flow (a `pending` run). A
+   refusal because another delivery started the run (`run_already_started`)
+   reads the run again from step 1; one because the run ended
+   (`entity_conflict` or `run_expired`) ends with `Ack`.
 5. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
    activating it. Then check the replay budget (see Replay budget); this
@@ -206,22 +209,32 @@ of a run overlap, the World refuses the later writer.
 9. When it yields `Completed` or `Failed`, append `run_completed` or
    `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
    declared but never awaited are recorded first, as the SDK records them,
-   without messages or timers, and a refused write other than the fence's
-   does not stop the run's end. End with `Ack`.
+   without messages or timers; a step or wait the World refuses because it
+   holds it or the run ended is left unrecorded. End with `Ack`.
 
 Every in-band write carries the fence and the log's length, and each event
-its `occurredAt`, the host's `now`. When the World refuses one because
-another flow wrote first (`in_band_superseded`), the delivery ends with
-`Redeliver{after: 1000}` without retrying the write. Any other failed call
-ends it with `Retry`, except a refusal that may mean the run ended under the
-delivery (`entity_conflict` or `run_expired`):
+its `occurredAt`, the host's `now`. A write the World refuses during the
+replay (steps 6 to 9) ends the delivery as the SDK's replay does:
 
-- A refused `run_completed` or `run_failed` ends with `Ack`: another writer
-  ended the run first.
-- Any other refused write reads the run again (`runs.get`). A run that ended,
-  or a read the World refuses with `run_expired`, ends with `Ack`. A run
-  still going ends with `Retry` for the refused write, and a failed read with
-  `Retry` for the read.
+- Another flow wrote first (`in_band_superseded`): `Redeliver{after: 1000}`,
+  without retrying the write.
+- A transient failure (`throttled`, or the codes `resource_exhausted`,
+  `internal`, `deadline_exceeded` and `cancelled`): `Retry`.
+- A refusal that may mean the run ended under the delivery (`entity_conflict`
+  or `run_expired`): the flow reads the run again (`runs.get`). A run that
+  ended, or a read the World refuses with `run_expired`, ends with `Ack`, and
+  a transient failure of the read with `Retry`. A run still going, or a read
+  that fails otherwise, fails the run with the refusal.
+- Anything else fails the run with the refusal.
+
+A run failed by a refusal records it as the SDK does: a plain error named
+after the SDK's class for it (`WorldError.name` when the World gives one,
+else from its sentinel: `EntityConflictError`, `RunExpiredError`,
+`TooEarlyError`, `HookConflictError`, `HookNotFoundError`,
+`WorkflowRunNotFoundError`, or `WorkflowWorldError`), with code
+`USER_ERROR`. A refused `run_completed` or `run_failed` ends with `Ack` when
+the run ended (`entity_conflict` or `run_expired`), since another writer
+ended it first, and with `Retry` otherwise.
 
 This is how a flow meets cancellation. `run_cancelled` is written
 out-of-band, by `runs.cancel`, and is terminal: workflow code never sees it.
@@ -245,7 +258,12 @@ A write the log holds must match: an `attr_set` of that ID, written by the
 workflow, with the same changes and `allowReservedAttributes`; otherwise the
 replay diverges ("Unexpected attribute event"). A new write is recorded as
 `attr_set{changes, writer: {type: workflow}}` in-band, first in the pass's
-batch, and the flow replays again in the same delivery. The workflow's call
+batch, and the flow replays again in the same delivery. A write the World
+already holds (`entity_conflict`) stands, and the next pass reads the log
+again to find it; one the World finds invalid (`invalid_argument`, such as
+its per-run limit) fails the run with
+`FatalError("setAttributes failed World validation: <message>")`, the
+World's error as its cause. The workflow's call
 resolves with `AttributesSet{attributesId}`, in log order, which does not
 move the replay clock. Writes made as the run ends are recorded before its
 end.
@@ -375,13 +393,22 @@ reached them: a new hook's `hook_created`, then the `hook_disposed` of one
 the workflow disposed of, unless its creation conflicted or the log records
 the disposal. A disposal before a new hook with the same token lets that
 hook claim it. A write the World already holds (`entity_conflict`), and a
-disposal of a hook the World no longer has (`not_found`), are taken as done.
+disposal of a hook the World no longer has (`not_found`) or of a run that
+ended (`run_expired`), are taken as done. A creation refused because the run
+ended (`run_expired`) is skipped with its disposal, and one the World finds
+invalid (`invalid_argument`) fails the run with
+`FatalError("createHook failed World validation: <message>")`, the World's
+error as its cause. Other refusals follow the replay's rules above.
 
 A flow whose replay completed or failed records its new hooks too, but only
 the disposals a later hook with the same token needs, or of a hook whose
 token is retained; the run's end releases the rest.
 
-`force` takes the token from the run that holds it. The World records the
+`force` takes the token from the run that holds it, and needs the World's
+`hookForceClaim` capability; retention needs `hookRetention`. Without it,
+`CreateHook` answers `Rejected` before it draws an ID, with the SDK's
+message ("The configured World does not support `experimental_force` for
+Hooks.", or `minRetention`). The World records the
 victim on the new `hook_created` (`forceClaimedFrom`) and appends the
 victim's `hook_disposed`, and the flow wakes the victim with a flow message
 (`queue.queue`), keyed `hook-force-claim-<hookId>` only for a run before
@@ -523,10 +550,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Attributes from step code.** Step code sets attributes in the SDK with
   an `attr_set` whose writer is the step's attempt. The protocol has no way
   for an SDK to send one while a step runs.
-- **Attribute writes the World refuses.** The SDK fails the run with
-  `FatalError("setAttributes failed World validation: …")` when the World
-  rejects an `attr_set` (its per-run limit, which only the World can check).
-  The core retries the delivery.
 - **Run-ahead.** The SDK's `runAheadDepth` hands inline results to the
   workflow before their writes land. The core writes each result before it
   replays.
@@ -536,11 +559,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Cancellation.** Steps receive an abort signal in the SDK, and go-workflow
   has cancel contexts backed by streams. Next to settle: how a step learns its
   run was cancelled mid-attempt, and whether the host polls for it.
-- **Refused writes on a running run.** When the run read again after a
-  refused write is still going, the SDK fails the run with the World's
-  error; the core retries the delivery, since a conflict on a live run is
-  more likely a World fault than the workflow's. To settle: whether to fail
-  the run as the SDK does.
 - **Streams.** Workflow and step code write to run streams. Writes from step
   code can go straight to the World, but those from workflow code need
   ordering rules.
@@ -552,10 +570,6 @@ bytes differ where the SDK would have shared equal strings between the two.
   `hook_created` someone awaits replays again to settle it. The protocol has
   no job for a creation and no way for the SDK to say it awaits one, so the
   core replays again only after a conflict.
-- **Hooks the World refuses.** The SDK fails the run with a `FatalError`
-  when the World refuses a hook as invalid, and refuses forced claims and
-  retention up front when the World's capabilities lack them. The core
-  retries the delivery, and its capabilities don't name either feature yet.
 - **Resumes carried on the message.** The SDK's resume can carry its payload
   on the flow message (`hookInput`), which the flow appends as
   `hook_received` when the log lacks it. The core's messages have no such

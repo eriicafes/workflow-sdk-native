@@ -272,6 +272,7 @@ fn worker_messages_round_trip() {
                 conflicting_run_id: None,
                 retry_after: None,
                 step_id: None,
+                name: Some("InBandSupersededError".into()),
             }),
         },
     });
@@ -339,6 +340,7 @@ fn results_are_tagged_ok_or_err() {
         conflicting_run_id: None,
         retry_after: None,
         step_id: None,
+        name: None,
     })]);
     assert_eq!(
         serde_json::to_value(&batch).unwrap(),

@@ -10,8 +10,11 @@
 
 use std::collections::HashSet;
 
-use super::{FlowDelivery, Pass, State, event_type_name};
-use crate::delivery::{Action, call_failed, retry};
+use super::{
+    ENTITY_CONFLICT, FlowDelivery, Pass, RUN_EXPIRED, State, USER_ERROR, event_type_name,
+    fatal_validation, run_ended, validation_failure,
+};
+use crate::delivery::{Action, retry};
 use crate::envelope;
 use crate::protocol::entities::HookForceClaim;
 use crate::protocol::event::{Event, EventKind, HookCreatedData, HookDisposedData, NewEvent};
@@ -72,6 +75,20 @@ impl FlowDelivery {
     /// workflow gave none, and matches it against the log's declaration.
     pub(super) fn create_hook(&mut self, options: HookOptions) -> Result<CommandReply, String> {
         check_options(&options)?;
+        // The World's capabilities, checked as the SDK checks them, before
+        // the hook draws an ID.
+        let capabilities = &self.start.capabilities;
+        if options.token_retention_until.is_some() && !capabilities.hook_retention {
+            return Ok(CommandReply::Rejected {
+                message: "The configured World does not support `minRetention` for Hooks.".into(),
+            });
+        }
+        if options.force && !capabilities.hook_force_claim {
+            return Ok(CommandReply::Rejected {
+                message: "The configured World does not support `experimental_force` for Hooks."
+                    .into(),
+            });
+        }
         let start = self.start_hook();
         let pass = self.pass.as_mut().expect("a replaying flow has a pass");
         // A hook with the start hook's token, before any other, opens the
@@ -358,22 +375,27 @@ impl FlowDelivery {
                     }
                 }
             }
-            Some(Err(error)) => match error.sentinel.as_str() {
-                "in_band_superseded" | "run_expired" => {
-                    return self.refused("events.create", &error);
-                }
-                // The World holds the creation, or the hook is gone.
-                "entity_conflict" => {
-                    writes.skipped.insert(id);
-                }
-                _ if !creating
-                    && error.code == crate::protocol::world::WorldErrorCode::NotFound => {}
-                _ if writes.end.is_some() => {
-                    // The run ends all the same.
-                    writes.skipped.insert(id);
-                }
-                _ => return retry(call_failed("events.create", &error)),
-            },
+            // As the SDK's hook writes: a creation the World already holds
+            // stands, one refused because the run ended is skipped, and one
+            // the World finds invalid fails the run. A disposal the World
+            // already holds, of a run that ended or of a hook it no longer
+            // has, is done.
+            Some(Err(error)) if creating && error.sentinel == ENTITY_CONFLICT => {}
+            Some(Err(error)) if creating && error.sentinel == RUN_EXPIRED => {
+                writes.skipped.insert(id);
+            }
+            Some(Err(error)) if creating && validation_failure(&error) => {
+                return self.fail_run(
+                    Some(now),
+                    fatal_validation("createHook", &error),
+                    USER_ERROR,
+                );
+            }
+            Some(Err(error))
+                if !creating
+                    && (run_ended(&error)
+                        || error.code == crate::protocol::world::WorldErrorCode::NotFound) => {}
+            Some(Err(error)) => return self.refused(now, "events.create", &error),
             _ => return retry("events.create returned no event"),
         }
         self.write_hooks(now, writes)

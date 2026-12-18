@@ -18,7 +18,7 @@ mod timers;
 use crate::affinity::{self, Guard};
 use crate::delivery::{Action, call_failed, iso_8601, retry, wrap_payload};
 use crate::envelope::{self, Entropy, RunKeys};
-use crate::error::{ERROR_DOCS, ErrorRecord};
+use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     AttrSetData, Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData,
@@ -35,7 +35,7 @@ use crate::protocol::worker::{
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
-    EventsListInput, WorldCall, WorldError, WorldResult,
+    EventsListInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use crate::seed::{RunSeed, run_created_at};
 use crate::step::step_retention;
@@ -67,6 +67,17 @@ pub const SINGLE_ORCHESTRATOR_SPEC: u32 = 9;
 /// The SDK's advice to runs that outgrow their event ceiling.
 const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.";
 /// The most events one write of a flow's declarations holds.
+/// The run error code of a failure the workflow's code or its World caused.
+pub(super) const USER_ERROR: &str = "USER_ERROR";
+/// The World refused a write because another flow wrote first.
+const IN_BAND_SUPERSEDED: &str = "in_band_superseded";
+/// The World already holds the write, or the run ended.
+pub(super) const ENTITY_CONFLICT: &str = "entity_conflict";
+/// The run ended and passed its retention.
+pub(super) const RUN_EXPIRED: &str = "run_expired";
+/// The World refused a `run_started` because another delivery started the
+/// run, which has not ended.
+const RUN_ALREADY_STARTED: &str = "run_already_started";
 const MAX_BATCH_EVENTS: usize = 64;
 /// The most bytes one write of a flow's declarations holds, counting
 /// [`BATCH_EVENT_ALLOWANCE`] for each event besides its payload.
@@ -115,10 +126,15 @@ pub(crate) struct FlowDelivery {
     /// The pass wrote attributes, so the delivery replays again for the
     /// workflow to take them.
     wrote_attributes: bool,
+    /// The World held a write the log lacks, so the next pass reads the
+    /// log again.
+    reload_log: bool,
     /// Time charged to the replay budget so far, and since when it is being
     /// charged; `None` while an inline step runs.
     budget_spent: i64,
     budget_since: Option<Timestamp>,
+    /// Whether each event of the batch last written is an `attr_set`.
+    batch_attributes: Vec<bool>,
     state: State,
 }
 
@@ -175,9 +191,9 @@ enum State {
     /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
     Mismatch,
     /// Waiting for the run, read again after the World refused a write
-    /// because the run may have ended under the delivery; `refusal`
-    /// describes the refused write.
-    RunEnded { refusal: String },
+    /// because the run may have ended under the delivery; `error` is the
+    /// refusal.
+    RunEnded { error: Box<WorldError> },
     /// Waiting for the run's end.
     End,
 }
@@ -254,8 +270,10 @@ impl FlowDelivery {
             world_max_events: None,
             stopped_at_limit: false,
             wrote_attributes: false,
+            reload_log: false,
             budget_spent: 0,
             budget_since: Some(start.now),
+            batch_attributes: Vec::new(),
             state: State::ReadRun,
             start,
         };
@@ -388,9 +406,17 @@ impl FlowDelivery {
                 }
                 self.begin_pass(now)
             }
-            State::StartRun => match self.written(results.next()) {
-                Ok(()) => self.begin_pass(now),
-                Err(action) => action,
+            State::StartRun => match results.next() {
+                // Another delivery started the run: continue from a fresh
+                // read.
+                Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => self.read_run(),
+                Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
+                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                result => match self.written(now, result) {
+                    Ok(()) => self.begin_pass(now),
+                    Err(action) => action,
+                },
             },
             State::Hop | State::ArmTimers => match timers::queued(results) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
@@ -400,7 +426,7 @@ impl FlowDelivery {
                 Ok(()) => self.complete_waits(now, due),
                 Err(action) => action,
             },
-            State::CompleteWaits { rest } => match self.written(results.next()) {
+            State::CompleteWaits { rest } => match self.written(now, results.next()) {
                 Ok(()) => self.complete_waits(now, rest),
                 Err(action) => action,
             },
@@ -418,7 +444,7 @@ impl FlowDelivery {
             State::WakeVictims(writes) => self.write_hooks(now, *writes),
             State::Replaying => unreachable!("a replaying flow waits for the SDK"),
             State::Declare { mut rest } => {
-                if let Err(action) = self.written_batch(results.next()) {
+                if let Err(action) = self.written_batch(now, results.next(), false) {
                     return action;
                 }
                 if rest.is_empty() {
@@ -443,12 +469,8 @@ impl FlowDelivery {
                 Err(action) => action,
             },
             State::RecordUnawaited { mut rest, end } => {
-                if let Err(action) = self.written_batch(results.next()) {
-                    if !matches!(action, Action::Done(DeliveryOutcome::Retry { .. })) {
-                        return action;
-                    }
-                    // A refusal other than the fence's leaves the steps
-                    // unrecorded; the run ends all the same.
+                if let Err(action) = self.written_batch(now, results.next(), true) {
+                    return action;
                 }
                 if rest.is_empty() {
                     self.state = State::End;
@@ -473,24 +495,28 @@ impl FlowDelivery {
                 },
                 None => retry("queue.queue returned nothing"),
             },
-            State::RunEnded { refusal } => match results.next() {
+            State::RunEnded { error } => match results.next() {
                 Some(Ok(WorldResult::Run(run))) if run.status.is_terminal() => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
-                Some(Ok(_)) => retry(refusal),
-                Some(Err(error)) if error.sentinel == "run_expired" => {
+                Some(Err(read)) if read.sentinel == RUN_EXPIRED => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
-                Some(Err(error)) => retry(call_failed("runs.get", &error)),
+                Some(Err(read)) if retryable(&read) => retry(call_failed("runs.get", &read)),
+                // A run still going, or one the World cannot read: the
+                // refusal fails it.
+                Some(_) => self.fail_world(now, &error),
                 None => retry("runs.get returned nothing"),
             },
             // Another writer ended the run first.
             State::Mismatch | State::End => match results.next() {
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
-                result => match self.written(result) {
-                    Ok(()) => Action::Done(DeliveryOutcome::Ack),
-                    Err(action) => action,
-                },
+                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                Some(Ok(WorldResult::Event(result))) => {
+                    self.merge(*result);
+                    Action::Done(DeliveryOutcome::Ack)
+                }
+                _ => retry("events.create returned no event"),
             },
         }
     }
@@ -656,7 +682,7 @@ impl FlowDelivery {
                 let error = self.wrap(&error.0);
                 let end = EventKind::RunFailed(RunFailedData {
                     error: Some(error),
-                    error_code: "USER_ERROR".into(),
+                    error_code: USER_ERROR.into(),
                 });
                 self.end_run(now, pass, end)
             }
@@ -1221,62 +1247,101 @@ impl FlowDelivery {
 
     /// Takes the result of an in-band `events.create`: `Err` holds the
     /// action that ends the delivery.
-    fn written(&mut self, result: Option<Result<WorldResult, WorldError>>) -> Result<(), Action> {
+    fn written(
+        &mut self,
+        now: Timestamp,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Result<(), Action> {
         match result {
             Some(Ok(WorldResult::Event(result))) => {
                 self.merge(*result);
                 Ok(())
             }
-            Some(Err(error)) => Err(self.refused("events.create", &error)),
+            Some(Err(error)) => Err(self.refused(now, "events.create", &error)),
             _ => Err(retry("events.create returned no event")),
         }
     }
 
-    /// Takes the result of an in-band `events.createBatch`.
+    /// Takes the result of an in-band `events.createBatch`. As the SDK
+    /// does, a write the World already holds is no failure for an attribute
+    /// write, nor, in the drain of a run's end (`drain`), for a step or
+    /// wait, whose run may also have ended; an attribute write the World
+    /// finds invalid fails the run.
     fn written_batch(
         &mut self,
+        now: Timestamp,
         result: Option<Result<WorldResult, WorldError>>,
+        drain: bool,
     ) -> Result<(), Action> {
         let batch: EventBatchResult = match result {
             Some(Ok(WorldResult::EventBatch(batch))) => batch,
-            Some(Err(error)) => return Err(self.refused("events.createBatch", &error)),
+            Some(Err(error)) => return Err(self.refused(now, "events.createBatch", &error)),
             _ => return Err(retry("events.createBatch returned no results")),
         };
         for event in batch.events {
             self.log.merge(event);
         }
+        let attributes = std::mem::take(&mut self.batch_attributes);
         let mut refusal = None;
-        for result in batch.results {
-            match result {
-                Ok(result) => self.merge(result),
-                Err(error) => {
-                    refusal.get_or_insert(error);
+        for (index, result) in batch.results.into_iter().enumerate() {
+            let error = match result {
+                Ok(result) => {
+                    self.merge(result);
+                    continue;
                 }
+                Err(error) => error,
+            };
+            if refusal.is_some() {
+                continue;
             }
+            if attributes.get(index).copied().unwrap_or(false) {
+                if error.sentinel == ENTITY_CONFLICT {
+                    self.reload_log = true;
+                    continue;
+                }
+                if validation_failure(&error) {
+                    refusal = Some(Err(fatal_validation("setAttributes", &error)));
+                    continue;
+                }
+            } else if drain && run_ended(&error) {
+                continue;
+            }
+            refusal = Some(Ok(error));
         }
         match refusal {
-            Some(error) => Err(self.refused("events.createBatch", &error)),
+            Some(Ok(error)) => Err(self.refused(now, "events.createBatch", &error)),
+            Some(Err(failure)) => Err(self.fail_run(Some(now), failure, USER_ERROR)),
             None => Ok(()),
         }
     }
 
-    /// Ends the delivery after the World refused a write: a fence refusal
-    /// asks for the message again, a refusal that may mean the run ended
-    /// under the delivery reads the run again, and anything else is retried.
-    fn refused(&mut self, call: &str, error: &WorldError) -> Action {
-        if error.sentinel == "in_band_superseded" {
-            return Action::Done(DeliveryOutcome::Redeliver {
-                after: FENCE_REFUSAL_REDELIVERY,
-            });
+    /// Ends the delivery after the World refused a write as the SDK's
+    /// replay does: a fence refusal asks for the message again, a
+    /// transient failure is retried, a refusal that may mean the run ended
+    /// under the delivery reads the run again, and anything else fails the
+    /// run with the World's error.
+    fn refused(&mut self, now: Timestamp, call: &str, error: &WorldError) -> Action {
+        if error.sentinel == IN_BAND_SUPERSEDED {
+            return superseded();
         }
-        let refusal = call_failed(call, error);
-        if !run_ended(error) {
-            return retry(refusal);
+        if retryable(error) {
+            return retry(call_failed(call, error));
         }
-        self.state = State::RunEnded { refusal };
-        Action::Effects(vec![WorldCall::RunsGet {
-            run_id: self.start.message.run_id.clone(),
-        }])
+        if run_ended(error) {
+            self.state = State::RunEnded {
+                error: Box::new(error.clone()),
+            };
+            return Action::Effects(vec![WorldCall::RunsGet {
+                run_id: self.start.message.run_id.clone(),
+            }]);
+        }
+        self.fail_world(now, error)
+    }
+
+    /// Fails the run with a World error the SDK does not retry, as the
+    /// SDK's replay records it: a plain error named after its class.
+    fn fail_world(&mut self, now: Timestamp, error: &WorldError) -> Action {
+        self.fail_run(Some(now), world_error(error), USER_ERROR)
     }
 
     fn merge(&mut self, result: EventResult) {
@@ -1337,7 +1402,11 @@ impl FlowDelivery {
         })
     }
 
-    fn create_batch(&self, events: Vec<NewEvent>) -> WorldCall {
+    fn create_batch(&mut self, events: Vec<NewEvent>) -> WorldCall {
+        self.batch_attributes = events
+            .iter()
+            .map(|event| matches!(event.kind, EventKind::AttrSet(_)))
+            .collect();
         WorldCall::EventsCreateBatch(EventsCreateBatchInput {
             run_id: self.start.message.run_id.clone(),
             in_band_count: Some(self.in_band),
@@ -1416,8 +1485,68 @@ fn retry_queue(call: &str, error: &WorldError) -> Action {
 /// Whether a refused write may mean the run ended: a cancellation, or
 /// another writer's terminal event, landed first, or the run passed its
 /// retention.
-fn run_ended(error: &WorldError) -> bool {
-    matches!(error.sentinel.as_str(), "entity_conflict" | "run_expired")
+pub(super) fn run_ended(error: &WorldError) -> bool {
+    error.sentinel == ENTITY_CONFLICT || error.sentinel == RUN_EXPIRED
+}
+
+/// Whether the SDK retries a delivery for a World error rather than
+/// failing the run: a throttle, a server failure, or a call that timed out
+/// or never produced an answer.
+pub(super) fn retryable(error: &WorldError) -> bool {
+    error.sentinel == "throttled"
+        || matches!(
+            error.code,
+            WorldErrorCode::ResourceExhausted
+                | WorldErrorCode::Internal
+                | WorldErrorCode::DeadlineExceeded
+                | WorldErrorCode::Cancelled
+        )
+}
+
+/// Whether the World refused a write as invalid, which no replay can fix.
+pub(super) fn validation_failure(error: &WorldError) -> bool {
+    error.code == WorldErrorCode::InvalidArgument
+        || error.name.as_deref() == Some("AttributeValidationError")
+}
+
+/// The SDK's `FatalError` for a write the World refused as invalid, made
+/// by `call`.
+pub(super) fn fatal_validation(call: &str, error: &WorldError) -> ErrorRecord {
+    ErrorRecord::typed(
+        "FatalError",
+        format!("{call} failed World validation: {}", error.message),
+    )
+    .with_cause(world_error(error))
+}
+
+/// A World error as the SDK records it: a plain error named after the
+/// SDK's class for it.
+pub(super) fn world_error(error: &WorldError) -> ErrorRecord {
+    let name = error.name.clone().unwrap_or_else(|| {
+        match error.sentinel.as_str() {
+            ENTITY_CONFLICT | RUN_ALREADY_STARTED => "EntityConflictError",
+            RUN_EXPIRED => "RunExpiredError",
+            "too_early" => "TooEarlyError",
+            "hook_conflict" => "HookConflictError",
+            "hook_not_found" => "HookNotFoundError",
+            "run_not_found" => "WorkflowRunNotFoundError",
+            _ => "WorkflowWorldError",
+        }
+        .to_owned()
+    });
+    // The World's own validation error has no cause; the SDK's error
+    // classes write an undefined one.
+    let cause = (name != "AttributeValidationError").then(|| Box::new(Cause::Undefined));
+    ErrorRecord {
+        cause,
+        ..ErrorRecord::named(name, error.message.clone())
+    }
+}
+
+fn superseded() -> Action {
+    Action::Done(DeliveryOutcome::Redeliver {
+        after: FENCE_REFUSAL_REDELIVERY,
+    })
 }
 
 fn payload_size(kind: &EventKind) -> usize {

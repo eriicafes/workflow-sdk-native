@@ -86,6 +86,10 @@ func (h *Host) Deliver(ctx context.Context, input worlds.QueueInput) (_ Delivery
 			DeploymentAffinity: capabilities.DeploymentAffinity,
 			StartHook:          capabilities.StartHook,
 			HookResumeDedup:    capabilities.HookResumeDedup,
+			// Every go-workflow World keeps retained tokens and takes forced
+			// claims.
+			HookRetention:  true,
+			HookForceClaim: true,
 		},
 		Registry: Registry{Workflows: h.workflows},
 	}

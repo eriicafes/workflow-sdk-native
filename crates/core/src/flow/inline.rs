@@ -172,7 +172,7 @@ impl FlowDelivery {
         run: InlineRun,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
-        match self.written(result) {
+        match self.written(now, result) {
             Ok(()) => self.invoke(now, run),
             Err(action) => action,
         }
@@ -235,7 +235,7 @@ impl FlowDelivery {
         handoff: Option<QueueMessage>,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
-        if let Err(action) = self.written(result) {
+        if let Err(action) = self.written(now, result) {
             return action;
         }
         match handoff {

@@ -1,0 +1,3 @@
+# A World error carries the fields the Workflow SDK's errors do, and results
+# of World calls return it by value.
+large-error-threshold = 160

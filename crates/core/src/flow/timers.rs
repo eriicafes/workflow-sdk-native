@@ -88,10 +88,15 @@ impl FlowDelivery {
         Action::Effects(vec![self.create_event(event)])
     }
 
-    /// Ends a pass whose workflow blocked: replays again when a wait is due
-    /// by now, such as one the pass created already due, and otherwise
-    /// arms the timers the delivery owns and acknowledges.
+    /// Ends a pass whose workflow blocked: reads the log again when the
+    /// World held a write the log lacks, replays again when it wrote
+    /// attributes or a wait is due by now, such as one the pass created
+    /// already due, and otherwise arms the timers the delivery owns and
+    /// acknowledges.
     pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
+        if std::mem::take(&mut self.reload_log) {
+            return self.read_run();
+        }
         if self.wrote_attributes || !self.due_waits(now).is_empty() {
             return self.begin_pass(now);
         }

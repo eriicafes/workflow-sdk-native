@@ -296,6 +296,10 @@ pub struct WorldError {
     /// The step a step error names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_id: Option<StepId>,
+    /// The SDK's class of the error, such as `AttributeValidationError`,
+    /// when the World names one. A run the error fails records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// The class of a failed World call.
@@ -346,6 +350,13 @@ pub struct Capabilities {
     /// reached in hops. `None` means no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay: Option<crate::time::Millis>,
+    /// The World keeps a hook's token past the hook's end
+    /// (`tokenRetentionUntil`).
+    #[serde(default)]
+    pub hook_retention: bool,
+    /// A hook can take its token from the run that holds it (`force`).
+    #[serde(default)]
+    pub hook_force_claim: bool,
     /// The World deduplicates a hook_received by its resume ID.
     #[serde(default)]
     pub hook_resume_dedup: bool,

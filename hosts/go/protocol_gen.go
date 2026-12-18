@@ -48,8 +48,13 @@ type Capabilities struct {
 	// Deliveries can be addressed to a deployment, and runs replay only on
 	// the deployment they are pinned to.
 	DeploymentAffinity bool `cbor:"deploymentAffinity,omitempty"`
+	// A hook can take its token from the run that holds it (`force`).
+	HookForceClaim bool `cbor:"hookForceClaim,omitempty"`
 	// The World deduplicates a hook_received by its resume ID.
 	HookResumeDedup bool `cbor:"hookResumeDedup,omitempty"`
+	// The World keeps a hook's token past the hook's end
+	// (`tokenRetentionUntil`).
+	HookRetention bool `cbor:"hookRetention,omitempty"`
 	// The furthest ahead the queue accepts a message; later timers are
 	// reached in hops. `None` means no limit.
 	MaxQueueDelay *Millis `cbor:"maxQueueDelay,omitempty"`
@@ -1836,6 +1841,9 @@ type WorldError struct {
 	Message string `cbor:"message"`
 	// The run holding a hook token, for `hook_conflict`.
 	ConflictingRunID *RunID `cbor:"conflictingRunId,omitempty"`
+	// The SDK's class of the error, such as `AttributeValidationError`,
+	// when the World names one. A run the error fails records it.
+	Name *string `cbor:"name,omitempty"`
 	// How long a throttled or too-early call asks the caller to wait.
 	RetryAfter *Millis `cbor:"retryAfter,omitempty"`
 	// The specific error, such as `run_not_found`, `in_band_superseded`,

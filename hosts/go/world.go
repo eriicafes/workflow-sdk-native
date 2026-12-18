@@ -177,7 +177,8 @@ func worldError(err error) *WorldError {
 	case errors.Is(err, worlds.ErrStepNotStartable):
 		failure.Code, failure.Sentinel = "conflict", "step_not_startable"
 	case errors.Is(err, worlds.ErrRunCancelled):
-		failure.Code, failure.Sentinel = "conflict", "run_cancelled"
+		// A write to a run that ended, as the Workflow SDK's Worlds refuse it.
+		failure.Code, failure.Sentinel = "conflict", "entity_conflict"
 	case errors.Is(err, errors.ErrUnsupported):
 		failure.Code, failure.Sentinel = "unimplemented", "unsupported"
 	case errors.Is(err, context.Canceled):
