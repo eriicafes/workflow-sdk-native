@@ -3,9 +3,10 @@
 //! transaction that ends it, and a step still running then has what it
 //! writes later deleted too.
 //!
-//! world-local also keeps the sizes of what it deleted, for its usage
-//! analytics (`run_usage_purged`); this World serves no analytics and does
-//! not.
+//! Before it deletes anything, the purge saves the sizes of what the run
+//! wrote (`run_usage_purged`, a port of `storage/purged-usage.ts`):
+//! deleting the data saves on Data Retained, not on Data Written, and
+//! world-local's usage reads the saved sizes of a purged run.
 
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -50,8 +51,9 @@ pub(crate) fn run_without_payloads(mut run: Run, purged_at: Timestamp) -> Run {
     run
 }
 
-/// `purgeRunData`: deletes the payloads of a run's steps, events and hooks,
-/// ends its streams empty, and drops its snapshot.
+/// `purgeRunData`: saves the sizes of what the run wrote, then deletes the
+/// payloads of its steps, events and hooks, ends its streams empty, and
+/// drops its snapshot.
 pub(crate) fn purge_run(db: &Connection, run_id: &str) -> StoreResult<()> {
     let steps: Vec<(String, String)> = db
         .prepare("SELECT step_id, doc FROM steps WHERE run_id = ?")?
@@ -67,11 +69,38 @@ pub(crate) fn purge_run(db: &Connection, run_id: &str) -> StoreResult<()> {
             params![encode_entity(&step)?, run_id, step_id],
         )?;
     }
-    let events: Vec<(i64, String)> = db
-        .prepare("SELECT seq, doc FROM events WHERE run_id = ?")?
-        .query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+    let saved = read_purged_usage(db, run_id)?;
+    let events: Vec<(i64, String, String, i64)> = db
+        .prepare(&format!(
+            "SELECT seq, event_type, doc, {} AS bytes FROM events WHERE run_id = ?",
+            payload_bytes_sql()
+        ))?
+        .query_map(params![run_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
         .collect::<Result<_, _>>()?;
-    for (seq, doc) in events {
+    let mut written = EntityBytes::default();
+    let mut last_seq = 0;
+    for (seq, event_type, _, bytes) in &events {
+        last_seq = last_seq.max(*seq);
+        // Rows up to the last save are in its sizes, and already scrubbed.
+        if saved.as_ref().is_some_and(|saved| *seq <= saved.seq) {
+            continue;
+        }
+        written.add(event_type, *bytes);
+    }
+    // An earlier purge deleted the chunks it measured: these came after it.
+    written.stream = db.query_row(
+        "SELECT COALESCE(SUM(length(data)), 0) FROM stream_chunks WHERE run_id = ?",
+        params![run_id],
+        |row| row.get(0),
+    )?;
+    let total = match saved {
+        Some(saved) => saved.bytes.plus(&written),
+        None => written,
+    };
+    save_purged_usage(db, run_id, last_seq, &total)?;
+    for (seq, _, doc, _) in events {
         scrub_event(db, run_id, seq, &doc)?;
     }
     let hooks: Vec<(String, String)> = db
@@ -106,7 +135,7 @@ pub(crate) fn purge_run(db: &Connection, run_id: &str) -> StoreResult<()> {
 
 /// `purgeLateStepWrite`: deletes what a step still running when its run's
 /// data was deleted wrote since: its step's output and error, and its
-/// event's payload.
+/// event's payload, after adding its size to the run's saved sizes.
 pub(crate) fn purge_late_step_write(
     db: &Connection,
     run_id: &str,
@@ -136,8 +165,45 @@ pub(crate) fn purge_late_step_write(
             |row| row.get(0),
         )
         .ok();
-    if let Some(doc) = doc {
-        scrub_event(db, run_id, seq as i64, &doc)?;
+    let Some(doc) = doc else {
+        return Ok(());
+    };
+    // The rows since the saved sizes (usually only this one) are added to
+    // them, so the late payload counts in Data Written.
+    let seq = seq as i64;
+    if let Some(saved) = read_purged_usage(db, run_id)?
+        && seq > saved.seq
+    {
+        let mut written = EntityBytes::default();
+        let rows: Vec<(String, i64)> = db
+            .prepare(&format!(
+                "SELECT event_type, {} AS bytes FROM events WHERE run_id = ? AND seq > ? AND seq <= ?",
+                payload_bytes_sql()
+            ))?
+            .query_map(params![run_id, saved.seq, seq], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        for (event_type, bytes) in rows {
+            written.add(&event_type, bytes);
+        }
+        save_purged_usage(db, run_id, seq, &saved.bytes.plus(&written))?;
+    }
+    scrub_event(db, run_id, seq, &doc)
+}
+
+/// Deletes the saved sizes of runs, by a subquery of their IDs and its
+/// parameter (`deletePurgedUsage`).
+pub(crate) fn delete_purged_usage(
+    db: &Connection,
+    run_ids_sql: &str,
+    param: &str,
+) -> StoreResult<()> {
+    if usage_table_exists(db)? {
+        db.execute(
+            &format!("DELETE FROM {USAGE_TABLE} WHERE run_id IN ({run_ids_sql})"),
+            params![param],
+        )?;
     }
     Ok(())
 }
@@ -158,9 +224,179 @@ fn scrub_event(db: &Connection, run_id: &str, seq: i64, doc: &str) -> StoreResul
     for field in payload_fields(&event_type) {
         data.remove(*field);
     }
+    if event_type == "run_created" || event_type == "run_started" {
+        data.remove("dynamicWorkflowCode");
+        data.remove("dynamicWorkflowCodeRef");
+        // A start hook's metadata is user data; its token and retention
+        // are not.
+        if let Some(Value::Object(start_hook)) = data.get_mut("startHook") {
+            start_hook.remove("metadata");
+        }
+    }
     db.execute(
         "UPDATE events SET doc = ? WHERE run_id = ? AND seq = ?",
         params![value.to_string(), run_id, seq],
     )?;
     Ok(())
+}
+
+/// The table of purged runs' sizes. It is created on first use, outside the
+/// migrations, so the database's `user_version` stays the same for a
+/// world-local that predates it.
+const USAGE_TABLE: &str = "run_usage_purged";
+
+/// Where each event type carries the payloads Data Written counts
+/// (`PAYLOAD_PATHS`).
+const PAYLOAD_PATHS: &[(&str, &[&str])] = &[
+    (
+        "run_created",
+        &["$.eventData.input", "$.eventData.startHook.metadata"],
+    ),
+    (
+        "run_started",
+        &["$.eventData.input", "$.eventData.startHook.metadata"],
+    ),
+    ("run_completed", &["$.eventData.output"]),
+    ("run_failed", &["$.eventData.error"]),
+    ("step_created", &["$.eventData.input"]),
+    ("step_started", &["$.eventData.input"]),
+    ("step_completed", &["$.eventData.result"]),
+    ("step_failed", &["$.eventData.error"]),
+    ("step_retrying", &["$.eventData.error"]),
+    ("hook_created", &["$.eventData.metadata"]),
+    ("hook_received", &["$.eventData.payload"]),
+];
+
+/// Sizes by the entity Data Written reports them under.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct EntityBytes {
+    run: i64,
+    step: i64,
+    hook: i64,
+    stream: i64,
+}
+
+impl EntityBytes {
+    /// Adds an event row's payload bytes (`usageEntityOfEventType`).
+    fn add(&mut self, event_type: &str, bytes: i64) {
+        if event_type == "noop" {
+            return;
+        }
+        let entity = if event_type.starts_with("step_") {
+            &mut self.step
+        } else if event_type.starts_with("hook_") {
+            &mut self.hook
+        } else {
+            &mut self.run
+        };
+        *entity += bytes;
+    }
+
+    fn plus(&self, other: &EntityBytes) -> EntityBytes {
+        EntityBytes {
+            run: self.run + other.run,
+            step: self.step + other.step,
+            hook: self.hook + other.hook,
+            stream: self.stream + other.stream,
+        }
+    }
+}
+
+/// A purged run's saved sizes and the last log position they cover.
+struct PurgedUsage {
+    seq: i64,
+    bytes: EntityBytes,
+}
+
+/// `PAYLOAD_BYTES_SQL`: an event row's payload bytes, computed from its
+/// document. A `Uint8Array` counts the bytes its base64 decodes to; any
+/// other value its JSON text.
+fn payload_bytes_sql() -> String {
+    let arms: Vec<String> = PAYLOAD_PATHS
+        .iter()
+        .map(|(event_type, paths)| {
+            let sum: Vec<String> = paths
+                .iter()
+                .map(|path| format!("({})", value_bytes_sql(path)))
+                .collect();
+            format!("WHEN '{event_type}' THEN {}", sum.join(" + "))
+        })
+        .collect();
+    format!("(CASE event_type {} ELSE 0 END)", arms.join(" "))
+}
+
+fn value_bytes_sql(path: &str) -> String {
+    let data = format!("CAST(json_extract(doc, '{path}.data') AS BLOB)");
+    format!(
+        "CASE WHEN json_extract(doc, '{path}.__type') = 'Uint8Array'
+    THEN length({data}) / 4 * 3 - (CASE WHEN substr({data}, -2) = X'3D3D' THEN 2 WHEN substr({data}, -1) = X'3D' THEN 1 ELSE 0 END)
+    ELSE coalesce(length(CAST(doc -> '{path}' AS BLOB)), 0) END"
+    )
+}
+
+fn usage_table_exists(db: &Connection) -> StoreResult<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+        params![USAGE_TABLE],
+        |row| row.get(0),
+    )?)
+}
+
+/// `savePurgedUsage`: saves what a run wrote up to `seq`, replacing an
+/// earlier save.
+fn save_purged_usage(
+    db: &Connection,
+    run_id: &str,
+    seq: i64,
+    bytes: &EntityBytes,
+) -> StoreResult<()> {
+    db.execute_batch(&format!(
+        "CREATE TABLE IF NOT EXISTS {USAGE_TABLE} (
+    run_id TEXT PRIMARY KEY,
+    -- The last log position the sizes below cover.
+    seq INTEGER NOT NULL,
+    run_bytes INTEGER NOT NULL,
+    step_bytes INTEGER NOT NULL,
+    hook_bytes INTEGER NOT NULL,
+    stream_bytes INTEGER NOT NULL
+  )"
+    ))?;
+    db.execute(
+        &format!(
+            "INSERT INTO {USAGE_TABLE} (run_id, seq, run_bytes, step_bytes, hook_bytes, stream_bytes)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (run_id) DO UPDATE SET seq = excluded.seq, run_bytes = excluded.run_bytes,
+               step_bytes = excluded.step_bytes, hook_bytes = excluded.hook_bytes,
+               stream_bytes = excluded.stream_bytes"
+        ),
+        params![run_id, seq, bytes.run, bytes.step, bytes.hook, bytes.stream],
+    )?;
+    Ok(())
+}
+
+/// `readPurgedUsage`: a purged run's saved sizes, if any.
+fn read_purged_usage(db: &Connection, run_id: &str) -> StoreResult<Option<PurgedUsage>> {
+    use rusqlite::OptionalExtension;
+    if !usage_table_exists(db)? {
+        return Ok(None);
+    }
+    Ok(db
+        .query_row(
+            &format!(
+                "SELECT seq, run_bytes, step_bytes, hook_bytes, stream_bytes FROM {USAGE_TABLE} WHERE run_id = ?"
+            ),
+            params![run_id],
+            |row| {
+                Ok(PurgedUsage {
+                    seq: row.get(0)?,
+                    bytes: EntityBytes {
+                        run: row.get(1)?,
+                        step: row.get(2)?,
+                        hook: row.get(3)?,
+                        stream: row.get(4)?,
+                    },
+                })
+            },
+        )
+        .optional()?)
 }

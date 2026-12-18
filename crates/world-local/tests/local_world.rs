@@ -235,6 +235,16 @@ fn a_run_retained_for_zero_loses_its_data_when_it_ends() {
         )
         .unwrap();
     let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
+    // The purge saved what the run wrote: its input (13 bytes) and output
+    // (7 bytes), as world-local's usage reads it.
+    let saved: (i64, i64, i64, i64) = db
+        .query_row(
+            "SELECT run_bytes, step_bytes, hook_bytes, stream_bytes FROM run_usage_purged WHERE run_id = ?",
+            [&run],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(saved, (20, 0, 0, 0));
     let eof: bool = db
         .query_row(
             "SELECT eof FROM stream_chunks WHERE run_id = ?",

@@ -376,6 +376,7 @@ impl LocalWorld {
                 [&tag_key],
             )?;
         }
+        retention::delete_purged_usage(&tx, runs, &tag_key)?;
         tx.execute(
             &format!("DELETE FROM runs WHERE run_id IN ({runs})"),
             [&tag_key],
