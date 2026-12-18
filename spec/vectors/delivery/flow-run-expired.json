@@ -1,6 +1,6 @@
 {
   "name": "a flow whose run expired under it is acknowledged",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runEndedUnderReplay",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > runWorkflowDelivery (run_completed refused)",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,

@@ -212,11 +212,23 @@ of a run overlap, the World refuses the later writer.
 Every in-band write carries the fence and the log's length, and each event
 its `occurredAt`, the host's `now`. When the World refuses one because
 another flow wrote first (`in_band_superseded`), the delivery ends with
-`Redeliver{after: 1000}` without retrying the write. A write to a run that
-ended (`run_expired`) ends it with `Ack`, and any other failed call with
-`Retry`.
+`Redeliver{after: 1000}` without retrying the write. Any other failed call
+ends it with `Retry`, except a refusal that may mean the run ended under the
+delivery (`entity_conflict` or `run_expired`):
 
-Cancellation is not in the core yet.
+- A refused `run_completed` or `run_failed` ends with `Ack`: another writer
+  ended the run first.
+- Any other refused write reads the run again (`runs.get`). A run that ended,
+  or a read the World refuses with `run_expired`, ends with `Ack`. A run
+  still going ends with `Retry` for the refused write, and a failed read with
+  `Retry` for the read.
+
+This is how a flow meets cancellation. `run_cancelled` is written
+out-of-band, by `runs.cancel`, and is terminal: workflow code never sees it.
+A delivery that reads a cancelled run acknowledges in step 1, and one whose
+run is cancelled while it replays acknowledges when the World refuses its
+next write. A step delivery meets it the same way: the World refuses its
+`step_started` or outcome with `run_expired`, and the delivery acknowledges.
 
 ### Attributes
 
@@ -524,6 +536,11 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Cancellation.** Steps receive an abort signal in the SDK, and go-workflow
   has cancel contexts backed by streams. Next to settle: how a step learns its
   run was cancelled mid-attempt, and whether the host polls for it.
+- **Refused writes on a running run.** When the run read again after a
+  refused write is still going, the SDK fails the run with the World's
+  error; the core retries the delivery, since a conflict on a live run is
+  more likely a World fault than the workflow's. To settle: whether to fail
+  the run as the SDK does.
 - **Streams.** Workflow and step code write to run streams. Writes from step
   code can go straight to the World, but those from workflow code need
   ordering rules.

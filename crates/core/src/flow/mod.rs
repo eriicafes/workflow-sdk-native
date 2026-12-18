@@ -174,6 +174,10 @@ enum State {
     Reroute,
     /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
     Mismatch,
+    /// Waiting for the run, read again after the World refused a write
+    /// because the run may have ended under the delivery; `refusal`
+    /// describes the refused write.
+    RunEnded { refusal: String },
     /// Waiting for the run's end.
     End,
 }
@@ -440,7 +444,7 @@ impl FlowDelivery {
             },
             State::RecordUnawaited { mut rest, end } => {
                 if let Err(action) = self.written_batch(results.next()) {
-                    if ends_delivery(&action) {
+                    if !matches!(action, Action::Done(DeliveryOutcome::Retry { .. })) {
                         return action;
                     }
                     // A refusal other than the fence's leaves the steps
@@ -469,18 +473,24 @@ impl FlowDelivery {
                 },
                 None => retry("queue.queue returned nothing"),
             },
-            State::Mismatch => match results.next() {
-                Some(Err(error)) if error.sentinel == "entity_conflict" => {
+            State::RunEnded { refusal } => match results.next() {
+                Some(Ok(WorldResult::Run(run))) if run.status.is_terminal() => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
+                Some(Ok(_)) => retry(refusal),
+                Some(Err(error)) if error.sentinel == "run_expired" => {
+                    Action::Done(DeliveryOutcome::Ack)
+                }
+                Some(Err(error)) => retry(call_failed("runs.get", &error)),
+                None => retry("runs.get returned nothing"),
+            },
+            // Another writer ended the run first.
+            State::Mismatch | State::End => match results.next() {
+                Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 result => match self.written(result) {
                     Ok(()) => Action::Done(DeliveryOutcome::Ack),
                     Err(action) => action,
                 },
-            },
-            State::End => match self.written(results.next()) {
-                Ok(()) => Action::Done(DeliveryOutcome::Ack),
-                Err(action) => action,
             },
         }
     }
@@ -1251,16 +1261,22 @@ impl FlowDelivery {
     }
 
     /// Ends the delivery after the World refused a write: a fence refusal
-    /// asks for the message again, a write to a run that ended is
-    /// acknowledged, and anything else is retried.
-    fn refused(&self, call: &str, error: &WorldError) -> Action {
-        match error.sentinel.as_str() {
-            "in_band_superseded" => Action::Done(DeliveryOutcome::Redeliver {
+    /// asks for the message again, a refusal that may mean the run ended
+    /// under the delivery reads the run again, and anything else is retried.
+    fn refused(&mut self, call: &str, error: &WorldError) -> Action {
+        if error.sentinel == "in_band_superseded" {
+            return Action::Done(DeliveryOutcome::Redeliver {
                 after: FENCE_REFUSAL_REDELIVERY,
-            }),
-            "run_expired" => Action::Done(DeliveryOutcome::Ack),
-            _ => retry(call_failed(call, error)),
+            });
         }
+        let refusal = call_failed(call, error);
+        if !run_ended(error) {
+            return retry(refusal);
+        }
+        self.state = State::RunEnded { refusal };
+        Action::Effects(vec![WorldCall::RunsGet {
+            run_id: self.start.message.run_id.clone(),
+        }])
     }
 
     fn merge(&mut self, result: EventResult) {
@@ -1397,11 +1413,11 @@ fn retry_queue(call: &str, error: &WorldError) -> Action {
 
 /// Reports whether a refused write ends the delivery whatever comes next:
 /// the fence refused it, or the run ended.
-fn ends_delivery(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::Done(DeliveryOutcome::Redeliver { .. } | DeliveryOutcome::Ack)
-    )
+/// Whether a refused write may mean the run ended: a cancellation, or
+/// another writer's terminal event, landed first, or the run passed its
+/// retention.
+fn run_ended(error: &WorldError) -> bool {
+    matches!(error.sentinel.as_str(), "entity_conflict" | "run_expired")
 }
 
 fn payload_size(kind: &EventKind) -> usize {
