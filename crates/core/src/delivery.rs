@@ -52,6 +52,7 @@ pub(crate) enum Action {
     Effects(Vec<WorldCall>),
     Activate(Activation),
     RunStep(Box<StepInvocation>),
+    Wait(Timestamp),
     Done(DeliveryOutcome),
 }
 
@@ -114,6 +115,7 @@ impl Delivery {
             },
             Action::Activate(activation) => Next::Activate(activation.clone()),
             Action::RunStep(invocation) => Next::RunStep((**invocation).clone()),
+            Action::Wait(until) => Next::Wait { until: *until },
             Action::Done(outcome) => Next::Done {
                 outcome: outcome.clone(),
                 notify_parent: self.notify_parent.clone(),
@@ -162,6 +164,16 @@ impl Delivery {
                     Machine::Flow(flow) => flow.on_step(self.now, outcome),
                     Machine::LockTick(_) | Machine::Done => {
                         unreachable!("only a step or flow runs steps")
+                    }
+                };
+                self.enter(action);
+                Ok(())
+            }
+            (HostInput::Woke { log_grew }, Action::Wait(_)) => {
+                let action = match &mut self.machine {
+                    Machine::Flow(flow) => flow.on_woke(self.now, log_grew),
+                    Machine::Step(_) | Machine::LockTick(_) | Machine::Done => {
+                        unreachable!("only a flow waits")
                     }
                 };
                 self.enter(action);
@@ -344,6 +356,7 @@ fn input_name(input: &HostInput) -> &'static str {
         HostInput::EffectCompleted { .. } => "effectCompleted",
         HostInput::Yield { .. } => "yield",
         HostInput::StepCompleted { .. } => "stepCompleted",
+        HostInput::Woke { .. } => "woke",
     }
 }
 
@@ -367,6 +380,7 @@ fn next_name(next: &Next) -> &'static str {
         Next::Effects { .. } => "effects",
         Next::Activate(_) => "activate",
         Next::RunStep(_) => "runStep",
+        Next::Wait { .. } => "wait",
         Next::Done { .. } => "done",
     }
 }

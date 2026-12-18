@@ -1,6 +1,6 @@
 {
-  "name": "a rate limit call that waits for its slot arms a timer at the slot",
-  "source": "@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js",
+  "name": "a rate limit call whose slot is further than the wait window arms a timer one window before it",
+  "source": "@workflow/core 5.13.0 workflow/rate-limit.js, workflow/lock.js, runtime/spec9/suspension-handler.js and runtime/spec9/delivery.js; runtime/spec9/wait-timer.js > waitTimerDelaySeconds",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -266,7 +266,7 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "runSpecVersion": 9,
-                "notBefore": 1742984145076,
+                "notBefore": 1742984140076,
                 "idempotencyKey": "wait:rate_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742984145076:1742984145076",
                 "waitContinuation": {
                   "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",

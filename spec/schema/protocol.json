@@ -2125,6 +2125,23 @@
             "outcome"
           ],
           "type": "object"
+        },
+        {
+          "description": "The wait is over.",
+          "properties": {
+            "logGrew": {
+              "description": "The host woke the machine early because another writer appended\nto the run's log, which the machine then reads again.",
+              "type": "boolean"
+            },
+            "type": {
+              "const": "woke",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -2603,6 +2620,17 @@
             }
           ],
           "description": "How long a flow keeps running steps inline."
+        },
+        "rateWait": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How far ahead a rate limit call's slot may be for a flow to wait for\nit in the delivery ([`Next::Wait`]) instead of ending and leaving it\nto the call's timer: 5 seconds by default, as the Workflow SDK's\n`WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
         },
         "replayTimeout": {
           "anyOf": [
@@ -3472,6 +3500,24 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Nothing to do before `until`. The host waits, then answers with\n[`HostInput::Woke`]; it may answer sooner when it learns the run's\nlog grew.",
+          "properties": {
+            "type": {
+              "const": "wait",
+              "type": "string"
+            },
+            "until": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "When the machine goes on."
+            }
+          },
+          "required": [
+            "type",
+            "until"
           ],
           "type": "object"
         },

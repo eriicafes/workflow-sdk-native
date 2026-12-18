@@ -25,6 +25,15 @@ use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 /// How close to due an open wait is when a delivery that may hold a
 /// coalesced timer arms it, whatever chain it is in.
 const NEAR_DUE_WINDOW: i64 = 5_000;
+/// How far ahead a rate limit slot may be, by default, to wait for it in the
+/// delivery (the SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`).
+pub const DEFAULT_RATE_WAIT: Millis = Millis(5_000);
+/// How long past a rate limit call's slot an in-delivery wait ends, so a
+/// World whose clock is a few milliseconds behind doesn't refuse the claim.
+const RATE_SLOT_MARGIN: i64 = 15;
+/// The waits before each new claim of a rate limit slot the World refused as
+/// too early, after which the call's timer takes over.
+const RATE_TOO_EARLY_RETRY: [i64; 4] = [10, 20, 40, 80];
 
 /// What an open wait waits for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,6 +109,7 @@ impl FlowDelivery {
         }
         let wait = due.remove(0);
         self.wake_up.remove(&wait.id);
+        self.rate_retries = 0;
         let call = match (wait.kind, wait.slot) {
             (WaitKind::Wait, _) => {
                 let kind = EventKind::WaitCompleted(Some(WaitCompletedData {
@@ -153,6 +163,20 @@ impl FlowDelivery {
             }
             return self.refused(now, "events.create", &error);
         }
+        // A World whose clock is a little behind this one: the claim is
+        // made again in a moment rather than a whole-second timer later.
+        if wait.kind == WaitKind::Rate && self.rate_wait_window() > 0 {
+            if let Some(&backoff) = RATE_TOO_EARLY_RETRY.get(self.rate_retries) {
+                if now.0 + backoff <= self.inline_deadline() {
+                    self.rate_retries += 1;
+                    self.state = State::RateRetry {
+                        wait: Box::new(wait),
+                        rest,
+                    };
+                    return Action::Wait(Timestamp(now.0 + backoff));
+                }
+            }
+        }
         let timer_at = match wait.kind {
             WaitKind::Lock => {
                 let anchor = (wait.resume_at != UNTIMED).then_some(wait.resume_at);
@@ -178,21 +202,127 @@ impl FlowDelivery {
     /// Ends a pass whose workflow blocked: reads the log again when the
     /// World held a write the log lacks, replays again when it wrote
     /// attributes or a wait is due by now, such as one the pass created
-    /// already due, and otherwise arms the timers the delivery owns and
-    /// acknowledges.
+    /// already due, waits in the delivery for a rate limit slot due in a
+    /// moment, and otherwise arms the timers the delivery owns and
+    /// acknowledges. A rate limit call due by now is left to its timer, as
+    /// the SDK's suspend leaves it: its claim was refused as too early.
     pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
         if std::mem::take(&mut self.reload_log) {
             return self.read_run();
         }
-        if self.wrote_attributes || !self.due_waits(now).is_empty() {
+        let due = self
+            .due_waits(now)
+            .iter()
+            .any(|wait| wait.kind != WaitKind::Rate);
+        if self.wrote_attributes || due {
             return self.begin_pass(now);
         }
         let timers = self.arm_timers(now);
+        // A rate limit slot due in a moment is waited for here rather than a
+        // whole-second queue delay later. Its timer goes out first, so the
+        // run is woken all the same if the delivery stops while it waits.
+        if let Some(until) = self.rate_wait_until(now) {
+            if timers.is_empty() {
+                return self.wait_until(now, until);
+            }
+            self.state = State::ArmBeforeWait { until };
+            return Action::Effects(timers);
+        }
         if timers.is_empty() {
             return Action::Done(crate::protocol::worker::DeliveryOutcome::Ack);
         }
         self.state = State::ArmTimers;
         Action::Effects(timers)
+    }
+
+    /// Waits in the delivery until `until`. Waiting is not replay work.
+    pub(super) fn wait_until(&mut self, now: Timestamp, until: Timestamp) -> Action {
+        self.pause_budget(now);
+        self.state = State::Waiting { until };
+        Action::Wait(until)
+    }
+
+    /// Goes on after a wait: claims again a rate limit slot the World found
+    /// too early, or, after waiting for a slot, reads the log again when the
+    /// host saw it grow, waits on when woken before `until`, and replays.
+    pub(crate) fn on_woke(&mut self, now: Timestamp, log_grew: bool) -> Action {
+        match std::mem::replace(&mut self.state, State::ReadRun) {
+            State::Waiting { until } => {
+                self.resume_budget(now);
+                if log_grew {
+                    return self.read_run();
+                }
+                if now.0 < until.0 {
+                    return self.wait_until(now, until);
+                }
+                self.begin_pass(now)
+            }
+            State::RateRetry { wait, rest } => {
+                let slot = wait.slot.expect("a claimed rate limit call has a slot");
+                let call = self.claim_rate(&wait.id, slot, now);
+                self.state = State::CompleteWaits {
+                    current: wait,
+                    rest,
+                };
+                Action::Effects(vec![call])
+            }
+            _ => unreachable!("only a waiting flow is woken"),
+        }
+    }
+
+    /// When an in-delivery wait for a rate limit slot ends: just past the
+    /// nearest slot due within [`Limits::rate_wait`] and before the inline
+    /// deadline, or sooner when another wait falls due first, which the run
+    /// sees before the call goes ahead (the SDK's `waitForNearRateSlot`).
+    /// `None` when no slot is near.
+    ///
+    /// [`Limits::rate_wait`]: crate::protocol::worker::Limits::rate_wait
+    fn rate_wait_until(&self, now: Timestamp) -> Option<Timestamp> {
+        let window = self.rate_wait_window();
+        if window <= 0 {
+            return None;
+        }
+        let latest = (now.0 + window).min(self.inline_deadline());
+        let open = self.open_waits();
+        let slot = open
+            .iter()
+            .filter(|wait| {
+                wait.kind == WaitKind::Rate
+                    && wait.resume_at.0 > now.0
+                    && wait.resume_at.0 + RATE_SLOT_MARGIN <= latest
+            })
+            .map(|wait| wait.resume_at.0)
+            .min()?;
+        let mut until = slot + RATE_SLOT_MARGIN;
+        for wait in &open {
+            let due = match wait.kind {
+                WaitKind::Rate => continue,
+                WaitKind::Wait => wait.resume_at.0,
+                WaitKind::Lock => match self.lock_not_before.get(&wait.id) {
+                    Some(Some(at)) => at.0,
+                    _ => continue,
+                },
+            };
+            until = until.min(due.max(now.0));
+        }
+        Some(Timestamp(until))
+    }
+
+    /// How far ahead a rate limit slot may be to wait for it in the
+    /// delivery; `0` when the flow never does.
+    pub(super) fn rate_wait_window(&self) -> i64 {
+        self.start.limits.rate_wait.unwrap_or(DEFAULT_RATE_WAIT).0 as i64
+    }
+
+    /// When the delivery stops waiting in process: the end of its inline
+    /// window.
+    pub(super) fn inline_deadline(&self) -> i64 {
+        let window = self
+            .start
+            .limits
+            .max_inline_steps_duration
+            .unwrap_or(super::inline::DEFAULT_MAX_INLINE_STEPS_DURATION);
+        self.start.now.0 + window.0 as i64
     }
 
     /// Returns the timer to queue before the delivery records `created`, the
@@ -379,6 +509,18 @@ impl FlowDelivery {
             key.push_str(&format!(":a{attempt}"));
         }
         let intermediate = hop_at.0 < resume_at.0;
+        // A rate limit call's timer wakes the run one window before its
+        // slot, and the delivery it starts waits the rest in process.
+        let window = self.rate_wait_window();
+        let not_before = if !intermediate
+            && id.starts_with("rate_")
+            && window > 0
+            && resume_at.0 - now.0 > window
+        {
+            Timestamp(resume_at.0 - window)
+        } else {
+            hop_at
+        };
         let message = &self.start.message;
         let (workflow_name, deployment_id) = match &self.run {
             Some(run) => (&run.workflow_name, &run.deployment_id),
@@ -389,7 +531,7 @@ impl FlowDelivery {
             workflow_name: workflow_name.clone(),
             deployment_id: deployment_id.clone(),
             run_spec_version: crate::protocol::SPEC_VERSION,
-            not_before: Some(hop_at),
+            not_before: Some(not_before),
             idempotency_key: key,
             wait_continuation: Some(WaitContinuation {
                 correlation_id: id.to_owned(),

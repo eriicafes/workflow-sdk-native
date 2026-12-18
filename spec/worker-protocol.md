@@ -34,6 +34,9 @@ loop:
                          machine.send(Yield{result})
     RunStep(step)     -> outcome = sdk.run_step(step)
                          machine.send(StepCompleted{outcome})
+    Wait{until}       -> sleep until `until`, or less when the run's log
+                         grows (another writer's event)
+                         machine.send(Woke{logGrew})
     Done{outcome, notifyParent}
                       -> resume the parent's hook if asked (see Child runs);
                          ack, redeliver or fail the message; stop
@@ -317,11 +320,12 @@ stopped at the ceiling, the message says the log holds at least that many.
 ### Replay budget
 
 A flow delivery may spend `Limits.replayTimeout` (240 seconds by default,
-held between 30 and 780) on everything but its inline steps, measured by the
-`now` of the host's messages. A delivery that has spent it, at the start of a
-replay, ends with `Retry` ("Workflow replay exceeded maximum duration
-({seconds}s)") on its first three deliveries, and on later ones fails the
-run with a `FatalError` (`REPLAY_TIMEOUT`), in-band.
+held between 30 and 780) on everything but its inline steps and its waits
+for rate limit slots, measured by the `now` of the host's messages. A
+delivery that has spent it, at the start of a replay, ends with `Retry`
+("Workflow replay exceeded maximum duration ({seconds}s)") on its first
+three deliveries, and on later ones fails the run with a `FatalError`
+(`REPLAY_TIMEOUT`), in-band.
 
 ### Inline steps
 
@@ -557,8 +561,13 @@ flow claims each one that is due, with `rate_acquired{createdSlot}` or
 `lock_acquired{createdSlot}` naming the request's slot:
 
 - a rate limit call when its `acquireAt` has come. A claim the World finds
-  too early (`too_early`) re-arms its timer at the later of `acquireAt` and
-  `now` plus `retryAfter` (at least a second);
+  too early (`too_early`), its clock a little behind the host's, is made
+  again after waiting 10, 20, 40 and 80 ms (`Wait`) while
+  `Limits.rateWait` isn't 0 and the wait ends within the inline window
+  (`maxInlineStepsDuration` from the delivery's start). After that it
+  re-arms its timer at the later of `acquireAt` and `now` plus
+  `retryAfter` (at least a second), and the delivery leaves the call to
+  it;
 - a lock call once per delivery, unless this delivery heard a retry time
   for it (from its own `lock_created` or an earlier claim) that has not
   come, and at once when a write of this delivery handed it a slot. A claim
@@ -572,12 +581,30 @@ claim was refused by the World: <message>")`.
 
 Every delivery that sees a call waiting arms its timer, keyed like a wait's
 (`wait:<id>:<resumeAtMs>:<hopAtMs>`). A rate limit call's timer is at its
-`acquireAt`. A lock call's is on the call's grid: from its logged
+`acquireAt`, or, when that is further than `Limits.rateWait` away, one
+`rateWait` before it (`notBefore`; the key keeps `acquireAt`), so the
+delivery it starts waits the rest in process. A lock call's is on the call's grid: from its logged
 `retryAt`, in steps of a minute doubled up to 6 times while the retry time
 is that far ahead, at the latest point before the retry time that is more
 than 2 seconds away, else the retry time itself; so every delivery arms the
 one timer the call has. A lock call without a retry time has no timer: a
 handoff wakes it.
+
+**Waiting for a slot.** A pass that blocks with a rate limit call whose
+`acquireAt` is after `now` and at most `Limits.rateWait` (5 seconds by
+default; 0 turns it off) away, its 15 ms margin included, and within the
+inline window, waits for it in the delivery instead of ending. It first
+arms the timers it would arm on ending, so the run is woken if the delivery
+stops, then asks the host to `Wait` until 15 ms past the nearest such slot,
+or until another wait falls due first (a sleep's `resumeAt`, a lock call's
+retry time), which the run sees before the call goes ahead. Waiting doesn't
+count against the replay budget. Woken at that time, the flow starts a new
+pass, which claims the slot. Woken before it with `logGrew`, it reads the
+run and its log again and replays, so another writer's event (a hook
+payload, a step's outcome) is ordered before the call; woken before it
+without, it waits on. A host that sees no other writer only wakes it on
+time. A rate limit call already due when a pass blocks is left to its
+timer: its claim was refused.
 
 **Handoffs.** A lock write's result, or a too-early claim's refusal, can
 name slots it handed to waiting calls (`lockHandoffs`). The flow claims its
@@ -804,7 +831,8 @@ bytes differ where the SDK would have shared equal strings between the two.
 ## What a binding implements
 
 - **Host**:
-  - the loop above;
+  - the loop above, `Wait` included: it may answer early with `logGrew`
+    when a live feed of the run's events shows another writer's;
   - mapping `WorldCall` to its World. Where a World keeps event data in the
     SDK's JSON (payloads in base64, times as ISO 8601 strings), the host
     converts it to the protocol's form and back. `hosts/go` does this for

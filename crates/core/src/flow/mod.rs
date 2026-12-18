@@ -161,6 +161,9 @@ pub(crate) struct FlowDelivery {
     lock_wakes: Vec<QueueMessage>,
     /// The `queue.lockTick` sends that arm the ticks the World named.
     lock_tick_arms: Vec<WorldCall>,
+    /// The claims made again of the rate limit slot being claimed, which
+    /// the World found too early.
+    rate_retries: usize,
     state: State,
 }
 
@@ -226,6 +229,17 @@ enum State {
     HandOff,
     /// Waiting for the timers queued as the delivery ends.
     ArmTimers,
+    /// Waiting for the timers queued before the delivery waits for a rate
+    /// limit slot until `until`.
+    ArmBeforeWait { until: Timestamp },
+    /// Waiting in the delivery for a rate limit slot.
+    Waiting { until: Timestamp },
+    /// Waiting before claiming again the slot of `wait`, which the World
+    /// found too early; `rest` follow it.
+    RateRetry {
+        wait: Box<OpenWait>,
+        rest: Vec<OpenWait>,
+    },
     /// Waiting for a write of the steps the workflow never awaited; `rest`
     /// follow it, then the run's end.
     RecordUnawaited {
@@ -334,6 +348,7 @@ impl FlowDelivery {
             own_handoffs: HashSet::new(),
             lock_wakes: Vec::new(),
             lock_tick_arms: Vec::new(),
+            rate_retries: 0,
             state: State::ReadRun,
             start,
         };
@@ -507,6 +522,13 @@ impl FlowDelivery {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
                 Err(action) => action,
             },
+            State::ArmBeforeWait { until } => match timers::queued(results) {
+                Ok(()) => self.wait_until(now, until),
+                Err(action) => action,
+            },
+            State::Waiting { .. } | State::RateRetry { .. } => {
+                unreachable!("a waiting flow waits for the host")
+            }
             State::ArmChains { due } => match timers::queued(results) {
                 Ok(()) => self.complete_waits(now, due),
                 Err(action) => action,

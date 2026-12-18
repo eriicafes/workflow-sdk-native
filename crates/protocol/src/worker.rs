@@ -142,6 +142,12 @@ pub struct Limits {
     /// run's queues its message again before the run fails: 3 by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment_mismatch_max_retries: Option<u32>,
+    /// How far ahead a rate limit call's slot may be for a flow to wait for
+    /// it in the delivery ([`Next::Wait`]) instead of ending and leaving it
+    /// to the call's timer: 5 seconds by default, as the Workflow SDK's
+    /// `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_wait: Option<Millis>,
 }
 
 /// What the machine needs next.
@@ -164,6 +170,13 @@ pub enum Next {
     /// A step function to call. The host answers with
     /// [`HostInput::StepCompleted`].
     RunStep(StepInvocation),
+    /// Nothing to do before `until`. The host waits, then answers with
+    /// [`HostInput::Woke`]; it may answer sooner when it learns the run's
+    /// log grew.
+    Wait {
+        /// When the machine goes on.
+        until: Timestamp,
+    },
     /// The delivery is over.
     Done {
         /// What to do with the message.
@@ -251,6 +264,13 @@ pub enum HostInput {
     StepCompleted {
         /// How the attempt ended.
         outcome: StepOutcome,
+    },
+    /// The wait is over.
+    Woke {
+        /// The host woke the machine early because another writer appended
+        /// to the run's log, which the machine then reads again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        log_grew: bool,
     },
 }
 

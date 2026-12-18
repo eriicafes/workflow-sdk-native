@@ -147,6 +147,14 @@ func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ NextDone
 				return NextDone{}, fmt.Errorf("the core ran an unregistered step %q", next.RunStep.StepName)
 			}
 			answers = append(answers, HostInput{StepCompleted: &HostInputStepCompleted{Outcome: step.Func(ctx, *next.RunStep)}})
+		case next.Wait != nil:
+			wait := time.UnixMilli(int64(next.Wait.Until)).Sub(h.Now())
+			select {
+			case <-ctx.Done():
+				return NextDone{}, ctx.Err()
+			case <-time.After(wait):
+			}
+			answers = append(answers, HostInput{Woke: &HostInputWoke{}})
 		default:
 			return NextDone{}, errors.New("the host cannot run workflow code yet")
 		}

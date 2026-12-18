@@ -898,6 +898,8 @@ type HostInput struct {
 	Yield *HostInputYield `cbor:"-"`
 	// The step function returned.
 	StepCompleted *HostInputStepCompleted `cbor:"-"`
+	// The wait is over.
+	Woke *HostInputWoke `cbor:"-"`
 }
 
 // MarshalCBOR writes the variant that is set, with its type.
@@ -918,6 +920,11 @@ func (u HostInput) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*HostInputStepCompleted
 		}{"stepCompleted", u.StepCompleted})
+	case u.Woke != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*HostInputWoke
+		}{"woke", u.Woke})
 	}
 	return nil, errNoVariant("HostInput")
 }
@@ -939,6 +946,9 @@ func (u *HostInput) UnmarshalCBOR(data []byte) error {
 	case "stepCompleted":
 		u.StepCompleted = new(HostInputStepCompleted)
 		return decoding.Unmarshal(data, u.StepCompleted)
+	case "woke":
+		u.Woke = new(HostInputWoke)
+		return decoding.Unmarshal(data, u.Woke)
 	}
 	return errUnknownVariant("HostInput", tag)
 }
@@ -958,6 +968,12 @@ type HostInputYield struct {
 type HostInputStepCompleted struct {
 	// How the attempt ended.
 	Outcome StepOutcome `cbor:"outcome"`
+}
+
+type HostInputWoke struct {
+	// The host woke the machine early because another writer appended
+	// to the run's log, which the machine then reads again.
+	LogGrew bool `cbor:"logGrew,omitempty"`
 }
 
 // HostMessage is a message from the host to the machine.
@@ -1289,6 +1305,11 @@ type Limits struct {
 	MaxInlineSteps *uint32 `cbor:"maxInlineSteps,omitempty"`
 	// How long a flow keeps running steps inline.
 	MaxInlineStepsDuration *Millis `cbor:"maxInlineStepsDuration,omitempty"`
+	// How far ahead a rate limit call's slot may be for a flow to wait for
+	// it in the delivery (Next::Wait) instead of ending and leaving it
+	// to the call's timer: 5 seconds by default, as the Workflow SDK's
+	// `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
+	RateWait *Millis `cbor:"rateWait,omitempty"`
 	// How long one replay may run before the delivery gives up.
 	ReplayTimeout *Millis `cbor:"replayTimeout,omitempty"`
 	// How many inline results a flow hands to the workflow ahead of their
@@ -1434,6 +1455,10 @@ type Next struct {
 	// A step function to call. The host answers with
 	// HostInput::StepCompleted.
 	RunStep *StepInvocation `cbor:"-"`
+	// Nothing to do before `until`. The host waits, then answers with
+	// HostInput::Woke; it may answer sooner when it learns the run's
+	// log grew.
+	Wait *NextWait `cbor:"-"`
 	// The delivery is over.
 	Done *NextDone `cbor:"-"`
 }
@@ -1456,6 +1481,11 @@ func (u Next) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*StepInvocation
 		}{"runStep", u.RunStep})
+	case u.Wait != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*NextWait
+		}{"wait", u.Wait})
 	case u.Done != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -1482,6 +1512,9 @@ func (u *Next) UnmarshalCBOR(data []byte) error {
 	case "runStep":
 		u.RunStep = new(StepInvocation)
 		return decoding.Unmarshal(data, u.RunStep)
+	case "wait":
+		u.Wait = new(NextWait)
+		return decoding.Unmarshal(data, u.Wait)
 	case "done":
 		u.Done = new(NextDone)
 		return decoding.Unmarshal(data, u.Done)
@@ -1492,6 +1525,11 @@ func (u *Next) UnmarshalCBOR(data []byte) error {
 type NextEffects struct {
 	// The calls.
 	Effects []Effect `cbor:"effects"`
+}
+
+type NextWait struct {
+	// When the machine goes on.
+	Until Timestamp `cbor:"until"`
 }
 
 type NextDone struct {
@@ -2557,6 +2595,7 @@ var fieldKinds = map[string]map[string]string{
 	"NewEvent":                        {"occurredAt": "time"},
 	"NextDone":                        {"notifyParent": "object:ParentNotice"},
 	"NextEffects":                     {"effects": "array:object:Effect"},
+	"NextWait":                        {"until": "time"},
 	"ParentNotice":                    {"payload": "bytes"},
 	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
 	"RateAcquiredData":                {"acquireAt": "time", "expiresAt": "time"},

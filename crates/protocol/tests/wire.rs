@@ -619,3 +619,23 @@ fn lock_ticks_round_trip() {
     assert_eq!(start.lock_tick, Some(tick));
     round_trip(&start);
 }
+
+#[test]
+fn waits_round_trip() {
+    use workflow_native_protocol::worker::{HostInput, HostMessage, Limits, Next};
+    round_trip(&Next::Wait {
+        until: Timestamp(12_015),
+    });
+    for log_grew in [false, true] {
+        round_trip(&HostMessage {
+            now: Timestamp(12_015),
+            input: HostInput::Woke { log_grew },
+        });
+    }
+    round_trip(&Limits {
+        rate_wait: Some(Millis(0)),
+        ..Default::default()
+    });
+    let woke: HostInput = serde_json::from_value(json!({"type": "woke"})).unwrap();
+    assert_eq!(woke, HostInput::Woke { log_grew: false });
+}
