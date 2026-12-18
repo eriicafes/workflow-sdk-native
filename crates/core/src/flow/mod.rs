@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+mod hooks;
 mod timers;
 
 use crate::delivery::{Action, call_failed, iso_8601, retry, wrap_payload};
@@ -34,6 +35,7 @@ use crate::protocol::world::{
 };
 use crate::seed::{RunSeed, run_created_at};
 use crate::step::DEFAULT_MAX_RETRIES;
+use hooks::{HookOptions, HookWrites, PassHook};
 use timers::OpenWait;
 
 /// How many replays a delivery makes after its replay diverged before it
@@ -105,6 +107,10 @@ enum State {
     CompleteWaits { rest: Vec<OpenWait> },
     /// Waiting for the workflow to yield.
     Replaying,
+    /// Waiting for a hook write.
+    WriteHooks(Box<HookWrites>),
+    /// Waiting for the wakes of runs whose tokens a forced claim took.
+    WakeVictims(Box<HookWrites>),
     /// Waiting for the timer queued before the declarations, `chunks`.
     ArmBeforeDeclare { chunks: Vec<Vec<NewEvent>> },
     /// Waiting for a write of the declarations; `rest` follow it.
@@ -132,6 +138,10 @@ struct Pass {
     steps: Vec<PendingStep>,
     /// The waits the replay declared that the log does not hold, in order.
     waits: Vec<(WaitId, Timestamp)>,
+    /// The hooks the replay reached, in order.
+    hooks: Vec<PassHook>,
+    /// A hook of the replay opened the run's start hook.
+    start_hook_bound: bool,
     divergence: Option<Divergence>,
 }
 
@@ -298,6 +308,9 @@ impl FlowDelivery {
                 self.state = State::Declare { rest: chunks };
                 Action::Effects(vec![call])
             }
+            State::WriteHooks(writes) => self.hook_written(now, *writes, results.next()),
+            // A run that is not woken reads its loss on its next flow.
+            State::WakeVictims(writes) => self.write_hooks(now, *writes),
             State::Replaying => unreachable!("a replaying flow waits for the SDK"),
             State::Declare { mut rest } => {
                 if let Err(action) = self.written_batch(results.next()) {
@@ -347,6 +360,26 @@ impl FlowDelivery {
                 reason: divergence.message.clone(),
             });
         }
+        let command = match command {
+            Command::CreateHook {
+                token,
+                metadata,
+                webhook,
+                force,
+                token_retention_until,
+            } => {
+                return self.create_hook(HookOptions {
+                    token,
+                    metadata,
+                    webhook,
+                    force,
+                    token_retention_until,
+                });
+            }
+            Command::DisposeHook { hook_id } => return self.dispose_hook(hook_id),
+            command => command,
+        };
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
         match command {
             Command::ScheduleStep { name, input, .. } => {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
@@ -433,9 +466,10 @@ impl FlowDelivery {
                 }
                 Ok(CommandReply::WaitScheduled { wait_id: id })
             }
-            Command::CreateHook { .. }
-            | Command::DisposeHook { .. }
-            | Command::SetAttributes { .. } => {
+            Command::CreateHook { .. } | Command::DisposeHook { .. } => {
+                unreachable!("hook commands are answered above")
+            }
+            Command::SetAttributes { .. } => {
                 Err("the core does not run this command in flows yet".into())
             }
         }
@@ -502,6 +536,8 @@ impl FlowDelivery {
             }),
             Err(error) => return retry(format!("run {}'s input: {error}", run.run_id.0)),
         }
+        let mut disposed = HashSet::new();
+        let mut resumes = HashSet::new();
         for event in &self.log.events {
             let job = match &event.kind {
                 EventKind::StepCompleted(data) | EventKind::StepFailed(data) => {
@@ -529,6 +565,15 @@ impl FlowDelivery {
                     at: event.created_at,
                     wait_id: WaitId(event.correlation_id.clone()),
                 },
+                EventKind::HookReceived(_)
+                | EventKind::HookConflict(_)
+                | EventKind::HookDisposed(_) => {
+                    match self.hook_job(event, &mut disposed, &mut resumes) {
+                        Ok(Some(job)) => job,
+                        Ok(None) => continue,
+                        Err(action) => return action,
+                    }
+                }
                 _ => continue,
             };
             jobs.push(job);
@@ -547,15 +592,26 @@ impl FlowDelivery {
             reached: HashSet::new(),
             steps: Vec::new(),
             waits: Vec::new(),
+            hooks: Vec::new(),
+            start_hook_bound: false,
             divergence: None,
         });
         self.state = State::Replaying;
         Action::Activate(activation)
     }
 
-    /// Records the steps the workflow declared, as in-band writes, then
-    /// queues their messages.
+    /// Records what the workflow declared, as in-band writes: its hooks one
+    /// at a time, then its steps and waits.
     fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
+        if Self::has_hook_writes(&pass) {
+            return self.begin_hook_writes(now, pass, None);
+        }
+        self.declare_steps(now, pass)
+    }
+
+    /// Records the steps and waits the workflow declared, then queues the
+    /// steps' messages.
+    fn declare_steps(&mut self, now: Timestamp, pass: Pass) -> Action {
         let mut events = Vec::new();
         for step in &pass.steps {
             let input = self.wrap(&step.input.0);
@@ -715,11 +771,20 @@ impl FlowDelivery {
             .collect()
     }
 
-    /// Ends the run with `end`, recording first the steps the workflow
-    /// declared and never awaited, as the Workflow SDK does: nothing runs
-    /// them.
+    /// Ends the run with `end`, recording first the hooks, steps and waits
+    /// the workflow declared and never awaited, as the Workflow SDK does:
+    /// nothing runs them.
     fn end_run(&mut self, now: Timestamp, pass: Pass, end: EventKind) -> Action {
         let end = self.new_event(end, String::new(), now);
+        if Self::has_hook_writes(&pass) {
+            return self.begin_hook_writes(now, pass, Some(end));
+        }
+        self.record_unawaited(now, pass, end)
+    }
+
+    /// Records the steps and waits the workflow never awaited, then ends the
+    /// run with `end`.
+    fn record_unawaited(&mut self, now: Timestamp, pass: Pass, end: NewEvent) -> Action {
         let mut unawaited = Vec::new();
         for step in &pass.steps {
             let input = self.wrap(&step.input.0);

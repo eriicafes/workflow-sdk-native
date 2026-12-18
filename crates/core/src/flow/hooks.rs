@@ -1,0 +1,491 @@
+//! Hooks: declaring them, replaying what they received, and recording their
+//! creations and disposals.
+//!
+//! A hook claims its token when its `hook_created` lands. The flow writes the
+//! hooks a pass declared one event at a time, before the pass's steps and
+//! waits, in the order the workflow reached them: a new hook's `hook_created`,
+//! then its `hook_disposed` when the workflow disposed of it. A World that
+//! finds the token taken appends a `hook_conflict` in its place, and the flow
+//! replays again, so the workflow sees the conflict in the same delivery.
+
+use std::collections::HashSet;
+
+use super::{FlowDelivery, Pass, State, event_type_name};
+use crate::delivery::{Action, call_failed, retry};
+use crate::envelope;
+use crate::protocol::entities::HookForceClaim;
+use crate::protocol::event::{Event, EventKind, HookCreatedData, HookDisposedData, NewEvent};
+use crate::protocol::ids::{HookId, RunId};
+use crate::protocol::payload::EncodedValue;
+use crate::protocol::queue::QueueMessage;
+use crate::protocol::time::Timestamp;
+use crate::protocol::worker::{CommandReply, Job};
+use crate::protocol::world::{WorldCall, WorldError, WorldResult};
+
+/// How long after a forced claim the claimant keeps waking the run it took
+/// the token from, on every flow that writes hook events, in case the first
+/// wake was lost.
+const FORCE_CLAIM_WAKE_WINDOW: i64 = 24 * 60 * 60 * 1000;
+/// The spec version of a run that does not name one.
+const LEGACY_SPEC_VERSION: u32 = 1;
+
+/// A hook a pass reached that has writes to make.
+pub(super) struct PassHook {
+    pub(super) id: HookId,
+    pub(super) token: String,
+    /// The creation to record, for a hook the log does not hold.
+    pub(super) create: Option<HookCreatedData>,
+    /// The workflow disposed of the hook and the log does not record it.
+    pub(super) dispose: bool,
+    /// Reserves the token after the run ends.
+    pub(super) retained: bool,
+}
+
+/// The hook writes of one pass, made one at a time.
+pub(super) struct HookWrites {
+    pub(super) pass: Box<Pass>,
+    /// The hook whose writes come next.
+    next: usize,
+    /// The next write is the hook's disposal; its creation, if any, landed.
+    disposing: bool,
+    /// A new hook's token was taken.
+    conflicted: bool,
+    /// The run's end, when the pass completed or failed: the hooks are
+    /// recorded as the run ends, and a refused write does not stop it.
+    pub(super) end: Option<Box<NewEvent>>,
+    /// The hooks the pass wrote whose disposal is skipped: their creation
+    /// conflicted, or the World already held it.
+    skipped: HashSet<String>,
+}
+
+/// The options of a `CreateHook` command.
+pub(super) struct HookOptions {
+    pub(super) token: Option<String>,
+    pub(super) metadata: Option<EncodedValue>,
+    pub(super) webhook: bool,
+    pub(super) force: bool,
+    pub(super) token_retention_until: Option<Timestamp>,
+}
+
+impl FlowDelivery {
+    /// Answers `CreateHook`: draws the hook's ID, and its token when the
+    /// workflow gave none, and matches it against the log's declaration.
+    pub(super) fn create_hook(&mut self, options: HookOptions) -> Result<CommandReply, String> {
+        check_options(&options)?;
+        let start = self.start_hook();
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        // A hook with the start hook's token, before any other, opens the
+        // start hook, which the run's creation claimed.
+        if let Some((start_id, start_token)) = start.as_ref().filter(|(_, token)| {
+            !pass.start_hook_bound && options.token.as_deref() == Some(token.as_str())
+        }) {
+            if options.metadata.is_some()
+                || options.webhook
+                || options.force
+                || options.token_retention_until.is_some()
+            {
+                return Err("a hook that opens the run's start hook takes only its token".into());
+            }
+            pass.seed.ulid().map_err(|error| error.to_string())?;
+            pass.start_hook_bound = true;
+            pass.hooks.push(PassHook {
+                id: start_id.clone(),
+                token: start_token.clone(),
+                create: None,
+                dispose: false,
+                retained: false,
+            });
+            return Ok(CommandReply::HookCreated {
+                hook_id: start_id.clone(),
+                token: start_token.clone(),
+            });
+        }
+        let mut ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+        while start
+            .as_ref()
+            .is_some_and(|(id, _)| id.0.strip_prefix("hook_") == Some(ulid.as_str()))
+        {
+            ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+        }
+        let id = HookId(format!("hook_{ulid}"));
+        let token = match options.token {
+            Some(token) => token,
+            None => pass.seed.hook_token(),
+        };
+        pass.reached.insert(ulid.clone());
+        if let Some(&index) = self.log.declarations.get(&ulid) {
+            if let Some(reply) = self.check_hook(index, &id, &token) {
+                return Ok(reply);
+            }
+            let retained = matches!(&self.log.events[index].kind, EventKind::HookCreated(data) if data.token_retention_until.is_some());
+            let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+            pass.hooks.push(PassHook {
+                id: id.clone(),
+                token: token.clone(),
+                create: None,
+                dispose: false,
+                retained,
+            });
+            return Ok(CommandReply::HookCreated { hook_id: id, token });
+        }
+        let metadata = options.metadata.map(|metadata| self.wrap(&metadata.0));
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        pass.hooks.push(PassHook {
+            id: id.clone(),
+            token: token.clone(),
+            create: Some(HookCreatedData {
+                token: token.clone(),
+                metadata,
+                is_webhook: options.webhook,
+                is_system: false,
+                token_retention_until: options.token_retention_until,
+                force: options.force,
+                force_claimed_from: None,
+            }),
+            dispose: false,
+            retained: options.token_retention_until.is_some(),
+        });
+        Ok(CommandReply::HookCreated { hook_id: id, token })
+    }
+
+    /// Answers `DisposeHook`: the hook releases its token as the pass ends,
+    /// unless the log records that it already did or never held it.
+    pub(super) fn dispose_hook(&mut self, id: HookId) -> Result<CommandReply, String> {
+        let settled = self.log.events.iter().any(|event| {
+            event.correlation_id == id.0
+                && matches!(
+                    event.kind,
+                    EventKind::HookDisposed(_) | EventKind::HookConflict(_)
+                )
+        });
+        let pass = self.pass.as_mut().expect("a replaying flow has a pass");
+        let Some(hook) = pass.hooks.iter_mut().find(|hook| hook.id == id) else {
+            return Err(format!("the workflow did not create hook {}", id.0));
+        };
+        if !settled {
+            hook.dispose = true;
+        }
+        Ok(CommandReply::Ok)
+    }
+
+    /// Returns the job a hook event of the log activates, if any: a payload,
+    /// a conflict, or the loss of the token to a forced claim. `disposed`
+    /// holds the hooks whose disposal the replay passed, which receive
+    /// nothing after it, and `resumes` the resumes it delivered.
+    pub(super) fn hook_job(
+        &self,
+        event: &Event,
+        disposed: &mut HashSet<String>,
+        resumes: &mut HashSet<(String, String)>,
+    ) -> Result<Option<Job>, Action> {
+        let hook_id = HookId(event.correlation_id.clone());
+        if disposed.contains(&hook_id.0) {
+            return Ok(None);
+        }
+        Ok(match &event.kind {
+            EventKind::HookReceived(data) => {
+                if let Some(resume) = &event.resume_id {
+                    if !resumes.insert((hook_id.0.clone(), resume.clone())) {
+                        return Ok(None);
+                    }
+                }
+                let payload = match &data.payload {
+                    Some(payload) => match envelope::open(&payload.0, self.keys.as_ref()) {
+                        Ok(text) => EncodedValue(text),
+                        Err(error) => {
+                            return Err(retry(format!("hook {}'s payload: {error}", hook_id.0)));
+                        }
+                    },
+                    None => EncodedValue(b"[-1]".to_vec()),
+                };
+                Some(Job::HookReceived {
+                    at: event.created_at,
+                    hook_id,
+                    payload,
+                })
+            }
+            EventKind::HookConflict(data) => Some(Job::HookConflict {
+                at: event.created_at,
+                hook_id,
+                conflicting_run_id: data.conflicting_run_id.clone(),
+            }),
+            EventKind::HookDisposed(data) => {
+                disposed.insert(hook_id.0.clone());
+                data.as_ref()
+                    .and_then(|data| data.force_claimed_by.clone())
+                    .map(|claimed_by| Job::HookClaimed {
+                        at: event.created_at,
+                        hook_id,
+                        claimed_by,
+                    })
+            }
+            _ => None,
+        })
+    }
+
+    /// Reports whether the pass has hook events to write.
+    pub(super) fn has_hook_writes(pass: &Pass) -> bool {
+        pass.hooks
+            .iter()
+            .any(|hook| hook.create.is_some() || hook.dispose)
+    }
+
+    /// Starts writing the pass's hooks: first wakes the runs whose tokens
+    /// the run's recent forced claims took, then writes each hook in turn.
+    pub(super) fn begin_hook_writes(
+        &mut self,
+        now: Timestamp,
+        pass: Pass,
+        end: Option<NewEvent>,
+    ) -> Action {
+        let writes = HookWrites {
+            pass: Box::new(pass),
+            next: 0,
+            disposing: false,
+            conflicted: false,
+            end: end.map(Box::new),
+            skipped: HashSet::new(),
+        };
+        let own = self.run().run_id.clone();
+        let wakes: Vec<WorldCall> = self
+            .log
+            .events
+            .iter()
+            .filter(|event| now.0 - event.created_at.0 < FORCE_CLAIM_WAKE_WINDOW)
+            .filter_map(|event| match &event.kind {
+                EventKind::HookCreated(data) => data
+                    .force_claimed_from
+                    .as_ref()
+                    .and_then(|from| wake(&own, &event.correlation_id, from)),
+                _ => None,
+            })
+            .collect();
+        if wakes.is_empty() {
+            return self.write_hooks(now, writes);
+        }
+        self.state = State::WakeVictims(Box::new(writes));
+        Action::Effects(wakes)
+    }
+
+    /// Makes the pass's next hook write, or goes on once none is left.
+    pub(super) fn write_hooks(&mut self, now: Timestamp, mut writes: HookWrites) -> Action {
+        while let Some(hook) = writes.pass.hooks.get(writes.next) {
+            if !writes.disposing {
+                writes.disposing = true;
+                if let Some(data) = &hook.create {
+                    let event = self.new_event(
+                        EventKind::HookCreated(data.clone()),
+                        hook.id.0.clone(),
+                        now,
+                    );
+                    let call = self.create_event(event);
+                    self.state = State::WriteHooks(Box::new(writes));
+                    return Action::Effects(vec![call]);
+                }
+            }
+            writes.disposing = false;
+            writes.next += 1;
+            let disposes = hook.dispose
+                && !writes.skipped.contains(&hook.id.0)
+                && (writes.end.is_none()
+                    || hook.retained
+                    || later_claim(&writes.pass, writes.next - 1));
+            if disposes {
+                let kind = EventKind::HookDisposed(Some(HookDisposedData {
+                    token: hook.token.clone(),
+                    force_claimed_by: None,
+                }));
+                let event = self.new_event(kind, hook.id.0.clone(), now);
+                let call = self.create_event(event);
+                self.state = State::WriteHooks(Box::new(writes));
+                return Action::Effects(vec![call]);
+            }
+        }
+        let HookWrites {
+            pass,
+            conflicted,
+            end,
+            ..
+        } = writes;
+        match end {
+            Some(end) => self.record_unawaited(now, *pass, *end),
+            // The workflow sees the conflict in a replay of this delivery.
+            None if conflicted => self.begin_pass(now),
+            None => self.declare_steps(now, *pass),
+        }
+    }
+
+    /// Takes the result of a hook write.
+    pub(super) fn hook_written(
+        &mut self,
+        now: Timestamp,
+        mut writes: HookWrites,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        // The write just made: a disposal is the previous hook's.
+        let creating = writes.disposing;
+        let index = if creating {
+            writes.next
+        } else {
+            writes.next - 1
+        };
+        let id = writes.pass.hooks[index].id.0.clone();
+        match result {
+            Some(Ok(WorldResult::Event(result))) => {
+                let claimed_from = match &result.event.kind {
+                    EventKind::HookCreated(data) => data.force_claimed_from.clone(),
+                    _ => None,
+                }
+                .or_else(|| {
+                    result
+                        .hook
+                        .as_ref()
+                        .and_then(|hook| hook.claimed_from.clone())
+                });
+                if matches!(result.event.kind, EventKind::HookConflict(_)) {
+                    writes.skipped.insert(id);
+                    writes.conflicted = true;
+                }
+                self.merge(*result);
+                if creating {
+                    let own = self.run().run_id.clone();
+                    if let Some(call) = claimed_from
+                        .as_ref()
+                        .and_then(|from| wake(&own, &writes.pass.hooks[index].id.0, from))
+                    {
+                        self.state = State::WakeVictims(Box::new(writes));
+                        return Action::Effects(vec![call]);
+                    }
+                }
+            }
+            Some(Err(error)) => match error.sentinel.as_str() {
+                "in_band_superseded" | "run_expired" => {
+                    return self.refused("events.create", &error);
+                }
+                // The World holds the creation, or the hook is gone.
+                "entity_conflict" => {
+                    writes.skipped.insert(id);
+                }
+                _ if !creating
+                    && error.code == crate::protocol::world::WorldErrorCode::NotFound => {}
+                _ if writes.end.is_some() => {
+                    // The run ends all the same.
+                    writes.skipped.insert(id);
+                }
+                _ => return retry(call_failed("events.create", &error)),
+            },
+            _ => return retry("events.create returned no event"),
+        }
+        self.write_hooks(now, writes)
+    }
+
+    /// Checks a hook the replay reached against the log's events for its
+    /// ID: their type and the token they name. Returns the divergence.
+    fn check_hook(&mut self, index: usize, id: &HookId, token: &str) -> Option<CommandReply> {
+        let mut found = None;
+        for (at, event) in self.log.events.iter().enumerate().skip(index) {
+            if event.correlation_id != id.0 {
+                continue;
+            }
+            let recorded = match &event.kind {
+                EventKind::HookCreated(data) => Some(&data.token),
+                EventKind::HookConflict(data) => Some(&data.token),
+                EventKind::HookReceived(data) => Some(&data.token),
+                EventKind::HookDisposed(data) => data.as_ref().map(|data| &data.token),
+                kind => {
+                    found = Some((
+                        at,
+                        format!(
+                            "Replay divergence: Unexpected event type for hook {} (token: {token}) \"{}\"",
+                            id.0,
+                            event_type_name(kind)
+                        ),
+                    ));
+                    break;
+                }
+            };
+            if let Some(recorded) = recorded.filter(|recorded| !recorded.is_empty()) {
+                if recorded != token {
+                    found = Some((
+                        at,
+                        format!(
+                            "Replay divergence: hook event {} for {} belongs to token \"{recorded}\", but the current hook consumer expects \"{token}\"",
+                            event_type_name(&event.kind),
+                            id.0
+                        ),
+                    ));
+                    break;
+                }
+            }
+            if matches!(event.kind, EventKind::HookDisposed(_)) {
+                break;
+            }
+        }
+        let (at, message) = found?;
+        Some(self.diverge(at, message))
+    }
+
+    /// Returns the run's start hook, which its creation claimed: its ID and
+    /// token.
+    fn start_hook(&self) -> Option<(HookId, String)> {
+        let EventKind::RunCreated(created) = &self.log.events.first()?.kind else {
+            return None;
+        };
+        let hook = created.start_hook.as_ref()?;
+        let run_id = &self.run().run_id.0;
+        let id = HookId(format!(
+            "hook_{}",
+            run_id.strip_prefix("wrun_").unwrap_or(run_id)
+        ));
+        Some((id, hook.token.clone()))
+    }
+}
+
+/// Refuses the options the Workflow SDK refuses before it creates a hook.
+fn check_options(options: &HookOptions) -> Result<(), String> {
+    if options.token.as_deref() == Some("") {
+        return Err("a hook's token is empty".into());
+    }
+    if options.webhook && options.token.is_some() {
+        return Err("a webhook's token is drawn from the run's seed".into());
+    }
+    if options.webhook && (options.force || options.token_retention_until.is_some()) {
+        return Err("a webhook takes no forced claim or token retention".into());
+    }
+    if options.force && options.token.is_none() {
+        return Err("a forced claim needs a token".into());
+    }
+    Ok(())
+}
+
+/// Reports whether a hook after `index` with the same token is created, so
+/// the disposal at `index` must land for it to claim the token.
+fn later_claim(pass: &Pass, index: usize) -> bool {
+    let token = &pass.hooks[index].token;
+    pass.hooks[index + 1..]
+        .iter()
+        .any(|hook| hook.create.is_some() && hook.token == *token)
+}
+
+/// Returns the message that wakes the run a forced claim took a token from,
+/// so it reads the loss while it runs. A run of unknown workflow is not
+/// woken.
+fn wake(own: &RunId, hook_id: &str, from: &HookForceClaim) -> Option<WorldCall> {
+    if from.run_id == *own || from.workflow_name.is_empty() {
+        return None;
+    }
+    let spec_version = from.run_spec_version.unwrap_or(LEGACY_SPEC_VERSION);
+    Some(WorldCall::Queue(QueueMessage {
+        run_id: from.run_id.clone(),
+        workflow_name: from.workflow_name.clone(),
+        deployment_id: from.deployment_id.clone(),
+        run_spec_version: spec_version,
+        // A run before the single orchestrator takes one wake per claim.
+        idempotency_key: if spec_version < crate::protocol::SPEC_VERSION {
+            format!("hook-force-claim-{hook_id}")
+        } else {
+            String::new()
+        },
+        ..Default::default()
+    }))
+}

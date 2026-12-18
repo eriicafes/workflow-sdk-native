@@ -171,27 +171,31 @@ of a run overlap, the World refuses the later writer.
 5. Complete the waits that are due, or that the message names in
    `completeWaits` (see Waits).
 6. Activate the workflow: `StartWorkflow` with the run's input, then a
-   `ResolveStep` for each `step_completed` and `step_failed` and a
-   `FireWait` for each `wait_completed`, in log order.
+   `ResolveStep` for each `step_completed` and `step_failed`, a
+   `FireWait` for each `wait_completed`, and the hook jobs (see Hooks), in
+   log order.
    Commands are matched by the ULID of their correlation ID against the
    log's declarations: `step_created`, `wait_created`, `hook_created`,
    `hook_conflict`, and an inline step's first `step_started`.
 7. When it yields `Blocked`:
-   1. Append the new steps' `step_created`, then the new waits'
+   1. Record the hooks (see Hooks). When a new hook's token was taken, go
+      back to step 5 and replay again, so the workflow sees the conflict.
+   2. Append the new steps' `step_created`, then the new waits'
       `wait_created`, in-band, in batches of at most 64 events and 512 KiB
       (counting 1 KiB for each event besides its input).
-   2. Queue a message for each new step (`queue.queueBatch`, 16 at a time),
+   3. Queue a message for each new step (`queue.queueBatch`, 16 at a time),
       keyed by the step's ID and the FNV-1a hash of its name's UTF-16 units,
       kept 7 days, or 1 day for a step without retries. A redelivered flow
       (`deliveryCount` above 1) also queues again, marked `stepResent`, the
       steps created in the last 23 hours that haven't started.
-   3. When a wait is due by now, such as one created already due, go back
+   4. When a wait is due by now, such as one created already due, go back
       to step 5 and replay again. Otherwise arm the timers the delivery owns
       and end with `Ack`.
 8. When it yields `Completed` or `Failed`, append `run_completed` or
-   `run_failed` (`USER_ERROR`) in-band. Steps and waits the workflow declared
-   but never awaited are recorded first, as the SDK records them, without
-   messages or timers. End with `Ack`.
+   `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
+   declared but never awaited are recorded first, as the SDK records them,
+   without messages or timers, and a refused write other than the fence's
+   does not stop the run's end. End with `Ack`.
 
 Every in-band write carries the fence and the log's length, and each event
 its `occurredAt`, the host's `now`. When the World refuses one because
@@ -200,7 +204,7 @@ another flow wrote first (`in_band_superseded`), the delivery ends with
 ended (`run_expired`) ends it with `Ack`, and any other failed call with
 `Retry`.
 
-Hooks, inline steps and the run-level rules (deployment affinity, spec
+Inline steps and the run-level rules (deployment affinity, spec
 version checks, maximum events, the replay budget) are not in the core yet;
 until they are, every new step is queued.
 
@@ -258,16 +262,49 @@ A delivery arms each wait once.
 
 ### Hooks
 
-`CreateHook` declares a hook that claims its token when its `hook_created`
-lands. Payloads sent to the token are appended out-of-band as
-`hook_received`, and each one queues a flow that activates `HookReceived`:
+`CreateHook` draws the hook's ID, `hook_` and a correlation ULID, and then,
+when the workflow gave no token, its token: 21 characters from 34 draws, as
+the SDK's seeded nanoid makes it. A replay matches it against the log's
+`hook_created` or `hook_conflict`; any event of the hook that names another
+token diverges, as does an event of another type for its ID. The first hook
+with the token of the run's start hook (`run_created`'s `startHook`) opens
+it: it still draws a ULID, takes the start hook's ID, `hook_` and the run
+ID's ULID, and records nothing, as the run's creation claimed the token.
+No other hook draws that ID.
 
-- A taken token gets a `hook_conflict` from the World, which activates
-  `HookConflict`.
-- A forced claim takes the token from the run that holds it. The core of
-  that run activates `HookClaimed`.
+Payloads sent to the token are appended out-of-band as `hook_received`, and
+each one queues a flow. The replay activates, in log order:
 
-Retention keeps a token reserved after its run ends.
+- `HookReceived` for each `hook_received`, once per `resumeId`;
+- `HookConflict` for a `hook_conflict`, which the World appends in place of
+  a `hook_created` whose token another run holds;
+- `HookClaimed` for a `hook_disposed` that names the hook a forced claim
+  gave the token to (`forceClaimedBy`).
+
+A hook receives nothing after its `hook_disposed`.
+
+A blocked flow records the hooks its replay reached before its steps and
+waits, one in-band `events.create` at a time, in the order the workflow
+reached them: a new hook's `hook_created`, then the `hook_disposed` of one
+the workflow disposed of, unless its creation conflicted or the log records
+the disposal. A disposal before a new hook with the same token lets that
+hook claim it. A write the World already holds (`entity_conflict`), and a
+disposal of a hook the World no longer has (`not_found`), are taken as done.
+
+A flow whose replay completed or failed records its new hooks too, but only
+the disposals a later hook with the same token needs, or of a hook whose
+token is retained; the run's end releases the rest.
+
+`force` takes the token from the run that holds it. The World records the
+victim on the new `hook_created` (`forceClaimedFrom`) and appends the
+victim's `hook_disposed`, and the flow wakes the victim with a flow message
+(`queue.queue`), keyed `hook-force-claim-<hookId>` only for a run before
+spec version 9. A flow that records hooks first wakes again every run its
+forced claims of the last 24 hours took a token from, in case a wake was
+lost. A wake that fails is not retried: the victim reads its loss on its
+next flow.
+
+Retention (`tokenRetentionUntil`) keeps a token reserved after its run ends.
 
 ## Step deliveries
 
@@ -388,6 +425,19 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Child runs and `start` from workflows.** The SDK starts child runs inside
   a step. Next to settle: whether the core needs a command for them, or they
   stay an SDK-level step.
+- **Waiting on a hook's creation.** The SDK's `hook.getConflict()` waits for
+  the hook's `hook_created` or `hook_conflict`, and a flow that wrote a
+  `hook_created` someone awaits replays again to settle it. The protocol has
+  no job for a creation and no way for the SDK to say it awaits one, so the
+  core replays again only after a conflict.
+- **Hooks the World refuses.** The SDK fails the run with a `FatalError`
+  when the World refuses a hook as invalid, and refuses forced claims and
+  retention up front when the World's capabilities lack them. The core
+  retries the delivery, and its capabilities don't name either feature yet.
+- **Resumes carried on the message.** The SDK's resume can carry its payload
+  on the flow message (`hookInput`), which the flow appends as
+  `hook_received` when the log lacks it. The core's messages have no such
+  field; a resume appends its `hook_received` before it queues the flow.
 - **Near-due timers sent once per process.** The SDK and go-workflow
   remember the near-due timers a process sent, so the re-runs of a busy
   run's deliveries don't each send them. The core keeps no state between

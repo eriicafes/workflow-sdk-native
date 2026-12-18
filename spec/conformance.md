@@ -183,3 +183,14 @@ once its vectors are converted.
 | go-workflow `durable_wait_test.go` `TestCancelledDeadlinesDoNotFireOnReplayAfterExpiry` | Cancellation contexts are go-workflow's own; cancellation in the core is a later topic. |
 | go-workflow `timers_test.go` `TestHandoffArmsTheEarliestOpenWaitOfItsOwnChainWhenItCreatedIt` | A handoff to a new message is part of lingering, which the core doesn't do. |
 | go-workflow `timers_test.go` `TestDeliveryThatMayHoldACoalescedTimerArmsNearDueWaitsByTheSecond`, its last check | A process remembering the near-due timers it sent needs state across deliveries; the core sends them again and the queue drops them by key (`flow-wait-near-due` covers the rest). |
+
+### Hooks
+
+| Test | Why |
+|---|---|
+| go-workflow `durable_hook_test.go` `TestDeferredDisposalSurvivesSuspensionAndRunsOnApplicationPanic` | Deferred disposal is the language SDK's; the core sees only the `DisposeHook` it sends. |
+| go-workflow `durable_hook_test.go` `TestDurableHookCancellationIsReturnedToTheWorkflow` | Cancellation contexts are go-workflow's own. |
+| go-workflow `runtime_test.go` `TestHookNextSkipsAPayloadThatFailsToDecode` | Decoding a payload is the language SDK's. |
+| go-workflow `runtime_test.go` `TestResumeHookReportsARecordedPayloadItCouldNotQueue` | Resuming a hook is a client call, not a delivery. |
+| go-workflow `runtime_test.go` `TestDeploymentAffinityAddressesHookResumesToTheRunsDeployment` | The same, addressed to the run's deployment. |
+| go-workflow `runtime_test.go` `TestFirstDeliveryOfAStartHookCandidateTheWorldDidNotAdmit` | A first delivery that creates its run from the message is not in the core. |
