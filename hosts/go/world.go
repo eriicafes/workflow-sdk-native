@@ -377,11 +377,11 @@ func toJSON(value any, kind string) any {
 	switch value := value.(type) {
 	case uint64:
 		if kind == "time" {
-			return time.UnixMilli(int64(value)).UTC().Format(time.RFC3339Nano)
+			return isoTime(int64(value))
 		}
 	case int64:
 		if kind == "time" {
-			return time.UnixMilli(value).UTC().Format(time.RFC3339Nano)
+			return isoTime(value)
 		}
 	case []any:
 		item := strings.TrimPrefix(kind, "array:")
@@ -451,4 +451,10 @@ func optionalInt(value *uint64) *int {
 	}
 	converted := int(*value)
 	return &converted
+}
+
+// isoTime formats Unix milliseconds as JavaScript's Date.toISOString does:
+// UTC, always with milliseconds.
+func isoTime(ms int64) string {
+	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z")
 }

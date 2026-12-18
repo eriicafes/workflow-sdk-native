@@ -153,14 +153,20 @@ generate their protocol types from it; `hosts/go` does. The schema also says
 which fields hold bytes and times, which is what a host converting a World's
 JSON event data needs.
 
-A host that talks to a World over go-workflow's World RPC, or stores events
-itself, converts timestamps to that World's representation.
+## World adapters
 
-## Open questions
+The core sees events, runs, steps and hooks in the protocol's form. A host
+converts them from and to its World's own form, field by field, using the
+schema's marks for bytes and times:
 
-- **Timestamps.** The World RPC and the SDK's stores use their own time
-  representations. The adapter rules need writing down once the Go and JS
-  bindings exist.
-- **Event data in the World.** go-workflow stores event data as JSON with
-  base64 bytes, and the SDK stores `Uint8Array`s. The core only sees decoded
-  events, but World adapters must agree.
+- **Worlds that keep the SDK's JSON** (go-workflow's Worlds and its World
+  RPC) store bytes as standard base64 strings and times as ISO 8601
+  strings. A host writes a time as JavaScript's `Date.toISOString` does
+  (UTC, three fractional digits, `Z`, e.g. `2025-03-26T10:15:05.176Z`), and
+  reads any RFC 3339 time, truncated to the millisecond. Numbers, strings
+  and the rest of the JSON stay as they are. `hosts/go` does this.
+- **The SDK's own Worlds** (world-local, world-postgres, Vercel's) hand the
+  JavaScript host `Date`s and `Uint8Array`s. The host takes a time's
+  `getTime()` and writes `new Date(ms)`, and passes bytes through.
+
+Fields the schema doesn't mark as bytes or times keep their JSON values.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -267,5 +268,32 @@ func TestParentNoticeWithoutAHookEndsQuietly(t *testing.T) {
 	host.notifyParent(context.Background(), ParentNotice{ParentRunID: "wrun_gone", Token: "wkf_child_run_completion:wrun_gone", Payload: EncodedValue(`[1]`)})
 	if time.Since(started) > 200*time.Millisecond {
 		t.Fatal("a missing hook was retried")
+	}
+}
+
+func TestNearDueTimersAreSentOncePerProcess(t *testing.T) {
+	for key, want := range map[string]bool{
+		"wait:wait_1:1742984105076:s1742984105":   true,
+		"wait:wait_1:1742984105076:1742984105076": false,
+		"wait:wait_1:1742984105076:s":             false,
+		"step-key":                                false,
+	} {
+		if nearDueKey(key) != want {
+			t.Errorf("nearDueKey(%q) = %v", key, !want)
+		}
+	}
+	var sent sentKeys
+	if !sent.add("a") || sent.add("a") {
+		t.Fatal("a key is sent once")
+	}
+	sent.remove("a")
+	if !sent.add("a") {
+		t.Fatal("a failed send is forgotten")
+	}
+	for i := range sentKeysLimit {
+		sent.add(fmt.Sprint(i))
+	}
+	if !sent.add("a") {
+		t.Fatal("the oldest keys are forgotten past the limit")
 	}
 }

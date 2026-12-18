@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -34,6 +36,8 @@ type Host struct {
 	Now func() time.Time
 	// trace, when set, sees each message sent to the core.
 	trace func(message []byte)
+	// sentTimers holds the keys of the near-due timers this process sent.
+	sentTimers sentKeys
 }
 
 // New returns a Host that runs steps on world through core, with up to
@@ -134,7 +138,7 @@ func (h *Host) deliver(ctx context.Context, input worlds.QueueInput) (_ NextDone
 			return *next.Done, nil
 		case next.Effects != nil:
 			for _, effect := range next.Effects.Effects {
-				answers = append(answers, HostInput{EffectCompleted: &HostInputEffectCompleted{ID: effect.ID, Result: call(ctx, h.world, effect.Call)}})
+				answers = append(answers, HostInput{EffectCompleted: &HostInputEffectCompleted{ID: effect.ID, Result: h.call(ctx, effect.Call)}})
 			}
 		case next.RunStep != nil:
 			step, ok := h.steps[next.RunStep.StepName]
@@ -229,4 +233,78 @@ func (h *Host) resumeParent(ctx context.Context, notice ParentNotice, resumeID s
 	}
 	_, err = worlds.ResumeHook(ctx, h.world, hook, payload, resumeID)
 	return err
+}
+
+// call makes a World call, skipping a near-due timer this process already
+// sent, as the Workflow SDK's sendNearDueTimerOnce does: the queue would
+// drop the repeat by its key anyway.
+func (h *Host) call(ctx context.Context, request WorldCall) ResultWorldResultOrWorldError {
+	if request.QueueQueue == nil || !nearDueKey(request.QueueQueue.Input.IdempotencyKey) {
+		return call(ctx, h.world, request)
+	}
+	key := request.QueueQueue.Input.IdempotencyKey
+	if !h.sentTimers.add(key) {
+		return ResultWorldResultOrWorldError{Ok: &WorldResult{Queued: &QueueResult{}}}
+	}
+	result := call(ctx, h.world, request)
+	if result.Err != nil {
+		h.sentTimers.remove(key)
+	}
+	return result
+}
+
+// nearDueKey reports whether key is a timer's key by the second it was
+// sent, wait:<id>:<resumeAtMs>:s<second>.
+func nearDueKey(key string) bool {
+	rest, ok := strings.CutPrefix(key, "wait:")
+	if !ok {
+		return false
+	}
+	i := strings.LastIndex(rest, ":s")
+	if i < 0 || i+2 == len(rest) {
+		return false
+	}
+	for _, c := range rest[i+2:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// sentKeysLimit is how many keys sentKeys remembers, as the Workflow SDK's
+// SENT_NEAR_DUE_TIMER_KEYS_LIMIT.
+const sentKeysLimit = 10_000
+
+// sentKeys is a set of the newest keys, safe for concurrent use.
+type sentKeys struct {
+	mu    sync.Mutex
+	keys  map[string]struct{}
+	order []string
+}
+
+// add adds key and reports whether it was new.
+func (s *sentKeys) add(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.keys[key]; ok {
+		return false
+	}
+	if s.keys == nil {
+		s.keys = make(map[string]struct{})
+	}
+	s.keys[key] = struct{}{}
+	s.order = append(s.order, key)
+	for len(s.keys) > sentKeysLimit {
+		delete(s.keys, s.order[0])
+		s.order = s.order[1:]
+	}
+	return true
+}
+
+// remove forgets key, so a later delivery sends it again.
+func (s *sentKeys) remove(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.keys, key)
 }

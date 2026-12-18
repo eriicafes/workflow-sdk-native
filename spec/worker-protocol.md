@@ -386,7 +386,13 @@ wait's, so a chain has one timer out at a time:
   and keys those and any last hop it arms `wait:<waitId>:<resumeAtMs>:s<second>`
   by the second of its `now`.
 
-A delivery arms each wait once.
+A delivery arms each wait once. The core keeps nothing between deliveries,
+so the re-runs of a busy run's deliveries each send their near-due timers.
+The SDK skips a near-due timer its process already sent under the same key,
+remembering the 10,000 newest keys and forgetting a key whose send failed.
+A host does the same for every `queue.queue` keyed `wait:…:s<second>`,
+answering a repeat with success without sending it; the queue would drop
+it by its key anyway. `hosts/go` keeps that set.
 
 ### Hooks
 
@@ -642,10 +648,6 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Streams.** Workflow and step code write to run streams. Writes from step
   code can go straight to the World, but those from workflow code need
   ordering rules.
-- **Near-due timers sent once per process.** The SDK and go-workflow
-  remember the near-due timers a process sent, so the re-runs of a busy
-  run's deliveries don't each send them. The core keeps no state between
-  deliveries and sends them each time; the queue drops the repeats by key.
 - **Draws by other SDKs.** `Random` hands out the floats JavaScript's
   `Math.random` reads. Native SDKs build their randomness (bytes, integers,
   UUIDs) from those values, so each draws in the same order on every
