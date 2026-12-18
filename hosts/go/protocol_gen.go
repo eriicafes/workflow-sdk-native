@@ -729,6 +729,23 @@ type HookResumeContext struct {
 	WorkflowCoreVersion string `cbor:"workflowCoreVersion,omitempty"`
 }
 
+// HookResumeInput is a resume of a hook carried on a flow message.
+type HookResumeInput struct {
+	// Names the resume, so its `hook_received` is written once. A ULID,
+	// whose time is when the resume happened.
+	ResumeID string `cbor:"resumeId"`
+	// The hook resumed.
+	HookID HookID `cbor:"hookId"`
+	// The hook's token.
+	Token string `cbor:"token"`
+	// The resume's payload, as the resume wrote it.
+	Payload Payload `cbor:"payload"`
+	// The hex SHA-256 of the payload, as the resume computed it.
+	PayloadDigest string `cbor:"payloadDigest"`
+	// The deployment of the hook's run, when the resume knew it.
+	DeploymentID *string `cbor:"deploymentId,omitempty"`
+}
+
 // HostInput is the host's answer to Next.
 type HostInput struct {
 	// The result of an effect.
@@ -1125,6 +1142,9 @@ type QueueMessage struct {
 	DeploymentID string `cbor:"deploymentId,omitempty"`
 	// Re-routes of this message to its run's deployment so far.
 	DeploymentMismatchRetryCount uint32 `cbor:"deploymentMismatchRetryCount,omitempty"`
+	// A resume of a hook carried on a flow message, as older producers
+	// send it: the flow appends its `hook_received` when the log lacks it.
+	HookInput *HookResumeInput `cbor:"hookInput,omitempty"`
 	// Identifies retries of the same send to Worlds that deduplicate.
 	IdempotencyKey string `cbor:"idempotencyKey,omitempty"`
 	// The earliest time the message may be delivered.
@@ -1959,6 +1979,7 @@ var fieldKinds = map[string]map[string]string{
 	"HookCreatedData":                 {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},
 	"HookDisposedData":                {"forceClaimedBy": "object:HookForceClaim"},
 	"HookReceivedData":                {"payload": "bytes"},
+	"HookResumeInput":                 {"payload": "bytes"},
 	"HostMessage":                     {"now": "time"},
 	"JobCancel":                       {"at": "time"},
 	"JobFireWait":                     {"at": "time"},
@@ -1969,7 +1990,7 @@ var fieldKinds = map[string]map[string]string{
 	"JobStartWorkflow":                {"at": "time", "input": "bytes"},
 	"NewEvent":                        {"occurredAt": "time"},
 	"NextEffects":                     {"effects": "array:object:Effect"},
-	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "notBefore": "time", "stepCreatedAt": "time", "waitContinuation": "object:WaitContinuation"},
+	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "stepCreatedAt": "time", "waitContinuation": "object:WaitContinuation"},
 	"Registry":                        {"steps": "array:object:RegisteredStep"},
 	"Run":                             {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
 	"RunCompletedData":                {"output": "bytes"},

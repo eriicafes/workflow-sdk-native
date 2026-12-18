@@ -75,6 +75,8 @@ const IN_BAND_SUPERSEDED: &str = "in_band_superseded";
 pub(super) const ENTITY_CONFLICT: &str = "entity_conflict";
 /// The run ended and passed its retention.
 pub(super) const RUN_EXPIRED: &str = "run_expired";
+/// The hook a write names does not exist.
+const HOOK_NOT_FOUND: &str = "hook_not_found";
 /// The World refused a `run_started` because another delivery started the
 /// run, which has not ended.
 const RUN_ALREADY_STARTED: &str = "run_already_started";
@@ -155,6 +157,8 @@ enum State {
     CompleteWaits { rest: Vec<OpenWait> },
     /// Waiting for the workflow to yield.
     Replaying,
+    /// Waiting for the `hook_received` of a resume carried on the message.
+    ResumeHook,
     /// Waiting for a hook write.
     WriteHooks(Box<HookWrites>),
     /// Waiting for the wakes of runs whose tokens a forced claim took.
@@ -386,6 +390,7 @@ impl FlowDelivery {
                 let reroute = QueueMessage {
                     run_id: self.start.message.run_id.clone(),
                     workflow_name: self.start.message.workflow_name.clone(),
+                    hook_input: self.start.message.hook_input.clone(),
                     ..Default::default()
                 };
                 match affinity::guard(&self.start, self.run(), now, reroute) {
@@ -404,7 +409,7 @@ impl FlowDelivery {
                     self.state = State::StartRun;
                     return Action::Effects(vec![self.create_event(event)]);
                 }
-                self.begin_pass(now)
+                self.resume_hook(now)
             }
             State::StartRun => match results.next() {
                 // Another delivery started the run: continue from a fresh
@@ -414,10 +419,11 @@ impl FlowDelivery {
                 Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
                 result => match self.written(now, result) {
-                    Ok(()) => self.begin_pass(now),
+                    Ok(()) => self.resume_hook(now),
                     Err(action) => action,
                 },
             },
+            State::ResumeHook => self.hook_resumed(now, results.next()),
             State::Hop | State::ArmTimers => match timers::queued(results) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
                 Err(action) => action,
@@ -1528,7 +1534,7 @@ pub(super) fn world_error(error: &WorldError) -> ErrorRecord {
             RUN_EXPIRED => "RunExpiredError",
             "too_early" => "TooEarlyError",
             "hook_conflict" => "HookConflictError",
-            "hook_not_found" => "HookNotFoundError",
+            HOOK_NOT_FOUND => "HookNotFoundError",
             "run_not_found" => "WorkflowRunNotFoundError",
             _ => "WorkflowWorldError",
         }

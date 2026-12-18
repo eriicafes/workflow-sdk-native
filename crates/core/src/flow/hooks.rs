@@ -11,19 +11,22 @@
 use std::collections::HashSet;
 
 use super::{
-    ENTITY_CONFLICT, FlowDelivery, Pass, RUN_EXPIRED, State, USER_ERROR, event_type_name,
-    fatal_validation, run_ended, validation_failure,
+    ENTITY_CONFLICT, FlowDelivery, HOOK_NOT_FOUND, IN_BAND_SUPERSEDED, Pass, RUN_EXPIRED, State,
+    USER_ERROR, event_type_name, fatal_validation, run_ended, superseded, validation_failure,
 };
-use crate::delivery::{Action, retry};
+use crate::delivery::{Action, call_failed, retry};
 use crate::envelope;
 use crate::protocol::entities::HookForceClaim;
-use crate::protocol::event::{Event, EventKind, HookCreatedData, HookDisposedData, NewEvent};
+use crate::protocol::event::{
+    Event, EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
+};
 use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::payload::EncodedValue;
 use crate::protocol::queue::QueueMessage;
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{CommandReply, Job};
+use crate::protocol::worker::{CommandReply, DeliveryOutcome, Job};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
+use crate::seed::ulid_time;
 
 /// How long after a forced claim the claimant keeps waking the run it took
 /// the token from, on every flow that writes hook events, in case the first
@@ -329,6 +332,63 @@ impl FlowDelivery {
             // The workflow sees the conflict in a replay of this delivery.
             None if conflicted => self.begin_pass(now),
             None => self.declare_steps(now, *pass),
+        }
+    }
+
+    /// Appends the `hook_received` of a resume carried on the message, as
+    /// the SDK does for older producers, unless the log holds it, then
+    /// starts the pass. Its time is the resume ID's.
+    pub(super) fn resume_hook(&mut self, now: Timestamp) -> Action {
+        let Some(input) = &self.start.message.hook_input else {
+            return self.begin_pass(now);
+        };
+        let held = self.log.events.iter().any(|event| {
+            matches!(event.kind, EventKind::HookReceived(_))
+                && event.resume_id.as_deref() == Some(input.resume_id.as_str())
+        });
+        if held {
+            return self.begin_pass(now);
+        }
+        let event = NewEvent {
+            kind: EventKind::HookReceived(HookReceivedData {
+                payload: Some(input.payload.clone()),
+                token: input.token.clone(),
+                ..Default::default()
+            }),
+            correlation_id: input.hook_id.as_str().to_owned(),
+            occurred_at: ulid_time(&input.resume_id).map(Timestamp),
+            spec_version: crate::protocol::SPEC_VERSION,
+        };
+        let mut call = self.create_event(event);
+        if let WorldCall::EventsCreate(create) = &mut call {
+            create.options.resume_id = Some(input.resume_id.clone());
+            create.options.resume_payload_digest = Some(input.payload_digest.clone());
+        }
+        self.state = State::ResumeHook;
+        Action::Effects(vec![call])
+    }
+
+    /// Takes the result of a carried resume's `hook_received`. A hook or
+    /// run that is gone leaves nothing to do; any other refusal retries the
+    /// delivery.
+    pub(super) fn hook_resumed(
+        &mut self,
+        now: Timestamp,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        match result {
+            Some(Ok(WorldResult::Event(result))) => {
+                self.merge(*result);
+                self.begin_pass(now)
+            }
+            Some(Err(error))
+                if error.sentinel == HOOK_NOT_FOUND || error.sentinel == RUN_EXPIRED =>
+            {
+                Action::Done(DeliveryOutcome::Ack)
+            }
+            Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
+            Some(Err(error)) => retry(call_failed("events.create", &error)),
+            _ => retry("events.create returned no event"),
         }
     }
 

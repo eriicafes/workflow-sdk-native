@@ -173,7 +173,8 @@ of a run overlap, the World refuses the later writer.
 4. Append `run_started` on the run's first flow (a `pending` run). A
    refusal because another delivery started the run (`run_already_started`)
    reads the run again from step 1; one because the run ended
-   (`entity_conflict` or `run_expired`) ends with `Ack`.
+   (`entity_conflict` or `run_expired`) ends with `Ack`. Then append the
+   `hook_received` of a resume carried on the message (see Hooks).
 5. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
    activating it. Then check the replay budget (see Replay budget); this
@@ -419,6 +420,16 @@ next flow.
 
 Retention (`tokenRetentionUntil`) keeps a token reserved after its run ends.
 
+A resume normally appends its `hook_received` before it queues the flow.
+Older producers instead carry the resume on the flow message (`hookInput`:
+its `resumeId`, `hookId`, `token`, `payload` and `payloadDigest`), and the
+flow appends the `hook_received` in-band before the replay unless the log
+holds one with that `resumeId`: the payload as carried, with `resumeId` and
+`resumePayloadDigest` as write options, at the time of the resume ID's ULID
+(none when it is not one). A refusal because the hook or the run is gone
+(`hook_not_found` or `run_expired`) ends with `Ack`, a fence refusal asks
+for the message again, and anything else retries.
+
 ## Deployment affinity
 
 In a World that declares `deploymentAffinity`, a run executes only on the
@@ -426,7 +437,8 @@ deployment it is pinned to (`Run.deploymentId`). A delivery whose
 `DeliveryStart.deploymentId` differs queues its message again (`queue.queue`)
 addressed to the run's deployment, with `deploymentMismatchRetryCount` one
 higher, `notBefore` 1, 2, 4, then at most 8 seconds later, and the run's spec
-version, and ends with `Ack`. A flow's copy is a plain wake; a step's keeps
+version, and ends with `Ack`. A flow's copy is a plain wake, with the
+resume it carried (`hookInput`); a step's keeps
 its step fields and retention but not its idempotency key, which the queue
 holds for the message being acknowledged.
 
@@ -567,10 +579,6 @@ bytes differ where the SDK would have shared equal strings between the two.
   `hook_created` someone awaits replays again to settle it. The protocol has
   no job for a creation and no way for the SDK to say it awaits one, so the
   core replays again only after a conflict.
-- **Resumes carried on the message.** The SDK's resume can carry its payload
-  on the flow message (`hookInput`), which the flow appends as
-  `hook_received` when the log lacks it. The core's messages have no such
-  field; a resume appends its `hook_received` before it queues the flow.
 - **Near-due timers sent once per process.** The SDK and go-workflow
   remember the near-due timers a process sent, so the re-runs of a busy
   run's deliveries don't each send them. The core keeps no state between

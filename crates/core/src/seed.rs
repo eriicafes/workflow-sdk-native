@@ -136,6 +136,23 @@ pub fn run_created_at(run_id: &str) -> Result<u64, SeedError> {
     Ok(time & !(0x80 << 40))
 }
 
+/// Returns the time of a ULID in Unix milliseconds, as the `ulid` package's
+/// `decodeTime` reads it: 26 characters whose first ten are Crockford base32
+/// in either case, holding at most 48 bits.
+pub fn ulid_time(ulid: &str) -> Option<i64> {
+    let bytes = ulid.as_bytes();
+    if bytes.len() != ULID_TIME_LENGTH + ULID_RANDOM_LENGTH {
+        return None;
+    }
+    let mut time: i64 = 0;
+    for &byte in &bytes[..ULID_TIME_LENGTH] {
+        let upper = byte.to_ascii_uppercase();
+        let digit = ULID_ENCODING.iter().position(|&c| c == upper)?;
+        time = time * 32 + digit as i64;
+    }
+    (time < 1 << 48).then_some(time)
+}
+
 /// Adds one to a base32 value in place and reports false when every
 /// character was already the last of the alphabet.
 fn increment_base32(value: &mut [u8]) -> bool {
@@ -244,6 +261,15 @@ mod tests {
         ] {
             assert!(run_created_at(id).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn reads_a_ulid_time_as_decode_time_does() {
+        assert_eq!(ulid_time("01ARZ3NDEKTSV4RRFFQ69G5FAV"), Some(1469922850259));
+        assert_eq!(ulid_time("01arz3ndektsv4rrffq69g5fav"), Some(1469922850259));
+        assert_eq!(ulid_time("01ARZ3NDEK"), None);
+        assert_eq!(ulid_time("01ARZ3NDEU TSV4RRFFQ69G5FA"), None);
+        assert_eq!(ulid_time("8ZZZZZZZZZTSV4RRFFQ69G5FAV"), None);
     }
 
     #[test]

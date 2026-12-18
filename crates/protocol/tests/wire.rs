@@ -13,7 +13,7 @@ use workflow_native_protocol::event::{
 };
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
-use workflow_native_protocol::queue::QueueMessage;
+use workflow_native_protocol::queue::{HookResumeInput, QueueMessage};
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, HostInput, HostMessage,
@@ -192,6 +192,14 @@ fn worker_messages_round_trip() {
         message: QueueMessage {
             run_id: run.run_id.clone(),
             workflow_name: run.workflow_name.clone(),
+            hook_input: Some(HookResumeInput {
+                resume_id: "01JQ8Z5K9M4N5P6Q7R8S9T0RES".into(),
+                hook_id: HookId::from("hook_01J"),
+                token: "t".into(),
+                payload: Payload(b"devl[5]".to_vec()),
+                payload_digest: "d5".into(),
+                deployment_id: Some("dpl_a".into()),
+            }),
             ..Default::default()
         },
         now: Timestamp(20),

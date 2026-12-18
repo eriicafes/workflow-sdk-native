@@ -1680,6 +1680,46 @@
       ],
       "type": "object"
     },
+    "HookResumeInput": {
+      "description": "A resume of a hook carried on a flow message.",
+      "properties": {
+        "deploymentId": {
+          "description": "The deployment of the hook's run, when the resume knew it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hookId": {
+          "$ref": "#/$defs/HookId",
+          "description": "The hook resumed."
+        },
+        "payload": {
+          "$ref": "#/$defs/Payload",
+          "description": "The resume's payload, as the resume wrote it."
+        },
+        "payloadDigest": {
+          "description": "The hex SHA-256 of the payload, as the resume computed it.",
+          "type": "string"
+        },
+        "resumeId": {
+          "description": "Names the resume, so its `hook_received` is written once. A ULID,\nwhose time is when the resume happened.",
+          "type": "string"
+        },
+        "token": {
+          "description": "The hook's token.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "resumeId",
+        "hookId",
+        "token",
+        "payload",
+        "payloadDigest"
+      ],
+      "type": "object"
+    },
     "HostInput": {
       "description": "The host's answer to [`Next`].",
       "oneOf": [
@@ -2533,6 +2573,17 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "hookInput": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookResumeInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A resume of a hook carried on a flow message, as older producers\nsend it: the flow appends its `hook_received` when the log lacks it."
         },
         "idempotencyKey": {
           "description": "Identifies retries of the same send to Worlds that deduplicate.",

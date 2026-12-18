@@ -7,7 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{RunId, StepId};
+use crate::ids::{HookId, RunId, StepId};
+use crate::payload::Payload;
 use crate::time::{Millis, Timestamp};
 
 /// A message to queue, and a delivery of one.
@@ -65,6 +66,10 @@ pub struct QueueMessage {
     /// Marks a timer message of a wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_continuation: Option<WaitContinuation>,
+    /// A resume of a hook carried on a flow message, as older producers
+    /// send it: the flow appends its `hook_received` when the log lacks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_input: Option<HookResumeInput>,
     /// How long the message may live, redeliveries included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention: Option<Millis>,
@@ -114,6 +119,27 @@ pub struct WaitContinuation {
     /// When this hop is due, before the wait is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hop_at: Option<Timestamp>,
+}
+
+/// A resume of a hook carried on a flow message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HookResumeInput {
+    /// Names the resume, so its `hook_received` is written once. A ULID,
+    /// whose time is when the resume happened.
+    pub resume_id: String,
+    /// The hook resumed.
+    pub hook_id: HookId,
+    /// The hook's token.
+    pub token: String,
+    /// The resume's payload, as the resume wrote it.
+    pub payload: Payload,
+    /// The hex SHA-256 of the payload, as the resume computed it.
+    pub payload_digest: String,
+    /// The deployment of the hook's run, when the resume knew it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment_id: Option<String>,
 }
 
 /// The result of queueing one message.
