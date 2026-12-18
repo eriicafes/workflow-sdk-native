@@ -77,6 +77,7 @@ pub(super) struct HookOptions {
     pub(super) metadata: Option<EncodedValue>,
     pub(super) webhook: bool,
     pub(super) force: bool,
+    pub(super) system: bool,
     pub(super) token_retention_until: Option<Timestamp>,
 }
 
@@ -175,7 +176,7 @@ impl OrchestratorDelivery {
                 token: token.clone(),
                 metadata,
                 is_webhook: options.webhook,
-                is_system: false,
+                is_system: options.system,
                 token_retention_until: options.token_retention_until,
                 force: options.force,
                 force_claimed_from: None,

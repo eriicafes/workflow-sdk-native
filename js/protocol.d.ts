@@ -150,6 +150,11 @@ export type Command = {
    */
   metadata?: EncodedValue | null;
   /**
+   * The SDK made the hook for itself, such as an abort signal's or a
+   * parent's child-run completion hook: written as `isSystem`.
+   */
+  system?: boolean;
+  /**
    * The token to claim; the machine draws one from the run's seed
    * when unset.
    */
@@ -242,6 +247,8 @@ export type Command = {
    */
   count: number;
   type: "random";
+} | {
+  type: "ulid";
 };
 
 /**
@@ -287,6 +294,12 @@ export type CommandReply = {
    * The values, in draw order.
    */
   values: number[];
+} | {
+  type: "ulid";
+  /**
+   * The ULID.
+   */
+  ulid: string;
 } | {
   /**
    * The write.

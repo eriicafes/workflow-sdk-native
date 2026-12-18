@@ -281,6 +281,10 @@ fn worker_messages_round_trip() {
         token: "tok".into(),
     });
     round_trip(&Command::Random { count: 2 });
+    round_trip(&Command::Ulid);
+    round_trip(&CommandReply::Ulid {
+        ulid: "01JQ8Z5K3M4N5P6Q7R8S9T0VWX".into(),
+    });
     round_trip(&Command::AwaitHookCreation {
         hook_id: HookId::from("hook_01J"),
     });

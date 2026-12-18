@@ -106,6 +106,10 @@ type Command struct {
 	// from one generator, so draws must go through the machine in order. A
 	// random byte is the floor of a value times 256.
 	Random *CommandRandom `cbor:"-"`
+	// Draw the next ULID from the run's seed, as the SDK's
+	// `generateUlid` does for the IDs its abort signals name. It advances
+	// the stream the run's correlation IDs come from.
+	ULID *CommandULID `cbor:"-"`
 }
 
 // MarshalCBOR writes the variant that is set, with its type.
@@ -161,6 +165,11 @@ func (u Command) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*CommandRandom
 		}{"random", u.Random})
+	case u.ULID != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandULID
+		}{"ulid", u.ULID})
 	}
 	return nil, errNoVariant("Command")
 }
@@ -203,6 +212,9 @@ func (u *Command) UnmarshalCBOR(data []byte) error {
 	case "random":
 		u.Random = new(CommandRandom)
 		return decoding.Unmarshal(data, u.Random)
+	case "ulid":
+		u.ULID = new(CommandULID)
+		return decoding.Unmarshal(data, u.ULID)
 	}
 	return errUnknownVariant("Command", tag)
 }
@@ -227,6 +239,9 @@ type CommandCreateHook struct {
 	Force bool `cbor:"force,omitempty"`
 	// The hook's metadata.
 	Metadata EncodedValue `cbor:"metadata,omitempty"`
+	// The SDK made the hook for itself, such as an abort signal's or a
+	// parent's child-run completion hook: written as `isSystem`.
+	System bool `cbor:"system,omitempty"`
 	// The token to claim; the machine draws one from the run's seed
 	// when unset.
 	Token *string `cbor:"token,omitempty"`
@@ -290,6 +305,9 @@ type CommandRandom struct {
 	Count uint32 `cbor:"count"`
 }
 
+type CommandULID struct {
+}
+
 // CommandReply is the machine's answer to a Command.
 type CommandReply struct {
 	// The step's ID, which its Job::ResolveStep names.
@@ -304,6 +322,8 @@ type CommandReply struct {
 	LockScheduled *CommandReplyLockScheduled `cbor:"-"`
 	// The drawn values.
 	Random *CommandReplyRandom `cbor:"-"`
+	// The drawn ULID.
+	ULID *CommandReplyULID `cbor:"-"`
 	// The attribute write's ID, which its Job::AttributesSet names.
 	AttributesScheduled *CommandReplyAttributesScheduled `cbor:"-"`
 	// The command is invalid; the SDK throws an error with the message
@@ -355,6 +375,11 @@ func (u CommandReply) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*CommandReplyRandom
 		}{"random", u.Random})
+	case u.ULID != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*CommandReplyULID
+		}{"ulid", u.ULID})
 	case u.AttributesScheduled != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"type"`
@@ -410,6 +435,9 @@ func (u *CommandReply) UnmarshalCBOR(data []byte) error {
 	case "random":
 		u.Random = new(CommandReplyRandom)
 		return decoding.Unmarshal(data, u.Random)
+	case "ulid":
+		u.ULID = new(CommandReplyULID)
+		return decoding.Unmarshal(data, u.ULID)
 	case "attributesScheduled":
 		u.AttributesScheduled = new(CommandReplyAttributesScheduled)
 		return decoding.Unmarshal(data, u.AttributesScheduled)
@@ -459,6 +487,11 @@ type CommandReplyLockScheduled struct {
 type CommandReplyRandom struct {
 	// The values, in draw order.
 	Values []float64 `cbor:"values"`
+}
+
+type CommandReplyULID struct {
+	// The ULID.
+	ULID string `cbor:"ulid"`
 }
 
 type CommandReplyAttributesScheduled struct {

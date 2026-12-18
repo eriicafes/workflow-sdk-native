@@ -667,6 +667,7 @@ impl OrchestratorDelivery {
                 metadata,
                 webhook,
                 force,
+                system,
                 token_retention_until,
             } => {
                 return self.create_hook(HookOptions {
@@ -674,6 +675,7 @@ impl OrchestratorDelivery {
                     metadata,
                     webhook,
                     force,
+                    system,
                     token_retention_until,
                 });
             }
@@ -738,6 +740,10 @@ impl OrchestratorDelivery {
                 }
                 let values = (0..count).map(|_| pass.seed.float()).collect();
                 Ok(CommandReply::Random { values })
+            }
+            Command::Ulid => {
+                let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
+                Ok(CommandReply::Ulid { ulid })
             }
             Command::Sleep { until } => {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;

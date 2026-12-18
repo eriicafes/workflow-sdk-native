@@ -214,6 +214,11 @@
               ],
               "description": "The hook's metadata."
             },
+            "system": {
+              "default": false,
+              "description": "The SDK made the hook for itself, such as an abort signal's or a\nparent's child-run completion hook: written as `isSystem`.",
+              "type": "boolean"
+            },
             "token": {
               "description": "The token to claim; the machine draws one from the run's seed\nwhen unset.",
               "type": [
@@ -434,6 +439,19 @@
             "count"
           ],
           "type": "object"
+        },
+        {
+          "description": "Draw the next ULID from the run's seed, as the SDK's\n`generateUlid` does for the IDs its abort signals name. It advances\nthe stream the run's correlation IDs come from.",
+          "properties": {
+            "type": {
+              "const": "ulid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -554,6 +572,24 @@
           "required": [
             "type",
             "values"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The drawn ULID.",
+          "properties": {
+            "type": {
+              "const": "ulid",
+              "type": "string"
+            },
+            "ulid": {
+              "description": "The ULID.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "ulid"
           ],
           "type": "object"
         },

@@ -498,6 +498,10 @@ pub enum Command {
         /// Take the token from the run that holds it.
         #[serde(default)]
         force: bool,
+        /// The SDK made the hook for itself, such as an abort signal's or a
+        /// parent's child-run completion hook: written as `isSystem`.
+        #[serde(default)]
+        system: bool,
         /// Reserve the token until this time.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token_retention_until: Option<Timestamp>,
@@ -570,6 +574,10 @@ pub enum Command {
         /// How many values.
         count: u32,
     },
+    /// Draw the next ULID from the run's seed, as the SDK's
+    /// `generateUlid` does for the IDs its abort signals name. It advances
+    /// the stream the run's correlation IDs come from.
+    Ulid,
 }
 
 /// Whether an orchestrator may run a step's attempts itself.
@@ -626,6 +634,11 @@ pub enum CommandReply {
     Random {
         /// The values, in draw order.
         values: Vec<f64>,
+    },
+    /// The drawn ULID.
+    Ulid {
+        /// The ULID.
+        ulid: String,
     },
     /// The attribute write's ID, which its [`Job::AttributesSet`] names.
     AttributesScheduled {

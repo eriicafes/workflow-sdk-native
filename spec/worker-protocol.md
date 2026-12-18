@@ -122,7 +122,7 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 | --- | --- | --- |
 | `ScheduleStep{name, input, inline}` | `StepScheduled{stepId}` | `ResolveStep` |
 | `Sleep{until}` | `WaitScheduled{waitId}` | `FireWait` |
-| `CreateHook{token?, metadata, webhook, force, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookCreated` or `HookConflict`, `HookReceived` (any number), `HookClaimed` |
+| `CreateHook{token?, metadata, webhook, force, system, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookCreated` or `HookConflict`, `HookReceived` (any number), `HookClaimed` |
 | `AwaitHookCreation{hookId}` | `Ok` | — |
 | `DisposeHook{hookId}` | `Ok` | — |
 | `SetAttributes{changes, allowReservedAttributes}` | `AttributesScheduled{attributesId}` | `AttributesSet` |
@@ -130,6 +130,7 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 | `Lock{key, concurrency, leaseTtlMs, allowReservedKey}` | `LockScheduled{lockId}` | `LockAcquired` or `LockFailed`, then `LockReleased` |
 | `ReleaseLock{lockId}` | `Ok` | `LockReleased` |
 | `Random{count}` | `Random{values}` | — |
+| `Ulid` | `Ulid{ulid}` | — |
 
 Commands are synchronous because workflow code needs the answers straight
 away (a hook's token, a step's ID, random values), and because every ID comes
@@ -147,6 +148,12 @@ so a workflow draws the same values in every language:
   (`crypto.randomUUID`);
 - any other value (an integer in a range, a shuffle) is the SDK's own, made
   from bytes or values in order.
+
+`Ulid` draws the next ID from the stream the run's correlation IDs come
+from, as the SDK's `generateUlid` does for the token of an abort signal's
+hook (`abrt_` and the ULID). A hook the SDK makes for itself, such as that
+one or a parent's child-run completion hook, sets `system`, which
+`hook_created` records as `isSystem`.
 
 When the SDK can make no more progress, it yields:
 
