@@ -4,7 +4,7 @@
   "description": "Generates the conformance vectors in spec/vectors from the Workflow SDK's own code.",
   "type": "module",
   "scripts": {
-    "generate": "node payload.mjs && node step.mjs && node orchestrator.mjs"
+    "generate": "node payload.mjs && node step.mjs && node orchestrator.mjs && node world.mjs"
   },
   "dependencies": {
     "@workflow/core": "5.13.0",

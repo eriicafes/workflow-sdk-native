@@ -26,6 +26,9 @@ their first source.
 
   They pin execution, and run against the core alone, with no World, SDK or
   language code.
+- **World vectors** (`vectors/world/`): World calls, each with the time it
+  is made at and the answer of the Workflow SDK's reference World. They pin
+  what a World answers, for Worlds written for the core.
 - **Benchmark deliveries** (`vectors/bench/`): delivery vectors too large
   to read, written compactly, that hosts replay to measure the core. They
   play as delivery vectors do.
@@ -162,9 +165,46 @@ when absent), and an optional `cause`, itself an error.
 }
 ```
 
+### World vectors
+
+A World vector's `script` plays World calls in order against a new, empty
+World. Each entry holds `now`, the World's clock for the call, the `call`
+(a `WorldCall`) and its `result`, `{"ok": WorldResult}` or
+`{"err": WorldError}`. A World passes when it answers every call with the
+`result`, messages included. Fields left out and fields at their default
+(`false`, `null`, empty) are the same.
+
+```json
+{
+  "name": "a second run_created of a run is refused",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: per-event-type validation, run_created",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": { "method": "events.create", "input": { "runId": "wrun_...", "event": { "eventType": "run_created", "...": "..." }, "options": {} } },
+      "result": { "ok": { "event": { "event": { "...": "..." }, "inBandCount": 1, "...": "..." } } }
+    },
+    {
+      "now": 1742984105076,
+      "call": { "method": "events.create", "input": { "...": "..." } },
+      "result": { "err": { "code": "conflict", "sentinel": "entity_conflict", "name": "EntityConflictError", "message": "Workflow run \"wrun_...\" already exists" } }
+    }
+  ]
+}
+```
+
+The reference World is `@workflow/world-sim`'s store, the SDK's in-memory
+implementation of the World contract. It keeps the World's refusals (the
+in-band fence, terminal-run guards, step ordering, hook tokens, waits) and
+leaves out what only concurrency needs: locks, rate limits, batches, queues,
+streams and encryption keys, which answer `unimplemented`.
+
 ## Running them
 
 - **The Rust core**: a test in `crates/core` runs every vector.
+- **The protocol**: a test in `crates/protocol` decodes every World vector
+  and encodes it back.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
 
@@ -181,6 +221,12 @@ pinned in its `package.json`. `pnpm generate` writes them again:
 - `step.mjs`: the `step-*` delivery vectors.
 - `orchestrator.mjs`: the `orchestrator-*` and `lock-tick*` delivery
   vectors, and `bench/orchestrator-replay.json`.
+- `world.mjs`: the World vectors, by playing World calls through
+  `@workflow/native`'s World adapter against world-sim's store with a
+  fixed clock. world-sim is private to vercel/workflow, so its
+  `src/store.ts` is copied to `world-sim/store.ts` unchanged, from the
+  commit `world-sim/source.json` names, and Node runs it by stripping its
+  types.
 
 CI generates them and fails when the output differs from what is committed.
 The seed vectors are copied from go-workflow's `worlds/core/testdata` and

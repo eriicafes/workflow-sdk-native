@@ -1,0 +1,216 @@
+{
+  "name": "before single orchestrators, a lazy step_started also records a step_created",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: lazy step creation",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 8,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 8,
+              "data": {
+                "deploymentId": "dpl_1",
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "workflowName": "order"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 8,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 8,
+            "data": null
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 8,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 8,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_started",
+            "specVersion": 8,
+            "data": {
+              "attempt": 1,
+              "stepName": "charge",
+              "input": "ZGV2bFtbN11d"
+            },
+            "correlationId": "step_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "step_1",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000004",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 8,
+              "data": {
+                "attempt": 1,
+                "stepName": "charge"
+              },
+              "eventType": "step_started"
+            },
+            "inBandCount": 1,
+            "step": {
+              "attempt": 1,
+              "createdAt": 1742984105076,
+              "input": "ZGV2bFtbN11d",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 8,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "stepId": "step_1",
+              "stepName": "charge",
+              "updatedAt": 1742984105076
+            },
+            "stepCreated": true
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.list",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "ok": {
+          "events": {
+            "data": [
+              {
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000001",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 8,
+                "data": {
+                  "deploymentId": "dpl_1",
+                  "input": "ZGV2bFtbMV0sMTAwXQ==",
+                  "workflowName": "order"
+                },
+                "eventType": "run_created"
+              },
+              {
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000002",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 8,
+                "data": null,
+                "eventType": "run_started"
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000003",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 8,
+                "data": {
+                  "input": "ZGV2bFtbN11d",
+                  "stepName": "charge"
+                },
+                "eventType": "step_created"
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000004",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 8,
+                "data": {
+                  "attempt": 1,
+                  "stepName": "charge"
+                },
+                "eventType": "step_started"
+              }
+            ],
+            "inBandCount": 1
+          }
+        }
+      }
+    }
+  ]
+}

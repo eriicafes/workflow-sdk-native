@@ -1,0 +1,561 @@
+{
+  "name": "a step is created, retried and completed",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: step ordering guards",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "deploymentId": "dpl_1",
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "workflowName": "order"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 9,
+            "data": null,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_created",
+            "specVersion": 9,
+            "data": {
+              "stepName": "charge",
+              "input": "ZGV2bFtbN11d"
+            },
+            "correlationId": "step_1",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "step_1",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "input": "ZGV2bFtbN11d",
+                "stepName": "charge"
+              },
+              "eventType": "step_created"
+            },
+            "inBandCount": 3,
+            "step": {
+              "attempt": 0,
+              "createdAt": 1742984105076,
+              "input": "ZGV2bFtbN11d",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "pending",
+              "stepId": "step_1",
+              "stepName": "charge",
+              "updatedAt": 1742984105076
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_created",
+            "specVersion": 9,
+            "data": {
+              "stepName": "charge",
+              "input": "ZGV2bFtbN11d"
+            },
+            "correlationId": "step_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "conflict",
+          "message": "Step \"step_1\" already created",
+          "sentinel": "entity_conflict",
+          "name": "EntityConflictError"
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_started",
+            "specVersion": 9,
+            "data": {
+              "attempt": 1
+            },
+            "correlationId": "step_1"
+          },
+          "options": {
+            "stepCreatedAt": 1742984105076
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "step_1",
+              "createdAt": 1742984105086,
+              "eventId": "evnt_00000000000000000000000004",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "attempt": 1
+              },
+              "eventType": "step_started"
+            },
+            "inBandCount": 3,
+            "step": {
+              "attempt": 1,
+              "createdAt": 1742984105076,
+              "input": "ZGV2bFtbN11d",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105086,
+              "status": "running",
+              "stepId": "step_1",
+              "stepName": "charge",
+              "updatedAt": 1742984105086
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105096,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_retrying",
+            "specVersion": 9,
+            "data": {
+              "error": "ZGV2bFsxXQ==",
+              "retryAfter": 1742984110096
+            },
+            "correlationId": "step_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "step_1",
+              "createdAt": 1742984105096,
+              "eventId": "evnt_00000000000000000000000005",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "error": "ZGV2bFsxXQ==",
+                "retryAfter": 1742984110096
+              },
+              "eventType": "step_retrying"
+            },
+            "inBandCount": 3,
+            "step": {
+              "attempt": 1,
+              "createdAt": 1742984105076,
+              "error": "ZGV2bFsxXQ==",
+              "input": "ZGV2bFtbN11d",
+              "retryAfter": 1742984110096,
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105086,
+              "status": "pending",
+              "stepId": "step_1",
+              "stepName": "charge",
+              "updatedAt": 1742984105096
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984106096,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_started",
+            "specVersion": 9,
+            "data": {
+              "attempt": 2
+            },
+            "correlationId": "step_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "too_early",
+          "message": "Cannot start step \"step_1\": retryAfter timestamp has not been reached yet",
+          "sentinel": "too_early",
+          "name": "TooEarlyError",
+          "retryAfter": 4000
+        }
+      }
+    },
+    {
+      "now": 1742984110096,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_started",
+            "specVersion": 9,
+            "data": {
+              "attempt": 2
+            },
+            "correlationId": "step_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "step_1",
+              "createdAt": 1742984110096,
+              "eventId": "evnt_00000000000000000000000006",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "attempt": 2
+              },
+              "eventType": "step_started"
+            },
+            "inBandCount": 3,
+            "step": {
+              "attempt": 2,
+              "createdAt": 1742984105076,
+              "error": "ZGV2bFsxXQ==",
+              "input": "ZGV2bFtbN11d",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105086,
+              "status": "running",
+              "stepId": "step_1",
+              "stepName": "charge",
+              "updatedAt": 1742984110096
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984110106,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_completed",
+            "specVersion": 9,
+            "data": {
+              "result": "ZGV2bFs4XQ=="
+            },
+            "correlationId": "step_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "step_1",
+              "createdAt": 1742984110106,
+              "eventId": "evnt_00000000000000000000000007",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "result": "ZGV2bFs4XQ=="
+              },
+              "eventType": "step_completed"
+            },
+            "inBandCount": 3,
+            "step": {
+              "attempt": 2,
+              "completedAt": 1742984110106,
+              "createdAt": 1742984105076,
+              "error": "ZGV2bFsxXQ==",
+              "input": "ZGV2bFtbN11d",
+              "output": "ZGV2bFs4XQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105086,
+              "status": "completed",
+              "stepId": "step_1",
+              "stepName": "charge",
+              "updatedAt": 1742984110106
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984110106,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_failed",
+            "specVersion": 9,
+            "data": {
+              "error": "ZGV2bFsxXQ=="
+            },
+            "correlationId": "step_1"
+          },
+          "options": {
+            "afterStepBody": true
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "conflict",
+          "message": "Cannot modify step in terminal state \"completed\"",
+          "sentinel": "entity_conflict",
+          "name": "EntityConflictError"
+        }
+      }
+    },
+    {
+      "now": 1742984110106,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "step_started",
+            "specVersion": 9,
+            "data": {
+              "attempt": 1
+            },
+            "correlationId": "step_2"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "internal",
+          "message": "Step \"step_2\" not found",
+          "name": "WorkflowWorldError"
+        }
+      }
+    },
+    {
+      "now": 1742984110106,
+      "call": {
+        "method": "events.list",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "ok": {
+          "events": {
+            "data": [
+              {
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000001",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "data": {
+                  "deploymentId": "dpl_1",
+                  "input": "ZGV2bFtbMV0sMTAwXQ==",
+                  "workflowName": "order"
+                },
+                "eventType": "run_created"
+              },
+              {
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000002",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "data": null,
+                "eventType": "run_started"
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000003",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "data": {
+                  "input": "ZGV2bFtbN11d",
+                  "stepName": "charge"
+                },
+                "eventType": "step_created"
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984105086,
+                "eventId": "evnt_00000000000000000000000004",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "data": {
+                  "attempt": 1
+                },
+                "eventType": "step_started"
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984105096,
+                "eventId": "evnt_00000000000000000000000005",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "data": {
+                  "error": "ZGV2bFsxXQ==",
+                  "retryAfter": 1742984110096
+                },
+                "eventType": "step_retrying"
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984110096,
+                "eventId": "evnt_00000000000000000000000006",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "data": {
+                  "attempt": 2
+                },
+                "eventType": "step_started"
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984110106,
+                "eventId": "evnt_00000000000000000000000007",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "data": {
+                  "result": "ZGV2bFs4XQ=="
+                },
+                "eventType": "step_completed"
+              }
+            ],
+            "inBandCount": 3
+          }
+        }
+      }
+    }
+  ]
+}

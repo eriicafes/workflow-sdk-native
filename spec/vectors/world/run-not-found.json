@@ -1,0 +1,139 @@
+{
+  "name": "calls on a run that does not exist",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > requireRun, runs.get",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "runs.get",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "err": {
+          "code": "not_found",
+          "message": "Workflow run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\" not found",
+          "sentinel": "run_not_found",
+          "name": "WorkflowRunNotFoundError"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 9,
+            "data": null
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 1
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_failed",
+            "specVersion": 9,
+            "data": {
+              "error": "ZGV2bFsxXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "not_found",
+          "message": "Workflow run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\" not found",
+          "sentinel": "run_not_found",
+          "name": "WorkflowRunNotFoundError"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "attr_set",
+            "specVersion": 9,
+            "data": {
+              "writer": {
+                "type": "workflow"
+              },
+              "changes": [
+                {
+                  "key": "region",
+                  "value": "eu"
+                }
+              ]
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "not_found",
+          "message": "Workflow run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\" not found",
+          "sentinel": "run_not_found",
+          "name": "WorkflowRunNotFoundError"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "hook_created",
+            "specVersion": 9,
+            "data": {
+              "token": "tok_1",
+              "isWebhook": false
+            },
+            "correlationId": "hook_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "not_found",
+          "message": "Workflow run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\" not found",
+          "sentinel": "run_not_found",
+          "name": "WorkflowRunNotFoundError"
+        }
+      }
+    }
+  ]
+}

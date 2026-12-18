@@ -1,0 +1,234 @@
+{
+  "name": "attr_set changes a run's attributes",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > applyEvent: attr_set",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "attributes": {
+                "tier": "gold",
+                "region": "us"
+              }
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "attributes": {
+                  "tier": "gold",
+                  "region": "us"
+                },
+                "deploymentId": "dpl_1",
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "workflowName": "order"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {
+                "tier": "gold",
+                "region": "us"
+              },
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 9,
+            "data": null,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {
+                "tier": "gold",
+                "region": "us"
+              },
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "attr_set",
+            "specVersion": 9,
+            "data": {
+              "writer": {
+                "type": "workflow"
+              },
+              "changes": [
+                {
+                  "key": "region",
+                  "value": "eu"
+                },
+                {
+                  "key": "tier",
+                  "value": null
+                },
+                {
+                  "key": "plan",
+                  "value": "pro"
+                }
+              ]
+            },
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "changes": [
+                  {
+                    "key": "region",
+                    "value": "eu"
+                  },
+                  {
+                    "key": "tier",
+                    "value": null
+                  },
+                  {
+                    "key": "plan",
+                    "value": "pro"
+                  }
+                ],
+                "writer": {
+                  "type": "workflow"
+                }
+              },
+              "eventType": "attr_set"
+            },
+            "inBandCount": 3,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {
+                "region": "eu",
+                "plan": "pro"
+              },
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 3,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "runs.get",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "ok": {
+          "run": {
+            "attributes": {
+              "region": "eu",
+              "plan": "pro"
+            },
+            "createdAt": 1742984105076,
+            "deploymentId": "dpl_1",
+            "inBandCount": 3,
+            "input": "ZGV2bFtbMV0sMTAwXQ==",
+            "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+            "specVersion": 9,
+            "startedAt": 1742984105076,
+            "status": "running",
+            "updatedAt": 1742984105076,
+            "workflowName": "order"
+          }
+        }
+      }
+    }
+  ]
+}

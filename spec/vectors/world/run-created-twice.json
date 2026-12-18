@@ -1,0 +1,85 @@
+{
+  "name": "a second run_created of a run is refused",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: per-event-type validation, run_created",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "deploymentId": "dpl_1",
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "workflowName": "order"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "conflict",
+          "message": "Workflow run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\" already exists",
+          "sentinel": "entity_conflict",
+          "name": "EntityConflictError"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,304 @@
+{
+  "name": "a wait is created and completed by its orchestrator",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > create: wait_created, wait_completed",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "deploymentId": "dpl_1",
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "workflowName": "order"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 9,
+            "data": null,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "wait_created",
+            "specVersion": 9,
+            "data": {
+              "resumeAt": 1742984106076
+            },
+            "correlationId": "wait_1",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "wait_1",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "resumeAt": 1742984106076
+              },
+              "eventType": "wait_created"
+            },
+            "inBandCount": 3,
+            "wait": {
+              "createdAt": 1742984105076,
+              "resumeAt": 1742984106076,
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "waiting",
+              "updatedAt": 1742984105076,
+              "waitId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:wait_1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "wait_created",
+            "specVersion": 9,
+            "data": {
+              "resumeAt": 1742984106076
+            },
+            "correlationId": "wait_1",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 3
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "conflict",
+          "message": "Wait \"wait_1\" already exists",
+          "sentinel": "entity_conflict",
+          "name": "EntityConflictError"
+        }
+      }
+    },
+    {
+      "now": 1742984106076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "wait_completed",
+            "specVersion": 9,
+            "data": null,
+            "correlationId": "wait_1"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "conflict",
+          "message": "On a single-orchestrator run, wait_completed is written only by the run's orchestrator. Wake the run instead; its orchestrator completes the wait.",
+          "sentinel": "wait-completion-in-band-only",
+          "name": "WorkflowWorldError"
+        }
+      }
+    },
+    {
+      "now": 1742984106076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "wait_completed",
+            "specVersion": 9,
+            "data": null,
+            "correlationId": "wait_1",
+            "occurredAt": 1742984106076
+          },
+          "options": {
+            "inBandCount": 3
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "wait_1",
+              "createdAt": 1742984106076,
+              "eventId": "evnt_00000000000000000000000004",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "wait_completed"
+            },
+            "inBandCount": 4,
+            "wait": {
+              "completedAt": 1742984106076,
+              "createdAt": 1742984105076,
+              "resumeAt": 1742984106076,
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "completed",
+              "updatedAt": 1742984106076,
+              "waitId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:wait_1"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984106076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "wait_completed",
+            "specVersion": 9,
+            "data": null,
+            "correlationId": "wait_1",
+            "occurredAt": 1742984106076
+          },
+          "options": {
+            "inBandCount": 4
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "conflict",
+          "message": "Wait \"wait_1\" already completed",
+          "sentinel": "entity_conflict",
+          "name": "EntityConflictError"
+        }
+      }
+    },
+    {
+      "now": 1742984106076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "wait_completed",
+            "specVersion": 9,
+            "data": null,
+            "correlationId": "wait_2",
+            "occurredAt": 1742984106076
+          },
+          "options": {
+            "inBandCount": 4
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "internal",
+          "message": "Wait \"wait_2\" not found",
+          "name": "WorkflowWorldError"
+        }
+      }
+    }
+  ]
+}

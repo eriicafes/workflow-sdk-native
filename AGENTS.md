@@ -34,8 +34,10 @@ the core here replaces, and its tests are what the core is checked against.
 - `js/`: the JavaScript package JavaScript SDKs build on
   (`@workflow/native`): the wasm module (`js/core.wasm`), its
   loader for each runtime (`module/`, chosen by the `#module` import
-  conditions), the protocol's CBOR codec, and the protocol types
-  (`protocol.d.ts`), generated from the schema by `js/scripts/typegen.mjs`.
+  conditions), the protocol's CBOR codec, the protocol types
+  (`protocol.d.ts`), generated from the schema by `js/scripts/typegen.mjs`,
+  and the World adapter (`world.mjs`), which answers World calls with a
+  Workflow SDK World, walking the shapes `js/scripts/shapes.mjs` generates.
 - `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/` and
   `js/`, where git ignores it; releases add it. JavaScript packages use
   pnpm.

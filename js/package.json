@@ -14,6 +14,10 @@
       "types": "./index.d.ts",
       "default": "./index.mjs"
     },
+    "./world": {
+      "types": "./world.d.ts",
+      "default": "./world.mjs"
+    },
     "./core.wasm": "./core.wasm"
   },
   "imports": {
@@ -30,13 +34,16 @@
     "index.mjs",
     "index.d.ts",
     "protocol.d.ts",
+    "world.mjs",
+    "world.d.ts",
+    "shapes.mjs",
     "module/",
     "core.wasm",
     "README.md"
   ],
   "scripts": {
-    "generate": "node scripts/typegen.mjs ../spec/schema/protocol.json protocol.d.ts",
-    "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts",
+    "generate": "node scripts/typegen.mjs ../spec/schema/protocol.json protocol.d.ts && node scripts/shapes.mjs ../spec/schema/protocol.json shapes.mjs",
+    "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts world.d.ts",
     "test": "node --test test.mjs"
   },
   "dependencies": {

@@ -171,3 +171,50 @@ schema's marks for bytes and times:
   `getTime()` and writes `new Date(ms)`, and passes bytes through.
 
 Fields the schema doesn't mark as bytes or times keep their JSON values.
+
+### The SDK's World interface
+
+`@workflow/native/world` (`js/world.mjs`) answers World calls with a World
+that implements `@workflow/world`'s `Storage`, walking the schema's shapes
+(`js/shapes.mjs`, generated from it). Its output keeps only the fields the
+protocol defines, so the SDK's extras (`ownerId`, `projectId`, `environment`
+on hooks) are dropped. The calls map as follows:
+
+- An event's `data` is the SDK's `eventData`, and its `occurredAt` and the
+  options of `events.create` are the SDK's create params (`eventCount`,
+  `resumeId`, `resumePayloadDigest`, `afterStepBody`, `stepCreatedAt`).
+- `inBandCount` on a write is the SDK's `inBand: true` with
+  `expectedSeqInBand`. A page's `inBandCount` is its `snapshot.seqInBand`.
+  The SDK's runs and write results carry no count: an accepted in-band
+  write's is the expected count plus one, and otherwise the adapter reads
+  it from the snapshot of a one-event `events.list`.
+- `events.list` reads the log in ascending order; the page's `cursor` is set
+  only when it has more. `events.create` asks for no preload
+  (`skipPreload`), so a `run_started` answers no events.
+- `events.createRun` is a `run_created` event, or a `run_started` with the
+  run's data when `fromRunStarted`, at the spec version the caller gives.
+- The SDK answers a `run_started` of a running run with the run and no
+  event; the adapter answers it as `conflict` with the sentinel
+  `run_already_started`.
+- Calls the World has no method for answer `unimplemented`.
+
+A thrown error becomes a `WorldError`: its `name` is the error's class name,
+and the classes the core branches on set the code and sentinel:
+
+| Class | Code | Sentinel |
+| --- | --- | --- |
+| `EntityConflictError` | `conflict` | `entity_conflict` |
+| `RunExpiredError` | `conflict` | `run_expired` |
+| `InBandSupersededError` | `conflict` | `in_band_superseded` |
+| `HookConflictError` | `conflict` | `hook_conflict` |
+| `HookNotFoundError` | `not_found` | `hook_not_found` |
+| `WorkflowRunNotFoundError` | `not_found` | `run_not_found` |
+| `TooEarlyError` | `too_early` | `too_early` |
+| `ThrottleError` | `resource_exhausted` | `throttled` |
+
+Any other error takes its sentinel from the SDK's `code` (such as
+`wait-completion-in-band-only` or `lock-not-held`) and its code from its
+HTTP `status`: 400 and 422 `invalid_argument`, 404 `not_found`, 409, 410 and
+412 `conflict`, 425 `too_early`, 429 `resource_exhausted`, and `internal`
+otherwise. A `retryAfter` in seconds becomes milliseconds, and a
+`retryAfter` time becomes `retryAt`.

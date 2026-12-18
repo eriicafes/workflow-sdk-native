@@ -91,7 +91,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm generate
-          git diff --exit-code protocol.d.ts
+          git diff --exit-code protocol.d.ts shapes.mjs
           pnpm check
           pnpm test
       - name: Versions match
