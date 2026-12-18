@@ -95,7 +95,9 @@
 //!
 //! The `testing` feature has an in-memory World ([`testing::TestWorld`]),
 //! and the `local` feature the Local World ([`local::LocalWorld`]), which
-//! stores runs in the database the Workflow SDK's Local World keeps.
+//! stores runs in the database the Workflow SDK's Local World keeps. The
+//! `vercel` feature runs workflows on Vercel ([`vercel::VercelWorld`]),
+//! whose queue pushes each message to the deployment over HTTP.
 //!
 //! # Client builds
 //!
@@ -122,6 +124,8 @@ mod runtime;
 pub mod local;
 #[cfg(feature = "testing")]
 pub mod testing;
+#[cfg(feature = "vercel")]
+pub mod vercel;
 
 #[doc(hidden)]
 #[path = "private.rs"]

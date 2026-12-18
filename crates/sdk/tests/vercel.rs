@@ -1,0 +1,1120 @@
+//! Workflows run end to end on Vercel's World against an in-process fake
+//! of Vercel's workflow API and of Vercel Queues: the fake stores runs in
+//! world-sim's store, reading the frames the World writes and answering as
+//! the workflow server does, and pushes each queued message to
+//! `VercelWorld::handle` as Vercel Queues pushes it to the flow route.
+
+// A client build compiles workflows without their code.
+#![cfg(not(feature = "client"))]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use bytes::Bytes;
+use ciborium::value::Value;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use workflow::vercel::{Options, VercelWorld};
+use workflow::{Client, Worker, step, workflow};
+use workflow_native_core::protocol::event::{EventType, NewEvent};
+use workflow_native_core::protocol::ids::RunId;
+use workflow_native_core::protocol::time::Timestamp;
+use workflow_native_core::protocol::world::{
+    EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldErrorCode,
+    WorldResult,
+};
+use workflow_native_world_sim::SimWorld;
+use workflow_native_world_vercel::queue::{Envelope, HealthCheck, Payload};
+
+#[step]
+async fn add(a: u32, b: u32) -> u32 {
+    a + b
+}
+
+#[workflow]
+async fn sum(a: u32, b: u32) -> u32 {
+    let total = add(a, b).await;
+    let (one, two) = workflow::future::join(add(total, 1), add(total, 2)).await;
+    one + two
+}
+
+#[step(max_retries = 2)]
+async fn flaky(failures: u32) -> Result<String, workflow::Error> {
+    let attempt = workflow::step::metadata().expect("in a step").attempt;
+    if attempt <= failures {
+        Err(workflow::Error::new(format!("attempt {attempt}")))
+    } else {
+        Ok(format!("ok on attempt {attempt}"))
+    }
+}
+
+#[workflow]
+async fn retries(failures: u32) -> Result<String, workflow::Error> {
+    flaky(failures).await
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Approval {
+    approved: bool,
+    by: String,
+}
+
+#[workflow]
+async fn approve(request: String) -> Result<String, workflow::Error> {
+    let hook = workflow::create_hook_with::<Approval>(workflow::HookOptions {
+        token: Some(format!("approval:{request}")),
+        ..Default::default()
+    });
+    let approval = hook.await?;
+    workflow::sleep(Duration::from_millis(300)).await;
+    Ok(format!(
+        "{request} approved={} by {}",
+        approval.approved, approval.by
+    ))
+}
+
+#[step]
+async fn slowly(text: String) -> String {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    text
+}
+
+#[workflow]
+async fn interrupted(request: String) -> Result<String, workflow::Error> {
+    let hook = workflow::create_hook_with::<Approval>(workflow::HookOptions {
+        token: Some(format!("interrupt:{request}")),
+        ..Default::default()
+    });
+    let text = slowly(request).await;
+    let approval = hook.await?;
+    Ok(format!("{text} by {}", approval.by))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn steps_run_and_join() {
+    let fake = Fake::start().await;
+    let run = fake.client.start(sum, (2, 3)).await.unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), 13);
+    let id = run.id().to_owned();
+    assert!(id.starts_with("wrun_"), "{id}");
+    // Its region is in its ID, as the Workflow SDK mints run IDs on Vercel.
+    assert_eq!(
+        workflow_native_world_vercel::run_id::region_of(&id),
+        Some("cdg1")
+    );
+    // Its payloads are encrypted with the run's key.
+    let stored = fake.run(&id);
+    assert!(!stored.encryption_public_key.is_empty());
+    fake.settle().await;
+    fake.check();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_steps_retry_through_the_queue() {
+    let fake = Fake::start().await;
+    let run = fake.client.start(retries, 1).await.unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), "ok on attempt 2");
+    fake.settle().await;
+    let stats = lock(&fake.state.stats);
+    assert!(stats.structured >= 1, "{stats:?}");
+    drop(stats);
+    fake.check();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hooks_resume_and_waits_wake() {
+    let fake = Fake::start().await;
+    let run = fake.client.start(approve, "r1".to_owned()).await.unwrap();
+    let approval = Approval {
+        approved: true,
+        by: "ada".into(),
+    };
+    timeout(async {
+        while fake
+            .client
+            .resume_hook("approval:r1", &approval)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        timeout(run.result()).await.unwrap(),
+        "r1 approved=true by ada"
+    );
+    fake.settle().await;
+    fake.check();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_coalesced_into_a_delivery_run_it_again() {
+    let fake = Fake::start().await;
+    let run = fake
+        .client
+        .start(interrupted, "r2".to_owned())
+        .await
+        .unwrap();
+    let approval = Approval {
+        approved: true,
+        by: "ada".into(),
+    };
+    // The hook is resumed while the run's delivery runs its slow step, so
+    // the resume's message is coalesced into the delivery, whose
+    // acknowledgment Vercel Queues refuses until it runs again.
+    timeout(async {
+        while fake
+            .client
+            .resume_hook("interrupt:r2", &approval)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(timeout(run.result()).await.unwrap(), "r2 by ada");
+    fake.settle().await;
+    assert!(lock(&fake.state.stats).coalesced >= 1);
+    fake.check();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_checks_answer_on_their_stream() {
+    let fake = Fake::start().await;
+    let check = HealthCheck {
+        correlation_id: "hc_1".into(),
+        probe_run_id: None,
+    };
+    let envelope = Envelope {
+        payload: Payload::HealthCheck(check.clone()),
+        queue_name: "__wkf_workflow_health".into(),
+        deployment_id: None,
+    };
+    fake.state
+        .enqueue("__wkf_workflow_health", envelope.encode(), None, None, 0);
+    let stream = timeout(async {
+        loop {
+            if let Some(stream) = fake.stream(&check.run_id(), &check.stream_name())
+                && stream.closed
+            {
+                return stream;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let text = String::from_utf8(stream.chunks.concat()).unwrap();
+    assert!(
+        text.starts_with("{\"healthy\":true,\"correlationId\":\"hc_1\""),
+        "{text}"
+    );
+    fake.check();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_pushes_are_refused() {
+    let fake = Fake::start().await;
+    let request = http::Request::post("/.well-known/workflow/v1/flow")
+        .body(Bytes::from_static(b"{}"))
+        .unwrap();
+    let response = fake.world.handle(&fake.worker, request).await;
+    assert_eq!(response.status(), 400);
+    let request = http::Request::get("/.well-known/workflow/v1/flow")
+        .body(Bytes::new())
+        .unwrap();
+    assert_eq!(fake.world.handle(&fake.worker, request).await.status(), 405);
+}
+
+/// A run's whole wait, bounded.
+async fn timeout<T>(future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(30), future)
+        .await
+        .expect("the run finishes in time")
+}
+
+/// The fake's milliseconds per second of a queue delay or visibility
+/// timeout, so retries and timers come quickly.
+const SCALE_MS: u64 = 50;
+
+/// A fake of Vercel's workflow API and Vercel Queues, with a World and a
+/// worker of it.
+struct Fake {
+    state: Arc<State>,
+    world: VercelWorld,
+    worker: Worker,
+    client: Client,
+}
+
+impl Fake {
+    async fn start() -> Fake {
+        let state = Arc::new(State::default());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(serve(listener, state.clone()));
+        let world = VercelWorld::new(Options {
+            server_url: base.clone(),
+            queue_url: format!("{base}/queue"),
+            oidc_token: Some("oidc-1".into()),
+            project_id: "prj_test".into(),
+            deployment_id: "dpl_test".into(),
+            environment: "preview".into(),
+            region: "cdg1".into(),
+            inside_vercel: true,
+            deployment_key: Some([7; 32]),
+            ..Options::default()
+        });
+        let worker = Worker::new(world.clone());
+        let client = worker.client();
+        state
+            .pusher
+            .set((world.clone(), worker.clone()))
+            .unwrap_or_else(|_| unreachable!());
+        tokio::spawn(dispatch(state.clone()));
+        Fake {
+            state,
+            world,
+            worker,
+            client,
+        }
+    }
+
+    fn run(&self, id: &str) -> workflow::world::Run {
+        let call = WorldCall::RunsGet {
+            run_id: RunId(id.to_owned()),
+        };
+        match lock(&self.state.store).call(now(), call) {
+            Ok(WorldResult::Run(run)) => *run,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn stream(&self, run_id: &str, name: &str) -> Option<Stream> {
+        lock(&self.state.streams)
+            .get(&(run_id.to_owned(), name.to_owned()))
+            .cloned()
+    }
+
+    /// Waits until every queued message is settled.
+    async fn settle(&self) {
+        timeout(async {
+            while !lock(&self.state.queue).messages.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+    }
+
+    /// Fails on anything the fake saw go wrong: a request it could not
+    /// read, or a delivery the World left unsettled.
+    fn check(&self) {
+        let problems = lock(&self.state.problems);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+}
+
+#[derive(Default)]
+struct State {
+    store: Mutex<SimWorld>,
+    streams: Mutex<BTreeMap<(String, String), Stream>>,
+    queue: Mutex<Vqs>,
+    problems: Mutex<Vec<String>>,
+    stats: Mutex<Stats>,
+    pusher: OnceLock<(VercelWorld, Worker)>,
+}
+
+/// What the fake's queue did.
+#[derive(Debug, Default)]
+struct Stats {
+    /// Messages claimed by ID after a structured push.
+    structured: u32,
+    /// Acknowledgments refused for messages coalesced into the delivery.
+    coalesced: u32,
+    /// Visibility changes, handoffs included.
+    visibility: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Stream {
+    chunks: Vec<Vec<u8>>,
+    closed: bool,
+}
+
+/// Vercel Queues: messages by ID, at most one of a concurrency key leased
+/// at a time, the others of the key due by then coalesced into it.
+#[derive(Default)]
+struct Vqs {
+    messages: BTreeMap<u64, Message>,
+    next_id: u64,
+    idempotency: BTreeMap<String, u64>,
+    pushes: u64,
+}
+
+struct Message {
+    topic: String,
+    body: Vec<u8>,
+    due: Instant,
+    key: Option<String>,
+    delivery_count: u32,
+    handoff_count: u32,
+    lease: Option<String>,
+}
+
+impl State {
+    /// Stores a sent message; a repeated idempotency key keeps the first.
+    fn enqueue(
+        &self,
+        topic: &str,
+        body: Vec<u8>,
+        idempotency: Option<String>,
+        key: Option<String>,
+        delay: u64,
+    ) -> u64 {
+        let mut queue = lock(&self.queue);
+        if let Some(key) = &idempotency
+            && let Some(id) = queue.idempotency.get(key)
+        {
+            return *id;
+        }
+        queue.next_id += 1;
+        let id = queue.next_id;
+        if let Some(key) = idempotency {
+            queue.idempotency.insert(key, id);
+        }
+        queue.messages.insert(
+            id,
+            Message {
+                topic: topic.to_owned(),
+                body,
+                due: Instant::now() + Duration::from_millis(delay * SCALE_MS),
+                key,
+                delivery_count: 0,
+                handoff_count: 0,
+                lease: None,
+            },
+        );
+        id
+    }
+
+    fn problem(&self, problem: String) {
+        lock(&self.problems).push(problem);
+    }
+}
+
+/// Pushes each due message to the World, as Vercel Queues pushes to the
+/// flow route: every other push in binary mode with its lease, the rest
+/// as a structured CloudEvent the World receives by ID.
+async fn dispatch(state: Arc<State>) {
+    loop {
+        let mut pushes = Vec::new();
+        {
+            let mut queue = lock(&state.queue);
+            let now = Instant::now();
+            let leased: BTreeSet<String> = queue
+                .messages
+                .values()
+                .filter(|message| message.lease.is_some())
+                .filter_map(|message| message.key.clone())
+                .collect();
+            let mut taken = leased;
+            let due: Vec<u64> = queue
+                .messages
+                .iter()
+                .filter(|(_, message)| message.lease.is_none() && message.due <= now)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in due {
+                let key = queue.messages[&id].key.clone();
+                if let Some(key) = &key
+                    && !taken.insert(key.clone())
+                {
+                    continue;
+                }
+                queue.pushes += 1;
+                let binary = queue.pushes % 2 == 1;
+                let handle = format!("lease-{id}-{}", queue.pushes);
+                let message = queue.messages.get_mut(&id).unwrap();
+                message.lease = Some(handle.clone());
+                message.delivery_count += 1;
+                pushes.push(push(id, message, &handle, binary));
+            }
+        }
+        for (id, handle, request) in pushes {
+            let state = state.clone();
+            tokio::spawn(async move {
+                let (world, worker) = state.pusher.get().unwrap();
+                let response = world.handle(worker, request).await;
+                if response.status() != 200 {
+                    state.problem(format!(
+                        "push of message {id} answered {}: {:?}",
+                        response.status(),
+                        response.body()
+                    ));
+                }
+                let mut queue = lock(&state.queue);
+                if let Some(message) = queue.messages.get_mut(&id)
+                    && message.lease.as_deref() == Some(&handle)
+                {
+                    state.problem(format!("message {id} was left unsettled"));
+                    message.lease = None;
+                    message.due = Instant::now() + Duration::from_secs(1);
+                }
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+fn push(
+    id: u64,
+    message: &Message,
+    handle: &str,
+    binary: bool,
+) -> (u64, String, http::Request<Bytes>) {
+    let request = http::Request::post("/.well-known/workflow/v1/flow");
+    let request = if binary {
+        request
+            .header("ce-type", "com.vercel.queue.v2beta")
+            .header("ce-vqsqueuename", &message.topic)
+            .header("ce-vqsconsumergroup", "default")
+            .header("ce-vqsmessageid", id.to_string())
+            .header("ce-vqsreceipthandle", handle)
+            .header("ce-vqsdeliverycount", message.delivery_count.to_string())
+            .header(
+                "ce-vqsexperimentalhandoffcount",
+                message.handoff_count.to_string(),
+            )
+            .header("ce-vqsregion", "cdg1")
+            .header("x-vercel-oidc-token", "oidc-2")
+            .body(Bytes::from(message.body.clone()))
+    } else {
+        let event = format!(
+            "{{\"type\":\"com.vercel.queue.v1beta\",\"data\":{{\"queueName\":\"{}\",\"consumerGroup\":\"default\",\"messageId\":\"{id}\"}}}}",
+            message.topic
+        );
+        request
+            .header("content-type", "application/cloudevents+json")
+            .body(Bytes::from(event))
+    };
+    (id, handle.to_owned(), request.unwrap())
+}
+
+/// A request the fake received.
+struct HttpRequest {
+    method: String,
+    path: String,
+    query: BTreeMap<String, String>,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl HttpRequest {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// A response the fake sends.
+struct HttpResponse {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl HttpResponse {
+    fn new(status: u16, content_type: &str, body: Vec<u8>) -> Self {
+        HttpResponse {
+            status,
+            headers: vec![("content-type".into(), content_type.into())],
+            body,
+        }
+    }
+
+    fn cbor(value: &Value) -> Self {
+        let mut body = Vec::new();
+        ciborium::ser::into_writer(value, &mut body).unwrap();
+        Self::new(200, "application/cbor", body)
+    }
+
+    fn json(status: u16, body: String) -> Self {
+        Self::new(status, "application/json", body.into_bytes())
+    }
+
+    fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
+    }
+}
+
+/// Serves HTTP/1.1 with keep-alive, enough for reqwest.
+async fn serve(listener: TcpListener, state: Arc<State>) {
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let state = state.clone();
+        tokio::spawn(async move {
+            let (read, mut write) = socket.into_split();
+            let mut reader = BufReader::new(read);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let mut parts = line.split_whitespace();
+                let method = parts.next().unwrap_or_default().to_owned();
+                let target = parts.next().unwrap_or_default().to_owned();
+                let mut headers = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).await.unwrap();
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        headers.push((name.trim().to_lowercase(), value.trim().to_owned()));
+                    }
+                }
+                let length = headers
+                    .iter()
+                    .find(|(name, _)| name == "content-length")
+                    .map(|(_, value)| value.parse::<usize>().unwrap())
+                    .unwrap_or(0);
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).await.unwrap();
+                let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+                let request = HttpRequest {
+                    method,
+                    path: path.to_owned(),
+                    query: query
+                        .split('&')
+                        .filter_map(|pair| pair.split_once('='))
+                        .map(|(k, v)| (decode(k), decode(v)))
+                        .collect(),
+                    headers,
+                    body,
+                };
+                let response = route(&state, request);
+                let mut head = format!("HTTP/1.1 {} X\r\n", response.status);
+                for (name, value) in &response.headers {
+                    head.push_str(&format!("{name}: {value}\r\n"));
+                }
+                head.push_str(&format!("content-length: {}\r\n\r\n", response.body.len()));
+                write.write_all(head.as_bytes()).await.unwrap();
+                write.write_all(&response.body).await.unwrap();
+            }
+        });
+    }
+}
+
+fn route(state: &State, request: HttpRequest) -> HttpResponse {
+    let segments: Vec<String> = request.path.split('/').skip(1).map(decode).collect();
+    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let answer = match (request.method.as_str(), segments.as_slice()) {
+        (_, ["api", ..])
+            if request.header("authorization") != Some("Bearer oidc-2")
+                && request.header("authorization") != Some("Bearer oidc-1") =>
+        {
+            Some(HttpResponse::json(
+                401,
+                "{\"code\":\"unauthorized\"}".into(),
+            ))
+        }
+        ("POST", ["api", "v4" | "v5", "runs", run, "events", "batch"]) => {
+            Some(create_batch(state, run, &request))
+        }
+        ("POST", ["api", "v4" | "v5", "runs", run, "events", _]) => {
+            Some(create(state, run, &request))
+        }
+        ("GET", ["api", "v4" | "v5", "runs", run, "events"]) => Some(list(state, run, &request)),
+        ("GET", ["api", "v4" | "v5", "runs", run, "events", event]) => {
+            Some(get_event(state, run, event))
+        }
+        ("GET", ["api", "v2", "runs", run]) => Some(get_run(state, run)),
+        ("PUT", ["api", "v2", "runs", run, "stream", name]) => {
+            Some(write_stream(state, run, name, &request))
+        }
+        ("GET", ["api", "v2", "hooks", "by-token"]) => Some(hook(state, &request)),
+        ("POST", ["queue", "topic", topic]) => Some(send(state, topic, &request)),
+        ("POST", ["queue", "topic", _, "consumer", "default", "id", id]) => {
+            Some(receive(state, id))
+        }
+        ("DELETE", ["queue", "topic", _, "consumer", "default", "lease", handle]) => {
+            Some(ack(state, handle, &request))
+        }
+        ("PATCH", ["queue", "topic", _, "consumer", "default", "lease", handle]) => {
+            Some(visibility(state, handle, &request))
+        }
+        _ => None,
+    };
+    answer.unwrap_or_else(|| {
+        state.problem(format!("unexpected {} {}", request.method, request.path));
+        HttpResponse::json(404, "{}".into())
+    })
+}
+
+/// An event write: its frame read back into the event the World sent.
+fn create(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
+    let frames = frames(&request.body);
+    let Some((meta, body)) = frames.into_iter().next() else {
+        return HttpResponse::json(400, "{\"message\":\"no frame\"}".into());
+    };
+    let (event, options) = event_of(meta, body);
+    let call = WorldCall::EventsCreate(EventsCreateInput {
+        run_id: RunId(run.to_owned()),
+        event,
+        options,
+    });
+    match lock(&state.store).call(now(), call) {
+        Ok(WorldResult::Event(result)) => HttpResponse::cbor(&Value::serialized(&result).unwrap()),
+        Ok(other) => panic!("{other:?}"),
+        Err(error) => refusal(&error),
+    }
+}
+
+/// A batch of event writes, each written as the World writes it, a fenced
+/// batch's events taking consecutive slots.
+fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
+    let mut results = Vec::new();
+    let mut store = lock(&state.store);
+    for (index, (meta, body)) in frames(&request.body).into_iter().enumerate() {
+        let (event, mut options) = event_of(meta, body);
+        options.in_band_count = options.in_band_count.map(|count| count + index as u64);
+        let call = WorldCall::EventsCreate(EventsCreateInput {
+            run_id: RunId(run.to_owned()),
+            event,
+            options,
+        });
+        let item = match store.call(now(), call) {
+            Ok(WorldResult::Event(result)) => {
+                let mut item = Value::serialized(&result).unwrap();
+                if let Value::Map(entries) = &mut item {
+                    entries.push((Value::Text("status".into()), Value::Integer(200.into())));
+                }
+                item
+            }
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => {
+                let (status, code) = status_of(&error);
+                if status == 412 {
+                    return refusal(&error);
+                }
+                map(vec![
+                    ("status", Value::Integer(status.into())),
+                    ("error", Value::Text(code)),
+                    ("message", Value::Text(error.message)),
+                ])
+            }
+        };
+        results.push(item);
+    }
+    HttpResponse::cbor(&map(vec![("results", Value::Array(results))]))
+}
+
+fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
+    let input = EventsListInput {
+        run_id: RunId(run.to_owned()),
+        cursor: request.query.get("cursor").cloned(),
+        limit: request
+            .query
+            .get("limit")
+            .map(|limit| limit.parse().unwrap()),
+    };
+    let page = match lock(&state.store).call(now(), WorldCall::EventsList(input)) {
+        Ok(WorldResult::Events(page)) => page,
+        Ok(other) => panic!("{other:?}"),
+        Err(error) => return refusal(&error),
+    };
+    let mut body = Vec::new();
+    for event in &page.data {
+        frame(&Value::serialized(event).unwrap(), &[], &mut body);
+    }
+    let count = page.in_band_count.unwrap_or_default();
+    let mut end = vec![
+        ("_end", Value::Bool(true)),
+        ("hasMore", Value::Bool(page.cursor.is_some())),
+        (
+            "snapshot",
+            map(vec![
+                ("seq", Value::Integer(count.into())),
+                ("seqInBand", Value::Integer(count.into())),
+            ]),
+        ),
+    ];
+    if let Some(cursor) = page.cursor {
+        end.push(("next", Value::Text(cursor)));
+    }
+    frame(&map(end), &[], &mut body);
+    HttpResponse::new(200, "application/vnd.workflow.v4-frames", body)
+}
+
+fn get_event(state: &State, run: &str, event: &str) -> HttpResponse {
+    let call = WorldCall::EventsGet {
+        run_id: RunId(run.to_owned()),
+        event_id: serde_json::from_value(serde_json::Value::String(event.to_owned())).unwrap(),
+    };
+    match lock(&state.store).call(now(), call) {
+        Ok(WorldResult::Event(result)) => {
+            let mut body = Vec::new();
+            frame(&Value::serialized(&result.event).unwrap(), &[], &mut body);
+            HttpResponse::new(200, "application/vnd.workflow.v4-frames", body)
+        }
+        Ok(other) => panic!("{other:?}"),
+        Err(error) => refusal(&error),
+    }
+}
+
+fn get_run(state: &State, run: &str) -> HttpResponse {
+    let call = WorldCall::RunsGet {
+        run_id: RunId(run.to_owned()),
+    };
+    match lock(&state.store).call(now(), call) {
+        Ok(WorldResult::Run(run)) => HttpResponse::cbor(&Value::serialized(&run).unwrap()),
+        Ok(other) => panic!("{other:?}"),
+        Err(error) => refusal(&error),
+    }
+}
+
+fn hook(state: &State, request: &HttpRequest) -> HttpResponse {
+    let token = request.query.get("token").cloned().unwrap_or_default();
+    match lock(&state.store).hook_by_token(&token) {
+        Some(hook) => HttpResponse::cbor(&Value::serialized(hook).unwrap()),
+        None => HttpResponse::json(404, "{\"code\":\"not_found\"}".into()),
+    }
+}
+
+/// A stream write: chunks, each after its 4-byte length, or the close.
+fn write_stream(state: &State, run: &str, name: &str, request: &HttpRequest) -> HttpResponse {
+    let mut streams = lock(&state.streams);
+    let stream = streams
+        .entry((run.to_owned(), name.to_owned()))
+        .or_default();
+    if request.header("x-stream-done") == Some("true") {
+        stream.closed = true;
+    } else {
+        assert_eq!(request.header("x-stream-multi"), Some("true"));
+        let mut body = request.body.as_slice();
+        while body.len() >= 4 {
+            let length = u32::from_be_bytes(body[..4].try_into().unwrap()) as usize;
+            stream.chunks.push(body[4..4 + length].to_vec());
+            body = &body[4 + length..];
+        }
+    }
+    HttpResponse::json(200, "{}".into())
+}
+
+fn send(state: &State, topic: &str, request: &HttpRequest) -> HttpResponse {
+    if request.header("authorization") != Some("Bearer oidc-1")
+        && request.header("authorization") != Some("Bearer oidc-2")
+    {
+        state.problem(format!("a send to {topic} is not authorized"));
+    }
+    if Envelope::decode(&request.body).is_err() {
+        state.problem(format!("a send to {topic} does not decode"));
+    }
+    let id = state.enqueue(
+        topic,
+        request.body.clone(),
+        request.header("vqs-idempotency-key").map(str::to_owned),
+        request
+            .header("vqs-experimental-concurrency-key")
+            .map(str::to_owned),
+        request
+            .header("vqs-delay-seconds")
+            .map(|delay| delay.parse().unwrap())
+            .unwrap_or(0),
+    );
+    HttpResponse::json(201, format!("{{\"messageId\":\"{id}\"}}"))
+}
+
+/// Claims a structured push's message: its lease and body, as one part.
+fn receive(state: &State, id: &str) -> HttpResponse {
+    let queue = lock(&state.queue);
+    let Some(message) = id.parse().ok().and_then(|id: u64| queue.messages.get(&id)) else {
+        return HttpResponse::json(404, "{}".into());
+    };
+    lock(&state.stats).structured += 1;
+    let boundary = "part";
+    let mut body = format!(
+        "--{boundary}\r\ncontent-type: application/x-workflow-cbor\r\nvqs-message-id: {id}\r\nvqs-receipt-handle: {}\r\nvqs-delivery-count: {}\r\nvqs-experimental-handoff-count: {}\r\n\r\n",
+        message.lease.clone().unwrap_or_default(),
+        message.delivery_count,
+        message.handoff_count,
+    )
+    .into_bytes();
+    body.extend_from_slice(&message.body);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    HttpResponse::new(200, &format!("multipart/mixed; boundary={boundary}"), body)
+}
+
+/// Acknowledges a leased message, refused while more messages of its key
+/// are due than the acknowledgment says its run covered.
+fn ack(state: &State, handle: &str, request: &HttpRequest) -> HttpResponse {
+    let mut queue = lock(&state.queue);
+    let Some(id) = leased(&queue, handle) else {
+        return HttpResponse::json(404, "{}".into());
+    };
+    let now = Instant::now();
+    let key = queue.messages[&id].key.clone();
+    let coalesced: Vec<u64> = match &key {
+        Some(key) => queue
+            .messages
+            .iter()
+            .filter(|(other, message)| {
+                **other != id && message.key.as_ref() == Some(key) && message.due <= now
+            })
+            .map(|(other, _)| *other)
+            .collect(),
+        None => Vec::new(),
+    };
+    let covered: usize = request
+        .header("vqs-experimental-if-coalesced")
+        .map(|count| count.parse().unwrap())
+        .unwrap_or(0);
+    if coalesced.len() > covered {
+        lock(&state.stats).coalesced += 1;
+        return HttpResponse::json(409, "{}".into())
+            .header("vqs-error-code", "concurrency_coalesced_pending")
+            .header("vqs-experimental-coalesced", &coalesced.len().to_string());
+    }
+    queue.messages.remove(&id);
+    for other in coalesced {
+        queue.messages.remove(&other);
+    }
+    HttpResponse::json(204, String::new())
+}
+
+/// Delivers a leased message again: after its visibility timeout, or at
+/// once on a handoff.
+fn visibility(state: &State, handle: &str, request: &HttpRequest) -> HttpResponse {
+    let mut queue = lock(&state.queue);
+    let Some(id) = leased(&queue, handle) else {
+        return HttpResponse::json(404, "{}".into());
+    };
+    let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+    let seconds = body["visibilityTimeoutSeconds"].as_u64().unwrap();
+    lock(&state.stats).visibility += 1;
+    let message = queue.messages.get_mut(&id).unwrap();
+    message.lease = None;
+    message.due = Instant::now() + Duration::from_millis(seconds * SCALE_MS);
+    let mut response = HttpResponse::json(200, "{}".into());
+    if request.header("vqs-experimental-handoff") == Some("1") {
+        message.handoff_count += 1;
+        response = response.header("vqs-experimental-handoff", "accepted");
+    }
+    response
+}
+
+fn leased(queue: &Vqs, handle: &str) -> Option<u64> {
+    queue
+        .messages
+        .iter()
+        .find(|(_, message)| message.lease.as_deref() == Some(handle))
+        .map(|(id, _)| *id)
+}
+
+/// Reads an event frame back into the event and options the World wrote:
+/// the meta's event fields, its data fields under their data names, and
+/// the body as the payload field.
+fn event_of(meta: Value, body: Vec<u8>) -> (NewEvent, EventsCreateOptions) {
+    let mut event = Vec::new();
+    let mut data = Vec::new();
+    let mut options = EventsCreateOptions::default();
+    let mut event_type = None;
+    for (key, value) in meta.into_map().unwrap() {
+        let key = key.into_text().unwrap();
+        let value = dates(value);
+        match key.as_str() {
+            "eventType" => {
+                event_type = Some(
+                    serde_json::from_value::<EventType>(value.as_text().unwrap().to_owned().into())
+                        .unwrap(),
+                );
+                event.push((key, value));
+            }
+            "specVersion" | "correlationId" | "occurredAt" => event.push((key, value)),
+            "maxSlot" => options.event_count = value.as_integer().map(|n| n.try_into().unwrap()),
+            "expectedSeqInBand" => {
+                options.in_band_count = value.as_integer().map(|n| n.try_into().unwrap())
+            }
+            "resumeId" => options.resume_id = value.into_text().ok(),
+            "resumePayloadDigest" => options.resume_payload_digest = value.into_text().ok(),
+            "stepCreatedAt" => {
+                options.step_created_at =
+                    value.as_integer().map(|n| Timestamp(n.try_into().unwrap()))
+            }
+            "executorSpecVersion"
+            | "remoteRefBehavior"
+            | "eventsRemoteRefBehavior"
+            | "skipPreload"
+            | "inBand" => {}
+            "hookToken" => data.push(("token".to_owned(), value)),
+            "hookTokenRetentionUntil" => data.push(("tokenRetentionUntil".to_owned(), value)),
+            "hookIsWebhook" => data.push(("isWebhook".to_owned(), value)),
+            "hookIsSystem" => data.push(("isSystem".to_owned(), value)),
+            "hookForce" => data.push(("force".to_owned(), value)),
+            _ => data.push((key, value)),
+        }
+    }
+    let field = match event_type.unwrap() {
+        EventType::RunCreated
+        | EventType::RunStarted
+        | EventType::StepCreated
+        | EventType::StepStarted => Some("input"),
+        EventType::RunCompleted => Some("output"),
+        EventType::RunFailed | EventType::StepFailed | EventType::StepRetrying => Some("error"),
+        EventType::StepCompleted => Some("result"),
+        EventType::HookCreated => Some("metadata"),
+        EventType::HookReceived => Some("payload"),
+        _ => None,
+    };
+    if let Some(field) = field
+        && !body.is_empty()
+    {
+        data.push((field.to_owned(), Value::Bytes(body)));
+    }
+    if !data.is_empty() {
+        event.push((
+            "data".to_owned(),
+            Value::Map(
+                data.into_iter()
+                    .map(|(key, value)| (Value::Text(key), value))
+                    .collect(),
+            ),
+        ));
+    }
+    let event = Value::Map(
+        event
+            .into_iter()
+            .map(|(key, value)| (Value::Text(key), value))
+            .collect(),
+    );
+    match event.deserialized() {
+        Ok(event) => (event, options),
+        Err(error) => panic!("the frame of {event:?} is no event: {error}"),
+    }
+}
+
+/// Converts dates (CBOR tag 1, seconds) to Unix milliseconds.
+fn dates(value: Value) -> Value {
+    match value {
+        Value::Tag(1, inner) => match *inner {
+            Value::Integer(seconds) => {
+                Value::Integer((i128::from(seconds) * 1000).try_into().unwrap())
+            }
+            Value::Float(seconds) => Value::Integer(((seconds * 1000.0).round() as i64).into()),
+            other => other,
+        },
+        Value::Map(entries) => Value::Map(
+            entries
+                .into_iter()
+                .map(|(key, value)| (key, dates(value)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// The status and code the workflow server answers a refusal with.
+fn status_of(error: &WorldError) -> (u16, String) {
+    let status = match error.sentinel.as_str() {
+        "in_band_superseded" => return (412, "in-band-superseded".into()),
+        "run_already_started" => return (409, "run-already-started".into()),
+        "run_expired" => 410,
+        "too_early" => 425,
+        _ => match error.code {
+            WorldErrorCode::NotFound => 404,
+            WorldErrorCode::InvalidArgument => 400,
+            WorldErrorCode::Conflict => 409,
+            WorldErrorCode::TooEarly => 425,
+            _ => 500,
+        },
+    };
+    (status, error.sentinel.clone())
+}
+
+fn refusal(error: &WorldError) -> HttpResponse {
+    let (status, code) = status_of(error);
+    let body = serde_json::json!({"code": code, "message": error.message});
+    let mut response = HttpResponse::json(status, body.to_string());
+    if let Some(after) = error.retry_after {
+        response = response.header("retry-after", &after.0.div_ceil(1000).to_string());
+    }
+    response
+}
+
+/// Reads a frame stream: each frame's CBOR meta and its body, both after
+/// their 4-byte lengths.
+fn frames(mut body: &[u8]) -> Vec<(Value, Vec<u8>)> {
+    let mut frames = Vec::new();
+    while !body.is_empty() {
+        let length = u32::from_be_bytes(body[..4].try_into().unwrap()) as usize;
+        let meta: Value = ciborium::de::from_reader(&body[4..4 + length]).unwrap();
+        body = &body[4 + length..];
+        let length = u32::from_be_bytes(body[..4].try_into().unwrap()) as usize;
+        frames.push((meta, body[4..4 + length].to_vec()));
+        body = &body[4 + length..];
+    }
+    frames
+}
+
+fn frame(meta: &Value, body: &[u8], out: &mut Vec<u8>) {
+    let mut encoded = Vec::new();
+    ciborium::ser::into_writer(meta, &mut encoded).unwrap();
+    out.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
+    out.extend_from_slice(&encoded);
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(body);
+}
+
+fn map(entries: Vec<(&str, Value)>) -> Value {
+    Value::Map(
+        entries
+            .into_iter()
+            .map(|(key, value)| (Value::Text(key.into()), value))
+            .collect(),
+    )
+}
+
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                out.push(u8::from_str_radix(&text[index + 1..index + 3], 16).unwrap());
+                index += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+fn now() -> Timestamp {
+    Timestamp(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64,
+    )
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}

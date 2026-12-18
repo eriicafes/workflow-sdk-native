@@ -26,7 +26,9 @@ run of the Workflow SDK's e2e suite check the core from Go.
   calls, for tests and local runs. The World vectors pin it.
 - `crates/world-vercel`: a sans-IO client of Vercel's World, a port of
   `@workflow/world-vercel`'s HTTP wire answering the protocol's World
-  calls. It builds requests and reads responses; the host sends them.
+  calls, with Vercel Queues' requests and pushed deliveries (`queue`), run
+  keys (`keys`) and region-tagged run IDs (`run_id`). It builds requests
+  and reads responses; the host sends them.
 - `crates/world-local`: the Workflow SDK's Local World, a port of
   `@workflow/world-local`'s storage on SQLite (`world.db` in its data
   directory, in world-local's schema and documents, so the SDK's web UI
@@ -36,7 +38,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   a restart.
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
-  the core, devalue (`workflow::devalue`), and the `local`, `testing` and
+  the core, devalue (`workflow::devalue`), and the `local`, `testing`,
+  `vercel` (Vercel's World over reqwest, with the flow route's handler) and
   `client` features. Its examples are in `examples/`.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).

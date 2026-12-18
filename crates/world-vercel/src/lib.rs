@@ -354,7 +354,7 @@ pub struct Operation {
 }
 
 /// Builds an answer once the run's in-band count is read.
-type Pending = Box<dyn FnOnce(u64) -> Result<WorldResult, WorldError>>;
+type Pending = Box<dyn FnOnce(u64) -> Result<WorldResult, WorldError> + Send>;
 
 enum Call {
     RunsGet(RunId),
@@ -1260,7 +1260,7 @@ impl Answer {
 /// Answers now when the count is known, else after reading it.
 fn finish(
     count: Option<u64>,
-    build: impl FnOnce(u64) -> Result<WorldResult, WorldError> + 'static,
+    build: impl FnOnce(u64) -> Result<WorldResult, WorldError> + Send + 'static,
 ) -> Handled {
     match count {
         Some(count) => Handled::Done(build(count)),

@@ -74,6 +74,23 @@ body. Workflows and steps are found at link time, and named
 `local` feature is the Workflow SDK's Local World, which stores runs in
 SQLite where the SDK's CLI and web UI read them, and `testing` has an in-memory World. See `crates/sdk/examples/`.
 
+### On Vercel
+
+The `vercel` feature runs workflows on Vercel as `@workflow/world-vercel`
+does: runs are stored by Vercel's workflow API and their messages carried by
+Vercel Queues, which pushes each one to the deployment's flow route,
+`/.well-known/workflow/v1/flow`. `VercelWorld::from_env` reads the
+deployment, project, region, OIDC token and deployment key from the
+variables Vercel sets; serve the route with `VercelWorld::handle`, which
+takes and returns `http` types, from any framework:
+
+```rust
+let world = workflow::vercel::VercelWorld::from_env();
+let worker = workflow::Worker::new(world.clone());
+// In the flow route, with the request as `http::Request<bytes::Bytes>`:
+let response = world.handle(&worker, request).await;
+```
+
 - `spec/` describes the protocol.
 - `crates/protocol` holds its types.
 - `AGENTS.md` has the commands and conventions.

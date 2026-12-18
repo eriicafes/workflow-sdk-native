@@ -34,6 +34,12 @@ pub trait World: Send + Sync + 'static {
         String::new()
     }
 
+    /// Returns the ID of a new run: `wrun_` and a ULID, unless the World
+    /// mints its own, as Vercel's does.
+    fn create_run_id(&self) -> String {
+        format!("wrun_{}", crate::client::ulid())
+    }
+
     /// Makes a call.
     fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>>;
 
@@ -70,6 +76,10 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn environment(&self) -> String {
         (**self).environment()
+    }
+
+    fn create_run_id(&self) -> String {
+        (**self).create_run_id()
     }
 
     fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {

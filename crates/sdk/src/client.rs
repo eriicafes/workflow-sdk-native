@@ -84,7 +84,7 @@ impl Client {
                 "workflow::start is called in workflow code; start runs from a step",
             ));
         }
-        let run_id = RunId(format!("wrun_{}", ulid()));
+        let run_id = RunId(self.world.create_run_id());
         let deployment_id = self.world.deployment_id();
         let keys = self.run_keys(&run_id, &deployment_id).await?;
         let input = wrap(&text, keys.as_ref());

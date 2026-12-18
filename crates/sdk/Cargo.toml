@@ -20,6 +20,8 @@ local = ["dep:workflow-native-world-local"]
 # Client builds: #[workflow] keeps only each workflow's name and
 # signature, so a crate that starts workflows compiles no workflow code.
 client = ["workflow-sdk-rs-macros/client"]
+# Vercel's World: runs on Vercel as `@workflow/world-vercel` does.
+vercel = ["dep:workflow-native-world-vercel", "dep:reqwest", "dep:http", "dep:bytes"]
 # Conversions for anyhow's errors.
 anyhow = ["dep:anyhow"]
 
@@ -28,21 +30,27 @@ workflow-native-core.workspace = true
 workflow-native-protocol.workspace = true
 workflow-native-world-sim = { workspace = true, optional = true }
 workflow-native-world-local = { workspace = true, optional = true }
+workflow-native-world-vercel = { workspace = true, optional = true }
 workflow-sdk-rs-macros.workspace = true
 anyhow = { version = "1", optional = true }
 base64.workspace = true
+bytes = { version = "1", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = "0.3"
+http = { version = "1", optional = true }
 linkme = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
 serde.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 tracing = "0.1"
 
 [dev-dependencies]
-workflow-sdk-rs = { path = ".", features = ["testing", "local"] }
+workflow-sdk-rs = { path = ".", features = ["testing", "local", "vercel"] }
+ciborium.workspace = true
 serde_bytes = "0.11"
 rusqlite.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
 
 [[example]]
 name = "order"
