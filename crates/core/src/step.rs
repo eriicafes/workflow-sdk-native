@@ -6,6 +6,7 @@
 //! do, writes `step_started`, has the SDK run the step, writes the outcome,
 //! and queues a flow to consume it. Every write is out-of-band.
 
+use crate::affinity::{self, Guard};
 use crate::delivery::{
     Action, call_failed, iso_8601, redeliver_after, retry, wake_message, wrap_payload,
 };
@@ -13,11 +14,14 @@ use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::ErrorRecord;
 use crate::protocol::entities::Run;
-use crate::protocol::event::{Event, EventKind, NewEvent, StepResultData, StepStartedData};
+use crate::protocol::event::{
+    Event, EventKind, NewEvent, RunFailedData, StepResultData, StepStartedData,
+};
 use crate::protocol::ids::StepId;
 use crate::protocol::payload::{EncodedValue, Payload};
+use crate::protocol::queue::QueueMessage;
 use crate::protocol::status::Status;
-use crate::protocol::time::Timestamp;
+use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
     DeliveryOutcome, DeliveryStart, RunInfo, StepInvocation, StepOutcome,
 };
@@ -75,6 +79,10 @@ enum State {
     Outcome { then: DeliveryOutcome },
     /// Waiting for the flow message; then end with `then`.
     Wake { then: DeliveryOutcome },
+    /// Waiting for the message re-routed to the run's deployment.
+    Reroute,
+    /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
+    Mismatch,
 }
 
 /// What the log says a delivery may do.
@@ -144,6 +152,18 @@ impl StepDelivery {
                 Some(Ok(WorldResult::Run(run))) => {
                     if run.status != Status::Running {
                         return Action::Done(DeliveryOutcome::Ack);
+                    }
+                    match affinity::guard(&self.start, &run, now, self.reroute_message()) {
+                        Guard::Continue => {}
+                        Guard::Reroute(message) => {
+                            self.run = Some(*run);
+                            self.state = State::Reroute;
+                            return Action::Effects(vec![WorldCall::Queue(*message)]);
+                        }
+                        Guard::Fail(error) => {
+                            self.run = Some(*run);
+                            return self.fail_mismatch(error);
+                        }
                     }
                     let calls = vec![
                         self.list_events(None),
@@ -229,6 +249,27 @@ impl StepDelivery {
             State::Outcome { then } => match results.next() {
                 Some(Ok(_)) => self.wake(then),
                 Some(Err(error)) if error.sentinel == "run_expired" => {
+                    Action::Done(DeliveryOutcome::Ack)
+                }
+                Some(Err(error)) => retry(call_failed("events.create", &error)),
+                None => retry("events.create returned nothing"),
+            },
+            State::Reroute => match results.next() {
+                Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error)) => {
+                    let run = self.run.as_ref().expect("the run was read");
+                    match affinity::reroute_failed(&self.start, run, &error) {
+                        Some(failure) => self.fail_mismatch(failure),
+                        None => retry(call_failed("queue.queue", &error)),
+                    }
+                }
+                None => retry("queue.queue returned nothing"),
+            },
+            State::Mismatch => match results.next() {
+                Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error))
+                    if matches!(error.sentinel.as_str(), "run_expired" | "entity_conflict") =>
+                {
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
@@ -487,6 +528,45 @@ impl StepDelivery {
         Action::Effects(vec![call])
     }
 
+    /// The step's message, to queue again on the run's deployment. It keeps
+    /// the step's retention but not its key, which the queue holds for the
+    /// message this delivery acknowledges.
+    fn reroute_message(&self) -> QueueMessage {
+        let message = &self.start.message;
+        QueueMessage {
+            run_id: message.run_id.clone(),
+            workflow_name: message.workflow_name.clone(),
+            step_id: Some(self.step_id.clone()),
+            step_name: self.step_name.clone(),
+            step_attempt: message.step_attempt,
+            step_resent: message.step_resent,
+            step_created_at: message.step_created_at,
+            retention: Some(step_retention(self.max_retries)),
+            ..Default::default()
+        }
+    }
+
+    /// Fails the run of a delivery that reached the wrong deployment,
+    /// out-of-band and unencrypted: the run's key may be gone with its
+    /// deployment.
+    fn fail_mismatch(&mut self, error: ErrorRecord) -> Action {
+        let run = self.run.as_ref().expect("the run was read");
+        let error = wrap_payload(run, None, &mut self.entropy, error.to_devalue().as_bytes());
+        let event = NewEvent {
+            kind: EventKind::RunFailed(RunFailedData {
+                error: Some(error),
+                error_code: affinity::DEPLOYMENT_MISMATCH.into(),
+            }),
+            correlation_id: String::new(),
+            occurred_at: None,
+            spec_version: affinity::run_write_spec_version(run),
+        };
+        self.state = State::Mismatch;
+        Action::Effects(vec![
+            self.create_event(event, EventsCreateOptions::default()),
+        ])
+    }
+
     /// Wraps devalue text in the run's envelope.
     fn wrap(&mut self, text: &[u8]) -> Payload {
         let run = self.run.as_ref().expect("the run was read");
@@ -632,4 +712,14 @@ fn wrapped(message: String, error: &EncodedValue) -> Vec<u8> {
 
 fn retries_word(retries: u32) -> &'static str {
     if retries == 1 { "retry" } else { "retries" }
+}
+
+/// How long a queue keeps a step's message.
+pub(crate) fn step_retention(max_retries: u32) -> Millis {
+    let retention = if max_retries > 0 {
+        RETENTION_WITH_RETRIES
+    } else {
+        RETENTION_WITHOUT_RETRIES
+    };
+    Millis(retention as u64)
 }

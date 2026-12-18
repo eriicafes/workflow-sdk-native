@@ -164,22 +164,24 @@ of a run overlap, the World refuses the later writer.
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `inBandCount` fences the flow's writes (the
    run's when the World gives none).
-3. Append `run_started` on the run's first flow (a `pending` run).
-4. Fail a run whose workflow the SDK didn't register with
+3. Check the run's deployment (see Deployment affinity), before the flow
+   writes anything.
+4. Append `run_started` on the run's first flow (a `pending` run).
+5. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
    activating it.
-5. Complete the waits that are due, or that the message names in
+6. Complete the waits that are due, or that the message names in
    `completeWaits` (see Waits).
-6. Activate the workflow: `StartWorkflow` with the run's input, then a
+7. Activate the workflow: `StartWorkflow` with the run's input, then a
    `ResolveStep` for each `step_completed` and `step_failed`, a
    `FireWait` for each `wait_completed`, and the hook jobs (see Hooks), in
    log order.
    Commands are matched by the ULID of their correlation ID against the
    log's declarations: `step_created`, `wait_created`, `hook_created`,
    `hook_conflict`, and an inline step's first `step_started`.
-7. When it yields `Blocked`:
+8. When it yields `Blocked`:
    1. Record the hooks (see Hooks). When a new hook's token was taken, go
-      back to step 5 and replay again, so the workflow sees the conflict.
+      back to step 6 and replay again, so the workflow sees the conflict.
    2. Append the new steps' `step_created`, or an inline step's first
       `step_started`, then the new waits' `wait_created`, in-band, in
       batches of at most 64 events and 512 KiB (counting 1 KiB for each
@@ -190,11 +192,11 @@ of a run overlap, the World refuses the later writer.
       step without retries. Steps owed a message again are queued with them
       (see Step messages).
    4. Run the inline steps (see Inline steps), one attempt at a time,
-      replaying from step 5 after each result is written.
+      replaying from step 6 after each result is written.
    5. When a wait is due by now, such as one created already due, go back
-      to step 5 and replay again. Otherwise arm the timers the delivery owns
+      to step 6 and replay again. Otherwise arm the timers the delivery owns
       and end with `Ack`.
-8. When it yields `Completed` or `Failed`, append `run_completed` or
+9. When it yields `Completed` or `Failed`, append `run_completed` or
    `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
    declared but never awaited are recorded first, as the SDK records them,
    without messages or timers, and a refused write other than the fence's
@@ -207,8 +209,8 @@ another flow wrote first (`in_band_superseded`), the delivery ends with
 ended (`run_expired`) ends it with `Ack`, and any other failed call with
 `Retry`.
 
-The run-level rules (deployment affinity, spec version checks, maximum
-events, the replay budget) are not in the core yet.
+Spec version checks, maximum events and the replay budget are not in the
+core yet.
 
 ### Inline steps
 
@@ -334,6 +336,27 @@ next flow.
 
 Retention (`tokenRetentionUntil`) keeps a token reserved after its run ends.
 
+## Deployment affinity
+
+In a World that declares `deploymentAffinity`, a run executes only on the
+deployment it is pinned to (`Run.deploymentId`). A delivery whose
+`DeliveryStart.deploymentId` differs queues its message again (`queue.queue`)
+addressed to the run's deployment, with `deploymentMismatchRetryCount` one
+higher, `notBefore` 1, 2, 4, then at most 8 seconds later, and the run's spec
+version, and ends with `Ack`. A flow's copy is a plain wake; a step's keeps
+its step fields and retention but not its idempotency key, which the queue
+holds for the message being acknowledged.
+
+Once a message has been re-routed `Limits.deploymentMismatchMaxRetries` (3)
+times, or when the queue refuses a re-route because the deployment is gone
+(`deployment_unavailable`), the delivery fails the run with
+`WorkflowDeploymentMismatchError` (`DEPLOYMENT_MISMATCH`), with the enqueue
+error as its cause in the second case. The error is written unencrypted,
+since the run's key comes from its deployment, with the run's spec version
+(at most 11; 8 when the run names none): in-band from a flow, out-of-band
+from a step. A refusal because the run already ended (`run_expired` or
+`entity_conflict`) acknowledges; any other failed call retries.
+
 ## Step deliveries
 
 A step delivery (a message with `stepId`) runs one attempt of one step, by
@@ -345,7 +368,7 @@ A step's retries come from its registration (`Registry.steps[].maxRetries`,
 knows them without the workflow.
 
 1. Read the run (`runs.get`). A run that is not `running` ends the delivery
-   with `Ack`.
+   with `Ack`. Then check its deployment (see Deployment affinity).
 2. Read the whole log (`events.list`, page by page) and the run's key
    (`runs.encryptionKey`), the first page and the key together.
 3. Decide from the log, in order:
@@ -438,9 +461,9 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Step deliveries without a log read.** The SDK skips the log on a
   message's first delivery and carries small inputs on the message. The core
   always reads the log; carrying the input needs message fields first.
-- **Step deliveries and run-level rules.** Deployment affinity for step
-  messages and the lock rule (a retry after a held lock's lease passed fails
-  with `LockLostError`) are not in the core yet. Locks are spec version 11.
+- **Locks.** The lock rule for step deliveries (a retry after a held lock's
+  lease passed fails with `LockLostError`) is not in the core yet. Locks are
+  spec version 11.
 - **Run-ahead.** The SDK's `runAheadDepth` hands inline results to the
   workflow before their writes land. The core writes each result before it
   replays.

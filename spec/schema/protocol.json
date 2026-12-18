@@ -1899,6 +1899,15 @@
     "Limits": {
       "description": "Execution limits.",
       "properties": {
+        "deploymentMismatchMaxRetries": {
+          "description": "How many times a delivery that reached a deployment other than its\nrun's queues its message again before the run fails: 3 by default.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "maxDeliveries": {
           "description": "The most deliveries of a message before the core gives up on it: 48,\nand a lower value only lowers it.",
           "format": "uint32",

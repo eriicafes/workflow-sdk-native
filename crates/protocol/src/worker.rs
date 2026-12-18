@@ -131,6 +131,10 @@ pub struct Limits {
     /// and a lower value only lowers it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_deliveries: Option<u32>,
+    /// How many times a delivery that reached a deployment other than its
+    /// run's queues its message again before the run fails: 3 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment_mismatch_max_retries: Option<u32>,
 }
 
 /// What the machine needs next.

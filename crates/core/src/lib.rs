@@ -13,6 +13,7 @@
 //! describes what the machine does, and go-workflow's `worlds/core` is the
 //! reference behavior.
 
+pub mod affinity;
 pub mod delivery;
 pub mod devalue;
 pub mod envelope;

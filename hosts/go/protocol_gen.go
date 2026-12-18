@@ -932,6 +932,9 @@ type JobCancel struct {
 
 // Limits is execution limits.
 type Limits struct {
+	// How many times a delivery that reached a deployment other than its
+	// run's queues its message again before the run fails: 3 by default.
+	DeploymentMismatchMaxRetries *uint32 `cbor:"deploymentMismatchMaxRetries,omitempty"`
 	// The most deliveries of a message before the core gives up on it: 48,
 	// and a lower value only lowers it.
 	MaxDeliveries *uint32 `cbor:"maxDeliveries,omitempty"`

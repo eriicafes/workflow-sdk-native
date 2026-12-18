@@ -23,6 +23,7 @@ use crate::protocol::worker::{InlinePolicy, RunInfo, StepInvocation, StepOutcome
 use crate::protocol::world::{WorldError, WorldResult};
 use crate::step::{
     AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries, not_registered,
+    step_retention,
 };
 
 /// How many new steps a flow runs inline at once when the host sets no
@@ -32,11 +33,6 @@ const MAX_INLINE_STEPS_LIMIT: u32 = 16;
 /// How long after its start a flow starts new steps inline when the host
 /// sets no duration.
 pub const DEFAULT_MAX_INLINE_STEPS_DURATION: Millis = Millis(2 * 60 * 1000);
-const DAY: i64 = 24 * 60 * 60 * 1000;
-/// How long the message of a step that may retry lives, and of one that may
-/// not.
-const STEP_RETENTION: Millis = Millis(7 * DAY as u64);
-const STEP_RETENTION_ONCE: Millis = Millis(DAY as u64);
 
 /// An attempt of an inline step the flow runs.
 pub(super) struct InlineRun {
@@ -418,13 +414,4 @@ pub(super) fn log_steps(events: &[Event]) -> Vec<LogStep<'_>> {
 /// with no result whose attempts never retried.
 pub(super) fn runnable(step: &LogStep<'_>) -> bool {
     step.inline && !step.terminal && !step.retried
-}
-
-/// Returns how long a step's message lives.
-pub(super) fn step_retention(max_retries: u32) -> Millis {
-    if max_retries == 0 {
-        STEP_RETENTION_ONCE
-    } else {
-        STEP_RETENTION
-    }
 }

@@ -14,6 +14,7 @@ mod hooks;
 mod inline;
 mod timers;
 
+use crate::affinity::{self, Guard};
 use crate::delivery::{Action, call_failed, iso_8601, retry, wrap_payload};
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::ErrorRecord;
@@ -36,6 +37,7 @@ use crate::protocol::world::{
     EventsListInput, WorldCall, WorldError, WorldResult,
 };
 use crate::seed::{RunSeed, run_created_at};
+use crate::step::step_retention;
 use hooks::{HookOptions, HookWrites, PassHook};
 use inline::InlineRun;
 pub use inline::{DEFAULT_MAX_INLINE_STEPS, DEFAULT_MAX_INLINE_STEPS_DURATION};
@@ -137,6 +139,10 @@ enum State {
         rest: Vec<Vec<NewEvent>>,
         end: Box<NewEvent>,
     },
+    /// Waiting for the message re-routed to the run's deployment.
+    Reroute,
+    /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
+    Mismatch,
     /// Waiting for the run's end.
     End,
 }
@@ -291,6 +297,19 @@ impl FlowDelivery {
                         self.start.message.run_id.0
                     ));
                 }
+                let reroute = QueueMessage {
+                    run_id: self.start.message.run_id.clone(),
+                    workflow_name: self.start.message.workflow_name.clone(),
+                    ..Default::default()
+                };
+                match affinity::guard(&self.start, self.run(), now, reroute) {
+                    Guard::Continue => {}
+                    Guard::Reroute(message) => {
+                        self.state = State::Reroute;
+                        return Action::Effects(vec![WorldCall::Queue(*message)]);
+                    }
+                    Guard::Fail(error) => return self.fail_mismatch(now, error),
+                }
                 if self.run().status == Status::Pending {
                     let event = self.new_event(EventKind::RunStarted(None), String::new(), now);
                     self.state = State::StartRun;
@@ -369,6 +388,24 @@ impl FlowDelivery {
                 self.state = State::RecordUnawaited { rest, end };
                 Action::Effects(vec![call])
             }
+            State::Reroute => match results.next() {
+                Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error)) => match affinity::reroute_failed(&self.start, self.run(), &error)
+                {
+                    Some(failure) => self.fail_mismatch(now, failure),
+                    None => retry(call_failed("queue.queue", &error)),
+                },
+                None => retry("queue.queue returned nothing"),
+            },
+            State::Mismatch => match results.next() {
+                Some(Err(error)) if error.sentinel == "entity_conflict" => {
+                    Action::Done(DeliveryOutcome::Ack)
+                }
+                result => match self.written(result) {
+                    Ok(()) => Action::Done(DeliveryOutcome::Ack),
+                    Err(action) => action,
+                },
+            },
             State::End => match self.written(results.next()) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
                 Err(action) => action,
@@ -795,7 +832,7 @@ impl FlowDelivery {
                     step_resent: !own,
                     step_created_at: step.created_at,
                     idempotency_key: step_message_key(step.id, step.name),
-                    retention: Some(inline::step_retention(self.max_retries(step.name))),
+                    retention: Some(step_retention(self.max_retries(step.name))),
                     ..Default::default()
                 })
             })
@@ -879,6 +916,22 @@ impl FlowDelivery {
         let now = now.unwrap_or(self.start.now);
         let event = self.new_event(kind, String::new(), now);
         self.state = State::End;
+        Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Fails the run of a delivery that reached the wrong deployment,
+    /// in-band and unencrypted: the run's key may be gone with its
+    /// deployment.
+    fn fail_mismatch(&mut self, now: Timestamp, error: ErrorRecord) -> Action {
+        let run = self.run.as_ref().expect("the run was read");
+        let error = wrap_payload(run, None, &mut self.entropy, error.to_devalue().as_bytes());
+        let kind = EventKind::RunFailed(RunFailedData {
+            error: Some(error),
+            error_code: affinity::DEPLOYMENT_MISMATCH.into(),
+        });
+        let mut event = self.new_event(kind, String::new(), now);
+        event.spec_version = affinity::run_write_spec_version(self.run());
+        self.state = State::Mismatch;
         Action::Effects(vec![self.create_event(event)])
     }
 
