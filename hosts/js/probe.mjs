@@ -9,7 +9,7 @@ import { CBOR, Instance, JSON_FORMAT } from "./core.mjs";
 const text = new TextEncoder();
 const untext = new TextDecoder();
 
-export async function probe(module, vectors, { clock, settle = async () => {}, budgetMs = 300 }) {
+export async function probe(module, vectors, { clock, settle = async () => {}, budgetMs = 300, bench }) {
   const result = {};
 
   await settle();
@@ -18,23 +18,9 @@ export async function probe(module, vectors, { clock, settle = async () => {}, b
   await settle();
   result.instantiateMs = clock() - t;
 
-  // The messages and commands of every vector, as the host sends them.
-  const scripts = vectors.map((vector) => ({
-    start: vector.start,
-    sends: vector.script
-      .filter((step) => step.send || step.command)
-      .map((step) => (step.send ? { send: step.send } : { command: step.command })),
-  }));
+  const scripts = vectors.map(script);
   const calls = scripts.reduce((sum, script) => sum + 1 + script.sends.length, 0);
-  const encodeScripts = (encode) =>
-    scripts.map((s) => ({
-      start: encode(s.start),
-      sends: s.sends.map((m) => (m.send ? { send: encode(m.send) } : { command: encode(m.command) })),
-    }));
-  const encoded = {
-    json: encodeScripts((v) => text.encode(JSON.stringify(v))),
-    cbor: encodeScripts(cborEncode),
-  };
+  const encoded = encodeScripts(scripts);
 
   await settle();
   t = clock();
@@ -74,7 +60,38 @@ export async function probe(module, vectors, { clock, settle = async () => {}, b
       { clock, settle, budgetMs },
     ));
   result.callsPerRound = calls;
+
+  // A flow delivery that replays a long log, whole: milliseconds per
+  // delivery.
+  if (bench) {
+    const benchScripts = [script(bench)];
+    const benchEncoded = encodeScripts(benchScripts);
+    const perDelivery = async (round) => (await perCall(round, 1, { clock, settle, budgetMs })) / 1000;
+    result.replayEvents = bench.script.find((step) => step.send?.input.result?.ok?.events)?.send.input.result.ok.events.data.length;
+    result.replayCborMs = await perDelivery(() => replay(instance, benchEncoded.cbor, CBOR));
+    if (json) result.replayJsonMs = await perDelivery(() => replay(instance, benchEncoded.json, JSON_FORMAT));
+    result.replayHostCborMs = await perDelivery(() => replayObjects(instance, benchScripts, CBOR, cborEncode, cborDecode));
+  }
   return result;
+}
+
+// The messages and commands of a vector, as the host sends them.
+function script(vector) {
+  return {
+    start: vector.start,
+    sends: vector.script
+      .filter((step) => step.send || step.command)
+      .map((step) => (step.send ? { send: step.send } : { command: step.command })),
+  };
+}
+
+function encodeScripts(scripts) {
+  const encodeAll = (encode) =>
+    scripts.map((s) => ({
+      start: encode(s.start),
+      sends: s.sends.map((m) => (m.send ? { send: encode(m.send) } : { command: encode(m.command) })),
+    }));
+  return { json: encodeAll((v) => text.encode(JSON.stringify(v))), cbor: encodeAll(cborEncode) };
 }
 
 function supports(instance, format) {

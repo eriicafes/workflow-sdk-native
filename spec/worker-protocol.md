@@ -570,8 +570,10 @@ bytes differ where the SDK would have shared equal strings between the two.
   replay; whether the protocol should name those conversions is open.
 - **Decoding cost.** A call costs its message's decoding, and serde's
   flattened and internally tagged enums buffer each message before decoding
-  it. Cheaper wire shapes would matter once flow deliveries replay long
-  logs. `hosts/README.md` has the measurements.
+  it. A flow delivery replaying 1,001 events spends three quarters of its
+  1.4 ms decoding the log's page, about 1 µs per event in CBOR and JSON
+  alike (`hosts/README.md`). Next to settle: whether cheaper wire shapes for
+  events (no flattening, adjacent tags) are worth a protocol change.
 - **Rollbacks.** go-workflow runs compensations registered by workflow code.
   The SDK has none today.
 - **Telemetry.** Spans and step latency telemetry: which the core computes

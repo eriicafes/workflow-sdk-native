@@ -1,5 +1,6 @@
-//! The delivery vectors in `spec/vectors/delivery`: scripted deliveries
-//! played against the machine.
+//! The delivery vectors in `spec/vectors/delivery`, and the benchmarks'
+//! deliveries in `spec/vectors/bench`: scripted deliveries played against
+//! the machine.
 
 use std::fs;
 
@@ -33,7 +34,22 @@ enum Step {
 
 #[test]
 fn delivery_vectors() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/delivery");
+    play_dir(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/delivery"
+    ));
+}
+
+/// The benchmarks' deliveries play as the vectors do.
+#[test]
+fn bench_vectors() {
+    play_dir(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/bench"
+    ));
+}
+
+fn play_dir(dir: &str) {
     let mut count = 0;
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();

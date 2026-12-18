@@ -27,5 +27,10 @@ workflow-native-protocol.workspace = true
 ciborium.workspace = true
 serde_json.workspace = true
 
+[[bench]]
+name = "replay"
+harness = false
+required-features = ["json"]
+
 [lints]
 workspace = true

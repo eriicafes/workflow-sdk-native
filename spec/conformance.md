@@ -26,6 +26,9 @@ their first source.
 
   They pin execution, and run against the core alone, with no World, SDK or
   language code.
+- **Benchmark deliveries** (`vectors/bench/`): delivery vectors too large
+  to read, written compactly, that hosts replay to measure the core. They
+  play as delivery vectors do.
 
 ## Format
 

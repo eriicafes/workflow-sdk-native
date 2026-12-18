@@ -2,6 +2,7 @@
 // I/O, so the probe waits on a timer around each measurement.
 import module from "./core.wasm";
 import vectors from "./vectors.json";
+import bench from "./bench.json";
 import { probe } from "./probe.mjs";
 
 export default {
@@ -10,6 +11,7 @@ export default {
       clock: () => Date.now(),
       settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
       budgetMs: 500,
+      bench,
     });
     return Response.json({ runtime: "workerd", ...result });
   },

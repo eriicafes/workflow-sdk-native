@@ -21,6 +21,8 @@ Then:
 (cd js && npm install && node probe-node.mjs && bun probe-node.mjs && node probe-workerd.mjs)
 ```
 
+The native measurements come from `cargo bench -p workflow-native-ffi`.
+
 ## Measurements
 
 Taken on 2026-12-17 on a 4-core 2.3 GHz Xeon, with the release module
@@ -56,3 +58,30 @@ What they show:
 - In JavaScript, JSON costs about as much as CBOR, and less in Bun.
 - cbor-x writes integers past 32 bits, such as millisecond timestamps, as
   floats. The core reads timestamps and durations written that way.
+
+### Long replay
+
+Taken on 2026-12-18 on the same machine. A flow delivery replays
+`spec/vectors/bench/flow-replay.json`: a log of 1,001 events in one page
+(333 steps), the workflow's 333 commands, and the run's end. Times are per
+delivery; "core only" sends bytes already encoded.
+
+| | Node 22 | Bun 1.4 | workerd | Native |
+|---|---|---|---|---|
+| Delivery, CBOR, core only | 1.36 ms | 1.33 ms | 1.41 ms | 1.42 ms |
+| Delivery, JSON, core only | | | | 1.40 ms |
+| Delivery, CBOR, with the host's codec | 3.2 ms | 2.7 ms | 3.2 ms | |
+| Decoding the page alone, CBOR (236 KB) | | | | 1.08 ms |
+| Decoding the page alone, JSON (277 KB) | | | | 0.98 ms |
+
+What they show:
+
+- Decoding the page is three quarters of the delivery: about 1 µs per
+  event, in CBOR and in JSON alike. Replaying the log and answering the
+  workflow's commands is the rest.
+- The wasm module runs the delivery as fast as native code, so the cost is
+  the decoding itself, not the runtime.
+- Against a World read of a 1,000-event log, which takes tens of
+  milliseconds over the network, the core's cost stays small, but it grows
+  with the log on every delivery.
+
