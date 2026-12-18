@@ -1,0 +1,374 @@
+{
+  "name": "an inline step created under a lock slot whose lease has passed is failed with LockLostError instead of run again",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js (runInlineSteps), runtime/spec9/step-wait-creation.js and runtime/spec9/step-executor.js (lockLostAtRetry); runtime/spec9/step-executor.js > failStepForLostLock",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "order",
+      "delivery": {
+        "messageId": "msg_1",
+        "attempt": 1,
+        "deliveryCount": 1,
+        "createdAt": 1742984105076
+      }
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {}
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 1,
+          "result": {
+            "ok": {
+              "run": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "running",
+                "inBandCount": 2,
+                "specVersion": 11,
+                "createdAt": 1742984105076,
+                "updatedAt": 1742984105076
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "id": 3,
+            "call": {
+              "method": "runs.encryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 2,
+          "result": {
+            "ok": {
+              "events": {
+                "data": [
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_00000000000000000000000001",
+                    "eventType": "run_created",
+                    "data": {
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbMV0sMTAwXQ=="
+                    },
+                    "createdAt": 1742984105076,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_00000000000000000000000002",
+                    "eventType": "run_started",
+                    "createdAt": 1742984105126,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_00000000000000000000000003",
+                    "eventType": "lock_acquired",
+                    "data": {
+                      "key": "db",
+                      "fencingToken": 7,
+                      "leaseExpiresAt": 1742984114076
+                    },
+                    "correlationId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984105131,
+                    "specVersion": 9
+                  },
+                  {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_00000000000000000000000004",
+                    "eventType": "step_started",
+                    "data": {
+                      "stepName": "charge",
+                      "attempt": 1,
+                      "workflowName": "order",
+                      "input": "ZGV2bFtbN11d",
+                      "inline": true
+                    },
+                    "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                    "createdAt": 1742984105136,
+                    "specVersion": 9
+                  }
+                ],
+                "inBandCount": 4
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 3,
+          "result": {
+            "ok": {
+              "encryptionKey": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "startedAt": 1742984105126,
+          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          },
+          {
+            "type": "lockAcquired",
+            "at": 1742984105131,
+            "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+            "fencingToken": 7,
+            "leaseExpiresAt": 1742984114076
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "lock",
+        "key": "db",
+        "concurrency": 1,
+        "leaseTtlMs": 3600000
+      },
+      "reply": {
+        "type": "lockScheduled",
+        "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    {
+      "command": {
+        "type": "scheduleStep",
+        "name": "charge",
+        "input": "W1s3XV0="
+      },
+      "reply": {
+        "type": "stepScheduled",
+        "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D"
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "blocked"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 4,
+            "call": {
+              "method": "events.create",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "event": {
+                  "eventType": "step_failed",
+                  "data": {
+                    "stepName": "charge",
+                    "workflowName": "order",
+                    "attempt": 2,
+                    "error": "ZGV2bFtbIkxvY2tMb3N0RXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjotMSwia2V5Ijo0LCJmZW5jaW5nVG9rZW4iOjUsImxlYXNlRXhwaXJlc0F0Ijo2fSwiTG9jayBcImRiXCI6IGl0cyBsZWFzZSBleHBpcmVkIGF0IDIwMjUtMDMtMjZUMTA6MTU6MTQuMDc2WiB3aGlsZSBoZWxkLiBBIHN0ZXAgdGhhdCB3YXMgYWxyZWFkeSBydW5uaW5nIGNvdWxkIGZpbmlzaCwgYnV0IG5vdGhpbmcgbW9yZSBjYW4gcnVuIHVuZGVyIGl0XG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci9sb2NrLWxvc3QiLCJMb2NrTG9zdEVycm9yOiBMb2NrIFwiZGJcIjogaXRzIGxlYXNlIGV4cGlyZWQgYXQgMjAyNS0wMy0yNlQxMDoxNToxNC4wNzZaIHdoaWxlIGhlbGQuIEEgc3RlcCB0aGF0IHdhcyBhbHJlYWR5IHJ1bm5pbmcgY291bGQgZmluaXNoLCBidXQgbm90aGluZyBtb3JlIGNhbiBydW4gdW5kZXIgaXRcbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL2xvY2stbG9zdCIsImRiIiw3LFsiRGF0ZSIsN10sIjIwMjUtMDMtMjZUMTA6MTU6MTQuMDc2WiJd"
+                  },
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                  "occurredAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "options": {
+                  "eventCount": 4,
+                  "inBandCount": 4
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectCompleted",
+          "id": 4,
+          "result": {
+            "ok": {
+              "event": {
+                "event": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "eventId": "evnt_01JQ8Z5K3M00000000000000216",
+                  "eventType": "step_failed",
+                  "data": {
+                    "stepName": "charge",
+                    "workflowName": "order",
+                    "attempt": 2,
+                    "error": "ZGV2bFtbIkxvY2tMb3N0RXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjotMSwia2V5Ijo0LCJmZW5jaW5nVG9rZW4iOjUsImxlYXNlRXhwaXJlc0F0Ijo2fSwiTG9jayBcImRiXCI6IGl0cyBsZWFzZSBleHBpcmVkIGF0IDIwMjUtMDMtMjZUMTA6MTU6MTQuMDc2WiB3aGlsZSBoZWxkLiBBIHN0ZXAgdGhhdCB3YXMgYWxyZWFkeSBydW5uaW5nIGNvdWxkIGZpbmlzaCwgYnV0IG5vdGhpbmcgbW9yZSBjYW4gcnVuIHVuZGVyIGl0XG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci9sb2NrLWxvc3QiLCJMb2NrTG9zdEVycm9yOiBMb2NrIFwiZGJcIjogaXRzIGxlYXNlIGV4cGlyZWQgYXQgMjAyNS0wMy0yNlQxMDoxNToxNC4wNzZaIHdoaWxlIGhlbGQuIEEgc3RlcCB0aGF0IHdhcyBhbHJlYWR5IHJ1bm5pbmcgY291bGQgZmluaXNoLCBidXQgbm90aGluZyBtb3JlIGNhbiBydW4gdW5kZXIgaXRcbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL2xvY2stbG9zdCIsImRiIiw3LFsiRGF0ZSIsN10sIjIwMjUtMDMtMjZUMTA6MTU6MTQuMDc2WiJd"
+                  },
+                  "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                  "createdAt": 1742984115076,
+                  "specVersion": 9
+                },
+                "inBandCount": 5
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "run": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "workflowName": "order",
+          "deploymentId": "",
+          "startedAt": 1742984105126,
+          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd"
+          },
+          {
+            "type": "lockAcquired",
+            "at": 1742984105131,
+            "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+            "fencingToken": 7,
+            "leaseExpiresAt": 1742984114076
+          },
+          {
+            "type": "resolveStep",
+            "at": 1742984115076,
+            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+            "result": {
+              "err": "W1siTG9ja0xvc3RFcnJvciIsMV0seyJtZXNzYWdlIjoyLCJzdGFjayI6MywiY2F1c2UiOi0xLCJrZXkiOjQsImZlbmNpbmdUb2tlbiI6NSwibGVhc2VFeHBpcmVzQXQiOjZ9LCJMb2NrIFwiZGJcIjogaXRzIGxlYXNlIGV4cGlyZWQgYXQgMjAyNS0wMy0yNlQxMDoxNToxNC4wNzZaIHdoaWxlIGhlbGQuIEEgc3RlcCB0aGF0IHdhcyBhbHJlYWR5IHJ1bm5pbmcgY291bGQgZmluaXNoLCBidXQgbm90aGluZyBtb3JlIGNhbiBydW4gdW5kZXIgaXRcbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL2xvY2stbG9zdCIsIkxvY2tMb3N0RXJyb3I6IExvY2sgXCJkYlwiOiBpdHMgbGVhc2UgZXhwaXJlZCBhdCAyMDI1LTAzLTI2VDEwOjE1OjE0LjA3Nlogd2hpbGUgaGVsZC4gQSBzdGVwIHRoYXQgd2FzIGFscmVhZHkgcnVubmluZyBjb3VsZCBmaW5pc2gsIGJ1dCBub3RoaW5nIG1vcmUgY2FuIHJ1biB1bmRlciBpdFxu4pWw4pa2IGRvY3M6IGh0dHBzOi8vd29ya2Zsb3ctc2RrLmRldi9lcnIvbG9jay1sb3N0IiwiZGIiLDcsWyJEYXRlIiw3XSwiMjAyNS0wMy0yNlQxMDoxNToxNC4wNzZaIl0="
+            }
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "lock",
+        "key": "db",
+        "concurrency": 1,
+        "leaseTtlMs": 3600000
+      },
+      "reply": {
+        "type": "lockScheduled",
+        "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    {
+      "command": {
+        "type": "scheduleStep",
+        "name": "charge",
+        "input": "W1s3XV0="
+      },
+      "reply": {
+        "type": "stepScheduled",
+        "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D"
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "blocked"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        }
+      }
+    }
+  ]
+}
