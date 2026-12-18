@@ -1955,6 +1955,14 @@ type Step struct {
 	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
 }
 
+// StepCommand is a command step code sends while its step runs, naming the step.
+type StepCommand struct {
+	// The running step.
+	StepID StepID `cbor:"stepId"`
+	// The command.
+	Command Command `cbor:"command"`
+}
+
 // StepCompletion is a step attempt that returned.
 type StepCompletion struct {
 	// The step.

@@ -2271,6 +2271,20 @@ export type Step = {
 };
 
 /**
+ * A command step code sends while its step runs, naming the step.
+ */
+export type StepCommand = {
+  /**
+   * The command.
+   */
+  command: Command;
+  /**
+   * The running step.
+   */
+  stepId: StepId;
+};
+
+/**
  * A step attempt that returned.
  */
 export type StepCompletion = {

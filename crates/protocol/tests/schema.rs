@@ -8,7 +8,7 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 use workflow_native_protocol::event::Event;
 use workflow_native_protocol::worker::{
-    Command, CommandReply, DeliveryStart, HostMessage, Next, WorkflowYield,
+    Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand, WorkflowYield,
 };
 use workflow_native_protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -26,6 +26,7 @@ fn schema_is_current() {
         Next,
         HostMessage,
         Command,
+        StepCommand,
         CommandReply,
         WorkflowYield,
         WorldCall,

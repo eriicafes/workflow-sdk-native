@@ -4720,6 +4720,24 @@
       ],
       "type": "object"
     },
+    "StepCommand": {
+      "description": "A command step code sends while its step runs, naming the step.",
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/Command",
+          "description": "The command."
+        },
+        "stepId": {
+          "$ref": "#/$defs/StepId",
+          "description": "The running step."
+        }
+      },
+      "required": [
+        "stepId",
+        "command"
+      ],
+      "type": "object"
+    },
     "StepCompletion": {
       "description": "A step attempt that returned.",
       "properties": {
@@ -5904,6 +5922,9 @@
     },
     "Next": {
       "$ref": "#/$defs/Next"
+    },
+    "StepCommand": {
+      "$ref": "#/$defs/StepCommand"
     },
     "WorkflowYield": {
       "$ref": "#/$defs/WorkflowYield"
