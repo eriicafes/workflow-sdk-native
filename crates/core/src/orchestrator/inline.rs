@@ -27,8 +27,8 @@ use crate::protocol::worker::{
 };
 use crate::protocol::world::{WorldError, WorldResult};
 use crate::step::{
-    AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries, not_registered,
-    step_retention,
+    AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries,
+    is_unserializable_step_input, not_registered, step_retention, unserializable_arguments,
 };
 
 /// How many new steps an orchestrator runs inline at once when the host sets no
@@ -158,6 +158,15 @@ impl OrchestratorDelivery {
                 .any(|step| step.name == run.name)
             {
                 let error = not_registered(&run.name);
+                return self.write_inline_failure(
+                    now,
+                    &run,
+                    error.to_devalue().into_bytes(),
+                    false,
+                );
+            }
+            if is_unserializable_step_input(&run.input.0) {
+                let error = unserializable_arguments();
                 return self.write_inline_failure(
                     now,
                     &run,

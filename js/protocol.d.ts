@@ -129,6 +129,12 @@ export type Command = {
    */
   input: EncodedValue;
   /**
+   * The `SerializationError` the step's arguments failed to
+   * serialize with, as devalue text. The core then records the step
+   * as failed with it, as the SDK does, and doesn't read `input`.
+   */
+  inputError?: EncodedValue | null;
+  /**
    * The step's registered name.
    */
   name: string;

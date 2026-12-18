@@ -161,6 +161,17 @@
               "$ref": "#/$defs/EncodedValue",
               "description": "The step's argument list."
             },
+            "inputError": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `SerializationError` the step's arguments failed to\nserialize with, as devalue text. The core then records the step\nas failed with it, as the SDK does, and doesn't read `input`."
+            },
             "name": {
               "description": "The step's registered name.",
               "type": "string"

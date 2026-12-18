@@ -428,6 +428,21 @@ stopped delivery left it), runs again in the next orchestrator: the core
 writes its next `step_started` and runs that attempt. Each step runs at most
 once per delivery.
 
+### Unserializable step arguments
+
+A step whose arguments failed to serialize is scheduled with the SDK's
+`SerializationError` as its `inputError`, and fails rather than runs, with
+the log the SDK's `finalizeUnserializableStep` leaves. After the pass's other
+declarations, in the same batch, its `step_created` holds the SDK's
+placeholder input (an argument list holding a marker, and the flag
+`__workflowUnserializableStepInput`) with `inline: true`, and its
+`step_failed` (attempt 1) holds the error; the SDK writes the two one at a
+time. The orchestrator queues no message for it and replays, so the
+workflow takes the error in the same delivery. A step whose creation holds
+the placeholder and no result, as a stopped SDK delivery can leave it, fails
+with a `SerializationError` instead of running, in an orchestrator or a step
+delivery.
+
 ### Step messages
 
 An orchestrator queues a step's message again when its own message may have

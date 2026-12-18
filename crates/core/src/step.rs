@@ -659,6 +659,10 @@ impl StepDelivery {
                         return retry(format!("step {}'s input: {error}", self.step_id.0));
                     }
                 };
+                if is_unserializable_step_input(&input.0) {
+                    let error = self.wrap(unserializable_arguments().to_devalue().as_bytes());
+                    return self.write_failure(attempt, error, false);
+                }
                 self.state = State::Running { attempt };
                 Action::AwaitSteps {
                     start: vec![StepInvocation {
@@ -973,6 +977,33 @@ pub(crate) fn exceeded_retries(
         ));
     }
     ErrorRecord::typed("FatalError", message)
+}
+
+/// Returns the `SerializationError` of a step whose arguments failed to
+/// serialize, as the SDK's step executor completes a placeholder input.
+pub(crate) fn unserializable_arguments() -> ErrorRecord {
+    ErrorRecord {
+        cause: Some(Box::new(crate::error::Cause::Undefined)),
+        workflow_error: true,
+        ..ErrorRecord::named(
+            "SerializationError",
+            "Failed to serialize step arguments\n╰▶ hint: Ensure you're passing workflow serializable types. Check the serialization docs to see what's serializable: https://workflow-sdk.dev/docs/foundations/serialization",
+        )
+    }
+}
+
+/// The devalue text of the input the SDK records for a step whose arguments
+/// failed to serialize (`unserializableStepInputPlaceholder`): an argument
+/// list holding a marker, and a flag no real input has.
+pub(crate) const UNSERIALIZABLE_STEP_INPUT: &str = r#"[{"args":1,"closureVars":3,"thisVal":-1,"__workflowUnserializableStepInput":4},[2],"[input unavailable: step argument serialization failed]",[],true]"#;
+
+/// Reports whether a step's opened input is the SDK's placeholder for
+/// arguments that failed to serialize. A delivery that left the step's
+/// creation without its failure leaves it as the step's input, and the step
+/// then fails with a `SerializationError` rather than running.
+pub(crate) fn is_unserializable_step_input(input: &[u8]) -> bool {
+    Spliceable::parse(input)
+        .is_ok_and(|value| value.has_true_key("__workflowUnserializableStepInput"))
 }
 
 /// The error of a step the deployment does not have.

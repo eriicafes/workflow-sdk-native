@@ -512,3 +512,24 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   wake(v);
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-delivery.js > lockLostAtRetry; step-executor.js > failStepForLostLock`);
 }
+
+// A step whose creation holds the SDK's placeholder for arguments that
+// failed to serialize, left without its failure, fails with a
+// SerializationError instead of running.
+{
+  const { unserializableStepInputPlaceholder } = await import(`${SDK}/@workflow/core/dist/runtime/unserializable-step.js`);
+  const { formatSerializationError } = await import(`${SDK}/@workflow/core/dist/serialization/errors.js`);
+  const input = b64(await ser.dehydrateStepArguments(unserializableStepInputPlaceholder(), RUN_ID, undefined, globalThis, false, true));
+  const creation = event('step_created', { stepName: STEP, workflowName: WORKFLOW, input, inline: true, creatorMessageId: 'msg_0' }, CREATED);
+  const v = new Vector('step-arguments-placeholder', "a step whose input is the placeholder of arguments that failed to serialize fails with a SerializationError without running", deliveryStart({ message: sdkMessage(creation) }));
+  const [start] = v.effects(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
+  v.reply(start, eventResult(started(1, NOW + 5)));
+  const [k] = v.effects(call.key());
+  v.reply(k, ok({ encryptionKey: null }));
+  const { message, hint } = formatSerializationError('step arguments', undefined);
+  const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: await errorPayload(new errs.SerializationError(message, { hint })) };
+  const [w] = v.effects(call.create('step_failed', data));
+  v.reply(w, eventResult(event('step_failed', data, NOW + 6)));
+  wake(v);
+  v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > isUnserializableStepInputPlaceholder`);
+}

@@ -67,6 +67,21 @@ impl Spliceable {
         Ok(Spliceable { root })
     }
 
+    /// Reports whether the value is an object whose `key` holds `true`.
+    pub fn has_true_key(&self, key: &str) -> bool {
+        let Root::Items(items) = &self.root else {
+            return false;
+        };
+        let Some(Node::Object(entries)) = items.first() else {
+            return false;
+        };
+        let quoted = serde_json::to_string(key).expect("a string encodes");
+        entries.iter().any(|(name, value)| {
+            *name == quoted
+                && matches!(value, Node::Int(_, index) if matches!(item(items, *index), Some(Node::Leaf(leaf)) if leaf == "true"))
+        })
+    }
+
     /// Returns the stack of an error the value holds: the non-empty string
     /// the `stack` key of a typed value (`["Error", i]`, `["FatalError", i]`,
     /// ...) refers to.

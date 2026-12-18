@@ -163,8 +163,9 @@ pub(crate) struct OrchestratorDelivery {
     world_max_events: Option<u32>,
     /// The log read stopped at the run's event ceiling.
     stopped_at_limit: bool,
-    /// The pass wrote attributes, so the delivery replays again for the
-    /// workflow to take them.
+    /// The pass wrote attributes, or failed steps whose arguments didn't
+    /// serialize, so the delivery replays again for the workflow to take
+    /// them.
     wrote_attributes: bool,
     /// The World held a write the log lacks, so the next pass reads the
     /// log again.
@@ -323,6 +324,8 @@ struct PendingStep {
     name: String,
     input: EncodedValue,
     inline: InlinePolicy,
+    /// The error the step's arguments failed to serialize with.
+    input_error: Option<EncodedValue>,
 }
 
 #[derive(Clone)]
@@ -751,6 +754,7 @@ impl OrchestratorDelivery {
                 name,
                 input,
                 inline,
+                input_error,
             } => {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
                 let id = StepId(format!("step_{ulid}"));
@@ -761,6 +765,7 @@ impl OrchestratorDelivery {
                         name,
                         input,
                         inline,
+                        input_error,
                     });
                     return Ok(CommandReply::StepScheduled { step_id: id });
                 };
@@ -1068,15 +1073,19 @@ impl OrchestratorDelivery {
     /// Records the steps and waits the workflow declared, then queues the
     /// steps' messages.
     fn declare_steps(&mut self, now: Timestamp, pass: Pass) -> Action {
-        let policies: Vec<InlinePolicy> = pass.steps.iter().map(|step| step.inline).collect();
+        let (failed, steps): (Vec<&PendingStep>, Vec<&PendingStep>) = pass
+            .steps
+            .iter()
+            .partition(|step| step.input_error.is_some());
+        let policies: Vec<InlinePolicy> = steps.iter().map(|step| step.inline).collect();
         let inline = self.plan_inline(now, &policies);
         let mut events = Vec::new();
-        self.wrote_attributes = !pass.attributes.is_empty();
+        self.wrote_attributes = !pass.attributes.is_empty() || !failed.is_empty();
         for (id, data) in &pass.attributes {
             let kind = EventKind::AttrSet(data.clone());
             events.push(self.new_event(kind, id.clone(), now));
         }
-        for (step, inline) in pass.steps.iter().zip(inline) {
+        for (step, inline) in steps.into_iter().zip(inline) {
             let input = self.wrap(&step.input.0);
             let workflow_name = self.run().workflow_name.clone();
             let kind = if inline {
@@ -1117,6 +1126,9 @@ impl OrchestratorDelivery {
                 creator_message_id: self.message_id(),
             });
             events.push(self.new_event(kind, id.0.clone(), now));
+        }
+        for step in failed {
+            events.extend(self.failed_step_events(step, now));
         }
         let mut chunks = batch_chunks(events, self.batch_limit());
         if chunks.is_empty() {
@@ -1262,6 +1274,35 @@ impl OrchestratorDelivery {
         self.record_unawaited(now, pass, end)
     }
 
+    /// Returns the events of a step whose arguments failed to serialize, as
+    /// the SDK's `finalizeUnserializableStep` writes them: its creation, with
+    /// the SDK's placeholder input, and its failure with the error.
+    fn failed_step_events(&mut self, step: &PendingStep, now: Timestamp) -> [NewEvent; 2] {
+        let error = step
+            .input_error
+            .as_ref()
+            .expect("a failed step has an input error");
+        let workflow_name = self.run().workflow_name.clone();
+        let created = EventKind::StepCreated(StepCreatedData {
+            step_name: step.name.clone(),
+            workflow_name,
+            input: self.wrap(crate::step::UNSERIALIZABLE_STEP_INPUT.as_bytes()),
+            inline: true,
+            creator_message_id: self.message_id(),
+        });
+        // As the SDK writes it, without the workflow's name.
+        let failed = EventKind::StepFailed(crate::protocol::event::StepResultData {
+            step_name: step.name.clone(),
+            attempt: 1,
+            error: Some(self.wrap(&error.0)),
+            ..Default::default()
+        });
+        [
+            self.new_event(created, step.id.0.clone(), now),
+            self.new_event(failed, step.id.0.clone(), now),
+        ]
+    }
+
     /// Records the steps and waits the workflow never awaited, then ends the
     /// run with `end`.
     fn record_unawaited(&mut self, now: Timestamp, pass: Pass, end: NewEvent) -> Action {
@@ -1271,6 +1312,10 @@ impl OrchestratorDelivery {
             unawaited.push(self.new_event(kind, id.clone(), now));
         }
         for step in &pass.steps {
+            if step.input_error.is_some() {
+                unawaited.extend(self.failed_step_events(step, now));
+                continue;
+            }
             let input = self.wrap(&step.input.0);
             let kind = EventKind::StepCreated(StepCreatedData {
                 step_name: step.name.clone(),

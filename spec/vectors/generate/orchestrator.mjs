@@ -2305,3 +2305,48 @@ for (const [file, name, environment, creator] of [
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
 }
+
+// A step whose arguments failed to serialize is recorded as failed, as the
+// SDK's finalizeUnserializableStep records it, and the workflow takes its
+// error in the same delivery; a later orchestrator that finds the placeholder
+// input without the failure completes the failure instead of running it.
+const { unserializableStepInputPlaceholder } = await import(`${SDK}/@workflow/core/dist/runtime/unserializable-step.js`);
+const placeholderInput = b64(await ser.dehydrateStepArguments(unserializableStepInputPlaceholder(), RUN_ID, undefined, globalThis, false, true));
+const { formatSerializationError } = await import(`${SDK}/@workflow/core/dist/serialization/errors.js`);
+// The SerializationError the SDK fails such a step with.
+const argumentsError = async () => {
+  const { message, hint } = formatSerializationError('step arguments', undefined);
+  return stepErrorText(new errs.SerializationError(message, { hint }));
+};
+{
+  const [s] = idsOf('step');
+  const error = await argumentsError();
+  const v = new Vector('orchestrator-step-arguments-unserializable', "a step whose arguments failed to serialize is created with the SDK's placeholder input and failed, and the workflow takes its error", inlineStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command({ type: 'scheduleStep', name: STEP, input: '', inputError: b64(error) }, scheduled(s));
+  v.yield({ type: 'blocked' });
+  const created = newEvent('step_created', { stepName: STEP, workflowName: WORKFLOW, input: placeholderInput, inline: true, creatorMessageId: MSG }, s);
+  const failed = newEvent('step_failed', { stepName: STEP, attempt: 1, error: b64('devl' + error) }, s);
+  const [b] = v.effects(call.batch([created, failed], 2, 2));
+  v.reply(b, batchResult([event('step_created', created.data, NOW, s), event('step_failed', failed.data, NOW, s)], 3));
+  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(error) } }));
+  v.command(schedule(), scheduled(s));
+  completeRun(v, 4, 4);
+  v.write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/step-wait-creation.js finalizeUnserializableStep; runtime/unserializable-step.js`);
+}
+{
+  const [s] = idsOf('step');
+  const error = await argumentsError();
+  const created = event('step_created', { stepName: STEP, workflowName: WORKFLOW, input: placeholderInput, inline: true, creatorMessageId: MSG }, T0 + 60, s);
+  const v = new Vector('orchestrator-step-arguments-placeholder', "an orchestrator that finds a step's placeholder input without its failure fails the step with a SerializationError instead of running it", inlineStart());
+  read(v, {}, [runCreated(), runStarted(), created], 3);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + error) }, s), 3, 3);
+  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(error) } }));
+  v.command(schedule(), scheduled(s));
+  completeRun(v, 4, 4);
+  v.write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/step-executor.js isUnserializableStepInputPlaceholder`);
+}

@@ -501,6 +501,11 @@ pub enum Command {
         /// Whether the orchestrator may run the step itself.
         #[serde(default)]
         inline: InlinePolicy,
+        /// The `SerializationError` the step's arguments failed to
+        /// serialize with, as devalue text. The core then records the step
+        /// as failed with it, as the SDK does, and doesn't read `input`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_error: Option<EncodedValue>,
     },
     /// Declare a timer.
     Sleep {

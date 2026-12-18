@@ -226,6 +226,10 @@ type CommandScheduleStep struct {
 	Input EncodedValue `cbor:"input"`
 	// Whether the orchestrator may run the step itself.
 	Inline InlinePolicy `cbor:"inline,omitempty"`
+	// The `SerializationError` the step's arguments failed to
+	// serialize with, as devalue text. The core then records the step
+	// as failed with it, as the SDK does, and doesn't read `input`.
+	InputError EncodedValue `cbor:"inputError,omitempty"`
 }
 
 type CommandSleep struct {
@@ -2663,7 +2667,7 @@ var FieldKinds = map[string]map[string]string{
 	"AttrSetData":                     {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
 	"CommandCreateHook":               {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"CommandRateLimit":                {"expiresAt": "time"},
-	"CommandScheduleStep":             {"input": "bytes"},
+	"CommandScheduleStep":             {"input": "bytes", "inputError": "bytes"},
 	"CommandSetAttributes":            {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                    {"until": "time"},
 	"DeliveryInfo":                    {"createdAt": "time"},

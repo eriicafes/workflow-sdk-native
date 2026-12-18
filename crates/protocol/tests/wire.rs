@@ -292,6 +292,13 @@ fn worker_messages_round_trip() {
         name: "sendEmail".into(),
         input: EncodedValue(b"[]".to_vec()),
         inline: InlinePolicy::Never,
+        input_error: None,
+    });
+    round_trip(&Command::ScheduleStep {
+        name: "sendEmail".into(),
+        input: EncodedValue(Vec::new()),
+        inline: InlinePolicy::Auto,
+        input_error: Some(EncodedValue(b"[1]".to_vec())),
     });
     round_trip(&CommandReply::HookCreated {
         hook_id: HookId::from("hook_01J"),
