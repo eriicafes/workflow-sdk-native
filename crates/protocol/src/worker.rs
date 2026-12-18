@@ -253,8 +253,11 @@ pub struct RunInfo {
     /// The run's deployment.
     #[serde(default)]
     pub deployment_id: String,
-    /// The run's creation time.
-    pub created_at: Timestamp,
+    /// When the run started, which workflow and step code read as the run's
+    /// start (`workflowStartedAt`).
+    pub started_at: Timestamp,
+    /// The first run of the run's lineage, which step code reads.
+    pub root_run_id: RunId,
 }
 
 /// One thing that happened to the workflow. Each job carries `at`, the replay

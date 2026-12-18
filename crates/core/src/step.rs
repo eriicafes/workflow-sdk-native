@@ -8,7 +8,7 @@
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
-    Action, call_failed, iso_8601, redeliver_after, retry, wake_message, wrap_payload,
+    Action, call_failed, iso_8601, redeliver_after, retry, run_context, wake_message, wrap_payload,
 };
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
@@ -17,7 +17,7 @@ use crate::protocol::entities::Run;
 use crate::protocol::event::{
     Event, EventKind, NewEvent, RunFailedData, StepResultData, StepStartedData,
 };
-use crate::protocol::ids::StepId;
+use crate::protocol::ids::{RunId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::QueueMessage;
 use crate::protocol::status::Status;
@@ -71,6 +71,7 @@ enum State {
         attempt: u32,
         first_started_at: Option<Timestamp>,
         input: EncodedValue,
+        run: RunInfo,
     },
     /// Waiting for the SDK to run the step.
     Running { attempt: u32 },
@@ -216,17 +217,12 @@ impl StepDelivery {
                 attempt,
                 first_started_at,
                 input,
+                run,
             } => match results.next() {
                 Some(Ok(WorldResult::Event(result))) => {
-                    let run = self.run.as_ref().expect("the run was read");
                     self.state = State::Running { attempt };
                     Action::RunStep(Box::new(StepInvocation {
-                        run: RunInfo {
-                            run_id: run.run_id.clone(),
-                            workflow_name: run.workflow_name.clone(),
-                            deployment_id: run.deployment_id.clone(),
-                            created_at: run.created_at,
-                        },
+                        run,
                         step_id: self.step_id.clone(),
                         step_name: self.step_name.clone(),
                         input,
@@ -349,7 +345,7 @@ impl StepDelivery {
             Decision::Run {
                 attempt,
                 first_started_at,
-            } => self.begin(attempt, first_started_at),
+            } => self.begin(now, attempt, first_started_at),
         }
     }
 
@@ -438,7 +434,12 @@ impl StepDelivery {
     }
 
     /// Writes `step_started` for an attempt the log lets the delivery run.
-    fn begin(&mut self, attempt: u32, first_started_at: Option<Timestamp>) -> Action {
+    fn begin(
+        &mut self,
+        now: Timestamp,
+        attempt: u32,
+        first_started_at: Option<Timestamp>,
+    ) -> Action {
         // The step's input, from the event that created it: its step_created,
         // or an inline step's first step_started.
         let creation = self.step_events().find_map(|event| match &event.kind {
@@ -476,6 +477,7 @@ impl StepDelivery {
             attempt,
             first_started_at,
             input,
+            run: self.run_info(now),
         };
         Action::Effects(vec![self.create_event(
             event,
@@ -484,6 +486,20 @@ impl StepDelivery {
                 ..Default::default()
             },
         )])
+    }
+
+    /// Returns the run as step code sees it, as the Workflow SDK's step
+    /// handler builds it: its start is the run's `startedAt`, else `now`.
+    fn run_info(&self, now: Timestamp) -> RunInfo {
+        let run = self.run.as_ref().expect("the run was read");
+        let context = run_context(run);
+        RunInfo {
+            run_id: run.run_id.clone(),
+            workflow_name: run.workflow_name.clone(),
+            deployment_id: run.deployment_id.clone(),
+            started_at: context.started_at.unwrap_or(now),
+            root_run_id: RunId(context.root_run_id),
+        }
     }
 
     fn write_failure(&mut self, attempt: u32, error: Payload, after_step_body: bool) -> Action {

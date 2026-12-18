@@ -3245,18 +3245,22 @@
     "RunInfo": {
       "description": "What workflow code may read about its run.",
       "properties": {
-        "createdAt": {
-          "$ref": "#/$defs/Timestamp",
-          "description": "The run's creation time."
-        },
         "deploymentId": {
           "default": "",
           "description": "The run's deployment.",
           "type": "string"
         },
+        "rootRunId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The first run of the run's lineage, which step code reads."
+        },
         "runId": {
           "$ref": "#/$defs/RunId",
           "description": "The run's ID."
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the run started, which workflow and step code read as the run's\nstart (`workflowStartedAt`)."
         },
         "workflowName": {
           "description": "The run's workflow.",
@@ -3266,7 +3270,8 @@
       "required": [
         "runId",
         "workflowName",
-        "createdAt"
+        "startedAt",
+        "rootRunId"
       ],
       "type": "object"
     },

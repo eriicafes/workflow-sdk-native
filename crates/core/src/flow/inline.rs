@@ -11,7 +11,8 @@
 
 use std::collections::HashMap;
 
-use super::{FlowDelivery, State, carried_input, run_context, step_message_key};
+use super::{FlowDelivery, State, carried_input, step_message_key};
+use crate::delivery::run_context;
 use crate::delivery::{Action, retry};
 use crate::envelope;
 use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData};
@@ -19,7 +20,7 @@ use crate::protocol::ids::{EventId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::QueueMessage;
 use crate::protocol::time::{Millis, Timestamp};
-use crate::protocol::worker::{InlinePolicy, RunInfo, StepInvocation, StepOutcome};
+use crate::protocol::worker::{InlinePolicy, StepInvocation, StepOutcome};
 use crate::protocol::world::{WorldError, WorldResult};
 use crate::step::{
     AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries, not_registered,
@@ -267,14 +268,8 @@ impl FlowDelivery {
             .step_events(&run.id.0)
             .find(|event| matches!(event.kind, EventKind::StepStarted(_)))
             .map_or(self.start.now, |event| event.created_at);
-        let run_info = self.run();
         let invocation = StepInvocation {
-            run: RunInfo {
-                run_id: run_info.run_id.clone(),
-                workflow_name: run_info.workflow_name.clone(),
-                deployment_id: run_info.deployment_id.clone(),
-                created_at: run_info.created_at,
-            },
+            run: self.run_info(),
             step_id: run.id.clone(),
             step_name: run.name.clone(),
             input: run.input.clone(),

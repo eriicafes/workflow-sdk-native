@@ -187,7 +187,8 @@ fn worker_messages_round_trip() {
         run_id: RunId::from("wrun_01J"),
         workflow_name: "onboard".into(),
         deployment_id: String::new(),
-        created_at: Timestamp(10),
+        started_at: Timestamp(10),
+        root_run_id: RunId::from("wrun_01R"),
     };
     round_trip(&DeliveryStart {
         protocol_version: PROTOCOL_VERSION,

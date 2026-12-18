@@ -187,7 +187,10 @@ of a run overlap, the World refuses the later writer.
 7. Activate the workflow: `StartWorkflow` with the run's input, then a
    `ResolveStep` for each `step_completed` and `step_failed`, a
    `FireWait` for each `wait_completed`, and the hook jobs (see Hooks), in
-   log order.
+   log order. The activation's run carries the run's start, which workflow
+   code reads as `workflowStartedAt`: the run's `startedAt`, else its
+   `run_started`'s time, else the delivery's `now`; and its `rootRunId`, as
+   step messages carry it (see Step messages). Inline steps get the same.
    Commands are matched by the ULID of their correlation ID against the
    log's declarations: `step_created`, `wait_created`, `hook_created`,
    `hook_conflict`, and an inline step's first `step_started`.
@@ -514,7 +517,9 @@ knows them without the workflow.
    starting.
 5. Append `step_started` with the attempt (and `stepCreatedAt` on the first
    attempt), then `RunStep` with the recorded input, opened from its
-   envelope. `startedAt` is the first attempt's start.
+   envelope. `startedAt` is the first attempt's start. The step's run
+   carries the run's `startedAt`, or the delivery's `now` when the run has
+   none, and its `rootRunId`.
 6. Append the outcome the SDK returned:
    - `completed`: `step_completed` with the output;
    - `failed` and `fatal`: `step_failed` with the error;

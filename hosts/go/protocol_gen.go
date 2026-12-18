@@ -1377,8 +1377,11 @@ type RunInfo struct {
 	RunID RunID `cbor:"runId"`
 	// The run's workflow.
 	WorkflowName string `cbor:"workflowName"`
-	// The run's creation time.
-	CreatedAt Timestamp `cbor:"createdAt"`
+	// When the run started, which workflow and step code read as the run's
+	// start (`workflowStartedAt`).
+	StartedAt Timestamp `cbor:"startedAt"`
+	// The first run of the run's lineage, which step code reads.
+	RootRunID RunID `cbor:"rootRunId"`
 	// The run's deployment.
 	DeploymentID string `cbor:"deploymentId,omitempty"`
 }
@@ -2061,7 +2064,7 @@ var fieldKinds = map[string]map[string]string{
 	"RunCreatedData":                  {"input": "bytes", "startHook": "object:StartHook"},
 	"RunDispatchContext":              {"startedAt": "time"},
 	"RunFailedData":                   {"error": "bytes"},
-	"RunInfo":                         {"createdAt": "time"},
+	"RunInfo":                         {"startedAt": "time"},
 	"StartHook":                       {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"Step":                            {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
 	"StepCreatedData":                 {"input": "bytes"},

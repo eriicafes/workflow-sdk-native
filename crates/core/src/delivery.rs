@@ -12,7 +12,7 @@ use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use crate::flow::FlowDelivery;
 use crate::protocol::entities::Run;
 use crate::protocol::payload::Payload;
-use crate::protocol::queue::QueueMessage;
+use crate::protocol::queue::{QueueMessage, RunDispatchContext};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput,
@@ -310,6 +310,28 @@ fn next_name(next: &Next) -> &'static str {
         Next::Activate(_) => "activate",
         Next::RunStep(_) => "runStep",
         Next::Done { .. } => "done",
+    }
+}
+
+/// The attribute naming the first run of a run's lineage.
+const ROOT_RUN_ID_ATTRIBUTE: &str = "$rootRunId";
+
+/// Returns the identity a step message carries of its run, as the Workflow
+/// SDK's `runDispatchContext` builds it.
+pub(crate) fn run_context(run: &Run) -> RunDispatchContext {
+    RunDispatchContext {
+        deployment_id: run.deployment_id.clone(),
+        spec_version: if run.spec_version == 0 {
+            crate::protocol::SPEC_VERSION_LEGACY
+        } else {
+            run.spec_version
+        },
+        started_at: run.started_at,
+        root_run_id: run
+            .attributes
+            .get(ROOT_RUN_ID_ATTRIBUTE)
+            .cloned()
+            .unwrap_or_else(|| run.run_id.0.clone()),
     }
 }
 

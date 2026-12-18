@@ -16,7 +16,7 @@ mod inline;
 mod timers;
 
 use crate::affinity::{self, Guard};
-use crate::delivery::{Action, call_failed, iso_8601, retry, wrap_payload};
+use crate::delivery::{Action, call_failed, iso_8601, retry, run_context, wrap_payload};
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
 use crate::protocol::entities::Run;
@@ -24,11 +24,11 @@ use crate::protocol::event::{
     AttrSetData, Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData,
     StepStartedData, WaitCompletedData, WaitCreatedData,
 };
-use crate::protocol::ids::{EventId, StepId, WaitId};
+use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{
-    MAX_STEP_MESSAGE_INPUT_BYTES, QueueMessage, RunDispatchContext,
-    SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT, StepDispatchInput,
+    MAX_STEP_MESSAGE_INPUT_BYTES, QueueMessage, SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT,
+    StepDispatchInput,
 };
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
@@ -83,8 +83,6 @@ const HOOK_NOT_FOUND: &str = "hook_not_found";
 /// The World refused a `run_started` because another delivery started the
 /// run, which has not ended.
 const RUN_ALREADY_STARTED: &str = "run_already_started";
-/// The attribute naming the first run of a run's lineage.
-const ROOT_RUN_ID_ATTRIBUTE: &str = "$rootRunId";
 const MAX_BATCH_EVENTS: usize = 64;
 /// The most bytes one write of a flow's declarations holds, counting
 /// [`BATCH_EVENT_ALLOWANCE`] for each event besides its payload.
@@ -788,12 +786,7 @@ impl FlowDelivery {
             jobs.push(job);
         }
         let activation = Activation {
-            run: RunInfo {
-                run_id: run.run_id.clone(),
-                workflow_name: run.workflow_name.clone(),
-                deployment_id: run.deployment_id.clone(),
-                created_at: run.created_at,
-            },
+            run: self.run_info(),
             jobs,
         };
         self.pass = Some(Pass {
@@ -1396,6 +1389,31 @@ impl FlowDelivery {
         self.run.as_ref().expect("the run was read")
     }
 
+    /// Returns the run as workflow and step code see it. Its start is the
+    /// run's `startedAt`, else its `run_started`, else the delivery's start,
+    /// as the Workflow SDK's flow takes it.
+    fn run_info(&self) -> RunInfo {
+        let run = self.run();
+        let context = run_context(run);
+        let started_at = context
+            .started_at
+            .or_else(|| {
+                self.log
+                    .events
+                    .iter()
+                    .find(|event| matches!(event.kind, EventKind::RunStarted(_)))
+                    .map(|event| event.created_at)
+            })
+            .unwrap_or(self.start.now);
+        RunInfo {
+            run_id: run.run_id.clone(),
+            workflow_name: run.workflow_name.clone(),
+            deployment_id: run.deployment_id.clone(),
+            started_at,
+            root_run_id: RunId(context.root_run_id),
+        }
+    }
+
     fn message_id(&self) -> String {
         self.start
             .message
@@ -1611,25 +1629,6 @@ pub(super) fn carried_input(run: &Run, input: Option<&Payload>) -> Option<StepDi
         .map(|input| StepDispatchInput {
             input: input.clone(),
         })
-}
-
-/// Returns the identity a step message carries of its run, as the Workflow
-/// SDK's `runDispatchContext` builds it.
-pub fn run_context(run: &Run) -> RunDispatchContext {
-    RunDispatchContext {
-        deployment_id: run.deployment_id.clone(),
-        spec_version: if run.spec_version == 0 {
-            crate::protocol::SPEC_VERSION_LEGACY
-        } else {
-            run.spec_version
-        },
-        started_at: run.started_at,
-        root_run_id: run
-            .attributes
-            .get(ROOT_RUN_ID_ATTRIBUTE)
-            .cloned()
-            .unwrap_or_else(|| run.run_id.0.clone()),
-    }
 }
 
 fn event_type_name(kind: &EventKind) -> &'static str {
