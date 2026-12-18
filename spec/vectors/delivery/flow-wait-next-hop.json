@@ -34,6 +34,9 @@
         }
       ]
     },
+    "limits": {
+      "maxInlineSteps": 0
+    },
     "capabilities": {
       "maxQueueDelay": 3600000
     }

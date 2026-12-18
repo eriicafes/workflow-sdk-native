@@ -247,9 +247,22 @@ impl StepDelivery {
         let State::Running { attempt } = self.state else {
             unreachable!("only a running step completes");
         };
-        match outcome {
-            StepOutcome::Completed { output } => {
-                let result = self.wrap(&output.0);
+        let message_created_at = self
+            .start
+            .message
+            .delivery
+            .as_ref()
+            .and_then(|delivery| delivery.created_at);
+        match attempt_result(
+            &self.step_name,
+            attempt,
+            self.max_retries,
+            now,
+            message_created_at,
+            outcome,
+        ) {
+            AttemptResult::Completed(output) => {
+                let result = self.wrap(&output);
                 let run = self.run.as_ref().expect("the run was read");
                 let data = StepResultData {
                     step_name: self.step_name.clone(),
@@ -259,35 +272,12 @@ impl StepDelivery {
                 };
                 self.write_outcome(EventKind::StepCompleted(data), false, DeliveryOutcome::Ack)
             }
-            StepOutcome::Failed {
-                error,
-                message,
-                fatal,
-                retry_after,
-            } => {
-                if fatal {
-                    let error = self.wrap(&error.0);
-                    return self.write_failure(attempt, error, true);
-                }
-                let retries = self.max_retries;
-                if attempt > retries {
-                    let message = format!(
-                        "Step \"{}\" failed after {retries} {}: {message}",
-                        self.step_name,
-                        if retries == 1 { "retry" } else { "retries" }
-                    );
-                    return self.write_wrapped_failure(attempt, message, &error);
-                }
-                let retry_at = retry_after.unwrap_or(Timestamp(now.0 + DEFAULT_RETRY_DELAY));
-                if self.retry_outlives_message(retry_at) {
-                    let message = format!(
-                        "Step \"{}\" could not be retried: its next attempt at {} is past the retention of its queue message: {message}",
-                        self.step_name,
-                        iso_8601(retry_at)
-                    );
-                    return self.write_wrapped_failure(attempt, message, &error);
-                }
-                let error = self.wrap(&error.0);
+            AttemptResult::Failed(error) => {
+                let error = self.wrap(&error);
+                self.write_failure(attempt, error, true)
+            }
+            AttemptResult::Retrying { error, retry_at } => {
+                let error = self.wrap(&error);
                 let data = StepResultData {
                     step_name: self.step_name.clone(),
                     attempt,
@@ -357,21 +347,9 @@ impl StepDelivery {
         let attempt = starts + 1;
         let retries = self.max_retries;
         if attempt > retries + 1 {
-            let mut message = format!(
-                "Step \"{}\" exceeded max retries ({retries} {})",
-                self.step_name,
-                if retries == 1 { "retry" } else { "retries" }
-            );
-            if let Some(started_at) = last_started_at {
-                message.push_str(&format!(
-                    ": attempt {} started at {} and never recorded a result. The invocation running it likely crashed, ran out of memory, hit its timeout, or was stopped before it could record the result. Check that invocation's logs for the cause.",
-                    attempt - 1,
-                    iso_8601(started_at)
-                ));
-            }
             return Decision::Fail {
                 attempt,
-                error: ErrorRecord::typed("FatalError", message),
+                error: exceeded_retries(&self.step_name, retries, attempt, last_started_at),
             };
         }
         let deliveries = self
@@ -436,15 +414,7 @@ impl StepDelivery {
             ));
         };
         if !self.registered {
-            let message = format!(
-                "Step \"{}\" is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.",
-                self.step_name
-            );
-            let error = self.wrap(
-                ErrorRecord::typed("FatalError", message)
-                    .to_devalue()
-                    .as_bytes(),
-            );
+            let error = self.wrap(not_registered(&self.step_name).to_devalue().as_bytes());
             return self.write_failure(attempt, error, false);
         }
         let input = match envelope::open(&input.0, self.keys.as_ref()) {
@@ -473,22 +443,6 @@ impl StepDelivery {
                 ..Default::default()
             },
         )])
-    }
-
-    /// Writes a `step_failed` whose error is the core's own, with the step's
-    /// error as its cause.
-    fn write_wrapped_failure(
-        &mut self,
-        attempt: u32,
-        message: String,
-        error: &EncodedValue,
-    ) -> Action {
-        let mut record = ErrorRecord::typed("FatalError", message);
-        if let Ok(cause) = Spliceable::parse(&error.0) {
-            record = record.with_encoded_cause(cause);
-        }
-        let error = self.wrap(record.to_devalue().as_bytes());
-        self.write_failure(attempt, error, true)
     }
 
     fn write_failure(&mut self, attempt: u32, error: Payload, after_step_body: bool) -> Action {
@@ -533,26 +487,6 @@ impl StepDelivery {
         Action::Effects(vec![call])
     }
 
-    /// Reports that a retry at `retry_at` would be due after the step's
-    /// queue message expires.
-    fn retry_outlives_message(&self, retry_at: Timestamp) -> bool {
-        let Some(created_at) = self
-            .start
-            .message
-            .delivery
-            .as_ref()
-            .and_then(|delivery| delivery.created_at)
-        else {
-            return false;
-        };
-        let retention = if self.max_retries > 0 {
-            RETENTION_WITH_RETRIES
-        } else {
-            RETENTION_WITHOUT_RETRIES
-        };
-        retry_at.0 > created_at.0 + retention - RETRY_EXPIRY_SLACK
-    }
-
     /// Wraps devalue text in the run's envelope.
     fn wrap(&mut self, text: &[u8]) -> Payload {
         let run = self.run.as_ref().expect("the run was read");
@@ -589,4 +523,113 @@ impl StepDelivery {
             options,
         })
     }
+}
+
+/// What an attempt's outcome records.
+pub(crate) enum AttemptResult {
+    /// `step_completed` with the step's output.
+    Completed(Vec<u8>),
+    /// `step_failed` with the error: the step's own when it is fatal, and
+    /// otherwise the core's, with the step's error as its cause.
+    Failed(Vec<u8>),
+    /// `step_retrying` with the step's error, due again at `retry_at`.
+    Retrying { error: Vec<u8>, retry_at: Timestamp },
+}
+
+/// Decides what an attempt's outcome records, as the Workflow SDK's step
+/// executor does: a failure retries while the step has retries left and its
+/// retry is due before the message carrying it, sent at
+/// `message_created_at`, expires.
+pub(crate) fn attempt_result(
+    step_name: &str,
+    attempt: u32,
+    max_retries: u32,
+    now: Timestamp,
+    message_created_at: Option<Timestamp>,
+    outcome: StepOutcome,
+) -> AttemptResult {
+    let (error, message, retry_after) = match outcome {
+        StepOutcome::Completed { output } => return AttemptResult::Completed(output.0),
+        StepOutcome::Failed { error, fatal, .. } if fatal => {
+            return AttemptResult::Failed(error.0);
+        }
+        StepOutcome::Failed {
+            error,
+            message,
+            retry_after,
+            ..
+        } => (error, message, retry_after),
+    };
+    if attempt > max_retries {
+        let message = format!(
+            "Step \"{step_name}\" failed after {max_retries} {}: {message}",
+            retries_word(max_retries)
+        );
+        return AttemptResult::Failed(wrapped(message, &error));
+    }
+    let retry_at = retry_after.unwrap_or(Timestamp(now.0 + DEFAULT_RETRY_DELAY));
+    let retention = if max_retries > 0 {
+        RETENTION_WITH_RETRIES
+    } else {
+        RETENTION_WITHOUT_RETRIES
+    };
+    if message_created_at
+        .is_some_and(|created_at| retry_at.0 > created_at.0 + retention - RETRY_EXPIRY_SLACK)
+    {
+        let message = format!(
+            "Step \"{step_name}\" could not be retried: its next attempt at {} is past the retention of its queue message: {message}",
+            iso_8601(retry_at)
+        );
+        return AttemptResult::Failed(wrapped(message, &error));
+    }
+    AttemptResult::Retrying {
+        error: error.0,
+        retry_at,
+    }
+}
+
+/// The error of a step started more times than its retries allow; the last
+/// start, when there is one, never recorded a result.
+pub(crate) fn exceeded_retries(
+    step_name: &str,
+    max_retries: u32,
+    attempt: u32,
+    last_started_at: Option<Timestamp>,
+) -> ErrorRecord {
+    let mut message = format!(
+        "Step \"{step_name}\" exceeded max retries ({max_retries} {})",
+        retries_word(max_retries)
+    );
+    if let Some(started_at) = last_started_at {
+        message.push_str(&format!(
+            ": attempt {} started at {} and never recorded a result. The invocation running it likely crashed, ran out of memory, hit its timeout, or was stopped before it could record the result. Check that invocation's logs for the cause.",
+            attempt - 1,
+            iso_8601(started_at)
+        ));
+    }
+    ErrorRecord::typed("FatalError", message)
+}
+
+/// The error of a step the deployment does not have.
+pub(crate) fn not_registered(step_name: &str) -> ErrorRecord {
+    ErrorRecord::typed(
+        "FatalError",
+        format!(
+            "Step \"{step_name}\" is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment."
+        ),
+    )
+}
+
+/// Returns the devalue text of a `FatalError` with `message` and the step's
+/// error as its cause.
+fn wrapped(message: String, error: &EncodedValue) -> Vec<u8> {
+    let mut record = ErrorRecord::typed("FatalError", message);
+    if let Ok(cause) = Spliceable::parse(&error.0) {
+        record = record.with_encoded_cause(cause);
+    }
+    record.to_devalue().into_bytes()
+}
+
+fn retries_word(retries: u32) -> &'static str {
+    if retries == 1 { "retry" } else { "retries" }
 }

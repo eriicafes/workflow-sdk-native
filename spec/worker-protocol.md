@@ -180,15 +180,18 @@ of a run overlap, the World refuses the later writer.
 7. When it yields `Blocked`:
    1. Record the hooks (see Hooks). When a new hook's token was taken, go
       back to step 5 and replay again, so the workflow sees the conflict.
-   2. Append the new steps' `step_created`, then the new waits'
-      `wait_created`, in-band, in batches of at most 64 events and 512 KiB
-      (counting 1 KiB for each event besides its input).
-   3. Queue a message for each new step (`queue.queueBatch`, 16 at a time),
-      keyed by the step's ID and the FNV-1a hash of its name's UTF-16 units,
-      kept 7 days, or 1 day for a step without retries. A redelivered flow
-      (`deliveryCount` above 1) also queues again, marked `stepResent`, the
-      steps created in the last 23 hours that haven't started.
-   4. When a wait is due by now, such as one created already due, go back
+   2. Append the new steps' `step_created`, or an inline step's first
+      `step_started`, then the new waits' `wait_created`, in-band, in
+      batches of at most 64 events and 512 KiB (counting 1 KiB for each
+      event besides its input).
+   3. Queue a message for each new step that doesn't run inline
+      (`queue.queueBatch`, 16 at a time), keyed by the step's ID and the
+      FNV-1a hash of its name's UTF-16 units, kept 7 days, or 1 day for a
+      step without retries. Steps owed a message again are queued with them
+      (see Step messages).
+   4. Run the inline steps (see Inline steps), one attempt at a time,
+      replaying from step 5 after each result is written.
+   5. When a wait is due by now, such as one created already due, go back
       to step 5 and replay again. Otherwise arm the timers the delivery owns
       and end with `Ack`.
 8. When it yields `Completed` or `Failed`, append `run_completed` or
@@ -204,22 +207,47 @@ another flow wrote first (`in_band_superseded`), the delivery ends with
 ended (`run_expired`) ends it with `Ack`, and any other failed call with
 `Retry`.
 
-Inline steps and the run-level rules (deployment affinity, spec
-version checks, maximum events, the replay budget) are not in the core yet;
-until they are, every new step is queued.
+The run-level rules (deployment affinity, spec version checks, maximum
+events, the replay budget) are not in the core yet.
 
 ### Inline steps
 
-A flow may run new steps itself instead of queueing them, within
-`Limits.maxInlineSteps` and `maxInlineStepsDuration`. An inline step's first
-`step_started` creates it, with no `step_created`. The core sends
-`RunStep{inline: true}` with the input as recorded, writes the result, and
-activates the workflow again with the `ResolveStep`.
+A flow runs a new step itself instead of queueing it when the step's
+`inline` policy is `always`, or when it is `auto` and a slot is free: the
+flow has `Limits.maxInlineSteps` slots (3 by default, at most 16), less the
+open steps it could run and the steps it queues in the same pass, and only
+until `maxInlineStepsDuration` (2 minutes by default) has passed since the
+delivery began. `never` always queues.
 
-`runAheadDepth` lets the core hand results to the workflow before their
-writes land. An inline attempt that fails with a retry hands the step to step
-deliveries for good. A flow that finds an inline attempt started without a
-result (its delivery stopped) runs the next attempt.
+An inline step's first `step_started{attempt: 1, inline: true}`, with its
+name, workflow and input, creates it, in the batch with the pass's other
+declarations; there is no `step_created`. The core sends `RunStep{inline:
+true}` and writes the outcome as a step delivery does (see Step
+deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
+`step_retrying` with the flow's message ID as `creatorMessageId`. After each
+write the flow replays, so the workflow takes the result in the same
+delivery. A retry hands the step to step deliveries for good: the flow queues
+its next attempt's message, `notBefore` the retry time.
+
+A step the log shows started inline, without a result and never retried (a
+stopped delivery left it), runs again in the next flow: the core writes its
+next `step_started` and runs that attempt. Each step runs at most once per
+delivery.
+
+### Step messages
+
+A flow queues a step's message again when its own message may have been
+lost. Each new step's message is queued once. On a redelivered flow
+(`deliveryCount` other than 1) the core also queues, marked `stepResent`:
+
+- steps not run inline that were created in the last 23 hours and haven't
+  started;
+- inline steps whose last event is a `step_retrying` with a
+  `creatorMessageId`, retried in the last 23 hours;
+
+with `stepAttempt` the attempt after the last start, and `stepCreatedAt`
+for steps created with `step_created`. A recovery flow queues every step
+that is neither finished nor running inline.
 
 ### Waits
 
@@ -413,6 +441,9 @@ bytes differ where the SDK would have shared equal strings between the two.
 - **Step deliveries and run-level rules.** Deployment affinity for step
   messages and the lock rule (a retry after a held lock's lease passed fails
   with `LockLostError`) are not in the core yet. Locks are spec version 11.
+- **Run-ahead.** The SDK's `runAheadDepth` hands inline results to the
+  workflow before their writes land. The core writes each result before it
+  replays.
 - **Error stacks.** The SDK writes a stack on the errors it makes, and gives
   the wrapper of a step's last failure the step error's stack. The core
   writes none.

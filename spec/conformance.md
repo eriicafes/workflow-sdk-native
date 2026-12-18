@@ -194,3 +194,13 @@ once its vectors are converted.
 | go-workflow `runtime_test.go` `TestResumeHookReportsARecordedPayloadItCouldNotQueue` | Resuming a hook is a client call, not a delivery. |
 | go-workflow `runtime_test.go` `TestDeploymentAffinityAddressesHookResumesToTheRunsDeployment` | The same, addressed to the run's deployment. |
 | go-workflow `runtime_test.go` `TestFirstDeliveryOfAStartHookCandidateTheWorldDidNotAdmit` | A first delivery that creates its run from the message is not in the core. |
+
+### Inline steps
+
+| Test | Why |
+|---|---|
+| go-workflow `durable_inline_step_test.go` `TestInlineStepsRecordLatencyTelemetryOnTheirFinalEvent` | Step telemetry is not written yet. |
+| go-workflow `durable_inline_step_test.go` `TestFlowWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog`, `TestFlowWaitingOnAnInlineStepPollsTheLogWithoutAPush` | Waiting on another delivery's inline step is go-workflow's own; the core runs an open inline step again. |
+| go-workflow `runtime_test.go` `TestFlowStopsRunningStepsInlineHalfwayToItsDeadline` | Delivery deadlines are go-workflow's own; the core uses `maxInlineStepsDuration`. |
+| go-workflow `runtime_test.go` `TestRunCanCancelItselfThroughAnInlineStep` | Cancellation in the core is a later topic. |
+| go-workflow `worlds/local` `recovery_test.go` `TestRecoveryReleasesOrphanedInlineSteps`, `sdk_recovery_test.go` `TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun` | Recovery deliveries are part of the run-level rules. |

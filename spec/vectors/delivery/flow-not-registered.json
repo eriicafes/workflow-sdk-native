@@ -19,6 +19,9 @@
     "registry": {
       "workflows": [],
       "steps": []
+    },
+    "limits": {
+      "maxInlineSteps": 0
     }
   },
   "script": [

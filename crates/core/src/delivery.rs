@@ -150,9 +150,8 @@ impl Delivery {
             (HostInput::StepCompleted { outcome }, Action::RunStep(_)) => {
                 let action = match &mut self.machine {
                     Machine::Step(step) => step.on_step(self.now, outcome),
-                    Machine::Flow(_) | Machine::Done => {
-                        unreachable!("only a step delivery runs steps")
-                    }
+                    Machine::Flow(flow) => flow.on_step(self.now, outcome),
+                    Machine::Done => unreachable!("a done machine runs no steps"),
                 };
                 self.enter(action);
                 Ok(())

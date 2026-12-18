@@ -8,9 +8,10 @@
 //! are in-band, fenced by the run's in-band count, so of two overlapping
 //! flows only one writes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 mod hooks;
+mod inline;
 mod timers;
 
 use crate::delivery::{Action, call_failed, iso_8601, retry, wrap_payload};
@@ -18,7 +19,7 @@ use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::ErrorRecord;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
-    Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData,
+    Event, EventKind, NewEvent, RunCompletedData, RunFailedData, StepCreatedData, StepStartedData,
     WaitCompletedData, WaitCreatedData,
 };
 use crate::protocol::ids::{EventId, StepId, WaitId};
@@ -27,15 +28,17 @@ use crate::protocol::queue::QueueMessage;
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
-    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, RunInfo, WorkflowYield,
+    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, Job, RunInfo,
+    WorkflowYield,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
     EventsListInput, WorldCall, WorldError, WorldResult,
 };
 use crate::seed::{RunSeed, run_created_at};
-use crate::step::DEFAULT_MAX_RETRIES;
 use hooks::{HookOptions, HookWrites, PassHook};
+use inline::InlineRun;
+pub use inline::{DEFAULT_MAX_INLINE_STEPS, DEFAULT_MAX_INLINE_STEPS_DURATION};
 use timers::OpenWait;
 
 /// How many replays a delivery makes after its replay diverged before it
@@ -54,11 +57,6 @@ const BATCH_EVENT_ALLOWANCE: usize = 1024;
 const MAX_RANDOM_DRAWS: u32 = 1 << 16;
 /// The most step messages one `queue.queueBatch` carries.
 const QUEUE_BATCH_SIZE: usize = 16;
-const DAY: u64 = 24 * 60 * 60 * 1000;
-/// How long the message of a step that may retry lives, and of one that may
-/// not.
-const STEP_RETENTION: Millis = Millis(7 * DAY);
-const STEP_RETENTION_ONCE: Millis = Millis(DAY);
 /// How old a step's last send may be for a flow to send its message again:
 /// inside the day every World deduplicates a step's message key for.
 const RESEND_MAX_AGE: i64 = 23 * 60 * 60 * 1000;
@@ -87,6 +85,10 @@ pub(crate) struct FlowDelivery {
     /// The waits the message asks to complete before they are due, until
     /// the delivery completes them.
     wake_up: HashSet<String>,
+    /// The inline steps whose attempts the delivery ran or queued.
+    ran_inline: HashSet<String>,
+    /// The inline attempts the delivery runs next, in order.
+    inline_queue: VecDeque<InlineRun>,
     state: State,
 }
 
@@ -117,6 +119,16 @@ enum State {
     Declare { rest: Vec<Vec<NewEvent>> },
     /// Waiting for the step messages to queue.
     QueueSteps,
+    /// Waiting for an inline attempt's `step_started`.
+    StartInline(Box<InlineRun>),
+    /// Waiting for the SDK to run an inline attempt.
+    RunningInline(Box<InlineRun>),
+    /// Waiting for an inline attempt's outcome; `handoff` is the step's
+    /// message to its next attempt, when it retries.
+    InlineOutcome { handoff: Option<Box<QueueMessage>> },
+    /// Waiting for the message that hands a retried inline step to step
+    /// deliveries.
+    HandOff,
     /// Waiting for the timers queued as the delivery ends.
     ArmTimers,
     /// Waiting for a write of the steps the workflow never awaited; `rest`
@@ -149,6 +161,7 @@ struct PendingStep {
     id: StepId,
     name: String,
     input: EncodedValue,
+    inline: InlinePolicy,
 }
 
 #[derive(Clone)]
@@ -192,6 +205,8 @@ impl FlowDelivery {
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
             wake_up: start.message.complete_waits.iter().cloned().collect(),
+            ran_inline: HashSet::new(),
+            inline_queue: VecDeque::new(),
             state: State::ReadRun,
             start,
         };
@@ -325,7 +340,16 @@ impl FlowDelivery {
                 Action::Effects(vec![call])
             }
             State::QueueSteps => match timers::queued(results) {
-                Ok(()) => self.after_pass(now),
+                Ok(()) => self.next_inline(now),
+                Err(action) => action,
+            },
+            State::StartInline(run) => self.inline_started(*run, results.next()),
+            State::RunningInline(_) => unreachable!("an inline step waits for the SDK"),
+            State::InlineOutcome { handoff } => {
+                self.inline_written(now, handoff.map(|message| *message), results.next())
+            }
+            State::HandOff => match timers::queued(results) {
+                Ok(()) => self.begin_pass(now),
                 Err(action) => action,
             },
             State::RecordUnawaited { mut rest, end } => {
@@ -381,7 +405,11 @@ impl FlowDelivery {
         };
         let pass = self.pass.as_mut().expect("a replaying flow has a pass");
         match command {
-            Command::ScheduleStep { name, input, .. } => {
+            Command::ScheduleStep {
+                name,
+                input,
+                inline,
+            } => {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
                 let id = StepId(format!("step_{ulid}"));
                 pass.reached.insert(ulid.clone());
@@ -390,6 +418,7 @@ impl FlowDelivery {
                         id: id.clone(),
                         name,
                         input,
+                        inline,
                     });
                     return Ok(CommandReply::StepScheduled { step_id: id });
                 };
@@ -612,17 +641,43 @@ impl FlowDelivery {
     /// Records the steps and waits the workflow declared, then queues the
     /// steps' messages.
     fn declare_steps(&mut self, now: Timestamp, pass: Pass) -> Action {
+        let policies: Vec<InlinePolicy> = pass.steps.iter().map(|step| step.inline).collect();
+        let inline = self.plan_inline(now, &policies);
         let mut events = Vec::new();
-        for step in &pass.steps {
+        for (step, inline) in pass.steps.iter().zip(inline) {
             let input = self.wrap(&step.input.0);
-            let kind = EventKind::StepCreated(StepCreatedData {
-                step_name: step.name.clone(),
-                workflow_name: self.run().workflow_name.clone(),
-                input,
-                inline: false,
-                creator_message_id: self.message_id(),
-            });
+            let workflow_name = self.run().workflow_name.clone();
+            let kind = if inline {
+                // An inline step's first start creates it, and the flow runs
+                // the attempt.
+                self.ran_inline.insert(step.id.0.clone());
+                self.inline_queue.push_back(InlineRun {
+                    id: step.id.clone(),
+                    name: step.name.clone(),
+                    attempt: 1,
+                    started: true,
+                    input: step.input.clone(),
+                });
+                EventKind::StepStarted(StepStartedData {
+                    step_name: step.name.clone(),
+                    attempt: 1,
+                    workflow_name,
+                    input: Some(input),
+                    inline: true,
+                })
+            } else {
+                EventKind::StepCreated(StepCreatedData {
+                    step_name: step.name.clone(),
+                    workflow_name,
+                    input,
+                    inline: false,
+                    creator_message_id: self.message_id(),
+                })
+            };
             events.push(self.new_event(kind, step.id.0.clone(), now));
+        }
+        if let Err(action) = self.queue_open_inline() {
+            return action;
         }
         for (id, resume_at) in &pass.waits {
             let kind = EventKind::WaitCreated(WaitCreatedData {
@@ -670,7 +725,7 @@ impl FlowDelivery {
             })
             .collect();
         if messages.is_empty() {
-            return self.after_pass(now);
+            return self.next_inline(now);
         }
         let calls = messages
             .chunks(QUEUE_BATCH_SIZE)
@@ -683,92 +738,76 @@ impl FlowDelivery {
     }
 
     /// Returns the messages of the steps that run from step deliveries and
-    /// have not started: those this delivery created, and on a redelivery
-    /// any created within [`RESEND_MAX_AGE`], whose message a delivery that
-    /// stopped may not have queued. Every send of a step's message has the
-    /// same key, so a World that deduplicates stores one.
+    /// that a delivery of this flow may owe, as the Workflow SDK sends them:
+    /// those this delivery created; on a redelivery, those created within
+    /// [`RESEND_MAX_AGE`] that haven't started, and inline steps a flow's
+    /// retry handed over within it that haven't started again; and on a
+    /// recovery, every step without a result that runs from its own message.
+    /// Every send of a step's message has the same key, so a World that
+    /// deduplicates stores one.
     fn owed_messages(&self, now: Timestamp) -> Vec<QueueMessage> {
         let message_id = self.message_id();
-        let redelivery = self
-            .start
-            .message
-            .delivery
-            .as_ref()
-            .is_some_and(|delivery| delivery.delivery_count > 1);
-        struct Owed {
-            name: String,
-            created_at: Timestamp,
-            own: bool,
-            started: bool,
-            finished: bool,
-        }
-        let mut order = Vec::new();
-        let mut steps: HashMap<&str, Owed> = HashMap::new();
-        for event in &self.log.events {
-            let id = event.correlation_id.as_str();
-            match &event.kind {
-                EventKind::StepCreated(data) if !data.inline && !steps.contains_key(id) => {
-                    order.push(id);
-                    steps.insert(
-                        id,
-                        Owed {
-                            name: data.step_name.clone(),
-                            created_at: event.created_at,
-                            own: !message_id.is_empty() && data.creator_message_id == message_id,
-                            started: false,
-                            finished: false,
-                        },
-                    );
-                }
-                EventKind::StepStarted(_) => {
-                    if let Some(step) = steps.get_mut(id) {
-                        step.started = true;
-                    }
-                }
-                EventKind::StepCompleted(_) | EventKind::StepFailed(_) => {
-                    if let Some(step) = steps.get_mut(id) {
-                        step.finished = true;
-                    }
-                }
-                _ => {}
-            }
-        }
+        let recovery = self.start.message.recovery;
+        let redelivery = recovery
+            || self
+                .start
+                .message
+                .delivery
+                .as_ref()
+                .is_none_or(|delivery| delivery.delivery_count != 1);
         let run = self.run();
-        order
+        inline::log_steps(&self.log.events)
             .into_iter()
-            .filter_map(|id| {
-                let step = &steps[id];
-                let sent = step.own || redelivery && now.0 - step.created_at.0 < RESEND_MAX_AGE;
-                if step.started || step.finished || !sent {
+            .filter_map(|step| {
+                if step.terminal {
                     return None;
                 }
-                let max_retries = self
-                    .start
-                    .registry
-                    .steps
-                    .iter()
-                    .find(|registered| registered.name == step.name)
-                    .and_then(|registered| registered.max_retries)
-                    .unwrap_or(DEFAULT_MAX_RETRIES);
+                let own = !step.inline
+                    && step.starts == 0
+                    && !message_id.is_empty()
+                    && self.own_creation(step.id, &message_id);
+                let resent = if recovery {
+                    !step.inline || step.retried
+                } else if !redelivery {
+                    false
+                } else {
+                    let sent_at = if !step.inline {
+                        (step.starts == 0).then_some(step.creation_time)
+                    } else {
+                        step.retrying
+                            .filter(|(_, creator)| !creator.is_empty())
+                            .map(|(at, _)| at)
+                    };
+                    sent_at.is_some_and(|at| now.0 - at.0 < RESEND_MAX_AGE)
+                };
+                if !own && !resent {
+                    return None;
+                }
+                let attempt = step.starts + 1;
                 Some(QueueMessage {
                     run_id: run.run_id.clone(),
                     workflow_name: run.workflow_name.clone(),
                     deployment_id: run.deployment_id.clone(),
                     run_spec_version: crate::protocol::SPEC_VERSION,
-                    step_id: Some(StepId(id.to_owned())),
-                    step_name: step.name.clone(),
-                    step_resent: !step.own,
-                    step_created_at: Some(step.created_at),
-                    idempotency_key: step_message_key(id, &step.name),
-                    retention: Some(if max_retries == 0 {
-                        STEP_RETENTION_ONCE
-                    } else {
-                        STEP_RETENTION
-                    }),
+                    step_id: Some(StepId(step.id.to_owned())),
+                    step_name: step.name.to_owned(),
+                    step_attempt: (attempt > 1).then_some(attempt),
+                    step_resent: !own,
+                    step_created_at: step.created_at,
+                    idempotency_key: step_message_key(step.id, step.name),
+                    retention: Some(inline::step_retention(self.max_retries(step.name))),
                     ..Default::default()
                 })
             })
             .collect()
+    }
+
+    /// Reports whether this flow's message created a step.
+    fn own_creation(&self, id: &str, message_id: &str) -> bool {
+        self.log.events.iter().any(|event| {
+            event.correlation_id == id
+                && matches!(&event.kind, EventKind::StepCreated(data) if data.creator_message_id == message_id)
+        })
     }
 
     /// Ends the run with `end`, recording first the hooks, steps and waits

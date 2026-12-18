@@ -29,6 +29,9 @@
           "maxRetries": 2
         }
       ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
     }
   },
   "script": [
