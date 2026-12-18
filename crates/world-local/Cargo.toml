@@ -4,7 +4,7 @@ description = "The Workflow SDK's Local World (`@workflow/world-local`): runs st
 version.workspace = true
 edition.workspace = true
 # Let chains.
-rust-version = "1.88"
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

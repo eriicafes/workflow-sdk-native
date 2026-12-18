@@ -4,7 +4,7 @@ description = "The attribute macros of workflow-sdk-rs: #[workflow], #[step] and
 version.workspace = true
 edition.workspace = true
 # Let chains.
-rust-version = "1.88"
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 

@@ -251,10 +251,10 @@ impl OrchestratorDelivery {
         }
         Ok(match &event.kind {
             EventKind::HookReceived(data) => {
-                if let Some(resume) = &event.resume_id {
-                    if !resumes.insert((hook_id.0.clone(), resume.clone())) {
-                        return Ok(None);
-                    }
+                if let Some(resume) = &event.resume_id
+                    && !resumes.insert((hook_id.0.clone(), resume.clone()))
+                {
+                    return Ok(None);
                 }
                 let payload = match &data.payload {
                     Some(payload) => match envelope::open(&payload.0, self.keys.as_ref()) {
@@ -550,18 +550,18 @@ impl OrchestratorDelivery {
                     break;
                 }
             };
-            if let Some(recorded) = recorded.filter(|recorded| !recorded.is_empty()) {
-                if recorded != token {
-                    found = Some((
-                        at,
-                        format!(
-                            "Replay divergence: hook event {} for {} belongs to token \"{recorded}\", but the current hook consumer expects \"{token}\"",
-                            event_type_name(&event.kind),
-                            id.0
-                        ),
-                    ));
-                    break;
-                }
+            if let Some(recorded) = recorded.filter(|recorded| !recorded.is_empty())
+                && recorded != token
+            {
+                found = Some((
+                    at,
+                    format!(
+                        "Replay divergence: hook event {} for {} belongs to token \"{recorded}\", but the current hook consumer expects \"{token}\"",
+                        event_type_name(&event.kind),
+                        id.0
+                    ),
+                ));
+                break;
             }
             if matches!(event.kind, EventKind::HookDisposed(_)) {
                 break;

@@ -210,24 +210,25 @@ impl SimWorld {
 
         // Resilient start: a run_started carrying the run's data creates a run
         // whose run_created never landed.
-        if let (EventKind::RunStarted(Some(seed)), None) = (&kind, &current_run) {
-            if !seed.deployment_id.is_empty() && !seed.workflow_name.is_empty() {
-                let synthetic = Event {
-                    kind: EventKind::RunCreated(RunCreatedData {
-                        deployment_id: seed.deployment_id.clone(),
-                        workflow_name: seed.workflow_name.clone(),
-                        input: seed.input.clone(),
-                        execution_context: seed.execution_context.clone(),
-                        attributes: seed.attributes.clone(),
-                        encryption_public_key: seed.encryption_public_key.clone(),
-                        ..RunCreatedData::default()
-                    }),
-                    ..event(run_id, position.clone(), spec_version)
-                };
-                current_run = self.apply(&synthetic, now).run;
-                self.events.push(synthetic);
-                position = self.position(run_id, in_band_at, now);
-            }
+        if let (EventKind::RunStarted(Some(seed)), None) = (&kind, &current_run)
+            && !seed.deployment_id.is_empty()
+            && !seed.workflow_name.is_empty()
+        {
+            let synthetic = Event {
+                kind: EventKind::RunCreated(RunCreatedData {
+                    deployment_id: seed.deployment_id.clone(),
+                    workflow_name: seed.workflow_name.clone(),
+                    input: seed.input.clone(),
+                    execution_context: seed.execution_context.clone(),
+                    attributes: seed.attributes.clone(),
+                    encryption_public_key: seed.encryption_public_key.clone(),
+                    ..RunCreatedData::default()
+                }),
+                ..event(run_id, position.clone(), spec_version)
+            };
+            current_run = self.apply(&synthetic, now).run;
+            self.events.push(synthetic);
+            position = self.position(run_id, in_band_at, now);
         }
 
         if matches!(kind, EventKind::RunFailed(_) | EventKind::AttrSet(_)) && current_run.is_none()
@@ -325,16 +326,15 @@ impl SimWorld {
                     }
                     if let (EventKind::StepStarted(_), Some(retry_after)) =
                         (&kind, step.retry_after)
+                        && retry_after > now
                     {
-                        if retry_after > now {
-                            let seconds = (retry_after.0 - now.0 + 999) / 1000;
-                            return Err(errors::too_early(
-                                format!(
-                                    "Cannot start step \"{correlation_id}\": retryAfter timestamp has not been reached yet"
-                                ),
-                                u64::try_from(seconds).unwrap_or(0),
-                            ));
-                        }
+                        let seconds = (retry_after.0 - now.0 + 999) / 1000;
+                        return Err(errors::too_early(
+                            format!(
+                                "Cannot start step \"{correlation_id}\": retryAfter timestamp has not been reached yet"
+                            ),
+                            u64::try_from(seconds).unwrap_or(0),
+                        ));
                     }
                     if let Some(run) = current_run.as_ref().filter(|run| run.status.is_terminal()) {
                         // A step running when its run ended may still report back.
@@ -459,38 +459,38 @@ impl SimWorld {
 
         // Lazy step creation: a step_started with its input creates its step.
         let mut step_created = false;
-        if let EventKind::StepStarted(data) = &mut appended.kind {
-            if lazy_step_start && validated_step.is_none() {
-                if let Some(input) = data.input.clone() {
-                    let created = Event {
-                        kind: EventKind::StepCreated(StepCreatedData {
-                            step_name: data.step_name.clone(),
-                            input,
-                            ..StepCreatedData::default()
-                        }),
-                        correlation_id: correlation_id.clone(),
-                        ..event(
-                            run_id,
-                            (appended.event_id.clone(), appended.created_at),
-                            spec_version,
-                        )
-                    };
-                    step_created = true;
-                    // Before single orchestrators the log records the
-                    // creation too, and keeps the input there.
-                    let legacy = current_run.as_ref().map_or(0, |run| run.spec_version)
-                        < SPEC_VERSION_SINGLE_ORCHESTRATOR;
-                    if legacy {
-                        data.input = None;
-                    }
-                    self.apply(&created, now);
-                    if legacy {
-                        self.events.push(created);
-                        let (event_id, created_at) = self.position(run_id, in_band_at, now);
-                        appended.event_id = event_id;
-                        appended.created_at = created_at;
-                    }
-                }
+        if let EventKind::StepStarted(data) = &mut appended.kind
+            && lazy_step_start
+            && validated_step.is_none()
+            && let Some(input) = data.input.clone()
+        {
+            let created = Event {
+                kind: EventKind::StepCreated(StepCreatedData {
+                    step_name: data.step_name.clone(),
+                    input,
+                    ..StepCreatedData::default()
+                }),
+                correlation_id: correlation_id.clone(),
+                ..event(
+                    run_id,
+                    (appended.event_id.clone(), appended.created_at),
+                    spec_version,
+                )
+            };
+            step_created = true;
+            // Before single orchestrators the log records the
+            // creation too, and keeps the input there.
+            let legacy = current_run.as_ref().map_or(0, |run| run.spec_version)
+                < SPEC_VERSION_SINGLE_ORCHESTRATOR;
+            if legacy {
+                data.input = None;
+            }
+            self.apply(&created, now);
+            if legacy {
+                self.events.push(created);
+                let (event_id, created_at) = self.position(run_id, in_band_at, now);
+                appended.event_id = event_id;
+                appended.created_at = created_at;
             }
         }
 
@@ -698,10 +698,10 @@ impl SimWorld {
                 }
                 let hook_id = HookId(correlation_id.clone());
                 self.disposed_hooks.insert(hook_id.clone());
-                if let Some(hook) = self.hooks.remove(&hook_id) {
-                    if self.token_owners.get(&hook.token) == Some(&hook_id) {
-                        self.token_owners.remove(&hook.token);
-                    }
+                if let Some(hook) = self.hooks.remove(&hook_id)
+                    && self.token_owners.get(&hook.token) == Some(&hook_id)
+                {
+                    self.token_owners.remove(&hook.token);
                 }
                 Applied::default()
             }
@@ -807,10 +807,10 @@ impl SimWorld {
             .map(|(hook_id, _)| hook_id.clone())
             .collect();
         for hook_id in released {
-            if let Some(hook) = self.hooks.remove(&hook_id) {
-                if self.token_owners.get(&hook.token) == Some(&hook_id) {
-                    self.token_owners.remove(&hook.token);
-                }
+            if let Some(hook) = self.hooks.remove(&hook_id)
+                && self.token_owners.get(&hook.token) == Some(&hook_id)
+            {
+                self.token_owners.remove(&hook.token);
             }
         }
         self.waits.retain(|_, wait| wait.run_id != *run_id);

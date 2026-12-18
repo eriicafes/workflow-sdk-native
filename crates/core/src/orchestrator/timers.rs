@@ -166,17 +166,17 @@ impl OrchestratorDelivery {
         }
         // A World whose clock is a little behind this one: the claim is
         // made again in a moment rather than a whole-second timer later.
-        if wait.kind == WaitKind::Rate && self.rate_wait_window() > 0 {
-            if let Some(&backoff) = RATE_TOO_EARLY_RETRY.get(self.rate_retries) {
-                if now.0 + backoff <= self.inline_deadline() {
-                    self.rate_retries += 1;
-                    self.state = State::RateRetry {
-                        wait: Box::new(wait),
-                        rest,
-                    };
-                    return Action::Wait(Timestamp(now.0 + backoff));
-                }
-            }
+        if wait.kind == WaitKind::Rate
+            && self.rate_wait_window() > 0
+            && let Some(&backoff) = RATE_TOO_EARLY_RETRY.get(self.rate_retries)
+            && now.0 + backoff <= self.inline_deadline()
+        {
+            self.rate_retries += 1;
+            self.state = State::RateRetry {
+                wait: Box::new(wait),
+                rest,
+            };
+            return Action::Wait(Timestamp(now.0 + backoff));
         }
         let timer_at = match wait.kind {
             WaitKind::Lock => {

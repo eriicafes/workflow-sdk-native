@@ -172,12 +172,11 @@ fn normalize_at(value: Value, key: Option<&str>) -> Value {
                     if matches!(item, Value::Null) {
                         return None;
                     }
-                    if let Some(text) = &text {
-                        if PAYLOAD_KEYS.contains(&text.as_str())
-                            && !matches!(item, Value::Bytes(_) | Value::Tag(..))
-                        {
-                            return None;
-                        }
+                    if let Some(text) = &text
+                        && PAYLOAD_KEYS.contains(&text.as_str())
+                        && !matches!(item, Value::Bytes(_) | Value::Tag(..))
+                    {
+                        return None;
                     }
                     let item = normalize_at(item, text.as_deref());
                     let name = match text.as_deref() {

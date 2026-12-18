@@ -1060,13 +1060,11 @@ fn invoke_value(message: &QueueMessage) -> Value {
                 .find(|(key, _)| key.as_text() == Some("startHook"))
         })
         .map(|(_, hook)| hook)
-    {
-        if let Some(until) = field(hook, "tokenRetentionUntil")
+        && let Some(until) = field(hook, "tokenRetentionUntil")
             .and_then(Value::as_integer)
             .and_then(|until| i64::try_from(until).ok())
-        {
-            set_field(hook, "tokenRetentionUntil", wire::date(until));
-        }
+    {
+        set_field(hook, "tokenRetentionUntil", wire::date(until));
     }
     tag_bytes(&mut value);
     value
@@ -1078,14 +1076,14 @@ fn invoke_message(mut payload: Value, workflow: &str, queue: &str) -> Result<Que
         .and_then(Value::as_text)
         .map(str::to_owned)
         .ok_or("message has no runId")?;
-    if let Some(divergence) = take_field(&mut payload, "replayDivergence") {
-        if let Some(count) = uint(field(&divergence, "count")) {
-            set_field(
-                &mut payload,
-                "replayDivergenceCount",
-                Value::Integer(count.into()),
-            );
-        }
+    if let Some(divergence) = take_field(&mut payload, "replayDivergence")
+        && let Some(count) = uint(field(&divergence, "count"))
+    {
+        set_field(
+            &mut payload,
+            "replayDivergenceCount",
+            Value::Integer(count.into()),
+        );
     }
     if let Some(Value::Map(entries)) = take_field(&mut payload, "waitContinuation") {
         let renamed = entries

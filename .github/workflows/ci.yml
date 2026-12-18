@@ -42,13 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # The core crates support Rust 1.85; the Rust SDK and the Local World
-      # need 1.88.
-      - uses: dtolnay/rust-toolchain@1.85
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --all-targets --exclude workflow-sdk-rs --exclude workflow-sdk-rs-macros --exclude workflow-native-world-local
       - uses: dtolnay/rust-toolchain@1.88
-      - run: cargo +1.88 check --workspace --all-targets
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets
 
   hosts:
     runs-on: ubuntu-latest

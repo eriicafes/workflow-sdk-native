@@ -159,10 +159,11 @@ pub(crate) fn split(event: &NewEvent, params: &Params) -> (Map, Vec<u8>) {
         .and_then(|name| field(data, name))
         .and_then(Value::as_bytes)
         .cloned();
-    if let Some(name) = &params.workflow_name {
-        if payload.is_some() && !bag.iter().any(|(key, _)| key == "workflowName") {
-            bag.push(("workflowName".into(), Value::Text(name.clone())));
-        }
+    if let Some(name) = &params.workflow_name
+        && payload.is_some()
+        && !bag.iter().any(|(key, _)| key == "workflowName")
+    {
+        bag.push(("workflowName".into(), Value::Text(name.clone())));
     }
 
     let mut meta = Map::new();
@@ -270,10 +271,10 @@ fn data_fields(event_type: EventType, data: &Value, put: &mut impl FnMut(&str, V
         }
     }
     for name in ["stepCount", "eventCount"] {
-        if let Some(value) = field(data, name).and_then(Value::as_integer) {
-            if i128::from(value) > 0 {
-                put(name, Value::Integer(value));
-            }
+        if let Some(value) = field(data, name).and_then(Value::as_integer)
+            && i128::from(value) > 0
+        {
+            put(name, Value::Integer(value));
         }
     }
     for name in ["rsfs", "finalSchedulingReplay"] {

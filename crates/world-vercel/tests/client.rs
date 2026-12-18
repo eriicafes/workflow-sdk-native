@@ -589,10 +589,10 @@ fn event_entity(id: &str) -> Value {
     let mut meta = step_created_meta(id);
     if let Value::Map(entries) = &mut meta {
         for (key, value) in entries.iter_mut() {
-            if key.as_text() == Some("eventData") {
-                if let Value::Map(data) = value {
-                    data.push((text("input"), Value::Bytes(b"devl".to_vec())));
-                }
+            if key.as_text() == Some("eventData")
+                && let Value::Map(data) = value
+            {
+                data.push((text("input"), Value::Bytes(b"devl".to_vec())));
             }
         }
     }

@@ -204,10 +204,10 @@ impl StepDelivery {
         results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
         let mut results = results;
-        if std::mem::take(&mut self.key_in_flight) {
-            if let Err(action) = self.take_key(results.pop()) {
-                return action;
-            }
+        if std::mem::take(&mut self.key_in_flight)
+            && let Err(action) = self.take_key(results.pop())
+        {
+            return action;
         }
         let mut results = results.into_iter();
         match std::mem::replace(&mut self.state, State::ReadRun) {
@@ -437,10 +437,10 @@ impl StepDelivery {
                 _ => {}
             }
         }
-        if let Some(Some(retry_at)) = pending_retry {
-            if retry_at > now {
-                return Decision::Redeliver(retry_at.0 - now.0);
-            }
+        if let Some(Some(retry_at)) = pending_retry
+            && retry_at > now
+        {
+            return Decision::Redeliver(retry_at.0 - now.0);
         }
         let attempt = starts + 1;
         if let Some(lost) =

@@ -37,10 +37,11 @@ pub(crate) fn refusal(response: &Response, operation: &str, now: Timestamp) -> R
     let mut message = format!("{operation} failed: HTTP {status}");
     if let Some(text) = text("message") {
         message = text;
-    } else if record.is_none() && !response.body.is_empty() {
-        if let Ok(raw) = std::str::from_utf8(&response.body) {
-            message = format!("{message} {raw}");
-        }
+    } else if record.is_none()
+        && !response.body.is_empty()
+        && let Ok(raw) = std::str::from_utf8(&response.body)
+    {
+        message = format!("{message} {raw}");
     }
     let code = text("code").or_else(|| text("error"));
     let retry_after = response

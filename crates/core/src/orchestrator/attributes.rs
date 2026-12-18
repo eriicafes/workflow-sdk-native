@@ -154,13 +154,13 @@ pub(crate) fn check_changes(
                 json_string(&units)
             ));
         }
-        if let Some(value) = &change.value {
-            if value.len() > ATTRIBUTE_VALUE_MAX_BYTES {
-                return Err(format!(
-                    "Attribute value byte length {} exceeds limit {ATTRIBUTE_VALUE_MAX_BYTES}",
-                    value.len()
-                ));
-            }
+        if let Some(value) = &change.value
+            && value.len() > ATTRIBUTE_VALUE_MAX_BYTES
+        {
+            return Err(format!(
+                "Attribute value byte length {} exceeds limit {ATTRIBUTE_VALUE_MAX_BYTES}",
+                value.len()
+            ));
         }
     }
     let mut seen = std::collections::HashSet::new();

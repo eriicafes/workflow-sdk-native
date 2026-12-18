@@ -591,12 +591,12 @@ fn held_slot(events: &[Event], id: &str) -> Option<(usize, u64)> {
 
 /// Checks a rate limit call as the SDK and the World do.
 fn check_rate_call(call: &RateCreatedData) -> Result<(), String> {
-    if let Some(burst) = call.burst {
-        if !(1..=MAX_SAFE_INTEGER).contains(&burst) {
-            return Err(format!(
-                "burst must be a whole number of at least 1, got {burst}"
-            ));
-        }
+    if let Some(burst) = call.burst
+        && !(1..=MAX_SAFE_INTEGER).contains(&burst)
+    {
+        return Err(format!(
+            "burst must be a whole number of at least 1, got {burst}"
+        ));
     }
     if call.key.is_empty() {
         return Err("rate limit key must be a non-empty string".into());
@@ -625,15 +625,14 @@ fn check_rate_call(call: &RateCreatedData) -> Result<(), String> {
             call.period_ms
         ));
     }
-    if let Some(burst) = call.burst.filter(|burst| *burst > 1) {
-        if (burst - 1) as u128 * call.period_ms as u128
+    if let Some(burst) = call.burst.filter(|burst| *burst > 1)
+        && (burst - 1) as u128 * call.period_ms as u128
             > MAX_RATE_PERIOD_MS as u128 * call.limit as u128
-        {
-            return Err(format!(
-                "rate limit burst of {burst} saves up more than 24 hours of a limit of {} per {}ms",
-                call.limit, call.period_ms
-            ));
-        }
+    {
+        return Err(format!(
+            "rate limit burst of {burst} saves up more than 24 hours of a limit of {} per {}ms",
+            call.limit, call.period_ms
+        ));
     }
     if !call.allow_reserved_key && call.key.starts_with(RESERVED_KEY_PREFIX) {
         return Err(format!(

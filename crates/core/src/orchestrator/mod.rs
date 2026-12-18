@@ -478,10 +478,8 @@ impl OrchestratorDelivery {
                         _ => return retry("runs.encryptionKey returned no key"),
                     }
                 }
-                if first {
-                    if let Some(count) = page.in_band_count {
-                        self.in_band = count;
-                    }
+                if first && let Some(count) = page.in_band_count {
+                    self.in_band = count;
                 }
                 if first {
                     self.stopped_at_limit = false;
@@ -1864,12 +1862,10 @@ impl Log {
             EventKind::AttrSet(_) => attributes::workflow_write(&event),
             _ => false,
         };
-        if declares {
-            if let Some((_, ulid)) = event.correlation_id.split_once('_') {
-                self.declarations
-                    .entry(ulid.to_owned())
-                    .or_insert(self.events.len());
-            }
+        if declares && let Some((_, ulid)) = event.correlation_id.split_once('_') {
+            self.declarations
+                .entry(ulid.to_owned())
+                .or_insert(self.events.len());
         }
         self.events.push(event);
     }
