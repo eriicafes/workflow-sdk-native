@@ -10,7 +10,7 @@ export const PROTOCOL_VERSION = 0;
 /** The package holds no module: a checkout that has not built it. */
 export class ModuleNotPackagedError extends Error {
   constructor() {
-    super("no core module is packaged; use a published version or run scripts/build-wasm.sh");
+    super("no core module is packaged");
     this.name = "ModuleNotPackagedError";
   }
 }

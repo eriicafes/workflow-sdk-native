@@ -7,17 +7,14 @@ import (
 	"io/fs"
 )
 
-// The module, in wasm/core.wasm. Git ignores it there outside release
-// commits; wasm/.gitkeep keeps the directory, and the pattern, valid
-// without it.
+// The module, in wasm/core.wasm. wasm/.gitkeep keeps the directory, and
+// the pattern, valid without it.
 //
 //go:embed all:wasm
 var embedded embed.FS
 
-// ErrNotEmbedded is returned by Module and New in a checkout whose module
-// has not been built: release versions embed it, and
-// scripts/build-wasm.sh builds it into a checkout.
-var ErrNotEmbedded = errors.New("core: no module is embedded; use a release version or run scripts/build-wasm.sh")
+// ErrNotEmbedded is returned by Module and New when no module is embedded.
+var ErrNotEmbedded = errors.New("core: no module is embedded")
 
 // New compiles the embedded module.
 func New(ctx context.Context) (*Core, error) {

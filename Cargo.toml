@@ -26,7 +26,6 @@ hex = "0.4"
 hkdf = "0.12"
 rand_chacha = { version = "0.9", default-features = false }
 rand_core = { version = "0.9", default-features = false }
-# 0.8.2 needs Rust 1.87 without declaring it.
 rusqlite = { version = "0.37", features = ["bundled"] }
 ruzstd = { version = ">=0.8.0, <0.8.2", default-features = false, features = ["std"] }
 schemars = "1"

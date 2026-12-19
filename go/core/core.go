@@ -3,8 +3,7 @@
 // DeliveryStart and answers what it asks for next, all in the worker
 // protocol's CBOR (see the protocol package and spec/worker-protocol.md).
 //
-// The module is embedded in release versions of this package; New loads
-// it, and Load loads another build.
+// New loads the embedded module, and Load loads another build.
 package core
 
 import (
