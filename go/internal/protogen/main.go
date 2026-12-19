@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -557,15 +558,14 @@ func (g *generator) doc(name string, s schema) {
 	if text == "" {
 		text = "is generated from the protocol's " + name + "."
 	}
-	lines := strings.Split(name+" "+lowerFirst(cleanDoc(text)), "\n")
-	for _, line := range lines {
+	for line := range strings.SplitSeq(name+" "+lowerFirst(cleanDoc(text)), "\n") {
 		g.printf("// %s\n", line)
 	}
 }
 
 func (g *generator) comment(s schema, indent string) {
 	if text, ok := s["description"].(string); ok && text != "" {
-		for _, line := range strings.Split(cleanDoc(text), "\n") {
+		for line := range strings.SplitSeq(cleanDoc(text), "\n") {
 			g.printf("%s// %s\n", indent, line)
 		}
 	}
@@ -609,9 +609,7 @@ func contentField(branches []schema, tag string) (string, bool) {
 func nonNull(s schema) (schema, bool) {
 	if types, ok := s["type"].([]any); ok && len(types) == 2 && slices.Contains(types, any("null")) {
 		inner := schema{}
-		for k, v := range s {
-			inner[k] = v
-		}
+		maps.Copy(inner, s)
 		for _, t := range types {
 			if t != "null" {
 				inner["type"] = t

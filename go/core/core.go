@@ -83,33 +83,12 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 	return instance, nil
 }
 
-// Close releases the instance.
 // ProtocolVersion returns the worker protocol version the module speaks.
 func (i *Instance) ProtocolVersion(ctx context.Context) (uint32, error) {
 	if err := i.fns.version.CallWithStack(ctx, i.stack); err != nil {
 		return 0, err
 	}
 	return uint32(i.stack[0]), nil
-}
-
-func (i *Instance) Close(ctx context.Context) error {
-	return i.module.Close(ctx)
-}
-
-// Session is one delivery in an instance.
-type Session struct {
-	instance *Instance
-	handle   uint32
-}
-
-// StatusError is a call the core refused, with its status and message.
-type StatusError struct {
-	Status  int32
-	Message string
-}
-
-func (e *StatusError) Error() string {
-	return fmt.Sprintf("core status %d: %s", e.Status, e.Message)
 }
 
 // Start starts a delivery from an encoded DeliveryStart and returns the
@@ -129,6 +108,38 @@ func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, e
 		return nil, nil, err
 	}
 	return session, next, nil
+}
+
+// Close releases the instance.
+func (i *Instance) Close(ctx context.Context) error {
+	return i.module.Close(ctx)
+}
+
+// reserve grows the input buffer to hold size bytes.
+func (i *Instance) reserve(ctx context.Context, size uint32) error {
+	if size <= i.inputCap {
+		return nil
+	}
+	if i.input != 0 {
+		i.stack[0], i.stack[1] = uint64(i.input), uint64(i.inputCap)
+		if err := i.fns.dealloc.CallWithStack(ctx, i.stack); err != nil {
+			return err
+		}
+		i.input, i.inputCap = 0, 0
+	}
+	capacity := max(size, 4096)
+	i.stack[0] = uint64(capacity)
+	if err := i.fns.alloc.CallWithStack(ctx, i.stack); err != nil {
+		return err
+	}
+	i.input, i.inputCap = uint32(i.stack[0]), capacity
+	return nil
+}
+
+// Session is one delivery in an instance.
+type Session struct {
+	instance *Instance
+	handle   uint32
 }
 
 // Send answers the machine with an encoded HostMessage and returns the
@@ -180,6 +191,7 @@ func (s *Session) call(ctx context.Context, fn api.Function, input []byte) ([]by
 	return output, nil
 }
 
+// output returns a copy of the session's output.
 func (s *Session) output(ctx context.Context) ([]byte, error) {
 	i := s.instance
 	i.stack[0] = uint64(s.handle)
@@ -199,23 +211,13 @@ func (s *Session) output(ctx context.Context) ([]byte, error) {
 	return append([]byte(nil), view...), nil
 }
 
-// reserve grows the input buffer to hold size bytes.
-func (i *Instance) reserve(ctx context.Context, size uint32) error {
-	if size <= i.inputCap {
-		return nil
-	}
-	if i.input != 0 {
-		i.stack[0], i.stack[1] = uint64(i.input), uint64(i.inputCap)
-		if err := i.fns.dealloc.CallWithStack(ctx, i.stack); err != nil {
-			return err
-		}
-		i.input, i.inputCap = 0, 0
-	}
-	capacity := max(size, 4096)
-	i.stack[0] = uint64(capacity)
-	if err := i.fns.alloc.CallWithStack(ctx, i.stack); err != nil {
-		return err
-	}
-	i.input, i.inputCap = uint32(i.stack[0]), capacity
-	return nil
+// StatusError is a call the core refused, with its status and message.
+type StatusError struct {
+	Status  int32
+	Message string
+}
+
+// Error returns the status and message.
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("core status %d: %s", e.Status, e.Message)
 }
