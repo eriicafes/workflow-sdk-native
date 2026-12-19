@@ -7,5 +7,7 @@
   between the core, its host and the language SDK.
 - [`world-remote.md`](world-remote.md): the protocol that serves a World to
   another process, such as the Workflow SDK's web UI.
+- [`world-remote-upstream.md`](world-remote-upstream.md): the changes the
+  Workflow SDK could make for remote Worlds.
 - [`conformance.md`](conformance.md): the test vectors every core build and
   binding runs, in [`vectors/`](vectors/).
