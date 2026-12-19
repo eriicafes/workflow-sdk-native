@@ -520,7 +520,7 @@ The SDK skips a near-due timer its process already sent under the same key,
 remembering the 10,000 newest keys and forgetting a key whose send failed.
 A host does the same for every `queue.queue` keyed `wait:…:s<second>`,
 answering a repeat with success without sending it; the queue would drop
-it by its key anyway. `hosts/go` keeps that set.
+it by its key anyway.
 
 ### Hooks
 
@@ -968,8 +968,7 @@ batches, and the queue's concurrency.
   - declaring its World's capabilities (see World capabilities);
   - mapping `WorldCall` to its World. Where a World keeps event data in the
     SDK's JSON (payloads in base64, times as ISO 8601 strings), the host
-    converts it to the protocol's form and back. `hosts/go` does this for
-    go-workflow's Worlds;
+    converts it to the protocol's form and back;
   - the queue consumer that turns deliveries, lock tick messages among
     them, into `DeliveryStart` and outcomes into acks;
   - the resume of a parent's completion hook that `Done` asks for (see

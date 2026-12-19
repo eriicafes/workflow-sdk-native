@@ -46,7 +46,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets
 
-  hosts:
+  packages:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,10 +56,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-go@v5
         with:
-          go-version-file: hosts/go/go.mod
-          cache-dependency-path: |
-            go/go.sum
-            hosts/go/go.sum
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: oven-sh/setup-bun@v2
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: js/package.json
@@ -69,7 +68,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             js/pnpm-lock.yaml
-            hosts/js/pnpm-lock.yaml
             spec/vectors/generate/pnpm-lock.yaml
       - name: Vectors are current
         working-directory: spec/vectors/generate
@@ -100,14 +98,3 @@ jobs:
           crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-native-core") | .version')
           js=$(node -p 'require("./js/package.json").version')
           test "$crates" = "$js" || { echo "the crates are at $crates, the JavaScript package at $js"; exit 1; }
-      - name: Go host
-        working-directory: hosts/go
-        run: |
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test ./...
-      - name: JS probe
-        working-directory: hosts/js
-        run: |
-          pnpm install --frozen-lockfile --prod
-          node probe-node.mjs

@@ -30,8 +30,8 @@ their first source.
   is made at and the answer of the Workflow SDK's reference World. They pin
   what a World answers, for Worlds written for the core.
 - **Benchmark deliveries** (`vectors/bench/`): delivery vectors too large
-  to read, written compactly, that hosts replay to measure the core. They
-  play as delivery vectors do.
+  to read, written compactly, replayed to measure the core
+  (`PERFORMANCE.md`). They play as delivery vectors do.
 
 ## Format
 

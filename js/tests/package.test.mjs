@@ -1,13 +1,12 @@
-// Plays the delivery vectors in spec/vectors/delivery through the packaged
-// module and codec: each step's request has the expected type, and each
-// delivery ends with the expected outcome.
+// The package in Node: its module, codec and World adapter.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decode, encode, Instance, PROTOCOL_VERSION } from "./index.mjs";
-import { capabilitiesOf, environmentOf } from "./world.mjs";
+import { encode, Instance, PROTOCOL_VERSION } from "@workflow/native";
+import { capabilitiesOf, environmentOf } from "@workflow/native/world";
+import { play } from "./play.mjs";
 
-const dir = new URL("../spec/vectors/delivery/", import.meta.url);
+const dir = new URL("../../spec/vectors/delivery/", import.meta.url);
 const vectors = readdirSync(dir)
   .sort()
   .map((name) => JSON.parse(readFileSync(new URL(name, dir), "utf8")));
@@ -25,27 +24,7 @@ test("a World's environment is what its getEnvironment returns", () => {
 
 test("the delivery vectors play through the package", async () => {
   const instance = await Instance.create();
-  for (const vector of vectors) {
-    const [session, first] = instance.start(encode(vector.start));
-    let next = decode(first);
-    try {
-      for (const [index, step] of vector.script.entries()) {
-        const at = `${vector.name}: step ${index}`;
-        if (step.expect) {
-          assert.equal(next.type, step.expect.type, at);
-          if (next.type === "done") assert.deepEqual(next.outcome, step.expect.outcome, at);
-        } else if (step.send) {
-          next = decode(session.send(encode(step.send)));
-        } else if (step.stepCommand) {
-          assert.equal(decode(session.stepCommand(encode(step.stepCommand))).type, step.reply.type, at);
-        } else {
-          assert.equal(decode(session.command(encode(step.command))).type, step.reply.type, at);
-        }
-      }
-    } finally {
-      session.free();
-    }
-  }
+  for (const vector of vectors) play(instance, vector);
 });
 
 test("fields left undefined are left out", async () => {

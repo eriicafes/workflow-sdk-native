@@ -44,13 +44,15 @@
   "scripts": {
     "generate": "node scripts/typegen.mjs ../spec/schema/protocol.json protocol.d.ts && node scripts/shapes.mjs ../spec/schema/protocol.json shapes.mjs",
     "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts world.d.ts",
-    "test": "node --test test.mjs"
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "cbor-x": "^1.6.0"
   },
   "devDependencies": {
-    "typescript": "^5.9.0"
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.0",
+    "workerd": "^1.20261217.1"
   },
   "engines": {
     "node": ">=20"

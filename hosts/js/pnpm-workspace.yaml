@@ -1,4 +1,0 @@
-ignoredBuiltDependencies:
-  - cbor-extract
-  - esbuild
-  - workerd

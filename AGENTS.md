@@ -60,14 +60,10 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`protocol.d.ts`), generated from the schema by `js/scripts/typegen.mjs`,
   and the World adapter (`world.mjs`), which answers World calls with a
   Workflow SDK World, walking the shapes `js/scripts/shapes.mjs` generates.
+  Its tests are in `js/tests/`.
 - `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/` and
   `js/`, where git ignores it; releases add it. JavaScript packages use
   pnpm.
-- `hosts/`: hosts of the wasm module, and their measurements in
-  `hosts/README.md`. `hosts/go` runs deliveries through `go/core` against a
-  go-workflow World; its tests run step deliveries end to end on
-  go-workflow's test World. `hosts/js` loads the module in any JavaScript
-  runtime and probes it in Node, Bun and workerd.
 - `spec/`: the written protocol. `data-model.md` (the World data),
   `worker-protocol.md` (how a delivery executes) and `conformance.md` (the
   test vectors every core and binding runs). `spec/vectors/` holds the
@@ -89,12 +85,13 @@ cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output 
 scripts/build-wasm.sh
 (cd go && go generate ./... && go vet ./... && go test ./...)
 (cd js && pnpm install && pnpm generate && pnpm check && pnpm test)
-(cd hosts/go && go vet ./... && go test ./...)
-(cd hosts/js && pnpm install && node probe-node.mjs)    # after the wasm build
 (cd spec/vectors/generate && pnpm install && pnpm generate)
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of these.
+CI (`.github/workflows/main.yml`) runs all of these. The JavaScript
+tests in `js/tests/` also run the package in Bun and workerd, and skip a
+runtime that isn't installed. `PERFORMANCE.md` has the core's measured
+costs.
 
 The crates and the JavaScript package share one version. A tag `vX.Y.Z` at
 a commit where both have version `X.Y.Z` releases the core

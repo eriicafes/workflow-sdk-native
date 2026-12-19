@@ -166,7 +166,7 @@ schema's marks for bytes and times:
   strings. A host writes a time as JavaScript's `Date.toISOString` does
   (UTC, three fractional digits, `Z`, e.g. `2025-03-26T10:15:05.176Z`), and
   reads any RFC 3339 time, truncated to the millisecond. Numbers, strings
-  and the rest of the JSON stay as they are. `hosts/go` does this.
+  and the rest of the JSON stay as they are.
 - **The SDK's own Worlds** (world-local, world-postgres, Vercel's) hand the
   JavaScript host `Date`s and `Uint8Array`s. The host takes a time's
   `getTime()` and writes `new Date(ms)`, and passes bytes through.

@@ -1,30 +1,13 @@
-# Hosts
+# Performance
 
-Hosts drive the core's machine over its C ABI or wasm module and make the
-World calls it asks for (`spec/worker-protocol.md`).
+What the core costs per call and per delivery, natively and as its wasm
+module in Node, Bun, workerd and Go (wazero). The native numbers come from
+`cargo bench -p workflow-native-ffi --features json`. The wasm numbers come
+from the probes that `hosts/` held until 5e914b4 (`git show 5e914b4:hosts`): a
+JavaScript probe replaying the delivery vectors and a Go host replaying a
+step delivery on go-workflow's test World.
 
-- `go/`: the Go host on wazero, over a go-workflow World. Its tests run step
-  deliveries end to end on go-workflow's test World.
-- `js/`: a loader of the wasm module for any JavaScript runtime, and a
-  probe that measures it in Node, Bun and workerd.
-
-Build the module first:
-
-```sh
-cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
-```
-
-Then:
-
-```sh
-(cd go && go test ./... && go test -run XXX -bench .)
-(cd js && pnpm install && node probe-node.mjs && bun probe-node.mjs && node probe-workerd.mjs)
-```
-
-The native measurements come from `cargo bench -p workflow-native-ffi
---features json`.
-
-## Measurements
+## Calls
 
 Taken on 2026-12-17 on a 4-core 2.3 GHz Xeon, with the release module
 (`opt-level` 3, LTO, stripped). The JS probe replays the 15 delivery
@@ -60,7 +43,7 @@ What they show:
 - cbor-x writes integers past 32 bits, such as millisecond timestamps, as
   floats. The core reads timestamps and durations written that way.
 
-### Long replay
+## Long replay
 
 Taken on 2026-12-18 on the same machine. An orchestrator delivery replays
 `spec/vectors/bench/orchestrator-replay.json`: a log of 1,001 events in one
