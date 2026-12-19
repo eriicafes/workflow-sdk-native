@@ -4,9 +4,9 @@
 //	go run ../internal/protogen ../../spec/schema/protocol.json protocol_gen.go
 //
 // It knows the shapes serde gives the protocol's Rust types: objects, scalar
-// newtypes, string enums, unions tagged by a field (with or without fields
-// shared by every variant) and externally tagged unions. It fails on any
-// other shape, so a new one is handled here before it reaches a host.
+// newtypes, string enums, unions tagged by a field, with or without fields
+// every variant shares, and externally tagged unions. It fails on any other
+// shape, so a new one is handled here before it reaches a host.
 package main
 
 import (
@@ -287,7 +287,7 @@ func (g *generator) stringEnum(name string, units []schema) error {
 }
 
 // taggedUnion writes a union whose variants carry a tag field. Fields every
-// variant shares (s's own properties) sit on the union.
+// variant shares, s's own properties, sit on the union.
 func (g *generator) taggedUnion(name string, s schema, branches []schema) error {
 	tag := tagOf(branches[0])
 	_, shared := s["properties"].(map[string]any)

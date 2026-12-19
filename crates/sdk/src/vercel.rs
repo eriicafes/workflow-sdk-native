@@ -2,7 +2,7 @@
 //! by Vercel Queues, as `@workflow/world-vercel` runs them.
 //!
 //! Vercel Queues pushes each message to the deployment's flow route,
-//! `/.well-known/workflow/v1/flow` ([`FLOW_ROUTE`]). Serve it with
+//! [`FLOW_ROUTE`]. Serve it with
 //! [`VercelWorld::handle`], from any HTTP framework:
 //!
 //! ```ignore
@@ -13,10 +13,8 @@
 //! ```
 //!
 //! Inside a Vercel deployment, [`Options::from_env`] reads everything from
-//! the variables Vercel sets: the deployment, project, environment and
-//! region, the key run payloads are encrypted with, and the OIDC token
-//! requests are authorized by, which each pushed request renews. Outside
-//! one, a client names a Vercel token and its project in [`Options`].
+//! the variables Vercel sets. Outside one, a client names a Vercel token
+//! and its project in [`Options`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -50,47 +48,52 @@ use crate::world::{BoxFuture, QueueMessage, World, world_error};
 /// with.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
-    /// The workflow server, `https://vercel-workflow.com` when empty
-    /// (`VERCEL_WORKFLOW_SERVER_URL`).
+    /// The workflow server, `https://vercel-workflow.com` when empty.
+    /// `from_env` reads `VERCEL_WORKFLOW_SERVER_URL`.
     pub server_url: String,
     /// The proxy a client with a project reaches the World through,
-    /// `<api_url>/v1/workflow` when empty (`WORKFLOW_VERCEL_BACKEND_URL`).
+    /// `<api_url>/v1/workflow` when empty. `from_env` reads
+    /// `WORKFLOW_VERCEL_BACKEND_URL`.
     pub backend_url: String,
     /// Vercel's API, `https://api.vercel.com` when empty.
     pub api_url: String,
     /// A Vercel Queues API at this URL instead of Vercel's, such as a
     /// test's. Empty for Vercel's.
     pub queue_url: String,
-    /// A Vercel token (`VERCEL_TOKEN`), which authorizes requests in place
-    /// of the OIDC token.
+    /// A Vercel token, which authorizes requests in place of the OIDC
+    /// token. `from_env` reads `VERCEL_TOKEN`.
     pub token: Option<String>,
-    /// The deployment's OIDC token (`VERCEL_OIDC_TOKEN`), until a pushed
-    /// request brings a newer one.
+    /// The deployment's OIDC token, until a pushed request brings a newer
+    /// one. `from_env` reads `VERCEL_OIDC_TOKEN`.
     pub oidc_token: Option<String>,
     /// The project a client acts for. With a project and a team ID and a
     /// token, requests go through Vercel's API, as the Workflow SDK's
     /// tooling sends them.
     pub project: Option<Project>,
-    /// The project whose run keys this World reads (`VERCEL_PROJECT_ID`);
-    /// none encrypts nothing.
+    /// The project whose run keys this World reads. Without one, runs are
+    /// not encrypted. `from_env` reads `VERCEL_PROJECT_ID`.
     pub project_id: String,
-    /// The deployment this process runs (`VERCEL_DEPLOYMENT_ID`).
+    /// The deployment this process runs. `from_env` reads
+    /// `VERCEL_DEPLOYMENT_ID`.
     pub deployment_id: String,
-    /// The environment it runs in (`VERCEL_TARGET_ENV` or `VERCEL_ENV`).
+    /// The environment it runs in. `from_env` reads `VERCEL_TARGET_ENV` or
+    /// `VERCEL_ENV`.
     pub environment: String,
-    /// The region it runs in, where its runs are created (`VERCEL_REGION`),
-    /// `iad1` when empty.
+    /// The region it runs in, where its runs are created, `iad1` when
+    /// empty. `from_env` reads `VERCEL_REGION`.
     pub region: String,
-    /// The prefix of its queues' names (`WORKFLOW_QUEUE_NAMESPACE`).
+    /// The prefix of its queues' names. `from_env` reads
+    /// `WORKFLOW_QUEUE_NAMESPACE`.
     pub namespace: String,
-    /// The longest delay a message is sent with, in seconds
-    /// (`VERCEL_QUEUE_MAX_DELAY_SECONDS`), 23 hours when zero.
+    /// The longest delay a message is sent with, in seconds, 23 hours when
+    /// zero. `from_env` reads `VERCEL_QUEUE_MAX_DELAY_SECONDS`.
     pub max_delay: u64,
-    /// Whether this process runs in a Vercel deployment (`VERCEL=1`), which
-    /// derives the keys of its own runs from its deployment key.
+    /// Whether this process runs in a Vercel deployment, which derives the
+    /// keys of its own runs from its deployment key. `from_env` sets it
+    /// when `VERCEL` is `1`.
     pub inside_vercel: bool,
-    /// The deployment's key (`VERCEL_DEPLOYMENT_KEY`, base64), which run
-    /// keys are derived from.
+    /// The deployment's key, which run keys are derived from. `from_env`
+    /// decodes it from the base64 in `VERCEL_DEPLOYMENT_KEY`.
     pub deployment_key: Option<[u8; 32]>,
 }
 
@@ -168,8 +171,7 @@ impl VercelWorld {
         }
     }
 
-    /// Returns a World with the options of the environment
-    /// ([`Options::from_env`]).
+    /// Returns a World with the options [`Options::from_env`] reads.
     pub fn from_env() -> Self {
         Self::new(Options::from_env())
     }
@@ -292,7 +294,8 @@ impl VercelWorld {
     }
 
     /// Runs a run's message, again for each message Vercel Queues coalesced
-    /// into it, and settles it (`deliveryCallback`).
+    /// into it, and settles it as the Workflow SDK's `deliveryCallback`
+    /// does.
     async fn invoke(
         &self,
         worker: &Worker,
@@ -497,7 +500,7 @@ impl VercelWorld {
     }
 
     /// The project and token requests go through Vercel's API with, as the
-    /// Workflow SDK's tooling sends them (`usingProxy`).
+    /// Workflow SDK's `usingProxy` sends them.
     fn proxy(&self) -> Option<(&Project, &String)> {
         let options = &self.inner.options;
         let project = options.project.as_ref()?;
@@ -658,9 +661,10 @@ impl VercelWorld {
         }
     }
 
-    /// A run's encryption key (`getEncryptionKeyForRun`): derived from the
-    /// deployment key for this deployment's runs inside Vercel, fetched
-    /// from Vercel's API for another deployment's.
+    /// A run's encryption key, as the Workflow SDK's
+    /// `getEncryptionKeyForRun` reads it: derived from the deployment key
+    /// for this deployment's runs inside Vercel, fetched from Vercel's API
+    /// for another deployment's.
     async fn run_key(
         &self,
         run_id: &str,

@@ -1,6 +1,6 @@
-//! world-local's SQLite schema: its migrations, in order, as
-//! `packages/world-local/src/db/schema.ts` in vercel/workflow lists them.
-//! `PRAGMA user_version` records how many have run.
+//! world-local's SQLite schema: its migrations, in order, as its
+//! `db/schema.ts` lists them. `PRAGMA user_version` records how many have
+//! run.
 
 /// The migrations, in order. Append; never edit a shipped one.
 pub const MIGRATIONS: &[&str] = &[

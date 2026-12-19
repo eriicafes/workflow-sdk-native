@@ -3,13 +3,14 @@
 //!
 //! A host drives one delivery per session:
 //!
-//! 1. `wfn_delivery_new` creates a session in a format (0 CBOR, or 1 JSON
-//!    when built with the `json` feature).
+//! 1. `wfn_delivery_new` creates a session in a format: 0 for CBOR, or 1
+//!    for JSON when built with the `json` feature.
 //! 2. `wfn_delivery_start` starts it from an encoded `DeliveryStart`.
-//! 3. The host reads the output (`wfn_delivery_output`,
-//!    `wfn_delivery_output_len`), an encoded `Next`, does what it asks and
-//!    answers with `wfn_delivery_send` and an encoded `HostMessage`, which
-//!    writes the next `Next`. It loops until `Next` is `done`.
+//! 3. The host reads the output, an encoded `Next`, with
+//!    `wfn_delivery_output` and `wfn_delivery_output_len`, does what it
+//!    asks and answers with `wfn_delivery_send` and an encoded
+//!    `HostMessage`, which writes the next `Next`. It loops until `Next` is
+//!    `done`.
 //! 4. `wfn_delivery_free` frees the session.
 //!
 //! With the `world-sim` feature, `wfn_world_sim_*` also serve the reference
@@ -198,7 +199,7 @@ pub extern "C" fn wfn_world_sim_new(format: u32) -> *mut world_sim::WorldSim {
 }
 
 /// Answers the encoded `WorldCall` at `input`, `len` bytes long, made when
-/// the World's clock reads `now` (Unix milliseconds), and writes
+/// the World's clock reads `now`, in Unix milliseconds, and writes
 /// `{"ok": WorldResult}` or `{"err": WorldError}` to the output.
 ///
 /// # Safety

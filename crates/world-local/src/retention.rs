@@ -4,8 +4,7 @@
 //! writes later deleted too.
 //!
 //! Before it deletes anything, the purge saves the sizes of what the run
-//! wrote (`run_usage_purged`, a port of `storage/purged-usage.ts`):
-//! deleting the data saves on Data Retained, not on Data Written, and
+//! wrote: deleting the data saves on Data Retained, not on Data Written, and
 //! world-local's usage reads the saved sizes of a purged run.
 
 use rusqlite::{Connection, params};
@@ -16,8 +15,7 @@ use workflow_native_protocol::time::Timestamp;
 use crate::attributes::purges_on_finish;
 use crate::store::{StoreResult, decode_entity, decode_hook, encode_entity, encode_hook};
 
-/// The fields of an event's data that hold its payloads, by event type
-/// (`getEventDataRefFields`).
+/// The fields of an event's data that hold its payloads, by event type.
 pub(crate) fn payload_fields(event_type: &str) -> &'static [&'static str] {
     match event_type {
         "run_created" | "run_started" | "step_created" | "step_started" => &["input"],
@@ -168,8 +166,8 @@ pub(crate) fn purge_late_step_write(
     let Some(doc) = doc else {
         return Ok(());
     };
-    // The rows since the saved sizes (usually only this one) are added to
-    // them, so the late payload counts in Data Written.
+    // The rows since the saved sizes are added to them, so the late payload
+    // counts in Data Written.
     let seq = seq as i64;
     if let Some(saved) = read_purged_usage(db, run_id)?
         && seq > saved.seq
@@ -193,7 +191,7 @@ pub(crate) fn purge_late_step_write(
 }
 
 /// Deletes the saved sizes of runs, by a subquery of their IDs and its
-/// parameter (`deletePurgedUsage`).
+/// parameter.
 pub(crate) fn delete_purged_usage(
     db: &Connection,
     run_ids_sql: &str,
@@ -245,8 +243,7 @@ fn scrub_event(db: &Connection, run_id: &str, seq: i64, doc: &str) -> StoreResul
 /// world-local that predates it.
 const USAGE_TABLE: &str = "run_usage_purged";
 
-/// Where each event type carries the payloads Data Written counts
-/// (`PAYLOAD_PATHS`).
+/// Where each event type carries the payloads Data Written counts.
 const PAYLOAD_PATHS: &[(&str, &[&str])] = &[
     (
         "run_created",
@@ -277,7 +274,7 @@ pub(crate) struct EntityBytes {
 }
 
 impl EntityBytes {
-    /// Adds an event row's payload bytes (`usageEntityOfEventType`).
+    /// Adds an event row's payload bytes.
     fn add(&mut self, event_type: &str, bytes: i64) {
         if event_type == "noop" {
             return;

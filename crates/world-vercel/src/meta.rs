@@ -189,7 +189,7 @@ pub(crate) fn payload_field(event_type: EventType) -> Option<&'static str> {
     }
 }
 
-/// Copies the data fields the SDK sends in the meta (`splitEventDataForV4`).
+/// Copies the data fields the SDK sends in the meta.
 fn data_fields(event_type: EventType, data: &Value, put: &mut impl FnMut(&str, Value)) {
     let text = |name: &str| field(data, name).filter(|v| v.is_text()).cloned();
     let number = |name: &str| {

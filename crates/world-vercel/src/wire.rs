@@ -137,9 +137,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Value, String> {
     ciborium::de::from_reader(bytes).map_err(|error| error.to_string())
 }
 
-/// Converts a value the World sent to the protocol's form: dates (tag 1 or
-/// ISO strings under a time key) to Unix milliseconds, `eventData` to
-/// `data`, payloads that are not bytes (lazy refs) and nulls dropped.
+/// Converts a value the World sent to the protocol's form: dates, tagged or
+/// as ISO strings under a time key, to Unix milliseconds, `eventData` to
+/// `data`, and payloads that are not bytes, such as lazy refs, and nulls
+/// dropped.
 pub(crate) fn normalize(value: Value) -> Value {
     normalize_at(value, None)
 }

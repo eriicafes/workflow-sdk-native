@@ -1,7 +1,6 @@
 //! Row access: a port of world-local's `storage/store.ts`. The event log
 //! and the entities materialized from it, read and written inside the
-//! transaction a call runs in, as world-local's documents (see
-//! [`crate::codec`]).
+//! transaction a call runs in, as world-local's documents.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -348,7 +347,7 @@ impl Store<'_> {
 
     // --------------------------------------------------------- rate limits
 
-    /// A rate limit key's next free slot (epoch µs), if it has one.
+    /// A rate limit key's next free slot in epoch microseconds, if it has one.
     pub(crate) fn get_rate_tat(&self, key: &str) -> StoreResult<Option<i64>> {
         Ok(self
             .db
@@ -400,7 +399,8 @@ impl Store<'_> {
         Ok(())
     }
 
-    /// Records that a run's lock call is on its key (once: a call has one).
+    /// Records that a run's lock call is on its key. A call has one key, so
+    /// it is recorded once.
     pub(crate) fn record_lock_call(
         &self,
         run_id: &str,
@@ -471,7 +471,7 @@ impl Store<'_> {
     // --------------------------------------------------------------- hooks
 
     /// A hook as stored. Its resume context is the default: callers fill it
-    /// from its run ([`crate::resume_context`]).
+    /// from its run with [`crate::resume_context`].
     pub(crate) fn get_hook(&self, hook_id: &str) -> StoreResult<Option<Hook>> {
         self.db
             .prepare_cached("SELECT doc FROM hooks WHERE hook_id = ?")?

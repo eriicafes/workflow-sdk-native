@@ -8,10 +8,9 @@
 //! no I/O and calls no user code, so it runs the same natively, behind the C
 //! ABI and in WebAssembly.
 //!
-//! A host drives a [`delivery::Delivery`], which runs an orchestrator delivery
-//! ([`orchestrator`]) or a step delivery ([`step`]). `spec/worker-protocol.md`
-//! describes what the machine does, and go-workflow's `worlds/core` is the
-//! reference behavior.
+//! A host drives a [`delivery::Delivery`], which runs an [`orchestrator`]
+//! delivery or a [`step`] delivery. `spec/worker-protocol.md` describes what
+//! the machine does.
 
 pub mod affinity;
 pub mod delivery;

@@ -86,12 +86,13 @@ export type Capabilities = {
    */
   deploymentAffinity?: boolean;
   /**
-   * A hook can take its token from the run that holds it (`force`).
+   * A hook created with `force` can take its token from the run that
+   * holds it.
    */
   hookForceClaim?: boolean;
   /**
-   * The World keeps a hook's token past the hook's end
-   * (`tokenRetentionUntil`).
+   * The World keeps a hook's token past the hook's end, until its
+   * `tokenRetentionUntil`.
    */
   hookRetention?: boolean;
   /**
@@ -102,7 +103,7 @@ export type Capabilities = {
    */
   inBandFence?: boolean;
   /**
-   * The World runs lock ticks (`locks.tick`): it may answer a waiting
+   * The World runs lock ticks with `locks.tick`: it may answer a waiting
    * lock call with a tick instead of a retry time.
    */
   lockTicks?: boolean;
@@ -399,8 +400,8 @@ export type DeliveryStart = {
   /**
    * The environment the host's World writes in, such as Vercel's
    * `production` or `preview`; empty when the World has no environments.
-   * A run's first message from a client in another environment is refused
-   * (see [`RunInput::environment`](crate::queue::RunInput::environment)).
+   * A run's first message from a client in another environment is
+   * acknowledged without running it, so the run isn't created twice.
    */
   environment?: string;
   /**
@@ -1297,7 +1298,7 @@ export type Limits = {
   maxDeliveries?: number | null;
   /**
    * The most events a run may record. It only lowers the World's own
-   * ceiling (`maxEvents` on a log page or a `run_started` write), and
+   * ceiling, the `maxEvents` of a log page or a `run_started` write, and
    * applies alone when the World reports none.
    */
   maxEvents?: number | null;
@@ -1312,7 +1313,7 @@ export type Limits = {
   maxInlineStepsDuration?: Millis | null;
   /**
    * How far ahead a rate limit call's slot may be for an orchestrator to
-   * wait for it in the delivery ([`Next::Wait`]) instead of ending and
+   * wait for it in the delivery with [`Next::Wait`] instead of ending and
    * leaving it to the call's timer: 5 seconds by default, as the Workflow
    * SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
    */
@@ -1330,7 +1331,7 @@ export type Limits = {
 
 /**
  * The data of a lock_acquired event. An orchestrator's claim carries only
- * `createdSlot` (and `lockTicks`); the World fills in the slot.
+ * `createdSlot` and `lockTicks`; the World fills in the slot.
  */
 export type LockAcquiredData = {
   /**
@@ -1480,10 +1481,9 @@ export type LockReleasedData = {
 };
 
 /**
- * A lock tick message: run the World's tick `id` on the deployment
- * `deploymentId`. It belongs to no run: the host queues it on its lock tick
- * queue (the Workflow SDK's `getLockTickQueueName`) and delivers it with
- * `DeliveryStart.lockTick`.
+ * A message that runs one of the World's lock ticks. It belongs to no run:
+ * the host queues it on the queue the Workflow SDK's `getLockTickQueueName`
+ * names and delivers it with `DeliveryStart.lockTick`.
  */
 export type LockTickMessage = {
   /**
@@ -1757,10 +1757,9 @@ export type QueueMessage = {
    */
   runId: RunId;
   /**
-   * The run's creation data, on the run's first orchestrator message only:
-   * when the run's `run_created` never landed, the orchestrator creates
-   * the run from it with its `run_started` (resilient start). A message
-   * that continues a run never carries it.
+   * The run's creation data, on the run's first orchestrator message only.
+   * When the run's `run_created` never landed, the orchestrator creates
+   * the run from it with its `run_started`.
    */
   runInput?: RunInput | null;
   /**
@@ -2196,8 +2195,8 @@ export type RunInfo = {
    */
   runId: RunId;
   /**
-   * When the run started, which workflow and step code read as the run's
-   * start (`workflowStartedAt`).
+   * When the run started, which workflow and step code read as
+   * `workflowStartedAt`.
    */
   startedAt: Timestamp;
   /**
@@ -2228,9 +2227,7 @@ export type RunInput = {
   encryptionPublicKey?: string;
   /**
    * The environment the creating client's writes are attributed to, when
-   * its World has one. A delivery in another environment (its
-   * `DeliveryStart::environment`) acknowledges the message without
-   * running it, rather than create a second copy of the run there.
+   * its World has one.
    */
   environment?: string;
   /**

@@ -6,10 +6,8 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// A point in time in Unix milliseconds, the resolution the Workflow SDK
-/// records. On the native wire it is an integer; World adapters convert it to
-/// the representation their backend stores. A float with no fractional part
-/// also reads, since some CBOR encoders (cbor-x) write integers past 32 bits
-/// as floats.
+/// records. It also reads from a float with no fractional part, which some
+/// CBOR encoders such as cbor-x write for integers past 32 bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Timestamp(pub i64);

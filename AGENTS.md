@@ -78,6 +78,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p workflow-sdk-rs --features client --test client_build
 UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --exclude workflow-sdk-rs
+RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo test -p workflow-native-ffi --features json,world-sim
 cargo build -p workflow-native-ffi --release

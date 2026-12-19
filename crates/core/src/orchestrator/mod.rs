@@ -79,7 +79,6 @@ const CHILD_RUN_COMPLETION_TOKEN_PREFIX: &str = "wkf_child_run_completion:";
 
 /// The SDK's advice to runs that outgrow their event ceiling.
 const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.";
-/// The most events one write of an orchestrator's declarations holds.
 /// The run error code of a failure the workflow's code or its World caused.
 pub(super) const USER_ERROR: &str = "USER_ERROR";
 /// The World refused a write because another orchestrator wrote first.
@@ -103,6 +102,7 @@ const START_HOOK_ADMISSION_REJECTED: &str = "START_HOOK_ADMISSION_REJECTED";
 
 /// The in-band count right after a run's creation.
 const IN_BAND_COUNT_AT_RUN_CREATION: u64 = 1;
+/// The most events one write of an orchestrator's declarations holds.
 const MAX_BATCH_EVENTS: usize = 64;
 
 /// Why an orchestrator writes nothing on a World without the in-band fence,
@@ -1632,7 +1632,7 @@ impl OrchestratorDelivery {
 
     /// Takes the result of an in-band `events.createBatch`. As the SDK
     /// does, a write the World already holds is no failure for an attribute
-    /// write, nor, in the drain of a run's end (`drain`), for a step or
+    /// write, nor, when `drain` is set for a run's end, for a step or
     /// wait, whose run may also have ended; an attribute write the World
     /// finds invalid fails the run.
     fn written_batch(
@@ -1911,8 +1911,6 @@ fn retry_queue(call: &str, error: &WorldError) -> Action {
     retry(call_failed(call, error))
 }
 
-/// Reports whether a refused write ends the delivery whatever comes next:
-/// the fence refused it, or the run ended.
 /// Whether a refused write may mean the run ended: a cancellation, or
 /// another writer's terminal event, landed first, or the run passed its
 /// retention.

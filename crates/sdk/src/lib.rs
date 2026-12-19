@@ -82,22 +82,21 @@
 //! after a delay; either is found anywhere in the error's source chain.
 //! A panic fails the attempt.
 //!
-//! Arguments and results are serialized with serde as the Workflow SDK
-//! stores values ([`devalue`]), so they must be owned types that implement
-//! `Serialize` and `DeserializeOwned`.
+//! Arguments and results are serialized with serde to [`devalue`], the
+//! format the Workflow SDK stores values in, so they must be owned types
+//! that implement `Serialize` and `DeserializeOwned`.
 //!
 //! # Workers
 //!
 //! A [`Worker`] runs the deliveries of a World: every workflow and step
-//! linked into the binary, found at link time, or those [`Runners`] lists.
+//! linked into the binary, or those [`Runners`] lists.
 //! A crate of workflows that the binary never names is dropped by the
 //! linker; `use my_workflows as _;` keeps it.
 //!
-//! The `testing` feature has an in-memory World ([`testing::TestWorld`]),
-//! and the `local` feature the Local World ([`local::LocalWorld`]), which
-//! stores runs in the database the Workflow SDK's Local World keeps. The
-//! `vercel` feature runs workflows on Vercel ([`vercel::VercelWorld`]),
-//! whose queue pushes each message to the deployment over HTTP.
+//! The `testing` feature adds [`testing::TestWorld`], an in-memory World,
+//! and the `local` feature [`local::LocalWorld`], which stores runs in the
+//! database the Workflow SDK's Local World keeps. The `vercel` feature adds
+//! [`vercel::VercelWorld`], which runs workflows on Vercel.
 //!
 //! # Client builds
 //!

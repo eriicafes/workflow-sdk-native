@@ -1,7 +1,7 @@
 // Package core runs the Workflow SDK native core's WebAssembly module on
 // wazero. A session is one delivery: the host starts it with a
-// DeliveryStart and answers what it asks for next, all in the worker
-// protocol's CBOR (see the protocol package and spec/worker-protocol.md).
+// DeliveryStart and answers what it asks for next, in the CBOR of the
+// protocol package.
 //
 // New loads the embedded module, and Load loads another build.
 package core

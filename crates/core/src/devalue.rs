@@ -83,8 +83,7 @@ impl Spliceable {
     }
 
     /// Returns the stack of an error the value holds: the non-empty string
-    /// the `stack` key of a typed value (`["Error", i]`, `["FatalError", i]`,
-    /// ...) refers to.
+    /// the `stack` key of a typed value such as `["Error", i]` refers to.
     pub fn error_stack(&self) -> Option<String> {
         let Root::Items(items) = &self.root else {
             return None;
@@ -149,8 +148,8 @@ fn write_item(node: &Node, offset: i64, out: &mut String) {
                     // reviver's [null, index].
                     "\"null\"" if items.len() == 2 => Box::new(|position| position == 1),
                     "\"null\"" => Box::new(|position| position >= 2 && position % 2 == 0),
-                    // Builtins whose payload is a string, typed arrays (whose
-                    // later items are offsets) and custom revivers all refer
+                    // Builtins whose payload is a string, custom revivers and
+                    // typed arrays, whose later items are offsets, all refer
                     // by their second item at most.
                     _ => Box::new(|position| position == 1),
                 },

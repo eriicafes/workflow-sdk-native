@@ -52,7 +52,7 @@ pub(crate) fn parse_iso(text: &str) -> Option<i64> {
     Some(seconds * 1000 + millis)
 }
 
-/// Parses an HTTP date (`Sun, 06 Nov 1994 08:49:37 GMT`) to Unix
+/// Parses an HTTP date such as `Sun, 06 Nov 1994 08:49:37 GMT` to Unix
 /// milliseconds.
 pub(crate) fn parse_http_date(text: &str) -> Option<i64> {
     let (_, rest) = text.split_once(", ")?;
@@ -97,8 +97,8 @@ fn number(text: &str) -> Option<i64> {
     text.parse().ok()
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
-/// `days_from_civil`).
+/// Days since 1970-01-01 of a proleptic Gregorian date, by Howard Hinnant's
+/// `days_from_civil`.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
@@ -109,8 +109,8 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// The proleptic Gregorian date of days since 1970-01-01 (Howard
-/// Hinnant's `civil_from_days`).
+/// The proleptic Gregorian date of days since 1970-01-01, by Howard
+/// Hinnant's `civil_from_days`.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let days = days + 719_468;
     let era = days.div_euclid(146_097);

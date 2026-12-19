@@ -659,7 +659,7 @@ pub struct LockCreatedData {
 }
 
 /// The data of a lock_acquired event. An orchestrator's claim carries only
-/// `createdSlot` (and `lockTicks`); the World fills in the slot.
+/// `createdSlot` and `lockTicks`; the World fills in the slot.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]

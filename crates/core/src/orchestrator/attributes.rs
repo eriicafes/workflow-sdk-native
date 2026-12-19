@@ -3,9 +3,10 @@
 //! A `SetAttributes` command is checked as the Workflow SDK checks
 //! `setAttributes()`, draws the ID `attr_<ULID>`, and is matched against the
 //! log's `attr_set` of that ID. A new one is written in-band with the pass's
-//! other declarations; the workflow's call resolves when the replay reaches
-//! the recorded `attr_set` ([`Job::AttributesSet`]). Step code's writes are
-//! [`step_write`]s, which the workflow never replays.
+//! other declarations; the workflow's call resolves with a
+//! [`Job::AttributesSet`] when the replay reaches the recorded `attr_set`.
+//! Step code's writes are [`step_write`]s, which the workflow never
+//! replays.
 
 use super::OrchestratorDelivery;
 use crate::affinity::run_write_spec_version;

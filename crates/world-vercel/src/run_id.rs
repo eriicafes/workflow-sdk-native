@@ -1,7 +1,7 @@
-//! Run IDs tagged with their region, as `@workflow/world-vercel` mints them
-//! (`createRunId`): a ULID whose top bit marks the tag, with the region in
-//! bits 7..2 of byte 6 and a 5-bit version across byte 6 and byte 7. The
-//! World routes a run's messages to its region's queue.
+//! Run IDs tagged with their region, as `@workflow/world-vercel` mints them:
+//! a ULID whose top bit marks the tag, with the region in bits 7..2 of byte 6
+//! and a 5-bit version across byte 6 and byte 7. The World routes a run's
+//! messages to its region's queue.
 
 /// The prefix of a run ID.
 pub const RUN_ID_PREFIX: &str = "wrun_";
@@ -53,8 +53,8 @@ impl RunIds {
         Self::default()
     }
 
-    /// Mints a run ID in `region` (the default region when it is not a known
-    /// one) from the time `millis` and 10 random bytes.
+    /// Mints a run ID in `region`, or in the default region when it is not a
+    /// known one, from the time `millis` and 10 random bytes.
     pub fn next(&mut self, region: &str, millis: i64, random: [u8; 10]) -> String {
         let region_id = region_id(region).unwrap_or(1);
         let mut bytes = [0u8; 16];

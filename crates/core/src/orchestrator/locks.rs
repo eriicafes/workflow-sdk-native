@@ -2,12 +2,12 @@
 //! makes them.
 //!
 //! A call is one correlation ID, `rate_<ulid>` or `lock_<ulid>`, drawn from
-//! the run's seed like a step's. The orchestrator writes the call's request
-//! (`rate_created` or `lock_created`) and the World commits what it decided
-//! in its place: the call goes ahead (`rate_acquired`, `lock_acquired`),
-//! fails (`rate_failed`, `lock_failed`), or waits (the request, with the
-//! time its slot comes or when it asks again). A waiting call is an open
-//! wait: a later delivery claims its slot with `rate_acquired` or
+//! the run's seed like a step's. The orchestrator writes the call's request,
+//! a `rate_created` or `lock_created`, and the World commits what it decided
+//! in its place: the call goes ahead with `rate_acquired` or `lock_acquired`,
+//! fails with `rate_failed` or `lock_failed`, or waits, the request then
+//! holding the time its slot comes or when it asks again. A waiting call is
+//! an open wait: a later delivery claims its slot with `rate_acquired` or
 //! `lock_acquired` naming the request's slot. A lock write that hands slots
 //! to other runs' waiting calls wakes those runs.
 
@@ -678,7 +678,7 @@ fn check_lock_call(call: &LockCreatedData) -> Result<(), String> {
 /// When to send a waiting lock call's backstop timer for the retry time the
 /// World answered: on the call's own grid, anchored at its `lock_created`'s
 /// logged retry time, so every delivery that asks within one step arms the
-/// same point (the SDK's `lockTimerAtMs`).
+/// same point, as the SDK's `lockTimerAtMs` does.
 pub(super) fn lock_timer_at(
     anchor: Option<Timestamp>,
     retry_at: Timestamp,
@@ -776,9 +776,9 @@ fn utf16_prefix(value: &str, units: usize) -> &str {
     value
 }
 
-/// The run's held-slot timeline as a step delivery reads it: the slots
-/// held when `step_id` was created, in acquisition order, that are still
-/// held, with their key, token and lease (the SDK's `lockLostAtRetry`).
+/// The run's held-slot timeline as the SDK's `lockLostAtRetry` reads it for
+/// a step delivery: the slots held when `step_id` was created, in
+/// acquisition order, that are still held, with their key, token and lease.
 pub(crate) fn lost_lock_at_retry(
     events: &[Event],
     step_id: &str,

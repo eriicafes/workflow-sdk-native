@@ -1,6 +1,6 @@
-//! The Workflow SDK's Local World (`@workflow/world-local`): runs stored in
-//! SQLite, in the database world-local keeps (`world.db` in its data
-//! directory), so the SDK's CLI and web UI read the runs it stores.
+//! The Workflow SDK's Local World, `@workflow/world-local`: runs stored in
+//! SQLite, in the database world-local keeps in its data directory, so the
+//! SDK's CLI and web UI read the runs it stores.
 //!
 //! [`LocalWorld`] answers the protocol's World calls the way world-local's
 //! storage does: each write is one SQLite transaction that checks it against
@@ -9,8 +9,6 @@
 //! writers, so several processes may share a data directory. It holds no
 //! queue: the host delivers its messages, and after a restart re-enqueues
 //! the messages [`LocalWorld::recovery`] lists.
-//!
-//! Documents are stored as world-local stores them (see [`codec`]).
 
 mod attributes;
 pub mod codec;
@@ -67,15 +65,14 @@ pub const DEFAULT_SPEC_VERSION: u32 = SPEC_VERSION_LOCKS;
 /// How long a write waits for another connection's lock, in milliseconds.
 const BUSY_TIMEOUT_MS: u32 = 30_000;
 
-/// The queue's longest timer (`MAX_TIMER_MS`): a backstop wake of a wait due
-/// later is not sent.
+/// The queue's longest timer: a backstop wake of a wait due later is not
+/// sent.
 const MAX_TIMER_MS: i64 = 2_147_483_647;
 
 /// The lowest spec version `WORKFLOW_SPEC_VERSION` may ask for.
 const SPEC_VERSION_SUPPORTS_SLOT_IDENTITY: u32 = 6;
 
-/// The spec version an unreadable `WORKFLOW_SPEC_VERSION` falls back to
-/// (`SPEC_VERSION_DEFAULT_MINTED`).
+/// The spec version an unreadable `WORKFLOW_SPEC_VERSION` falls back to.
 const SPEC_VERSION_DEFAULT_MINTED: u32 = 8;
 
 /// The error a step released after a restart records, devalue-encoded.
@@ -302,12 +299,11 @@ impl LocalWorld {
         Ok(Some(events::with_context(&store, hook)?))
     }
 
-    /// Prepares the runs a restart left behind, as world-local's `start()`
+    /// Prepares the runs a restart left behind, as world-local's `start`
     /// does, and returns the messages to queue. Each run of this World's own
-    /// tag that has not ended first has its steps that were running inline
-    /// in an earlier process released with a `step_retrying`; it then gets a
-    /// recovery message, followed by a wake of its own for each open wait
-    /// due within the queue's longest timer, as a backstop. It assumes no
+    /// tag that has not ended has the steps an earlier process ran inline
+    /// released, then gets a recovery message and, as a backstop, a wake for
+    /// each open wait due within the queue's longest timer. It assumes no
     /// other process runs workflows on this data directory and tag.
     pub fn recovery(&mut self, now: Timestamp) -> Result<Vec<QueueMessage>, Error> {
         let mut messages = Vec::new();
@@ -531,14 +527,11 @@ impl LocalWorld {
             .collect()
     }
 
-    /// `releaseOrphanedSteps`: a running step that an earlier process ran
-    /// inline gets a `step_retrying`, so the run's next delivery dispatches
-    /// it at once instead of waiting out its inline-ownership lease. That is
-    /// a step whose latest `step_started` carries an owner
-    /// (`ownerMessageId`, which spec 8 runs stamp on inline starts), was
-    /// written before this World opened, and has no `step_retrying` or
-    /// result. A single-orchestrator run's starts carry no owner: its
-    /// recovered orchestrator starts the step again on its own.
+    /// `releaseOrphanedSteps`: each orphaned step of `run` gets a
+    /// `step_retrying`, so the run's next delivery dispatches it at once
+    /// instead of waiting out its inline-ownership lease. A
+    /// single-orchestrator run's starts carry no owner: its recovered
+    /// orchestrator starts the step again on its own.
     fn release_orphaned_steps(&mut self, now: Timestamp, run: &Run) -> Result<(), Error> {
         let run_id = run.run_id.0.as_str();
         let mut orphaned = Vec::new();
@@ -641,7 +634,7 @@ fn create_run_input(input: EventsCreateRunInput, spec_version: u32) -> EventsCre
     }
 }
 
-/// What a step's events say about who runs it (`StepOwnership`).
+/// What a step's events say about who runs it.
 #[derive(Default)]
 struct StepOwnership {
     /// The `ownerMessageId` of the latest `step_started`.
@@ -654,7 +647,8 @@ struct StepOwnership {
 }
 
 impl StepOwnership {
-    /// `isOrphaned`: owned by a queue message of a process that is gone.
+    /// `isOrphaned`: started inline by a process that is gone, and neither
+    /// retried nor finished since.
     fn is_orphaned(&self, booted_at: Timestamp) -> bool {
         self.owner.is_some()
             && !self.retried
@@ -664,8 +658,8 @@ impl StepOwnership {
 }
 
 /// Reads a step's events in log order into its [`StepOwnership`]. The
-/// owner is read from the stored document: the protocol's events don't carry
-/// it, since only spec 8 runs, which the JavaScript SDK drives, stamp it.
+/// owner is read from the stored document, since the protocol's events don't
+/// carry it.
 fn step_ownership(db: &Connection, run_id: &str, step_id: &str) -> Result<StepOwnership, Error> {
     let mut select = db.prepare_cached(
         "SELECT event_type, doc FROM events INDEXED BY events_by_correlation

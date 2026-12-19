@@ -1,20 +1,20 @@
 //! The errors the core writes, as devalue text.
 //!
-//! The core fails runs and steps with errors of its own (attempts used up,
-//! a corrupted event log, ...). It writes them as the Workflow SDK's
-//! serializer does, so the SDK reads them back as the same error types:
+//! The core fails runs and steps with errors of its own, such as a step that
+//! used up its attempts. It writes them as the Workflow SDK's serializer
+//! does, so the SDK reads them back as the same error types:
 //!
 //! - a plain `Error` is `["Error", i]` and an object of `name`, `message`,
 //!   `stack` and, when it has one, `cause`;
-//! - an error type the SDK knows (`FatalError`, `HookConflictError`, ...) is
-//!   `[type, i]` and an object of `message`, `stack`, its own fields and,
-//!   when it has one, `cause`.
+//! - an error type the SDK knows, such as `FatalError`, is `[type, i]` and
+//!   an object of `message`, `stack`, its own fields and, when it has one,
+//!   `cause`.
 //!
 //! The core runs no JavaScript, so its stacks have no frames: `stack` is
-//! the header V8 writes, `name: message` (the name alone when the message
-//! is empty), unless the error carries a stack of its own, such as the
+//! the header V8 writes, `name: message` or the name alone when the message
+//! is empty, unless the error carries a stack of its own, such as the
 //! stack of the step error a `FatalError` wraps. The SDK's own runtime
-//! errors (`CorruptedEventLogError`, ...) are plain errors whose
+//! errors, such as `CorruptedEventLogError`, are plain errors whose
 //! message ends with a link to their docs and that always write `cause`.
 //!
 //! A cause is another error the core writes, or a value an SDK encoded, such

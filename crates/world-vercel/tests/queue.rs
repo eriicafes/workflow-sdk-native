@@ -1,7 +1,7 @@
 //! The World's queue: messages encoded as the SDK's CBOR transport encodes
-//! them (the hex below is `cbor-x`'s `encode` of the same objects), the
-//! requests of Vercel Queues as `@vercel/queue` sends them, and its answers
-//! and pushes.
+//! them, the requests of Vercel Queues as `@vercel/queue` sends them, and its
+//! answers and pushes. The hex below is `cbor-x`'s `encode` of the same
+//! objects.
 
 use workflow_native_protocol::entities::StartHook;
 use workflow_native_protocol::ids::{RunId, StepId};

@@ -5,9 +5,9 @@
 //! 1. The language SDK serializes it to devalue text, the Workflow SDK's
 //!    value format, giving an [`EncodedValue`]. Only the SDK knows its
 //!    language's values, so this step stays in each SDK.
-//! 2. The core wraps the devalue text in the payload envelope (format prefix,
-//!    optional compression, optional encryption with the run's keys), giving
-//!    a [`Payload`], which is what events store.
+//! 2. The core wraps the devalue text in the payload envelope, which adds a
+//!    format prefix and may compress it and encrypt it with the run's keys,
+//!    giving a [`Payload`], which is what events store.
 //!
 //! The SDK never sees envelopes and the World never sees bare devalue text.
 

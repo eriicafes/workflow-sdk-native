@@ -8,8 +8,8 @@
 //! others still running, so the workflow takes each result in the same
 //! delivery and parallel branches don't advance in lockstep. An
 //! attempt that fails with a retry hands the step to step deliveries for good,
-//! and a orchestrator that finds an inline attempt started without a result
-//! (its delivery stopped) runs the next attempt.
+//! and an orchestrator that finds an inline attempt whose delivery stopped
+//! before its result runs the next attempt.
 
 use std::collections::HashMap;
 

@@ -16,14 +16,14 @@ pub(crate) struct Refusal {
     pub(crate) error: WorldError,
     /// The response's status.
     pub(crate) status: u16,
-    /// The body's code (`code`, else `error`).
+    /// The body's `code`, else its `error`.
     pub(crate) code: Option<String>,
     /// `Retry-After` in seconds.
     pub(crate) retry_after: Option<f64>,
 }
 
 /// Maps a failed response. `operation` names it in the default message, as
-/// the SDK does (`v4 createEvent failed: HTTP 500`).
+/// the SDK does, such as `v4 createEvent failed: HTTP 500`.
 pub(crate) fn refusal(response: &Response, operation: &str, now: Timestamp) -> Refusal {
     let status = response.status;
     let record = body(response);

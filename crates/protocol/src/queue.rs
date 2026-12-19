@@ -87,10 +87,9 @@ pub struct QueueMessage {
     /// log lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_input: Option<HookResumeInput>,
-    /// The run's creation data, on the run's first orchestrator message only:
-    /// when the run's `run_created` never landed, the orchestrator creates
-    /// the run from it with its `run_started` (resilient start). A message
-    /// that continues a run never carries it.
+    /// The run's creation data, on the run's first orchestrator message only.
+    /// When the run's `run_created` never landed, the orchestrator creates
+    /// the run from it with its `run_started`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_input: Option<RunInput>,
     /// How long the message may live, redeliveries included.
@@ -135,9 +134,7 @@ pub struct RunInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_hook: Option<StartHook>,
     /// The environment the creating client's writes are attributed to, when
-    /// its World has one. A delivery in another environment (its
-    /// `DeliveryStart::environment`) acknowledges the message without
-    /// running it, rather than create a second copy of the run there.
+    /// its World has one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub environment: String,
 }
@@ -260,10 +257,9 @@ pub struct QueueResult {
     pub message_id: String,
 }
 
-/// A lock tick message: run the World's tick `id` on the deployment
-/// `deploymentId`. It belongs to no run: the host queues it on its lock tick
-/// queue (the Workflow SDK's `getLockTickQueueName`) and delivers it with
-/// `DeliveryStart.lockTick`.
+/// A message that runs one of the World's lock ticks. It belongs to no run:
+/// the host queues it on the queue the Workflow SDK's `getLockTickQueueName`
+/// names and delivers it with `DeliveryStart.lockTick`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]

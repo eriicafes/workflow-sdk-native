@@ -1,12 +1,10 @@
-//! Vercel Queues, the World's queue, as `@workflow/world-vercel` (`queue.ts`)
-//! and `@vercel/queue` use it.
+//! Vercel Queues, the World's queue, as `@workflow/world-vercel` and
+//! `@vercel/queue` use it.
 //!
 //! Every message of a workflow's runs, orchestrator and step alike, goes to
-//! the workflow's queue (`__wkf_workflow_<name>`), whose topic Vercel pushes
-//! to the flow route ([`FLOW_ROUTE`]) of the deployment the message is
-//! addressed to. A message's body is the CBOR of an [`Envelope`]: the
-//! payload (a run's message, a lock tick or a health check), the queue it
-//! was sent to and the deployment it was addressed to.
+//! the workflow's queue, whose topic Vercel pushes to the [`FLOW_ROUTE`] of
+//! the deployment the message is addressed to. A message's body is the CBOR
+//! of an [`Envelope`].
 //!
 //! [`Queue`] builds the requests of sends and of a delivery's lease, and
 //! the `read_*` functions read their answers. [`read_push`] reads a pushed
@@ -125,7 +123,7 @@ pub fn topic(queue_name: &str) -> String {
 /// What a message carries.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Payload {
-    /// A run's message: an orchestrator or a step (`WorkflowInvokePayload`).
+    /// A run's message, to its orchestrator or a step.
     Invoke(Box<QueueMessage>),
     /// A lock tick.
     LockTick(LockTickMessage),
@@ -133,7 +131,7 @@ pub enum Payload {
     HealthCheck(HealthCheck),
 }
 
-/// A health check probe (`HealthCheckPayload`): the delivery answers it on
+/// A health check probe: the delivery answers it on
 /// the stream [`HealthCheck::stream_name`] of the run
 /// [`HealthCheck::run_id`].
 #[derive(Clone, Debug, PartialEq)]
@@ -202,7 +200,7 @@ impl Envelope {
         out
     }
 
-    /// Decodes a message body: CBOR, else JSON (the SDK's dual transport).
+    /// Decodes a message body: CBOR, else JSON.
     pub fn decode(body: &[u8]) -> Result<Envelope, String> {
         let value = match wire::decode(body) {
             Ok(value) if value.is_map() => value,
@@ -253,7 +251,7 @@ impl Envelope {
 }
 
 /// The run spec version a message carries: its `runInput`'s, else its
-/// `runContext`'s, else its `runSpecVersion` (`messageRunSpecVersion`).
+/// `runContext`'s, else its `runSpecVersion`.
 pub fn spec_version(message: &QueueMessage) -> Option<u32> {
     message
         .run_input
@@ -278,10 +276,10 @@ pub fn is_orchestrator(message: &QueueMessage) -> bool {
             .is_some_and(|wait| wait.resume_at.is_some())
 }
 
-/// The concurrency key of a message on a queue (`concurrencyKeyOf`): the
-/// run ID of a single-orchestrator run's orchestrator message, so Vercel
-/// Queues runs one at a time and coalesces the others into it;
-/// `lock-tick:<id>` for a lock tick; none for anything else.
+/// The concurrency key of a message on a queue: the run ID of a
+/// single-orchestrator run's orchestrator message, so Vercel Queues runs one
+/// at a time and coalesces the others into it, `lock-tick:<id>` for a lock
+/// tick, and none for anything else.
 pub fn concurrency_key(queue_name: &str, payload: &Payload) -> Option<String> {
     if !is_flow_queue(queue_name) {
         return None;
@@ -296,7 +294,7 @@ pub fn concurrency_key(queue_name: &str, payload: &Payload) -> Option<String> {
 }
 
 /// The message that continues a single-orchestrator run's orchestrator
-/// message on a new one (`singleOrchestratorContinuationPayload`): what it
+/// message on a new one: what it
 /// is a wake for, without what marks a first or recovered delivery. `None`
 /// for a message that is not one.
 pub fn continuation(message: &QueueMessage) -> Option<QueueMessage> {
@@ -320,7 +318,8 @@ pub fn continuation(message: &QueueMessage) -> Option<QueueMessage> {
 
 /// The `Vqs-Delay-Seconds` and `Vqs-Retention-Seconds` of a send: the
 /// retention clamped to what Vercel Queues accepts, and the delay to an hour
-/// short of the retention (`max_delay` without one). Zero sends no header.
+/// short of the retention, or to `max_delay` without one. Zero sends no
+/// header.
 pub fn lifetime(delay: Millis, retention: Option<Millis>, max_delay: u64) -> (u64, Option<u64>) {
     let retention = retention.map(|retention| {
         retention
@@ -335,10 +334,9 @@ pub fn lifetime(delay: Millis, retention: Option<Millis>, max_delay: u64) -> (u6
     (delay.0.div_ceil(1000).min(cap), retention)
 }
 
-/// The visibility timeout of a failed delivery's retry
-/// (`getHandlerErrorRetryAfterSeconds`): one second doubling with each
-/// delivery up to 15 minutes, less up to a quarter of it at random
-/// (`random` in `[0, 1)`), and never shorter than the failure's own
+/// The visibility timeout of a failed delivery's retry: one second doubling
+/// with each delivery up to 15 minutes, less up to a quarter of it by
+/// `random` in `[0, 1)`, and never shorter than the failure's own
 /// `retry_after`.
 pub fn retry_seconds(delivery_count: u32, retry_after: Option<Millis>, random: f64) -> u64 {
     let backoff = 2f64
@@ -354,7 +352,7 @@ pub fn retry_seconds(delivery_count: u32, retry_after: Option<Millis>, random: f
 }
 
 /// Why a single-orchestrator message asked to hand off continues on a new
-/// message instead (`orchestratorMessageRotation`): it expires within four
+/// message instead: it expires within four
 /// hours, or it is within 100 handoffs of the 10,000 Vercel Queues makes.
 pub fn rotation(delivery: &Delivery, now: Timestamp) -> Option<&'static str> {
     let expires = delivery.expires_at.or_else(|| {
@@ -395,7 +393,7 @@ pub struct Queue {
     pub deployment_id: String,
     /// The region messages of runs whose IDs name none are sent to.
     pub region: String,
-    /// The queue namespace (`WORKFLOW_QUEUE_NAMESPACE`), empty for none.
+    /// The queue namespace, empty for none.
     pub namespace: String,
     /// The longest delay of a message without a retention.
     pub max_delay: u64,
@@ -417,9 +415,9 @@ pub struct Outgoing {
 }
 
 impl Queue {
-    /// Prepares a run's message: to its workflow's queue (or the queue it
-    /// names), in its run's region, addressed to its deployment, with its
-    /// keys and lifetime.
+    /// Prepares a run's message: to the queue it names, else its workflow's,
+    /// in its run's region, addressed to its deployment, with its keys and
+    /// lifetime.
     pub fn message(&self, message: &QueueMessage, now: Timestamp) -> Outgoing {
         let queue_name = if message.queue_name.is_empty() {
             queue_name(&message.workflow_name, &self.namespace)
@@ -691,11 +689,11 @@ impl SendFailure {
         }
     }
 
-    /// How long to wait before sending again after the `retry`-th failure
-    /// (0-based), plus `jitter`, or `None` when sending again is no use: a
-    /// failure with no answer, a 5xx (but a 503 of an unconfigured consumer
-    /// registry) and a 429 asking for at most 5 seconds are sent again, the
-    /// SDK's send retries.
+    /// How long to wait before sending again after the zero-based `retry`-th
+    /// failure, plus `jitter`, or `None` when sending again is no use. As the
+    /// SDK does, it sends again after a failure with no answer, a 5xx other
+    /// than a 503 of an unconfigured consumer registry, and a 429 asking for
+    /// at most 5 seconds.
     pub fn retry_delay(&self, retry: u32, jitter: Millis) -> Option<Millis> {
         let backoff = Millis(if retry == 0 { 100 } else { 500 } + jitter.0);
         match self.status {
@@ -739,7 +737,7 @@ pub const SEND_MAX_ATTEMPTS: u32 = 3;
 pub const SEND_RETRY_BUDGET: Millis = Millis(35_000);
 
 /// Reads the answer to a send: the message's ID, empty when Vercel Queues
-/// failed over to another region that cannot name it (202).
+/// failed over to another region that cannot name it.
 pub fn read_send(response: &Response, now: Timestamp) -> Result<String, SendFailure> {
     refused(response, now)?;
     if response.status == 202 {
@@ -816,9 +814,9 @@ pub struct Delivery {
     pub consumer_group: String,
     /// The message's ID, the same on every delivery of it.
     pub message_id: String,
-    /// The lease's handle; empty until the message is claimed.
+    /// The lease's handle, empty until the message is claimed.
     pub receipt_handle: String,
-    /// The message's deliveries, handoffs included; zero when unknown.
+    /// The message's deliveries, handoffs included, or zero when unknown.
     pub delivery_count: u32,
     /// The message's handoffs.
     pub handoff_count: u32,
@@ -850,8 +848,7 @@ impl Delivery {
     }
 }
 
-/// Reads a pushed delivery: in binary mode (`ce-type:
-/// com.vercel.queue.v2beta`) its lease and body are in the request; a
+/// Reads a pushed delivery. A binary-mode push carries its lease and body; a
 /// structured CloudEvent names the message to claim by ID. `region` is the
 /// region of the lease when the push names none.
 pub fn read_push(
@@ -1007,7 +1004,7 @@ pub fn read_visibility(response: &Response) -> Result<Option<String>, String> {
         .map(str::to_owned))
 }
 
-/// The payload of a run's message (`WorkflowInvokePayload`).
+/// The payload of a run's message.
 fn invoke_value(message: &QueueMessage) -> Value {
     let mut value = Value::serialized(message).unwrap_or(Value::Map(Vec::new()));
     for name in [

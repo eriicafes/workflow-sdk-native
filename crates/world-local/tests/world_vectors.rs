@@ -112,10 +112,10 @@ fn diverges(vector: &str, call: usize) -> Option<&'static str> {
     Some(reason)
 }
 
-/// Removes what the two report differently: `maxEvents`, which world-local
-/// reports on more answers, and a resume's `resumeId` on its event; and
-/// writes wait IDs as world-sim does (`{runId}:{correlationId}` for
-/// world-local's `{runId}-{correlationId}`).
+/// Removes what the two report differently, `maxEvents`, which world-local
+/// reports on more answers, and a resume's `resumeId` on its event, and
+/// writes world-local's wait IDs, `{runId}-{correlationId}`, as world-sim's
+/// `{runId}:{correlationId}`.
 fn normalize(value: &mut Value) {
     match value {
         Value::Object(fields) => {

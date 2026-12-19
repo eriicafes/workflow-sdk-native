@@ -1,10 +1,11 @@
 //! The payload envelope.
 //!
 //! SDKs hand the core devalue text; the core stores it as a `Payload`: the
-//! text behind a `devl` prefix, optionally compressed (`zstd` or `gzip`), and
-//! optionally encrypted with the run's key (`encr`) or sealed to its public
-//! key (`encp`). Layers nest in that order only: encryption outside
-//! compression outside `devl`, as the Workflow SDK writes them.
+//! text behind a `devl` prefix, optionally compressed behind `zstd` or
+//! `gzip`, and optionally encrypted with the run's key behind `encr` or
+//! sealed to its public key behind `encp`. Layers nest in that order only:
+//! encryption outside compression outside `devl`, as the Workflow SDK
+//! writes them.
 
 use std::fmt;
 use std::io::{Read, Write};
@@ -56,10 +57,10 @@ pub enum Compression {
 pub enum Encryption<'a> {
     /// Not encrypted.
     None,
-    /// Encrypted with a run's key (`encr`), for the run's own payloads.
+    /// Encrypted with a run's key behind `encr`, for the run's own payloads.
     Run(&'a RunKeys),
-    /// Sealed to a run's public key (`encp`), for payloads written into a
-    /// run by someone who does not hold its key.
+    /// Sealed to a run's public key behind `encp`, for payloads written into
+    /// a run by someone who does not hold its key.
     Sealed(&'a [u8; KEY_LENGTH]),
 }
 

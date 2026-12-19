@@ -1,8 +1,8 @@
 //! The backend runs are recorded in.
 //!
-//! A [`World`] answers the calls the core makes while it executes a
-//! delivery ([`WorldCall`]), the few a client makes besides, and, for a
-//! World with a queue in this process, hands over the messages it delivers.
+//! A [`World`] answers the [`WorldCall`]s the core makes while it executes
+//! a delivery and the few a client makes besides, and, for a World with a
+//! queue in this process, hands over the messages it delivers.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -35,7 +35,7 @@ pub trait World: Send + Sync + 'static {
     }
 
     /// Returns the ID of a new run: `wrun_` and a ULID, unless the World
-    /// mints its own, as Vercel's does.
+    /// mints its own.
     fn create_run_id(&self) -> String {
         format!("wrun_{}", crate::client::ulid())
     }

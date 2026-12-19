@@ -1,9 +1,7 @@
-// Package protocol holds the Go types of the worker protocol
-// (spec/worker-protocol.md) between the core, its host and the SDK, and
-// their CBOR encoding.
+// Package protocol holds the Go types of the worker protocol between the
+// core, its host and the SDK, and their CBOR encoding.
 //
-// The types are generated from the protocol's JSON Schema into
-// protocol_gen.go. They cross the core's boundary in CBOR: times are Unix
+// The types cross the core's boundary in CBOR: times are Unix
 // milliseconds, payloads byte strings, and a union sets one of its variant
 // fields.
 package protocol

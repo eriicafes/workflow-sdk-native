@@ -3,11 +3,11 @@
 //!
 //! The crate has two halves:
 //!
-//! - The World data model ([`ids`], [`time`], [`payload`], [`status`],
-//!   [`event`], [`entities`], [`queue`], [`world`]): runs, steps, hooks and
-//!   waits as views of an append-only event log, in the shapes the Workflow
-//!   SDK stores, so SDK tooling reads runs of every language.
-//! - The worker protocol ([`worker`]): the messages the sans-IO core
+//! - The World data model in [`ids`], [`time`], [`payload`], [`status`],
+//!   [`event`], [`entities`], [`queue`] and [`world`]: runs, steps, hooks
+//!   and waits as views of an append-only event log, in the shapes the
+//!   Workflow SDK stores, so SDK tooling reads runs of every language.
+//! - The worker protocol in [`worker`]: the messages the sans-IO core
 //!   exchanges with its host, which performs World I/O, and with the language
 //!   SDK, which runs workflow and step code.
 //!

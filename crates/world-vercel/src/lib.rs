@@ -1,11 +1,10 @@
 //! A sans-IO client of Vercel's World: the HTTP wire protocol of
-//! `@workflow/world-vercel` (`packages/world-vercel` in vercel/workflow),
-//! answering the protocol's World calls.
+//! `@workflow/world-vercel`, answering the protocol's World calls.
 //!
 //! It builds each request and reads each response; the host sends the
 //! requests. An [`Operation`] answers one World call: it starts with a
-//! request, and the host feeds it each response (or the failure to get one)
-//! until it is done, sleeping when it asks to:
+//! request, and the host feeds it the outcome of each request until it is
+//! done, sleeping when it asks to:
 //!
 //! ```no_run
 //! # use workflow_native_world_vercel::*;
@@ -82,8 +81,8 @@ pub const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 /// default retention less an hour's buffer, as world-vercel clamps delays.
 pub const MAX_QUEUE_DELAY: Millis = Millis(23 * 60 * 60 * 1000);
 
-/// The capabilities Vercel's World declares, of those the core reads, as
-/// `@workflow/world-vercel` declares them; it serves `events.createBatch`.
+/// The capabilities Vercel's World declares, as `@workflow/world-vercel`
+/// declares them.
 pub fn capabilities() -> Capabilities {
     Capabilities {
         in_band_fence: true,
@@ -108,8 +107,7 @@ pub struct Config {
     /// Headers every request carries: the user agent, the project and the
     /// credentials.
     pub headers: Vec<(String, String)>,
-    /// The spec version of the runs this client reads and creates. Runs of
-    /// spec version 9 and later are read through the `/v5` routes.
+    /// The spec version of the runs this client reads and creates.
     pub spec_version: u32,
     /// When the invocation must end. Throttle waits stop 15 seconds before
     /// it, as the SDK's do.
@@ -141,7 +139,7 @@ impl Config {
         }
     }
 
-    /// A client through Vercel's API (`<api_url>/v1/workflow`) for a
+    /// A client through Vercel's API at `<api_url>/v1/workflow` for a
     /// project, with a Vercel token.
     pub fn proxy(api_url: &str, project: &Project, token: &str, spec_version: u32) -> Self {
         let api_url = if api_url.is_empty() {
@@ -157,7 +155,7 @@ impl Config {
         .header("Authorization", &format!("Bearer {token}"))
     }
 
-    /// A client of the World's server (`<server_url>/api`), authorized by a
+    /// A client of the World's server at `<server_url>/api`, authorized by a
     /// token or the deployment's OIDC token, as the SDK is inside a Vercel
     /// deployment.
     pub fn direct(
@@ -256,7 +254,7 @@ pub struct Request {
     pub url: String,
     /// The headers, in order.
     pub headers: Vec<(String, String)>,
-    /// The body; empty for a GET.
+    /// The body, empty for a GET.
     pub body: Vec<u8>,
 }
 
@@ -1182,7 +1180,7 @@ pub fn read_hook(token: &str, response: &Response, now: Timestamp) -> Result<Hoo
     entity(hook, "hook")
 }
 
-/// The request that closes a run's stream (`streams.close`): `PUT` with
+/// The request of `streams.close`, which closes a run's stream: `PUT` with
 /// `X-Stream-Done`.
 pub fn stream_close_request(config: &Config, run_id: &str, name: &str, now: Timestamp) -> Request {
     let mut headers = config.headers.clone();

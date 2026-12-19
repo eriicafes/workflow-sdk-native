@@ -1,6 +1,6 @@
 //! Rate limits: a port of `@workflow/world`'s `rate-limits.ts`, the GCRA
-//! rules a World reserves rate limit slots by. Each key's next free slot
-//! (its theoretical arrival time, `tat`) is kept in epoch microseconds.
+//! rules a World reserves rate limit slots by. Each key's next free slot, its
+//! theoretical arrival time or `tat`, is kept in epoch microseconds.
 
 use crate::locks::{json_string, utf16_prefix};
 
@@ -134,7 +134,7 @@ pub(crate) fn decide(
     }
 }
 
-/// What a woken call does (`decideRateWake`).
+/// What a woken call does.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Wake {
     Acquire,

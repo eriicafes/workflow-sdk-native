@@ -10,11 +10,6 @@ use crate::devalue::{self, Node};
 
 /// An error a workflow or step recorded, or one that ends one.
 ///
-/// A step that fails returns its error; the SDK records it, retries the
-/// step while it has attempts left, and hands the last error to the
-/// workflow, converted with `From<workflow::Error>` into the step's error
-/// type. A workflow that fails records its error as the run's.
-///
 /// [`fatal`] marks an error that must not be retried, and [`retry_after`]
 /// one to retry after a delay; either is found anywhere in an error's
 /// `source()` chain, so it survives wrapping in `anyhow` or an enum.

@@ -15,9 +15,8 @@ const RUN: &str = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
 
 #[test]
 fn frame_matches_the_sdk() {
-    // The frame cbor-x writes for this step_created (world-vercel's
-    // `buildPostFrameMeta`), with the `inline: false` the protocol's
-    // step_created always carries.
+    // The frame world-vercel writes for this step_created, with the
+    // `inline: false` the protocol's step_created always carries.
     let call = call(json!({"method": "events.create", "input": {
         "runId": RUN,
         "event": {

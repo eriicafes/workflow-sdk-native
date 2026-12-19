@@ -1,11 +1,11 @@
 //! Concurrency locks: a port of `@workflow/world`'s `locks.ts`, the rules
 //! a World decides lock calls by.
 //!
-//! Each key's state ([`LockKeyState`]) holds its open calls: held, granted
-//! (handed a slot the call has not claimed yet) and queued. A decision reads
-//! the state, changes it and reports the slots it handed to queued calls
-//! (`handoffs`) and the calls it ended (`closed`). The state is stored as
-//! world-local stores it, as JSON in the `locks` table.
+//! Each key's [`LockKeyState`] holds its open calls: held, granted a slot
+//! the call has not claimed yet, and queued. A decision reads the state,
+//! changes it and reports the slots it handed to queued calls and the calls
+//! it ended. The state is stored as world-local stores it, as JSON in the
+//! `locks` table.
 
 use std::fmt;
 

@@ -1,13 +1,12 @@
 //! The Workflow SDK's reference World: a port of `@workflow/world-sim`'s
-//! in-memory store (`packages/world-sim/src/store.ts` in vercel/workflow),
-//! answering the protocol's World calls as `@workflow/native`'s World adapter
-//! answers them over that store.
+//! in-memory store, answering the protocol's World calls as
+//! `@workflow/native`'s World adapter answers them over that store.
 //!
-//! It keeps every refusal of the World contract (the in-band fence,
-//! terminal-run guards, step ordering, hook tokens, waits) and none of the
-//! mechanisms concurrency needs: there are no locks, rate limits, batches,
-//! queues, streams or encryption keys, and those calls answer
-//! `unimplemented`. It is sans-IO: every call takes the World's clock.
+//! It keeps every refusal of the World contract: the in-band fence,
+//! terminal-run guards, step ordering, hook tokens and waits. It has none of
+//! the mechanisms concurrency needs: locks, rate limits, batches, queues,
+//! streams and encryption keys answer `unimplemented`. It is sans-IO: every
+//! call takes the World's clock.
 //!
 //! The World vectors in `spec/vectors/world` pin its answers.
 
@@ -91,8 +90,7 @@ impl SimWorld {
     }
 
     /// The capabilities the World declares, as `@workflow/world-sim` does:
-    /// it fences in-band writes. It serves no `events.createBatch`, so the
-    /// core writes events one at a time against it.
+    /// it fences in-band writes.
     pub fn capabilities(&self) -> Capabilities {
         Capabilities {
             in_band_fence: true,
@@ -856,7 +854,7 @@ impl SimWorld {
 /// What a write appended and touched.
 #[derive(Default)]
 struct Written {
-    /// The appended event; `None` for a run_started of a running run.
+    /// The appended event, or `None` for a run_started of a running run.
     event: Option<Event>,
     run: Option<Run>,
     step: Option<Step>,

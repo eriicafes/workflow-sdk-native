@@ -638,8 +638,8 @@ fn wake(own: &RunId, hook_id: &str, from: &HookForceClaim) -> Option<WorldCall> 
     })))
 }
 
-/// The error the SDK's `createHook()` throws when it opens the run's start
-/// hook with options only `start()` can set (`startHookOptionsError`).
+/// The SDK's `startHookOptionsError`: what its `createHook()` throws when it
+/// opens the run's start hook with options only `start()` can set.
 fn start_hook_options_error(rejected: &[&str]) -> String {
     let names = rejected
         .iter()

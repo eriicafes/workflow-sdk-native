@@ -1,7 +1,6 @@
-//! Run encryption keys, as `@workflow/world-vercel` resolves them
-//! (`getEncryptionKeyForRun`). Inside a deployment a run of that deployment
-//! has its key derived from the deployment's key (`VERCEL_DEPLOYMENT_KEY`);
-//! any other run's key is fetched from Vercel's API.
+//! Run encryption keys, as `@workflow/world-vercel` resolves them. Inside a
+//! deployment a run of that deployment has its key derived from the
+//! deployment's key; any other run's key is fetched from Vercel's API.
 
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -21,9 +20,9 @@ pub fn derive_run_key(deployment_key: &[u8; 32], project_id: &str, run_id: &str)
     key
 }
 
-/// The request of a run's key from Vercel's API (`fetchRunKey`):
+/// The request of a run's key from Vercel's API:
 /// `GET {api_url}/v1/workflow/run-key/{deployment_id}`, authorized by
-/// `token` (a Vercel token or the deployment's OIDC token).
+/// `token`, a Vercel token or the deployment's OIDC token.
 pub fn run_key_request(
     api_url: &str,
     token: Option<&str>,

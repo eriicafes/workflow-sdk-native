@@ -992,9 +992,9 @@ pub(crate) fn unserializable_arguments() -> ErrorRecord {
     }
 }
 
-/// The devalue text of the input the SDK records for a step whose arguments
-/// failed to serialize (`unserializableStepInputPlaceholder`): an argument
-/// list holding a marker, and a flag no real input has.
+/// The devalue text of the SDK's `unserializableStepInputPlaceholder`, the
+/// input it records for a step whose arguments failed to serialize: an
+/// argument list holding a marker, and a flag no real input has.
 pub(crate) const UNSERIALIZABLE_STEP_INPUT: &str = r#"[{"args":1,"closureVars":3,"thisVal":-1,"__workflowUnserializableStepInput":4},[2],"[input unavailable: step argument serialization failed]",[],true]"#;
 
 /// Reports whether a step's opened input is the SDK's placeholder for

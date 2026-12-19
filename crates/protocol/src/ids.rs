@@ -2,8 +2,7 @@
 //!
 //! Each is a string with a fixed prefix. Run IDs are `wrun_` and a ULID,
 //! whose time is the run's creation time. Step, hook and wait IDs are drawn
-//! from the run's seed (see `spec/data-model.md`), so every replay of a run
-//! derives the same ones. Event IDs are `evnt_` and the event's 26-digit
+//! from the run's seed, so every replay of a run derives the same ones. Event IDs are `evnt_` and the event's 26-digit
 //! slot in the run's log.
 
 use std::fmt;

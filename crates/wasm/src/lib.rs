@@ -1,9 +1,9 @@
 //! WebAssembly build of the Workflow SDK native core, for JavaScript runtimes
-//! (the Workflow SDK) and for wazero (Go).
+//! and for Go through wazero.
 //!
-//! The module exports the C ABI of `workflow-native-ffi` (`wfn_delivery_*`
-//! and the versions) over linear memory, plus `wfn_alloc` and `wfn_free`, so
-//! a host can place its input in the module's memory. It needs no JavaScript
+//! The module exports the C ABI of `workflow-native-ffi` over linear memory,
+//! plus `wfn_alloc` and `wfn_free`, so a host can place its input in the
+//! module's memory. It needs no JavaScript
 //! glue and no imports, and loads the same in every runtime. A panic traps.
 //! It speaks CBOR only, unless built with the `json` feature.
 

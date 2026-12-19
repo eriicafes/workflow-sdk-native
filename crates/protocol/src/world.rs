@@ -3,13 +3,10 @@
 //! A World is the backend a run is recorded in: event storage, a delivery
 //! queue and streams. The core never reaches a World itself. It asks its host
 //! for each call as an [`crate::worker::Effect`], and the host makes it on
-//! whatever World it has: in process, or over the World RPC that
-//! go-workflow's `worlds.HTTPHandler` serves (CBOR envelopes of
-//! `{method, input, rpcVersion}`). Each variant's method name is the RPC
+//! whatever World it has. Each variant's method name is the World RPC
 //! method it maps to.
 //!
-//! Only the calls a delivery makes are here. Client calls such as listing
-//! runs belong to the World RPC, which the spec documents separately.
+//! Only the calls a delivery makes are here.
 
 use serde::{Deserialize, Serialize};
 
@@ -431,14 +428,15 @@ pub struct Capabilities {
     /// the deployment they are pinned to.
     #[serde(default)]
     pub deployment_affinity: bool,
-    /// The World keeps a hook's token past the hook's end
-    /// (`tokenRetentionUntil`).
+    /// The World keeps a hook's token past the hook's end, until its
+    /// `tokenRetentionUntil`.
     #[serde(default)]
     pub hook_retention: bool,
-    /// A hook can take its token from the run that holds it (`force`).
+    /// A hook created with `force` can take its token from the run that
+    /// holds it.
     #[serde(default)]
     pub hook_force_claim: bool,
-    /// The World runs lock ticks (`locks.tick`): it may answer a waiting
+    /// The World runs lock ticks with `locks.tick`: it may answer a waiting
     /// lock call with a tick instead of a retry time.
     #[serde(default)]
     pub lock_ticks: bool,

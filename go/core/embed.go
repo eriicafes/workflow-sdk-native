@@ -7,8 +7,8 @@ import (
 	"io/fs"
 )
 
-// The module, in wasm/core.wasm. wasm/.gitkeep keeps the directory, and
-// the pattern, valid without it.
+// embedded holds the module in wasm/core.wasm. wasm/.gitkeep keeps the
+// pattern valid without it.
 //
 //go:embed all:wasm
 var embedded embed.FS

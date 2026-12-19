@@ -7,9 +7,9 @@
 //! | Rust | JavaScript |
 //! | --- | --- |
 //! | `bool`, strings, `char` | boolean, string |
-//! | integers up to 64 bits, floats | number (`NaN`, infinities and `-0` included) |
+//! | integers up to 64 bits, floats | number, including `NaN`, infinities and `-0` |
 //! | `i128`, `u128` | BigInt |
-//! | bytes (`serde_bytes`) | Uint8Array |
+//! | `serde_bytes` bytes | Uint8Array |
 //! | `()` | undefined |
 //! | `None`, unit structs | null |
 //! | sequences, tuples | arrays |

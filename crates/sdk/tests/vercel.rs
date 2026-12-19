@@ -1000,7 +1000,7 @@ fn event_of(meta: Value, body: Vec<u8>) -> (NewEvent, EventsCreateOptions) {
     }
 }
 
-/// Converts dates (CBOR tag 1, seconds) to Unix milliseconds.
+/// Converts CBOR tag 1 dates, in seconds, to Unix milliseconds.
 fn dates(value: Value) -> Value {
     match value {
         Value::Tag(1, inner) => match *inner {

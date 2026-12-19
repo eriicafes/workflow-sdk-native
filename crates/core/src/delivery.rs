@@ -479,9 +479,8 @@ pub(crate) fn run_context(run: &Run) -> RunDispatchContext {
 
 /// Why a run's first message must not run in this delivery: its client
 /// created the run in another environment than the host's World writes in,
-/// so the run's `run_created` is in that environment, and a resilient
-/// `run_started` here would create a second copy of the run. As the SDK's
-/// runtime does (`refuseCrossEnvironmentDelivery`), the check is skipped
+/// so a resilient `run_started` here would create a second copy of the run.
+/// As the SDK's `refuseCrossEnvironmentDelivery` does, the check is skipped
 /// when either environment is unknown, and the message is acknowledged
 /// without a write.
 fn cross_environment(start: &DeliveryStart) -> Option<String> {

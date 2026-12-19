@@ -325,7 +325,7 @@ pub async fn start<W: Workflow>(workflow: W, args: W::Args) -> Result<Run<W::Out
     default_client()?.start(workflow, args).await
 }
 
-/// Sends a payload to a hook on the default World (see [`start`]).
+/// Sends a payload to a hook on the default World.
 pub async fn resume_hook<T: Serialize + ?Sized>(token: &str, payload: &T) -> Result<(), Error> {
     default_client()?.resume_hook(token, payload).await
 }

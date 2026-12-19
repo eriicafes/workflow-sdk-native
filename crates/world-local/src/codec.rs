@@ -3,11 +3,11 @@
 //! JSON, with each `Date` tagged `{"__type":"Date","value":"<ISO 8601>"}`
 //! and each `Uint8Array` tagged `{"__type":"Uint8Array","data":"<base64>"}`.
 //!
-//! The protocol's JSON differs from the SDK's types only in those values
-//! (milliseconds and base64 text), in an event's data, which the SDK names
-//! `eventData`, and in a run's `inBandCount`, which world-local keeps in a
-//! column. Which fields hold times and payloads is read from their names,
-//! which the protocol's schema pins (see `tests/codec.rs`).
+//! The protocol's JSON differs from the SDK's types only in those values,
+//! which it holds as milliseconds and base64 text, in an event's data, which
+//! the SDK names `eventData`, and in a run's `inBandCount`, which world-local
+//! keeps in a column. Which fields hold times and payloads is read from their
+//! names, which the protocol's schema pins.
 
 use serde_json::{Map, Value};
 

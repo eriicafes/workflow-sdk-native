@@ -79,7 +79,7 @@ fn events_carry_their_type_and_data_side_by_side() {
 fn payloads_are_byte_strings_in_cbor() {
     let mut bytes = Vec::new();
     ciborium::into_writer(&Payload(vec![1, 2, 3]), &mut bytes).unwrap();
-    // Major type 2 (byte string) of length 3.
+    // Major type 2, a byte string, of length 3.
     assert_eq!(bytes, [0x43, 1, 2, 3]);
 }
 

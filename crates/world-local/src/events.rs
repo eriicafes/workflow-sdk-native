@@ -2,7 +2,7 @@
 //! `storage/events-storage.ts`.
 //!
 //! Every create is one SQLite transaction: it reads the entities it checks
-//! the write against, appends its event (or events) at the next positions
+//! the write against, appends its events at the next positions
 //! of the run's log, and updates the run, step, wait, hook, rate limit and
 //! lock rows that follow from them. All of it commits or none of it does,
 //! and SQLite's write lock serializes writers in any process.
@@ -38,8 +38,7 @@ const SPEC_VERSION_SUPPORTS_HOOK_FORCE_CLAIM: u32 = 8;
 pub(crate) const SPEC_VERSION_MAX_SUPPORTED: u32 = SPEC_VERSION_LOCKS;
 /// A run's in-band count once its `run_created` is written.
 pub(crate) const IN_BAND_SEQ_AT_RUN_CREATION: u64 = 1;
-/// The most bytes (as stored) one `events.list` page holds before it ends
-/// early.
+/// The most stored bytes one `events.list` page holds before it ends early.
 const MAX_EVENT_PAGE_BYTES: usize = 8 * 1024 * 1024;
 /// Rows one batch of a page reads.
 const EVENT_READ_BATCH: u64 = 64;
@@ -50,10 +49,9 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// What the World is configured with.
 #[derive(Clone, Debug)]
 pub(crate) struct Limits {
-    /// The most events a run records (`WORKFLOW_MAX_EVENTS`).
+    /// The most events a run records.
     pub(crate) max_events: u32,
-    /// The longest a hook's token is kept past its run, in days
-    /// (`WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`).
+    /// The longest a hook's token is kept past its run, in days.
     pub(crate) hook_retention_days: f64,
 }
 
@@ -111,7 +109,7 @@ pub(crate) struct Created {
     pub(crate) step_created: bool,
     pub(crate) max_events: Option<u32>,
     pub(crate) lock_handoffs: Vec<LockHandoff>,
-    /// The events the writer skipped over (`eventCount`).
+    /// The events the writer skipped over.
     pub(crate) events: Vec<Event>,
     pub(crate) more_events: bool,
 }
@@ -559,8 +557,8 @@ fn create_in_transaction(
             }
             EventKind::RunCreated(data)
         }
-        // A lazy step_started's input belongs on the synthetic step_created
-        // (spec 8); its step name stays for replay.
+        // A spec 8 lazy step_started's input belongs on the synthetic
+        // step_created; its step name stays for replay.
         EventKind::StepStarted(mut data) if lazy_step_start && !creation_on_start => {
             let input = data.input.take();
             let lazy = EventKind::StepStarted(data);
@@ -1118,8 +1116,8 @@ fn validate_request(ctx: &Ctx<'_>, run_id: &str, new: &NewEvent) -> Result<()> {
     Ok(())
 }
 
-/// Adds the events a writer skipped over: those between the position it
-/// had read up to (`eventCount`) and the one its write landed on.
+/// Adds the events a writer skipped over: those between its `event_count`
+/// and the position its write landed on.
 fn report_skipped(ctx: &Ctx<'_>, created: &mut Created, params: &Params) -> Result<()> {
     let (Some(asked_for), Some(event)) = (params.event_count, &created.event) else {
         return Ok(());
@@ -1479,8 +1477,9 @@ fn is_start_hook_id(run_id: &str, hook_id: &str) -> bool {
 // ---------------------------------------------------------- rate limits
 
 /// Reserves a `rate_created`'s slot and returns the event to commit in its
-/// place: `rate_acquired` (the slot is now), `rate_created` with
-/// `acquireAt` (later) or `rate_failed` (past `expiresAt`).
+/// place: `rate_acquired` when the slot is now, `rate_created` with
+/// `acquireAt` when it is later, or `rate_failed` when it is past
+/// `expiresAt`.
 fn decide_rate_created(
     ctx: &Ctx<'_>,
     at: Timestamp,
@@ -1815,8 +1814,8 @@ fn acquire_lock(
         },
     )?;
     if let CallState::Queued { retry_at_ms } = result {
-        // The key's state commits (its housekeeping may have handed slots
-        // to others), but no event.
+        // The key's state commits, since its housekeeping may have handed
+        // slots to others, but no event does.
         return Err(Fail::Recorded(errors::lock_too_early(
             format!("Lock call \"{correlation_id}\" is still waiting for a slot on its key"),
             ceil_div(retry_at_ms - now_ms, 1000).max(1) as u64,

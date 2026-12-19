@@ -1,15 +1,13 @@
 //! The Local World: runs stored on disk, in the database the Workflow SDK's
-//! Local World (`@workflow/world-local`) keeps, so its CLI and web UI read
-//! them.
+//! `@workflow/world-local` keeps, so its CLI and web UI read them.
 //!
 //! [`LocalWorld`] stores every run in `world.db` in its data directory and
 //! decides each write in a SQLite transaction, as world-local does, so
 //! processes may share a data directory. Its queue is in memory and
-//! delivers to this process: opening a data directory releases the steps an
-//! earlier process owned and left running, and queues every run of its tag
-//! that has not ended again, with a wake for each of their open waits, as
-//! world-local does after a restart. Only one process should run workflows
-//! on a data directory and tag at a time.
+//! delivers to this process. Opening a data directory recovers what an
+//! earlier process left, as world-local does after a restart: it releases
+//! the steps left running and queues the tag's unfinished runs again. Only
+//! one process should run workflows on a data directory and tag at a time.
 //!
 //! ```ignore
 //! let world = workflow::local::LocalWorld::open_default()?;
@@ -47,9 +45,9 @@ struct Inner {
 }
 
 impl LocalWorld {
-    /// Opens the data directory world-local's environment names
-    /// (`WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data`), with its limits
-    /// and spec version from the environment too.
+    /// Opens the data directory `WORKFLOW_LOCAL_DATA_DIR` names, or
+    /// `.workflow-data`, with its limits and spec version read from the
+    /// environment as world-local reads them.
     pub fn open_default() -> Result<Self, Error> {
         Self::open_with(Config::from_env())
     }

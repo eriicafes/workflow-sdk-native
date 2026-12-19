@@ -113,7 +113,7 @@ WfnWorldSim *wfn_world_sim_new(uint32_t format);
 
 #if defined(WFN_WORLD_SIM)
 // Answers the encoded `WorldCall` at `input`, `len` bytes long, made when
-// the World's clock reads `now` (Unix milliseconds), and writes
+// the World's clock reads `now`, in Unix milliseconds, and writes
 // `{"ok": WorldResult}` or `{"err": WorldError}` to the output.
 //
 // # Safety

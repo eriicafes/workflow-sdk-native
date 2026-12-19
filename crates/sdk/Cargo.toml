@@ -60,5 +60,8 @@ required-features = ["local"]
 name = "approval"
 required-features = ["testing"]
 
+[package.metadata.docs.rs]
+features = ["testing", "local", "vercel"]
+
 [lints]
 workspace = true

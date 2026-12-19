@@ -203,8 +203,7 @@ where
 pub struct HookOptions {
     /// The token to claim; one drawn from the run's seed when unset.
     pub token: Option<String>,
-    /// Takes the token from the run that holds it (the World's
-    /// `hookForceClaim`).
+    /// Takes the token from the run that holds it.
     pub force: bool,
     /// Resumes through HTTP requests to the hook's URL.
     pub webhook: bool,

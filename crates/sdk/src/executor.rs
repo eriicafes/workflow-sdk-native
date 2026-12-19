@@ -102,7 +102,7 @@ pub(crate) struct Replay {
     pub(crate) run: RunInfo,
     /// The replay clock: the `at` of the last job applied.
     pub(crate) now: Cell<Timestamp>,
-    /// The SDK stopped after a divergence.
+    /// Set when a divergence stopped the replay.
     stopped: Cell<bool>,
     /// The error that fails the run, set where workflow code cannot return
     /// one.

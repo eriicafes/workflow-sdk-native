@@ -24,8 +24,8 @@
 //!     match next() {
 //!         Effects(calls)  => make each World call, answer EffectCompleted for each
 //!         Activate(act)   => SDK applies the jobs and runs workflow code until it
-//!                            can make no progress, sending Commands as it goes
-//!                            (each answered at once by a CommandReply), then
+//!                            can make no progress, sending Commands as it goes,
+//!                            each answered at once by a CommandReply, then
 //!                            answer Yield
 //!         AwaitSteps(new) => SDK starts each new step function alongside those
 //!                            already running, then answers StepsCompleted
@@ -78,8 +78,8 @@ pub struct DeliveryStart {
     pub deployment_id: String,
     /// The environment the host's World writes in, such as Vercel's
     /// `production` or `preview`; empty when the World has no environments.
-    /// A run's first message from a client in another environment is refused
-    /// (see [`RunInput::environment`](crate::queue::RunInput::environment)).
+    /// A run's first message from a client in another environment is
+    /// acknowledged without running it, so the run isn't created twice.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub environment: String,
     /// What the World supports.
@@ -139,7 +139,7 @@ pub struct Limits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_timeout: Option<Millis>,
     /// The most events a run may record. It only lowers the World's own
-    /// ceiling (`maxEvents` on a log page or a `run_started` write), and
+    /// ceiling, the `maxEvents` of a log page or a `run_started` write, and
     /// applies alone when the World reports none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_events: Option<u32>,
@@ -152,7 +152,7 @@ pub struct Limits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment_mismatch_max_retries: Option<u32>,
     /// How far ahead a rate limit call's slot may be for an orchestrator to
-    /// wait for it in the delivery ([`Next::Wait`]) instead of ending and
+    /// wait for it in the delivery with [`Next::Wait`] instead of ending and
     /// leaving it to the call's timer: 5 seconds by default, as the Workflow
     /// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -325,8 +325,8 @@ pub struct RunInfo {
     /// The run's deployment.
     #[serde(default)]
     pub deployment_id: String,
-    /// When the run started, which workflow and step code read as the run's
-    /// start (`workflowStartedAt`).
+    /// When the run started, which workflow and step code read as
+    /// `workflowStartedAt`.
     pub started_at: Timestamp,
     /// The first run of the run's lineage, which step code reads.
     pub root_run_id: RunId,
@@ -550,7 +550,7 @@ pub enum Command {
     },
     /// Change the run's attributes. An SDK sends no command for an empty
     /// change. Step code sends it while its step runs too: the reply is
-    /// then the out-of-band write to make ([`CommandReply::Call`]).
+    /// then a [`CommandReply::Call`] with the out-of-band write to make.
     SetAttributes {
         /// The changes, applied in order.
         changes: Vec<AttributeChange>,

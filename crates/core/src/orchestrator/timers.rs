@@ -27,7 +27,7 @@ use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 /// coalesced timer arms it, whatever chain it is in.
 const NEAR_DUE_WINDOW: i64 = 5_000;
 /// How far ahead a rate limit slot may be, by default, to wait for it in the
-/// delivery (the SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`).
+/// delivery, as the SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`.
 pub const DEFAULT_RATE_WAIT: Millis = Millis(5_000);
 /// How long past a rate limit call's slot an in-delivery wait ends, so a
 /// World whose clock is a few milliseconds behind doesn't refuse the claim.
@@ -275,8 +275,8 @@ impl OrchestratorDelivery {
     /// When an in-delivery wait for a rate limit slot ends: just past the
     /// nearest slot due within [`Limits::rate_wait`] and before the inline
     /// deadline, or sooner when another wait falls due first, which the run
-    /// sees before the call goes ahead (the SDK's `waitForNearRateSlot`).
-    /// `None` when no slot is near.
+    /// sees before the call goes ahead, as the SDK's `waitForNearRateSlot`
+    /// waits. `None` when no slot is near.
     ///
     /// [`Limits::rate_wait`]: crate::protocol::worker::Limits::rate_wait
     fn rate_wait_until(&self, now: Timestamp) -> Option<Timestamp> {
