@@ -3,11 +3,12 @@
 
 use ciborium::value::Value;
 use serde_json::json;
+use workflow_native_protocol::client::{ClientCall, ClientResult, DeleteDataOutcome};
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{WorldCall, WorldErrorCode, WorldResult};
 use workflow_native_world_vercel::{
-    Config, Failure, FailureKind, Method, Operation, Outcome, Project, Request, Response, Step,
-    hook_request, read_hook, read_stream_close, stream_close_request,
+    ClientOperation, Config, Failure, FailureKind, Method, Operation, Outcome, Project, Request,
+    Response, Step, hook_request, read_hook, read_stream_close, stream_close_request,
 };
 
 const NOW: Timestamp = Timestamp(1_742_984_105_076);
@@ -540,6 +541,321 @@ fn other_calls_are_unimplemented() {
     assert_eq!(error.code, WorldErrorCode::Unimplemented);
 }
 
+#[test]
+fn runs_list_reads_each_runs_in_band_count() {
+    let call = client(json!({"method": "runs.list", "input": {
+        "workflowName": "wf", "status": ["running"],
+        "pagination": {"limit": 2, "sortOrder": "asc"}, "resolveData": "none",
+    }}));
+    let mut operation = ClientOperation::new(&config(), call);
+    let request = sent(operation.start(NOW));
+    assert_eq!(
+        request.url,
+        "https://api.vercel.com/v1/workflow/v2/runs?workflowName=wf&status=running&limit=2&sortOrder=asc&remoteRefBehavior=lazy"
+    );
+    assert_eq!(request.header("accept"), Some("application/cbor"));
+    let run = map(vec![
+        ("runId", text(RUN)),
+        ("status", text("running")),
+        ("workflowName", text("wf")),
+        ("deploymentId", text("dpl_1")),
+        ("specVersion", Value::Integer(9.into())),
+        ("inputRef", map(vec![("key", text("k"))])),
+        ("createdAt", date(1_742_984_105.076)),
+        ("updatedAt", date(1_742_984_105.076)),
+    ]);
+    let page = map(vec![
+        ("data", Value::Array(vec![run])),
+        ("cursor", text("next")),
+        ("hasMore", Value::Bool(true)),
+    ]);
+    let count = sent(operation.receive(NOW, cbor_response(200, &page)));
+    assert!(count.url.ends_with(&format!(
+        "/v5/runs/{RUN}/events?limit=1&sortOrder=asc&remoteRefBehavior=lazy"
+    )));
+    let counted = frames_response(&[], &end(false, None, Some((4, 2))));
+    let Step::Done(Ok(ClientResult::Runs(page))) = operation.receive(NOW, counted) else {
+        panic!("expected a page of runs");
+    };
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].in_band_count, 2);
+    assert_eq!(page.data[0].input, None);
+    assert_eq!(page.cursor.as_deref(), Some("next"));
+    assert!(page.has_more);
+}
+
+#[test]
+fn runs_list_refuses_several_statuses() {
+    let call = client(json!({"method": "runs.list", "input": {"status": ["running", "pending"]}}));
+    let error = failed(ClientOperation::new(&config(), call).start(NOW));
+    assert_eq!(error.code, WorldErrorCode::InvalidArgument);
+    assert_eq!(error.sentinel, "INVALID_ARGUMENT");
+    assert_eq!(
+        error.message,
+        "listWorkflowRuns: status does not support an array of statuses on world-vercel yet; pass a single status"
+    );
+}
+
+#[test]
+fn client_events_list_keeps_the_last_cursor() {
+    let call = client(json!({"method": "events.list", "input": {
+        "runId": RUN, "pagination": {"limit": 1, "sortOrder": "desc"}, "resolveData": "none",
+    }}));
+    let mut operation = ClientOperation::new(&config(), call);
+    let request = sent(operation.start(NOW));
+    assert_eq!(
+        request.url,
+        format!(
+            "https://api.vercel.com/v1/workflow/v4/runs/{RUN}/events?limit=1&sortOrder=desc&remoteRefBehavior=lazy"
+        )
+    );
+    let response = frames_response(
+        &[(step_created_meta("evnt_2"), b"devl".to_vec())],
+        &end(false, Some("eid:evnt_2"), Some((7, 3))),
+    );
+    let Step::Done(Ok(ClientResult::Events(page))) = operation.receive(NOW, response) else {
+        panic!("expected a page");
+    };
+    assert_eq!(page.cursor.as_deref(), Some("eid:evnt_2"));
+    assert!(!page.has_more);
+    let snapshot = page.snapshot.expect("a snapshot");
+    assert_eq!((snapshot.event_count, snapshot.in_band_count), (7, 3));
+    let event = serde_json::to_value(&page.data[0]).unwrap();
+    assert_eq!(event["data"], json!({"stepName": "a", "inline": false}));
+}
+
+#[test]
+fn events_by_correlation_id_keep_the_run() {
+    let call = client(json!({"method": "events.listByCorrelationId", "input": {
+        "runId": RUN, "correlationId": "step_1",
+    }}));
+    let mut operation = ClientOperation::new(&config(), call);
+    let request = sent(operation.start(NOW));
+    assert_eq!(
+        request.url,
+        format!(
+            "https://api.vercel.com/v1/workflow/v4/events?correlationId=step_1&runId={RUN}&remoteRefBehavior=resolve"
+        )
+    );
+    let mut other = step_created_meta("evnt_3");
+    if let Value::Map(entries) = &mut other {
+        entries[0].1 = text("wrun_other");
+    }
+    let response = frames_response(
+        &[
+            (step_created_meta("evnt_2"), b"devl".to_vec()),
+            (other, b"devl".to_vec()),
+        ],
+        &end(false, Some("eid:evnt_3"), None),
+    );
+    let Step::Done(Ok(ClientResult::CorrelatedEvents(page))) = operation.receive(NOW, response)
+    else {
+        panic!("expected a page");
+    };
+    let ids: Vec<String> = page.data.iter().map(|e| e.event_id.to_string()).collect();
+    assert_eq!(ids, ["evnt_2"]);
+    assert_eq!(page.cursor.as_deref(), Some("eid:evnt_3"));
+}
+
+#[test]
+fn set_attributes() {
+    let call = client(json!({"method": "runs.setAttributes", "input": {
+        "runId": RUN, "changes": [{"key": "team", "value": "a"}],
+    }}));
+    let mut operation = ClientOperation::new(&config(), call.clone());
+    let request = sent(operation.start(NOW));
+    assert_eq!(request.method, Method::Post);
+    assert_eq!(
+        request.url,
+        format!("https://api.vercel.com/v1/workflow/v2/runs/{RUN}/attributes")
+    );
+    assert_eq!(request.header("content-type"), Some("application/cbor"));
+    let body: Value = ciborium::de::from_reader(request.body.as_slice()).unwrap();
+    assert_eq!(
+        body,
+        map(vec![(
+            "changes",
+            Value::Array(vec![map(vec![("key", text("team")), ("value", text("a"))])])
+        )])
+    );
+    let answer = map(vec![("attributes", map(vec![("team", text("a"))]))]);
+    let Step::Done(Ok(ClientResult::Attributes(attributes))) =
+        operation.receive(NOW, cbor_response(200, &answer))
+    else {
+        panic!("expected attributes");
+    };
+    assert_eq!(attributes.get("team").map(String::as_str), Some("a"));
+
+    let mut operation = ClientOperation::new(&config(), call);
+    operation.start(NOW);
+    let error = failed(operation.receive(NOW, json_response(404, json!({}))));
+    assert_eq!(error.sentinel, "run_not_found");
+}
+
+#[test]
+fn delete_data_maps_purge_outcomes() {
+    let other = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY";
+    let call = client(json!({"method": "runs.deleteDataMany", "input": {"runIds": [RUN, other]}}));
+    let mut operation = ClientOperation::new(&config(), call);
+    let request = sent(operation.start(NOW));
+    assert_eq!(
+        request.url,
+        "https://api.vercel.com/v1/workflow/v4/runs/purge"
+    );
+    let count = |n: u64| Value::Integer(n.into());
+    let answer = map(vec![
+        (
+            "summary",
+            map(vec![
+                ("requested", count(2)),
+                ("purged", count(1)),
+                ("alreadyPurged", count(0)),
+                ("skipped", count(1)),
+                ("notCreated", count(0)),
+                ("notFound", count(0)),
+                ("failed", count(0)),
+            ]),
+        ),
+        (
+            "results",
+            Value::Array(vec![
+                map(vec![
+                    ("runId", text(other)),
+                    ("outcome", text("skipped")),
+                    ("reason", text("run_not_terminal")),
+                    ("status", text("running")),
+                ]),
+                map(vec![("runId", text(RUN)), ("outcome", text("purged"))]),
+            ]),
+        ),
+    ]);
+    let Step::Done(Ok(ClientResult::DeletedData(result))) =
+        operation.receive(NOW, cbor_response(200, &answer))
+    else {
+        panic!("expected a result");
+    };
+    assert_eq!(result.summary.deleted, 1);
+    assert_eq!(result.summary.skipped, 1);
+    assert_eq!(result.results[0].run_id.as_str(), RUN);
+    assert_eq!(result.results[0].outcome, DeleteDataOutcome::Deleted);
+    assert_eq!(result.results[1].outcome, DeleteDataOutcome::Skipped);
+
+    let call = client(json!({"method": "runs.deleteDataMany", "input": {"runIds": [RUN, RUN]}}));
+    let error = failed(ClientOperation::new(&config(), call).start(NOW));
+    assert_eq!(error.code, WorldErrorCode::InvalidArgument);
+}
+
+#[test]
+fn streams() {
+    let call = client(json!({"method": "streams.getChunks", "input": {
+        "runId": RUN, "name": "out", "limit": 10, "cursor": "c1",
+    }}));
+    let mut operation = ClientOperation::new(&config(), call);
+    let request = sent(operation.start(NOW));
+    assert_eq!(
+        request.url,
+        format!(
+            "https://api.vercel.com/v1/workflow/v2/runs/{RUN}/streams/out/chunks?limit=10&cursor=c1"
+        )
+    );
+    let chunk = map(vec![
+        ("index", Value::Integer(4.into())),
+        ("data", Value::Bytes(b"hi".to_vec())),
+    ]);
+    let page = map(vec![
+        ("data", Value::Array(vec![chunk])),
+        ("cursor", Value::Null),
+        ("hasMore", Value::Bool(false)),
+        ("done", Value::Bool(true)),
+    ]);
+    let Step::Done(Ok(ClientResult::StreamChunks(page))) =
+        operation.receive(NOW, cbor_response(200, &page))
+    else {
+        panic!("expected chunks");
+    };
+    assert_eq!(page.data[0].index, 4);
+    assert_eq!(page.data[0].data.0, b"hi");
+    assert!(page.done && page.cursor.is_none());
+
+    let call = client(json!({"method": "streams.getChunks", "input": {
+        "runId": RUN, "name": "out", "startIndex": -1,
+    }}));
+    let error = failed(ClientOperation::new(&config(), call).start(NOW));
+    assert_eq!(error.code, WorldErrorCode::Unimplemented);
+
+    let call = client(json!({"method": "streams.list", "input": {"runId": RUN}}));
+    let mut operation = ClientOperation::new(&config(), call);
+    let request = sent(operation.start(NOW));
+    assert!(request.url.ends_with(&format!("/v2/runs/{RUN}/streams")));
+    let Step::Done(Ok(ClientResult::StreamNames(names))) =
+        operation.receive(NOW, json_response(200, json!(["out"])))
+    else {
+        panic!("expected names");
+    };
+    assert_eq!(names, ["out"]);
+
+    let call = client(json!({"method": "streams.close", "input": {"runId": RUN, "name": "out"}}));
+    let mut operation = ClientOperation::new(&config(), call);
+    let request = sent(operation.start(NOW));
+    assert_eq!(request.method, Method::Put);
+    assert_eq!(request.header("x-stream-done"), Some("true"));
+    assert_eq!(
+        request.url,
+        stream_close_request(&config(), RUN, "out", NOW).url
+    );
+    let step = operation.receive(NOW, json_response(503, json!({})));
+    assert_eq!(step, Step::Sleep(Millis(500)));
+}
+
+#[test]
+fn analytics() {
+    let call = client(json!({"method": "analytics.runs.list", "input": {
+        "status": "completed", "startTime": 0, "endTime": 1000,
+        "attributes": {"team": "a"}, "pagination": {"limit": 5},
+    }}));
+    let request = sent(ClientOperation::new(&config(), call).start(NOW));
+    assert_eq!(
+        request.url,
+        "https://api.vercel.com/v1/workflow/v2/analytics/runs?status=completed&startTime=1970-01-01T00%3A00%3A00.000Z&endTime=1970-01-01T00%3A00%3A01.000Z&attributes=%7B%22team%22%3A%22a%22%7D&limit=5"
+    );
+
+    let call = client(json!({"method": "analytics.steps.list", "input": {"runId": "wrun_1"}}));
+    let error = failed(ClientOperation::new(&config(), call).start(NOW));
+    assert_eq!(error.sentinel, "INVALID_ARGUMENT");
+    assert!(
+        error
+            .message
+            .starts_with("analytics.steps.list: runId must be")
+    );
+
+    let call = client(json!({"method": "analytics.waits.list", "input": {
+        "runId": RUN, "pagination": {"limit": 1001},
+    }}));
+    let error = failed(ClientOperation::new(&config(), call).start(NOW));
+    assert_eq!(
+        error.message,
+        "analytics.waits.list: pagination.limit must be an integer between 1 and 1000 (received 1001)"
+    );
+
+    let call = client(json!({"method": "analytics.runs.get", "input": {"runId": RUN}}));
+    let mut operation = ClientOperation::new(&config(), call);
+    sent(operation.start(NOW));
+    let run = map(vec![
+        ("runId", text(RUN)),
+        ("status", text("completed")),
+        ("workflowName", text("wf")),
+        ("deploymentId", text("dpl_1")),
+        ("createdAt", text("2025-03-26T10:15:05.076Z")),
+        ("updatedAt", text("2025-03-26T10:15:05.076Z")),
+    ]);
+    let Step::Done(Ok(ClientResult::AnalyticsRun(run))) =
+        operation.receive(NOW, cbor_response(200, &run))
+    else {
+        panic!("expected a run");
+    };
+    assert_eq!(run.created_at, NOW);
+}
+
 fn config() -> Config {
     let project = Project {
         project_id: "prj_1".into(),
@@ -551,6 +867,10 @@ fn config() -> Config {
 
 fn call(value: serde_json::Value) -> WorldCall {
     serde_json::from_value(value).expect("a World call")
+}
+
+fn client(value: serde_json::Value) -> ClientCall {
+    serde_json::from_value(value).expect("a client call")
 }
 
 fn runs_get() -> WorldCall {
@@ -570,14 +890,14 @@ fn step_created(in_band: Option<u64>) -> WorldCall {
     }}))
 }
 
-fn sent(step: Step) -> Request {
+fn sent<T: std::fmt::Debug>(step: Step<T>) -> Request {
     match step {
         Step::Send(request) => request,
         other => panic!("expected a request, got {other:?}"),
     }
 }
 
-fn failed(step: Step) -> workflow_native_protocol::world::WorldError {
+fn failed<T: std::fmt::Debug>(step: Step<T>) -> workflow_native_protocol::world::WorldError {
     match step {
         Step::Done(Err(error)) => error,
         other => panic!("expected an error, got {other:?}"),

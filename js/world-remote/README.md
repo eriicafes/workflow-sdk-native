@@ -1,0 +1,51 @@
+# `@workflow/world-remote`
+
+A [Workflow SDK](https://workflow-sdk.dev) World that calls a World another
+process serves over the World Remote protocol, such as a Go app serving
+go-workflow's `worlds.HTTPHandler`. The SDK's runtime, CLI and web UI use
+the server's World as their own.
+
+```sh
+npm install @workflow/world-remote
+```
+
+Select it with:
+
+```sh
+export WORKFLOW_TARGET_WORLD=@workflow/world-remote
+export WORKFLOW_REMOTE_URL=https://app.example.com/v1/workflow
+export WORKFLOW_REMOTE_TOKEN=...
+```
+
+`WORKFLOW_REMOTE_URL` is the server's base URL, under which it serves
+`/rpc`. `WORKFLOW_REMOTE_TOKEN`, when set, is sent as a bearer token with
+every request to the server and is required on the deliveries the server
+sends to the app. Both can be passed to `createWorld` instead:
+
+```js
+import { createWorld } from "@workflow/world-remote";
+
+const world = await createWorld({
+  url: "https://app.example.com/v1/workflow",
+  token: process.env.WORKFLOW_REMOTE_TOKEN,
+});
+```
+
+`createWorld` makes the handshake, and the World has the optional members,
+such as `analytics`, usage and `getManifest`, only for the features the
+server serves.
+
+## Deliveries
+
+The server's World pushes a run's deliveries to the app's flow route,
+`/.well-known/workflow/v1/flow`, which the Workflow SDK serves with the
+World's `createQueueHandler`. The handler refuses a delivery without the
+token with 401 and answers 500 when the workflow handler throws, which the
+server retries.
+
+## Servers
+
+What a server serves, the RPC, stream reads, the stream socket, deliveries
+and webhooks, is in
+[`spec/world-remote.md`](https://github.com/eriicafes/workflow-sdk-native/blob/main/spec/world-remote.md),
+with conformance vectors in `spec/vectors/world-remote/`.

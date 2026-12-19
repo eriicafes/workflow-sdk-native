@@ -1,0 +1,14 @@
+{
+  "name": "an unknown method has no sentinel",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "invalid_argument",
+    "message": "workflow: invalid RPC request: unknown method \"runs.nope\""
+  },
+  "cbor": "b90001656572726f72b9000264636f646570696e76616c69645f617267756d656e74676d6573736167657839776f726b666c6f773a20696e76616c69642052504320726571756573743a20756e6b6e6f776e206d6574686f64202272756e732e6e6f706522",
+  "expect": {
+    "code": "invalid_argument",
+    "status": 400
+  }
+}

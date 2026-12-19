@@ -1,0 +1,542 @@
+# World Remote
+
+World Remote serves a World to another process over HTTP. The process that
+holds the World is the server: a Go app with go-workflow's
+`worlds.HTTPHandler`, or any app that implements this document. The client is
+`@workflow/world-remote` (`js/world-remote`), a Workflow SDK World, so the
+Workflow SDK's web UI, CLI and JavaScript runtime use the server's World as
+their own. A client written in another language follows the same rules.
+
+A JavaScript app selects the client with:
+
+```
+WORKFLOW_TARGET_WORLD=@workflow/world-remote
+WORKFLOW_REMOTE_URL=https://app.example.com/v1/workflow
+WORKFLOW_REMOTE_TOKEN=...
+```
+
+`WORKFLOW_REMOTE_URL` is the server's base URL, the prefix every route
+below is under. `WORKFLOW_REMOTE_TOKEN` is optional.
+
+The conformance vectors are in [`vectors/world-remote/`](vectors/world-remote/).
+
+## Routes
+
+| Route | Purpose |
+| --- | --- |
+| `POST {base}/rpc` | The RPC. |
+| `GET {base}/runs/{runId}/streams/{name}` | A stream read, when the handshake's `features.streamRead` is set. |
+| `GET {base}/websockets/v1/runs/{runId}/streams/{name}` | The stream socket for a writer, which is optional. |
+| `{base}/webhooks/{token}` | Webhook requests, any method. |
+
+The server sends a run's deliveries to the client's app, which serves them at
+its flow route (see Deliveries).
+
+### Authentication
+
+With a token, every route but webhooks needs `Authorization: Bearer {token}`
+and answers 401 with `WWW-Authenticate: Bearer` otherwise. A server must not
+treat an empty token as no token: one configured with an empty token refuses
+every client request. A webhook's token in its URL authorizes the request.
+Deliveries carry the same bearer token, and the client refuses one without
+it with 401.
+
+## The RPC
+
+A request is a `POST {base}/rpc` with `Content-Type: application/cbor` and a
+CBOR body of at most 8 MiB:
+
+```
+{ method: text, input: any, rpcVersion?: uint }
+```
+
+`input` is the method's input, inline: a CBOR value, not a byte string
+holding one. A method that takes no input accepts an absent or null `input`.
+A client sends `rpcVersion: 1`. A server answers a request whose
+`rpcVersion` it does not speak with an `invalid_argument` error, and serves a
+request without one.
+
+The server answers every request it could read with status 200 and
+`Content-Type: application/cbor`:
+
+```
+{ output: any }          a success; an empty output is an empty map
+{ error: RPCError }      a failure
+```
+
+Any other status, or a body that does not decode, is a transport failure the
+client reports as such. A request with another content type is refused with
+415.
+
+### Encoding
+
+- **Names.** Maps that stand for records have lower camel case keys:
+  `runId`, `createdAt`, `inBandCount`. An acronym is one word: `runId`,
+  `deploymentId`, `baseUrl`, `sdkMessage`. Maps that hold data keep their
+  keys as they are: `attributes`, `executionContext`, `traceCarrier`, a
+  webhook response's `header`, the manifest's `workflows` and `steps`.
+- **Unknown keys** are ignored by both sides, and a missing key is its
+  type's zero value: `""`, `0`, `false`, null.
+- **Lists** may be null when empty. A reader treats null as `[]`.
+- **Times** are CBOR tag 0 RFC 3339 strings with up to nanosecond
+  precision. A client may send untagged RFC 3339 strings.
+- **Durations** are integers of nanoseconds.
+- **Bytes** are CBOR byte strings. Payloads are bytes in the Workflow SDK's
+  payload format (`data-model.md`).
+- **Integers** of 2^32 or more are allowed wherever an integer is. A
+  JavaScript client decodes them as `bigint` and reads a safe one as a
+  `number`.
+- **Event data** is the JSON text of the event's `eventData`, as bytes,
+  with each payload field (`input`, `output`, `result`, `error`,
+  `payload`, `metadata` and a start hook's `metadata`) a base64 string of
+  the payload's bytes.
+
+### Errors
+
+```
+RPCError = {
+  code: text,
+  message: text,
+  sentinel?: text,
+  details?: any,
+  conflictingRunId?: text,
+  retryAfter?: duration,
+  also?: [{ sentinel: text, details?: any }],
+}
+```
+
+`code` classifies the failure and `sentinel` names the error it is, which
+the client turns into the Workflow SDK error the runtime checks for. A
+failure that is several errors at once names the first in `sentinel` and the
+rest in `also`, in this table's order. A client reports a failure as each
+error it names, so an SDK error named in `also` is reported too. `details`
+holds the fields of an error that has some, as a map with lower camel case
+keys.
+
+| Sentinel | Code | SDK error | Details |
+| --- | --- | --- | --- |
+| `start_unconfirmed` | `internal` | | |
+| `workflow_not_registered` | `not_found` | | |
+| `run_not_found` | `not_found` | `WorkflowRunNotFoundError` | |
+| `step_not_found` | `not_found` | | |
+| `event_not_found` | `not_found` | | |
+| `hook_not_found` | `not_found` | `HookNotFoundError` | `token` |
+| `event_invalid` | `invalid_argument` | | |
+| `entity_conflict` | `conflict` | `EntityConflictError` | |
+| `run_not_supported` | `invalid_argument` | `RunNotSupportedError` | `runSpecVersion`, `worldSpecVersion` |
+| `attribute_invalid` | `invalid_argument` | `AttributeValidationError` | |
+| `too_early` | `too_early` | `TooEarlyError` | `retryAfter` |
+| `run_already_exists` | `conflict` | `EntityConflictError` | |
+| `run_expired` | `conflict` | `RunExpiredError` | `runId`, `runStatus`, `expiredAt` |
+| `step_not_startable` | `conflict` | | |
+| `stream_closed` | `conflict` | | |
+| `stream_expired` | `not_found` | `StreamExpiredError` | `runId`, `streamId`, `expiredAt` |
+| `hook_conflict` | `conflict` | `HookConflictError` | `token`, `runId` |
+| `start_hook_rejected` | `invalid_argument` | | |
+| `start_hook_disabled` | `invalid_argument` | | |
+| `hook_not_active` | `conflict` | | |
+| `hook_force_claimed` | `conflict` | `HookForceClaimedError` | `token`, `runId`, `hookId` |
+| `in_band_superseded` | `conflict` | `InBandSupersededError`, status 412 | `eventCount`, `inBandCount` |
+| `run_cancelled` | `conflict` | | |
+| `resume_not_queued` | `internal` | | |
+| `webhook_request_too_large` | `invalid_argument` | | |
+| `deployment_unavailable` | `internal` | | |
+| `deployment_mismatch` | `internal` | | |
+| `corrupted_event_log` | `internal` | | |
+| `delete_data_invalid` | `invalid_argument` | | |
+| `usage_unavailable` | `unimplemented` | error code `USAGE_UNAVAILABLE` | |
+| `usage_read_failed` | `internal` | error code `USAGE_READ_FAILED` | |
+| `unsupported` | `unimplemented` | | |
+| `throttled` | `resource_exhausted` | `ThrottleError` | |
+| `cancelled` | `cancelled` | | |
+| `deadline_exceeded` | `deadline_exceeded` | | |
+
+A failure with no sentinel has the code `invalid_argument` for a request the
+server could not decode or route, such as an unknown method, and `internal`
+otherwise. `retryAfter` is set for `throttled` and `too_early` when the World
+said how long to wait. `conflictingRunId` repeats the `runId` of a
+`hook_conflict`.
+
+A client reports a failure with the HTTP status of its code: `not_found`
+404, `invalid_argument` 400, `conflict` 409, `unimplemented` 501,
+`resource_exhausted` 429, `too_early` 425, `cancelled` 499,
+`deadline_exceeded` 504, and 500 otherwise.
+
+### The handshake
+
+A client calls `world.spec` before any other method:
+
+```
+world.spec() -> {
+  rpcVersion: uint,
+  specVersion: uint,
+  deploymentId: text,
+  capabilities: { ... },
+  features: {
+    analytics: bool,
+    usage: bool,
+    setAttributes: bool,
+    deleteData: bool,
+    regionalRunIds: bool,
+    manifest: bool,
+    streamRead: bool,
+    maxQueueDelayMs: uint,
+  },
+}
+```
+
+- `specVersion` is the Workflow SDK spec version of the runs the World
+  creates, which the client reports as its World's `specVersion`.
+- `deploymentId` is the World's deployment when it answered. The client
+  reads the current one with `world.deploymentId`, since the server can be
+  redeployed.
+- `capabilities` are Workflow SDK World capabilities, in the SDK's names and
+  shapes (`WorldCapabilities` in `@workflow/world`): `hookRetention` and
+  `atomicStartHook` are `{active: bool}`, the others are booleans. The client
+  uses them as its World's capabilities as they are, read with the SDK's
+  `parseWorldCapabilities`, which drops what it does not know.
+- `features` names the optional parts of the RPC the server serves. The
+  client builds the matching World members only for those that are set:
+  - `analytics`: the `analytics.*` methods and `world.analytics`.
+  - `usage`: `analytics.usage.getRun`, as `world.analytics.usage`, or as
+    `world.experimental_usage` without `analytics`.
+  - `setAttributes`: `runs.setAttributes` stores attributes. Without it the
+    World has no attribute writes.
+  - `deleteData`: `runs.deleteDataMany`.
+  - `regionalRunIds`: run IDs carry a region, and the client asks
+    `client.runs.newId` for them.
+  - `manifest`: `client.manifest`.
+  - `streamRead`: the stream read route.
+  - `maxQueueDelayMs`: the furthest ahead the World's queue accepts a
+    message, or 0 for no limit.
+
+### Methods
+
+Every method below is required unless a feature names it. Type names are
+those of the records under Records.
+
+**World**
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `world.spec` | none | the handshake |
+| `world.deploymentId` | none | text |
+
+**Runs**
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `runs.get` | `{runId, resolveData}` | `Run` |
+| `runs.list` | `{workflowName, status: [text], pagination, resolveData}` | `Page<Run>` |
+| `runs.waitForTerminalStatus` | `{runId, timeout: duration, resolveData}` | `Run` |
+| `runs.setAttributes` | `{runId, changes: [{key, value?}], writer?: {type, stepId?, attempt?}, allowReservedAttributes}` | `{}` |
+| `runs.deleteDataMany` | `{runIds: [text]}` | `{summary, results}` |
+| `runs.encryptionKey` | `{runId, deploymentId}` | bytes, or null when the run is not encrypted |
+
+`runs.waitForTerminalStatus` holds the request until the run ends or
+`timeout` passes, then answers the run as it is. A server caps `timeout` at
+30 seconds; a client that waits longer calls again. `resolveData` is `"all"`
+or `"none"`, which leaves out payloads; empty is `"all"`.
+
+`deleteDataMany`'s `summary` counts `requested`, `deleted`,
+`alreadyDeleted`, `skipped`, `notCreated`, `notFound` and `failed`, and each
+of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
+
+**Steps**
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `steps.get` | `{runId, stepId, resolveData}` | `Step` |
+| `steps.list` | `{runId, pagination, resolveData}` | `Page<Step>` |
+
+**Events**
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `events.createRun` | `RunCreation` | `EventResult` |
+| `events.create` | `{runId, event: EventWrite, options: EventOptions}` | `EventResult` |
+| `events.createBatch` | `{runId, inBandCount?, eventCount?, events: [EventWrite]}` | `EventBatchResult` |
+| `events.get` | `{runId, eventId, resolveData}` | `Event` |
+| `events.list` | `{runId, pagination, resolveData}` | `Page<Event>` and `snapshot: {eventCount, inBandCount}` |
+| `events.listByCorrelationId` | `{runId, correlationId, pagination, resolveData}` | `Page<Event>` |
+
+`events.createRun` with an empty `runId` creates the run under a new ID.
+
+**Hooks**
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `hooks.get` | `{hookId, resolveData}` | `Hook` |
+| `hooks.getByToken` | `{token, resolveData}` | `Hook` |
+| `hooks.list` | `{pagination, runId, resolveData}` | `Page<Hook>` |
+
+**Queue**
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `queue.queue` | `QueueMessage` | `{messageId}` |
+| `queue.queueBatch` | `{items: [QueueMessage]}` | `[{messageId, error?, retryable?}]` |
+
+`queue.queueBatch` answers one result per item, in order: the message's ID,
+or the error it was refused with and whether sending it again may store it.
+A message stored without an ID has an empty one.
+
+**Streams**
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `streams.write` | `{runId, name, chunk: bytes}` | `{}` |
+| `streams.writeMulti` | `{runId, name, chunks: [bytes]}` | `{}` |
+| `streams.close` | `{runId, name}` | `{}` |
+| `streams.getChunks` | `{runId, name, cursor, startIndex, limit, wait: duration}` | `{data: [{index, data: bytes}], cursor, hasMore, done, retryAfter: duration}` |
+| `streams.getInfo` | `{runId, name}` | `{tailIndex, done}` |
+| `streams.list` | `{runId}` | `[text]` |
+
+`streams.getChunks` reads after `cursor`, or from `startIndex` when the
+cursor is empty. A negative `startIndex` counts back from the stream's end.
+When no chunk is there yet and the stream is not done, it holds the request
+until a chunk arrives or `wait` passes, then answers an empty page. A server
+caps `wait` at 30 seconds. `retryAfter` asks the reader to wait that long
+before it reads again after an empty page. `limit` 0 is the World's default.
+`tailIndex` is -1 for a stream without chunks.
+
+**Analytics** (feature `analytics`)
+
+`analytics.runs.get`, `analytics.runs.list`, `analytics.attributes.list`,
+`analytics.steps.get`, `analytics.steps.list`, `analytics.events.get`,
+`analytics.events.getMany`, `analytics.events.list`,
+`analytics.events.listByCorrelationId`, `analytics.hooks.get`,
+`analytics.hooks.list`, `analytics.waits.get` and `analytics.waits.list`
+take and answer the Workflow SDK's `Analytics` inputs and records, under the
+naming rules above.
+
+**Usage** (feature `usage`)
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `analytics.usage.getRun` | `{runId}` | `RunUsageAggregates` |
+
+The output is the Workflow SDK's `RunUsageAggregates`, which the client turns
+into a `RunUsage` with the SDK's `buildRunUsage`:
+
+```
+{
+  runId, status, workflowName,
+  eventGroups: [{eventType, events, bytes}],
+  stepGroups: [{stepName?, steps, events, created, started, completed, failed, retries, restarts, bytes}],
+  hookGroups: [{hookId, token?, events}],
+  streamBytes,
+  calls: {wait},
+  dataPurged,
+}
+```
+
+`eventGroups` count the events other than steps' by type, and `stepGroups`
+the steps' events by step name. `bytes` adds up the payloads each event
+carries; `restarts` counts, per step, its starts after the first, up to its
+retries; `calls.wait` counts distinct waits. A World that cannot count a run
+fails with `usage_unavailable`, and a count that failed with
+`usage_read_failed`.
+
+**Client** (calls a client makes on behalf of a user, not a runtime)
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `client.runs.create` | `RunCreation` and `latest: bool` | the run's ID |
+| `client.runs.cancel` | `{runId, reason?}` | `{}` |
+| `client.runs.wake` | `{runId, correlationIds: [text]}` | the number of waits woken |
+| `client.runs.newId` | `{region}` | a new run ID |
+| `client.runs.startDeployment` | `{deploymentId, latest}` | the deployment a new run starts on |
+| `client.streams.write` | as `streams.write` | `{}` |
+| `client.streams.writeMulti` | as `streams.writeMulti` | `{}` |
+| `client.streams.close` | as `streams.close` | `{}` |
+| `client.hooks.resume` | `{token, data: bytes, resumeId?}` | `{}` |
+| `client.manifest` | none | `Manifest`, with feature `manifest` |
+
+`client.runs.create` creates the run and queues its first delivery, filling
+an empty `runId`, and an empty `deploymentId` with the World's deployment or,
+with `latest`, its newest. `client.runs.wake` wakes the listed waits, or
+every pending wait for an empty list. `client.hooks.resume` resumes the
+active hook that holds `token` with the payload `data`, deduplicated by
+`resumeId` when the World deduplicates resumes.
+
+### Records
+
+```
+Page<T> = {data: [T], cursor, hasMore}
+
+pagination = {cursor, limit, sortOrder}       sortOrder "asc", "desc" or ""
+
+Run = {
+  runId, workflowName, status, input: bytes, output: bytes, error: bytes,
+  errorCode, attributes: {text: text}, deploymentId, encryptionPublicKey,
+  inBandCount, specVersion, createdAt: time, updatedAt: time,
+  startedAt?: time, completedAt?: time, executionContext: {text: any},
+  expiredAt?: time, startHook?: StartHook,
+}
+
+StartHook = {token, hookId?, tokenRetentionUntil?: time, metadata?: bytes}
+
+Step = {
+  runId, stepId, stepName, status, input: bytes, output: bytes,
+  error: bytes, attempt, specVersion, createdAt: time, updatedAt: time,
+  startedAt?: time, completedAt?: time, retryAfter?: time,
+}
+
+Event = {
+  runId, eventId, eventType, correlationId, data: bytes, createdAt: time,
+  occurredAt?: time, specVersion, resumeId,
+}
+
+Hook = {
+  runId, hookId, token, metadata: bytes, isWebhook, isSystem,
+  tokenRetentionUntil?: time, claimedFrom?: {runId, hookId, workflowName?,
+  deploymentId?, runSpecVersion?}, specVersion, resumeDedup, createdAt: time,
+  resumeContext: {deploymentId, workflowName, encryptionPublicKey,
+  runSpecVersion, workflowCoreVersion, nodeVersion, traceCarrier},
+}
+
+Wait = {
+  waitId, runId, status, resumeAt?: time, completedAt?: time,
+  createdAt: time, updatedAt: time, specVersion,
+}
+
+RunCreation = {
+  runId, workflowName, input: bytes, attributes, deploymentId,
+  encryptionPublicKey, executionContext, startHook?: StartHook,
+  allowReservedAttributes, fromRunStarted,
+}
+
+EventWrite = {eventType, correlationId, data: bytes, occurredAt?: time, specVersion}
+
+EventOptions = {
+  eventCount?, sinceCursor, resolveData, inBandCount?, resumeId,
+  resumePayloadDigest, afterStepBody, stepCreatedAt?: time,
+}
+
+EventResult = {
+  event?: Event, run?: Run, step?: Step, hook?: Hook, wait?: Wait,
+  stepCreated, allocated, inBandCount, events?: [Event], hasMore?,
+}
+
+EventBatchResult = {
+  results: [{status, error?, message?, event?, run?, step?, wait?}],
+  inBandCount, allocated, events?: [Event], hasMore?,
+}
+
+QueueMessage = {
+  runId, queueName, workflowName, stepId?, notBefore?: time,
+  idempotencyKey, deploymentId, deploymentMismatchRetryCount,
+  replayDivergenceCount, messageId, attempt, deliveryCount, stepName,
+  stepAttempt, stepResent, stepCreatedAt: time, runSpecVersion,
+  runInput?: RunCreation, runEnvironment, completeWaits: [text],
+  recovery, waitContinuation?: {correlationId, attempt, resumeAt?: time,
+  hopAt?: time}, retention: duration, createdAt: time,
+  traceCarrier?: {text: text}, sdkMessage?: bytes,
+}
+
+Manifest = {
+  version,
+  workflows: {file: {name: {workflowId, graph: {nodes: [any], edges: [any]}}}},
+  steps: {file: {name: {stepId}}},
+}
+```
+
+`eventCount` and `inBandCount` on writes are the counts the writer expects
+the run's log to be at, which the World fences on. A queue message from a
+Workflow SDK runtime carries the SDK's own message in `sdkMessage`, the JSON
+`{queueName, message}` with byte values as
+`{"__type":"Uint8Array","data":"<base64>"}`; the World delivers it back
+unchanged (see Deliveries).
+
+The manifest lists an app's workflows and steps as the SDK's build writes
+`.well-known/workflow/v1/manifest.json`, keyed by the file or package that
+declares them, then by their short name. A Go app lists each workflow
+`workflow//<package path>//<name>` under its package path and name, with an
+empty graph.
+
+## Stream reads
+
+With `features.streamRead`, a stream is read with
+`GET {base}/runs/{runId}/streams/{name}?startIndex=N`, each path segment
+percent-encoded. `startIndex` defaults to 0 and is negative to count back
+from the stream's end. The server answers 200 and a body that it writes as
+chunks arrive, a sequence of frames:
+
+```
+frame = u32_be(meta_len) || cbor(meta) || u32_be(body_len) || body
+```
+
+| Meta | Body | Meaning |
+| --- | --- | --- |
+| `{type: "chunks", index, numChunks}` | the chunks, each `u32_be(len) \|\| bytes` | chunks from `index` on |
+| `{type: "end"}` | empty | the stream is closed and every chunk was sent |
+| `{type: "error", error: RPCError}` | empty | the read failed; the body ends |
+| `{type: "ping"}` | empty | sent while no chunk arrives, at most 15 seconds apart |
+
+A reader buffers frames, which may be split across or packed into network
+reads. A body that ends without `end` or `error` was cut off: the reader
+reads again with `startIndex` one past the last chunk it received. Without
+`features.streamRead`, a reader calls `streams.getChunks` with a `wait` in a
+loop.
+
+## The stream socket
+
+A writer that writes a stream many times may hold a WebSocket at
+`GET {base}/websockets/v1/runs/{runId}/streams/{name}?writerId={id}`. A
+server that does not serve it declines the upgrade, and the writer uses the
+`streams.*` methods. Every message is a binary frame in the stream read's
+encoding:
+
+- A write is `{type: "write", reqId, chunkSeq, numChunks}` with the chunks
+  in the body. `chunkSeq` is the writer's count of the chunks it sent
+  before, which a server may observe and does not enforce.
+- A close is `{type: "close", reqId}` with an empty body. It closes the
+  stream for every writer.
+- The server answers each request with `{type: "write_ack", reqId}` or
+  `{type: "close_ack", reqId}`, or `{type: "error", reqId, status, message,
+  retryAfter}`, and may send `{type: "drain", reason, graceMs}` before it
+  closes the socket.
+- A 429 error did not apply: the writer sends the request again, under a
+  new `reqId`, after `retryAfter`, a number of seconds as text or an HTTP
+  date, and through the RPC once it has waited 30 seconds in all.
+- A writer sends at most 1000 chunks and 1 MiB of chunk bytes in one write;
+  a larger chunk goes alone.
+
+## Deliveries
+
+The server's World pushes each delivery of a JavaScript app's runs to the
+app's flow route, such as `https://app.example.com/.well-known/workflow/v1/flow`,
+which serves flow and step deliveries. The request is the Workflow SDK's
+local queue delivery:
+
+- `POST` with the bearer token, when there is one.
+- The body is the SDK message as JSON, the `message` of the queued
+  `sdkMessage`, with byte values as `{"__type":"Uint8Array","data":"<base64>"}`.
+  A message queued without `sdkMessage`, by a runtime of another language,
+  is built from the queue message.
+- Headers: `x-vqs-queue-name`, `x-vqs-message-id`, `x-vqs-message-attempt`,
+  `x-vqs-message-delivery-count` and `x-vqs-message-created-at` (RFC 3339).
+
+The app answers JSON. `{"timeoutSeconds": n}` asks for the message again
+after `n` seconds, where 0 hands the delivery off at once; a server caps the
+delay at 15 minutes. Any other 2xx answer acknowledges the message. Any
+other status, or a request that fails, is a failure the server retries as its
+queue retries failures; 401 means the token is not the app's.
+
+The client's `createQueueHandler(prefix, handler)` is the app's route: it
+refuses a request that is not a POST with 405, one without the token with 401,
+and one without `x-vqs-queue-name` or `x-vqs-message-id`, or whose queue is
+not under `prefix`, with 400. It answers `{"timeoutSeconds": n}` when the
+handler asks for the message again, `{"ok": true}` when it is done, and 500
+when the handler throws.
+
+## Webhooks
+
+`{base}/webhooks/{token}` serves the requests of a webhook a run created
+with the token. The request resumes the webhook's hook with a Workflow SDK
+`Request` whose body is a byte stream of the run. The server answers as the
+webhook's metadata says: 202 Accepted, the static `Response` it names, or,
+with `respondWith: "manual"`, the `Response` a step writes for the request.
+It answers 404 when no active webhook holds the token and 413 when the body
+exceeds 128 KiB.

@@ -1,0 +1,20 @@
+{
+  "name": "usage that failed to count, named after another error in its chain",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "deadline_exceeded",
+    "message": "workflow: run usage could not be read: context deadline exceeded",
+    "sentinel": "deadline_exceeded",
+    "also": [
+      {
+        "sentinel": "usage_read_failed"
+      }
+    ]
+  },
+  "cbor": "b90001656572726f72b9000464636f646571646561646c696e655f6578636565646564676d6573736167657840776f726b666c6f773a2072756e20757361676520636f756c64206e6f7420626520726561643a20636f6e7465787420646561646c696e652065786365656465646873656e74696e656c71646561646c696e655f657863656564656464616c736f81b900016873656e74696e656c7175736167655f726561645f6661696c6564",
+  "expect": {
+    "code": "USAGE_READ_FAILED",
+    "status": 504
+  }
+}

@@ -9,6 +9,10 @@
 //! the steps left running and queues the tag's unfinished runs again. Only
 //! one process should run workflows on a data directory and tag at a time.
 //!
+//! Its client calls read the database as world-local's do, analytics
+//! included. A read of a stream's chunks that asks to wait polls the
+//! database, since another process may write the stream.
+//!
 //! ```ignore
 //! let world = workflow::local::LocalWorld::open_default()?;
 //! let worker = workflow::Worker::new(world);
@@ -17,7 +21,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use workflow_native_core::protocol::client::{
+    ClientCall, ClientFeatures, ClientResult, StreamsGetChunksInput,
+};
 use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::world::{
     Capabilities, WorldCall, WorldError, WorldErrorCode, WorldResult,
@@ -30,6 +38,12 @@ use crate::Error;
 use crate::queue::MemoryQueue;
 use crate::runtime::now;
 use crate::world::{BoxFuture, Received, World, world_error};
+
+/// The longest a read of a stream's chunks waits for one.
+const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
+
+/// How often a waiting read of a stream's chunks reads the database again.
+const STREAM_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// A World stored in a data directory. Clones share it.
 #[derive(Clone)]
@@ -96,6 +110,32 @@ impl LocalWorld {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    /// Reads a page of a stream's chunks, reading again until the call's
+    /// `wait` passes while there is no chunk and the stream is open.
+    async fn wait_for_chunks(
+        &self,
+        input: StreamsGetChunksInput,
+    ) -> Result<ClientResult, WorldError> {
+        let wait = input
+            .wait
+            .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
+            .min(MAX_STREAM_WAIT);
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let result = self
+                .store()
+                .client_call(now(), ClientCall::StreamsGetChunks(input.clone()))?;
+            let ClientResult::StreamChunks(page) = &result else {
+                unreachable!("streams.getChunks answers a page of chunks");
+            };
+            let now = tokio::time::Instant::now();
+            if !page.data.is_empty() || page.done || now >= deadline {
+                return Ok(result);
+            }
+            tokio::time::sleep_until((now + STREAM_POLL_INTERVAL).min(deadline)).await;
+        }
+    }
 }
 
 impl World for LocalWorld {
@@ -116,6 +156,23 @@ impl World for LocalWorld {
             call => self.store().call(now(), call),
         };
         Box::pin(std::future::ready(result))
+    }
+
+    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+        match call {
+            ClientCall::StreamsGetChunks(input) if input.wait.is_some() => {
+                Box::pin(self.wait_for_chunks(input))
+            }
+            call => Box::pin(std::future::ready(self.store().client_call(now(), call))),
+        }
+    }
+
+    fn client_features(&self) -> ClientFeatures {
+        ClientFeatures {
+            analytics: true,
+            set_attributes: true,
+            delete_data: true,
+        }
     }
 
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {

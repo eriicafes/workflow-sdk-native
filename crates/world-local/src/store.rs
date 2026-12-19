@@ -42,6 +42,8 @@ pub(crate) type StoreResult<T> = Result<T, StoreError>;
 /// A run's row.
 pub(crate) struct RunRow {
     pub(crate) run: Run,
+    /// The slots the run's log holds.
+    pub(crate) seq: u64,
     pub(crate) seq_in_band: u64,
 }
 
@@ -225,19 +227,41 @@ impl Store<'_> {
             .exists(params![run_id, correlation_id, seq as i64])?)
     }
 
-    /// Up to `limit` events after position `after`, in log order, each with
-    /// its stored size.
-    pub(crate) fn events_after(
+    /// Up to `limit` of a run's events past position `from` in the order
+    /// asked, of one correlation ID when given, each with its stored size.
+    /// Without `from`, from the log's start or, descending, its end.
+    pub(crate) fn events_page(
         &self,
         run_id: &str,
-        after: u64,
+        correlation_id: Option<&str>,
+        from: Option<u64>,
+        descending: bool,
         limit: u64,
     ) -> StoreResult<Vec<(u64, usize, Event)>> {
-        let mut select = self.db.prepare_cached(
-            "SELECT seq, doc FROM events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?",
-        )?;
-        let rows = select
-            .query_map(params![run_id, after as i64, limit as i64], |row| {
+        let source = match correlation_id {
+            Some(_) => "events INDEXED BY events_by_correlation",
+            None => "events",
+        };
+        let mut clauses = vec!["run_id = ?".to_owned()];
+        let mut values: Vec<rusqlite::types::Value> = vec![run_id.to_owned().into()];
+        if let Some(correlation_id) = correlation_id {
+            clauses.push("correlation_id = ?".into());
+            values.push(correlation_id.to_owned().into());
+        }
+        if let Some(from) = from {
+            clauses.push(if descending { "seq < ?" } else { "seq > ?" }.into());
+            values.push((from as i64).into());
+        }
+        values.push((limit as i64).into());
+        let sql = format!(
+            "SELECT seq, doc FROM {source} WHERE {} ORDER BY seq {} LIMIT ?",
+            clauses.join(" AND "),
+            if descending { "DESC" } else { "ASC" }
+        );
+        let rows = self
+            .db
+            .prepare_cached(&sql)?
+            .query_map(rusqlite::params_from_iter(values), |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -675,13 +699,14 @@ fn run_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, i64)> 
     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
 }
 
-pub(crate) fn run_row((doc, _seq, seq_in_band): (String, i64, i64)) -> StoreResult<RunRow> {
+pub(crate) fn run_row((doc, seq, seq_in_band): (String, i64, i64)) -> StoreResult<RunRow> {
     let mut value = decode(&doc)?;
     if let Value::Object(fields) = &mut value {
         fields.insert("inBandCount".into(), seq_in_band.into());
     }
     Ok(RunRow {
         run: from_value(value)?,
+        seq: seq as u64,
         seq_in_band: seq_in_band as u64,
     })
 }

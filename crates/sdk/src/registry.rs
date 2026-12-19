@@ -134,6 +134,18 @@ impl Runners {
         }
     }
 
+    /// The names of the workflows.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn workflow_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.workflows.keys().copied()
+    }
+
+    /// The names of the steps.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn step_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.steps.keys().copied()
+    }
+
     pub(crate) fn workflow_entry(&self, name: &str) -> Option<&'static WorkflowEntry> {
         self.workflows.get(name).copied()
     }

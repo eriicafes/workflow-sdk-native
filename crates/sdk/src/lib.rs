@@ -96,7 +96,9 @@
 //! The `testing` feature adds [`testing::TestWorld`], an in-memory World,
 //! and the `local` feature [`local::LocalWorld`], which stores runs in the
 //! database the Workflow SDK's Local World keeps. The `vercel` feature adds
-//! [`vercel::VercelWorld`], which runs workflows on Vercel.
+//! [`vercel::VercelWorld`], which runs workflows on Vercel. The `remote`
+//! feature adds [`remote`]: a server that serves any World over World
+//! Remote, and [`remote::RemoteWorld`], a World such a server serves.
 //!
 //! # Client builds
 //!
@@ -121,6 +123,8 @@ mod runtime;
 
 #[cfg(feature = "local")]
 pub mod local;
+#[cfg(feature = "remote")]
+pub mod remote;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "vercel")]

@@ -1,0 +1,24 @@
+{
+  "name": "an in-band write behind the log carries its counts and status 412",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "conflict",
+    "message": "workflow: in-band write superseded",
+    "sentinel": "in_band_superseded",
+    "details": {
+      "eventCount": 7,
+      "inBandCount": 4
+    }
+  },
+  "cbor": "b90001656572726f72b9000464636f646568636f6e666c696374676d6573736167657822776f726b666c6f773a20696e2d62616e6420777269746520737570657273656465646873656e74696e656c72696e5f62616e645f737570657273656465646764657461696c73b900026a6576656e74436f756e74076b696e42616e64436f756e7404",
+  "expect": {
+    "name": "InBandSupersededError",
+    "code": "conflict",
+    "status": 412,
+    "fields": {
+      "seq": 7,
+      "seqInBand": 4
+    }
+  }
+}

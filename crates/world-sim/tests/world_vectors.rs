@@ -1,10 +1,11 @@
-//! The World vectors in `spec/vectors/world`: world-sim answers every call
-//! as the Workflow SDK's world-sim does.
+//! The World vectors in `spec/vectors/world` and `spec/vectors/world-client`:
+//! world-sim answers every call as the Workflow SDK's world-sim does.
 
 use std::fs;
 
 use serde::Deserialize;
 use serde_json::Value;
+use workflow_native_protocol::client::ClientCall;
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::WorldCall;
 use workflow_native_world_sim::SimWorld;
@@ -18,13 +19,29 @@ struct Vector {
 #[derive(Deserialize)]
 struct Entry {
     now: Timestamp,
-    call: WorldCall,
+    call: Option<WorldCall>,
+    client: Option<ClientCall>,
     result: Value,
 }
 
 #[test]
 fn world_vectors() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/world");
+    play(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/world"
+    ));
+}
+
+#[test]
+fn world_client_vectors() {
+    play(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/world-client"
+    ));
+}
+
+// Plays every vector of a directory against a new world-sim each.
+fn play(dir: &str) {
     let mut failures = Vec::new();
     let mut count = 0;
     for entry in fs::read_dir(dir).unwrap() {
@@ -32,9 +49,16 @@ fn world_vectors() {
         let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         let mut world = SimWorld::new();
         for (i, entry) in vector.script.into_iter().enumerate() {
-            let answer = match world.call(entry.now, entry.call) {
-                Ok(result) => serde_json::json!({ "ok": result }),
-                Err(error) => serde_json::json!({ "err": error }),
+            let answer = match (entry.call, entry.client) {
+                (Some(call), None) => match world.call(entry.now, call) {
+                    Ok(result) => serde_json::json!({ "ok": result }),
+                    Err(error) => serde_json::json!({ "err": error }),
+                },
+                (None, Some(call)) => match world.client_call(call) {
+                    Ok(result) => serde_json::json!({ "ok": result }),
+                    Err(error) => serde_json::json!({ "err": error }),
+                },
+                _ => panic!("{} [{i}]: an entry makes one call", vector.name),
             };
             if let Err(path) = covers(&entry.result, &answer, String::new()) {
                 failures.push(format!(

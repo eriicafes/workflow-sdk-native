@@ -9,8 +9,14 @@
 //! writers, so several processes may share a data directory. It holds no
 //! queue: the host delivers its messages, and after a restart re-enqueues
 //! the messages [`LocalWorld::recovery`] lists.
+//!
+//! [`LocalWorld::client_call`] answers the calls tools make as world-local
+//! does: listings, attribute writes, data deletion, stream reads and
+//! analytics.
 
+mod analytics;
 mod attributes;
+mod client;
 pub mod codec;
 mod errors;
 mod events;
@@ -23,7 +29,7 @@ mod ulid;
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior};
 use workflow_native_protocol::entities::{Hook, Run};
 use workflow_native_protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use workflow_native_protocol::payload::Payload;
@@ -282,8 +288,10 @@ impl LocalWorld {
                 name,
                 chunks,
             } => {
-                self.write_stream(&run_id.0, &name, &chunks)
-                    .map_err(store_error)?;
+                if !chunks.is_empty() {
+                    self.append_stream(now, &run_id.0, &name, &chunks, false)
+                        .map_err(store_error)?;
+                }
                 Ok(WorldResult::Done)
             }
             other => Err(errors::unimplemented(method(&other))),
@@ -465,49 +473,6 @@ impl LocalWorld {
             lock_handoffs,
             lock_tick: None,
         })
-    }
-
-    /// Appends chunks to a stream, as world-local's streamer does: indexes
-    /// continue from the stream's last chunk, nothing is appended after its
-    /// end, and the stream of a run whose data was deleted is ended instead.
-    fn write_stream(
-        &mut self,
-        run_id: &str,
-        name: &str,
-        chunks: &[Payload],
-    ) -> Result<(), StoreError> {
-        let tag = self.config.tag.as_deref();
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let ended: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM stream_chunks WHERE name = ? AND eof = 1)",
-            [name],
-            |row| row.get(0),
-        )?;
-        if !ended {
-            let purged = Store { db: &tx, tag }
-                .get_run_any_tag(run_id)?
-                .is_some_and(|row| row.run.expired_at.is_some());
-            let mut next: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(idx), -1) + 1 FROM stream_chunks WHERE name = ?",
-                [name],
-                |row| row.get(0),
-            )?;
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, ?, ?, ?, ?, ?)",
-            )?;
-            if purged {
-                insert.execute(params![name, next, run_id, tag, Vec::<u8>::new(), true])?;
-            } else {
-                for chunk in chunks {
-                    insert.execute(params![name, next, run_id, tag, chunk.0, false])?;
-                    next += 1;
-                }
-            }
-        }
-        tx.commit()?;
-        Ok(())
     }
 
     /// Every run of this World's own tag that has not ended, oldest first.

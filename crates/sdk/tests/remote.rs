@@ -1,0 +1,574 @@
+//! The World Remote server over the testing World: the script vectors, and
+//! the routes the scripts don't reach.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use ciborium::value::Value;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value as Json;
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use workflow::remote::{RemoteOptions, RemoteWorld, router};
+use workflow::testing::TestWorld;
+use workflow::world::World;
+use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
+use workflow_native_core::protocol::ids::RunId;
+use workflow_native_core::protocol::time::Millis;
+
+const TOKEN: &str = "secret";
+
+#[tokio::test]
+async fn script_vectors() {
+    let mut count = 0;
+    for vector in vectors("remoteScript") {
+        let name = vector["name"].as_str().unwrap();
+        let base = serve(TestWorld::new(), Some(TOKEN)).await;
+        let mut vars = HashMap::new();
+        for (step, item) in vector["script"].as_array().unwrap().iter().enumerate() {
+            let call = &item["call"];
+            let method = call["method"].as_str().unwrap();
+            let mut envelope = vec![
+                text("method", method),
+                (
+                    Value::Text("rpcVersion".into()),
+                    Value::Integer(call["rpcVersion"].as_i64().unwrap_or(1).into()),
+                ),
+            ];
+            if let Some(input) = call.get("input") {
+                envelope.push((Value::Text("input".into()), value(input, &vars)));
+            }
+            let answer = rpc(&base, Some(TOKEN), &Value::Map(envelope)).await;
+            let context = format!("{name}, call {step} ({method}): {answer:?}");
+            if let Some(error) = item.get("error") {
+                let actual = field(&answer, "error").expect(&context);
+                assert!(matches(error, actual, &mut vars), "{context}");
+            } else {
+                assert!(
+                    field(&answer, "error").is_none_or(Value::is_null),
+                    "{context}"
+                );
+                let output = field(&answer, "output").cloned().unwrap_or(Value::Null);
+                assert!(matches(&item["output"], &output, &mut vars), "{context}");
+            }
+        }
+        count += 1;
+    }
+    assert_eq!(count, 4);
+}
+
+#[tokio::test]
+async fn requests_without_the_token_are_refused() {
+    let base = serve(TestWorld::new(), Some(TOKEN)).await;
+    let http = reqwest::Client::new();
+    let body = cbor(&Value::Map(vec![text("method", "world.spec")]));
+    for token in [None, Some("wrong")] {
+        let mut request = http
+            .post(format!("{base}/rpc"))
+            .header("content-type", "application/cbor")
+            .body(body.clone());
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    }
+    let response = http
+        .get(format!("{base}/runs/wrun_1/streams/out"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+
+    // An empty token refuses everything, even an empty bearer.
+    let base = serve(TestWorld::new(), Some("")).await;
+    let response = http
+        .post(format!("{base}/rpc"))
+        .header("content-type", "application/cbor")
+        .header("authorization", "Bearer ")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+
+    // Without a token, the server serves every request.
+    let base = serve(TestWorld::new(), None).await;
+    let answer = rpc(&base, None, &Value::Map(vec![text("method", "world.spec")])).await;
+    assert!(field(&answer, "output").is_some(), "{answer:?}");
+}
+
+#[tokio::test]
+async fn bodies_that_are_not_cbor_are_refused() {
+    let base = serve(TestWorld::new(), Some(TOKEN)).await;
+    let response = reqwest::Client::new()
+        .post(format!("{base}/rpc"))
+        .header("content-type", "application/json")
+        .bearer_auth(TOKEN)
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 415);
+}
+
+#[tokio::test]
+async fn streams_read_through_the_stream_route() {
+    let base = serve(TestWorld::new(), Some(TOKEN)).await;
+    let world = RemoteWorld::connect(&base, Some(TOKEN.into()))
+        .await
+        .unwrap();
+    let run = create_run(&base, "streams").await;
+    let read = {
+        let world = world.clone();
+        let run = run.clone();
+        tokio::spawn(async move {
+            // The read waits for chunks written after it started.
+            world
+                .client_call(ClientCall::StreamsGetChunks(StreamsGetChunksInput {
+                    run_id: RunId(run),
+                    name: "out".into(),
+                    cursor: None,
+                    start_index: Some(1),
+                    limit: None,
+                    wait: Some(Millis(5000)),
+                }))
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let write = Value::Map(vec![
+        text("method", "streams.writeMulti"),
+        (
+            Value::Text("input".into()),
+            Value::Map(vec![
+                text("runId", &run),
+                text("name", "out"),
+                (
+                    Value::Text("chunks".into()),
+                    Value::Array(vec![
+                        Value::Bytes(b"a".to_vec()),
+                        Value::Bytes(b"b".to_vec()),
+                    ]),
+                ),
+            ]),
+        ),
+    ]);
+    rpc(&base, Some(TOKEN), &write).await;
+    let page = match read.await.unwrap().unwrap() {
+        ClientResult::StreamChunks(page) => page,
+        other => panic!("read {other:?}"),
+    };
+    let chunks: Vec<_> = page
+        .data
+        .iter()
+        .map(|c| (c.index, c.data.0.clone()))
+        .collect();
+    assert_eq!(chunks, vec![(1, b"b".to_vec())]);
+    assert!(!page.done);
+    let cursor = page.cursor.clone().unwrap();
+
+    // A closed stream reads to its end.
+    world
+        .client_call(ClientCall::StreamsClose(
+            workflow_native_core::protocol::client::StreamRef {
+                run_id: RunId(run.clone()),
+                name: "out".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    let page = match world
+        .client_call(ClientCall::StreamsGetChunks(StreamsGetChunksInput {
+            run_id: RunId(run),
+            name: "out".into(),
+            cursor: Some(cursor),
+            start_index: None,
+            limit: None,
+            wait: Some(Millis(5000)),
+        }))
+        .await
+        .unwrap()
+    {
+        ClientResult::StreamChunks(page) => page,
+        other => panic!("read {other:?}"),
+    };
+    assert!(page.data.is_empty());
+    assert!(page.done);
+}
+
+#[tokio::test]
+async fn the_stream_socket_writes_and_closes() {
+    let base = serve(TestWorld::new(), Some(TOKEN)).await;
+    let run = create_run(&base, "socket").await;
+    let url = format!(
+        "{}/websockets/v1/runs/{run}/streams/out?writerId=w1",
+        base.replace("http://", "ws://")
+    );
+    let mut request = url.clone().into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+    let meta = Value::Map(vec![
+        text("type", "write"),
+        (Value::Text("reqId".into()), Value::Integer(1.into())),
+        (Value::Text("chunkSeq".into()), Value::Integer(0.into())),
+        (Value::Text("numChunks".into()), Value::Integer(2.into())),
+    ]);
+    let body = [b"x".as_slice(), b"yz".as_slice()]
+        .iter()
+        .flat_map(|chunk| {
+            let mut bytes = (chunk.len() as u32).to_be_bytes().to_vec();
+            bytes.extend_from_slice(chunk);
+            bytes
+        })
+        .collect::<Vec<_>>();
+    socket
+        .send(Message::Binary(frame(&meta, &body).into()))
+        .await
+        .unwrap();
+    let ack = next_frame(&mut socket).await;
+    assert_eq!(field(&ack, "type"), Some(&Value::Text("write_ack".into())));
+    assert_eq!(field(&ack, "reqId"), Some(&Value::Integer(1.into())));
+
+    let close = Value::Map(vec![
+        text("type", "close"),
+        (Value::Text("reqId".into()), Value::Integer(2.into())),
+    ]);
+    socket
+        .send(Message::Binary(frame(&close, &[]).into()))
+        .await
+        .unwrap();
+    let ack = next_frame(&mut socket).await;
+    assert_eq!(field(&ack, "type"), Some(&Value::Text("close_ack".into())));
+
+    let info = rpc(
+        &base,
+        Some(TOKEN),
+        &Value::Map(vec![
+            text("method", "streams.getInfo"),
+            (
+                Value::Text("input".into()),
+                Value::Map(vec![text("runId", &run), text("name", "out")]),
+            ),
+        ]),
+    )
+    .await;
+    let output = field(&info, "output").unwrap();
+    assert_eq!(field(output, "tailIndex"), Some(&Value::Integer(1.into())));
+    assert_eq!(field(output, "done"), Some(&Value::Bool(true)));
+
+    // A socket without a writer is refused.
+    let mut request = format!(
+        "{}/websockets/v1/runs/{run}/streams/out",
+        base.replace("http://", "ws://")
+    )
+    .into_client_request()
+    .unwrap();
+    request
+        .headers_mut()
+        .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    assert!(tokio_tungstenite::connect_async(request).await.is_err());
+}
+
+#[tokio::test]
+async fn webhooks_resume_their_hook_without_the_token() {
+    let base = serve(TestWorld::new(), Some(TOKEN)).await;
+    let run = create_run(&base, "webhook").await;
+    let created = rpc(
+        &base,
+        Some(TOKEN),
+        &call(
+            "events.create",
+            Value::Map(vec![
+                text("runId", &run),
+                (
+                    Value::Text("event".into()),
+                    Value::Map(vec![
+                        text("eventType", "hook_created"),
+                        text("correlationId", "hook_w"),
+                        (
+                            Value::Text("data".into()),
+                            Value::Bytes(br#"{"token":"tok_web","isWebhook":true}"#.to_vec()),
+                        ),
+                    ]),
+                ),
+                (Value::Text("options".into()), Value::Map(Vec::new())),
+            ]),
+        ),
+    )
+    .await;
+    assert!(field(&created, "output").is_some(), "{created:?}");
+
+    let http = reqwest::Client::new();
+    let response = http
+        .post(format!("{base}/webhooks/tok_web"))
+        .header("content-type", "text/plain")
+        .body("hello")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202);
+    let response = http
+        .post(format!("{base}/webhooks/tok_missing"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+
+    let events = rpc(
+        &base,
+        Some(TOKEN),
+        &call(
+            "events.listByCorrelationId",
+            Value::Map(vec![text("runId", &run), text("correlationId", "hook_w")]),
+        ),
+    )
+    .await;
+    let mut vars = HashMap::new();
+    let expected = serde_json::json!({
+        "output": {"data": [{"eventType": "hook_created"}, {"eventType": "hook_received"}]}
+    });
+    assert!(matches(&expected, &events, &mut vars), "{events:?}");
+}
+
+#[tokio::test]
+async fn the_client_handshakes_and_calls() {
+    let base = serve(TestWorld::new(), Some(TOKEN)).await;
+    assert!(
+        RemoteWorld::connect(&base, Some("wrong".into()))
+            .await
+            .is_err()
+    );
+    let world = RemoteWorld::connect(&base, Some(TOKEN.into()))
+        .await
+        .unwrap();
+    let local = TestWorld::new();
+    assert_eq!(world.deployment_id(), local.deployment_id());
+    assert!(world.capabilities().batch);
+    let missing = world
+        .hook_by_token("tok_missing")
+        .await
+        .expect_err("no hook holds the token");
+    assert_eq!(missing.sentinel, "hook_not_found");
+}
+
+/// Serves `world` on a local port and returns its base URL.
+async fn serve(world: TestWorld, token: Option<&str>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let options = RemoteOptions {
+        token: token.map(str::to_owned),
+        ..RemoteOptions::default()
+    };
+    let app = axum::Router::new().nest("/v1/workflow", router(world, options));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}/v1/workflow")
+}
+
+/// Creates a run and returns its ID.
+async fn create_run(base: &str, workflow: &str) -> String {
+    let answer = rpc(
+        base,
+        Some(TOKEN),
+        &call(
+            "events.createRun",
+            Value::Map(vec![text("runId", ""), text("workflowName", workflow)]),
+        ),
+    )
+    .await;
+    let run = field(field(&answer, "output").unwrap(), "run").unwrap();
+    field(run, "runId").unwrap().as_text().unwrap().to_owned()
+}
+
+/// Posts an RPC envelope and returns the answer's envelope.
+async fn rpc(base: &str, token: Option<&str>, envelope: &Value) -> Value {
+    let mut request = reqwest::Client::new()
+        .post(format!("{base}/rpc"))
+        .header("content-type", "application/cbor")
+        .body(cbor(envelope));
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    ciborium::from_reader(response.bytes().await.unwrap().as_ref()).unwrap()
+}
+
+fn call(method: &str, input: Value) -> Value {
+    Value::Map(vec![
+        text("method", method),
+        (Value::Text("rpcVersion".into()), Value::Integer(1.into())),
+        (Value::Text("input".into()), input),
+    ])
+}
+
+/// Reports whether `actual` matches a script's expected value: every key
+/// the expected value names, with its markers.
+fn matches(expected: &Json, actual: &Value, vars: &mut HashMap<String, Value>) -> bool {
+    match expected {
+        Json::Object(entries) if entries.contains_key("$any") => true,
+        Json::Object(entries) if entries.contains_key("$capture") => {
+            let name = entries["$capture"].as_str().unwrap();
+            vars.insert(name.to_owned(), actual.clone());
+            true
+        }
+        Json::Object(entries) if entries.contains_key("$var") => {
+            vars.get(entries["$var"].as_str().unwrap()) == Some(actual)
+        }
+        Json::Object(entries) if entries.contains_key("$bytes") => {
+            actual
+                == &Value::Bytes(
+                    STANDARD
+                        .decode(entries["$bytes"].as_str().unwrap())
+                        .unwrap(),
+                )
+        }
+        Json::Object(entries) if entries.contains_key("$json") => match actual {
+            Value::Bytes(bytes) => serde_json::from_slice::<Json>(bytes)
+                .is_ok_and(|json| matches(&entries["$json"], &plain(&json), vars)),
+            _ => false,
+        },
+        Json::Object(entries) if entries.contains_key("$time") => {
+            matches!(actual, Value::Tag(0, inner) if inner.as_text() == entries["$time"].as_str())
+        }
+        Json::Object(entries) => entries.iter().all(|(key, item)| match field(actual, key) {
+            Some(value) => matches(item, value, vars),
+            None => item.is_null(),
+        }),
+        Json::Array(items) => match actual {
+            Value::Array(values) => {
+                values.len() == items.len()
+                    && items
+                        .iter()
+                        .zip(values)
+                        .all(|(item, value)| matches(item, value, vars))
+            }
+            _ => false,
+        },
+        Json::Null => actual.is_null(),
+        Json::Bool(b) => actual == &Value::Bool(*b),
+        Json::String(s) => actual.as_text() == Some(s),
+        Json::Number(n) => match actual {
+            Value::Integer(i) => n.as_f64() == Some(i128::from(*i) as f64),
+            Value::Float(f) => n.as_f64() == Some(*f),
+            _ => false,
+        },
+    }
+}
+
+/// A script's value as CBOR, with its captured values.
+fn value(json: &Json, vars: &HashMap<String, Value>) -> Value {
+    match json {
+        Json::Object(entries) if entries.contains_key("$var") => {
+            vars[entries["$var"].as_str().unwrap()].clone()
+        }
+        Json::Object(entries) if entries.contains_key("$bytes") => Value::Bytes(
+            STANDARD
+                .decode(entries["$bytes"].as_str().unwrap())
+                .unwrap(),
+        ),
+        Json::Object(entries) if entries.contains_key("$json") => {
+            Value::Bytes(serde_json::to_vec(&entries["$json"]).unwrap())
+        }
+        Json::Object(entries) if entries.contains_key("$time") => Value::Tag(
+            0,
+            Box::new(Value::Text(entries["$time"].as_str().unwrap().into())),
+        ),
+        Json::Object(entries) => Value::Map(
+            entries
+                .iter()
+                .map(|(key, item)| (Value::Text(key.clone()), value(item, vars)))
+                .collect(),
+        ),
+        Json::Array(items) => Value::Array(items.iter().map(|item| value(item, vars)).collect()),
+        other => plain(other),
+    }
+}
+
+/// JSON as CBOR, without markers.
+fn plain(json: &Json) -> Value {
+    match json {
+        Json::Null => Value::Null,
+        Json::Bool(b) => Value::Bool(*b),
+        Json::Number(n) => match n.as_i64() {
+            Some(i) => Value::Integer(i.into()),
+            None => Value::Float(n.as_f64().unwrap()),
+        },
+        Json::String(s) => Value::Text(s.clone()),
+        Json::Array(items) => Value::Array(items.iter().map(plain).collect()),
+        Json::Object(entries) => Value::Map(
+            entries
+                .iter()
+                .map(|(key, item)| (Value::Text(key.clone()), plain(item)))
+                .collect(),
+        ),
+    }
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value
+        .as_map()?
+        .iter()
+        .find(|(name, _)| name.as_text() == Some(key))
+        .map(|(_, item)| item)
+}
+
+fn text(key: &str, value: &str) -> (Value, Value) {
+    (Value::Text(key.into()), Value::Text(value.into()))
+}
+
+fn cbor(value: &Value) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    ciborium::into_writer(value, &mut bytes).unwrap();
+    bytes
+}
+
+/// A stream frame: its meta and body, each prefixed with its length.
+fn frame(meta: &Value, body: &[u8]) -> Vec<u8> {
+    let meta = cbor(meta);
+    let mut bytes = (meta.len() as u32).to_be_bytes().to_vec();
+    bytes.extend_from_slice(&meta);
+    bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+/// Reads the meta of the socket's next binary frame.
+async fn next_frame<S>(socket: &mut S) -> Value
+where
+    S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match socket.next().await.unwrap().unwrap() {
+            Message::Binary(bytes) => {
+                let length = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+                return ciborium::from_reader(&bytes[4..4 + length]).unwrap();
+            }
+            Message::Ping(_) | Message::Pong(_) => continue,
+            other => panic!("read {other:?}"),
+        }
+    }
+}
+
+fn vectors(kind: &str) -> Vec<Json> {
+    let directory =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/vectors/world-remote");
+    let mut files: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| serde_json::from_slice::<Json>(&std::fs::read(path).unwrap()).unwrap())
+        .filter(|vector| vector["kind"] == kind)
+        .collect()
+}

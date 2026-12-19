@@ -21,6 +21,1115 @@
       ],
       "type": "object"
     },
+    "AnalyticsAttributeKey": {
+      "description": "An attribute key and the runs that carry it.",
+      "properties": {
+        "firstSeenAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the first of them was created."
+        },
+        "key": {
+          "description": "The key.",
+          "type": "string"
+        },
+        "lastSeenAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the last of them changed."
+        },
+        "runCount": {
+          "description": "The runs that carry it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "runCount",
+        "firstSeenAt",
+        "lastSeenAt"
+      ],
+      "type": "object"
+    },
+    "AnalyticsAttributeKeyList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/AnalyticsAttributeKey"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "AnalyticsAttributesListInput": {
+      "description": "The arguments of `analytics.attributes.list`.",
+      "properties": {
+        "endTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Counts only runs created at or before this time."
+        },
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "startTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Counts only runs that were active at or after this time."
+        },
+        "workflowName": {
+          "description": "Counts only runs of this workflow.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AnalyticsEvent": {
+      "description": "An event's metadata, without its data.",
+      "properties": {
+        "computeInstanceId": {
+          "description": "The instance that wrote the event.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "correlationId": {
+          "description": "The step, hook or wait the event belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the event was appended."
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The deployment of the event's run.",
+          "type": "string"
+        },
+        "entityId": {
+          "description": "The entity the event belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errorCode": {
+          "description": "Classifies a failure the runtime caused.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "eventId": {
+          "$ref": "#/$defs/EventId",
+          "description": "The event's ID."
+        },
+        "eventType": {
+          "$ref": "#/$defs/EventType",
+          "description": "The event's type."
+        },
+        "isSystem": {
+          "description": "A hook_created's system flag.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "isWebhook": {
+          "description": "A hook_created's webhook flag.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "region": {
+          "description": "The region that wrote the event.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestId": {
+          "description": "The ID of the request that wrote the event.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumeAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When a wait_created's wait is due."
+        },
+        "retryAfter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When a step_retrying's next attempt may start."
+        },
+        "runCreatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the event's run was created."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The event's run."
+        },
+        "specVersion": {
+          "description": "The spec version of the writer.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stepName": {
+          "description": "The name of the event's step.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vercelId": {
+          "description": "The platform's ID of the request that wrote the event.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflowCoreVersion": {
+          "description": "The version of the Workflow SDK core that started the run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflowEncryptionEnabled": {
+          "description": "Reports whether the run's payloads are encrypted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "workflowName": {
+          "description": "The workflow of the event's run.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "eventId",
+        "eventType",
+        "workflowName",
+        "runCreatedAt",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "AnalyticsEventList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/AnalyticsEvent"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "AnalyticsEventRef": {
+      "description": "The event `analytics.events.get` reads.",
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/EventId",
+          "description": "The event."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The event's run."
+        }
+      },
+      "required": [
+        "runId",
+        "eventId"
+      ],
+      "type": "object"
+    },
+    "AnalyticsEventsByCorrelationInput": {
+      "description": "The arguments of `analytics.events.listByCorrelationId`.",
+      "properties": {
+        "correlationId": {
+          "description": "The step, hook or wait.",
+          "type": "string"
+        },
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run the correlation ID belongs to."
+        }
+      },
+      "required": [
+        "runId",
+        "correlationId"
+      ],
+      "type": "object"
+    },
+    "AnalyticsEventsGetManyInput": {
+      "description": "The arguments of `analytics.events.getMany`.",
+      "properties": {
+        "eventIds": {
+          "description": "The events, at most 100 distinct IDs.",
+          "items": {
+            "$ref": "#/$defs/EventId"
+          },
+          "type": "array"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The events' run."
+        }
+      },
+      "required": [
+        "runId",
+        "eventIds"
+      ],
+      "type": "object"
+    },
+    "AnalyticsEventsListInput": {
+      "description": "The arguments of `analytics.events.list`.",
+      "properties": {
+        "correlationId": {
+          "description": "Lists only events of this step, hook or wait.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "eventType": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lists only events of this type."
+        },
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "AnalyticsHook": {
+      "description": "A hook's metadata, without its metadata payload.",
+      "properties": {
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the hook was created."
+        },
+        "disposedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the hook was disposed of."
+        },
+        "hookId": {
+          "$ref": "#/$defs/HookId",
+          "description": "The hook's ID."
+        },
+        "isSystem": {
+          "description": "Reports that the framework created the hook for its own use.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "isWebhook": {
+          "description": "Reports that HTTP requests to the hook's URL resume it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "receivedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the hook last received a payload."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The hook's run."
+        },
+        "status": {
+          "$ref": "#/$defs/AnalyticsHookStatus",
+          "description": "The hook's state, from its latest event."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the hook last changed."
+        },
+        "workflowCoreVersion": {
+          "description": "The version of the Workflow SDK core that started the run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflowEncryptionEnabled": {
+          "description": "Reports whether the run's payloads are encrypted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "runId",
+        "hookId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AnalyticsHookList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/AnalyticsHook"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "AnalyticsHookRef": {
+      "description": "The hook `analytics.hooks.get` reads.",
+      "properties": {
+        "hookId": {
+          "$ref": "#/$defs/HookId",
+          "description": "The hook."
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hook's run, when the caller knows it."
+        }
+      },
+      "required": [
+        "hookId"
+      ],
+      "type": "object"
+    },
+    "AnalyticsHookStatus": {
+      "description": "A hook's state, from its latest event.",
+      "oneOf": [
+        {
+          "const": "created",
+          "description": "The hook was created and has received nothing.",
+          "type": "string"
+        },
+        {
+          "const": "received",
+          "description": "The hook received a payload.",
+          "type": "string"
+        },
+        {
+          "const": "disposed",
+          "description": "The hook was disposed of.",
+          "type": "string"
+        },
+        {
+          "const": "conflict",
+          "description": "Another run held the hook's token.",
+          "type": "string"
+        }
+      ]
+    },
+    "AnalyticsRun": {
+      "description": "A run's metadata, without payloads.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The run's attributes.",
+          "type": "object"
+        },
+        "completedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the run reached a terminal status."
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the run was created."
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The deployment the run is pinned to.",
+          "type": "string"
+        },
+        "errorCode": {
+          "description": "Classifies a failure the runtime caused.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run's ID."
+        },
+        "specVersion": {
+          "description": "The spec version the run was created with.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When an orchestrator first started the run."
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "description": "The run's status."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the run last changed."
+        },
+        "workflowCoreVersion": {
+          "description": "The version of the Workflow SDK core that started the run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflowEncryptionEnabled": {
+          "description": "Reports whether the run's payloads are encrypted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "workflowName": {
+          "description": "The workflow the run executes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "status",
+        "workflowName",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AnalyticsRunList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/AnalyticsRun"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "AnalyticsRunScopedInput": {
+      "description": "The arguments of `analytics.steps.list` and `analytics.hooks.list`.",
+      "properties": {
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "AnalyticsRunsListInput": {
+      "description": "The arguments of `analytics.runs.list`.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Lists only runs that carry every one of these attributes, at most 8.",
+          "type": "object"
+        },
+        "endTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lists only runs created at or before this time."
+        },
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "startTime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lists only runs that were active at or after this time."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Status"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lists only runs in this status."
+        },
+        "workflowName": {
+          "description": "Lists only runs of this workflow.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AnalyticsStep": {
+      "description": "A step's metadata, without payloads.",
+      "properties": {
+        "attempt": {
+          "description": "The number of attempts started.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "completedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step finished."
+        },
+        "computeInstanceId": {
+          "description": "The instance that ran the step's last attempt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the step was created."
+        },
+        "errorCode": {
+          "description": "Classifies a failure the runtime caused.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryAfter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step's next attempt may start."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The step's run."
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step's first attempt started."
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "description": "The step's status."
+        },
+        "stepId": {
+          "$ref": "#/$defs/StepId",
+          "description": "The step's ID."
+        },
+        "stepName": {
+          "description": "The step's registered name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the step last changed."
+        },
+        "workflowCoreVersion": {
+          "description": "The version of the Workflow SDK core that started the run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflowEncryptionEnabled": {
+          "description": "Reports whether the run's payloads are encrypted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "runId",
+        "stepId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AnalyticsStepList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/AnalyticsStep"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "AnalyticsStepRef": {
+      "description": "The step `analytics.steps.get` reads.",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The step's run."
+        },
+        "stepId": {
+          "$ref": "#/$defs/StepId",
+          "description": "The step."
+        }
+      },
+      "required": [
+        "runId",
+        "stepId"
+      ],
+      "type": "object"
+    },
+    "AnalyticsWait": {
+      "description": "A wait's metadata.",
+      "properties": {
+        "completedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the wait completed."
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the wait was created."
+        },
+        "resumeAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the wait is due."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The wait's run."
+        },
+        "status": {
+          "$ref": "#/$defs/WaitStatus",
+          "description": "The wait's status."
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the wait last changed."
+        },
+        "waitId": {
+          "description": "The wait's correlation ID.",
+          "type": "string"
+        },
+        "workflowCoreVersion": {
+          "description": "The version of the Workflow SDK core that started the run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflowEncryptionEnabled": {
+          "description": "Reports whether the run's payloads are encrypted.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "runId",
+        "waitId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "AnalyticsWaitList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/AnalyticsWait"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "AnalyticsWaitRef": {
+      "description": "The wait `analytics.waits.get` reads.",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The wait's run."
+        },
+        "waitId": {
+          "description": "The wait's correlation ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "waitId"
+      ],
+      "type": "object"
+    },
+    "AnalyticsWaitsListInput": {
+      "description": "The arguments of `analytics.waits.list`.",
+      "properties": {
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lists only waits in this status."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
     "AttrSetData": {
       "description": "The data of an attr_set event.",
       "properties": {
@@ -145,6 +1254,805 @@
         }
       },
       "type": "object"
+    },
+    "ClientCall": {
+      "description": "A World call a tool or client makes.",
+      "oneOf": [
+        {
+          "description": "Lists runs, newest first unless the pagination says otherwise.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/RunsListInput"
+            },
+            "method": {
+              "const": "runs.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Changes a run's attributes outside its workflow. Feature\n`setAttributes`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/RunsSetAttributesInput"
+            },
+            "method": {
+              "const": "runs.setAttributes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Deletes the payloads of finished runs. Feature `deleteData`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/RunsDeleteDataInput"
+            },
+            "method": {
+              "const": "runs.deleteDataMany",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a step.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/StepsGetInput"
+            },
+            "method": {
+              "const": "steps.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists a run's steps.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/StepsListInput"
+            },
+            "method": {
+              "const": "steps.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists a run's events, in log order unless the pagination says\notherwise.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/EventsListQuery"
+            },
+            "method": {
+              "const": "events.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists the events of one step, hook or wait of a run.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/EventsByCorrelationQuery"
+            },
+            "method": {
+              "const": "events.listByCorrelationId",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a hook.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/HooksGetInput"
+            },
+            "method": {
+              "const": "hooks.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists hooks, of every run or of one.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/HooksListInput"
+            },
+            "method": {
+              "const": "hooks.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Closes a run's stream: readers see it done once they have its chunks.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/StreamRef"
+            },
+            "method": {
+              "const": "streams.close",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a page of a stream's chunks.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/StreamsGetChunksInput"
+            },
+            "method": {
+              "const": "streams.getChunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a stream's last index and whether it is closed.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/StreamRef"
+            },
+            "method": {
+              "const": "streams.getInfo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists the names of a run's streams.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/RunRef"
+            },
+            "method": {
+              "const": "streams.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a run's metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/RunRef"
+            },
+            "method": {
+              "const": "analytics.runs.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists runs' metadata, newest first. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsRunsListInput"
+            },
+            "method": {
+              "const": "analytics.runs.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists the attribute keys runs carry. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsAttributesListInput"
+            },
+            "method": {
+              "const": "analytics.attributes.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a step's metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsStepRef"
+            },
+            "method": {
+              "const": "analytics.steps.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists a run's steps' metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsRunScopedInput"
+            },
+            "method": {
+              "const": "analytics.steps.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads an event's metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsEventRef"
+            },
+            "method": {
+              "const": "analytics.events.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads the metadata of several events of a run, in the order asked.\nFeature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsEventsGetManyInput"
+            },
+            "method": {
+              "const": "analytics.events.getMany",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists a run's events' metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsEventsListInput"
+            },
+            "method": {
+              "const": "analytics.events.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists the metadata of the events of one step, hook or wait of a run.\nFeature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsEventsByCorrelationInput"
+            },
+            "method": {
+              "const": "analytics.events.listByCorrelationId",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a hook's metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsHookRef"
+            },
+            "method": {
+              "const": "analytics.hooks.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists a run's hooks' metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsRunScopedInput"
+            },
+            "method": {
+              "const": "analytics.hooks.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Reads a wait's metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsWaitRef"
+            },
+            "method": {
+              "const": "analytics.waits.get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lists a run's waits' metadata. Feature `analytics`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/AnalyticsWaitsListInput"
+            },
+            "method": {
+              "const": "analytics.waits.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ClientFeatures": {
+      "description": "The optional calls a World serves, under the World RPC's feature names.\nEach is off when unset.",
+      "properties": {
+        "analytics": {
+          "default": false,
+          "description": "The `analytics.*` calls.",
+          "type": "boolean"
+        },
+        "deleteData": {
+          "default": false,
+          "description": "`runs.deleteDataMany`.",
+          "type": "boolean"
+        },
+        "setAttributes": {
+          "default": false,
+          "description": "`runs.setAttributes`.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ClientResult": {
+      "description": "The result of a client call, by call.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The result of `runs.list`.",
+          "properties": {
+            "runs": {
+              "$ref": "#/$defs/RunList"
+            }
+          },
+          "required": [
+            "runs"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `runs.setAttributes`: the run's attributes after the\nchanges.",
+          "properties": {
+            "attributes": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "attributes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `runs.deleteDataMany`.",
+          "properties": {
+            "deletedData": {
+              "$ref": "#/$defs/DeleteDataResult"
+            }
+          },
+          "required": [
+            "deletedData"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `steps.get`.",
+          "properties": {
+            "step": {
+              "$ref": "#/$defs/Step"
+            }
+          },
+          "required": [
+            "step"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `steps.list`.",
+          "properties": {
+            "steps": {
+              "$ref": "#/$defs/StepList"
+            }
+          },
+          "required": [
+            "steps"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `events.list`.",
+          "properties": {
+            "events": {
+              "$ref": "#/$defs/EventsPage"
+            }
+          },
+          "required": [
+            "events"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `events.listByCorrelationId`.",
+          "properties": {
+            "correlatedEvents": {
+              "$ref": "#/$defs/EventList"
+            }
+          },
+          "required": [
+            "correlatedEvents"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `hooks.get`.",
+          "properties": {
+            "hook": {
+              "$ref": "#/$defs/Hook"
+            }
+          },
+          "required": [
+            "hook"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `hooks.list`.",
+          "properties": {
+            "hooks": {
+              "$ref": "#/$defs/HookList"
+            }
+          },
+          "required": [
+            "hooks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `streams.getChunks`.",
+          "properties": {
+            "streamChunks": {
+              "$ref": "#/$defs/StreamChunksPage"
+            }
+          },
+          "required": [
+            "streamChunks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `streams.getInfo`.",
+          "properties": {
+            "streamInfo": {
+              "$ref": "#/$defs/StreamInfo"
+            }
+          },
+          "required": [
+            "streamInfo"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `streams.list`.",
+          "properties": {
+            "streamNames": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "streamNames"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.runs.get`.",
+          "properties": {
+            "analyticsRun": {
+              "$ref": "#/$defs/AnalyticsRun"
+            }
+          },
+          "required": [
+            "analyticsRun"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.runs.list`.",
+          "properties": {
+            "analyticsRuns": {
+              "$ref": "#/$defs/AnalyticsRunList"
+            }
+          },
+          "required": [
+            "analyticsRuns"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.attributes.list`.",
+          "properties": {
+            "analyticsAttributes": {
+              "$ref": "#/$defs/AnalyticsAttributeKeyList"
+            }
+          },
+          "required": [
+            "analyticsAttributes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.steps.get`.",
+          "properties": {
+            "analyticsStep": {
+              "$ref": "#/$defs/AnalyticsStep"
+            }
+          },
+          "required": [
+            "analyticsStep"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.steps.list`.",
+          "properties": {
+            "analyticsSteps": {
+              "$ref": "#/$defs/AnalyticsStepList"
+            }
+          },
+          "required": [
+            "analyticsSteps"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.events.get`.",
+          "properties": {
+            "analyticsEvent": {
+              "$ref": "#/$defs/AnalyticsEvent"
+            }
+          },
+          "required": [
+            "analyticsEvent"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.events.getMany`: the events found, in the\norder asked.",
+          "properties": {
+            "analyticsEventsByIds": {
+              "items": {
+                "$ref": "#/$defs/AnalyticsEvent"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "analyticsEventsByIds"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.events.list` and\n`analytics.events.listByCorrelationId`.",
+          "properties": {
+            "analyticsEvents": {
+              "$ref": "#/$defs/AnalyticsEventList"
+            }
+          },
+          "required": [
+            "analyticsEvents"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.hooks.get`.",
+          "properties": {
+            "analyticsHook": {
+              "$ref": "#/$defs/AnalyticsHook"
+            }
+          },
+          "required": [
+            "analyticsHook"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.hooks.list`.",
+          "properties": {
+            "analyticsHooks": {
+              "$ref": "#/$defs/AnalyticsHookList"
+            }
+          },
+          "required": [
+            "analyticsHooks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.waits.get`.",
+          "properties": {
+            "analyticsWait": {
+              "$ref": "#/$defs/AnalyticsWait"
+            }
+          },
+          "required": [
+            "analyticsWait"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The result of `analytics.waits.list`.",
+          "properties": {
+            "analyticsWaits": {
+              "$ref": "#/$defs/AnalyticsWaitList"
+            }
+          },
+          "required": [
+            "analyticsWaits"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "done",
+          "description": "The result of a call with no output.",
+          "type": "string"
+        }
+      ]
     },
     "Command": {
       "description": "A durable operation workflow code declares. The machine answers each at\nonce with a [`CommandReply`]. Commands must be sent in the order the\nworkflow code reaches them; that order is what replay matches against the\nlog.",
@@ -690,6 +2598,169 @@
           "type": "object"
         }
       ]
+    },
+    "DeleteDataOutcome": {
+      "description": "The outcome of deleting one run's data. Deleting data never deletes the\nrun's metadata.",
+      "oneOf": [
+        {
+          "const": "deleted",
+          "description": "This call deleted the run's data.",
+          "type": "string"
+        },
+        {
+          "const": "already_deleted",
+          "description": "The run's data was already gone.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "The run has not finished; nothing was deleted.",
+          "type": "string"
+        },
+        {
+          "const": "not_created",
+          "description": "The run was cancelled before it was created.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "No run has the ID.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The deletion did not complete.",
+          "type": "string"
+        }
+      ]
+    },
+    "DeleteDataResult": {
+      "description": "What `runs.deleteDataMany` did: a result per run, in the order asked,\nand their counts.",
+      "properties": {
+        "results": {
+          "description": "The outcome of each run.",
+          "items": {
+            "$ref": "#/$defs/DeleteRunDataResult"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/DeleteDataSummary",
+          "description": "The count of each outcome."
+        }
+      },
+      "required": [
+        "summary",
+        "results"
+      ],
+      "type": "object"
+    },
+    "DeleteDataSummary": {
+      "description": "The counts of `runs.deleteDataMany`'s outcomes.",
+      "properties": {
+        "alreadyDeleted": {
+          "description": "Runs whose data was already gone.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deleted": {
+          "description": "Runs whose data this call deleted.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "description": "Runs whose deletion failed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notCreated": {
+          "description": "Runs cancelled before they were created.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notFound": {
+          "description": "IDs of no run.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "requested": {
+          "description": "The runs asked for.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skipped": {
+          "description": "Runs that have not finished.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requested",
+        "deleted",
+        "alreadyDeleted",
+        "skipped",
+        "notCreated",
+        "notFound",
+        "failed"
+      ],
+      "type": "object"
+    },
+    "DeleteRunDataResult": {
+      "description": "The outcome of deleting one run's data.",
+      "properties": {
+        "code": {
+          "description": "The error code of a failed deletion.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/DeleteDataOutcome",
+          "description": "What happened."
+        },
+        "reason": {
+          "description": "Why a run was skipped, such as `run_not_terminal`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryable": {
+          "description": "Reports whether retrying a failed deletion may succeed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Status"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The status of a skipped run."
+        }
+      },
+      "required": [
+        "runId",
+        "outcome"
+      ],
+      "type": "object"
     },
     "DeliveryInfo": {
       "description": "Facts about one delivery of a message.",
@@ -1430,6 +3501,67 @@
       "description": "Identifies an event by its slot in the run's log: `evnt_` and the\nslot as 26 decimal digits, so IDs sort in log order.",
       "type": "string"
     },
+    "EventList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "EventLogSnapshot": {
+      "description": "A run's log counts as of a read.",
+      "properties": {
+        "eventCount": {
+          "description": "The slots the log holds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inBandCount": {
+          "description": "The slots in-band writers have allocated.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "eventCount",
+        "inBandCount"
+      ],
+      "type": "object"
+    },
     "EventPage": {
       "description": "A page of events.",
       "properties": {
@@ -1574,6 +3706,163 @@
       "required": [
         "event",
         "inBandCount"
+      ],
+      "type": "object"
+    },
+    "EventType": {
+      "description": "The kind of an event.",
+      "oneOf": [
+        {
+          "const": "run_created",
+          "description": "A new run with its workflow name, input and attributes; always the\nfirst event of a run.",
+          "type": "string"
+        },
+        {
+          "const": "run_started",
+          "description": "An orchestrator started replaying the run.",
+          "type": "string"
+        },
+        {
+          "const": "run_completed",
+          "description": "The run's output.",
+          "type": "string"
+        },
+        {
+          "const": "run_failed",
+          "description": "The run's error.",
+          "type": "string"
+        },
+        {
+          "const": "run_cancelled",
+          "description": "The run was cancelled.",
+          "type": "string"
+        },
+        {
+          "const": "attr_set",
+          "description": "Changes to the run's attributes.",
+          "type": "string"
+        },
+        {
+          "const": "step_created",
+          "description": "A step with its name and input.",
+          "type": "string"
+        },
+        {
+          "const": "step_started",
+          "description": "A delivery started an attempt of the step.",
+          "type": "string"
+        },
+        {
+          "const": "step_completed",
+          "description": "The step's output.",
+          "type": "string"
+        },
+        {
+          "const": "step_failed",
+          "description": "The step's final error.",
+          "type": "string"
+        },
+        {
+          "const": "step_retrying",
+          "description": "A failed attempt and when the step is retried.",
+          "type": "string"
+        },
+        {
+          "const": "hook_created",
+          "description": "A hook and the token it claims.",
+          "type": "string"
+        },
+        {
+          "const": "hook_received",
+          "description": "A hook's payload, or a webhook's request or response.",
+          "type": "string"
+        },
+        {
+          "const": "hook_disposed",
+          "description": "A hook released its token, or lost it to a forced claim.",
+          "type": "string"
+        },
+        {
+          "const": "hook_conflict",
+          "description": "A hook could not be created because another run owns its token. Only\na World records it.",
+          "type": "string"
+        },
+        {
+          "const": "wait_created",
+          "description": "A timer.",
+          "type": "string"
+        },
+        {
+          "const": "wait_completed",
+          "description": "A wait completed.",
+          "type": "string"
+        },
+        {
+          "const": "noop",
+          "description": "Fills a slot whose writer allocated it and stopped. Only a World\nwrites it, and replay ignores it.",
+          "type": "string"
+        },
+        {
+          "const": "rate_created",
+          "description": "A rate limit call that waits for its slot. Requested by the\norchestrator; the World commits what it decided in place of the request.",
+          "type": "string"
+        },
+        {
+          "const": "rate_acquired",
+          "description": "A rate limit call goes ahead.",
+          "type": "string"
+        },
+        {
+          "const": "rate_failed",
+          "description": "A rate limit call's slot is past its longest wait.",
+          "type": "string"
+        },
+        {
+          "const": "lock_created",
+          "description": "A lock call that waits for a slot. Requested by the orchestrator; the\nWorld commits what it decided in place of the request.",
+          "type": "string"
+        },
+        {
+          "const": "lock_acquired",
+          "description": "A lock call holds a slot.",
+          "type": "string"
+        },
+        {
+          "const": "lock_released",
+          "description": "A lock call gave its slot back.",
+          "type": "string"
+        },
+        {
+          "const": "lock_failed",
+          "description": "A lock call ended without holding a slot.",
+          "type": "string"
+        }
+      ]
+    },
+    "EventsByCorrelationQuery": {
+      "description": "The arguments of `events.listByCorrelationId`.",
+      "properties": {
+        "correlationId": {
+          "description": "The step, hook or wait.",
+          "type": "string"
+        },
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the events carry their payloads."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run the correlation ID belongs to."
+        }
+      },
+      "required": [
+        "runId",
+        "correlationId"
       ],
       "type": "object"
     },
@@ -1728,7 +4017,7 @@
         },
         "input": {
           "$ref": "#/$defs/Payload",
-          "description": "The run's argument list, `[input]`, as a payload."
+          "description": "The run's argument list, `[input]`, as a payload; empty when a read\nleft payloads out or the run's data was deleted."
         },
         "runId": {
           "$ref": "#/$defs/RunId",
@@ -1752,8 +4041,7 @@
       },
       "required": [
         "runId",
-        "workflowName",
-        "input"
+        "workflowName"
       ],
       "type": "object"
     },
@@ -1783,6 +4071,76 @@
       },
       "required": [
         "runId"
+      ],
+      "type": "object"
+    },
+    "EventsListQuery": {
+      "description": "The arguments of the client's `events.list`.",
+      "properties": {
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read. Without a limit, the World's own."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the events carry their payloads."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "EventsPage": {
+      "description": "A page of a run's events, with the log's counts as of the read.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The events.",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more events follow.",
+          "type": "boolean"
+        },
+        "maxEvents": {
+          "description": "The most events the World lets the run record, when it reports it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "snapshot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventLogSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The log's counts as of the read, from a World that fences in-band\nwrites."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
       ],
       "type": "object"
     },
@@ -2006,6 +4364,45 @@
       "description": "Identifies a hook: `hook_` and a correlation ULID.",
       "type": "string"
     },
+    "HookList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/Hook"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
     "HookReceivedData": {
       "description": "The data of a hook_received event.",
       "properties": {
@@ -2101,6 +4498,49 @@
         "payload",
         "payloadDigest"
       ],
+      "type": "object"
+    },
+    "HooksGetInput": {
+      "description": "The arguments of `hooks.get`.",
+      "properties": {
+        "hookId": {
+          "$ref": "#/$defs/HookId",
+          "description": "The hook."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the hook carries its metadata."
+        }
+      },
+      "required": [
+        "hookId"
+      ],
+      "type": "object"
+    },
+    "HooksListInput": {
+      "description": "The arguments of `hooks.list`.",
+      "properties": {
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the hooks carry their metadata."
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lists only this run's hooks."
+        }
+      },
       "type": "object"
     },
     "HostInput": {
@@ -3619,6 +6059,74 @@
         }
       ]
     },
+    "PageInfo": {
+      "description": "The time window a list searched, from a World that limits how far back\nit reads.",
+      "properties": {
+        "currentLookbackDays": {
+          "description": "The days the list searched.",
+          "format": "double",
+          "type": "number"
+        },
+        "currentWindowStart": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "The start of the window searched."
+        },
+        "maxLookbackDays": {
+          "description": "The most days the World searches.",
+          "format": "double",
+          "type": "number"
+        },
+        "maxWindowStart": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "The start of the widest window the World searches."
+        },
+        "upgradeAvailable": {
+          "description": "Reports that a plan with a wider window is available.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "currentLookbackDays",
+        "maxLookbackDays",
+        "currentWindowStart",
+        "maxWindowStart",
+        "upgradeAvailable"
+      ],
+      "type": "object"
+    },
+    "Pagination": {
+      "description": "The page of a list to read.",
+      "properties": {
+        "cursor": {
+          "description": "Continues after the page that returned it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "The most items to return; the call's default when unset.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sortOrder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SortOrder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The order by creation time; the call's default when unset."
+        }
+      },
+      "type": "object"
+    },
     "ParentNotice": {
       "description": "Tells the workflow that started a run that the run ended, through the\nparent's child-run completion hook. The host resumes the hook by its\ntoken with the payload, as the client's hook resume does, and never fails\nthe delivery for it: a hook or run that is gone ends the notice, and a\nconflict or retryable failure is tried again after 250 ms, 1 s, 3 s and\n6 s before the host logs it and gives up.",
       "properties": {
@@ -4120,6 +6628,21 @@
       ],
       "type": "object"
     },
+    "ResolveData": {
+      "description": "The payloads a read returns.",
+      "oneOf": [
+        {
+          "const": "all",
+          "description": "Payloads are returned.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "Payloads are left out; everything else is returned.",
+          "type": "string"
+        }
+      ]
+    },
     "Result_EncodedValue_or_EncodedValue": {
       "oneOf": [
         {
@@ -4441,7 +6964,7 @@
         },
         "input": {
           "$ref": "#/$defs/Payload",
-          "description": "The run's argument list, `[input]`, as a payload."
+          "description": "The run's argument list, `[input]`, as a payload; empty when a read\nleft payloads out or the run's data was deleted."
         },
         "startHook": {
           "anyOf": [
@@ -4460,8 +6983,7 @@
         }
       },
       "required": [
-        "workflowName",
-        "input"
+        "workflowName"
       ],
       "type": "object"
     },
@@ -4625,6 +7147,146 @@
         "specVersion"
       ],
       "type": "object"
+    },
+    "RunList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/Run"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
+      ],
+      "type": "object"
+    },
+    "RunRef": {
+      "description": "A reference to a run.",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "RunsDeleteDataInput": {
+      "description": "The arguments of `runs.deleteDataMany`.",
+      "properties": {
+        "runIds": {
+          "description": "The runs, from 1 to 100 distinct IDs.",
+          "items": {
+            "$ref": "#/$defs/RunId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runIds"
+      ],
+      "type": "object"
+    },
+    "RunsListInput": {
+      "description": "The arguments of `runs.list`.",
+      "properties": {
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the runs carry their payloads."
+        },
+        "status": {
+          "description": "Lists only runs in one of these statuses. An empty list matches no\nrun; `None` leaves the filter unset.",
+          "items": {
+            "$ref": "#/$defs/Status"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "workflowName": {
+          "description": "Lists only runs of this workflow.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "RunsSetAttributesInput": {
+      "description": "The arguments of `runs.setAttributes`.",
+      "properties": {
+        "allowReservedAttributes": {
+          "description": "Permits keys with the reserved `$` prefix.",
+          "type": "boolean"
+        },
+        "changes": {
+          "description": "The changes, applied in order.",
+          "items": {
+            "$ref": "#/$defs/AttributeChange"
+          },
+          "type": "array"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "SortOrder": {
+      "description": "An order by creation time.",
+      "oneOf": [
+        {
+          "const": "asc",
+          "description": "Oldest first.",
+          "type": "string"
+        },
+        {
+          "const": "desc",
+          "description": "Newest first.",
+          "type": "string"
+        }
+      ]
     },
     "StartHook": {
       "description": "A hook created with its run, which claims its token in the same write.",
@@ -4870,7 +7532,7 @@
         },
         "input": {
           "$ref": "#/$defs/Payload",
-          "description": "The step's argument list as a payload."
+          "description": "The step's argument list as a payload; empty when a read left\npayloads out or the run's data was deleted."
         },
         "stepName": {
           "description": "The step's registered name, which step deliveries look it up by.",
@@ -4882,8 +7544,7 @@
         }
       },
       "required": [
-        "stepName",
-        "input"
+        "stepName"
       ],
       "type": "object"
     },
@@ -4953,6 +7614,45 @@
         "maxAttempts",
         "startedAt",
         "inline"
+      ],
+      "type": "object"
+    },
+    "StepList": {
+      "description": "A page of a list of items.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page. Some Worlds return one on the last page\ntoo, which reads an empty page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "description": "Reports that more items follow.",
+          "type": "boolean"
+        },
+        "pageInfo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The time window a World that limits how far back it reads searched."
+        }
+      },
+      "required": [
+        "data",
+        "hasMore"
       ],
       "type": "object"
     },
@@ -5165,6 +7865,193 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "StepsGetInput": {
+      "description": "The arguments of `steps.get`.",
+      "properties": {
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the step carries its payloads."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The step's run."
+        },
+        "stepId": {
+          "$ref": "#/$defs/StepId",
+          "description": "The step."
+        }
+      },
+      "required": [
+        "runId",
+        "stepId"
+      ],
+      "type": "object"
+    },
+    "StepsListInput": {
+      "description": "The arguments of `steps.list`.",
+      "properties": {
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
+          "default": {},
+          "description": "The page to read."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the steps carry their payloads."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
+    },
+    "StreamChunk": {
+      "description": "A chunk of a stream.",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Payload",
+          "description": "The chunk's bytes."
+        },
+        "index": {
+          "description": "The chunk's index, from 0.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "data"
+      ],
+      "type": "object"
+    },
+    "StreamChunksPage": {
+      "description": "A page of a stream's chunks.",
+      "properties": {
+        "cursor": {
+          "description": "Continues with the next page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "description": "The chunks, in index order.",
+          "items": {
+            "$ref": "#/$defs/StreamChunk"
+          },
+          "type": "array"
+        },
+        "done": {
+          "description": "Reports that the stream is closed and this page holds its last chunk.",
+          "type": "boolean"
+        },
+        "hasMore": {
+          "description": "Reports that more chunks are already written.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "data",
+        "hasMore",
+        "done"
+      ],
+      "type": "object"
+    },
+    "StreamInfo": {
+      "description": "A stream's state.",
+      "properties": {
+        "done": {
+          "description": "Reports that the stream is closed.",
+          "type": "boolean"
+        },
+        "tailIndex": {
+          "description": "The index of the last chunk, or -1 for a stream without chunks.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tailIndex",
+        "done"
+      ],
+      "type": "object"
+    },
+    "StreamRef": {
+      "description": "A reference to a run's stream.",
+      "properties": {
+        "name": {
+          "description": "The stream's name.",
+          "type": "string"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId",
+        "name"
+      ],
+      "type": "object"
+    },
+    "StreamsGetChunksInput": {
+      "description": "The arguments of `streams.getChunks`.",
+      "properties": {
+        "cursor": {
+          "description": "Continues after the page that returned it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "The most chunks to return; the World's default when unset.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The stream's name.",
+          "type": "string"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "startIndex": {
+          "description": "Without a cursor, the first chunk to read. A negative index counts\nback from the stream's end.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long to wait for a chunk when there is none to read yet and the\nstream is open. A World that cannot wait answers at once."
+        }
+      },
+      "required": [
+        "runId",
+        "name"
+      ],
       "type": "object"
     },
     "Timestamp": {
@@ -6005,6 +8892,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Generated from crates/protocol by tests/schema.rs; do not edit.",
   "roots": {
+    "ClientCall": {
+      "$ref": "#/$defs/ClientCall"
+    },
+    "ClientFeatures": {
+      "$ref": "#/$defs/ClientFeatures"
+    },
+    "ClientResult": {
+      "$ref": "#/$defs/ClientResult"
+    },
     "Command": {
       "$ref": "#/$defs/Command"
     },

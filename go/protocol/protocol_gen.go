@@ -15,6 +15,376 @@ type Activation struct {
 	Jobs []Job `cbor:"jobs"`
 }
 
+// AnalyticsAttributeKey is an attribute key and the runs that carry it.
+type AnalyticsAttributeKey struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The runs that carry it.
+	RunCount uint64 `cbor:"runCount"`
+	// When the first of them was created.
+	FirstSeenAt Timestamp `cbor:"firstSeenAt"`
+	// When the last of them changed.
+	LastSeenAt Timestamp `cbor:"lastSeenAt"`
+}
+
+// AnalyticsAttributeKeyList is a page of a list of items.
+type AnalyticsAttributeKeyList struct {
+	// The items.
+	Data []AnalyticsAttributeKey `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// AnalyticsAttributesListInput is the arguments of `analytics.attributes.list`.
+type AnalyticsAttributesListInput struct {
+	// Counts only runs created at or before this time.
+	EndTime *Timestamp `cbor:"endTime,omitempty"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Counts only runs that were active at or after this time.
+	StartTime *Timestamp `cbor:"startTime,omitempty"`
+	// Counts only runs of this workflow.
+	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// AnalyticsEvent is an event's metadata, without its data.
+type AnalyticsEvent struct {
+	// The event's run.
+	RunID RunID `cbor:"runId"`
+	// The event's ID.
+	EventID EventID `cbor:"eventId"`
+	// The event's type.
+	EventType EventType `cbor:"eventType"`
+	// The workflow of the event's run.
+	WorkflowName string `cbor:"workflowName"`
+	// When the event's run was created.
+	RunCreatedAt Timestamp `cbor:"runCreatedAt"`
+	// When the event was appended.
+	CreatedAt Timestamp `cbor:"createdAt"`
+	// The instance that wrote the event.
+	ComputeInstanceID *string `cbor:"computeInstanceId,omitempty"`
+	// The step, hook or wait the event belongs to.
+	CorrelationID *string `cbor:"correlationId,omitempty"`
+	// The deployment of the event's run.
+	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// The entity the event belongs to.
+	EntityID *string `cbor:"entityId,omitempty"`
+	// Classifies a failure the runtime caused.
+	ErrorCode *string `cbor:"errorCode,omitempty"`
+	// A hook_created's system flag.
+	IsSystem *bool `cbor:"isSystem,omitempty"`
+	// A hook_created's webhook flag.
+	IsWebhook *bool `cbor:"isWebhook,omitempty"`
+	// The region that wrote the event.
+	Region *string `cbor:"region,omitempty"`
+	// The ID of the request that wrote the event.
+	RequestID *string `cbor:"requestId,omitempty"`
+	// When a wait_created's wait is due.
+	ResumeAt *Timestamp `cbor:"resumeAt,omitempty"`
+	// When a step_retrying's next attempt may start.
+	RetryAfter *Timestamp `cbor:"retryAfter,omitempty"`
+	// The spec version of the writer.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+	// The name of the event's step.
+	StepName *string `cbor:"stepName,omitempty"`
+	// The platform's ID of the request that wrote the event.
+	VercelID *string `cbor:"vercelId,omitempty"`
+	// The version of the Workflow SDK core that started the run.
+	WorkflowCoreVersion *string `cbor:"workflowCoreVersion,omitempty"`
+	// Reports whether the run's payloads are encrypted.
+	WorkflowEncryptionEnabled *bool `cbor:"workflowEncryptionEnabled,omitempty"`
+}
+
+// AnalyticsEventList is a page of a list of items.
+type AnalyticsEventList struct {
+	// The items.
+	Data []AnalyticsEvent `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// AnalyticsEventRef is the event `analytics.events.get` reads.
+type AnalyticsEventRef struct {
+	// The event's run.
+	RunID RunID `cbor:"runId"`
+	// The event.
+	EventID EventID `cbor:"eventId"`
+}
+
+// AnalyticsEventsByCorrelationInput is the arguments of `analytics.events.listByCorrelationId`.
+type AnalyticsEventsByCorrelationInput struct {
+	// The run the correlation ID belongs to.
+	RunID RunID `cbor:"runId"`
+	// The step, hook or wait.
+	CorrelationID string `cbor:"correlationId"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+}
+
+// AnalyticsEventsGetManyInput is the arguments of `analytics.events.getMany`.
+type AnalyticsEventsGetManyInput struct {
+	// The events' run.
+	RunID RunID `cbor:"runId"`
+	// The events, at most 100 distinct IDs.
+	EventIDs []EventID `cbor:"eventIds"`
+}
+
+// AnalyticsEventsListInput is the arguments of `analytics.events.list`.
+type AnalyticsEventsListInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// Lists only events of this step, hook or wait.
+	CorrelationID *string `cbor:"correlationId,omitempty"`
+	// Lists only events of this type.
+	EventType *EventType `cbor:"eventType,omitempty"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+}
+
+// AnalyticsHook is a hook's metadata, without its metadata payload.
+type AnalyticsHook struct {
+	// The hook's run.
+	RunID RunID `cbor:"runId"`
+	// The hook's ID.
+	HookID HookID `cbor:"hookId"`
+	// The hook's state, from its latest event.
+	Status AnalyticsHookStatus `cbor:"status"`
+	// When the hook was created.
+	CreatedAt Timestamp `cbor:"createdAt"`
+	// When the hook last changed.
+	UpdatedAt Timestamp `cbor:"updatedAt"`
+	// When the hook was disposed of.
+	DisposedAt *Timestamp `cbor:"disposedAt,omitempty"`
+	// Reports that the framework created the hook for its own use.
+	IsSystem *bool `cbor:"isSystem,omitempty"`
+	// Reports that HTTP requests to the hook's URL resume it.
+	IsWebhook *bool `cbor:"isWebhook,omitempty"`
+	// When the hook last received a payload.
+	ReceivedAt *Timestamp `cbor:"receivedAt,omitempty"`
+	// The version of the Workflow SDK core that started the run.
+	WorkflowCoreVersion *string `cbor:"workflowCoreVersion,omitempty"`
+	// Reports whether the run's payloads are encrypted.
+	WorkflowEncryptionEnabled *bool `cbor:"workflowEncryptionEnabled,omitempty"`
+}
+
+// AnalyticsHookList is a page of a list of items.
+type AnalyticsHookList struct {
+	// The items.
+	Data []AnalyticsHook `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// AnalyticsHookRef is the hook `analytics.hooks.get` reads.
+type AnalyticsHookRef struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+	// The hook's run, when the caller knows it.
+	RunID *RunID `cbor:"runId,omitempty"`
+}
+
+// AnalyticsHookStatus is a hook's state, from its latest event.
+type AnalyticsHookStatus string
+
+const (
+	// The hook was created and has received nothing.
+	AnalyticsHookStatusCreated AnalyticsHookStatus = "created"
+	// The hook received a payload.
+	AnalyticsHookStatusReceived AnalyticsHookStatus = "received"
+	// The hook was disposed of.
+	AnalyticsHookStatusDisposed AnalyticsHookStatus = "disposed"
+	// Another run held the hook's token.
+	AnalyticsHookStatusConflict AnalyticsHookStatus = "conflict"
+)
+
+// AnalyticsRun is a run's metadata, without payloads.
+type AnalyticsRun struct {
+	// The run's ID.
+	RunID RunID `cbor:"runId"`
+	// The run's status.
+	Status Status `cbor:"status"`
+	// The workflow the run executes.
+	WorkflowName string `cbor:"workflowName"`
+	// When the run was created.
+	CreatedAt Timestamp `cbor:"createdAt"`
+	// When the run last changed.
+	UpdatedAt Timestamp `cbor:"updatedAt"`
+	// The run's attributes.
+	Attributes map[string]string `cbor:"attributes,omitempty"`
+	// When the run reached a terminal status.
+	CompletedAt *Timestamp `cbor:"completedAt,omitempty"`
+	// The deployment the run is pinned to.
+	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// Classifies a failure the runtime caused.
+	ErrorCode *string `cbor:"errorCode,omitempty"`
+	// The spec version the run was created with.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+	// When an orchestrator first started the run.
+	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
+	// The version of the Workflow SDK core that started the run.
+	WorkflowCoreVersion *string `cbor:"workflowCoreVersion,omitempty"`
+	// Reports whether the run's payloads are encrypted.
+	WorkflowEncryptionEnabled *bool `cbor:"workflowEncryptionEnabled,omitempty"`
+}
+
+// AnalyticsRunList is a page of a list of items.
+type AnalyticsRunList struct {
+	// The items.
+	Data []AnalyticsRun `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// AnalyticsRunScopedInput is the arguments of `analytics.steps.list` and `analytics.hooks.list`.
+type AnalyticsRunScopedInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+}
+
+// AnalyticsRunsListInput is the arguments of `analytics.runs.list`.
+type AnalyticsRunsListInput struct {
+	// Lists only runs that carry every one of these attributes, at most 8.
+	Attributes map[string]string `cbor:"attributes,omitempty"`
+	// Lists only runs created at or before this time.
+	EndTime *Timestamp `cbor:"endTime,omitempty"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Lists only runs that were active at or after this time.
+	StartTime *Timestamp `cbor:"startTime,omitempty"`
+	// Lists only runs in this status.
+	Status *Status `cbor:"status,omitempty"`
+	// Lists only runs of this workflow.
+	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// AnalyticsStep is a step's metadata, without payloads.
+type AnalyticsStep struct {
+	// The step's run.
+	RunID RunID `cbor:"runId"`
+	// The step's ID.
+	StepID StepID `cbor:"stepId"`
+	// The step's status.
+	Status Status `cbor:"status"`
+	// When the step was created.
+	CreatedAt Timestamp `cbor:"createdAt"`
+	// When the step last changed.
+	UpdatedAt Timestamp `cbor:"updatedAt"`
+	// The number of attempts started.
+	Attempt *uint32 `cbor:"attempt,omitempty"`
+	// When the step finished.
+	CompletedAt *Timestamp `cbor:"completedAt,omitempty"`
+	// The instance that ran the step's last attempt.
+	ComputeInstanceID *string `cbor:"computeInstanceId,omitempty"`
+	// Classifies a failure the runtime caused.
+	ErrorCode *string `cbor:"errorCode,omitempty"`
+	// When the step's next attempt may start.
+	RetryAfter *Timestamp `cbor:"retryAfter,omitempty"`
+	// When the step's first attempt started.
+	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
+	// The step's registered name.
+	StepName *string `cbor:"stepName,omitempty"`
+	// The version of the Workflow SDK core that started the run.
+	WorkflowCoreVersion *string `cbor:"workflowCoreVersion,omitempty"`
+	// Reports whether the run's payloads are encrypted.
+	WorkflowEncryptionEnabled *bool `cbor:"workflowEncryptionEnabled,omitempty"`
+}
+
+// AnalyticsStepList is a page of a list of items.
+type AnalyticsStepList struct {
+	// The items.
+	Data []AnalyticsStep `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// AnalyticsStepRef is the step `analytics.steps.get` reads.
+type AnalyticsStepRef struct {
+	// The step's run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+}
+
+// AnalyticsWait is a wait's metadata.
+type AnalyticsWait struct {
+	// The wait's run.
+	RunID RunID `cbor:"runId"`
+	// The wait's correlation ID.
+	WaitID string `cbor:"waitId"`
+	// The wait's status.
+	Status WaitStatus `cbor:"status"`
+	// When the wait was created.
+	CreatedAt Timestamp `cbor:"createdAt"`
+	// When the wait last changed.
+	UpdatedAt Timestamp `cbor:"updatedAt"`
+	// When the wait completed.
+	CompletedAt *Timestamp `cbor:"completedAt,omitempty"`
+	// When the wait is due.
+	ResumeAt *Timestamp `cbor:"resumeAt,omitempty"`
+	// The version of the Workflow SDK core that started the run.
+	WorkflowCoreVersion *string `cbor:"workflowCoreVersion,omitempty"`
+	// Reports whether the run's payloads are encrypted.
+	WorkflowEncryptionEnabled *bool `cbor:"workflowEncryptionEnabled,omitempty"`
+}
+
+// AnalyticsWaitList is a page of a list of items.
+type AnalyticsWaitList struct {
+	// The items.
+	Data []AnalyticsWait `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// AnalyticsWaitRef is the wait `analytics.waits.get` reads.
+type AnalyticsWaitRef struct {
+	// The wait's run.
+	RunID RunID `cbor:"runId"`
+	// The wait's correlation ID.
+	WaitID string `cbor:"waitId"`
+}
+
+// AnalyticsWaitsListInput is the arguments of `analytics.waits.list`.
+type AnalyticsWaitsListInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Lists only waits in this status.
+	Status *WaitStatus `cbor:"status,omitempty"`
+}
+
 // AttrSetData is the data of an attr_set event.
 type AttrSetData struct {
 	// The changes, applied in order.
@@ -72,6 +442,490 @@ type Capabilities struct {
 	// The furthest ahead the queue accepts a message; later timers are
 	// reached in hops. `None` means no limit.
 	MaxQueueDelay *Millis `cbor:"maxQueueDelay,omitempty"`
+}
+
+// ClientCall is a World call a tool or client makes.
+type ClientCall struct {
+	// Lists runs, newest first unless the pagination says otherwise.
+	RunsList *ClientCallRunsList `cbor:"-"`
+	// Changes a run's attributes outside its workflow. Feature
+	// `setAttributes`.
+	RunsSetAttributes *ClientCallRunsSetAttributes `cbor:"-"`
+	// Deletes the payloads of finished runs. Feature `deleteData`.
+	RunsDeleteDataMany *ClientCallRunsDeleteDataMany `cbor:"-"`
+	// Reads a step.
+	StepsGet *ClientCallStepsGet `cbor:"-"`
+	// Lists a run's steps.
+	StepsList *ClientCallStepsList `cbor:"-"`
+	// Lists a run's events, in log order unless the pagination says
+	// otherwise.
+	EventsList *ClientCallEventsList `cbor:"-"`
+	// Lists the events of one step, hook or wait of a run.
+	EventsListByCorrelationID *ClientCallEventsListByCorrelationID `cbor:"-"`
+	// Reads a hook.
+	HooksGet *ClientCallHooksGet `cbor:"-"`
+	// Lists hooks, of every run or of one.
+	HooksList *ClientCallHooksList `cbor:"-"`
+	// Closes a run's stream: readers see it done once they have its chunks.
+	StreamsClose *ClientCallStreamsClose `cbor:"-"`
+	// Reads a page of a stream's chunks.
+	StreamsGetChunks *ClientCallStreamsGetChunks `cbor:"-"`
+	// Reads a stream's last index and whether it is closed.
+	StreamsGetInfo *ClientCallStreamsGetInfo `cbor:"-"`
+	// Lists the names of a run's streams.
+	StreamsList *ClientCallStreamsList `cbor:"-"`
+	// Reads a run's metadata. Feature `analytics`.
+	AnalyticsRunsGet *ClientCallAnalyticsRunsGet `cbor:"-"`
+	// Lists runs' metadata, newest first. Feature `analytics`.
+	AnalyticsRunsList *ClientCallAnalyticsRunsList `cbor:"-"`
+	// Lists the attribute keys runs carry. Feature `analytics`.
+	AnalyticsAttributesList *ClientCallAnalyticsAttributesList `cbor:"-"`
+	// Reads a step's metadata. Feature `analytics`.
+	AnalyticsStepsGet *ClientCallAnalyticsStepsGet `cbor:"-"`
+	// Lists a run's steps' metadata. Feature `analytics`.
+	AnalyticsStepsList *ClientCallAnalyticsStepsList `cbor:"-"`
+	// Reads an event's metadata. Feature `analytics`.
+	AnalyticsEventsGet *ClientCallAnalyticsEventsGet `cbor:"-"`
+	// Reads the metadata of several events of a run, in the order asked.
+	// Feature `analytics`.
+	AnalyticsEventsGetMany *ClientCallAnalyticsEventsGetMany `cbor:"-"`
+	// Lists a run's events' metadata. Feature `analytics`.
+	AnalyticsEventsList *ClientCallAnalyticsEventsList `cbor:"-"`
+	// Lists the metadata of the events of one step, hook or wait of a run.
+	// Feature `analytics`.
+	AnalyticsEventsListByCorrelationID *ClientCallAnalyticsEventsListByCorrelationID `cbor:"-"`
+	// Reads a hook's metadata. Feature `analytics`.
+	AnalyticsHooksGet *ClientCallAnalyticsHooksGet `cbor:"-"`
+	// Lists a run's hooks' metadata. Feature `analytics`.
+	AnalyticsHooksList *ClientCallAnalyticsHooksList `cbor:"-"`
+	// Reads a wait's metadata. Feature `analytics`.
+	AnalyticsWaitsGet *ClientCallAnalyticsWaitsGet `cbor:"-"`
+	// Lists a run's waits' metadata. Feature `analytics`.
+	AnalyticsWaitsList *ClientCallAnalyticsWaitsList `cbor:"-"`
+}
+
+// MarshalCBOR writes the variant that is set, with its method.
+func (u ClientCall) MarshalCBOR() ([]byte, error) {
+	switch {
+	case u.RunsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallRunsList
+		}{"runs.list", u.RunsList})
+	case u.RunsSetAttributes != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallRunsSetAttributes
+		}{"runs.setAttributes", u.RunsSetAttributes})
+	case u.RunsDeleteDataMany != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallRunsDeleteDataMany
+		}{"runs.deleteDataMany", u.RunsDeleteDataMany})
+	case u.StepsGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallStepsGet
+		}{"steps.get", u.StepsGet})
+	case u.StepsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallStepsList
+		}{"steps.list", u.StepsList})
+	case u.EventsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallEventsList
+		}{"events.list", u.EventsList})
+	case u.EventsListByCorrelationID != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallEventsListByCorrelationID
+		}{"events.listByCorrelationId", u.EventsListByCorrelationID})
+	case u.HooksGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallHooksGet
+		}{"hooks.get", u.HooksGet})
+	case u.HooksList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallHooksList
+		}{"hooks.list", u.HooksList})
+	case u.StreamsClose != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallStreamsClose
+		}{"streams.close", u.StreamsClose})
+	case u.StreamsGetChunks != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallStreamsGetChunks
+		}{"streams.getChunks", u.StreamsGetChunks})
+	case u.StreamsGetInfo != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallStreamsGetInfo
+		}{"streams.getInfo", u.StreamsGetInfo})
+	case u.StreamsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallStreamsList
+		}{"streams.list", u.StreamsList})
+	case u.AnalyticsRunsGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsRunsGet
+		}{"analytics.runs.get", u.AnalyticsRunsGet})
+	case u.AnalyticsRunsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsRunsList
+		}{"analytics.runs.list", u.AnalyticsRunsList})
+	case u.AnalyticsAttributesList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsAttributesList
+		}{"analytics.attributes.list", u.AnalyticsAttributesList})
+	case u.AnalyticsStepsGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsStepsGet
+		}{"analytics.steps.get", u.AnalyticsStepsGet})
+	case u.AnalyticsStepsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsStepsList
+		}{"analytics.steps.list", u.AnalyticsStepsList})
+	case u.AnalyticsEventsGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsEventsGet
+		}{"analytics.events.get", u.AnalyticsEventsGet})
+	case u.AnalyticsEventsGetMany != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsEventsGetMany
+		}{"analytics.events.getMany", u.AnalyticsEventsGetMany})
+	case u.AnalyticsEventsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsEventsList
+		}{"analytics.events.list", u.AnalyticsEventsList})
+	case u.AnalyticsEventsListByCorrelationID != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsEventsListByCorrelationID
+		}{"analytics.events.listByCorrelationId", u.AnalyticsEventsListByCorrelationID})
+	case u.AnalyticsHooksGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsHooksGet
+		}{"analytics.hooks.get", u.AnalyticsHooksGet})
+	case u.AnalyticsHooksList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsHooksList
+		}{"analytics.hooks.list", u.AnalyticsHooksList})
+	case u.AnalyticsWaitsGet != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsWaitsGet
+		}{"analytics.waits.get", u.AnalyticsWaitsGet})
+	case u.AnalyticsWaitsList != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*ClientCallAnalyticsWaitsList
+		}{"analytics.waits.list", u.AnalyticsWaitsList})
+	}
+	return nil, errNoVariant("ClientCall")
+}
+
+// UnmarshalCBOR reads the variant its method names.
+func (u *ClientCall) UnmarshalCBOR(data []byte) error {
+	tag, err := unionTag(data, "method")
+	if err != nil {
+		return err
+	}
+	*u = ClientCall{}
+	switch tag {
+	case "runs.list":
+		u.RunsList = new(ClientCallRunsList)
+		return decoding.Unmarshal(data, u.RunsList)
+	case "runs.setAttributes":
+		u.RunsSetAttributes = new(ClientCallRunsSetAttributes)
+		return decoding.Unmarshal(data, u.RunsSetAttributes)
+	case "runs.deleteDataMany":
+		u.RunsDeleteDataMany = new(ClientCallRunsDeleteDataMany)
+		return decoding.Unmarshal(data, u.RunsDeleteDataMany)
+	case "steps.get":
+		u.StepsGet = new(ClientCallStepsGet)
+		return decoding.Unmarshal(data, u.StepsGet)
+	case "steps.list":
+		u.StepsList = new(ClientCallStepsList)
+		return decoding.Unmarshal(data, u.StepsList)
+	case "events.list":
+		u.EventsList = new(ClientCallEventsList)
+		return decoding.Unmarshal(data, u.EventsList)
+	case "events.listByCorrelationId":
+		u.EventsListByCorrelationID = new(ClientCallEventsListByCorrelationID)
+		return decoding.Unmarshal(data, u.EventsListByCorrelationID)
+	case "hooks.get":
+		u.HooksGet = new(ClientCallHooksGet)
+		return decoding.Unmarshal(data, u.HooksGet)
+	case "hooks.list":
+		u.HooksList = new(ClientCallHooksList)
+		return decoding.Unmarshal(data, u.HooksList)
+	case "streams.close":
+		u.StreamsClose = new(ClientCallStreamsClose)
+		return decoding.Unmarshal(data, u.StreamsClose)
+	case "streams.getChunks":
+		u.StreamsGetChunks = new(ClientCallStreamsGetChunks)
+		return decoding.Unmarshal(data, u.StreamsGetChunks)
+	case "streams.getInfo":
+		u.StreamsGetInfo = new(ClientCallStreamsGetInfo)
+		return decoding.Unmarshal(data, u.StreamsGetInfo)
+	case "streams.list":
+		u.StreamsList = new(ClientCallStreamsList)
+		return decoding.Unmarshal(data, u.StreamsList)
+	case "analytics.runs.get":
+		u.AnalyticsRunsGet = new(ClientCallAnalyticsRunsGet)
+		return decoding.Unmarshal(data, u.AnalyticsRunsGet)
+	case "analytics.runs.list":
+		u.AnalyticsRunsList = new(ClientCallAnalyticsRunsList)
+		return decoding.Unmarshal(data, u.AnalyticsRunsList)
+	case "analytics.attributes.list":
+		u.AnalyticsAttributesList = new(ClientCallAnalyticsAttributesList)
+		return decoding.Unmarshal(data, u.AnalyticsAttributesList)
+	case "analytics.steps.get":
+		u.AnalyticsStepsGet = new(ClientCallAnalyticsStepsGet)
+		return decoding.Unmarshal(data, u.AnalyticsStepsGet)
+	case "analytics.steps.list":
+		u.AnalyticsStepsList = new(ClientCallAnalyticsStepsList)
+		return decoding.Unmarshal(data, u.AnalyticsStepsList)
+	case "analytics.events.get":
+		u.AnalyticsEventsGet = new(ClientCallAnalyticsEventsGet)
+		return decoding.Unmarshal(data, u.AnalyticsEventsGet)
+	case "analytics.events.getMany":
+		u.AnalyticsEventsGetMany = new(ClientCallAnalyticsEventsGetMany)
+		return decoding.Unmarshal(data, u.AnalyticsEventsGetMany)
+	case "analytics.events.list":
+		u.AnalyticsEventsList = new(ClientCallAnalyticsEventsList)
+		return decoding.Unmarshal(data, u.AnalyticsEventsList)
+	case "analytics.events.listByCorrelationId":
+		u.AnalyticsEventsListByCorrelationID = new(ClientCallAnalyticsEventsListByCorrelationID)
+		return decoding.Unmarshal(data, u.AnalyticsEventsListByCorrelationID)
+	case "analytics.hooks.get":
+		u.AnalyticsHooksGet = new(ClientCallAnalyticsHooksGet)
+		return decoding.Unmarshal(data, u.AnalyticsHooksGet)
+	case "analytics.hooks.list":
+		u.AnalyticsHooksList = new(ClientCallAnalyticsHooksList)
+		return decoding.Unmarshal(data, u.AnalyticsHooksList)
+	case "analytics.waits.get":
+		u.AnalyticsWaitsGet = new(ClientCallAnalyticsWaitsGet)
+		return decoding.Unmarshal(data, u.AnalyticsWaitsGet)
+	case "analytics.waits.list":
+		u.AnalyticsWaitsList = new(ClientCallAnalyticsWaitsList)
+		return decoding.Unmarshal(data, u.AnalyticsWaitsList)
+	}
+	return errUnknownVariant("ClientCall", tag)
+}
+
+type ClientCallRunsList struct {
+	Input RunsListInput `cbor:"input"`
+}
+
+type ClientCallRunsSetAttributes struct {
+	Input RunsSetAttributesInput `cbor:"input"`
+}
+
+type ClientCallRunsDeleteDataMany struct {
+	Input RunsDeleteDataInput `cbor:"input"`
+}
+
+type ClientCallStepsGet struct {
+	Input StepsGetInput `cbor:"input"`
+}
+
+type ClientCallStepsList struct {
+	Input StepsListInput `cbor:"input"`
+}
+
+type ClientCallEventsList struct {
+	Input EventsListQuery `cbor:"input"`
+}
+
+type ClientCallEventsListByCorrelationID struct {
+	Input EventsByCorrelationQuery `cbor:"input"`
+}
+
+type ClientCallHooksGet struct {
+	Input HooksGetInput `cbor:"input"`
+}
+
+type ClientCallHooksList struct {
+	Input HooksListInput `cbor:"input"`
+}
+
+type ClientCallStreamsClose struct {
+	Input StreamRef `cbor:"input"`
+}
+
+type ClientCallStreamsGetChunks struct {
+	Input StreamsGetChunksInput `cbor:"input"`
+}
+
+type ClientCallStreamsGetInfo struct {
+	Input StreamRef `cbor:"input"`
+}
+
+type ClientCallStreamsList struct {
+	Input RunRef `cbor:"input"`
+}
+
+type ClientCallAnalyticsRunsGet struct {
+	Input RunRef `cbor:"input"`
+}
+
+type ClientCallAnalyticsRunsList struct {
+	Input AnalyticsRunsListInput `cbor:"input"`
+}
+
+type ClientCallAnalyticsAttributesList struct {
+	Input AnalyticsAttributesListInput `cbor:"input"`
+}
+
+type ClientCallAnalyticsStepsGet struct {
+	Input AnalyticsStepRef `cbor:"input"`
+}
+
+type ClientCallAnalyticsStepsList struct {
+	Input AnalyticsRunScopedInput `cbor:"input"`
+}
+
+type ClientCallAnalyticsEventsGet struct {
+	Input AnalyticsEventRef `cbor:"input"`
+}
+
+type ClientCallAnalyticsEventsGetMany struct {
+	Input AnalyticsEventsGetManyInput `cbor:"input"`
+}
+
+type ClientCallAnalyticsEventsList struct {
+	Input AnalyticsEventsListInput `cbor:"input"`
+}
+
+type ClientCallAnalyticsEventsListByCorrelationID struct {
+	Input AnalyticsEventsByCorrelationInput `cbor:"input"`
+}
+
+type ClientCallAnalyticsHooksGet struct {
+	Input AnalyticsHookRef `cbor:"input"`
+}
+
+type ClientCallAnalyticsHooksList struct {
+	Input AnalyticsRunScopedInput `cbor:"input"`
+}
+
+type ClientCallAnalyticsWaitsGet struct {
+	Input AnalyticsWaitRef `cbor:"input"`
+}
+
+type ClientCallAnalyticsWaitsList struct {
+	Input AnalyticsWaitsListInput `cbor:"input"`
+}
+
+// ClientFeatures is the optional calls a World serves, under the World RPC's feature names.
+// Each is off when unset.
+type ClientFeatures struct {
+	// The `analytics.*` calls.
+	Analytics bool `cbor:"analytics,omitempty"`
+	// `runs.deleteDataMany`.
+	DeleteData bool `cbor:"deleteData,omitempty"`
+	// `runs.setAttributes`.
+	SetAttributes bool `cbor:"setAttributes,omitempty"`
+}
+
+// ClientResult is the result of a client call, by call.
+type ClientResult struct {
+	// The result of `runs.list`.
+	Runs *RunList `cbor:"runs,omitempty"`
+	// The result of `runs.setAttributes`: the run's attributes after the
+	// changes.
+	Attributes *map[string]string `cbor:"attributes,omitempty"`
+	// The result of `runs.deleteDataMany`.
+	DeletedData *DeleteDataResult `cbor:"deletedData,omitempty"`
+	// The result of `steps.get`.
+	Step *Step `cbor:"step,omitempty"`
+	// The result of `steps.list`.
+	Steps *StepList `cbor:"steps,omitempty"`
+	// The result of `events.list`.
+	Events *EventsPage `cbor:"events,omitempty"`
+	// The result of `events.listByCorrelationId`.
+	CorrelatedEvents *EventList `cbor:"correlatedEvents,omitempty"`
+	// The result of `hooks.get`.
+	Hook *Hook `cbor:"hook,omitempty"`
+	// The result of `hooks.list`.
+	Hooks *HookList `cbor:"hooks,omitempty"`
+	// The result of `streams.getChunks`.
+	StreamChunks *StreamChunksPage `cbor:"streamChunks,omitempty"`
+	// The result of `streams.getInfo`.
+	StreamInfo *StreamInfo `cbor:"streamInfo,omitempty"`
+	// The result of `streams.list`.
+	StreamNames *[]string `cbor:"streamNames,omitempty"`
+	// The result of `analytics.runs.get`.
+	AnalyticsRun *AnalyticsRun `cbor:"analyticsRun,omitempty"`
+	// The result of `analytics.runs.list`.
+	AnalyticsRuns *AnalyticsRunList `cbor:"analyticsRuns,omitempty"`
+	// The result of `analytics.attributes.list`.
+	AnalyticsAttributes *AnalyticsAttributeKeyList `cbor:"analyticsAttributes,omitempty"`
+	// The result of `analytics.steps.get`.
+	AnalyticsStep *AnalyticsStep `cbor:"analyticsStep,omitempty"`
+	// The result of `analytics.steps.list`.
+	AnalyticsSteps *AnalyticsStepList `cbor:"analyticsSteps,omitempty"`
+	// The result of `analytics.events.get`.
+	AnalyticsEvent *AnalyticsEvent `cbor:"analyticsEvent,omitempty"`
+	// The result of `analytics.events.getMany`: the events found, in the
+	// order asked.
+	AnalyticsEventsByIDs *[]AnalyticsEvent `cbor:"analyticsEventsByIds,omitempty"`
+	// The result of `analytics.events.list` and
+	// `analytics.events.listByCorrelationId`.
+	AnalyticsEvents *AnalyticsEventList `cbor:"analyticsEvents,omitempty"`
+	// The result of `analytics.hooks.get`.
+	AnalyticsHook *AnalyticsHook `cbor:"analyticsHook,omitempty"`
+	// The result of `analytics.hooks.list`.
+	AnalyticsHooks *AnalyticsHookList `cbor:"analyticsHooks,omitempty"`
+	// The result of `analytics.waits.get`.
+	AnalyticsWait *AnalyticsWait `cbor:"analyticsWait,omitempty"`
+	// The result of `analytics.waits.list`.
+	AnalyticsWaits *AnalyticsWaitList `cbor:"analyticsWaits,omitempty"`
+	// The result of a call with no output.
+	Done bool `cbor:"-"`
+}
+
+// MarshalCBOR writes a variant without fields as its name.
+func (u ClientResult) MarshalCBOR() ([]byte, error) {
+	if u.Done {
+		return encoding.Marshal("done")
+	}
+	type plain ClientResult
+	return encoding.Marshal(plain(u))
+}
+
+// UnmarshalCBOR reads a variant without fields from its name.
+func (u *ClientResult) UnmarshalCBOR(data []byte) error {
+	*u = ClientResult{}
+	var unit string
+	if decoding.Unmarshal(data, &unit) == nil {
+		switch unit {
+		case "done":
+			u.Done = true
+			return nil
+		}
+		return errUnknownVariant("ClientResult", unit)
+	}
+	type plain ClientResult
+	return decoding.Unmarshal(data, (*plain)(u))
 }
 
 // Command is a durable operation workflow code declares. The machine answers each at
@@ -522,6 +1376,68 @@ type CommandReplyDiverged struct {
 	Reason string `cbor:"reason"`
 }
 
+// DeleteDataOutcome is the outcome of deleting one run's data. Deleting data never deletes the
+// run's metadata.
+type DeleteDataOutcome string
+
+const (
+	// This call deleted the run's data.
+	DeleteDataOutcomeDeleted DeleteDataOutcome = "deleted"
+	// The run's data was already gone.
+	DeleteDataOutcomeAlreadyDeleted DeleteDataOutcome = "already_deleted"
+	// The run has not finished; nothing was deleted.
+	DeleteDataOutcomeSkipped DeleteDataOutcome = "skipped"
+	// The run was cancelled before it was created.
+	DeleteDataOutcomeNotCreated DeleteDataOutcome = "not_created"
+	// No run has the ID.
+	DeleteDataOutcomeNotFound DeleteDataOutcome = "not_found"
+	// The deletion did not complete.
+	DeleteDataOutcomeFailed DeleteDataOutcome = "failed"
+)
+
+// DeleteDataResult is what `runs.deleteDataMany` did: a result per run, in the order asked,
+// and their counts.
+type DeleteDataResult struct {
+	// The count of each outcome.
+	Summary DeleteDataSummary `cbor:"summary"`
+	// The outcome of each run.
+	Results []DeleteRunDataResult `cbor:"results"`
+}
+
+// DeleteDataSummary is the counts of `runs.deleteDataMany`'s outcomes.
+type DeleteDataSummary struct {
+	// The runs asked for.
+	Requested uint32 `cbor:"requested"`
+	// Runs whose data this call deleted.
+	Deleted uint32 `cbor:"deleted"`
+	// Runs whose data was already gone.
+	AlreadyDeleted uint32 `cbor:"alreadyDeleted"`
+	// Runs that have not finished.
+	Skipped uint32 `cbor:"skipped"`
+	// Runs cancelled before they were created.
+	NotCreated uint32 `cbor:"notCreated"`
+	// IDs of no run.
+	NotFound uint32 `cbor:"notFound"`
+	// Runs whose deletion failed.
+	Failed uint32 `cbor:"failed"`
+}
+
+// DeleteRunDataResult is the outcome of deleting one run's data.
+type DeleteRunDataResult struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// What happened.
+	Outcome DeleteDataOutcome `cbor:"outcome"`
+	// The error code of a failed deletion.
+	Code *string `cbor:"code,omitempty"`
+	// Why a run was skipped, such as `run_not_terminal`.
+	Reason *string `cbor:"reason,omitempty"`
+	// Reports whether retrying a failed deletion may succeed.
+	Retryable *bool `cbor:"retryable,omitempty"`
+	// The status of a skipped run.
+	Status *Status `cbor:"status,omitempty"`
+}
+
 // DeliveryInfo is facts about one delivery of a message.
 type DeliveryInfo struct {
 	// The queued message's ID, the same on every delivery of it.
@@ -689,6 +1605,27 @@ type EventBatchResult struct {
 // slot as 26 decimal digits, so IDs sort in log order.
 type EventID string
 
+// EventList is a page of a list of items.
+type EventList struct {
+	// The items.
+	Data []Event `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// EventLogSnapshot is a run's log counts as of a read.
+type EventLogSnapshot struct {
+	// The slots the log holds.
+	EventCount uint64 `cbor:"eventCount"`
+	// The slots in-band writers have allocated.
+	InBandCount uint64 `cbor:"inBandCount"`
+}
+
 // EventPage is a page of events.
 type EventPage struct {
 	// The events, in log order.
@@ -733,6 +1670,79 @@ type EventResult struct {
 	StepCreated bool `cbor:"stepCreated,omitempty"`
 	// The wait a wait event created or completed.
 	Wait *Wait `cbor:"wait,omitempty"`
+}
+
+// EventType is the kind of an event.
+type EventType string
+
+const (
+	// A new run with its workflow name, input and attributes; always the
+	// first event of a run.
+	EventTypeRunCreated EventType = "run_created"
+	// An orchestrator started replaying the run.
+	EventTypeRunStarted EventType = "run_started"
+	// The run's output.
+	EventTypeRunCompleted EventType = "run_completed"
+	// The run's error.
+	EventTypeRunFailed EventType = "run_failed"
+	// The run was cancelled.
+	EventTypeRunCancelled EventType = "run_cancelled"
+	// Changes to the run's attributes.
+	EventTypeAttrSet EventType = "attr_set"
+	// A step with its name and input.
+	EventTypeStepCreated EventType = "step_created"
+	// A delivery started an attempt of the step.
+	EventTypeStepStarted EventType = "step_started"
+	// The step's output.
+	EventTypeStepCompleted EventType = "step_completed"
+	// The step's final error.
+	EventTypeStepFailed EventType = "step_failed"
+	// A failed attempt and when the step is retried.
+	EventTypeStepRetrying EventType = "step_retrying"
+	// A hook and the token it claims.
+	EventTypeHookCreated EventType = "hook_created"
+	// A hook's payload, or a webhook's request or response.
+	EventTypeHookReceived EventType = "hook_received"
+	// A hook released its token, or lost it to a forced claim.
+	EventTypeHookDisposed EventType = "hook_disposed"
+	// A hook could not be created because another run owns its token. Only
+	// a World records it.
+	EventTypeHookConflict EventType = "hook_conflict"
+	// A timer.
+	EventTypeWaitCreated EventType = "wait_created"
+	// A wait completed.
+	EventTypeWaitCompleted EventType = "wait_completed"
+	// Fills a slot whose writer allocated it and stopped. Only a World
+	// writes it, and replay ignores it.
+	EventTypeNoop EventType = "noop"
+	// A rate limit call that waits for its slot. Requested by the
+	// orchestrator; the World commits what it decided in place of the request.
+	EventTypeRateCreated EventType = "rate_created"
+	// A rate limit call goes ahead.
+	EventTypeRateAcquired EventType = "rate_acquired"
+	// A rate limit call's slot is past its longest wait.
+	EventTypeRateFailed EventType = "rate_failed"
+	// A lock call that waits for a slot. Requested by the orchestrator; the
+	// World commits what it decided in place of the request.
+	EventTypeLockCreated EventType = "lock_created"
+	// A lock call holds a slot.
+	EventTypeLockAcquired EventType = "lock_acquired"
+	// A lock call gave its slot back.
+	EventTypeLockReleased EventType = "lock_released"
+	// A lock call ended without holding a slot.
+	EventTypeLockFailed EventType = "lock_failed"
+)
+
+// EventsByCorrelationQuery is the arguments of `events.listByCorrelationId`.
+type EventsByCorrelationQuery struct {
+	// The run the correlation ID belongs to.
+	RunID RunID `cbor:"runId"`
+	// The step, hook or wait.
+	CorrelationID string `cbor:"correlationId"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Whether the events carry their payloads.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
 
 // EventsCreateBatchInput is the arguments of `events.createBatch`.
@@ -784,8 +1794,6 @@ type EventsCreateRunInput struct {
 	RunID RunID `cbor:"runId"`
 	// The workflow the run executes.
 	WorkflowName string `cbor:"workflowName"`
-	// The run's argument list, `[input]`, as a payload.
-	Input Payload `cbor:"input"`
 	// Permits attribute keys with the reserved `$` prefix.
 	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
 	// The run's initial attributes.
@@ -800,6 +1808,9 @@ type EventsCreateRunInput struct {
 	// Reports that a first delivery's run_started creates the run, because
 	// the start's run_created never landed.
 	FromRunStarted bool `cbor:"fromRunStarted,omitempty"`
+	// The run's argument list, `[input]`, as a payload; empty when a read
+	// left payloads out or the run's data was deleted.
+	Input Payload `cbor:"input,omitempty"`
 	// The run's start hook, created with the run.
 	StartHook *StartHook `cbor:"startHook,omitempty"`
 }
@@ -812,6 +1823,31 @@ type EventsListInput struct {
 	Cursor *string `cbor:"cursor,omitempty"`
 	// The most events to return; the World's default when unset.
 	Limit *uint32 `cbor:"limit,omitempty"`
+}
+
+// EventsListQuery is the arguments of the client's `events.list`.
+type EventsListQuery struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The page to read. Without a limit, the World's own.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Whether the events carry their payloads.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
+}
+
+// EventsPage is a page of a run's events, with the log's counts as of the read.
+type EventsPage struct {
+	// The events.
+	Data []Event `cbor:"data"`
+	// Reports that more events follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The most events the World lets the run record, when it reports it.
+	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
+	// The log's counts as of the read, from a World that fences in-band
+	// writes.
+	Snapshot *EventLogSnapshot `cbor:"snapshot,omitempty"`
 }
 
 // Hook is the view of a hook. A hook exists from its hook_created until its
@@ -894,6 +1930,19 @@ type HookForceClaim struct {
 // HookID is identifies a hook: `hook_` and a correlation ULID.
 type HookID string
 
+// HookList is a page of a list of items.
+type HookList struct {
+	// The items.
+	Data []Hook `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
 // HookReceivedData is the data of a hook_received event.
 type HookReceivedData struct {
 	// The value sent to the hook as a payload. A webhook receives its
@@ -935,6 +1984,24 @@ type HookResumeInput struct {
 	PayloadDigest string `cbor:"payloadDigest"`
 	// The deployment of the hook's run, when the resume knew it.
 	DeploymentID *string `cbor:"deploymentId,omitempty"`
+}
+
+// HooksGetInput is the arguments of `hooks.get`.
+type HooksGetInput struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+	// Whether the hook carries its metadata.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
+}
+
+// HooksListInput is the arguments of `hooks.list`.
+type HooksListInput struct {
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Whether the hooks carry their metadata.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
+	// Lists only this run's hooks.
+	RunID *RunID `cbor:"runId,omitempty"`
 }
 
 // HostInput is the host's answer to Next.
@@ -1602,6 +2669,31 @@ type NextDone struct {
 	Refusal *string `cbor:"refusal,omitempty"`
 }
 
+// PageInfo is the time window a list searched, from a World that limits how far back
+// it reads.
+type PageInfo struct {
+	// The days the list searched.
+	CurrentLookbackDays float64 `cbor:"currentLookbackDays"`
+	// The most days the World searches.
+	MaxLookbackDays float64 `cbor:"maxLookbackDays"`
+	// The start of the window searched.
+	CurrentWindowStart Timestamp `cbor:"currentWindowStart"`
+	// The start of the widest window the World searches.
+	MaxWindowStart Timestamp `cbor:"maxWindowStart"`
+	// Reports that a plan with a wider window is available.
+	UpgradeAvailable bool `cbor:"upgradeAvailable"`
+}
+
+// Pagination is the page of a list to read.
+type Pagination struct {
+	// Continues after the page that returned it.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The most items to return; the call's default when unset.
+	Limit *uint32 `cbor:"limit,omitempty"`
+	// The order by creation time; the call's default when unset.
+	SortOrder *SortOrder `cbor:"sortOrder,omitempty"`
+}
+
 // ParentNotice is tells the workflow that started a run that the run ended, through the
 // parent's child-run completion hook. The host resumes the hook by its
 // token with the payload, as the client's hook resume does, and never fails
@@ -1770,6 +2862,16 @@ type Registry struct {
 	Steps []RegisteredStep `cbor:"steps"`
 }
 
+// ResolveData is the payloads a read returns.
+type ResolveData string
+
+const (
+	// Payloads are returned.
+	ResolveDataAll ResolveData = "all"
+	// Payloads are left out; everything else is returned.
+	ResolveDataNone ResolveData = "none"
+)
+
 // ResultEncodedValueOrEncodedValue is generated from the protocol's ResultEncodedValueOrEncodedValue.
 type ResultEncodedValueOrEncodedValue struct {
 	Ok  *EncodedValue `cbor:"ok,omitempty"`
@@ -1854,8 +2956,6 @@ type RunCompletedData struct {
 type RunCreatedData struct {
 	// The workflow the run executes.
 	WorkflowName string `cbor:"workflowName"`
-	// The run's argument list, `[input]`, as a payload.
-	Input Payload `cbor:"input"`
 	// Permits attribute keys with the reserved `$` prefix.
 	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
 	// The run's initial attributes.
@@ -1867,6 +2967,9 @@ type RunCreatedData struct {
 	// Plain-text metadata about how the run was started, such as
 	// `workflowCoreVersion`, `features` and `traceCarrier`.
 	ExecutionContext map[string]Value `cbor:"executionContext,omitempty"`
+	// The run's argument list, `[input]`, as a payload; empty when a read
+	// left payloads out or the run's data was deleted.
+	Input Payload `cbor:"input,omitempty"`
 	// The run's start hook, created with the run.
 	StartHook *StartHook `cbor:"startHook,omitempty"`
 }
@@ -1935,6 +3038,64 @@ type RunInput struct {
 	// The run's start hook, created with the run.
 	StartHook *StartHook `cbor:"startHook,omitempty"`
 }
+
+// RunList is a page of a list of items.
+type RunList struct {
+	// The items.
+	Data []Run `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
+}
+
+// RunRef is a reference to a run.
+type RunRef struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+// RunsDeleteDataInput is the arguments of `runs.deleteDataMany`.
+type RunsDeleteDataInput struct {
+	// The runs, from 1 to 100 distinct IDs.
+	RunIDs []RunID `cbor:"runIds"`
+}
+
+// RunsListInput is the arguments of `runs.list`.
+type RunsListInput struct {
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Whether the runs carry their payloads.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
+	// Lists only runs in one of these statuses. An empty list matches no
+	// run; `None` leaves the filter unset.
+	Status []Status `cbor:"status,omitempty"`
+	// Lists only runs of this workflow.
+	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// RunsSetAttributesInput is the arguments of `runs.setAttributes`.
+type RunsSetAttributesInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The changes, applied in order.
+	Changes []AttributeChange `cbor:"changes"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
+}
+
+// SortOrder is an order by creation time.
+type SortOrder string
+
+const (
+	// Oldest first.
+	SortOrderAsc SortOrder = "asc"
+	// Newest first.
+	SortOrderDesc SortOrder = "desc"
+)
 
 // StartHook is a hook created with its run, which claims its token in the same write.
 type StartHook struct {
@@ -2016,13 +3177,14 @@ type StepCompletion struct {
 type StepCreatedData struct {
 	// The step's registered name, which step deliveries look it up by.
 	StepName string `cbor:"stepName"`
-	// The step's argument list as a payload.
-	Input Payload `cbor:"input"`
 	// The queued message of the orchestrator that created the step.
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 	// Reports that the orchestrator runs the step's attempts itself rather
 	// than handing them to step deliveries.
 	Inline bool `cbor:"inline,omitempty"`
+	// The step's argument list as a payload; empty when a read left
+	// payloads out or the run's data was deleted.
+	Input Payload `cbor:"input,omitempty"`
 	// The workflow of the step's run.
 	WorkflowName string `cbor:"workflowName,omitempty"`
 }
@@ -2055,6 +3217,19 @@ type StepInvocation struct {
 	StartedAt Timestamp `cbor:"startedAt"`
 	// Reports that the orchestrator runs the attempt inline.
 	Inline bool `cbor:"inline"`
+}
+
+// StepList is a page of a list of items.
+type StepList struct {
+	// The items.
+	Data []Step `cbor:"data"`
+	// Reports that more items follow.
+	HasMore bool `cbor:"hasMore"`
+	// Continues with the next page. Some Worlds return one on the last page
+	// too, which reads an empty page.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The time window a World that limits how far back it reads searched.
+	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
 // StepOutcome is how a step attempt ended.
@@ -2162,6 +3337,80 @@ type StepStartedData struct {
 	StepName string `cbor:"stepName,omitempty"`
 	// The workflow of the step's run, on an inline step's first start.
 	WorkflowName string `cbor:"workflowName,omitempty"`
+}
+
+// StepsGetInput is the arguments of `steps.get`.
+type StepsGetInput struct {
+	// The step's run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+	// Whether the step carries its payloads.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
+}
+
+// StepsListInput is the arguments of `steps.list`.
+type StepsListInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Whether the steps carry their payloads.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
+}
+
+// StreamChunk is a chunk of a stream.
+type StreamChunk struct {
+	// The chunk's index, from 0.
+	Index uint64 `cbor:"index"`
+	// The chunk's bytes.
+	Data Payload `cbor:"data"`
+}
+
+// StreamChunksPage is a page of a stream's chunks.
+type StreamChunksPage struct {
+	// The chunks, in index order.
+	Data []StreamChunk `cbor:"data"`
+	// Reports that more chunks are already written.
+	HasMore bool `cbor:"hasMore"`
+	// Reports that the stream is closed and this page holds its last chunk.
+	Done bool `cbor:"done"`
+	// Continues with the next page.
+	Cursor *string `cbor:"cursor,omitempty"`
+}
+
+// StreamInfo is a stream's state.
+type StreamInfo struct {
+	// The index of the last chunk, or -1 for a stream without chunks.
+	TailIndex int64 `cbor:"tailIndex"`
+	// Reports that the stream is closed.
+	Done bool `cbor:"done"`
+}
+
+// StreamRef is a reference to a run's stream.
+type StreamRef struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The stream's name.
+	Name string `cbor:"name"`
+}
+
+// StreamsGetChunksInput is the arguments of `streams.getChunks`.
+type StreamsGetChunksInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The stream's name.
+	Name string `cbor:"name"`
+	// Continues after the page that returned it.
+	Cursor *string `cbor:"cursor,omitempty"`
+	// The most chunks to return; the World's default when unset.
+	Limit *uint32 `cbor:"limit,omitempty"`
+	// Without a cursor, the first chunk to read. A negative index counts
+	// back from the stream's end.
+	StartIndex *int64 `cbor:"startIndex,omitempty"`
+	// How long to wait for a chunk when there is none to read yet and the
+	// stream is open. A World that cannot wait answers at once.
+	Wait *Millis `cbor:"wait,omitempty"`
 }
 
 // Timestamp is unix milliseconds.
@@ -2660,90 +3909,149 @@ func (u *WorldResult) UnmarshalCBOR(data []byte) error {
 // FieldKinds names, per type, the fields that carry bytes, times or
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
-	"Activation":                      {"run": "object:RunInfo"},
-	"AttrSetData":                     {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
-	"CommandCreateHook":               {"metadata": "bytes", "tokenRetentionUntil": "time"},
-	"CommandRateLimit":                {"expiresAt": "time"},
-	"CommandScheduleStep":             {"input": "bytes", "inputError": "bytes"},
-	"CommandSetAttributes":            {"changes": "array:object:AttributeChange"},
-	"CommandSleep":                    {"until": "time"},
-	"DeliveryInfo":                    {"createdAt": "time"},
-	"DeliveryStart":                   {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "lockTick": "object:LockTickMessage", "message": "object:QueueMessage", "now": "time", "registry": "object:Registry"},
-	"Event":                           {"createdAt": "time", "occurredAt": "time"},
-	"EventBatchResult":                {"events": "array:object:Event"},
-	"EventPage":                       {"data": "array:object:Event"},
-	"EventResult":                     {"event": "object:Event", "events": "array:object:Event", "hook": "object:Hook", "lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "run": "object:Run", "step": "object:Step", "wait": "object:Wait"},
-	"EventsCreateBatchInput":          {"events": "array:object:NewEvent"},
-	"EventsCreateInput":               {"event": "object:NewEvent", "options": "object:EventsCreateOptions"},
-	"EventsCreateOptions":             {"stepCreatedAt": "time"},
-	"EventsCreateRunInput":            {"input": "bytes", "startHook": "object:StartHook"},
-	"Hook":                            {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
-	"HookCreatedData":                 {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},
-	"HookDisposedData":                {"forceClaimedBy": "object:HookForceClaim"},
-	"HookReceivedData":                {"payload": "bytes"},
-	"HookResumeInput":                 {"payload": "bytes"},
-	"HostInputStepsCompleted":         {"completed": "array:object:StepCompletion"},
-	"HostMessage":                     {"now": "time"},
-	"JobCancel":                       {"at": "time"},
-	"JobFireWait":                     {"at": "time"},
-	"JobHookClaimed":                  {"at": "time", "claimedBy": "object:HookForceClaim"},
-	"JobHookConflict":                 {"at": "time"},
-	"JobHookCreated":                  {"at": "time"},
-	"JobHookReceived":                 {"at": "time", "payload": "bytes"},
-	"JobLockAcquired":                 {"at": "time", "leaseExpiresAt": "time"},
-	"JobLockFailed":                   {"at": "time"},
-	"JobLockReleased":                 {"at": "time"},
-	"JobRateAcquired":                 {"at": "time"},
-	"JobRateFailed":                   {"acquireAt": "time", "at": "time"},
-	"JobResolveStep":                  {"at": "time"},
-	"JobStartWorkflow":                {"at": "time", "input": "bytes"},
-	"LockAcquiredData":                {"heldAt": "time", "leaseExpiresAt": "time"},
-	"LockCreatedData":                 {"retryAt": "time"},
-	"LockTickRef":                     {"at": "time"},
-	"LockTickResult":                  {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
-	"NewEvent":                        {"occurredAt": "time"},
-	"NextAwaitSteps":                  {"start": "array:object:StepInvocation", "until": "time"},
-	"NextDone":                        {"notifyParent": "object:ParentNotice"},
-	"NextEffects":                     {"effects": "array:object:Effect"},
-	"NextWait":                        {"until": "time"},
-	"ParentNotice":                    {"payload": "bytes"},
-	"QueueMessage":                    {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
-	"RateAcquiredData":                {"acquireAt": "time", "expiresAt": "time"},
-	"RateCreatedData":                 {"acquireAt": "time", "expiresAt": "time"},
-	"RateFailedData":                  {"acquireAt": "time", "expiresAt": "time"},
-	"Registry":                        {"steps": "array:object:RegisteredStep"},
-	"Run":                             {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
-	"RunCompletedData":                {"output": "bytes"},
-	"RunCreatedData":                  {"input": "bytes", "startHook": "object:StartHook"},
-	"RunDispatchContext":              {"startedAt": "time"},
-	"RunFailedData":                   {"error": "bytes"},
-	"RunInfo":                         {"startedAt": "time"},
-	"RunInput":                        {"input": "bytes", "startHook": "object:StartHook"},
-	"StartHook":                       {"metadata": "bytes", "tokenRetentionUntil": "time"},
-	"Step":                            {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
-	"StepCreatedData":                 {"input": "bytes"},
-	"StepDispatchInput":               {"input": "bytes"},
-	"StepInvocation":                  {"input": "bytes", "run": "object:RunInfo", "startedAt": "time"},
-	"StepOutcomeCompleted":            {"output": "bytes"},
-	"StepOutcomeFailed":               {"error": "bytes", "retryAfter": "time"},
-	"StepResultData":                  {"error": "bytes", "result": "bytes", "retryAfter": "time"},
-	"StepStartedData":                 {"input": "bytes"},
-	"Wait":                            {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
-	"WaitCompletedData":               {"resumeAt": "time"},
-	"WaitContinuation":                {"hopAt": "time", "resumeAt": "time"},
-	"WaitCreatedData":                 {"resumeAt": "time"},
-	"WorkflowYieldCompleted":          {"output": "bytes"},
-	"WorkflowYieldFailed":             {"error": "bytes"},
-	"WorldCallEventsCreate":           {"input": "object:EventsCreateInput"},
-	"WorldCallEventsCreateBatch":      {"input": "object:EventsCreateBatchInput"},
-	"WorldCallEventsCreateRun":        {"input": "object:EventsCreateRunInput"},
-	"WorldCallEventsList":             {"input": "object:EventsListInput"},
-	"WorldCallLocksTick":              {"input": "object:LockTickMessage"},
-	"WorldCallQueueLockTickInput":     {"notBefore": "time", "tick": "object:LockTickMessage"},
-	"WorldCallQueueQueue":             {"input": "object:QueueMessage"},
-	"WorldCallQueueQueueBatchInput":   {"items": "array:object:QueueMessage"},
-	"WorldCallStreamsWriteMultiInput": {"chunks": "array:bytes"},
-	"WorldError":                      {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
+	"Activation":                                   {"run": "object:RunInfo"},
+	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
+	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
+	"AnalyticsAttributesListInput":                 {"endTime": "time", "pagination": "object:Pagination", "startTime": "time"},
+	"AnalyticsEvent":                               {"createdAt": "time", "resumeAt": "time", "retryAfter": "time", "runCreatedAt": "time"},
+	"AnalyticsEventList":                           {"data": "array:object:AnalyticsEvent", "pageInfo": "object:PageInfo"},
+	"AnalyticsEventsByCorrelationInput":            {"pagination": "object:Pagination"},
+	"AnalyticsEventsListInput":                     {"pagination": "object:Pagination"},
+	"AnalyticsHook":                                {"createdAt": "time", "disposedAt": "time", "receivedAt": "time", "updatedAt": "time"},
+	"AnalyticsHookList":                            {"data": "array:object:AnalyticsHook", "pageInfo": "object:PageInfo"},
+	"AnalyticsRun":                                 {"completedAt": "time", "createdAt": "time", "startedAt": "time", "updatedAt": "time"},
+	"AnalyticsRunList":                             {"data": "array:object:AnalyticsRun", "pageInfo": "object:PageInfo"},
+	"AnalyticsRunScopedInput":                      {"pagination": "object:Pagination"},
+	"AnalyticsRunsListInput":                       {"endTime": "time", "pagination": "object:Pagination", "startTime": "time"},
+	"AnalyticsStep":                                {"completedAt": "time", "createdAt": "time", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
+	"AnalyticsStepList":                            {"data": "array:object:AnalyticsStep", "pageInfo": "object:PageInfo"},
+	"AnalyticsWait":                                {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
+	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
+	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
+	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
+	"ClientCallAnalyticsAttributesList":            {"input": "object:AnalyticsAttributesListInput"},
+	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventRef"},
+	"ClientCallAnalyticsEventsGetMany":             {"input": "object:AnalyticsEventsGetManyInput"},
+	"ClientCallAnalyticsEventsList":                {"input": "object:AnalyticsEventsListInput"},
+	"ClientCallAnalyticsEventsListByCorrelationID": {"input": "object:AnalyticsEventsByCorrelationInput"},
+	"ClientCallAnalyticsHooksGet":                  {"input": "object:AnalyticsHookRef"},
+	"ClientCallAnalyticsHooksList":                 {"input": "object:AnalyticsRunScopedInput"},
+	"ClientCallAnalyticsRunsGet":                   {"input": "object:RunRef"},
+	"ClientCallAnalyticsRunsList":                  {"input": "object:AnalyticsRunsListInput"},
+	"ClientCallAnalyticsStepsGet":                  {"input": "object:AnalyticsStepRef"},
+	"ClientCallAnalyticsStepsList":                 {"input": "object:AnalyticsRunScopedInput"},
+	"ClientCallAnalyticsWaitsGet":                  {"input": "object:AnalyticsWaitRef"},
+	"ClientCallAnalyticsWaitsList":                 {"input": "object:AnalyticsWaitsListInput"},
+	"ClientCallEventsList":                         {"input": "object:EventsListQuery"},
+	"ClientCallEventsListByCorrelationID":          {"input": "object:EventsByCorrelationQuery"},
+	"ClientCallHooksGet":                           {"input": "object:HooksGetInput"},
+	"ClientCallHooksList":                          {"input": "object:HooksListInput"},
+	"ClientCallRunsDeleteDataMany":                 {"input": "object:RunsDeleteDataInput"},
+	"ClientCallRunsList":                           {"input": "object:RunsListInput"},
+	"ClientCallRunsSetAttributes":                  {"input": "object:RunsSetAttributesInput"},
+	"ClientCallStepsGet":                           {"input": "object:StepsGetInput"},
+	"ClientCallStepsList":                          {"input": "object:StepsListInput"},
+	"ClientCallStreamsClose":                       {"input": "object:StreamRef"},
+	"ClientCallStreamsGetChunks":                   {"input": "object:StreamsGetChunksInput"},
+	"ClientCallStreamsGetInfo":                     {"input": "object:StreamRef"},
+	"ClientCallStreamsList":                        {"input": "object:RunRef"},
+	"CommandCreateHook":                            {"metadata": "bytes", "tokenRetentionUntil": "time"},
+	"CommandRateLimit":                             {"expiresAt": "time"},
+	"CommandScheduleStep":                          {"input": "bytes", "inputError": "bytes"},
+	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
+	"CommandSleep":                                 {"until": "time"},
+	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
+	"DeliveryInfo":                                 {"createdAt": "time"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "lockTick": "object:LockTickMessage", "message": "object:QueueMessage", "now": "time", "registry": "object:Registry"},
+	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
+	"EventBatchResult":                             {"events": "array:object:Event"},
+	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
+	"EventPage":                                    {"data": "array:object:Event"},
+	"EventResult":                                  {"event": "object:Event", "events": "array:object:Event", "hook": "object:Hook", "lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "run": "object:Run", "step": "object:Step", "wait": "object:Wait"},
+	"EventsByCorrelationQuery":                     {"pagination": "object:Pagination"},
+	"EventsCreateBatchInput":                       {"events": "array:object:NewEvent"},
+	"EventsCreateInput":                            {"event": "object:NewEvent", "options": "object:EventsCreateOptions"},
+	"EventsCreateOptions":                          {"stepCreatedAt": "time"},
+	"EventsCreateRunInput":                         {"input": "bytes", "startHook": "object:StartHook"},
+	"EventsListQuery":                              {"pagination": "object:Pagination"},
+	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
+	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
+	"HookCreatedData":                              {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},
+	"HookDisposedData":                             {"forceClaimedBy": "object:HookForceClaim"},
+	"HookList":                                     {"data": "array:object:Hook", "pageInfo": "object:PageInfo"},
+	"HookReceivedData":                             {"payload": "bytes"},
+	"HookResumeInput":                              {"payload": "bytes"},
+	"HooksListInput":                               {"pagination": "object:Pagination"},
+	"HostInputStepsCompleted":                      {"completed": "array:object:StepCompletion"},
+	"HostMessage":                                  {"now": "time"},
+	"JobCancel":                                    {"at": "time"},
+	"JobFireWait":                                  {"at": "time"},
+	"JobHookClaimed":                               {"at": "time", "claimedBy": "object:HookForceClaim"},
+	"JobHookConflict":                              {"at": "time"},
+	"JobHookCreated":                               {"at": "time"},
+	"JobHookReceived":                              {"at": "time", "payload": "bytes"},
+	"JobLockAcquired":                              {"at": "time", "leaseExpiresAt": "time"},
+	"JobLockFailed":                                {"at": "time"},
+	"JobLockReleased":                              {"at": "time"},
+	"JobRateAcquired":                              {"at": "time"},
+	"JobRateFailed":                                {"acquireAt": "time", "at": "time"},
+	"JobResolveStep":                               {"at": "time"},
+	"JobStartWorkflow":                             {"at": "time", "input": "bytes"},
+	"LockAcquiredData":                             {"heldAt": "time", "leaseExpiresAt": "time"},
+	"LockCreatedData":                              {"retryAt": "time"},
+	"LockTickRef":                                  {"at": "time"},
+	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
+	"NewEvent":                                     {"occurredAt": "time"},
+	"NextAwaitSteps":                               {"start": "array:object:StepInvocation", "until": "time"},
+	"NextDone":                                     {"notifyParent": "object:ParentNotice"},
+	"NextEffects":                                  {"effects": "array:object:Effect"},
+	"NextWait":                                     {"until": "time"},
+	"PageInfo":                                     {"currentWindowStart": "time", "maxWindowStart": "time"},
+	"ParentNotice":                                 {"payload": "bytes"},
+	"QueueMessage":                                 {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
+	"RateAcquiredData":                             {"acquireAt": "time", "expiresAt": "time"},
+	"RateCreatedData":                              {"acquireAt": "time", "expiresAt": "time"},
+	"RateFailedData":                               {"acquireAt": "time", "expiresAt": "time"},
+	"Registry":                                     {"steps": "array:object:RegisteredStep"},
+	"Run":                                          {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
+	"RunCompletedData":                             {"output": "bytes"},
+	"RunCreatedData":                               {"input": "bytes", "startHook": "object:StartHook"},
+	"RunDispatchContext":                           {"startedAt": "time"},
+	"RunFailedData":                                {"error": "bytes"},
+	"RunInfo":                                      {"startedAt": "time"},
+	"RunInput":                                     {"input": "bytes", "startHook": "object:StartHook"},
+	"RunList":                                      {"data": "array:object:Run", "pageInfo": "object:PageInfo"},
+	"RunsListInput":                                {"pagination": "object:Pagination"},
+	"RunsSetAttributesInput":                       {"changes": "array:object:AttributeChange"},
+	"StartHook":                                    {"metadata": "bytes", "tokenRetentionUntil": "time"},
+	"Step":                                         {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
+	"StepCreatedData":                              {"input": "bytes"},
+	"StepDispatchInput":                            {"input": "bytes"},
+	"StepInvocation":                               {"input": "bytes", "run": "object:RunInfo", "startedAt": "time"},
+	"StepList":                                     {"data": "array:object:Step", "pageInfo": "object:PageInfo"},
+	"StepOutcomeCompleted":                         {"output": "bytes"},
+	"StepOutcomeFailed":                            {"error": "bytes", "retryAfter": "time"},
+	"StepResultData":                               {"error": "bytes", "result": "bytes", "retryAfter": "time"},
+	"StepStartedData":                              {"input": "bytes"},
+	"StepsListInput":                               {"pagination": "object:Pagination"},
+	"StreamChunk":                                  {"data": "bytes"},
+	"StreamChunksPage":                             {"data": "array:object:StreamChunk"},
+	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
+	"WaitCompletedData":                            {"resumeAt": "time"},
+	"WaitContinuation":                             {"hopAt": "time", "resumeAt": "time"},
+	"WaitCreatedData":                              {"resumeAt": "time"},
+	"WorkflowYieldCompleted":                       {"output": "bytes"},
+	"WorkflowYieldFailed":                          {"error": "bytes"},
+	"WorldCallEventsCreate":                        {"input": "object:EventsCreateInput"},
+	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
+	"WorldCallEventsCreateRun":                     {"input": "object:EventsCreateRunInput"},
+	"WorldCallEventsList":                          {"input": "object:EventsListInput"},
+	"WorldCallLocksTick":                           {"input": "object:LockTickMessage"},
+	"WorldCallQueueLockTickInput":                  {"notBefore": "time", "tick": "object:LockTickMessage"},
+	"WorldCallQueueQueue":                          {"input": "object:QueueMessage"},
+	"WorldCallQueueQueueBatchInput":                {"items": "array:object:QueueMessage"},
+	"WorldCallStreamsWriteMultiInput":              {"chunks": "array:bytes"},
+	"WorldError":                                   {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
 }
 
 // ContentTypes names, per union with shared fields, the type of each

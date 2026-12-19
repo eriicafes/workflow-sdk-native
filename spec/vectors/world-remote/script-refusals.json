@@ -1,0 +1,64 @@
+{
+  "name": "requests a server refuses",
+  "source": "spec/world-remote.md",
+  "kind": "remoteScript",
+  "script": [
+    {
+      "call": {
+        "method": "world.spec",
+        "rpcVersion": 2
+      },
+      "error": {
+        "code": "invalid_argument"
+      }
+    },
+    {
+      "call": {
+        "method": "runs.nope",
+        "input": {}
+      },
+      "error": {
+        "code": "invalid_argument"
+      }
+    },
+    {
+      "call": {
+        "method": "runs.get",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "error": {
+        "code": "not_found",
+        "sentinel": "run_not_found"
+      }
+    },
+    {
+      "call": {
+        "method": "hooks.getByToken",
+        "input": {
+          "token": "tok_missing"
+        }
+      },
+      "error": {
+        "code": "not_found",
+        "sentinel": "hook_not_found",
+        "details": {
+          "token": "tok_missing"
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "analytics.usage.getRun",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "error": {
+        "code": "not_found",
+        "sentinel": "run_not_found"
+      }
+    }
+  ]
+}

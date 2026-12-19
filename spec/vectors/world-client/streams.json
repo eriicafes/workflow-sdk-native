@@ -1,0 +1,286 @@
+{
+  "name": "a stream is written, read a page at a time and closed",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > streams",
+  "kind": "world-client",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "streams.writeMulti",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out",
+          "chunks": [
+            "YQ==",
+            "Yg==",
+            "Yw=="
+          ]
+        }
+      },
+      "result": {
+        "ok": "done"
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "streams.writeMulti",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "log",
+          "chunks": [
+            "eA=="
+          ]
+        }
+      },
+      "result": {
+        "ok": "done"
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.list",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "ok": {
+          "streamNames": [
+            "out",
+            "log"
+          ]
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getInfo",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out"
+        }
+      },
+      "result": {
+        "ok": {
+          "streamInfo": {
+            "tailIndex": 2,
+            "done": false
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getChunks",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out",
+          "limit": 2
+        }
+      },
+      "result": {
+        "ok": {
+          "streamChunks": {
+            "cursor": "2",
+            "data": [
+              {
+                "data": "YQ==",
+                "index": 0
+              },
+              {
+                "data": "Yg==",
+                "index": 1
+              }
+            ],
+            "done": false,
+            "hasMore": true
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getChunks",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out",
+          "limit": 2,
+          "cursor": "2"
+        }
+      },
+      "result": {
+        "ok": {
+          "streamChunks": {
+            "cursor": null,
+            "data": [
+              {
+                "data": "Yw==",
+                "index": 2
+              }
+            ],
+            "done": false,
+            "hasMore": false
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getChunks",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out",
+          "startIndex": -1
+        }
+      },
+      "result": {
+        "ok": {
+          "streamChunks": {
+            "cursor": null,
+            "data": [
+              {
+                "data": "Yw==",
+                "index": 2
+              }
+            ],
+            "done": false,
+            "hasMore": false
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getChunks",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out",
+          "startIndex": 1,
+          "limit": 1
+        }
+      },
+      "result": {
+        "ok": {
+          "streamChunks": {
+            "cursor": "2",
+            "data": [
+              {
+                "data": "Yg==",
+                "index": 1
+              }
+            ],
+            "done": false,
+            "hasMore": true
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.close",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out"
+        }
+      },
+      "result": {
+        "ok": "done"
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getChunks",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out"
+        }
+      },
+      "result": {
+        "ok": {
+          "streamChunks": {
+            "cursor": null,
+            "data": [
+              {
+                "data": "YQ==",
+                "index": 0
+              },
+              {
+                "data": "Yg==",
+                "index": 1
+              },
+              {
+                "data": "Yw==",
+                "index": 2
+              }
+            ],
+            "done": true,
+            "hasMore": false
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getInfo",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "out"
+        }
+      },
+      "result": {
+        "ok": {
+          "streamInfo": {
+            "tailIndex": 2,
+            "done": true
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.getInfo",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "name": "empty"
+        }
+      },
+      "result": {
+        "ok": {
+          "streamInfo": {
+            "tailIndex": -1,
+            "done": false
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "streams.list",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "ok": {
+          "streamNames": [
+            "out",
+            "log",
+            "empty"
+          ]
+        }
+      }
+    }
+  ]
+}

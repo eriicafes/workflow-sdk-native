@@ -1,7 +1,8 @@
 # Data model
 
 The World data a run is recorded in. Types are in `crates/protocol`
-(`ids`, `time`, `payload`, `status`, `event`, `entities`, `queue`, `world`).
+(`ids`, `time`, `payload`, `status`, `event`, `entities`, `queue`, `world`,
+`client`).
 The shapes follow the Workflow SDK's World spec, version 9
 (`SPEC_VERSION`), so SDK tooling reads runs of every language.
 
@@ -220,6 +221,38 @@ HTTP `status`: 400 and 422 `invalid_argument`, 404 `not_found`, 409, 410 and
 otherwise. A `retryAfter` in seconds becomes milliseconds, and a
 `retryAfter` time becomes `retryAt`.
 
+### Client calls
+
+`client` holds the World calls tools and clients make, which the core never
+does: `ClientCall`, answered with a `ClientResult` or a `WorldError`. They
+are the rest of `@workflow/world`'s World interface, under its method names:
+`runs.list`, `runs.setAttributes`, `runs.deleteDataMany`, `steps.get`,
+`steps.list`, `events.list`, `events.listByCorrelationId`, `hooks.get`,
+`hooks.list`, `streams.close`, `streams.getChunks`, `streams.getInfo`,
+`streams.list` and the `analytics.*` reads. `runs.waitForTerminalStatus`
+and `analytics.usage.getRun` are left out. Each follows the SDK's method:
+
+- A list takes `pagination` (`cursor`, `limit`, `sortOrder` `asc` or
+  `desc`) and answers a page: `data`, `cursor`, `hasMore` and, from a World
+  that limits how far back it searches, `pageInfo`. Defaults, orders and
+  cursors are the World's own, as the SDK's World answers them.
+- `resolveData` `none` leaves payloads out: a run's and a step's input and
+  output, a hook's metadata, and each event's payload field as the SDK's
+  `stripEventDataRefs` strips it. An event keeps its other data.
+- `events.list` answers the log's counts as of the read in `snapshot`
+  (`eventCount`, `inBandCount`) when the World reports them.
+- `streams.getChunks` reads after a `cursor`, or from `startIndex` when
+  there is none, negative to count back from the end. `wait` asks a World
+  that can hold a read to wait, at most 30 seconds, for a chunk while there
+  is none and the stream is open. Chunks number from 0.
+- `runs.deleteDataMany` answers a summary and one outcome per run, in the
+  order asked: `deleted`, `already_deleted`, `skipped`, `not_created`,
+  `not_found` or `failed`.
+
+`ClientFeatures` names the optional calls a World serves: `analytics`,
+`setAttributes` and `deleteData`. A World answers a call it does not serve
+with `unimplemented`.
+
 ### Vercel's World
 
 `crates/world-vercel` answers World calls against Vercel's World over HTTP,
@@ -266,3 +299,14 @@ run's WebSocket when one is open. Fetching a run's encryption key
 (`runs.encryptionKey`) and queues answer `unimplemented`. Its `capabilities()` are the
 SDK's Vercel World's that the core reads, with `batch`, and a
 `maxQueueDelay` of 23 hours, the delay world-vercel clamps to.
+
+A `ClientOperation` answers client calls the same way, over the routes
+world-vercel's methods use: `/v2/runs`, `/v2/runs/<id>/steps`, `/v2/hooks`,
+`/v2/runs/<id>/attributes`, `/v4/runs/purge`, `/v4/runs/<id>/events` and
+`/v4/events` for events by correlation ID, the stream routes under
+`/v2/runs/<id>` and `/v2/analytics`. It checks what world-vercel checks
+before sending (the analytics IDs, limits, windows and attribute filters,
+and a single `status` for `runs.list`), maps purge outcomes to the SDK's
+(`purged` is `deleted`), and reads each listed run's in-band count as
+`runs.get` does. `streams.getChunks` answers at once and reads after a
+cursor only: a `startIndex` without a cursor answers `unimplemented`.

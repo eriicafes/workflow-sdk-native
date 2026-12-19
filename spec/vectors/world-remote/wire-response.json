@@ -1,0 +1,31 @@
+{
+  "name": "a response envelope with a run",
+  "source": "spec/world-remote.md",
+  "kind": "remoteWire",
+  "value": {
+    "output": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "workflowName": "workflow//example.com/app//Order",
+      "status": "completed",
+      "input": {
+        "$bytes": "ZGV2bFtbMV1d"
+      },
+      "output": {
+        "$bytes": "ZGV2bFs3XQ=="
+      },
+      "attributes": {
+        "Order_ID": "42"
+      },
+      "inBandCount": 3,
+      "specVersion": 9,
+      "createdAt": {
+        "$time": "2025-03-26T10:15:05.076Z"
+      },
+      "completedAt": {
+        "$time": "2025-03-26T10:15:05.081Z"
+      },
+      "startedAt": null
+    }
+  },
+  "cbor": "b90001666f7574707574b9000b6572756e4964781f7772756e5f30314a51385a354b334d344e35503651375238533954305657586c776f726b666c6f774e616d657820776f726b666c6f772f2f6578616d706c652e636f6d2f6170702f2f4f726465726673746174757369636f6d706c6574656465696e707574496465766c5b5b315d5d666f7574707574476465766c5b375d6a61747472696275746573b90001684f726465725f49446234326b696e42616e64436f756e74036b7370656356657273696f6e0969637265617465644174c07818323032352d30332d32365431303a31353a30352e3037365a6b636f6d706c657465644174c07818323032352d30332d32365431303a31353a30352e3038315a69737461727465644174f6"
+}

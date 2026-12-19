@@ -166,30 +166,8 @@ pub(crate) fn list(
 ) -> std::result::Result<EventPage, Fail> {
     check_id("runId", run_id)?;
     let row = store.get_run_any_tag(run_id)?;
-    let limit = u64::from(limit.unwrap_or(limits.max_events).max(1));
-    let mut from = parse_event_cursor(cursor).unwrap_or(0);
-    let mut data = Vec::new();
-    let mut bytes = 0;
-    let mut has_more = false;
-    'pages: loop {
-        let take = EVENT_READ_BATCH.min(limit - data.len() as u64 + 1);
-        let rows = store.events_after(run_id, from, take)?;
-        let read = rows.len() as u64;
-        for (seq, size, event) in rows {
-            if data.len() as u64 == limit
-                || (!data.is_empty() && bytes + size > MAX_EVENT_PAGE_BYTES)
-            {
-                has_more = true;
-                break 'pages;
-            }
-            bytes += size;
-            data.push(event);
-            from = seq;
-        }
-        if read < take {
-            break;
-        }
-    }
+    let limit = limit.unwrap_or(limits.max_events);
+    let (data, has_more) = page(store, run_id, None, cursor, limit, false)?;
     let cursor = has_more
         .then(|| {
             data.last()
@@ -205,6 +183,47 @@ pub(crate) fn list(
         ),
         max_events: row.map(|row| max_events_for(&row.run, limits)),
     })
+}
+
+/// `Store.listEvents` with its byte cap: up to `limit` events after the
+/// cursor, of one correlation ID when given, ending early once the page
+/// holds [`MAX_EVENT_PAGE_BYTES`]. Returns the events and whether more
+/// follow.
+pub(crate) fn page(
+    store: &Store<'_>,
+    run_id: &str,
+    correlation_id: Option<&str>,
+    cursor: Option<&str>,
+    limit: u32,
+    descending: bool,
+) -> std::result::Result<(Vec<Event>, bool), Fail> {
+    let limit = u64::from(limit.max(1));
+    let mut from = parse_event_cursor(cursor);
+    let mut data = Vec::new();
+    let mut bytes = 0;
+    loop {
+        let take = EVENT_READ_BATCH.min(limit - data.len() as u64 + 1);
+        let rows = store.events_page(run_id, correlation_id, from, descending, take)?;
+        let read = rows.len() as u64;
+        for (seq, size, event) in rows {
+            if data.len() as u64 == limit
+                || (!data.is_empty() && bytes + size > MAX_EVENT_PAGE_BYTES)
+            {
+                return Ok((data, true));
+            }
+            bytes += size;
+            data.push(event);
+            from = Some(seq);
+        }
+        if read < take {
+            return Ok((data, false));
+        }
+    }
+}
+
+/// An events cursor: `key:<eventId>`.
+pub(crate) fn event_cursor(event_id: &EventId) -> String {
+    format!("key:{event_id}")
 }
 
 /// A run's hook as a reader sees it, with its run's resume context.
@@ -933,7 +952,7 @@ fn create_in_transaction(
 
     let mut reported = stored;
     if run_purged {
-        retention::purge_run(store.db, run_id)?;
+        retention::purge_run(store.db, run_id, false)?;
     } else if let Some(written) = &step
         && matches!(
             reported.kind,
@@ -2092,14 +2111,9 @@ pub(crate) fn check_id(kind: &str, value: &str) -> std::result::Result<(), Fail>
     Ok(())
 }
 
-/// An events cursor: `key:<eventId>`.
-fn event_cursor(event_id: &EventId) -> String {
-    format!("key:{event_id}")
-}
-
 /// The position an events cursor stands for: `key:<eventId>`, a bare event
 /// ID, or `<iso>|<eventId>`.
-fn parse_event_cursor(cursor: Option<&str>) -> Option<u64> {
+pub(crate) fn parse_event_cursor(cursor: Option<&str>) -> Option<u64> {
     let cursor = cursor.filter(|cursor| !cursor.is_empty())?;
     let id = match cursor.strip_prefix("key:") {
         Some(id) => id,

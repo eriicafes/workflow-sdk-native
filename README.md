@@ -32,6 +32,56 @@ The core ships as a Rust crate, a C library (`crates/ffi`, header in
 `crates/ffi/include/workflow_native.h`) and a WebAssembly module
 (`crates/wasm`).
 
+## World Remote
+
+A World in any language can be served over HTTP with the world-remote
+protocol (`spec/world-remote.md`), and `@workflow/world-remote`
+(`js/world-remote`) is the Workflow SDK World that calls it. The SDK's web
+UI, CLI and JavaScript apps use it to read and run another process's runs:
+
+```sh
+export WORKFLOW_TARGET_WORLD=@workflow/world-remote
+export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
+export WORKFLOW_REMOTE_TOKEN=... # when the server requires one
+npx workflow web
+```
+
+### In Rust
+
+The SDK's `remote` feature serves any Rust World over World Remote and runs
+workflows on a World another process serves. `workflow::remote::router`
+returns an axum `Router` to mount under a prefix; deliveries reach an app's
+flow route through a `RemoteExecutor`, which posts each one the World's
+queue delivers:
+
+```rust
+use workflow::remote::{Manifest, RemoteExecutor, RemoteOptions, router};
+
+let world = workflow::local::LocalWorld::open_default()?;
+let options = RemoteOptions {
+    token: Some(token.clone()),
+    manifest: Some(Manifest::of(&workflow::Runners::linked())),
+};
+let app = axum::Router::new().nest("/v1/workflow", router(world.clone(), options));
+let executor = RemoteExecutor::new(world, "http://localhost:3000/.well-known/workflow/v1/flow", Some(token));
+tokio::spawn(async move { executor.run().await });
+axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
+```
+
+`RemoteWorld` is the client: `RemoteWorld::from_env()` reads
+`WORKFLOW_REMOTE_URL` and `WORKFLOW_REMOTE_TOKEN` and makes the handshake.
+Its queue pushes to the flow route, served with `RemoteWorld::handle` as
+`VercelWorld::handle` serves Vercel's:
+
+```rust
+let world = workflow::remote::RemoteWorld::from_env().await?;
+let worker = workflow::Worker::new(world.clone());
+// In the flow route, with the request as `http::Request<bytes::Bytes>`:
+let response = world.handle(&worker, request).await;
+```
+
+See `crates/sdk/examples/remote.rs`.
+
 ## The Rust SDK
 
 `crates/sdk` is the Workflow SDK for Rust (`workflow-sdk-rs`, used as

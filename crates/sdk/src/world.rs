@@ -1,13 +1,15 @@
 //! The backend runs are recorded in.
 //!
 //! A [`World`] answers the [`WorldCall`]s the core makes while it executes
-//! a delivery and the few a client makes besides, and, for a World with a
-//! queue in this process, hands over the messages it delivers.
+//! a delivery, the [`ClientCall`]s tools and clients make to inspect runs,
+//! and, for a World with a queue in this process, hands over the messages it
+//! delivers.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+pub use workflow_native_core::protocol::client::{ClientCall, ClientFeatures, ClientResult};
 pub use workflow_native_core::protocol::entities::{Hook, Run};
 pub use workflow_native_core::protocol::queue::{LockTickMessage, QueueMessage};
 pub use workflow_native_core::protocol::worker::DeliveryOutcome;
@@ -42,6 +44,18 @@ pub trait World: Send + Sync + 'static {
 
     /// Makes a call.
     fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>>;
+
+    /// Makes a call a tool or client makes: listing runs, steps, events
+    /// and hooks, reading streams, the optional calls
+    /// [`client_features`](World::client_features) names, and analytics. A
+    /// call the World does not serve fails with
+    /// [`WorldErrorCode::Unimplemented`].
+    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>>;
+
+    /// The optional client calls the World serves. None by default.
+    fn client_features(&self) -> ClientFeatures {
+        ClientFeatures::default()
+    }
 
     /// Looks a live hook up by its token.
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>>;
@@ -86,12 +100,31 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).call(call)
     }
 
+    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+        (**self).client_call(call)
+    }
+
+    fn client_features(&self) -> ClientFeatures {
+        (**self).client_features()
+    }
+
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
         (**self).hook_by_token(token)
     }
 
     fn receive(&self) -> BoxFuture<'_, Option<Received>> {
         (**self).receive()
+    }
+}
+
+/// Returns the error a World answers a call it does not serve with.
+pub fn unsupported(method: &str) -> WorldError {
+    WorldError {
+        sentinel: "unsupported".into(),
+        ..world_error(
+            WorldErrorCode::Unimplemented,
+            format!("{method} is not supported by this World"),
+        )
     }
 }
 

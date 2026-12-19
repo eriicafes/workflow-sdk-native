@@ -1,0 +1,139 @@
+{
+  "name": "a hook is created, found by its token and resumed",
+  "source": "spec/world-remote.md",
+  "kind": "remoteScript",
+  "script": [
+    {
+      "call": {
+        "method": "events.createRun",
+        "input": {
+          "runId": "",
+          "workflowName": "review"
+        }
+      },
+      "output": {
+        "run": {
+          "runId": {
+            "$capture": "run"
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "event": {
+            "eventType": "run_started"
+          },
+          "options": {}
+        }
+      },
+      "output": {
+        "run": {
+          "status": "running"
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "event": {
+            "eventType": "hook_created",
+            "correlationId": "hook_a",
+            "data": {
+              "$json": {
+                "token": "tok_review"
+              }
+            }
+          },
+          "options": {}
+        }
+      },
+      "output": {
+        "hook": {
+          "hookId": "hook_a",
+          "token": "tok_review"
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "hooks.getByToken",
+        "input": {
+          "token": "tok_review"
+        }
+      },
+      "output": {
+        "runId": {
+          "$var": "run"
+        },
+        "hookId": "hook_a"
+      }
+    },
+    {
+      "call": {
+        "method": "client.hooks.resume",
+        "input": {
+          "token": "tok_review",
+          "data": {
+            "$bytes": "ZGV2bFt0cnVlXQ=="
+          }
+        }
+      },
+      "output": {}
+    },
+    {
+      "call": {
+        "method": "events.listByCorrelationId",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "correlationId": "hook_a"
+        }
+      },
+      "output": {
+        "data": [
+          {
+            "eventType": "hook_created"
+          },
+          {
+            "eventType": "hook_received"
+          }
+        ]
+      }
+    },
+    {
+      "call": {
+        "method": "client.runs.cancel",
+        "input": {
+          "runId": {
+            "$var": "run"
+          }
+        }
+      },
+      "output": {}
+    },
+    {
+      "call": {
+        "method": "runs.get",
+        "input": {
+          "runId": {
+            "$var": "run"
+          }
+        }
+      },
+      "output": {
+        "status": "cancelled"
+      }
+    }
+  ]
+}

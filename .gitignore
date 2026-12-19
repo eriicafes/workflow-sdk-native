@@ -5,6 +5,8 @@ Cargo.lock.bak
 !/go/core/wasm/.gitkeep
 /js/core.wasm
 /js/node_modules
+/js/world-remote/node_modules
+/js/world-remote/dist
 /js/*.tgz
 /js/LICENSE
 /spec/vectors/generate/node_modules

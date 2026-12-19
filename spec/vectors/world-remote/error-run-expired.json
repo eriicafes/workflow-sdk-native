@@ -1,0 +1,28 @@
+{
+  "name": "an expired run names its status and expiry",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "conflict",
+    "message": "workflow: run expired",
+    "sentinel": "run_expired",
+    "details": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "runStatus": "completed",
+      "expiredAt": {
+        "$time": "2025-03-27T10:15:05Z"
+      }
+    }
+  },
+  "cbor": "b90001656572726f72b9000464636f646568636f6e666c696374676d65737361676575776f726b666c6f773a2072756e20657870697265646873656e74696e656c6b72756e5f657870697265646764657461696c73b900036572756e4964781f7772756e5f30314a51385a354b334d344e35503651375238533954305657586972756e53746174757369636f6d706c6574656469657870697265644174c074323032352d30332d32375431303a31353a30355a",
+  "expect": {
+    "name": "RunExpiredError",
+    "code": "conflict",
+    "status": 409,
+    "fields": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "runStatus": "completed",
+      "expiredAt": "2025-03-27T10:15:05.000Z"
+    }
+  }
+}

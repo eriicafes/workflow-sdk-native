@@ -269,7 +269,9 @@ impl EventKind {
 pub struct RunCreatedData {
     /// The workflow the run executes.
     pub workflow_name: String,
-    /// The run's argument list, `[input]`, as a payload.
+    /// The run's argument list, `[input]`, as a payload; empty when a read
+    /// left payloads out or the run's data was deleted.
+    #[serde(default, skip_serializing_if = "Payload::is_empty")]
     pub input: Payload,
     /// The run's initial attributes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -350,7 +352,9 @@ pub struct StepCreatedData {
     /// The workflow of the step's run.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub workflow_name: String,
-    /// The step's argument list as a payload.
+    /// The step's argument list as a payload; empty when a read left
+    /// payloads out or the run's data was deleted.
+    #[serde(default, skip_serializing_if = "Payload::is_empty")]
     pub input: Payload,
     /// Reports that the orchestrator runs the step's attempts itself rather
     /// than handing them to step deliveries.

@@ -287,6 +287,12 @@ fn is_time_key(key: &str) -> bool {
             | "tokenRetentionUntil"
             | "updatedAt"
             | "disposedAt"
+            | "runCreatedAt"
+            | "receivedAt"
+            | "firstSeenAt"
+            | "lastSeenAt"
+            | "currentWindowStart"
+            | "maxWindowStart"
     )
 }
 

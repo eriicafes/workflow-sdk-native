@@ -687,3 +687,382 @@ fn waits_round_trip() {
     let woke: HostInput = serde_json::from_value(json!({"type": "woke"})).unwrap();
     assert_eq!(woke, HostInput::Woke { log_grew: false });
 }
+
+#[test]
+fn client_calls_name_their_rpc_method() {
+    use workflow_native_protocol::client::{
+        ClientCall, Pagination, ResolveData, RunsListInput, SortOrder,
+    };
+    use workflow_native_protocol::status::Status;
+
+    let call = ClientCall::RunsList(RunsListInput {
+        workflow_name: Some("order".into()),
+        status: Some(vec![Status::Running]),
+        pagination: Pagination {
+            cursor: None,
+            limit: Some(5),
+            sort_order: Some(SortOrder::Asc),
+        },
+        resolve_data: ResolveData::None,
+    });
+    assert_eq!(
+        serde_json::to_value(&call).unwrap(),
+        json!({
+            "method": "runs.list",
+            "input": {
+                "workflowName": "order",
+                "status": ["running"],
+                "pagination": {"limit": 5, "sortOrder": "asc"},
+                "resolveData": "none",
+            },
+        })
+    );
+    assert_eq!(call.method(), "runs.list");
+    // Omitted options read as their defaults.
+    let call: ClientCall = serde_json::from_value(json!({
+        "method": "steps.list",
+        "input": {"runId": "wrun_1"},
+    }))
+    .unwrap();
+    assert_eq!(call.method(), "steps.list");
+}
+
+#[test]
+fn client_messages_round_trip() {
+    use std::collections::BTreeMap;
+    use workflow_native_protocol::client::*;
+    use workflow_native_protocol::entities::Hook;
+    use workflow_native_protocol::event::EventType;
+    use workflow_native_protocol::status::{Status, WaitStatus};
+
+    let run = RunId::from("wrun_01JAAAAAAAAAAAAAAAAAAAAAAA");
+    let pagination = Pagination {
+        cursor: Some("2026-01-01T00:00:00.000Z|wrun_1".into()),
+        limit: Some(10),
+        sort_order: Some(SortOrder::Desc),
+    };
+    let calls = vec![
+        ClientCall::RunsList(RunsListInput::default()),
+        ClientCall::RunsList(RunsListInput {
+            workflow_name: None,
+            status: Some(vec![]),
+            pagination: pagination.clone(),
+            resolve_data: ResolveData::None,
+        }),
+        ClientCall::RunsSetAttributes(RunsSetAttributesInput {
+            run_id: run.clone(),
+            changes: vec![
+                AttributeChange {
+                    key: "tier".into(),
+                    value: Some("gold".into()),
+                },
+                AttributeChange {
+                    key: "old".into(),
+                    value: None,
+                },
+            ],
+            allow_reserved_attributes: true,
+        }),
+        ClientCall::RunsDeleteDataMany(RunsDeleteDataInput {
+            run_ids: vec![run.clone()],
+        }),
+        ClientCall::StepsGet(StepsGetInput {
+            run_id: run.clone(),
+            step_id: StepId::from("step_1"),
+            resolve_data: ResolveData::All,
+        }),
+        ClientCall::StepsList(StepsListInput {
+            run_id: run.clone(),
+            pagination: pagination.clone(),
+            resolve_data: ResolveData::None,
+        }),
+        ClientCall::EventsList(EventsListQuery {
+            run_id: run.clone(),
+            pagination: pagination.clone(),
+            resolve_data: ResolveData::None,
+        }),
+        ClientCall::EventsListByCorrelationId(EventsByCorrelationQuery {
+            run_id: run.clone(),
+            correlation_id: "step_1".into(),
+            pagination: Pagination::default(),
+            resolve_data: ResolveData::All,
+        }),
+        ClientCall::HooksGet(HooksGetInput {
+            hook_id: HookId::from("hook_1"),
+            resolve_data: ResolveData::None,
+        }),
+        ClientCall::HooksList(HooksListInput {
+            run_id: Some(run.clone()),
+            pagination: pagination.clone(),
+            resolve_data: ResolveData::All,
+        }),
+        ClientCall::StreamsClose(StreamRef {
+            run_id: run.clone(),
+            name: "out".into(),
+        }),
+        ClientCall::StreamsGetChunks(StreamsGetChunksInput {
+            run_id: run.clone(),
+            name: "out".into(),
+            cursor: Some("3".into()),
+            start_index: Some(-2),
+            limit: Some(50),
+            wait: Some(Millis(1000)),
+        }),
+        ClientCall::StreamsGetInfo(StreamRef {
+            run_id: run.clone(),
+            name: "out".into(),
+        }),
+        ClientCall::StreamsList(RunRef {
+            run_id: run.clone(),
+        }),
+        ClientCall::AnalyticsRunsGet(RunRef {
+            run_id: run.clone(),
+        }),
+        ClientCall::AnalyticsRunsList(AnalyticsRunsListInput {
+            workflow_name: Some("order".into()),
+            status: Some(Status::Completed),
+            start_time: Some(Timestamp(1)),
+            end_time: Some(Timestamp(2)),
+            attributes: BTreeMap::from([("tier".into(), "gold".into())]),
+            pagination: pagination.clone(),
+        }),
+        ClientCall::AnalyticsAttributesList(AnalyticsAttributesListInput {
+            workflow_name: None,
+            start_time: Some(Timestamp(1)),
+            end_time: None,
+            pagination: Pagination::default(),
+        }),
+        ClientCall::AnalyticsStepsGet(AnalyticsStepRef {
+            run_id: run.clone(),
+            step_id: StepId::from("step_1"),
+        }),
+        ClientCall::AnalyticsStepsList(AnalyticsRunScopedInput {
+            run_id: run.clone(),
+            pagination: pagination.clone(),
+        }),
+        ClientCall::AnalyticsEventsGet(AnalyticsEventRef {
+            run_id: run.clone(),
+            event_id: EventId::for_slot(1),
+        }),
+        ClientCall::AnalyticsEventsGetMany(AnalyticsEventsGetManyInput {
+            run_id: run.clone(),
+            event_ids: vec![EventId::for_slot(1), EventId::for_slot(2)],
+        }),
+        ClientCall::AnalyticsEventsList(AnalyticsEventsListInput {
+            run_id: run.clone(),
+            event_type: Some(EventType::StepCreated),
+            correlation_id: Some("step_1".into()),
+            pagination: Pagination::default(),
+        }),
+        ClientCall::AnalyticsEventsListByCorrelationId(AnalyticsEventsByCorrelationInput {
+            run_id: run.clone(),
+            correlation_id: "hook_1".into(),
+            pagination: Pagination::default(),
+        }),
+        ClientCall::AnalyticsHooksGet(AnalyticsHookRef {
+            hook_id: HookId::from("hook_1"),
+            run_id: Some(run.clone()),
+        }),
+        ClientCall::AnalyticsHooksList(AnalyticsRunScopedInput {
+            run_id: run.clone(),
+            pagination: Pagination::default(),
+        }),
+        ClientCall::AnalyticsWaitsGet(AnalyticsWaitRef {
+            run_id: run.clone(),
+            wait_id: "wait_1".into(),
+        }),
+        ClientCall::AnalyticsWaitsList(AnalyticsWaitsListInput {
+            run_id: run.clone(),
+            status: Some(WaitStatus::Waiting),
+            pagination: Pagination::default(),
+        }),
+    ];
+    for call in &calls {
+        round_trip(call);
+        let value = serde_json::to_value(call).unwrap();
+        assert_eq!(value["method"], call.method());
+    }
+
+    let hook: Hook = serde_json::from_value(json!({
+        "runId": run.0, "hookId": "hook_1", "token": "t",
+        "resumeContext": {"workflowName": "order", "runSpecVersion": 9}, "isWebhook": false,
+        "specVersion": 9, "createdAt": 1,
+    }))
+    .unwrap();
+    let mut stripped = step_created_event();
+    stripped.strip_data();
+    let results = vec![
+        ClientResult::Runs(Page::default()),
+        ClientResult::Attributes(BTreeMap::from([("tier".into(), "gold".into())])),
+        ClientResult::DeletedData(DeleteDataResult {
+            summary: DeleteDataSummary::of(&[
+                DeleteRunDataResult::new(run.clone(), DeleteDataOutcome::Deleted),
+                DeleteRunDataResult {
+                    reason: Some("run_not_terminal".into()),
+                    status: Some(Status::Running),
+                    ..DeleteRunDataResult::new(run.clone(), DeleteDataOutcome::Skipped)
+                },
+            ]),
+            results: vec![DeleteRunDataResult {
+                code: Some("internal_error".into()),
+                retryable: Some(true),
+                ..DeleteRunDataResult::new(run.clone(), DeleteDataOutcome::Failed)
+            }],
+        }),
+        ClientResult::Events(EventsPage {
+            data: vec![step_created_event(), stripped],
+            cursor: Some("key:evnt_1".into()),
+            has_more: true,
+            snapshot: Some(EventLogSnapshot {
+                event_count: 4,
+                in_band_count: 3,
+            }),
+            max_events: Some(10_000),
+        }),
+        ClientResult::CorrelatedEvents(Page {
+            data: vec![step_created_event()],
+            cursor: None,
+            has_more: false,
+            page_info: Some(PageInfo {
+                current_lookback_days: 7.0,
+                max_lookback_days: 30.0,
+                current_window_start: Timestamp(1),
+                max_window_start: Timestamp(0),
+                upgrade_available: true,
+            }),
+        }),
+        ClientResult::Hook(Box::new(hook.clone())),
+        ClientResult::Hooks(Page {
+            data: vec![hook],
+            cursor: Some("c".into()),
+            has_more: true,
+            page_info: None,
+        }),
+        ClientResult::StreamChunks(StreamChunksPage {
+            data: vec![StreamChunk {
+                index: 0,
+                data: Payload(b"hi".to_vec()),
+            }],
+            cursor: Some("1".into()),
+            has_more: false,
+            done: true,
+        }),
+        ClientResult::StreamInfo(StreamInfo {
+            tail_index: -1,
+            done: false,
+        }),
+        ClientResult::StreamNames(vec!["out".into()]),
+        ClientResult::AnalyticsRun(Box::new(AnalyticsRun {
+            run_id: run.clone(),
+            status: Status::Completed,
+            deployment_id: "dpl".into(),
+            workflow_name: "order".into(),
+            spec_version: Some(SPEC_VERSION),
+            attributes: BTreeMap::new(),
+            created_at: Timestamp(1),
+            updated_at: Timestamp(2),
+            started_at: Some(Timestamp(1)),
+            completed_at: Some(Timestamp(2)),
+            error_code: None,
+            workflow_core_version: Some("1.0.0".into()),
+            workflow_encryption_enabled: Some(false),
+        })),
+        ClientResult::AnalyticsAttributes(Page {
+            data: vec![AnalyticsAttributeKey {
+                key: "tier".into(),
+                run_count: 2,
+                first_seen_at: Timestamp(1),
+                last_seen_at: Timestamp(2),
+            }],
+            cursor: None,
+            has_more: false,
+            page_info: None,
+        }),
+        ClientResult::AnalyticsEventsByIds(vec![AnalyticsEvent {
+            run_id: run.clone(),
+            event_id: EventId::for_slot(1),
+            event_type: EventType::HookCreated,
+            correlation_id: Some("hook_1".into()),
+            entity_id: None,
+            step_name: None,
+            workflow_name: "order".into(),
+            deployment_id: "dpl".into(),
+            spec_version: Some(SPEC_VERSION),
+            run_created_at: Timestamp(1),
+            created_at: Timestamp(2),
+            region: None,
+            vercel_id: None,
+            request_id: None,
+            compute_instance_id: None,
+            resume_at: None,
+            retry_after: None,
+            error_code: None,
+            workflow_core_version: None,
+            is_webhook: Some(true),
+            is_system: Some(false),
+            workflow_encryption_enabled: None,
+        }]),
+        ClientResult::AnalyticsHooks(Page {
+            data: vec![AnalyticsHook {
+                run_id: run.clone(),
+                hook_id: HookId::from("hook_1"),
+                status: AnalyticsHookStatus::Received,
+                created_at: Timestamp(1),
+                updated_at: Timestamp(2),
+                received_at: Some(Timestamp(2)),
+                disposed_at: None,
+                is_webhook: Some(false),
+                is_system: Some(false),
+                workflow_core_version: None,
+                workflow_encryption_enabled: None,
+            }],
+            ..Page::default()
+        }),
+        ClientResult::AnalyticsWait(Box::new(AnalyticsWait {
+            run_id: run.clone(),
+            wait_id: "wait_1".into(),
+            status: WaitStatus::Completed,
+            resume_at: Some(Timestamp(5)),
+            created_at: Timestamp(1),
+            updated_at: Timestamp(5),
+            completed_at: Some(Timestamp(5)),
+            workflow_core_version: None,
+            workflow_encryption_enabled: None,
+        })),
+        ClientResult::AnalyticsStep(Box::new(AnalyticsStep {
+            run_id: run.clone(),
+            step_id: StepId::from("step_1"),
+            step_name: Some("send".into()),
+            status: Status::Running,
+            attempt: Some(1),
+            created_at: Timestamp(1),
+            updated_at: Timestamp(1),
+            started_at: None,
+            completed_at: None,
+            retry_after: None,
+            error_code: None,
+            workflow_core_version: None,
+            workflow_encryption_enabled: None,
+            compute_instance_id: None,
+        })),
+        ClientResult::Done,
+    ];
+    for result in &results {
+        round_trip(result);
+    }
+    round_trip(&ClientFeatures {
+        analytics: true,
+        set_attributes: false,
+        delete_data: true,
+    });
+}
+
+#[test]
+fn stripped_events_leave_out_their_payloads() {
+    let mut event = step_created_event();
+    event.strip_data();
+    assert_eq!(
+        serde_json::to_value(&event).unwrap()["data"],
+        json!({"stepName": "sendEmail", "inline": false})
+    );
+}

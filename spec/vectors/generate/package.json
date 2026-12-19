@@ -4,12 +4,13 @@
   "description": "Generates the conformance vectors in spec/vectors from the Workflow SDK's own code.",
   "type": "module",
   "scripts": {
-    "generate": "node payload.mjs && node step.mjs && node orchestrator.mjs && node world.mjs"
+    "generate": "node payload.mjs && node step.mjs && node orchestrator.mjs && node world.mjs && node world-client.mjs && node world-remote.mjs"
   },
   "dependencies": {
     "@workflow/core": "5.13.0",
     "@workflow/errors": "5.3.1",
     "@workflow/world": "5.5.1",
+    "cbor-x": "^1.6.9",
     "devalue": "6.0.4",
     "seedrandom": "3.0.5",
     "ulid": "3.0.2"

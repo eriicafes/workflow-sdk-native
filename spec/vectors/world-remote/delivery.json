@@ -1,0 +1,58 @@
+{
+  "name": "a flow delivery and the route answering it",
+  "source": "spec/world-remote.md",
+  "kind": "remoteDelivery",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "authorization": "Bearer secret",
+      "content-type": "application/json",
+      "x-vqs-queue-name": "__wkf_workflow_order",
+      "x-vqs-message-id": "msg_1",
+      "x-vqs-message-attempt": "2",
+      "x-vqs-message-delivery-count": "3",
+      "x-vqs-message-created-at": "2025-03-26T10:15:05.076Z"
+    },
+    "body": "{\"runId\":\"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX\",\"traceCarrier\":{\"traceparent\":\"00-x\"},\"input\":{\"__type\":\"Uint8Array\",\"data\":\"AQID\"}}"
+  },
+  "token": "secret",
+  "prefix": "__wkf_workflow_",
+  "expect": {
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "traceCarrier": {
+        "traceparent": "00-x"
+      },
+      "input": {
+        "$bytes": "AQID"
+      }
+    },
+    "metadata": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 2
+    }
+  },
+  "outcomes": [
+    {
+      "handler": {
+        "timeoutSeconds": 5
+      },
+      "status": 200,
+      "body": {
+        "timeoutSeconds": 5
+      }
+    },
+    {
+      "handler": null,
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "throws": true,
+      "status": 500
+    }
+  ]
+}

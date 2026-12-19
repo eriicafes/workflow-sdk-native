@@ -1,0 +1,414 @@
+//! The World Remote vectors a client runs: wire, error, stream read and
+//! delivery.
+
+use std::path::PathBuf;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use bytes::Bytes;
+use ciborium::value::Value;
+use serde_json::Value as Json;
+use workflow_native_core::protocol::entities::Run;
+use workflow_native_core::protocol::event::{Event, EventKind};
+use workflow_native_core::protocol::status::Status;
+use workflow_native_core::protocol::time::Millis;
+use workflow_native_core::protocol::worker::DeliveryOutcome;
+use workflow_native_core::protocol::world::WorldErrorCode;
+
+use super::client::{End, StreamRead};
+use super::delivery::{outcome_response, read_delivery};
+use super::wire::{self, from_wire, incoming};
+
+#[test]
+fn wire_vectors() {
+    let mut count = 0;
+    for vector in vectors("remoteWire") {
+        let bytes = hex::decode(vector["cbor"].as_str().unwrap()).unwrap();
+        let decoded = wire::decode(&bytes).unwrap();
+        let name = vector["name"].as_str().unwrap();
+        assert!(
+            same(&vector["value"], &decoded),
+            "{name}: decodes to {decoded:?}"
+        );
+        let written = wire::decode(&wire::encode(&value(&vector["value"]))).unwrap();
+        assert!(
+            same(&vector["value"], &written),
+            "{name}: encodes to {written:?}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 6);
+}
+
+#[test]
+fn wire_records_read_as_rust_values() {
+    let output = |name: &str| {
+        let vector = vector(name);
+        let bytes = hex::decode(vector["cbor"].as_str().unwrap()).unwrap();
+        let mut decoded = wire::decode(&bytes).unwrap();
+        incoming(wire::take(&mut decoded, "output").unwrap(), None)
+    };
+    let mut run = output("wire-response.json");
+    for (key, zero) in [("updatedAt", 0), ("inBandCount", 0), ("specVersion", 0)] {
+        wire::fill(&mut run, key, wire::int(zero));
+    }
+    let run: Run = from_wire(run).unwrap();
+    assert_eq!(run.status, Status::Completed);
+    assert_eq!(run.input.unwrap().0, b"devl[[1]]");
+    assert_eq!(run.attributes["Order_ID"], "42");
+    assert_eq!(
+        run.created_at.0,
+        wire::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
+    );
+    assert_eq!(run.started_at, None);
+    assert_eq!(run.in_band_count, 3);
+
+    let event: Event = from_wire(output("wire-event.json")).unwrap();
+    match event.kind {
+        EventKind::StepCompleted(data) => {
+            assert_eq!(data.step_name, "step//./src/order//charge");
+            assert_eq!(data.result.unwrap().0, b"devl[1]");
+        }
+        other => panic!("read {other:?}"),
+    }
+    assert_eq!(
+        event.created_at.0,
+        wire::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
+    );
+}
+
+#[test]
+fn error_vectors() {
+    let mut count = 0;
+    for vector in vectors("remoteError") {
+        let name = vector["name"].as_str().unwrap();
+        let bytes = hex::decode(vector["cbor"].as_str().unwrap()).unwrap();
+        let decoded = wire::decode(&bytes).unwrap();
+        assert!(
+            same(&serde_json::json!({ "error": vector["error"] }), &decoded),
+            "{name}"
+        );
+        let error = wire::world_error_of(wire::get(&decoded, "error").unwrap());
+        let expect = &vector["expect"];
+        assert_eq!(
+            u64::from(wire::status(&error)),
+            expect["status"].as_u64().unwrap(),
+            "{name}"
+        );
+        match expect["code"].as_str().unwrap() {
+            "USAGE_READ_FAILED" => assert_eq!(error.sentinel, "usage_read_failed", "{name}"),
+            "USAGE_UNAVAILABLE" => assert_eq!(error.sentinel, "usage_unavailable", "{name}"),
+            code => assert_eq!(wire::code_name(error.code), code, "{name}"),
+        }
+        if let Some(expected) = expect["name"].as_str() {
+            assert_eq!(error.name.as_deref(), Some(expected), "{name}");
+        }
+        let fields = &expect["fields"];
+        if let Some(seconds) = fields["retryAfter"].as_u64() {
+            assert_eq!(
+                error.retry_after.map(|after| after.0.div_ceil(1000)),
+                Some(seconds)
+            );
+        }
+        if let Some(run) = fields["conflictingRunId"].as_str() {
+            assert_eq!(
+                error.conflicting_run_id.as_ref().map(|r| r.0.as_str()),
+                Some(run)
+            );
+        }
+        count += 1;
+    }
+    assert_eq!(count, 9);
+}
+
+#[test]
+fn stream_read_vectors() {
+    let mut count = 0;
+    for vector in vectors("remoteStreamRead") {
+        let name = vector["name"].as_str().unwrap();
+        let mut read = StreamRead::new(vector["startIndex"].as_i64().unwrap());
+        let mut chunks = Vec::new();
+        let mut error = None;
+        for bytes in reads(&vector["reads"]) {
+            if let Err(failure) = read.push(&bytes) {
+                error = Some(failure);
+                break;
+            }
+        }
+        chunks.append(&mut read.chunks);
+        if let Some(reconnect) = vector.get("reconnect") {
+            assert_eq!(read.end, None, "{name}");
+            assert_eq!(
+                read.next,
+                reconnect["startIndex"].as_i64().unwrap(),
+                "{name}"
+            );
+            read = StreamRead::new(read.next);
+            for bytes in reads(&reconnect["reads"]) {
+                read.push(&bytes).unwrap();
+            }
+            chunks.append(&mut read.chunks);
+        }
+        let expect = &vector["expect"];
+        let expected: Vec<(u64, Vec<u8>)> = expect["chunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|chunk| {
+                (
+                    chunk["index"].as_u64().unwrap(),
+                    chunk["data"].as_str().unwrap().as_bytes().to_vec(),
+                )
+            })
+            .collect();
+        let got: Vec<(u64, Vec<u8>)> = chunks
+            .into_iter()
+            .map(|chunk| (chunk.index, chunk.data.0))
+            .collect();
+        assert_eq!(got, expected, "{name}");
+        match expect["end"].as_str().unwrap() {
+            "end" => assert_eq!(read.end, Some(End::End), "{name}"),
+            "error" => {
+                assert_eq!(read.end, Some(End::Error), "{name}");
+                let error = error.expect("the read failed");
+                let expected = &expect["error"];
+                assert_eq!(
+                    wire::code_name(error.code),
+                    expected["code"].as_str().unwrap()
+                );
+                assert_eq!(
+                    wire::rpc_sentinel(&error.sentinel),
+                    expected["sentinel"].as_str().unwrap()
+                );
+            }
+            other => panic!("{name}: end {other}"),
+        }
+        count += 1;
+    }
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn delivery_vectors() {
+    let vector = vector("delivery.json");
+    let request = &vector["request"];
+    let mut builder = http::Request::builder().method(request["method"].as_str().unwrap());
+    for (name, value) in request["headers"].as_object().unwrap() {
+        builder = builder.header(name, value.as_str().unwrap());
+    }
+    let request = builder
+        .body(Bytes::from(request["body"].as_str().unwrap().to_owned()))
+        .unwrap();
+    let delivery = read_delivery(
+        vector["token"].as_str(),
+        vector["prefix"].as_str().unwrap(),
+        &request,
+    )
+    .unwrap();
+    let expect = &vector["expect"];
+    assert!(
+        same(&expect["message"], &delivery.message),
+        "{:?}",
+        delivery.message
+    );
+    assert_eq!(
+        delivery.queue_name,
+        expect["metadata"]["queueName"].as_str().unwrap()
+    );
+    assert_eq!(
+        delivery.message_id,
+        expect["metadata"]["messageId"].as_str().unwrap()
+    );
+    assert_eq!(
+        u64::from(delivery.attempt),
+        expect["metadata"]["attempt"].as_u64().unwrap()
+    );
+    for outcome in vector["outcomes"].as_array().unwrap() {
+        let result = if outcome["throws"] == Json::Bool(true) {
+            DeliveryOutcome::Retry {
+                message: "the handler threw".into(),
+            }
+        } else {
+            match outcome["handler"]["timeoutSeconds"].as_u64() {
+                Some(seconds) => DeliveryOutcome::Redeliver {
+                    after: Millis(seconds * 1000),
+                },
+                None => DeliveryOutcome::Ack,
+            }
+        };
+        let (status, body) = outcome_response(&result);
+        assert_eq!(u64::from(status), outcome["status"].as_u64().unwrap());
+        if let Some(expected) = outcome.get("body") {
+            assert_eq!(&body, expected);
+        }
+    }
+}
+
+#[test]
+fn delivery_refused_vectors() {
+    let vector = vector("delivery-refused.json");
+    for case in vector["cases"].as_array().unwrap() {
+        let mut builder = http::Request::builder().method(case["method"].as_str().unwrap());
+        for (name, value) in case["headers"].as_object().unwrap() {
+            builder = builder.header(name, value.as_str().unwrap());
+        }
+        let request = builder.body(Bytes::from_static(b"{}")).unwrap();
+        let refused = read_delivery(
+            vector["token"].as_str(),
+            vector["prefix"].as_str().unwrap(),
+            &request,
+        )
+        .unwrap_err();
+        assert_eq!(
+            u64::from(refused.0),
+            case["status"].as_u64().unwrap(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn times_round_trip() {
+    for text in ["2025-03-26T10:15:05.076Z", "1969-12-31T23:59:59.999Z"] {
+        assert_eq!(wire::format_iso(wire::parse_iso(text).unwrap()), text);
+    }
+    assert_eq!(
+        wire::parse_iso("2025-03-26T12:15:05.0761234+02:00"),
+        wire::parse_iso("2025-03-26T10:15:05.076Z")
+    );
+}
+
+#[test]
+fn errors_name_their_sentinels_in_table_order() {
+    let mut error = crate::world::world_error(WorldErrorCode::Internal, "failed");
+    error.sentinel = "usage_read_failed".into();
+    let failure = wire::Failure {
+        error: Box::new(error),
+        details: None,
+        also: vec!["deadline_exceeded"],
+    };
+    let value = wire::rpc_error(&failure);
+    assert_eq!(wire::text(&value, "sentinel"), Some("usage_read_failed"));
+    assert_eq!(wire::text(&value, "code"), Some("internal"));
+    let read = wire::world_error_of(&value);
+    assert_eq!(read.sentinel, "usage_read_failed");
+}
+
+/// Reports whether an actual value matches a vector's value: every key of
+/// the expected maps, no others, and the markers for bytes, JSON text and
+/// times.
+fn same(expected: &Json, actual: &Value) -> bool {
+    match expected {
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$bytes") => {
+            let bytes = STANDARD
+                .decode(entries["$bytes"].as_str().unwrap())
+                .unwrap();
+            actual == &Value::Bytes(bytes)
+        }
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$json") => {
+            match actual {
+                Value::Bytes(bytes) => {
+                    serde_json::from_slice::<Json>(bytes).is_ok_and(|json| json == entries["$json"])
+                }
+                _ => false,
+            }
+        }
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$time") => {
+            match actual {
+                Value::Tag(0, inner) => {
+                    inner.as_text().and_then(wire::parse_iso)
+                        == entries["$time"].as_str().and_then(wire::parse_iso)
+                }
+                _ => false,
+            }
+        }
+        Json::Object(entries) => {
+            let Some(map) = actual.as_map() else {
+                return false;
+            };
+            map.len() == entries.len()
+                && entries.iter().all(|(key, item)| {
+                    map.iter()
+                        .find(|(name, _)| name.as_text() == Some(key))
+                        .is_some_and(|(_, value)| same(item, value))
+                })
+        }
+        Json::Array(items) => match actual {
+            Value::Array(values) => {
+                values.len() == items.len() && items.iter().zip(values).all(|(i, v)| same(i, v))
+            }
+            _ => false,
+        },
+        Json::Null => actual.is_null(),
+        Json::Bool(b) => actual == &Value::Bool(*b),
+        Json::String(text) => actual.as_text() == Some(text),
+        Json::Number(n) => match actual {
+            Value::Integer(i) => n.as_f64() == Some(i128::from(*i) as f64),
+            Value::Float(f) => n.as_f64() == Some(*f),
+            _ => false,
+        },
+    }
+}
+
+/// A vector's value as CBOR.
+fn value(json: &Json) -> Value {
+    match json {
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$bytes") => {
+            Value::Bytes(
+                STANDARD
+                    .decode(entries["$bytes"].as_str().unwrap())
+                    .unwrap(),
+            )
+        }
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$json") => {
+            Value::Bytes(serde_json::to_vec(&entries["$json"]).unwrap())
+        }
+        Json::Object(entries) if entries.len() == 1 && entries.contains_key("$time") => Value::Tag(
+            0,
+            Box::new(Value::Text(entries["$time"].as_str().unwrap().into())),
+        ),
+        Json::Object(entries) => Value::Map(
+            entries
+                .iter()
+                .map(|(key, item)| (Value::Text(key.clone()), value(item)))
+                .collect(),
+        ),
+        Json::Array(items) => Value::Array(items.iter().map(value).collect()),
+        Json::Null => Value::Null,
+        Json::Bool(b) => Value::Bool(*b),
+        Json::String(text) => Value::Text(text.clone()),
+        Json::Number(n) => match n.as_i64() {
+            Some(i) => wire::int(i),
+            None => Value::Float(n.as_f64().unwrap()),
+        },
+    }
+}
+
+fn reads(json: &Json) -> Vec<Vec<u8>> {
+    json.as_array()
+        .unwrap()
+        .iter()
+        .map(|read| hex::decode(read.as_str().unwrap()).unwrap())
+        .collect()
+}
+
+fn vectors(kind: &str) -> Vec<Json> {
+    let mut files: Vec<_> = std::fs::read_dir(directory())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| serde_json::from_slice::<Json>(&std::fs::read(path).unwrap()).unwrap())
+        .filter(|vector| vector["kind"] == kind)
+        .collect()
+}
+
+fn vector(file: &str) -> Json {
+    serde_json::from_slice(&std::fs::read(directory().join(file)).unwrap()).unwrap()
+}
+
+fn directory() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/vectors/world-remote")
+}

@@ -15,12 +15,16 @@
 //! Inside a Vercel deployment, [`Options::from_env`] reads everything from
 //! the variables Vercel sets. Outside one, a client names a Vercel token
 //! and its project in [`Options`].
+//!
+//! Its client calls go to the same API, analytics included. A read of a
+//! stream's chunks answers at once, without waiting for a chunk.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
+use workflow_native_core::protocol::client::{ClientCall, ClientFeatures, ClientResult};
 use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload as Chunk;
@@ -35,7 +39,8 @@ use workflow_native_world_vercel::queue::{
 };
 use workflow_native_world_vercel::run_id::{self, RunIds};
 use workflow_native_world_vercel::{
-    Config, Failure, FailureKind, Operation, Outcome, Request, Response, Step, keys,
+    ClientOperation, Config, Failure, FailureKind, Operation, Outcome, Request, Response, Step,
+    keys,
 };
 
 pub use workflow_native_world_vercel::Project;
@@ -571,6 +576,25 @@ impl VercelWorld {
         }
     }
 
+    /// Answers a client call the World's storage serves.
+    async fn operate_client(&self, call: ClientCall) -> Result<ClientResult, WorldError> {
+        let mut operation = ClientOperation::new(&self.config(), call);
+        let mut step = operation.start(now());
+        loop {
+            step = match step {
+                Step::Send(request) => {
+                    let outcome = self.send(&request).await;
+                    operation.receive(now(), outcome)
+                }
+                Step::Sleep(millis) => {
+                    tokio::time::sleep(Duration::from_millis(millis.0)).await;
+                    operation.wake(now())
+                }
+                Step::Done(result) => return result,
+            };
+        }
+    }
+
     /// Sends a message, retrying failures Vercel Queues may not repeat.
     async fn send_message(&self, queue: &Queue, outgoing: Outgoing) -> Result<String, WorldError> {
         let started = now();
@@ -821,6 +845,18 @@ impl World for VercelWorld {
                 call => self.operate(call).await,
             }
         })
+    }
+
+    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+        Box::pin(self.operate_client(call))
+    }
+
+    fn client_features(&self) -> ClientFeatures {
+        ClientFeatures {
+            analytics: true,
+            set_attributes: true,
+            delete_data: true,
+        }
     }
 
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {

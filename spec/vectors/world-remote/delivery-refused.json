@@ -1,0 +1,48 @@
+{
+  "name": "deliveries the route refuses",
+  "source": "spec/world-remote.md",
+  "kind": "remoteDeliveryRefused",
+  "token": "secret",
+  "prefix": "__wkf_workflow_",
+  "cases": [
+    {
+      "method": "GET",
+      "headers": {},
+      "status": 405
+    },
+    {
+      "method": "POST",
+      "headers": {
+        "x-vqs-queue-name": "__wkf_workflow_order",
+        "x-vqs-message-id": "msg_1"
+      },
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer wrong",
+        "x-vqs-queue-name": "__wkf_workflow_order",
+        "x-vqs-message-id": "msg_1"
+      },
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer secret",
+        "x-vqs-message-id": "msg_1"
+      },
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer secret",
+        "x-vqs-queue-name": "__wkf_step_x",
+        "x-vqs-message-id": "msg_1"
+      },
+      "status": 400
+    }
+  ]
+}

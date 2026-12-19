@@ -1,0 +1,20 @@
+{
+  "name": "a throttled call says how long to wait in seconds, rounded up",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "resource_exhausted",
+    "message": "workflow: throttled",
+    "sentinel": "throttled",
+    "retryAfter": 1500000000
+  },
+  "cbor": "b90001656572726f72b9000464636f6465727265736f757263655f657868617573746564676d65737361676573776f726b666c6f773a207468726f74746c65646873656e74696e656c697468726f74746c65646a726574727941667465721a59682f00",
+  "expect": {
+    "name": "ThrottleError",
+    "code": "resource_exhausted",
+    "status": 429,
+    "fields": {
+      "retryAfter": 2
+    }
+  }
+}

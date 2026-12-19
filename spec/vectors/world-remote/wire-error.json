@@ -1,0 +1,23 @@
+{
+  "name": "an error with details and another error in its chain",
+  "source": "spec/world-remote.md",
+  "kind": "remoteWire",
+  "value": {
+    "error": {
+      "code": "conflict",
+      "message": "workflow: hook token is already in use",
+      "sentinel": "hook_conflict",
+      "details": {
+        "token": "tok_1",
+        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+      },
+      "conflictingRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+      "also": [
+        {
+          "sentinel": "entity_conflict"
+        }
+      ]
+    }
+  },
+  "cbor": "b90001656572726f72b9000664636f646568636f6e666c696374676d6573736167657826776f726b666c6f773a20686f6f6b20746f6b656e20697320616c726561647920696e207573656873656e74696e656c6d686f6f6b5f636f6e666c6963746764657461696c73b9000265746f6b656e65746f6b5f316572756e4964781f7772756e5f30314a51385a354b334d344e355036513752385339543056575970636f6e666c696374696e6752756e4964781f7772756e5f30314a51385a354b334d344e355036513752385339543056575964616c736f81b900016873656e74696e656c6f656e746974795f636f6e666c696374"
+}

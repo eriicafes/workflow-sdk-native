@@ -87,6 +87,61 @@ async fn reopening_queues_runs_that_have_not_ended() {
     world.close();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn client_calls_read_the_data_directory() {
+    use workflow::world::{ClientCall, ClientResult, World};
+    use workflow_native_core::protocol::client::{RunsListInput, StreamsGetChunksInput};
+    use workflow_native_core::protocol::ids::RunId;
+    use workflow_native_core::protocol::world::WorldCall;
+
+    let dir = data_dir("client");
+    let world = LocalWorld::open(&dir).unwrap();
+    let worker = Worker::new(world.clone());
+    tokio::spawn({
+        let worker = worker.clone();
+        async move { worker.run().await }
+    });
+    let run = worker.client().start(greet, "cy".to_owned()).await.unwrap();
+    run.result().await.unwrap();
+    let listed = world
+        .client_call(ClientCall::RunsList(RunsListInput::default()))
+        .await
+        .unwrap();
+    let ClientResult::Runs(page) = listed else {
+        panic!("expected runs, got {listed:?}");
+    };
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].run_id.as_str(), run.id());
+    assert!(world.client_features().analytics);
+
+    // A read that waits sees a chunk written while it waits.
+    let read = StreamsGetChunksInput {
+        run_id: RunId(run.id().to_owned()),
+        name: "out".into(),
+        wait: Some(workflow_native_core::protocol::time::Millis(5_000)),
+        ..Default::default()
+    };
+    let waiting = tokio::spawn({
+        let world = world.clone();
+        async move { world.client_call(ClientCall::StreamsGetChunks(read)).await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    world
+        .call(WorldCall::StreamsWrite {
+            run_id: RunId(run.id().to_owned()),
+            name: "out".into(),
+            chunks: vec![b"hi".to_vec().into()],
+        })
+        .await
+        .unwrap();
+    let ClientResult::StreamChunks(page) = waiting.await.unwrap().unwrap() else {
+        panic!("expected chunks");
+    };
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].data.0, b"hi");
+    world.close();
+}
+
 fn data_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "workflow-sdk-rs-local-{name}-{}",

@@ -24,12 +24,13 @@ jobs:
       - run: cargo test --workspace
       - run: cargo test -p workflow-native-ffi --features json,world-sim
       - run: cargo test -p workflow-sdk-rs --features client --test client_build
+      - run: cargo test -p workflow-sdk-rs --features remote
       - run: cargo clippy -p workflow-native-ffi --features json,world-sim --all-targets -- -D warnings
       - run: cargo clippy -p workflow-native-protocol --features schema --all-targets -- -D warnings
       - name: Docs
         run: |
           cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-          cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel
+          cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,remote
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Schema is current
@@ -99,8 +100,13 @@ jobs:
           git diff --exit-code protocol.d.ts shapes.mjs
           pnpm check
           pnpm test
+          pnpm -r build
+          pnpm -r check
+          pnpm -r test
       - name: Versions match
         run: |
           crates=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "workflow-native-core") | .version')
           js=$(node -p 'require("./js/package.json").version')
           test "$crates" = "$js" || { echo "the crates are at $crates, the JavaScript package at $js"; exit 1; }
+          remote=$(node -p 'require("./js/world-remote/package.json").version')
+          test "$remote" = "$js" || { echo "world-remote is at $remote, the JavaScript package at $js"; exit 1; }

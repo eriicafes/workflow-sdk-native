@@ -1,0 +1,16 @@
+{
+  "name": "a missing run",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "not_found",
+    "message": "workflow: run not found",
+    "sentinel": "run_not_found"
+  },
+  "cbor": "b90001656572726f72b9000364636f6465696e6f745f666f756e64676d65737361676577776f726b666c6f773a2072756e206e6f7420666f756e646873656e74696e656c6d72756e5f6e6f745f666f756e64",
+  "expect": {
+    "name": "WorkflowRunNotFoundError",
+    "code": "not_found",
+    "status": 404
+  }
+}

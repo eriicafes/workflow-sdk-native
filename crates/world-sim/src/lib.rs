@@ -4,12 +4,19 @@
 //!
 //! It keeps every refusal of the World contract: the in-band fence,
 //! terminal-run guards, step ordering, hook tokens and waits. It has none of
-//! the mechanisms concurrency needs: locks, rate limits, batches, queues,
-//! streams and encryption keys answer `unimplemented`. It is sans-IO: every
-//! call takes the World's clock.
+//! the mechanisms concurrency needs: locks, rate limits, batches, queues and
+//! encryption keys answer `unimplemented`. Streams are kept in memory, as
+//! world-sim's streamer keeps them. It is sans-IO: every call takes the
+//! World's clock.
 //!
-//! The World vectors in `spec/vectors/world` pin its answers.
+//! [`SimWorld::client_call`] answers the calls tools make: listing runs,
+//! steps, events and hooks, and reading streams. world-sim has no attribute
+//! writes, data deletion or analytics, so those answer `unimplemented`.
+//!
+//! The World vectors in `spec/vectors/world` and `spec/vectors/world-client`
+//! pin its answers.
 
+mod client;
 mod cursor;
 mod errors;
 
@@ -63,6 +70,8 @@ pub struct SimWorld {
     seq_in_band: BTreeMap<RunId, u64>,
     /// The spec version of the runs `events.createRun` creates.
     run_spec_version: u32,
+    /// Streams, in the order they were first used.
+    streams: Vec<client::SimStream>,
 }
 
 impl SimWorld {
@@ -131,6 +140,14 @@ impl SimWorld {
             WorldCall::EventsCreate(input) => self
                 .create(now, input)
                 .map(|result| WorldResult::Event(Box::new(result))),
+            WorldCall::StreamsWrite {
+                run_id,
+                name,
+                chunks,
+            } => {
+                self.write_stream(&run_id, &name, chunks);
+                Ok(WorldResult::Done)
+            }
             other => Err(errors::unimplemented(method(&other))),
         }
     }

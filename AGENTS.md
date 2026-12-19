@@ -16,31 +16,37 @@ run of the Workflow SDK's e2e suite check the core from Go.
 
 - `crates/protocol`: wire types. The World data model (IDs, events and their
   data, runs, steps, hooks, waits, queue messages, the World calls a delivery
-  makes) and the worker protocol (`worker.rs`) between the core, its host and
-  the language SDK. The `schema` feature derives a JSON Schema of the
-  protocol, written to `spec/schema/protocol.json`.
+  makes), the client calls tools and clients make (`client.rs`: lists,
+  stream reads, analytics) and the worker protocol (`worker.rs`) between
+  the core, its host and the language SDK. The `schema` feature derives a
+  JSON Schema of the protocol, written to `spec/schema/protocol.json`.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
   code: the host makes World calls for it and the SDK runs user code.
 - `crates/world-sim`: the Workflow SDK's reference World, a port of
-  `@workflow/world-sim`'s in-memory store answering the protocol's World
-  calls, for tests and local runs. The World vectors pin it.
+  `@workflow/world-sim`'s in-memory store and streamer answering the
+  protocol's World and client calls, for tests and local runs. The World
+  and World client vectors pin it.
 - `crates/world-vercel`: a sans-IO client of Vercel's World, a port of
   `@workflow/world-vercel`'s HTTP wire answering the protocol's World
-  calls, with Vercel Queues' requests and pushed deliveries (`queue`), run
-  keys (`keys`) and region-tagged run IDs (`run_id`). It builds requests
-  and reads responses; the host sends them.
+  calls (`Operation`) and client calls (`ClientOperation`), with Vercel
+  Queues' requests and pushed deliveries (`queue`), run keys (`keys`) and
+  region-tagged run IDs (`run_id`). It builds requests and reads
+  responses; the host sends them.
 - `crates/world-local`: the Workflow SDK's Local World, a port of
   `@workflow/world-local`'s storage on SQLite (`world.db` in its data
   directory, in world-local's schema and documents, so the SDK's web UI
   reads its runs). It does I/O: each write is one SQLite transaction that
-  decides it as world-local does, locks and rate limits included. The host
+  decides it as world-local does, locks and rate limits included. It
+  answers client calls too, analytics (`analytics.rs`) included. The host
   holds the queue and queues the runs `LocalWorld::recovery` returns after
   a restart.
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
   the core, devalue (`workflow::devalue`), and the `local`, `testing`,
-  `vercel` (Vercel's World over reqwest, with the flow route's handler) and
-  `client` features. Its examples are in `examples/`.
+  `vercel` (Vercel's World over reqwest, with the flow route's handler),
+  `remote` (a World Remote server for any World over axum, its delivery
+  executor, and `RemoteWorld`, the client over reqwest) and `client`
+  features. Its examples are in `examples/`.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
@@ -77,9 +83,10 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p workflow-sdk-rs --features client --test client_build
+cargo test -p workflow-sdk-rs --features remote
 UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel
+RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,remote
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo test -p workflow-native-ffi --features json,world-sim
 cargo build -p workflow-native-ffi --release

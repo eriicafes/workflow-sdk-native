@@ -1,0 +1,58 @@
+{
+  "name": "the handshake and the deployment",
+  "source": "spec/world-remote.md",
+  "kind": "remoteScript",
+  "script": [
+    {
+      "call": {
+        "method": "world.spec"
+      },
+      "output": {
+        "rpcVersion": 1,
+        "specVersion": {
+          "$any": true
+        },
+        "deploymentId": {
+          "$capture": "deployment"
+        },
+        "capabilities": {
+          "$any": true
+        },
+        "features": {
+          "analytics": {
+            "$any": true
+          },
+          "usage": {
+            "$any": true
+          },
+          "setAttributes": {
+            "$any": true
+          },
+          "deleteData": {
+            "$any": true
+          },
+          "regionalRunIds": {
+            "$any": true
+          },
+          "manifest": {
+            "$any": true
+          },
+          "streamRead": {
+            "$any": true
+          },
+          "maxQueueDelayMs": {
+            "$any": true
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "world.deploymentId"
+      },
+      "output": {
+        "$var": "deployment"
+      }
+    }
+  ]
+}

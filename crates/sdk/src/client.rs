@@ -87,12 +87,11 @@ impl Client {
         let run_id = RunId(self.world.create_run_id());
         let deployment_id = self.world.deployment_id();
         let keys = self.run_keys(&run_id, &deployment_id).await?;
-        let input = wrap(&text, keys.as_ref());
         let data = RunCreatedData {
             workflow_name: name.to_owned(),
-            input: input.clone(),
+            input: wrap(&text, keys.as_ref()),
             attributes: Default::default(),
-            deployment_id: deployment_id.clone(),
+            deployment_id,
             encryption_public_key: keys
                 .as_ref()
                 .map(|keys| base64_encode(&keys.public_key()))
@@ -101,25 +100,43 @@ impl Client {
             start_hook: None,
             allow_reserved_attributes: false,
         };
+        self.create_run(run_id.clone(), data)
+            .await
+            .map_err(world_failure)?;
+        Ok(run_id)
+    }
+
+    /// Creates a run and queues its first delivery at once, as the Workflow
+    /// SDK's `start` does. The queued delivery's `run_started` creates the
+    /// run when the creation does not land, so only a failure to queue, or
+    /// a creation refused for good, fails.
+    pub(crate) async fn create_run(
+        &self,
+        run_id: RunId,
+        data: RunCreatedData,
+    ) -> Result<(), WorldError> {
         let message = QueueMessage {
             run_id: run_id.clone(),
-            workflow_name: name.to_owned(),
+            workflow_name: data.workflow_name.clone(),
             idempotency_key: run_id.0.clone(),
-            deployment_id: deployment_id.clone(),
+            deployment_id: data.deployment_id.clone(),
             run_spec_version: SPEC_VERSION,
             run_input: Some(RunInput {
-                input,
-                deployment_id,
-                workflow_name: name.to_owned(),
+                input: data.input.clone(),
+                deployment_id: data.deployment_id.clone(),
+                workflow_name: data.workflow_name.clone(),
                 spec_version: SPEC_VERSION,
+                execution_context: data.execution_context.clone(),
+                attributes: data.attributes.clone(),
+                allow_reserved_attributes: data.allow_reserved_attributes,
                 encryption_public_key: data.encryption_public_key.clone(),
+                start_hook: data.start_hook.clone(),
                 environment: self.world.environment(),
-                ..RunInput::default()
             }),
             ..QueueMessage::default()
         };
         let create = WorldCall::EventsCreateRun(EventsCreateRunInput {
-            run_id: run_id.clone(),
+            run_id,
             data,
             from_run_started: false,
         });
@@ -127,14 +144,14 @@ impl Client {
             self.world.call(create),
             self.world.call(WorldCall::Queue(Box::new(message)))
         );
-        queued.map_err(world_failure)?;
+        queued?;
         match created {
             // The queued delivery's run_started creates the run when the
             // creation failed for now, or created it first.
             Err(error) if !retryable(&error) && error.code != WorldErrorCode::Conflict => {
-                Err(world_failure(error))
+                Err(error)
             }
-            _ => Ok(run_id),
+            _ => Ok(()),
         }
     }
 
@@ -151,9 +168,22 @@ impl Client {
             .run_keys(&hook.run_id, &hook.resume_context.deployment_id)
             .await
             .map_err(|error| world_error(WorldErrorCode::Internal, error.to_string()))?;
+        self.resume(&hook, wrap(&text, keys.as_ref()), None).await
+    }
+
+    /// Resumes a hook with a payload, as the Workflow SDK's `resumeHook`
+    /// does: it appends the hook's `hook_received`, deduplicated by
+    /// `resume_id` when the World deduplicates resumes, and queues its
+    /// run's orchestrator.
+    pub(crate) async fn resume(
+        &self,
+        hook: &entities::Hook,
+        payload: Payload,
+        resume_id: Option<String>,
+    ) -> Result<(), WorldError> {
         let event = NewEvent {
             kind: EventKind::HookReceived(HookReceivedData {
-                payload: Some(wrap(&text, keys.as_ref())),
+                payload: Some(payload),
                 workflow_name: hook.resume_context.workflow_name.clone(),
                 token: hook.token.clone(),
             }),
@@ -164,7 +194,10 @@ impl Client {
         let create = EventsCreateInput {
             run_id: hook.run_id.clone(),
             event,
-            options: EventsCreateOptions::default(),
+            options: EventsCreateOptions {
+                resume_id,
+                ..EventsCreateOptions::default()
+            },
         };
         self.world.call(WorldCall::EventsCreate(create)).await?;
         let mut message = QueueMessage {
@@ -180,7 +213,8 @@ impl Client {
         Ok(())
     }
 
-    async fn run_keys(
+    /// Reads a run's key, or `None` for a run that is not encrypted.
+    pub(crate) async fn run_keys(
         &self,
         run_id: &RunId,
         deployment_id: &str,
@@ -372,9 +406,13 @@ fn status(run: &entities::Run) -> RunStatus {
 /// Wraps devalue text in the payload envelope, as the core wraps the
 /// payloads of runs of the current spec version.
 fn wrap(text: &str, keys: Option<&RunKeys>) -> Payload {
+    wrap_with(text, keys.map_or(Encryption::None, Encryption::Run))
+}
+
+/// Wraps devalue text in the payload envelope with an encryption.
+pub(crate) fn wrap_with(text: &str, encryption: Encryption<'_>) -> Payload {
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).expect("the system has no randomness");
-    let encryption = keys.map_or(Encryption::None, Encryption::Run);
     Payload(envelope::wrap(
         text.as_bytes(),
         Compression::Zstd,

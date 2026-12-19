@@ -1,0 +1,60 @@
+{
+  "name": "client calls the reference World has no methods for",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > Storage",
+  "kind": "world-client",
+  "script": [
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "runs.setAttributes",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "changes": [
+            {
+              "key": "region",
+              "value": "eu"
+            }
+          ]
+        }
+      },
+      "result": {
+        "err": {
+          "code": "unimplemented",
+          "message": "runs.setAttributes is not implemented"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "runs.deleteDataMany",
+        "input": {
+          "runIds": [
+            "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+          ]
+        }
+      },
+      "result": {
+        "err": {
+          "code": "unimplemented",
+          "message": "runs.deleteDataMany is not implemented"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "client": {
+        "method": "analytics.runs.get",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "err": {
+          "code": "unimplemented",
+          "message": "analytics.runs.get is not implemented"
+        }
+      }
+    }
+  ]
+}

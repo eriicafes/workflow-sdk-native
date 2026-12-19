@@ -1,0 +1,9 @@
+{
+  "name": "a method without output answers an empty map",
+  "source": "spec/world-remote.md",
+  "kind": "remoteWire",
+  "value": {
+    "output": {}
+  },
+  "cbor": "b90001666f7574707574b90000"
+}

@@ -18,6 +18,671 @@ export type Activation = {
 };
 
 /**
+ * An attribute key and the runs that carry it.
+ */
+export type AnalyticsAttributeKey = {
+  /**
+   * When the first of them was created.
+   */
+  firstSeenAt: Timestamp;
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * When the last of them changed.
+   */
+  lastSeenAt: Timestamp;
+  /**
+   * The runs that carry it.
+   */
+  runCount: number;
+};
+
+/**
+ * A page of a list of items.
+ */
+export type AnalyticsAttributeKeyList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: AnalyticsAttributeKey[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * The arguments of `analytics.attributes.list`.
+ */
+export type AnalyticsAttributesListInput = {
+  /**
+   * Counts only runs created at or before this time.
+   */
+  endTime?: Timestamp | null;
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * Counts only runs that were active at or after this time.
+   */
+  startTime?: Timestamp | null;
+  /**
+   * Counts only runs of this workflow.
+   */
+  workflowName?: string | null;
+};
+
+/**
+ * An event's metadata, without its data.
+ */
+export type AnalyticsEvent = {
+  /**
+   * The instance that wrote the event.
+   */
+  computeInstanceId?: string | null;
+  /**
+   * The step, hook or wait the event belongs to.
+   */
+  correlationId?: string | null;
+  /**
+   * When the event was appended.
+   */
+  createdAt: Timestamp;
+  /**
+   * The deployment of the event's run.
+   */
+  deploymentId?: string;
+  /**
+   * The entity the event belongs to.
+   */
+  entityId?: string | null;
+  /**
+   * Classifies a failure the runtime caused.
+   */
+  errorCode?: string | null;
+  /**
+   * The event's ID.
+   */
+  eventId: EventId;
+  /**
+   * The event's type.
+   */
+  eventType: EventType;
+  /**
+   * A hook_created's system flag.
+   */
+  isSystem?: boolean | null;
+  /**
+   * A hook_created's webhook flag.
+   */
+  isWebhook?: boolean | null;
+  /**
+   * The region that wrote the event.
+   */
+  region?: string | null;
+  /**
+   * The ID of the request that wrote the event.
+   */
+  requestId?: string | null;
+  /**
+   * When a wait_created's wait is due.
+   */
+  resumeAt?: Timestamp | null;
+  /**
+   * When a step_retrying's next attempt may start.
+   */
+  retryAfter?: Timestamp | null;
+  /**
+   * When the event's run was created.
+   */
+  runCreatedAt: Timestamp;
+  /**
+   * The event's run.
+   */
+  runId: RunId;
+  /**
+   * The spec version of the writer.
+   */
+  specVersion?: number | null;
+  /**
+   * The name of the event's step.
+   */
+  stepName?: string | null;
+  /**
+   * The platform's ID of the request that wrote the event.
+   */
+  vercelId?: string | null;
+  /**
+   * The version of the Workflow SDK core that started the run.
+   */
+  workflowCoreVersion?: string | null;
+  /**
+   * Reports whether the run's payloads are encrypted.
+   */
+  workflowEncryptionEnabled?: boolean | null;
+  /**
+   * The workflow of the event's run.
+   */
+  workflowName: string;
+};
+
+/**
+ * A page of a list of items.
+ */
+export type AnalyticsEventList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: AnalyticsEvent[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * The event `analytics.events.get` reads.
+ */
+export type AnalyticsEventRef = {
+  /**
+   * The event.
+   */
+  eventId: EventId;
+  /**
+   * The event's run.
+   */
+  runId: RunId;
+};
+
+/**
+ * The arguments of `analytics.events.listByCorrelationId`.
+ */
+export type AnalyticsEventsByCorrelationInput = {
+  /**
+   * The step, hook or wait.
+   */
+  correlationId: string;
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * The run the correlation ID belongs to.
+   */
+  runId: RunId;
+};
+
+/**
+ * The arguments of `analytics.events.getMany`.
+ */
+export type AnalyticsEventsGetManyInput = {
+  /**
+   * The events, at most 100 distinct IDs.
+   */
+  eventIds: EventId[];
+  /**
+   * The events' run.
+   */
+  runId: RunId;
+};
+
+/**
+ * The arguments of `analytics.events.list`.
+ */
+export type AnalyticsEventsListInput = {
+  /**
+   * Lists only events of this step, hook or wait.
+   */
+  correlationId?: string | null;
+  /**
+   * Lists only events of this type.
+   */
+  eventType?: EventType | null;
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * A hook's metadata, without its metadata payload.
+ */
+export type AnalyticsHook = {
+  /**
+   * When the hook was created.
+   */
+  createdAt: Timestamp;
+  /**
+   * When the hook was disposed of.
+   */
+  disposedAt?: Timestamp | null;
+  /**
+   * The hook's ID.
+   */
+  hookId: HookId;
+  /**
+   * Reports that the framework created the hook for its own use.
+   */
+  isSystem?: boolean | null;
+  /**
+   * Reports that HTTP requests to the hook's URL resume it.
+   */
+  isWebhook?: boolean | null;
+  /**
+   * When the hook last received a payload.
+   */
+  receivedAt?: Timestamp | null;
+  /**
+   * The hook's run.
+   */
+  runId: RunId;
+  /**
+   * The hook's state, from its latest event.
+   */
+  status: AnalyticsHookStatus;
+  /**
+   * When the hook last changed.
+   */
+  updatedAt: Timestamp;
+  /**
+   * The version of the Workflow SDK core that started the run.
+   */
+  workflowCoreVersion?: string | null;
+  /**
+   * Reports whether the run's payloads are encrypted.
+   */
+  workflowEncryptionEnabled?: boolean | null;
+};
+
+/**
+ * A page of a list of items.
+ */
+export type AnalyticsHookList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: AnalyticsHook[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * The hook `analytics.hooks.get` reads.
+ */
+export type AnalyticsHookRef = {
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  /**
+   * The hook's run, when the caller knows it.
+   */
+  runId?: RunId | null;
+};
+
+/**
+ * A hook's state, from its latest event.
+ */
+export type AnalyticsHookStatus = "created" | "received" | "disposed" | "conflict";
+
+/**
+ * A run's metadata, without payloads.
+ */
+export type AnalyticsRun = {
+  /**
+   * The run's attributes.
+   */
+  attributes?: { [key: string]: string };
+  /**
+   * When the run reached a terminal status.
+   */
+  completedAt?: Timestamp | null;
+  /**
+   * When the run was created.
+   */
+  createdAt: Timestamp;
+  /**
+   * The deployment the run is pinned to.
+   */
+  deploymentId?: string;
+  /**
+   * Classifies a failure the runtime caused.
+   */
+  errorCode?: string | null;
+  /**
+   * The run's ID.
+   */
+  runId: RunId;
+  /**
+   * The spec version the run was created with.
+   */
+  specVersion?: number | null;
+  /**
+   * When an orchestrator first started the run.
+   */
+  startedAt?: Timestamp | null;
+  /**
+   * The run's status.
+   */
+  status: Status;
+  /**
+   * When the run last changed.
+   */
+  updatedAt: Timestamp;
+  /**
+   * The version of the Workflow SDK core that started the run.
+   */
+  workflowCoreVersion?: string | null;
+  /**
+   * Reports whether the run's payloads are encrypted.
+   */
+  workflowEncryptionEnabled?: boolean | null;
+  /**
+   * The workflow the run executes.
+   */
+  workflowName: string;
+};
+
+/**
+ * A page of a list of items.
+ */
+export type AnalyticsRunList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: AnalyticsRun[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * The arguments of `analytics.steps.list` and `analytics.hooks.list`.
+ */
+export type AnalyticsRunScopedInput = {
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * The arguments of `analytics.runs.list`.
+ */
+export type AnalyticsRunsListInput = {
+  /**
+   * Lists only runs that carry every one of these attributes, at most 8.
+   */
+  attributes?: { [key: string]: string };
+  /**
+   * Lists only runs created at or before this time.
+   */
+  endTime?: Timestamp | null;
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * Lists only runs that were active at or after this time.
+   */
+  startTime?: Timestamp | null;
+  /**
+   * Lists only runs in this status.
+   */
+  status?: Status | null;
+  /**
+   * Lists only runs of this workflow.
+   */
+  workflowName?: string | null;
+};
+
+/**
+ * A step's metadata, without payloads.
+ */
+export type AnalyticsStep = {
+  /**
+   * The number of attempts started.
+   */
+  attempt?: number | null;
+  /**
+   * When the step finished.
+   */
+  completedAt?: Timestamp | null;
+  /**
+   * The instance that ran the step's last attempt.
+   */
+  computeInstanceId?: string | null;
+  /**
+   * When the step was created.
+   */
+  createdAt: Timestamp;
+  /**
+   * Classifies a failure the runtime caused.
+   */
+  errorCode?: string | null;
+  /**
+   * When the step's next attempt may start.
+   */
+  retryAfter?: Timestamp | null;
+  /**
+   * The step's run.
+   */
+  runId: RunId;
+  /**
+   * When the step's first attempt started.
+   */
+  startedAt?: Timestamp | null;
+  /**
+   * The step's status.
+   */
+  status: Status;
+  /**
+   * The step's ID.
+   */
+  stepId: StepId;
+  /**
+   * The step's registered name.
+   */
+  stepName?: string | null;
+  /**
+   * When the step last changed.
+   */
+  updatedAt: Timestamp;
+  /**
+   * The version of the Workflow SDK core that started the run.
+   */
+  workflowCoreVersion?: string | null;
+  /**
+   * Reports whether the run's payloads are encrypted.
+   */
+  workflowEncryptionEnabled?: boolean | null;
+};
+
+/**
+ * A page of a list of items.
+ */
+export type AnalyticsStepList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: AnalyticsStep[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * The step `analytics.steps.get` reads.
+ */
+export type AnalyticsStepRef = {
+  /**
+   * The step's run.
+   */
+  runId: RunId;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+};
+
+/**
+ * A wait's metadata.
+ */
+export type AnalyticsWait = {
+  /**
+   * When the wait completed.
+   */
+  completedAt?: Timestamp | null;
+  /**
+   * When the wait was created.
+   */
+  createdAt: Timestamp;
+  /**
+   * When the wait is due.
+   */
+  resumeAt?: Timestamp | null;
+  /**
+   * The wait's run.
+   */
+  runId: RunId;
+  /**
+   * The wait's status.
+   */
+  status: WaitStatus;
+  /**
+   * When the wait last changed.
+   */
+  updatedAt: Timestamp;
+  /**
+   * The wait's correlation ID.
+   */
+  waitId: string;
+  /**
+   * The version of the Workflow SDK core that started the run.
+   */
+  workflowCoreVersion?: string | null;
+  /**
+   * Reports whether the run's payloads are encrypted.
+   */
+  workflowEncryptionEnabled?: boolean | null;
+};
+
+/**
+ * A page of a list of items.
+ */
+export type AnalyticsWaitList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: AnalyticsWait[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * The wait `analytics.waits.get` reads.
+ */
+export type AnalyticsWaitRef = {
+  /**
+   * The wait's run.
+   */
+  runId: RunId;
+  /**
+   * The wait's correlation ID.
+   */
+  waitId: string;
+};
+
+/**
+ * The arguments of `analytics.waits.list`.
+ */
+export type AnalyticsWaitsListInput = {
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * Lists only waits in this status.
+   */
+  status?: WaitStatus | null;
+};
+
+/**
  * The data of an attr_set event.
  */
 export type AttrSetData = {
@@ -113,6 +778,161 @@ export type Capabilities = {
    */
   maxQueueDelay?: Millis | null;
 };
+
+/**
+ * A World call a tool or client makes.
+ */
+export type ClientCall = {
+  input: RunsListInput;
+  method: "runs.list";
+} | {
+  input: RunsSetAttributesInput;
+  method: "runs.setAttributes";
+} | {
+  input: RunsDeleteDataInput;
+  method: "runs.deleteDataMany";
+} | {
+  input: StepsGetInput;
+  method: "steps.get";
+} | {
+  input: StepsListInput;
+  method: "steps.list";
+} | {
+  input: EventsListQuery;
+  method: "events.list";
+} | {
+  input: EventsByCorrelationQuery;
+  method: "events.listByCorrelationId";
+} | {
+  input: HooksGetInput;
+  method: "hooks.get";
+} | {
+  input: HooksListInput;
+  method: "hooks.list";
+} | {
+  input: StreamRef;
+  method: "streams.close";
+} | {
+  input: StreamsGetChunksInput;
+  method: "streams.getChunks";
+} | {
+  input: StreamRef;
+  method: "streams.getInfo";
+} | {
+  input: RunRef;
+  method: "streams.list";
+} | {
+  input: RunRef;
+  method: "analytics.runs.get";
+} | {
+  input: AnalyticsRunsListInput;
+  method: "analytics.runs.list";
+} | {
+  input: AnalyticsAttributesListInput;
+  method: "analytics.attributes.list";
+} | {
+  input: AnalyticsStepRef;
+  method: "analytics.steps.get";
+} | {
+  input: AnalyticsRunScopedInput;
+  method: "analytics.steps.list";
+} | {
+  input: AnalyticsEventRef;
+  method: "analytics.events.get";
+} | {
+  input: AnalyticsEventsGetManyInput;
+  method: "analytics.events.getMany";
+} | {
+  input: AnalyticsEventsListInput;
+  method: "analytics.events.list";
+} | {
+  input: AnalyticsEventsByCorrelationInput;
+  method: "analytics.events.listByCorrelationId";
+} | {
+  input: AnalyticsHookRef;
+  method: "analytics.hooks.get";
+} | {
+  input: AnalyticsRunScopedInput;
+  method: "analytics.hooks.list";
+} | {
+  input: AnalyticsWaitRef;
+  method: "analytics.waits.get";
+} | {
+  input: AnalyticsWaitsListInput;
+  method: "analytics.waits.list";
+};
+
+/**
+ * The optional calls a World serves, under the World RPC's feature names.
+ * Each is off when unset.
+ */
+export type ClientFeatures = {
+  /**
+   * The `analytics.*` calls.
+   */
+  analytics?: boolean;
+  /**
+   * `runs.deleteDataMany`.
+   */
+  deleteData?: boolean;
+  /**
+   * `runs.setAttributes`.
+   */
+  setAttributes?: boolean;
+};
+
+/**
+ * The result of a client call, by call.
+ */
+export type ClientResult = {
+  runs: RunList;
+} | {
+  attributes: { [key: string]: string };
+} | {
+  deletedData: DeleteDataResult;
+} | {
+  step: Step;
+} | {
+  steps: StepList;
+} | {
+  events: EventsPage;
+} | {
+  correlatedEvents: EventList;
+} | {
+  hook: Hook;
+} | {
+  hooks: HookList;
+} | {
+  streamChunks: StreamChunksPage;
+} | {
+  streamInfo: StreamInfo;
+} | {
+  streamNames: string[];
+} | {
+  analyticsRun: AnalyticsRun;
+} | {
+  analyticsRuns: AnalyticsRunList;
+} | {
+  analyticsAttributes: AnalyticsAttributeKeyList;
+} | {
+  analyticsStep: AnalyticsStep;
+} | {
+  analyticsSteps: AnalyticsStepList;
+} | {
+  analyticsEvent: AnalyticsEvent;
+} | {
+  analyticsEventsByIds: AnalyticsEvent[];
+} | {
+  analyticsEvents: AnalyticsEventList;
+} | {
+  analyticsHook: AnalyticsHook;
+} | {
+  analyticsHooks: AnalyticsHookList;
+} | {
+  analyticsWait: AnalyticsWait;
+} | {
+  analyticsWaits: AnalyticsWaitList;
+} | "done";
 
 /**
  * A durable operation workflow code declares. The machine answers each at
@@ -333,6 +1153,91 @@ export type CommandReply = {
    */
   reason: string;
   type: "diverged";
+};
+
+/**
+ * The outcome of deleting one run's data. Deleting data never deletes the
+ * run's metadata.
+ */
+export type DeleteDataOutcome = "deleted" | "already_deleted" | "skipped" | "not_created" | "not_found" | "failed";
+
+/**
+ * What `runs.deleteDataMany` did: a result per run, in the order asked,
+ * and their counts.
+ */
+export type DeleteDataResult = {
+  /**
+   * The outcome of each run.
+   */
+  results: DeleteRunDataResult[];
+  /**
+   * The count of each outcome.
+   */
+  summary: DeleteDataSummary;
+};
+
+/**
+ * The counts of `runs.deleteDataMany`'s outcomes.
+ */
+export type DeleteDataSummary = {
+  /**
+   * Runs whose data was already gone.
+   */
+  alreadyDeleted: number;
+  /**
+   * Runs whose data this call deleted.
+   */
+  deleted: number;
+  /**
+   * Runs whose deletion failed.
+   */
+  failed: number;
+  /**
+   * Runs cancelled before they were created.
+   */
+  notCreated: number;
+  /**
+   * IDs of no run.
+   */
+  notFound: number;
+  /**
+   * The runs asked for.
+   */
+  requested: number;
+  /**
+   * Runs that have not finished.
+   */
+  skipped: number;
+};
+
+/**
+ * The outcome of deleting one run's data.
+ */
+export type DeleteRunDataResult = {
+  /**
+   * The error code of a failed deletion.
+   */
+  code?: string | null;
+  /**
+   * What happened.
+   */
+  outcome: DeleteDataOutcome;
+  /**
+   * Why a run was skipped, such as `run_not_terminal`.
+   */
+  reason?: string | null;
+  /**
+   * Reports whether retrying a failed deletion may succeed.
+   */
+  retryable?: boolean | null;
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The status of a skipped run.
+   */
+  status?: Status | null;
 };
 
 /**
@@ -596,6 +1501,43 @@ export type EventBatchResult = {
 export type EventId = string;
 
 /**
+ * A page of a list of items.
+ */
+export type EventList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: Event[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * A run's log counts as of a read.
+ */
+export type EventLogSnapshot = {
+  /**
+   * The slots the log holds.
+   */
+  eventCount: number;
+  /**
+   * The slots in-band writers have allocated.
+   */
+  inBandCount: number;
+};
+
+/**
  * A page of events.
  */
 export type EventPage = {
@@ -675,6 +1617,33 @@ export type EventResult = {
    * The wait a wait event created or completed.
    */
   wait?: Wait | null;
+};
+
+/**
+ * The kind of an event.
+ */
+export type EventType = "run_created" | "run_started" | "run_completed" | "run_failed" | "run_cancelled" | "attr_set" | "step_created" | "step_started" | "step_completed" | "step_failed" | "step_retrying" | "hook_created" | "hook_received" | "hook_disposed" | "hook_conflict" | "wait_created" | "wait_completed" | "noop" | "rate_created" | "rate_acquired" | "rate_failed" | "lock_created" | "lock_acquired" | "lock_released" | "lock_failed";
+
+/**
+ * The arguments of `events.listByCorrelationId`.
+ */
+export type EventsByCorrelationQuery = {
+  /**
+   * The step, hook or wait.
+   */
+  correlationId: string;
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * Whether the events carry their payloads.
+   */
+  resolveData?: ResolveData;
+  /**
+   * The run the correlation ID belongs to.
+   */
+  runId: RunId;
 };
 
 /**
@@ -783,9 +1752,10 @@ export type EventsCreateRunInput = {
    */
   fromRunStarted?: boolean;
   /**
-   * The run's argument list, `[input]`, as a payload.
+   * The run's argument list, `[input]`, as a payload; empty when a read
+   * left payloads out or the run's data was deleted.
    */
-  input: Payload;
+  input?: Payload;
   /**
    * The run's ID.
    */
@@ -816,6 +1786,51 @@ export type EventsListInput = {
    * The run.
    */
   runId: RunId;
+};
+
+/**
+ * The arguments of the client's `events.list`.
+ */
+export type EventsListQuery = {
+  /**
+   * The page to read. Without a limit, the World's own.
+   */
+  pagination?: Pagination;
+  /**
+   * Whether the events carry their payloads.
+   */
+  resolveData?: ResolveData;
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * A page of a run's events, with the log's counts as of the read.
+ */
+export type EventsPage = {
+  /**
+   * Continues with the next page.
+   */
+  cursor?: string | null;
+  /**
+   * The events.
+   */
+  data: Event[];
+  /**
+   * Reports that more events follow.
+   */
+  hasMore: boolean;
+  /**
+   * The most events the World lets the run record, when it reports it.
+   */
+  maxEvents?: number | null;
+  /**
+   * The log's counts as of the read, from a World that fences in-band
+   * writes.
+   */
+  snapshot?: EventLogSnapshot | null;
 };
 
 /**
@@ -965,6 +1980,29 @@ export type HookForceClaim = {
 export type HookId = string;
 
 /**
+ * A page of a list of items.
+ */
+export type HookList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: Hook[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
  * The data of a hook_received event.
  */
 export type HookReceivedData = {
@@ -1039,6 +2077,38 @@ export type HookResumeInput = {
    * The hook's token.
    */
   token: string;
+};
+
+/**
+ * The arguments of `hooks.get`.
+ */
+export type HooksGetInput = {
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  /**
+   * Whether the hook carries its metadata.
+   */
+  resolveData?: ResolveData;
+};
+
+/**
+ * The arguments of `hooks.list`.
+ */
+export type HooksListInput = {
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * Whether the hooks carry their metadata.
+   */
+  resolveData?: ResolveData;
+  /**
+   * Lists only this run's hooks.
+   */
+  runId?: RunId | null;
 };
 
 /**
@@ -1669,6 +2739,51 @@ export type Next = {
 };
 
 /**
+ * The time window a list searched, from a World that limits how far back
+ * it reads.
+ */
+export type PageInfo = {
+  /**
+   * The days the list searched.
+   */
+  currentLookbackDays: number;
+  /**
+   * The start of the window searched.
+   */
+  currentWindowStart: Timestamp;
+  /**
+   * The most days the World searches.
+   */
+  maxLookbackDays: number;
+  /**
+   * The start of the widest window the World searches.
+   */
+  maxWindowStart: Timestamp;
+  /**
+   * Reports that a plan with a wider window is available.
+   */
+  upgradeAvailable: boolean;
+};
+
+/**
+ * The page of a list to read.
+ */
+export type Pagination = {
+  /**
+   * Continues after the page that returned it.
+   */
+  cursor?: string | null;
+  /**
+   * The most items to return; the call's default when unset.
+   */
+  limit?: number | null;
+  /**
+   * The order by creation time; the call's default when unset.
+   */
+  sortOrder?: SortOrder | null;
+};
+
+/**
  * Tells the workflow that started a run that the run ended, through the
  * parent's child-run completion hook. The host resumes the hook by its
  * token with the payload, as the client's hook resume does, and never fails
@@ -1968,6 +3083,11 @@ export type Registry = {
   workflows: string[];
 };
 
+/**
+ * The payloads a read returns.
+ */
+export type ResolveData = "all" | "none";
+
 export type Result_EncodedValue_or_EncodedValue = {
   ok: EncodedValue;
 } | {
@@ -2122,9 +3242,10 @@ export type RunCreatedData = {
    */
   executionContext?: { [key: string]: Value };
   /**
-   * The run's argument list, `[input]`, as a payload.
+   * The run's argument list, `[input]`, as a payload; empty when a read
+   * left payloads out or the run's data was deleted.
    */
-  input: Payload;
+  input?: Payload;
   /**
    * The run's start hook, created with the run.
    */
@@ -2251,6 +3372,95 @@ export type RunInput = {
    */
   workflowName: string;
 };
+
+/**
+ * A page of a list of items.
+ */
+export type RunList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: Run[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
+};
+
+/**
+ * A reference to a run.
+ */
+export type RunRef = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * The arguments of `runs.deleteDataMany`.
+ */
+export type RunsDeleteDataInput = {
+  /**
+   * The runs, from 1 to 100 distinct IDs.
+   */
+  runIds: RunId[];
+};
+
+/**
+ * The arguments of `runs.list`.
+ */
+export type RunsListInput = {
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * Whether the runs carry their payloads.
+   */
+  resolveData?: ResolveData;
+  /**
+   * Lists only runs in one of these statuses. An empty list matches no
+   * run; `None` leaves the filter unset.
+   */
+  status?: Status[] | null;
+  /**
+   * Lists only runs of this workflow.
+   */
+  workflowName?: string | null;
+};
+
+/**
+ * The arguments of `runs.setAttributes`.
+ */
+export type RunsSetAttributesInput = {
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedAttributes?: boolean;
+  /**
+   * The changes, applied in order.
+   */
+  changes: AttributeChange[];
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * An order by creation time.
+ */
+export type SortOrder = "asc" | "desc";
 
 /**
  * A hook created with its run, which claims its token in the same write.
@@ -2383,9 +3593,10 @@ export type StepCreatedData = {
    */
   inline?: boolean;
   /**
-   * The step's argument list as a payload.
+   * The step's argument list as a payload; empty when a read left
+   * payloads out or the run's data was deleted.
    */
-  input: Payload;
+  input?: Payload;
   /**
    * The step's registered name, which step deliveries look it up by.
    */
@@ -2448,6 +3659,29 @@ export type StepInvocation = {
    * The step's registered name.
    */
   stepName: string;
+};
+
+/**
+ * A page of a list of items.
+ */
+export type StepList = {
+  /**
+   * Continues with the next page. Some Worlds return one on the last page
+   * too, which reads an empty page.
+   */
+  cursor?: string | null;
+  /**
+   * The items.
+   */
+  data: Step[];
+  /**
+   * Reports that more items follow.
+   */
+  hasMore: boolean;
+  /**
+   * The time window a World that limits how far back it reads searched.
+   */
+  pageInfo?: PageInfo | null;
 };
 
 /**
@@ -2567,6 +3801,138 @@ export type StepStartedData = {
    * The workflow of the step's run, on an inline step's first start.
    */
   workflowName?: string;
+};
+
+/**
+ * The arguments of `steps.get`.
+ */
+export type StepsGetInput = {
+  /**
+   * Whether the step carries its payloads.
+   */
+  resolveData?: ResolveData;
+  /**
+   * The step's run.
+   */
+  runId: RunId;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+};
+
+/**
+ * The arguments of `steps.list`.
+ */
+export type StepsListInput = {
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
+  /**
+   * Whether the steps carry their payloads.
+   */
+  resolveData?: ResolveData;
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * A chunk of a stream.
+ */
+export type StreamChunk = {
+  /**
+   * The chunk's bytes.
+   */
+  data: Payload;
+  /**
+   * The chunk's index, from 0.
+   */
+  index: number;
+};
+
+/**
+ * A page of a stream's chunks.
+ */
+export type StreamChunksPage = {
+  /**
+   * Continues with the next page.
+   */
+  cursor?: string | null;
+  /**
+   * The chunks, in index order.
+   */
+  data: StreamChunk[];
+  /**
+   * Reports that the stream is closed and this page holds its last chunk.
+   */
+  done: boolean;
+  /**
+   * Reports that more chunks are already written.
+   */
+  hasMore: boolean;
+};
+
+/**
+ * A stream's state.
+ */
+export type StreamInfo = {
+  /**
+   * Reports that the stream is closed.
+   */
+  done: boolean;
+  /**
+   * The index of the last chunk, or -1 for a stream without chunks.
+   */
+  tailIndex: number;
+};
+
+/**
+ * A reference to a run's stream.
+ */
+export type StreamRef = {
+  /**
+   * The stream's name.
+   */
+  name: string;
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * The arguments of `streams.getChunks`.
+ */
+export type StreamsGetChunksInput = {
+  /**
+   * Continues after the page that returned it.
+   */
+  cursor?: string | null;
+  /**
+   * The most chunks to return; the World's default when unset.
+   */
+  limit?: number | null;
+  /**
+   * The stream's name.
+   */
+  name: string;
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * Without a cursor, the first chunk to read. A negative index counts
+   * back from the stream's end.
+   */
+  startIndex?: number | null;
+  /**
+   * How long to wait for a chunk when there is none to read yet and the
+   * stream is open. A World that cannot wait answers at once.
+   */
+  wait?: Millis | null;
 };
 
 /**

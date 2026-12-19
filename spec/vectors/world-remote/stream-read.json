@@ -1,0 +1,28 @@
+{
+  "name": "chunks across split and packed reads, a ping and the end",
+  "source": "spec/world-remote.md",
+  "kind": "remoteStreamRead",
+  "startIndex": 1,
+  "reads": [
+    "000000",
+    "21b900036474797065666368756e6b7365696e64657801696e756d",
+    "4368756e6b73020000000b00000001620000000263640000000db9000164747970656470696e670000000000000021b900036474797065666368756e6b7365696e64657803696e756d4368756e6b73010000000500000001650000000cb90001647479706563656e6400000000"
+  ],
+  "expect": {
+    "chunks": [
+      {
+        "index": 1,
+        "data": "b"
+      },
+      {
+        "index": 2,
+        "data": "cd"
+      },
+      {
+        "index": 3,
+        "data": "e"
+      }
+    ],
+    "end": "end"
+  }
+}

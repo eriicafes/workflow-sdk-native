@@ -51,8 +51,10 @@ pub(crate) fn run_without_payloads(mut run: Run, purged_at: Timestamp) -> Run {
 
 /// `purgeRunData`: saves the sizes of what the run wrote, then deletes the
 /// payloads of its steps, events and hooks, ends its streams empty, and
-/// drops its snapshot.
-pub(crate) fn purge_run(db: &Connection, run_id: &str) -> StoreResult<()> {
+/// drops its snapshot. A run whose data was deleted before, given
+/// `purged_before`, saves no sizes unless it has saved some: its rows are
+/// scrubbed already.
+pub(crate) fn purge_run(db: &Connection, run_id: &str, purged_before: bool) -> StoreResult<()> {
     let steps: Vec<(String, String)> = db
         .prepare("SELECT step_id, doc FROM steps WHERE run_id = ?")?
         .query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -93,11 +95,11 @@ pub(crate) fn purge_run(db: &Connection, run_id: &str) -> StoreResult<()> {
         params![run_id],
         |row| row.get(0),
     )?;
-    let total = match saved {
-        Some(saved) => saved.bytes.plus(&written),
-        None => written,
-    };
-    save_purged_usage(db, run_id, last_seq, &total)?;
+    match saved {
+        Some(saved) => save_purged_usage(db, run_id, last_seq, &saved.bytes.plus(&written))?,
+        None if !purged_before => save_purged_usage(db, run_id, last_seq, &written)?,
+        None => {}
+    }
     for (seq, _, doc, _) in events {
         scrub_event(db, run_id, seq, &doc)?;
     }

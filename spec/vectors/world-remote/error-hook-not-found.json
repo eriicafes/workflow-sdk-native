@@ -1,0 +1,22 @@
+{
+  "name": "a missing hook names its token",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "not_found",
+    "message": "workflow: hook not found",
+    "sentinel": "hook_not_found",
+    "details": {
+      "token": "tok_1"
+    }
+  },
+  "cbor": "b90001656572726f72b9000464636f6465696e6f745f666f756e64676d6573736167657818776f726b666c6f773a20686f6f6b206e6f7420666f756e646873656e74696e656c6e686f6f6b5f6e6f745f666f756e646764657461696c73b9000165746f6b656e65746f6b5f31",
+  "expect": {
+    "name": "HookNotFoundError",
+    "code": "not_found",
+    "status": 404,
+    "fields": {
+      "token": "tok_1"
+    }
+  }
+}

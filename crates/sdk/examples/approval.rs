@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use workflow::{HookOptions, Worker, step, workflow};
+use workflow::{Worker, step, workflow};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Decision {
@@ -23,7 +23,7 @@ async fn notify(request: String) {
 
 #[workflow]
 async fn expense(request: String) -> Result<String, workflow::Error> {
-    let mut hook = workflow::create_hook_with::<Decision>(HookOptions {
+    let mut hook = workflow::create_hook_with::<Decision>(workflow::HookOptions {
         token: Some(format!("expense:{request}")),
         ..Default::default()
     });

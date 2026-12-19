@@ -1,0 +1,301 @@
+{
+  "name": "a run is created, started, writes a stream and completes",
+  "source": "spec/world-remote.md",
+  "kind": "remoteScript",
+  "script": [
+    {
+      "call": {
+        "method": "events.createRun",
+        "input": {
+          "runId": "",
+          "workflowName": "order",
+          "input": {
+            "$bytes": "ZGV2bFtbMV1d"
+          }
+        }
+      },
+      "output": {
+        "run": {
+          "runId": {
+            "$capture": "run"
+          },
+          "workflowName": "order",
+          "status": "pending",
+          "input": {
+            "$bytes": "ZGV2bFtbMV1d"
+          },
+          "createdAt": {
+            "$any": true
+          }
+        },
+        "event": {
+          "eventType": "run_created"
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "runs.get",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "resolveData": "none"
+        }
+      },
+      "output": {
+        "runId": {
+          "$var": "run"
+        },
+        "status": "pending"
+      }
+    },
+    {
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "event": {
+            "eventType": "run_started"
+          },
+          "options": {}
+        }
+      },
+      "output": {
+        "event": {
+          "eventType": "run_started",
+          "eventId": "evnt_00000000000000000000000002"
+        },
+        "run": {
+          "status": "running"
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "event": {
+            "eventType": "step_created",
+            "correlationId": "step_a",
+            "data": {
+              "$json": {
+                "stepName": "charge",
+                "input": "AQID"
+              }
+            }
+          },
+          "options": {}
+        }
+      },
+      "output": {
+        "event": {
+          "eventType": "step_created",
+          "correlationId": "step_a",
+          "data": {
+            "$json": {
+              "stepName": "charge",
+              "input": "AQID"
+            }
+          }
+        },
+        "step": {
+          "stepId": "step_a",
+          "stepName": "charge",
+          "status": "pending"
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "steps.get",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "stepId": "step_a"
+        }
+      },
+      "output": {
+        "stepName": "charge",
+        "status": "pending"
+      }
+    },
+    {
+      "call": {
+        "method": "streams.writeMulti",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "name": "out",
+          "chunks": [
+            {
+              "$bytes": "YWI="
+            },
+            {
+              "$bytes": "Yw=="
+            }
+          ]
+        }
+      },
+      "output": {}
+    },
+    {
+      "call": {
+        "method": "streams.getChunks",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "name": "out",
+          "startIndex": 1
+        }
+      },
+      "output": {
+        "data": [
+          {
+            "index": 1,
+            "data": {
+              "$bytes": "Yw=="
+            }
+          }
+        ],
+        "hasMore": false,
+        "done": false
+      }
+    },
+    {
+      "call": {
+        "method": "streams.close",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "name": "out"
+        }
+      },
+      "output": {}
+    },
+    {
+      "call": {
+        "method": "streams.getInfo",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "name": "out"
+        }
+      },
+      "output": {
+        "tailIndex": 1,
+        "done": true
+      }
+    },
+    {
+      "call": {
+        "method": "streams.list",
+        "input": {
+          "runId": {
+            "$var": "run"
+          }
+        }
+      },
+      "output": [
+        "out"
+      ]
+    },
+    {
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "event": {
+            "eventType": "run_completed",
+            "data": {
+              "$json": {
+                "output": "Bw=="
+              }
+            }
+          },
+          "options": {}
+        }
+      },
+      "output": {
+        "run": {
+          "status": "completed"
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "runs.waitForTerminalStatus",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "timeout": 1000000000
+        }
+      },
+      "output": {
+        "status": "completed",
+        "completedAt": {
+          "$any": true
+        }
+      }
+    },
+    {
+      "call": {
+        "method": "events.listByCorrelationId",
+        "input": {
+          "runId": {
+            "$var": "run"
+          },
+          "correlationId": "step_a"
+        }
+      },
+      "output": {
+        "data": [
+          {
+            "eventType": "step_created"
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    {
+      "call": {
+        "method": "analytics.usage.getRun",
+        "input": {
+          "runId": {
+            "$var": "run"
+          }
+        }
+      },
+      "output": {
+        "runId": {
+          "$var": "run"
+        },
+        "status": "completed",
+        "workflowName": "order",
+        "stepGroups": [
+          {
+            "stepName": "charge",
+            "steps": 1,
+            "events": 1,
+            "created": 1,
+            "bytes": 3
+          }
+        ],
+        "streamBytes": 3
+      }
+    }
+  ]
+}

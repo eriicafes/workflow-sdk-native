@@ -62,28 +62,106 @@ fn world_vectors() {
 }
 
 #[test]
-fn stream_chunks_number_from_zero() {
+fn stream_chunks_number_from_one() {
+    use workflow_native_protocol::client::{
+        ClientCall, ClientResult, RunRef, StreamInfo, StreamRef, StreamsGetChunksInput,
+    };
+    use workflow_native_protocol::ids::RunId;
+
     let data_dir = data_dir("streams");
     let mut world = open(&data_dir, Timestamp(0));
+    let run_id = RunId("wrun_1".into());
+    let name = "wrun_1-out".to_owned();
     for chunks in [vec![b"a".to_vec(), b"b".to_vec()], vec![b"c".to_vec()]] {
         let call = WorldCall::StreamsWrite {
-            run_id: workflow_native_protocol::ids::RunId("wrun_1".into()),
-            name: "wrun_1-out".into(),
+            run_id: run_id.clone(),
+            name: name.clone(),
             chunks: chunks.into_iter().map(Into::into).collect(),
         };
         world.call(Timestamp(0), call).unwrap();
     }
+    let stream = StreamRef {
+        run_id: run_id.clone(),
+        name: name.clone(),
+    };
+    world
+        .client_call(Timestamp(0), ClientCall::StreamsClose(stream.clone()))
+        .unwrap();
     let db = rusqlite::Connection::open(data_dir.join(DATABASE_FILE_NAME)).unwrap();
-    let rows: Vec<(i64, Vec<u8>)> = db
-        .prepare("SELECT idx, data FROM stream_chunks WHERE name = 'wrun_1-out' ORDER BY idx")
+    let rows: Vec<(i64, Option<Vec<u8>>, bool)> = db
+        .prepare("SELECT idx, data, eof FROM stream_chunks WHERE name = 'wrun_1-out' ORDER BY idx")
         .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(
         rows,
-        vec![(0, b"a".to_vec()), (1, b"b".to_vec()), (2, b"c".to_vec())]
+        vec![
+            (1, Some(b"a".to_vec()), false),
+            (2, Some(b"b".to_vec()), false),
+            (3, Some(b"c".to_vec()), false),
+            (4, None, true),
+        ]
+    );
+
+    // Readers number chunks from 0, and page with `{"i":N}` cursors.
+    let read = |world: &mut workflow_native_world_local::LocalWorld, input| match world
+        .client_call(Timestamp(0), ClientCall::StreamsGetChunks(input))
+        .unwrap()
+    {
+        ClientResult::StreamChunks(page) => page,
+        other => panic!("{other:?}"),
+    };
+    let first = read(
+        &mut world,
+        StreamsGetChunksInput {
+            run_id: run_id.clone(),
+            name: name.clone(),
+            limit: Some(2),
+            ..Default::default()
+        },
+    );
+    let indexes: Vec<u64> = first.data.iter().map(|chunk| chunk.index).collect();
+    assert_eq!(indexes, [0, 1]);
+    assert!(first.has_more && !first.done);
+    let second = read(
+        &mut world,
+        StreamsGetChunksInput {
+            run_id: run_id.clone(),
+            name: name.clone(),
+            cursor: first.cursor,
+            limit: Some(2),
+            ..Default::default()
+        },
+    );
+    assert_eq!(second.data.len(), 1);
+    assert_eq!(second.data[0].index, 2);
+    assert!(!second.has_more && second.done && second.cursor.is_none());
+    let tail = read(
+        &mut world,
+        StreamsGetChunksInput {
+            run_id: run_id.clone(),
+            name: name.clone(),
+            start_index: Some(-1),
+            ..Default::default()
+        },
+    );
+    assert_eq!(tail.data[0].data.0, b"c");
+    assert_eq!(
+        world
+            .client_call(Timestamp(0), ClientCall::StreamsGetInfo(stream))
+            .unwrap(),
+        ClientResult::StreamInfo(StreamInfo {
+            tail_index: 2,
+            done: true,
+        })
+    );
+    assert_eq!(
+        world
+            .client_call(Timestamp(0), ClientCall::StreamsList(RunRef { run_id }))
+            .unwrap(),
+        ClientResult::StreamNames(vec![name])
     );
 }
 

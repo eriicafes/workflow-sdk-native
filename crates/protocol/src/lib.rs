@@ -11,10 +11,14 @@
 //!   exchanges with its host, which performs World I/O, and with the language
 //!   SDK, which runs workflow and step code.
 //!
+//! Beside them, [`client`] holds the World calls tools and clients make,
+//! such as listing runs and reading streams, which the core never asks for.
+//!
 //! Every type serializes with serde in camelCase. Hosts exchange them as CBOR
 //! across the C ABI and WebAssembly boundaries; JSON is supported for
 //! debugging and test vectors. See `spec/` for the rules behind the types.
 
+pub mod client;
 pub mod entities;
 pub mod event;
 pub mod ids;

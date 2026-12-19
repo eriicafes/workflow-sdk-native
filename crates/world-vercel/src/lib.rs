@@ -35,12 +35,18 @@
 //! `events.createRun`, `events.createBatch`, `locks.tick` and
 //! `streams.writeMulti` over HTTP; other calls answer `unimplemented`.
 //!
+//! A [`ClientOperation`] answers the client calls of
+//! `workflow_native_protocol::client` the same way: the reads of runs,
+//! steps, events, hooks and streams, `runs.setAttributes`,
+//! `runs.deleteDataMany`, `streams.close` and the `analytics.*` calls.
+//!
 //! The rest of the World is in its modules: [`queue`] builds and reads the
 //! requests of Vercel Queues, which carries the World's messages, and its
 //! push deliveries; [`keys`] resolves a run's encryption key; [`run_id`]
 //! mints run IDs tagged with their region. [`hook_request`] and
 //! [`stream_close_request`] build the World's other requests.
 
+mod client;
 mod errors;
 pub mod keys;
 mod meta;
@@ -51,6 +57,8 @@ mod wire;
 
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
+#[cfg(doc)]
+use workflow_native_protocol::client::ClientResult;
 use workflow_native_protocol::entities::Hook;
 use workflow_native_protocol::event::{Event, EventKind, EventType, NewEvent};
 use workflow_native_protocol::ids::RunId;
@@ -63,6 +71,7 @@ use workflow_native_protocol::world::{
     WorldCall, WorldError, WorldResult,
 };
 
+pub use client::ClientOperation;
 use errors::{Refusal, refusal};
 use meta::{Params, payload_field, split};
 use wire::{FRAMES_CONTENT_TYPE, Frames, field, normalize, set_field, take_field, uint};
@@ -324,15 +333,17 @@ pub enum FailureKind {
     Aborted,
 }
 
-/// What an operation needs next.
+/// What an operation needs next. `T` is what the call answers:
+/// [`WorldResult`] for an [`Operation`], [`ClientResult`] for a
+/// [`ClientOperation`].
 #[derive(Clone, Debug, PartialEq)]
-pub enum Step {
-    /// Send a request, then [`Operation::receive`] its outcome.
+pub enum Step<T = WorldResult> {
+    /// Send a request, then `receive` its outcome.
     Send(Request),
-    /// Sleep this long, then [`Operation::wake`].
+    /// Sleep this long, then `wake`.
     Sleep(Millis),
     /// The call's answer.
-    Done(Result<WorldResult, WorldError>),
+    Done(Result<T, WorldError>),
 }
 
 /// One World call in progress.
@@ -1160,7 +1171,11 @@ pub fn read_hook(token: &str, response: &Response, now: Timestamp) -> Result<Hoo
     if !(200..300).contains(&response.status) {
         return Err(refusal(response, "GET /v2/hooks/by-token", now).error);
     }
-    let mut hook = normalize(body_value(response)?);
+    hook_entity(normalize(body_value(response)?))
+}
+
+/// Decodes a hook, defaulting what an older server leaves out.
+fn hook_entity(mut hook: Value) -> Result<Hook, WorldError> {
     if field(&hook, "isWebhook").is_none() {
         set_field(&mut hook, "isWebhook", Value::Bool(false));
     }

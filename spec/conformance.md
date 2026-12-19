@@ -29,6 +29,12 @@ their first source.
 - **World vectors** (`vectors/world/`): World calls, each with the time it
   is made at and the answer of the Workflow SDK's reference World. They pin
   what a World answers, for Worlds written for the core.
+- **World client vectors** (`vectors/world-client/`): the same, with the
+  client calls (`ClientCall`s) that read runs, steps, events, hooks and
+  streams. They pin what a World answers tools and clients.
+- **World Remote vectors** (`vectors/world-remote/`): the World Remote
+  protocol's encodings, errors, stream reads and deliveries, and scripts of
+  RPC calls a server answers (`world-remote.md`).
 - **Benchmark deliveries** (`vectors/bench/`): delivery vectors too large
   to read, written compactly, replayed to measure the core
   (`PERFORMANCE.md`). They play as delivery vectors do.
@@ -202,17 +208,66 @@ in-band fence, terminal-run guards, step ordering, hook tokens, waits) and
 leaves out what only concurrency needs: locks, rate limits, batches, queues,
 streams and encryption keys, which answer `unimplemented`.
 
+### World client vectors
+
+A World client vector plays as a World vector does, with `kind`
+`world-client`. An entry holds either a `call` or a `client`, a
+`ClientCall`, whose `result` is `{"ok": ClientResult}` or
+`{"err": WorldError}`. World calls set the World up; `streams.writeMulti`
+entries write the streams the client calls read.
+
+The reference World is world-sim's store with its in-memory streamer. It
+has no methods for `runs.setAttributes`, `runs.deleteDataMany` and the
+`analytics.*` calls, which answer `unimplemented`. Its `streams.getChunks`
+takes a cursor and no `startIndex`; the generator reads from a `startIndex`
+by passing the chunk's position as the cursor, which the streamer's cursors
+are.
+
+### World Remote vectors
+
+Values are JSON with markers for what JSON has no form of: `{"$bytes":
+base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
+3339}` for a CBOR tag 0 time. A vector is one of:
+
+- `remoteWire`: a `value` and its `cbor` in hex. A reader decodes the CBOR to
+  the value. A writer's encoding of the value decodes to it too, though its
+  bytes may differ.
+- `remoteError`: an RPC `error` and its envelope's `cbor`, and what a client
+  reports for it in `expect`: the Workflow SDK error's `name`, its `code`,
+  `status` and `fields`.
+- `remoteStreamRead`: a stream read's body as the network `reads` that
+  carried it, in hex, with the `startIndex` read from, and the `chunks` a
+  reader returns and how the read `end`s. A `reconnect` is the read made
+  after a body that was cut off: the `startIndex` it asks for and its body.
+- `remoteDelivery`: a delivery `request` to an app's flow route with the
+  route's `token` and queue `prefix`, the `message` and metadata the
+  handler receives, and, for each handler `outcome`, the response's
+  `status` and `body`.
+- `remoteDeliveryRefused`: deliveries the route refuses, with their status.
+- `remoteScript`: RPC calls, each with the `output` or `error` a server
+  answers, against a new, empty World. An expected value matches when every
+  key it names matches: `{"$any": true}` matches any value, `{"$capture":
+  name}` any value, which it names, and `{"$var": name}` stands for the
+  captured value, in later calls too.
+
 ## Running them
 
 - **The Rust core**: a test in `crates/core` runs every vector.
-- **The protocol**: a test in `crates/protocol` decodes every World vector
-  and encodes it back.
-- **World implementations**: `crates/world-sim` answers every World vector
-  as world-sim does. Its `tests/core.rs` runs an orchestrator delivery of the
+- **The protocol**: a test in `crates/protocol` decodes every World and
+  World client vector and encodes it back.
+- **World implementations**: `crates/world-sim` answers every World and
+  World client vector as world-sim does. Its `tests/core.rs` runs an orchestrator delivery of the
   core against it, with its capabilities, so the core writes one event at a
   time.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
+- **World Remote**: `@workflow/world-remote` runs the wire, error, stream
+  read and delivery vectors. A server runs the scripts and the wire vectors:
+  go-workflow's `worlds` package does, reading them from the checkout of
+  this repository beside it or from `WORLD_REMOTE_VECTORS`. The Rust SDK's
+  `remote` feature runs both sides: `crates/sdk/tests/remote.rs` runs the
+  scripts against its server over the testing World, and its unit tests run
+  the wire, error, stream read and delivery vectors against `RemoteWorld`.
 
 ## Generating them
 
@@ -233,6 +288,11 @@ pinned in its `package.json`. `pnpm generate` writes them again:
   `src/store.ts` is copied to `world-sim/store.ts` unchanged, from the
   commit `world-sim/source.json` names, and Node runs it by stripping its
   types.
+- `world-client.mjs`: the World client vectors, the same way, with
+  world-sim's `src/streams.ts` copied to `world-sim/streams.ts` from the
+  same commit.
+- `world-remote.mjs`: the World Remote vectors, from the cases it declares,
+  encoded with cbor-x.
 
 CI generates them and fails when the output differs from what is committed.
 The seed vectors were copied from go-workflow's `worlds/core/testdata`,

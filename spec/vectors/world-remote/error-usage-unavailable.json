@@ -1,0 +1,15 @@
+{
+  "name": "usage a World cannot count",
+  "source": "spec/world-remote.md",
+  "kind": "remoteError",
+  "error": {
+    "code": "unimplemented",
+    "message": "workflow: run usage is unavailable",
+    "sentinel": "usage_unavailable"
+  },
+  "cbor": "b90001656572726f72b9000364636f64656d756e696d706c656d656e746564676d6573736167657822776f726b666c6f773a2072756e20757361676520697320756e617661696c61626c656873656e74696e656c7175736167655f756e617661696c61626c65",
+  "expect": {
+    "code": "USAGE_UNAVAILABLE",
+    "status": 501
+  }
+}

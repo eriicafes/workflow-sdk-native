@@ -110,6 +110,22 @@ pub(crate) fn invalid(message: String) -> WorldError {
     )
 }
 
+/// The `INVALID_ARGUMENT` `WorkflowWorldError` world-vercel's analytics
+/// raise before sending: `{method}: {field} {detail}`.
+pub(crate) fn invalid_argument(method: &str, field: &str, detail: &str) -> WorldError {
+    error(
+        WorldErrorCode::InvalidArgument,
+        "INVALID_ARGUMENT",
+        "WorkflowWorldError",
+        format!("{method}: {field} {detail}"),
+    )
+}
+
+/// A `StreamError` with the status of the response that raised it.
+pub(crate) fn stream_error(status: u16, message: String) -> WorldError {
+    error(code_of_status(status), "", "StreamError", message)
+}
+
 /// A call this World does not serve.
 pub(crate) fn unimplemented(method: &str) -> WorldError {
     WorldError {

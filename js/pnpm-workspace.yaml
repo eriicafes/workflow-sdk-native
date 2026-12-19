@@ -1,3 +1,6 @@
+packages:
+  - "."
+  - "world-remote"
 ignoredBuiltDependencies:
   - cbor-extract
   - esbuild

@@ -1,0 +1,575 @@
+{
+  "name": "hooks are read and listed",
+  "source": "@workflow/world-sim src/store.ts, src/streams.ts (vercel/workflow 5740909) > hooks.get, hooks.list",
+  "kind": "world-client",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "deploymentId": "dpl_1",
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "workflowName": "order"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 9,
+            "data": null,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_1",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "hook_created",
+            "specVersion": 9,
+            "data": {
+              "token": "tok_1",
+              "metadata": "ZGV2bFt7fV0=",
+              "isWebhook": false
+            },
+            "correlationId": "hook_1",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "hook_1",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "isWebhook": false,
+                "metadata": "ZGV2bFt7fV0=",
+                "token": "tok_1"
+              },
+              "eventType": "hook_created"
+            },
+            "hook": {
+              "createdAt": 1742984105076,
+              "hookId": "hook_1",
+              "isSystem": false,
+              "isWebhook": false,
+              "metadata": "ZGV2bFt7fV0=",
+              "resumeContext": {
+                "deploymentId": "dpl_1",
+                "runSpecVersion": 9,
+                "workflowName": "order"
+              },
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "token": "tok_1"
+            },
+            "inBandCount": 3
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "hook_created",
+            "specVersion": 9,
+            "data": {
+              "token": "tok_2",
+              "isWebhook": true
+            },
+            "correlationId": "hook_2",
+            "occurredAt": 1742984105086
+          },
+          "options": {
+            "inBandCount": 3
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "hook_2",
+              "createdAt": 1742984105086,
+              "eventId": "evnt_00000000000000000000000004",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "isWebhook": true,
+                "token": "tok_2"
+              },
+              "eventType": "hook_created"
+            },
+            "hook": {
+              "createdAt": 1742984105086,
+              "hookId": "hook_2",
+              "isSystem": false,
+              "isWebhook": true,
+              "resumeContext": {
+                "deploymentId": "dpl_1",
+                "runSpecVersion": 9,
+                "workflowName": "order"
+              },
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "token": "tok_2"
+            },
+            "inBandCount": 4
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_1",
+              "workflowName": "order",
+              "input": "ZGV2bFtbMV0sMTAwXQ=="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105086,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 9,
+              "data": {
+                "deploymentId": "dpl_1",
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "workflowName": "order"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105086,
+              "deploymentId": "dpl_1",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 9,
+              "status": "pending",
+              "updatedAt": 1742984105086,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 9,
+            "data": null,
+            "occurredAt": 1742984105086
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105086,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105086,
+              "deploymentId": "dpl_1",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbMV0sMTAwXQ==",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 9,
+              "startedAt": 1742984105086,
+              "status": "running",
+              "updatedAt": 1742984105086,
+              "workflowName": "order"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "hook_created",
+            "specVersion": 9,
+            "data": {
+              "token": "tok_3",
+              "isWebhook": false
+            },
+            "correlationId": "hook_3",
+            "occurredAt": 1742984105086
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "hook_3",
+              "createdAt": 1742984105086,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 9,
+              "data": {
+                "isWebhook": false,
+                "token": "tok_3"
+              },
+              "eventType": "hook_created"
+            },
+            "hook": {
+              "createdAt": 1742984105086,
+              "hookId": "hook_3",
+              "isSystem": false,
+              "isWebhook": false,
+              "resumeContext": {
+                "deploymentId": "dpl_1",
+                "runSpecVersion": 9,
+                "workflowName": "order"
+              },
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 9,
+              "token": "tok_3"
+            },
+            "inBandCount": 3
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "client": {
+        "method": "hooks.get",
+        "input": {
+          "hookId": "hook_1"
+        }
+      },
+      "result": {
+        "ok": {
+          "hook": {
+            "createdAt": 1742984105076,
+            "hookId": "hook_1",
+            "isSystem": false,
+            "isWebhook": false,
+            "metadata": "ZGV2bFt7fV0=",
+            "resumeContext": {
+              "deploymentId": "dpl_1",
+              "runSpecVersion": 9,
+              "workflowName": "order"
+            },
+            "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+            "specVersion": 9,
+            "token": "tok_1"
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "client": {
+        "method": "hooks.get",
+        "input": {
+          "hookId": "hook_9"
+        }
+      },
+      "result": {
+        "err": {
+          "code": "not_found",
+          "message": "Hook not found",
+          "sentinel": "hook_not_found",
+          "name": "HookNotFoundError"
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "client": {
+        "method": "hooks.list",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "ok": {
+          "hooks": {
+            "cursor": "2025-03-26T10:15:05.076Z|hook_1",
+            "data": [
+              {
+                "createdAt": 1742984105086,
+                "hookId": "hook_2",
+                "isSystem": false,
+                "isWebhook": true,
+                "resumeContext": {
+                  "deploymentId": "dpl_1",
+                  "runSpecVersion": 9,
+                  "workflowName": "order"
+                },
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "token": "tok_2"
+              },
+              {
+                "createdAt": 1742984105076,
+                "hookId": "hook_1",
+                "isSystem": false,
+                "isWebhook": false,
+                "metadata": "ZGV2bFt7fV0=",
+                "resumeContext": {
+                  "deploymentId": "dpl_1",
+                  "runSpecVersion": 9,
+                  "workflowName": "order"
+                },
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "token": "tok_1"
+              }
+            ],
+            "hasMore": false
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "client": {
+        "method": "hooks.list",
+        "input": {}
+      },
+      "result": {
+        "ok": {
+          "hooks": {
+            "cursor": "2025-03-26T10:15:05.076Z|hook_1",
+            "data": [
+              {
+                "createdAt": 1742984105086,
+                "hookId": "hook_3",
+                "isSystem": false,
+                "isWebhook": false,
+                "resumeContext": {
+                  "deploymentId": "dpl_1",
+                  "runSpecVersion": 9,
+                  "workflowName": "order"
+                },
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+                "specVersion": 9,
+                "token": "tok_3"
+              },
+              {
+                "createdAt": 1742984105086,
+                "hookId": "hook_2",
+                "isSystem": false,
+                "isWebhook": true,
+                "resumeContext": {
+                  "deploymentId": "dpl_1",
+                  "runSpecVersion": 9,
+                  "workflowName": "order"
+                },
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "token": "tok_2"
+              },
+              {
+                "createdAt": 1742984105076,
+                "hookId": "hook_1",
+                "isSystem": false,
+                "isWebhook": false,
+                "metadata": "ZGV2bFt7fV0=",
+                "resumeContext": {
+                  "deploymentId": "dpl_1",
+                  "runSpecVersion": 9,
+                  "workflowName": "order"
+                },
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "token": "tok_1"
+              }
+            ],
+            "hasMore": false
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105086,
+      "client": {
+        "method": "hooks.list",
+        "input": {
+          "pagination": {
+            "sortOrder": "asc",
+            "limit": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "hooks": {
+            "cursor": "2025-03-26T10:15:05.086Z|hook_2",
+            "data": [
+              {
+                "createdAt": 1742984105076,
+                "hookId": "hook_1",
+                "isSystem": false,
+                "isWebhook": false,
+                "metadata": "ZGV2bFt7fV0=",
+                "resumeContext": {
+                  "deploymentId": "dpl_1",
+                  "runSpecVersion": 9,
+                  "workflowName": "order"
+                },
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "token": "tok_1"
+              },
+              {
+                "createdAt": 1742984105086,
+                "hookId": "hook_2",
+                "isSystem": false,
+                "isWebhook": true,
+                "resumeContext": {
+                  "deploymentId": "dpl_1",
+                  "runSpecVersion": 9,
+                  "workflowName": "order"
+                },
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 9,
+                "token": "tok_2"
+              }
+            ],
+            "hasMore": true
+          }
+        }
+      }
+    }
+  ]
+}
