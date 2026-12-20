@@ -22,8 +22,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_protocol::client::{
     AnalyticsAttributesListInput, AnalyticsRunsListInput, ClientCall, ClientResult,
-    DeleteDataResult, DeleteRunDataResult, EventLogSnapshot, EventsPage, Page, Pagination,
-    ResolveData, StreamChunksPage, StreamInfo,
+    DeleteDataResult, DeleteRunDataResult, Page, Pagination, ResolveData, StreamChunksPage,
+    StreamInfo,
 };
 use workflow_native_protocol::entities::{Hook, Run, Step as StepRecord};
 use workflow_native_protocol::event::Event;
@@ -525,26 +525,6 @@ fn prepare(call: ClientCall) -> Result<Call, WorldError> {
                 },
             )
         }
-        ClientCall::EventsList(input) => {
-            let full_log = input.pagination.limit.is_none();
-            let mut head = Vec::new();
-            if full_log {
-                head.push(("returnAll", "true".to_owned()));
-            }
-            Call::Events(Box::new(EventsRead {
-                path: format!("/v4/runs/{}/events", component(input.run_id.as_str())),
-                run_id: input.run_id,
-                head,
-                tail: list_tail(&input.pagination, input.resolve_data),
-                cursor: input.pagination.cursor,
-                correlated: false,
-                full_log,
-                strip: input.resolve_data.is_none(),
-                events: Vec::new(),
-                resumed: None,
-                resumes: 0,
-            }))
-        }
         ClientCall::EventsListByCorrelationId(input) => Call::Events(Box::new(EventsRead {
             path: "/v4/events".into(),
             head: vec![
@@ -932,41 +912,21 @@ fn read_events(read: &mut EventsRead, operation: &str, response: &Response) -> H
         }
     }
     let cursor = next.or_else(|| read.resumed.clone());
-    if read.correlated {
-        return Handled::Done(Ok(ClientResult::CorrelatedEvents(Page {
-            data,
-            cursor,
-            has_more,
-            page_info: None,
-        })));
-    }
-    let snapshot = field(&end, "snapshot")
-        .and_then(|snapshot| {
-            let event_count = uint(field(snapshot, "seq"))?;
-            let in_band_count = uint(field(snapshot, "seqInBand"))?;
-            (in_band_count <= event_count).then_some(EventLogSnapshot {
-                event_count,
-                in_band_count,
-            })
-        })
-        .or_else(|| snapshot_counts(response));
-    Handled::Done(Ok(ClientResult::Events(EventsPage {
+    Handled::Done(Ok(ClientResult::CorrelatedEvents(Page {
         data,
         cursor,
         has_more,
-        snapshot,
-        max_events: response
-            .header("x-wf-max-events")
-            .and_then(|value| value.parse().ok())
-            .filter(|max| *max > 0),
+        page_info: None,
     })))
 }
 
 /// The log's counts from the `x-wf-snapshot-*` headers.
-fn snapshot_counts(response: &Response) -> Option<EventLogSnapshot> {
+pub(crate) fn snapshot_counts(
+    response: &Response,
+) -> Option<workflow_native_protocol::world::EventLogSnapshot> {
     let in_band_count = snapshot_headers(response)?;
     let event_count = response.header("x-wf-snapshot-seq")?.parse().ok()?;
-    Some(EventLogSnapshot {
+    Some(workflow_native_protocol::world::EventLogSnapshot {
         event_count,
         in_band_count,
     })
@@ -1356,12 +1316,12 @@ impl Query {
     }
 }
 
-fn ref_behavior(resolve: ResolveData) -> String {
+pub(crate) fn ref_behavior(resolve: ResolveData) -> String {
     if resolve.is_none() { "lazy" } else { "resolve" }.to_owned()
 }
 
 /// A value's name on the wire, such as a status's.
-fn name_of(value: &impl Serialize) -> String {
+pub(crate) fn name_of(value: &impl Serialize) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(name)) => name,
         _ => String::new(),

@@ -243,9 +243,10 @@ writer.
    second copy of it. The check is skipped when either environment is
    unknown, as the SDK's runtime skips it (`refuseCrossEnvironmentDelivery`).
 2. Read the whole log and the run's key, the first page and the key
-   together. The first page's `inBandCount` fences the orchestrator's writes
-   (the run's when the World gives none). The read stops early once it holds
-   as many events as the run's ceiling (see Event ceiling).
+   together. The first page's `snapshot.inBandCount` fences the
+   orchestrator's writes (the run's when the World gives none). The read
+   stops early once it holds as many events as the run's ceiling (see Event
+   ceiling).
 3. Check the run's deployment (see Deployment affinity), before the
    orchestrator writes anything. Then fail a run whose read stopped at its
    ceiling.

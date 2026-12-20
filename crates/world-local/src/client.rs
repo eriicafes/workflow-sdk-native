@@ -9,14 +9,14 @@ use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params, params_from_iter};
 use workflow_native_protocol::client::{
     ClientCall, ClientResult, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
-    DeleteRunDataResult, EventLogSnapshot, EventsPage, Page, Pagination, ResolveData,
-    RunsListInput, SortOrder, StreamChunk, StreamChunksPage, StreamInfo, StreamsGetChunksInput,
+    DeleteRunDataResult, Page, Pagination, ResolveData, RunsListInput, SortOrder, StreamChunk,
+    StreamChunksPage, StreamInfo, StreamsGetChunksInput,
 };
 use workflow_native_protocol::entities::{AttributeChange, Hook, Run, Step};
 use workflow_native_protocol::event::Event;
 use workflow_native_protocol::payload::Payload;
 use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::WorldError;
+use workflow_native_protocol::world::{EventLogSnapshot, EventsListInput, EventsPage, WorldError};
 
 use crate::events;
 use crate::store::{self, Store, StoreResult};
@@ -107,41 +107,6 @@ impl LocalWorld {
                 }
                 set_entity_cursor(&mut page, |step| (step.created_at, &step.step_id.0));
                 Ok(ClientResult::Steps(page))
-            }
-            ClientCall::EventsList(input) => {
-                check_id("runId", &input.run_id.0)?;
-                let store = self.store();
-                // Read before the page: a load that follows its cursor to
-                // the end sees every in-band write this count stands for.
-                let row = store
-                    .get_run_any_tag(&input.run_id.0)
-                    .map_err(store_error)?;
-                let snapshot = EventLogSnapshot {
-                    event_count: row.as_ref().map_or(0, |row| row.seq),
-                    in_band_count: row
-                        .as_ref()
-                        .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
-                };
-                let pagination = &input.pagination;
-                let (mut data, has_more) = events::page(
-                    &store,
-                    &input.run_id.0,
-                    None,
-                    pagination.cursor.as_deref(),
-                    pagination.limit.unwrap_or(self.limits.max_events),
-                    pagination.sort_order == Some(SortOrder::Desc),
-                )
-                .map_err(fail_error)?;
-                strip_events(&mut data, input.resolve_data);
-                Ok(ClientResult::Events(EventsPage {
-                    cursor: data
-                        .last()
-                        .map(|event| events::event_cursor(&event.event_id)),
-                    data,
-                    has_more,
-                    snapshot: Some(snapshot),
-                    max_events: row.map(|row| events::max_events_for(&row.run, &self.limits)),
-                }))
             }
             ClientCall::EventsListByCorrelationId(input) => {
                 check_id("runId", &input.run_id.0)?;
@@ -268,6 +233,44 @@ impl LocalWorld {
         drop(insert);
         tx.commit()?;
         Ok(())
+    }
+
+    /// `events.list`: a page of a run's events, with the log's counts as of
+    /// the read.
+    pub(crate) fn list_events(&self, input: EventsListInput) -> Result<EventsPage, WorldError> {
+        check_id("runId", &input.run_id.0)?;
+        let store = self.store();
+        // Read before the page: a load that follows its cursor to
+        // the end sees every in-band write this count stands for.
+        let row = store
+            .get_run_any_tag(&input.run_id.0)
+            .map_err(store_error)?;
+        let snapshot = EventLogSnapshot {
+            event_count: row.as_ref().map_or(0, |row| row.seq),
+            in_band_count: row
+                .as_ref()
+                .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
+        };
+        let pagination = &input.pagination;
+        let (mut data, has_more) = events::page(
+            &store,
+            &input.run_id.0,
+            None,
+            pagination.cursor.as_deref(),
+            pagination.limit.unwrap_or(self.limits.max_events),
+            pagination.sort_order == Some(SortOrder::Desc),
+        )
+        .map_err(fail_error)?;
+        strip_events(&mut data, input.resolve_data);
+        Ok(EventsPage {
+            cursor: data
+                .last()
+                .map(|event| events::event_cursor(&event.event_id)),
+            data,
+            has_more,
+            snapshot: Some(snapshot),
+            max_events: row.map(|row| events::max_events_for(&row.run, &self.limits)),
+        })
     }
 
     /// `streams.close`: ends a stream that is not ended.

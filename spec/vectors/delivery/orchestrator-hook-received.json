@@ -182,7 +182,11 @@
                     "resumeId": "res_2"
                   }
                 ],
-                "inBandCount": 6
+                "hasMore": false,
+                "snapshot": {
+                  "eventCount": 6,
+                  "inBandCount": 6
+                }
               }
             }
           }

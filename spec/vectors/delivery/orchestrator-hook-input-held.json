@@ -163,7 +163,11 @@
                     "resumeId": "01JQ8Z5K9M4N5P6Q7R8S9T0RES"
                   }
                 ],
-                "inBandCount": 4
+                "hasMore": false,
+                "snapshot": {
+                  "eventCount": 4,
+                  "inBandCount": 4
+                }
               }
             }
           }

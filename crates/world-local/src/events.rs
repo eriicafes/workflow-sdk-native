@@ -20,7 +20,7 @@ use workflow_native_protocol::event::{
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
 use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{EventPage, LockHandoff, WorldError};
+use workflow_native_protocol::world::{LockHandoff, WorldError};
 use workflow_native_protocol::{SPEC_VERSION_LOCKS, SPEC_VERSION_RATE_LIMITS};
 
 use crate::errors;
@@ -154,35 +154,6 @@ pub(crate) fn create(
     }
     report_skipped(ctx, &mut created, params)?;
     Ok(created)
-}
-
-/// Reads a page of a run's log in order, as `events.list` does.
-pub(crate) fn list(
-    store: &Store<'_>,
-    limits: &Limits,
-    run_id: &str,
-    cursor: Option<&str>,
-    limit: Option<u32>,
-) -> std::result::Result<EventPage, Fail> {
-    check_id("runId", run_id)?;
-    let row = store.get_run_any_tag(run_id)?;
-    let limit = limit.unwrap_or(limits.max_events);
-    let (data, has_more) = page(store, run_id, None, cursor, limit, false)?;
-    let cursor = has_more
-        .then(|| {
-            data.last()
-                .map(|event: &Event| event_cursor(&event.event_id))
-        })
-        .flatten();
-    Ok(EventPage {
-        data,
-        cursor,
-        in_band_count: Some(
-            row.as_ref()
-                .map_or(IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
-        ),
-        max_events: row.map(|row| max_events_for(&row.run, limits)),
-    })
 }
 
 /// `Store.listEvents` with its byte cap: up to `limit` events after the

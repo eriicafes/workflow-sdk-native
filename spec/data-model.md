@@ -250,13 +250,14 @@ on hooks) are dropped. The calls map as follows:
   options of `events.create` are the SDK's create params (`eventCount`,
   `resumeId`, `resumePayloadDigest`, `afterStepBody`, `stepCreatedAt`).
 - `inBandCount` on a write is the SDK's `inBand: true` with
-  `expectedSeqInBand`. A page's `inBandCount` is its `snapshot.seqInBand`.
-  The SDK's runs and write results carry no count: an accepted in-band
-  write's is the expected count plus one, and otherwise the adapter reads
-  it from the snapshot of a one-event `events.list`.
-- `events.list` reads the log in ascending order; the page's `cursor` is set
-  only when it has more. `events.create` asks for no preload
-  (`skipPreload`), so a `run_started` answers no events.
+  `expectedSeqInBand`. A page's `snapshot` is the SDK's, with `seq` as
+  `eventCount` and `seqInBand` as `inBandCount`. The SDK's runs and write
+  results carry no count: an accepted in-band write's is the expected count
+  plus one, and otherwise the adapter reads it from the snapshot of a
+  one-event `events.list`.
+- `events.list` reads the log in ascending order unless its pagination asks
+  for `desc`. `events.create` asks for no preload (`skipPreload`), so a
+  `run_started` answers no events.
 - `events.createRun` is a `run_created` event, or a `run_started` with the
   run's data when `fromRunStarted`, at the spec version the caller gives.
 - The SDK answers a `run_started` of a running run with the run and no
@@ -291,7 +292,7 @@ otherwise. A `retryAfter` in seconds becomes milliseconds, and a
 does: `ClientCall`, answered with a `ClientResult` or a `WorldError`. They
 are the rest of `@workflow/world`'s World interface, under its method names:
 `runs.list`, `runs.setAttributes`, `runs.deleteDataMany`, `steps.get`,
-`steps.list`, `events.list`, `events.listByCorrelationId`, `hooks.get`,
+`steps.list`, `events.listByCorrelationId`, `hooks.get`,
 `hooks.list`, `streams.close`, `streams.getChunks`, `streams.getInfo`,
 `streams.list` and the `analytics.*` reads. `runs.waitForTerminalStatus`
 and `analytics.usage.getRun` are left out. Each follows the SDK's method:
@@ -303,8 +304,6 @@ and `analytics.usage.getRun` are left out. Each follows the SDK's method:
 - `resolveData` `none` leaves payloads out: a run's and a step's input and
   output, a hook's metadata, and each event's payload field as the SDK's
   `stripEventDataRefs` strips it. An event keeps its other data.
-- `events.list` answers the log's counts as of the read in `snapshot`
-  (`eventCount`, `inBandCount`) when the World reports them.
 - `streams.getChunks` reads after a `cursor`, or from `startIndex` when
   there is none, negative to count back from the end. `wait` asks a World
   that can hold a read to wait, at most 30 seconds, for a chunk while there

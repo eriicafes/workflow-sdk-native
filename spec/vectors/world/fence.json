@@ -318,7 +318,12 @@
                 "eventType": "step_completed"
               }
             ],
-            "inBandCount": 3
+            "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000005",
+            "snapshot": {
+              "eventCount": 5,
+              "inBandCount": 3
+            }
           }
         }
       }

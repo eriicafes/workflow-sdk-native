@@ -12,7 +12,7 @@ use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::QueueResult;
 use workflow_native_core::protocol::world::{
-    Capabilities, EventBatchResult, EventPage, EventResult, Features, Spec, WorldCall, WorldError,
+    Capabilities, EventBatchResult, EventResult, Features, Spec, WorldCall, WorldError,
     WorldErrorCode, WorldResult,
 };
 
@@ -151,40 +151,8 @@ impl RemoteWorld {
                 Ok(WorldResult::Run(Box::new(read(fill_run(output))?)))
             }
             WorldCall::EventsList(input) => {
-                let mut pagination = map(Vec::new());
-                if let Some(cursor) = input.cursor {
-                    set(&mut pagination, "cursor", Value::Text(cursor));
-                }
-                if let Some(limit) = input.limit {
-                    set(&mut pagination, "limit", int(i64::from(limit)));
-                }
-                let input = map(vec![
-                    ("runId", Value::Text(input.run_id.0)),
-                    ("pagination", pagination),
-                ]);
-                let mut output = fill_page(self.rpc("events.list", input).await?, fill_event);
-                let has_more = flag(&output, "hasMore");
-                let snapshot = take(&mut output, "snapshot");
-                let mut page: EventPage = read(map(vec![
-                    (
-                        "data",
-                        get(&output, "data")
-                            .cloned()
-                            .unwrap_or(Value::Array(vec![])),
-                    ),
-                    (
-                        "maxEvents",
-                        get(&output, "maxEvents").cloned().unwrap_or(Value::Null),
-                    ),
-                ]))?;
-                page.cursor = text(&output, "cursor")
-                    .filter(|cursor| has_more && !cursor.is_empty())
-                    .map(str::to_owned);
-                page.in_band_count = snapshot
-                    .as_ref()
-                    .and_then(|snapshot| integer(snapshot, "inBandCount"))
-                    .map(|count| count as u64);
-                Ok(WorldResult::Events(page))
+                let output = self.rpc("events.list", to_wire(&input)).await?;
+                Ok(WorldResult::Events(read(fill_page(output, fill_event))?))
             }
             WorldCall::EventsGet { run_id, event_id } => {
                 let input = map(vec![
@@ -569,7 +537,6 @@ fn client_result(call: &ClientCall, output: Value) -> Result<ClientResult, World
         ClientCall::RunsDeleteDataMany(_) => ClientResult::DeletedData(read(output)?),
         ClientCall::StepsGet(_) => ClientResult::Step(Box::new(read(fill_step(output))?)),
         ClientCall::StepsList(_) => ClientResult::Steps(read(fill_page(output, fill_step))?),
-        ClientCall::EventsList(_) => ClientResult::Events(read(fill_page(output, fill_event))?),
         ClientCall::EventsListByCorrelationId(_) => {
             ClientResult::CorrelatedEvents(read(fill_page(output, fill_event))?)
         }

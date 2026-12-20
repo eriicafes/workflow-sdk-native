@@ -16,6 +16,7 @@ use crate::delivery::{
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::ErrorRecord;
+use crate::protocol::client::Pagination;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     Event, EventKind, NewEvent, RunFailedData, StepResultData, StepStartedData,
@@ -235,7 +236,9 @@ impl StepDelivery {
                     _ => return retry("events.list returned no events"),
                 };
                 self.events.extend(page.data);
-                if let Some(cursor) = page.cursor {
+                if page.has_more
+                    && let Some(cursor) = page.cursor
+                {
                     self.state = State::ReadLog { then };
                     return Action::Effects(vec![self.list_events(Some(cursor))]);
                 }
@@ -841,8 +844,11 @@ impl StepDelivery {
     fn list_events(&self, cursor: Option<String>) -> WorldCall {
         WorldCall::EventsList(EventsListInput {
             run_id: self.message.run_id.clone(),
-            cursor,
-            limit: None,
+            pagination: Pagination {
+                cursor,
+                ..Pagination::default()
+            },
+            ..EventsListInput::default()
         })
     }
 

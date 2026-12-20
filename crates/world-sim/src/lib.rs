@@ -30,8 +30,8 @@ use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
 use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
-    Capabilities, EventPage, EventResult, EventsCreateInput, EventsCreateRunInput, EventsListInput,
-    WorldCall, WorldError, WorldResult,
+    Capabilities, EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateRunInput,
+    EventsListInput, EventsPage, WorldCall, WorldError, WorldResult,
 };
 
 use errors::status_name;
@@ -757,34 +757,29 @@ impl SimWorld {
         }
     }
 
-    /// Reads a page of a run's events, ordered by creation time and ID.
-    fn list(&self, input: EventsListInput) -> EventPage {
+    /// Reads a page of a run's events, with the log's counts as of the read.
+    fn list(&self, input: EventsListInput) -> EventsPage {
         // Read before the page, so a load that follows its cursor to the end
         // covers every in-band write this count stands for.
-        let in_band_count = self.read_seq_in_band(&input.run_id);
-        let mut events: Vec<&Event> = self.events_for(&input.run_id).collect();
-        events.sort_by(|a, b| (a.created_at, &a.event_id).cmp(&(b.created_at, &b.event_id)));
-        if let Some(cursor) = &input.cursor {
-            let (time, id) = cursor::decode(cursor);
-            events.retain(|event| match time {
-                None => false,
-                Some(time) if event.created_at == time => {
-                    id.is_some_and(|id| event.event_id.as_str() > id)
-                }
-                Some(time) => event.created_at > time,
-            });
+        let snapshot = EventLogSnapshot {
+            event_count: self.events_for(&input.run_id).count() as u64,
+            in_band_count: self.read_seq_in_band(&input.run_id),
+        };
+        let events = self.events_for(&input.run_id).cloned().collect();
+        let mut page = client::paginate(
+            events,
+            &input.pagination,
+            workflow_native_protocol::client::SortOrder::Asc,
+            client::event_key,
+        );
+        if input.resolve_data.is_none() {
+            page.data.iter_mut().for_each(Event::strip_data);
         }
-        let limit = input.limit.unwrap_or(DEFAULT_PAGE_LIMIT) as usize;
-        let has_more = events.len() > limit;
-        events.truncate(limit);
-        let cursor = has_more.then(|| {
-            let last = events.last().expect("a page with more has events");
-            cursor::encode(last.created_at, last.event_id.as_str())
-        });
-        EventPage {
-            data: events.into_iter().cloned().collect(),
-            cursor,
-            in_band_count: Some(in_band_count),
+        EventsPage {
+            data: page.data,
+            cursor: page.cursor,
+            has_more: page.has_more,
+            snapshot: Some(snapshot),
             max_events: None,
         }
     }

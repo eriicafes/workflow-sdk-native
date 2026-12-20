@@ -834,10 +834,7 @@ export type ClientCall = {
   input: StepsListInput;
   method: "steps.list";
 } | {
-  input: EventsListQuery;
-  method: "events.list";
-} | {
-  input: EventsByCorrelationQuery;
+  input: EventsListByCorrelationIdInput;
   method: "events.listByCorrelationId";
 } | {
   input: HooksGetInput;
@@ -911,8 +908,6 @@ export type ClientResult = {
   step: Step;
 } | {
   steps: StepList;
-} | {
-  events: EventsPage;
 } | {
   correlatedEvents: EventList;
 } | {
@@ -1537,29 +1532,6 @@ export type EventLogSnapshot = {
 };
 
 /**
- * A page of events.
- */
-export type EventPage = {
-  /**
-   * Continues with the next page; `None` on the last.
-   */
-  cursor?: string | null;
-  /**
-   * The events, in log order.
-   */
-  data: Event[];
-  /**
-   * The run's in-band count as of the read, which covers every event the
-   * page returns. An orchestrator fences its writes with the first page's.
-   */
-  inBandCount?: number | null;
-  /**
-   * The most events the World lets the run record, when it reports it.
-   */
-  maxEvents?: number | null;
-};
-
-/**
  * The result of appending one event.
  */
 export type EventResult = {
@@ -1622,28 +1594,6 @@ export type EventResult = {
  * The kind of an event.
  */
 export type EventType = "run_created" | "run_started" | "run_completed" | "run_failed" | "run_cancelled" | "attr_set" | "step_created" | "step_started" | "step_completed" | "step_failed" | "step_retrying" | "hook_created" | "hook_received" | "hook_disposed" | "hook_conflict" | "wait_created" | "wait_completed" | "noop" | "rate_created" | "rate_acquired" | "rate_failed" | "lock_created" | "lock_acquired" | "lock_released" | "lock_failed";
-
-/**
- * The arguments of `events.listByCorrelationId`.
- */
-export type EventsByCorrelationQuery = {
-  /**
-   * The step, hook or wait.
-   */
-  correlationId: string;
-  /**
-   * The page to read.
-   */
-  pagination?: Pagination;
-  /**
-   * Whether the events carry their payloads.
-   */
-  resolveData?: ResolveData;
-  /**
-   * The run the correlation ID belongs to.
-   */
-  runId: RunId;
-};
 
 /**
  * The arguments of `events.createBatch`.
@@ -1770,27 +1720,31 @@ export type EventsCreateRunInput = {
 };
 
 /**
- * The arguments of `events.list`.
+ * The arguments of `events.listByCorrelationId`.
  */
-export type EventsListInput = {
+export type EventsListByCorrelationIdInput = {
   /**
-   * Continues after the page that returned it.
+   * The step, hook or wait.
    */
-  cursor?: string | null;
+  correlationId: string;
   /**
-   * The most events to return; the World's default when unset.
+   * The page to read.
    */
-  limit?: number | null;
+  pagination?: Pagination;
   /**
-   * The run.
+   * Whether the events carry their payloads.
+   */
+  resolveData?: ResolveData;
+  /**
+   * The run the correlation ID belongs to.
    */
   runId: RunId;
 };
 
 /**
- * The arguments of the client's `events.list`.
+ * The arguments of `events.list`.
  */
-export type EventsListQuery = {
+export type EventsListInput = {
   /**
    * The page to read. Without a limit, the World's own.
    */
@@ -4403,7 +4357,7 @@ export type WorldErrorCode = "not_found" | "invalid_argument" | "conflict" | "ca
 export type WorldResult = {
   run: Run;
 } | {
-  events: EventPage;
+  events: EventsPage;
 } | {
   event: EventResult;
 } | {

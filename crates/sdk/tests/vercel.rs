@@ -718,11 +718,15 @@ fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpResponse
 fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     let input = EventsListInput {
         run_id: RunId(run.to_owned()),
-        cursor: request.query.get("cursor").cloned(),
-        limit: request
-            .query
-            .get("limit")
-            .map(|limit| limit.parse().unwrap()),
+        pagination: workflow_native_core::protocol::client::Pagination {
+            cursor: request.query.get("cursor").cloned(),
+            limit: request
+                .query
+                .get("limit")
+                .map(|limit| limit.parse().unwrap()),
+            ..Default::default()
+        },
+        ..Default::default()
     };
     let page = match lock(&state.store).call(now(), WorldCall::EventsList(input)) {
         Ok(WorldResult::Events(page)) => page,
@@ -733,19 +737,19 @@ fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     for event in &page.data {
         frame(&Value::serialized(event).unwrap(), &[], &mut body);
     }
-    let count = page.in_band_count.unwrap_or_default();
+    let snapshot = page.snapshot.unwrap_or_default();
     let mut end = vec![
         ("_end", Value::Bool(true)),
-        ("hasMore", Value::Bool(page.cursor.is_some())),
+        ("hasMore", Value::Bool(page.has_more)),
         (
             "snapshot",
             map(vec![
-                ("seq", Value::Integer(count.into())),
-                ("seqInBand", Value::Integer(count.into())),
+                ("seq", Value::Integer(snapshot.event_count.into())),
+                ("seqInBand", Value::Integer(snapshot.in_band_count.into())),
             ]),
         ),
     ];
-    if let Some(cursor) = page.cursor {
+    if let Some(cursor) = page.cursor.filter(|_| page.has_more) {
         end.push(("next", Value::Text(cursor)));
     }
     frame(&map(end), &[], &mut body);

@@ -144,7 +144,11 @@
                     "specVersion": 9
                   }
                 ],
-                "inBandCount": 3
+                "hasMore": false,
+                "snapshot": {
+                  "eventCount": 3,
+                  "inBandCount": 3
+                }
               }
             }
           }
@@ -278,7 +282,11 @@
                     "specVersion": 9
                   }
                 ],
-                "inBandCount": 3
+                "hasMore": false,
+                "snapshot": {
+                  "eventCount": 3,
+                  "inBandCount": 3
+                }
               }
             }
           }

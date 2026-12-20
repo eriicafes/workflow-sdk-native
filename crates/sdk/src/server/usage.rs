@@ -3,8 +3,7 @@
 
 use ciborium::value::Value;
 use workflow_native_core::protocol::client::{
-    ClientCall, ClientResult, EventsListQuery, Pagination, ResolveData, RunRef,
-    StreamsGetChunksInput,
+    ClientCall, ClientResult, Pagination, ResolveData, RunRef, StreamsGetChunksInput,
 };
 use workflow_native_core::protocol::event::{Event, EventKind};
 use workflow_native_core::protocol::ids::RunId;
@@ -25,7 +24,7 @@ pub(crate) async fn run_usage(world: &dyn World, run_id: &RunId) -> Result<Value
     let mut counts = Counts::default();
     let mut cursor = None;
     loop {
-        let call = ClientCall::EventsList(EventsListQuery {
+        let call = WorldCall::EventsList(workflow_native_core::protocol::world::EventsListInput {
             run_id: run_id.clone(),
             pagination: Pagination {
                 cursor: cursor.take(),
@@ -33,9 +32,9 @@ pub(crate) async fn run_usage(world: &dyn World, run_id: &RunId) -> Result<Value
             },
             resolve_data: ResolveData::All,
         });
-        let page = match world.client_call(call).await.map_err(read_failed)? {
-            ClientResult::Events(page) => page,
-            _ => return Err(read_failed(unexpected_client("events.list"))),
+        let page = match world.call(call).await.map_err(read_failed)? {
+            WorldResult::Events(page) => page,
+            other => return Err(read_failed(unexpected("events.list", &other))),
         };
         for event in &page.data {
             counts.add(event);

@@ -28,7 +28,8 @@ pub enum WorldCall {
         #[serde(rename = "runId")]
         run_id: RunId,
     },
-    /// Reads a page of a run's events in log order.
+    /// Lists a run's events, in log order unless the pagination says
+    /// otherwise.
     #[serde(rename = "events.list")]
     EventsList(EventsListInput),
     /// Reads one event of a run, with its data.
@@ -103,18 +104,18 @@ impl WorldCall {
 }
 
 /// The arguments of `events.list`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsListInput {
     /// The run.
     pub run_id: RunId,
-    /// Continues after the page that returned it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-    /// The most events to return; the World's default when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u32>,
+    /// The page to read. Without a limit, the World's own.
+    #[serde(default, skip_serializing_if = "crate::client::is_first_page")]
+    pub pagination: crate::client::Pagination,
+    /// Whether the events carry their payloads.
+    #[serde(default, skip_serializing_if = "crate::client::is_all")]
+    pub resolve_data: crate::client::ResolveData,
 }
 
 /// The arguments of `events.createRun`.
@@ -202,7 +203,7 @@ pub enum WorldResult {
     /// The result of `runs.get`.
     Run(Box<Run>),
     /// The result of `events.list`.
-    Events(EventPage),
+    Events(EventsPage),
     /// The result of `events.create`, `events.createRun` and `events.get`.
     Event(Box<EventResult>),
     /// The result of `events.createBatch`: one result per event.
@@ -227,23 +228,36 @@ pub enum WorldResult {
     Done,
 }
 
-/// A page of events.
+/// A page of a run's events, with the log's counts as of the read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct EventPage {
-    /// The events, in log order.
+pub struct EventsPage {
+    /// The events.
     pub data: Vec<Event>,
-    /// Continues with the next page; `None` on the last.
+    /// Continues with the next page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
-    /// The run's in-band count as of the read, which covers every event the
-    /// page returns. An orchestrator fences its writes with the first page's.
+    /// Reports that more events follow.
+    pub has_more: bool,
+    /// The log's counts as of the read, from a World that fences in-band
+    /// writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub in_band_count: Option<u64>,
+    pub snapshot: Option<EventLogSnapshot>,
     /// The most events the World lets the run record, when it reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_events: Option<u32>,
+}
+
+/// A run's log counts as of a read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EventLogSnapshot {
+    /// The slots the log holds.
+    pub event_count: u64,
+    /// The slots in-band writers have allocated.
+    pub in_band_count: u64,
 }
 
 /// The result of appending one event.

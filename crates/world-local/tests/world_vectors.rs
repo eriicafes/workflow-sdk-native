@@ -191,7 +191,8 @@ fn diverges(vector: &str, call: usize) -> Option<&'static str> {
 }
 
 /// Removes what the two report differently, `maxEvents`, which world-local
-/// reports on more answers, and a resume's `resumeId` on its event, and
+/// reports on more answers, a page's cursor, which each store writes its own
+/// way, and a resume's `resumeId` on its event, and
 /// writes world-local's wait IDs, `{runId}-{correlationId}`, as world-sim's
 /// `{runId}:{correlationId}`.
 fn normalize(value: &mut Value) {
@@ -199,6 +200,7 @@ fn normalize(value: &mut Value) {
         Value::Object(fields) => {
             fields.remove("maxEvents");
             fields.remove("resumeId");
+            fields.remove("cursor");
             if let (Some(Value::String(wait_id)), Some(Value::String(run_id))) =
                 (fields.get("waitId"), fields.get("runId"))
                 && let Some(rest) = wait_id.strip_prefix(&format!("{run_id}-"))

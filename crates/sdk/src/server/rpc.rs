@@ -169,7 +169,16 @@ impl Server {
                     other => Err(unexpected("events.get", &other)),
                 }
             }
-            "events.list" | "events.listByCorrelationId" | "hooks.list" => {
+            "events.list" => {
+                let mut input = incoming(input, None);
+                drop_empty(&mut input, &["runId"]);
+                let input = decode(list_input(input))?;
+                match world.call(WorldCall::EventsList(input)).await? {
+                    WorldResult::Events(page) => Ok(to_wire(&page)),
+                    other => Err(unexpected("events.list", &other)),
+                }
+            }
+            "events.listByCorrelationId" | "hooks.list" => {
                 let mut input = incoming(input, None);
                 drop_empty(&mut input, &["runId"]);
                 self.client_call(method, input).await
@@ -327,12 +336,8 @@ impl Server {
     }
 
     /// Makes a client call from its RPC input, and answers its result.
-    async fn client_call(&self, method: &str, mut input: Value) -> Result<Value, Failure> {
-        if let Some(mut pagination) = take(&mut input, "pagination") {
-            drop_empty(&mut pagination, &["cursor", "limit", "sortOrder"]);
-            set(&mut input, "pagination", pagination);
-        }
-        drop_empty(&mut input, &["resolveData"]);
+    async fn client_call(&self, method: &str, input: Value) -> Result<Value, Failure> {
+        let input = list_input(input);
         let call: ClientCall = decode(map(vec![
             ("method", Value::Text(method.to_owned())),
             ("input", input),
@@ -602,7 +607,7 @@ impl Server {
         let mut cursor = None;
         loop {
             let call =
-                ClientCall::EventsList(workflow_native_core::protocol::client::EventsListQuery {
+                WorldCall::EventsList(workflow_native_core::protocol::world::EventsListInput {
                     run_id: run_id.clone(),
                     pagination: workflow_native_core::protocol::client::Pagination {
                         cursor: cursor.take(),
@@ -610,8 +615,8 @@ impl Server {
                     },
                     resolve_data: workflow_native_core::protocol::client::ResolveData::None,
                 });
-            let page = match self.world.client_call(call).await? {
-                ClientResult::Events(page) => page,
+            let page = match self.world.call(call).await? {
+                WorldResult::Events(page) => page,
                 _ => {
                     return Err(world_error(
                         WorldErrorCode::Internal,
@@ -726,7 +731,6 @@ fn client_output(result: ClientResult) -> Value {
         ClientResult::DeletedData(result) => to_wire(&result),
         ClientResult::Step(step) => to_wire(&step),
         ClientResult::Steps(page) => to_wire(&page),
-        ClientResult::Events(page) => to_wire(&page),
         ClientResult::CorrelatedEvents(page) => to_wire(&page),
         ClientResult::Hook(hook) => to_wire(&hook),
         ClientResult::Hooks(page) => to_wire(&page),
@@ -904,4 +908,14 @@ impl IntoError for WorldErrorCode {
             ..world_error(self, message)
         }
     }
+}
+
+/// Drops a list call's empty pagination fields and `resolveData`.
+fn list_input(mut input: Value) -> Value {
+    if let Some(mut pagination) = take(&mut input, "pagination") {
+        drop_empty(&mut pagination, &["cursor", "limit", "sortOrder"]);
+        set(&mut input, "pagination", pagination);
+    }
+    drop_empty(&mut input, &["resolveData"]);
+    input
 }

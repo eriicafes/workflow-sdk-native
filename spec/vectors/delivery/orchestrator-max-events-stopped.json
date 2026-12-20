@@ -132,7 +132,11 @@
                   }
                 ],
                 "cursor": "p1",
-                "inBandCount": 2,
+                "hasMore": true,
+                "snapshot": {
+                  "eventCount": 2,
+                  "inBandCount": 2
+                },
                 "maxEvents": 2
               }
             }

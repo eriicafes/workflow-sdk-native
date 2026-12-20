@@ -183,7 +183,12 @@
                 "eventType": "run_started"
               }
             ],
-            "inBandCount": 2
+            "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000002",
+            "snapshot": {
+              "eventCount": 2,
+              "inBandCount": 2
+            }
           }
         }
       }

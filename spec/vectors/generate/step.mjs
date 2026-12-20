@@ -71,9 +71,20 @@ class Vector {
 }
 
 const SDK_SOURCE = '@workflow/core 5.13.0 runtime/spec9/step-handler.js > handleStepMessage';
+
+// An `events.list` page: more follows while it has a cursor, and the log's
+// counts are its in-band count.
+const eventsPage = ({ data, cursor, inBandCount, maxEvents }) => ({
+  data,
+  ...(cursor ? { cursor } : {}),
+  hasMore: Boolean(cursor),
+  ...(inBandCount !== undefined ? { snapshot: { eventCount: inBandCount, inBandCount } } : {}),
+  ...(maxEvents !== undefined ? { maxEvents } : {}),
+});
+
 const call = {
   runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID } }),
-  list: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, ...(cursor ? { cursor } : {}) } }),
+  list: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, ...(cursor ? { pagination: { cursor } } : {}) } }),
   key: () => ({ method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId: '' } }),
   get: (eventId) => ({ method: 'events.get', input: { runId: RUN_ID, eventId } }),
   create: (eventType, data, options = {}) => ({ method: 'events.create', input: { runId: RUN_ID, event: { eventType, data, correlationId: STEP_ID, specVersion: 9 }, options } }),
@@ -87,7 +98,7 @@ const readRunAndLog = (v, events) => {
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run() }));
   const [list, key] = v.effects(call.list(), call.key());
-  v.reply(list, ok({ events: { data: events } })).reply(key, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: events }) })).reply(key, ok({ encryptionKey: null }));
 };
 // Reads the step's creation for its input, with the run's key when the
 // delivery has not read it.
@@ -320,10 +331,10 @@ const boom = await stepError(new Error('boom'));
   v.reply(get, ok({ run: run() }));
   const other = event('step_created', { stepName: 'ship', workflowName: WORKFLOW, input: b64('devl[[1],1]') }, CREATED - 50, 'step_01JQ8Z5K3MFYCPCM3H3DPQJ2AD');
   const [list, key] = v.effects(call.list(), call.key());
-  v.reply(list, ok({ events: { data: [other], cursor: 'page2' } })).reply(key, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: [other], cursor: 'page2' }) })).reply(key, ok({ encryptionKey: null }));
   const [list2] = v.effects(call.list('page2'));
   const creation = created();
-  v.reply(list2, ok({ events: { data: [creation] } }));
+  v.reply(list2, ok({ events: eventsPage({ data: [creation] }) }));
   readInput(v, creation, false);
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
   v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
@@ -379,7 +390,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run({ deploymentId: 'dpl_a' }) }));
   const [list, key] = v.effects(call.list(), { method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId: 'dpl_a' } });
-  v.reply(list, ok({ events: { data: [created(), event('run_completed', { output: b64('devl[1]') }, CREATED + 1, '')] } })).reply(key, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: [created(), event('run_completed', { output: b64('devl[1]') }, CREATED + 1, '')] }) })).reply(key, ok({ encryptionKey: null }));
   v.done({ type: 'ack' }).write(`${GUARD_SOURCE} (capabilities.deploymentAffinity)`);
 }
 
@@ -391,7 +402,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run() }));
   const [list, key] = v.effects(call.list(), call.key());
-  v.reply(list, ok({ events: { data: [creation] } })).reply(key, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: [creation] }) })).reply(key, ok({ encryptionKey: null }));
   readInput(v, creation, false);
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
   v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
@@ -431,7 +442,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const v = new Vector('step-retry-reads-log', "a retry's delivery reads the log before it runs, with the run's identity and input from its message",
     deliveryStart({ message: stepMessage(log[0], { runContext: context }), ...redelivery() }));
   const [list, key] = v.effects(call.list(), call.key());
-  v.reply(list, ok({ events: { data: log } })).reply(key, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: log }) })).reply(key, ok({ encryptionKey: null }));
   startAttempt(v, 2, {}, NOW + 5, CREATED + 10, { runStartedAt: RUN_STARTED, rootRunId: context.rootRunId });
   v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
@@ -448,7 +459,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const v = new Vector('step-inline-retry', "the first delivery of an inline step's retry reads the log, and the input from the step's inline start",
     deliveryStart({ message: { stepAttempt: 2, stepCreatedEventId: first.eventId, runContext: { deploymentId: '', specVersion: 9, startedAt: RUN_STARTED, rootRunId: RUN_ID } } }));
   const [list, key] = v.effects(call.list(), call.key());
-  v.reply(list, ok({ events: { data: log } })).reply(key, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: log }) })).reply(key, ok({ encryptionKey: null }));
   readInput(v, first, false);
   startAttempt(v, 2, {}, NOW + 5, CREATED, { runStartedAt: RUN_STARTED });
   v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
@@ -465,7 +476,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const v = new Vector('step-resent-reads-log', "a resent message's first delivery reads the log and finds the step finished",
     deliveryStart({ message: stepMessage(creation, { stepResent: true }) }));
   const [list, key] = v.effects(call.list(), call.key());
-  v.reply(list, ok({ events: { data: log } })).reply(key, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: log }) })).reply(key, ok({ encryptionKey: null }));
   wake(v);
   v.done({ type: 'ack' }).write(`${SDK_SOURCE} > readDeliveryDecision; runtime/spec9/step-delivery.js > stepDeliveryNeedsLogRead`);
 }

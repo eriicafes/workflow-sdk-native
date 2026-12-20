@@ -160,7 +160,7 @@ fn reads_retry_server_failures() {
 #[test]
 fn list_reads_frames() {
     let call = call(
-        json!({"method": "events.list", "input": {"runId": RUN, "cursor": "eid:evnt_1", "limit": 2}}),
+        json!({"method": "events.list", "input": {"runId": RUN, "pagination": {"cursor": "eid:evnt_1", "limit": 2}}}),
     );
     let mut operation = Operation::new(&config(), call);
     let request = sent(operation.start(NOW));
@@ -188,7 +188,7 @@ fn list_reads_frames() {
     };
     assert_eq!(page.data.len(), 1);
     assert_eq!(page.cursor.as_deref(), Some("eid:evnt_2"));
-    assert_eq!(page.in_band_count, Some(3));
+    assert_eq!(page.snapshot.map(|s| s.in_band_count), Some(3));
     assert_eq!(page.max_events, Some(25_000));
     let event = serde_json::to_value(&page.data[0]).unwrap();
     assert_eq!(event["data"]["input"], "ZGV2bA==");
@@ -223,7 +223,7 @@ fn full_log_resumes_a_cut_stream() {
     let ids: Vec<String> = page.data.iter().map(|e| e.event_id.to_string()).collect();
     assert_eq!(ids, ["evnt_1", "evnt_2"]);
     assert_eq!(page.cursor, None);
-    assert_eq!(page.in_band_count, Some(1));
+    assert_eq!(page.snapshot.map(|s| s.in_band_count), Some(1));
 }
 
 #[test]
@@ -597,23 +597,23 @@ fn runs_list_refuses_several_statuses() {
 }
 
 #[test]
-fn client_events_list_keeps_the_last_cursor() {
-    let call = client(json!({"method": "events.list", "input": {
+fn events_list_pages_in_its_order_without_data() {
+    let call = call(json!({"method": "events.list", "input": {
         "runId": RUN, "pagination": {"limit": 1, "sortOrder": "desc"}, "resolveData": "none",
     }}));
-    let mut operation = ClientOperation::new(&config(), call);
+    let mut operation = Operation::new(&config(), call);
     let request = sent(operation.start(NOW));
     assert_eq!(
         request.url,
         format!(
-            "https://api.vercel.com/v1/workflow/v4/runs/{RUN}/events?limit=1&sortOrder=desc&remoteRefBehavior=lazy"
+            "https://api.vercel.com/v1/workflow/v5/runs/{RUN}/events?limit=1&sortOrder=desc&remoteRefBehavior=lazy"
         )
     );
     let response = frames_response(
         &[(step_created_meta("evnt_2"), b"devl".to_vec())],
         &end(false, Some("eid:evnt_2"), Some((7, 3))),
     );
-    let Step::Done(Ok(ClientResult::Events(page))) = operation.receive(NOW, response) else {
+    let Step::Done(Ok(WorldResult::Events(page))) = operation.receive(NOW, response) else {
         panic!("expected a page");
     };
     assert_eq!(page.cursor.as_deref(), Some("eid:evnt_2"));

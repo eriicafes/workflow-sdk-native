@@ -119,7 +119,8 @@
                     "specVersion": 9
                   }
                 ],
-                "cursor": "page2"
+                "cursor": "page2",
+                "hasMore": true
               }
             }
           }
@@ -150,7 +151,9 @@
               "method": "events.list",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "cursor": "page2"
+                "pagination": {
+                  "cursor": "page2"
+                }
               }
             }
           }
@@ -180,7 +183,8 @@
                     "createdAt": 1742984105176,
                     "specVersion": 9
                   }
-                ]
+                ],
+                "hasMore": false
               }
             }
           }

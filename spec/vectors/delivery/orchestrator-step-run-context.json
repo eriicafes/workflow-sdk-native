@@ -127,7 +127,11 @@
                     "specVersion": 9
                   }
                 ],
-                "inBandCount": 1
+                "hasMore": false,
+                "snapshot": {
+                  "eventCount": 1,
+                  "inBandCount": 1
+                }
               }
             }
           }

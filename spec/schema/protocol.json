@@ -1386,27 +1386,10 @@
           "type": "object"
         },
         {
-          "description": "Lists a run's events, in log order unless the pagination says\notherwise.",
-          "properties": {
-            "input": {
-              "$ref": "#/$defs/EventsListQuery"
-            },
-            "method": {
-              "const": "events.list",
-              "type": "string"
-            }
-          },
-          "required": [
-            "method",
-            "input"
-          ],
-          "type": "object"
-        },
-        {
           "description": "Lists the events of one step, hook or wait of a run.",
           "properties": {
             "input": {
-              "$ref": "#/$defs/EventsByCorrelationQuery"
+              "$ref": "#/$defs/EventsListByCorrelationIdInput"
             },
             "method": {
               "const": "events.listByCorrelationId",
@@ -1812,19 +1795,6 @@
           },
           "required": [
             "steps"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "The result of `events.list`.",
-          "properties": {
-            "events": {
-              "$ref": "#/$defs/EventsPage"
-            }
-          },
-          "required": [
-            "events"
           ],
           "type": "object"
         },
@@ -3534,47 +3504,6 @@
       ],
       "type": "object"
     },
-    "EventPage": {
-      "description": "A page of events.",
-      "properties": {
-        "cursor": {
-          "description": "Continues with the next page; `None` on the last.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "data": {
-          "description": "The events, in log order.",
-          "items": {
-            "$ref": "#/$defs/Event"
-          },
-          "type": "array"
-        },
-        "inBandCount": {
-          "description": "The run's in-band count as of the read, which covers every event the\npage returns. An orchestrator fences its writes with the first page's.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "maxEvents": {
-          "description": "The most events the World lets the run record, when it reports it.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "data"
-      ],
-      "type": "object"
-    },
     "EventResult": {
       "description": "The result of appending one event.",
       "properties": {
@@ -3811,33 +3740,6 @@
         }
       ]
     },
-    "EventsByCorrelationQuery": {
-      "description": "The arguments of `events.listByCorrelationId`.",
-      "properties": {
-        "correlationId": {
-          "description": "The step, hook or wait.",
-          "type": "string"
-        },
-        "pagination": {
-          "$ref": "#/$defs/Pagination",
-          "default": {},
-          "description": "The page to read."
-        },
-        "resolveData": {
-          "$ref": "#/$defs/ResolveData",
-          "description": "Whether the events carry their payloads."
-        },
-        "runId": {
-          "$ref": "#/$defs/RunId",
-          "description": "The run the correlation ID belongs to."
-        }
-      },
-      "required": [
-        "runId",
-        "correlationId"
-      ],
-      "type": "object"
-    },
     "EventsCreateBatchInput": {
       "description": "The arguments of `events.createBatch`.",
       "properties": {
@@ -4017,41 +3919,38 @@
       ],
       "type": "object"
     },
-    "EventsListInput": {
-      "description": "The arguments of `events.list`.",
+    "EventsListByCorrelationIdInput": {
+      "description": "The arguments of `events.listByCorrelationId`.",
       "properties": {
-        "cursor": {
-          "description": "Continues after the page that returned it.",
-          "type": [
-            "string",
-            "null"
-          ]
+        "correlationId": {
+          "description": "The step, hook or wait.",
+          "type": "string"
         },
-        "limit": {
-          "description": "The most events to return; the World's default when unset.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "runId": {
-          "$ref": "#/$defs/RunId",
-          "description": "The run."
-        }
-      },
-      "required": [
-        "runId"
-      ],
-      "type": "object"
-    },
-    "EventsListQuery": {
-      "description": "The arguments of the client's `events.list`.",
-      "properties": {
         "pagination": {
           "$ref": "#/$defs/Pagination",
           "default": {},
+          "description": "The page to read."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the events carry their payloads."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run the correlation ID belongs to."
+        }
+      },
+      "required": [
+        "runId",
+        "correlationId"
+      ],
+      "type": "object"
+    },
+    "EventsListInput": {
+      "description": "The arguments of `events.list`.",
+      "properties": {
+        "pagination": {
+          "$ref": "#/$defs/Pagination",
           "description": "The page to read. Without a limit, the World's own."
         },
         "resolveData": {
@@ -8598,7 +8497,7 @@
           "type": "object"
         },
         {
-          "description": "Reads a page of a run's events in log order.",
+          "description": "Lists a run's events, in log order unless the pagination says\notherwise.",
           "properties": {
             "input": {
               "$ref": "#/$defs/EventsListInput"
@@ -8981,7 +8880,7 @@
           "description": "The result of `events.list`.",
           "properties": {
             "events": {
-              "$ref": "#/$defs/EventPage"
+              "$ref": "#/$defs/EventsPage"
             }
           },
           "required": [

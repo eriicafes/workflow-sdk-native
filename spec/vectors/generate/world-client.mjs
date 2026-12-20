@@ -75,10 +75,10 @@ scenario('events', 'a run\'s events are listed, and one correlation ID\'s', 'eve
   await w.create(OTHER_RUN, 'run_created', runData('order'), { inBand: false });
   await w.create(OTHER_RUN, 'run_started', null);
   await w.create(OTHER_RUN, 'step_created', { stepName: 'charge', input: bytes('devl[[7]]') }, { correlationId: 'step_1' });
-  await w.client('events.list', { runId: RUN });
-  await w.client('events.list', { runId: RUN, resolveData: 'none' });
-  const first = await w.client('events.list', { runId: RUN, pagination: { limit: 2, sortOrder: 'desc' } });
-  await w.client('events.list', { runId: RUN, pagination: { limit: 2, sortOrder: 'desc', cursor: first.ok.events.cursor } });
+  await w.call('events.list', { runId: RUN });
+  await w.call('events.list', { runId: RUN, resolveData: 'none' });
+  const first = await w.call('events.list', { runId: RUN, pagination: { limit: 2, sortOrder: 'desc' } });
+  await w.call('events.list', { runId: RUN, pagination: { limit: 2, sortOrder: 'desc', cursor: first.ok.events.cursor } });
   // world-sim matches a correlation ID across every run.
   await w.client('events.listByCorrelationId', { runId: RUN, correlationId: 'step_1' });
   await w.client('events.listByCorrelationId', { runId: RUN, correlationId: 'step_1', pagination: { limit: 1 }, resolveData: 'none' });
@@ -211,13 +211,6 @@ async function answer(store, streamer, { method, input }) {
     }
     case 'steps.list':
       return { steps: page(await store.steps.list(input), 'Step') };
-    case 'events.list': {
-      const result = await store.events.list(input);
-      const full = await store.events.list({ ...input, resolveData: 'all' });
-      const events = page(withData(result, full), 'Event');
-      events.snapshot = { eventCount: result.snapshot.seq, inBandCount: result.snapshot.seqInBand };
-      return { events };
-    }
     case 'events.listByCorrelationId': {
       const result = await store.events.listByCorrelationId(input);
       const full = await store.events.listByCorrelationId({ ...input, resolveData: 'all' });

@@ -118,14 +118,19 @@ async function answer(world, { method, input }, options) {
       return { run: toProtocol({ ...run, inBandCount: await inBandCount(world, input.runId) }, "Run") };
     }
     case "events.list": {
-      const page = await world.events.list({
-        runId: input.runId,
-        pagination: { sortOrder: "asc", cursor: input.cursor ?? undefined, limit: input.limit ?? undefined },
-        resolveData: "all",
-      });
-      const events = { data: page.data.map((event) => toProtocol(event, "Event")) };
-      if (page.hasMore) events.cursor = page.cursor;
-      if (page.snapshot) events.inBandCount = page.snapshot.seqInBand;
+      const pagination = { sortOrder: "asc", ...input.pagination };
+      const page = await world.events.list({ runId: input.runId, pagination, resolveData: input.resolveData ?? "all" });
+      let data = page.data;
+      if (input.resolveData === "none") {
+        // A stripped event that had data reads as one with empty data, as
+        // the SDK's own stripping leaves it.
+        const full = await world.events.list({ runId: input.runId, pagination, resolveData: "all" });
+        const hasData = new Set(full.data.filter((event) => "eventData" in event).map((event) => event.eventId));
+        data = data.map((event) => ("eventData" in event || !hasData.has(event.eventId) ? event : { ...event, eventData: {} }));
+      }
+      const events = { data: data.map((event) => toProtocol(event, "Event")), hasMore: page.hasMore === true };
+      if (page.cursor) events.cursor = page.cursor;
+      if (page.snapshot) events.snapshot = { eventCount: page.snapshot.seq, inBandCount: page.snapshot.seqInBand };
       if (typeof page.maxEvents === "number") events.maxEvents = page.maxEvents;
       return { events };
     }

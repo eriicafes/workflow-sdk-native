@@ -475,9 +475,6 @@ type ClientCall struct {
 	StepsGet *ClientCallStepsGet `cbor:"-"`
 	// Lists a run's steps.
 	StepsList *ClientCallStepsList `cbor:"-"`
-	// Lists a run's events, in log order unless the pagination says
-	// otherwise.
-	EventsList *ClientCallEventsList `cbor:"-"`
 	// Lists the events of one step, hook or wait of a run.
 	EventsListByCorrelationID *ClientCallEventsListByCorrelationID `cbor:"-"`
 	// Reads a hook.
@@ -550,11 +547,6 @@ func (u ClientCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*ClientCallStepsList
 		}{"steps.list", u.StepsList})
-	case u.EventsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallEventsList
-		}{"events.list", u.EventsList})
 	case u.EventsListByCorrelationID != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
@@ -682,9 +674,6 @@ func (u *ClientCall) UnmarshalCBOR(data []byte) error {
 	case "steps.list":
 		u.StepsList = new(ClientCallStepsList)
 		return decoding.Unmarshal(data, u.StepsList)
-	case "events.list":
-		u.EventsList = new(ClientCallEventsList)
-		return decoding.Unmarshal(data, u.EventsList)
 	case "events.listByCorrelationId":
 		u.EventsListByCorrelationID = new(ClientCallEventsListByCorrelationID)
 		return decoding.Unmarshal(data, u.EventsListByCorrelationID)
@@ -769,12 +758,8 @@ type ClientCallStepsList struct {
 	Input StepsListInput `cbor:"input"`
 }
 
-type ClientCallEventsList struct {
-	Input EventsListQuery `cbor:"input"`
-}
-
 type ClientCallEventsListByCorrelationID struct {
-	Input EventsByCorrelationQuery `cbor:"input"`
+	Input EventsListByCorrelationIDInput `cbor:"input"`
 }
 
 type ClientCallHooksGet struct {
@@ -866,8 +851,6 @@ type ClientResult struct {
 	Step *Step `cbor:"step,omitempty"`
 	// The result of `steps.list`.
 	Steps *StepList `cbor:"steps,omitempty"`
-	// The result of `events.list`.
-	Events *EventsPage `cbor:"events,omitempty"`
 	// The result of `events.listByCorrelationId`.
 	CorrelatedEvents *EventList `cbor:"correlatedEvents,omitempty"`
 	// The result of `hooks.get`.
@@ -1623,19 +1606,6 @@ type EventLogSnapshot struct {
 	InBandCount uint64 `cbor:"inBandCount"`
 }
 
-// EventPage is a page of events.
-type EventPage struct {
-	// The events, in log order.
-	Data []Event `cbor:"data"`
-	// Continues with the next page; `None` on the last.
-	Cursor *string `cbor:"cursor,omitempty"`
-	// The run's in-band count as of the read, which covers every event the
-	// page returns. An orchestrator fences its writes with the first page's.
-	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
-	// The most events the World lets the run record, when it reports it.
-	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
-}
-
 // EventResult is the result of appending one event.
 type EventResult struct {
 	// The appended event, or the one already admitted for the same write.
@@ -1730,18 +1700,6 @@ const (
 	EventTypeLockFailed EventType = "lock_failed"
 )
 
-// EventsByCorrelationQuery is the arguments of `events.listByCorrelationId`.
-type EventsByCorrelationQuery struct {
-	// The run the correlation ID belongs to.
-	RunID RunID `cbor:"runId"`
-	// The step, hook or wait.
-	CorrelationID string `cbor:"correlationId"`
-	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
-	// Whether the events carry their payloads.
-	ResolveData ResolveData `cbor:"resolveData,omitempty"`
-}
-
 // EventsCreateBatchInput is the arguments of `events.createBatch`.
 type EventsCreateBatchInput struct {
 	// The run.
@@ -1812,18 +1770,20 @@ type EventsCreateRunInput struct {
 	StartHook *StartHook `cbor:"startHook,omitempty"`
 }
 
-// EventsListInput is the arguments of `events.list`.
-type EventsListInput struct {
-	// The run.
+// EventsListByCorrelationIDInput is the arguments of `events.listByCorrelationId`.
+type EventsListByCorrelationIDInput struct {
+	// The run the correlation ID belongs to.
 	RunID RunID `cbor:"runId"`
-	// Continues after the page that returned it.
-	Cursor *string `cbor:"cursor,omitempty"`
-	// The most events to return; the World's default when unset.
-	Limit *uint32 `cbor:"limit,omitempty"`
+	// The step, hook or wait.
+	CorrelationID string `cbor:"correlationId"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
+	// Whether the events carry their payloads.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
 
-// EventsListQuery is the arguments of the client's `events.list`.
-type EventsListQuery struct {
+// EventsListInput is the arguments of `events.list`.
+type EventsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read. Without a limit, the World's own.
@@ -3681,7 +3641,8 @@ type WorkflowYieldStopped struct {
 type WorldCall struct {
 	// Reads a run.
 	RunsGet *WorldCallRunsGet `cbor:"-"`
-	// Reads a page of a run's events in log order.
+	// Lists a run's events, in log order unless the pagination says
+	// otherwise.
 	EventsList *WorldCallEventsList `cbor:"-"`
 	// Reads one event of a run, with its data.
 	EventsGet *WorldCallEventsGet `cbor:"-"`
@@ -3940,7 +3901,7 @@ type WorldResult struct {
 	// The result of `runs.get`.
 	Run *Run `cbor:"run,omitempty"`
 	// The result of `events.list`.
-	Events *EventPage `cbor:"events,omitempty"`
+	Events *EventsPage `cbor:"events,omitempty"`
 	// The result of `events.create`, `events.createRun` and `events.get`.
 	Event *EventResult `cbor:"event,omitempty"`
 	// The result of `events.createBatch`: one result per event.
@@ -4032,8 +3993,7 @@ var FieldKinds = map[string]map[string]string{
 	"ClientCallAnalyticsStepsList":                 {"input": "object:AnalyticsRunScopedInput"},
 	"ClientCallAnalyticsWaitsGet":                  {"input": "object:AnalyticsWaitRef"},
 	"ClientCallAnalyticsWaitsList":                 {"input": "object:AnalyticsWaitsListInput"},
-	"ClientCallEventsList":                         {"input": "object:EventsListQuery"},
-	"ClientCallEventsListByCorrelationID":          {"input": "object:EventsByCorrelationQuery"},
+	"ClientCallEventsListByCorrelationID":          {"input": "object:EventsListByCorrelationIDInput"},
 	"ClientCallHooksGet":                           {"input": "object:HooksGetInput"},
 	"ClientCallHooksList":                          {"input": "object:HooksListInput"},
 	"ClientCallRunsDeleteDataMany":                 {"input": "object:RunsDeleteDataInput"},
@@ -4055,14 +4015,13 @@ var FieldKinds = map[string]map[string]string{
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
-	"EventPage":                                    {"data": "array:object:Event"},
 	"EventResult":                                  {"event": "object:Event", "events": "array:object:Event", "hook": "object:Hook", "lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "run": "object:Run", "step": "object:Step", "wait": "object:Wait"},
-	"EventsByCorrelationQuery":                     {"pagination": "object:Pagination"},
 	"EventsCreateBatchInput":                       {"events": "array:object:NewEvent"},
 	"EventsCreateInput":                            {"event": "object:NewEvent", "options": "object:EventsCreateOptions"},
 	"EventsCreateOptions":                          {"stepCreatedAt": "time"},
 	"EventsCreateRunInput":                         {"input": "bytes", "startHook": "object:StartHook"},
-	"EventsListQuery":                              {"pagination": "object:Pagination"},
+	"EventsListByCorrelationIDInput":               {"pagination": "object:Pagination"},
+	"EventsListInput":                              {"pagination": "object:Pagination"},
 	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
 	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
 	"HookCreatedData":                              {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},

@@ -44,13 +44,9 @@ pub enum ClientCall {
     /// Lists a run's steps.
     #[serde(rename = "steps.list")]
     StepsList(StepsListInput),
-    /// Lists a run's events, in log order unless the pagination says
-    /// otherwise.
-    #[serde(rename = "events.list")]
-    EventsList(EventsListQuery),
     /// Lists the events of one step, hook or wait of a run.
     #[serde(rename = "events.listByCorrelationId")]
-    EventsListByCorrelationId(EventsByCorrelationQuery),
+    EventsListByCorrelationId(EventsListByCorrelationIdInput),
     /// Reads a hook.
     #[serde(rename = "hooks.get")]
     HooksGet(HooksGetInput),
@@ -121,7 +117,6 @@ impl ClientCall {
             Self::RunsDeleteDataMany(_) => "runs.deleteDataMany",
             Self::StepsGet(_) => "steps.get",
             Self::StepsList(_) => "steps.list",
-            Self::EventsList(_) => "events.list",
             Self::EventsListByCorrelationId(_) => "events.listByCorrelationId",
             Self::HooksGet(_) => "hooks.get",
             Self::HooksList(_) => "hooks.list",
@@ -278,26 +273,11 @@ pub struct StepsListInput {
     pub resolve_data: ResolveData,
 }
 
-/// The arguments of the client's `events.list`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct EventsListQuery {
-    /// The run.
-    pub run_id: RunId,
-    /// The page to read. Without a limit, the World's own.
-    #[serde(default)]
-    pub pagination: Pagination,
-    /// Whether the events carry their payloads.
-    #[serde(default, skip_serializing_if = "is_all")]
-    pub resolve_data: ResolveData,
-}
-
 /// The arguments of `events.listByCorrelationId`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct EventsByCorrelationQuery {
+pub struct EventsListByCorrelationIdInput {
     /// The run the correlation ID belongs to.
     pub run_id: RunId,
     /// The step, hook or wait.
@@ -549,8 +529,6 @@ pub enum ClientResult {
     Step(Box<Step>),
     /// The result of `steps.list`.
     Steps(Page<Step>),
-    /// The result of `events.list`.
-    Events(EventsPage),
     /// The result of `events.listByCorrelationId`.
     CorrelatedEvents(Page<Event>),
     /// The result of `hooks.get`.
@@ -639,38 +617,6 @@ pub struct PageInfo {
     pub max_window_start: Timestamp,
     /// Reports that a plan with a wider window is available.
     pub upgrade_available: bool,
-}
-
-/// A page of a run's events, with the log's counts as of the read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct EventsPage {
-    /// The events.
-    pub data: Vec<Event>,
-    /// Continues with the next page.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-    /// Reports that more events follow.
-    pub has_more: bool,
-    /// The log's counts as of the read, from a World that fences in-band
-    /// writes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot: Option<EventLogSnapshot>,
-    /// The most events the World lets the run record, when it reports it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_events: Option<u32>,
-}
-
-/// A run's log counts as of a read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct EventLogSnapshot {
-    /// The slots the log holds.
-    pub event_count: u64,
-    /// The slots in-band writers have allocated.
-    pub in_band_count: u64,
 }
 
 /// What `runs.deleteDataMany` did: a result per run, in the order asked,
@@ -1119,7 +1065,11 @@ impl Event {
     }
 }
 
-fn is_all(value: &ResolveData) -> bool {
+pub(crate) fn is_first_page(value: &Pagination) -> bool {
+    *value == Pagination::default()
+}
+
+pub(crate) fn is_all(value: &ResolveData) -> bool {
     *value == ResolveData::All
 }
 

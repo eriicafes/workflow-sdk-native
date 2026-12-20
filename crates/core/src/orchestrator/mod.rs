@@ -23,6 +23,7 @@ use crate::delivery::{
 };
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
+use crate::protocol::client::Pagination;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
     AttrSetData, Event, EventKind, LockAcquiredData, LockCreatedData, LockReleasedData, NewEvent,
@@ -497,8 +498,8 @@ impl OrchestratorDelivery {
                         _ => return retry("runs.encryptionKey returned no key"),
                     }
                 }
-                if first && let Some(count) = page.in_band_count {
-                    self.in_band = count;
+                if first && let Some(snapshot) = page.snapshot {
+                    self.in_band = snapshot.in_band_count;
                 }
                 if first {
                     self.stopped_at_limit = false;
@@ -514,9 +515,10 @@ impl OrchestratorDelivery {
                 let at_limit = self
                     .event_limit()
                     .is_some_and(|limit| self.workflow_events() >= limit as usize);
-                if page.cursor.is_some() && at_limit {
+                let next = page.cursor.filter(|_| page.has_more);
+                if next.is_some() && at_limit {
                     self.stopped_at_limit = true;
-                } else if let Some(cursor) = page.cursor {
+                } else if let Some(cursor) = next {
                     self.state = State::ReadLog {
                         first: false,
                         key: false,
@@ -1817,8 +1819,11 @@ impl OrchestratorDelivery {
     fn list_events(&self, cursor: Option<String>) -> WorldCall {
         WorldCall::EventsList(EventsListInput {
             run_id: self.message.run_id.clone(),
-            cursor,
-            limit: None,
+            pagination: Pagination {
+                cursor,
+                ..Pagination::default()
+            },
+            ..EventsListInput::default()
         })
     }
 

@@ -2,8 +2,8 @@
 //! in-memory streamer.
 
 use workflow_native_protocol::client::{
-    ClientCall, ClientResult, EventLogSnapshot, EventsPage, Page, Pagination, SortOrder,
-    StreamChunk, StreamChunksPage, StreamInfo,
+    ClientCall, ClientResult, Page, Pagination, SortOrder, StreamChunk, StreamChunksPage,
+    StreamInfo,
 };
 use workflow_native_protocol::event::Event;
 use workflow_native_protocol::ids::RunId;
@@ -88,25 +88,6 @@ impl SimWorld {
                     page.data.iter_mut().for_each(|step| step.strip_data());
                 }
                 Ok(ClientResult::Steps(page))
-            }
-            ClientCall::EventsList(input) => {
-                // Read before the page, as the store does.
-                let snapshot = EventLogSnapshot {
-                    event_count: self.events_for(&input.run_id).count() as u64,
-                    in_band_count: self.read_seq_in_band(&input.run_id),
-                };
-                let events = self.events_for(&input.run_id).cloned().collect();
-                let mut page = paginate(events, &input.pagination, SortOrder::Asc, event_key);
-                if input.resolve_data.is_none() {
-                    page.data.iter_mut().for_each(Event::strip_data);
-                }
-                Ok(ClientResult::Events(EventsPage {
-                    data: page.data,
-                    cursor: page.cursor,
-                    has_more: page.has_more,
-                    snapshot: Some(snapshot),
-                    max_events: None,
-                }))
             }
             ClientCall::EventsListByCorrelationId(input) => {
                 // world-sim matches the correlation ID across every run.
@@ -239,7 +220,7 @@ impl SimWorld {
 /// The store's `paginate`: sorts by creation time then ID, in the order
 /// asked or `default_order`, skips to after the cursor and cuts a page. The
 /// cursor is the last item's, on every page that has one.
-fn paginate<T>(
+pub(crate) fn paginate<T>(
     mut items: Vec<T>,
     pagination: &Pagination,
     default_order: SortOrder,
@@ -278,7 +259,7 @@ fn paginate<T>(
     }
 }
 
-fn event_key(event: &Event) -> (Timestamp, &str) {
+pub(crate) fn event_key(event: &Event) -> (Timestamp, &str) {
     (event.created_at, event.event_id.as_str())
 }
 

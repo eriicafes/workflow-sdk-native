@@ -420,7 +420,12 @@
                 "eventType": "hook_disposed"
               }
             ],
-            "inBandCount": 4
+            "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.086Z|evnt_00000000000000000000000005",
+            "snapshot": {
+              "eventCount": 5,
+              "inBandCount": 4
+            }
           }
         }
       }

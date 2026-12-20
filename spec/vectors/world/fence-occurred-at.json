@@ -193,7 +193,12 @@
                 "eventType": "wait_created"
               }
             ],
-            "inBandCount": 3
+            "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.126Z|evnt_00000000000000000000000003",
+            "snapshot": {
+              "eventCount": 3,
+              "inBandCount": 3
+            }
           }
         }
       }

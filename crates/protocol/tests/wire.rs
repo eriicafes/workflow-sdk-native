@@ -26,8 +26,9 @@ use workflow_native_protocol::worker::{
     StepCompletion, StepOutcome, WorkflowYield,
 };
 use workflow_native_protocol::world::{
-    EventPage, EventResult, EventsCreateInput, EventsCreateOptions, Features, LockHandoff,
-    LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
+    EventsPage, Features, LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode,
+    WorldResult,
 };
 use workflow_native_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
 
@@ -160,11 +161,24 @@ fn events_round_trip() {
     });
     created.correlation_id.clear();
     round_trip(&created);
-    round_trip(&WorldResult::Events(EventPage {
+    round_trip(&WorldResult::Events(EventsPage {
         data: vec![created],
-        cursor: None,
-        in_band_count: Some(3),
+        cursor: Some("key:evnt_1".into()),
+        has_more: true,
+        snapshot: Some(EventLogSnapshot {
+            event_count: 4,
+            in_band_count: 3,
+        }),
         max_events: Some(5000),
+    }));
+    round_trip(&WorldCall::EventsList(EventsListInput {
+        run_id: RunId::from("wrun_01J"),
+        pagination: workflow_native_protocol::client::Pagination {
+            cursor: Some("key:evnt_1".into()),
+            limit: Some(2),
+            sort_order: Some(workflow_native_protocol::client::SortOrder::Desc),
+        },
+        resolve_data: workflow_native_protocol::client::ResolveData::None,
     }));
 }
 
@@ -827,12 +841,7 @@ fn client_messages_round_trip() {
             pagination: pagination.clone(),
             resolve_data: ResolveData::None,
         }),
-        ClientCall::EventsList(EventsListQuery {
-            run_id: run.clone(),
-            pagination: pagination.clone(),
-            resolve_data: ResolveData::None,
-        }),
-        ClientCall::EventsListByCorrelationId(EventsByCorrelationQuery {
+        ClientCall::EventsListByCorrelationId(EventsListByCorrelationIdInput {
             run_id: run.clone(),
             correlation_id: "step_1".into(),
             pagination: Pagination::default(),
@@ -959,16 +968,6 @@ fn client_messages_round_trip() {
                 retryable: Some(true),
                 ..DeleteRunDataResult::new(run.clone(), DeleteDataOutcome::Failed)
             }],
-        }),
-        ClientResult::Events(EventsPage {
-            data: vec![step_created_event(), stripped],
-            cursor: Some("key:evnt_1".into()),
-            has_more: true,
-            snapshot: Some(EventLogSnapshot {
-                event_count: 4,
-                in_band_count: 3,
-            }),
-            max_events: Some(10_000),
         }),
         ClientResult::CorrelatedEvents(Page {
             data: vec![step_created_event()],

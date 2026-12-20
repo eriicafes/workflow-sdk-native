@@ -257,15 +257,7 @@ impl LocalWorld {
                     .ok_or_else(|| errors::run_not_found(&run_id.0))?;
                 Ok(WorldResult::Run(Box::new(row.run)))
             }
-            WorldCall::EventsList(input) => events::list(
-                &self.store(),
-                &self.limits,
-                &input.run_id.0,
-                input.cursor.as_deref(),
-                input.limit,
-            )
-            .map(WorldResult::Events)
-            .map_err(fail_error),
+            WorldCall::EventsList(input) => self.list_events(input).map(WorldResult::Events),
             WorldCall::EventsGet { run_id, event_id } => {
                 let store = self.store();
                 let event = match event_id.slot() {

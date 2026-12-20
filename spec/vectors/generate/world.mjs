@@ -213,10 +213,10 @@ scenario('pagination', 'a log is read a page at a time', 'paginate, events.list,
     w.tick(1);
     await w.create(RUN, 'wait_created', { resumeAt: T0 + 1000 * i }, { correlationId: `wait_${i}` });
   }
-  const first = await w.call('events.list', { runId: RUN, limit: 2 });
-  const second = await w.call('events.list', { runId: RUN, limit: 2, cursor: first.ok.events.cursor });
-  await w.call('events.list', { runId: RUN, limit: 2, cursor: second.ok.events.cursor });
-  await w.call('events.list', { runId: RUN, limit: 5 });
+  const first = await w.call('events.list', { runId: RUN, pagination: { limit: 2 } });
+  const second = await w.call('events.list', { runId: RUN, pagination: { limit: 2, cursor: first.ok.events.cursor } });
+  await w.call('events.list', { runId: RUN, pagination: { limit: 2, cursor: second.ok.events.cursor } });
+  await w.call('events.list', { runId: RUN, pagination: { limit: 5 } });
   await w.call('events.get', { runId: RUN, eventId: 'evnt_00000000000000000000000003' });
   await w.call('events.get', { runId: RUN, eventId: 'evnt_00000000000000000000000009' });
 });

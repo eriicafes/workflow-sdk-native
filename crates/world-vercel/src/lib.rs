@@ -65,9 +65,9 @@ use workflow_native_protocol::ids::RunId;
 use workflow_native_protocol::payload::Payload;
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{
-    Active, Capabilities, EventBatchResult, EventPage, EventResult, EventsCreateBatchInput,
-    EventsCreateInput, EventsCreateOptions, EventsListInput, Features, LockTickParams, LockTickRef,
-    LockTickResult, WorldCall, WorldError, WorldResult,
+    Active, Capabilities, EventBatchResult, EventLogSnapshot, EventResult, EventsCreateBatchInput,
+    EventsCreateInput, EventsCreateOptions, EventsListInput, EventsPage, Features, LockTickParams,
+    LockTickRef, LockTickResult, WorldCall, WorldError, WorldResult,
 };
 
 pub use client::ClientOperation;
@@ -609,22 +609,29 @@ impl Operation {
                 Vec::new(),
             ),
             Call::List { input, events, .. } => {
+                let pagination = &input.pagination;
                 let mut query = Vec::new();
-                if input.limit.is_none() {
+                if pagination.limit.is_none() {
                     query.push(("returnAll", "true".to_owned()));
                 }
                 let resumed = events.last().map(|event| format!("eid:{}", event.event_id));
                 if let Some(cursor) = resumed
-                    .or_else(|| input.cursor.clone())
+                    .or_else(|| pagination.cursor.clone())
                     .filter(|c| !c.is_empty())
                 {
                     query.push(("cursor", cursor));
                 }
-                if let Some(limit) = input.limit {
+                if let Some(limit) = pagination.limit {
                     query.push(("limit", limit.to_string()));
                 }
-                query.push(("sortOrder", "asc".into()));
-                query.push(("remoteRefBehavior", "resolve".into()));
+                let order = pagination
+                    .sort_order
+                    .unwrap_or(workflow_native_protocol::client::SortOrder::Asc);
+                query.push(("sortOrder", client::name_of(&order)));
+                query.push((
+                    "remoteRefBehavior",
+                    client::ref_behavior(input.resolve_data),
+                ));
                 let query: Vec<String> = query
                     .iter()
                     .map(|(k, v)| format!("{k}={}", form(v)))
@@ -784,7 +791,7 @@ impl Operation {
                 let Some(end) = end else {
                     // A cut stream: a full-log read resumes after the last
                     // event, twice at most.
-                    if input.limit.is_none() && !read.is_empty() && *resumes < 2 {
+                    if input.pagination.limit.is_none() && !read.is_empty() && *resumes < 2 {
                         events.extend(read);
                         *resumes += 1;
                         return Handled::Resend;
@@ -797,23 +804,27 @@ impl Operation {
                 let mut data = std::mem::take(events);
                 data.extend(read);
                 let has_more = field(&end, "hasMore") == Some(&Value::Bool(true));
+                if input.resolve_data.is_none() {
+                    data.iter_mut().for_each(Event::strip_data);
+                }
                 let snapshot = field(&end, "snapshot")
                     .and_then(|snapshot| {
-                        let seq = uint(field(snapshot, "seq"))?;
-                        let in_band = uint(field(snapshot, "seqInBand"))?;
-                        (in_band <= seq).then_some(in_band)
+                        let event_count = uint(field(snapshot, "seq"))?;
+                        let in_band_count = uint(field(snapshot, "seqInBand"))?;
+                        (in_band_count <= event_count).then_some(EventLogSnapshot {
+                            event_count,
+                            in_band_count,
+                        })
                     })
-                    .or_else(|| snapshot_headers(response));
-                Handled::Done(Ok(WorldResult::Events(EventPage {
+                    .or_else(|| client::snapshot_counts(response));
+                Handled::Done(Ok(WorldResult::Events(EventsPage {
                     data,
-                    cursor: if has_more {
-                        field(&end, "next")
-                            .and_then(Value::as_text)
-                            .map(str::to_owned)
-                    } else {
-                        None
-                    },
-                    in_band_count: snapshot,
+                    cursor: field(&end, "next")
+                        .and_then(Value::as_text)
+                        .filter(|cursor| !cursor.is_empty())
+                        .map(str::to_owned),
+                    has_more,
+                    snapshot,
                     max_events: response
                         .header("x-wf-max-events")
                         .and_then(|value| value.parse().ok())
@@ -1032,7 +1043,8 @@ impl Operation {
                 };
                 return Some(backoff.min(30_000));
             }
-            let full_log = matches!(&self.call, Call::List { input, .. } if input.limit.is_none());
+            let full_log =
+                matches!(&self.call, Call::List { input, .. } if input.pagination.limit.is_none());
             if throttled && full_log && self.pending.is_none() {
                 return self.throttle(now, fault, 30_000);
             }

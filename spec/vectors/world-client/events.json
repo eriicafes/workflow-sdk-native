@@ -403,7 +403,7 @@
     },
     {
       "now": 1742984105080,
-      "client": {
+      "call": {
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
@@ -412,7 +412,6 @@
       "result": {
         "ok": {
           "events": {
-            "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
             "data": [
               {
                 "createdAt": 1742984105076,
@@ -470,6 +469,7 @@
               }
             ],
             "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
             "snapshot": {
               "eventCount": 5,
               "inBandCount": 3
@@ -480,7 +480,7 @@
     },
     {
       "now": 1742984105080,
-      "client": {
+      "call": {
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -490,7 +490,6 @@
       "result": {
         "ok": {
           "events": {
-            "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
             "data": [
               {
                 "createdAt": 1742984105076,
@@ -544,6 +543,7 @@
               }
             ],
             "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
             "snapshot": {
               "eventCount": 5,
               "inBandCount": 3
@@ -554,7 +554,7 @@
     },
     {
       "now": 1742984105080,
-      "client": {
+      "call": {
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -567,7 +567,6 @@
       "result": {
         "ok": {
           "events": {
-            "cursor": "2025-03-26T10:15:05.078Z|evnt_00000000000000000000000004",
             "data": [
               {
                 "correlationId": "step_1",
@@ -593,6 +592,7 @@
               }
             ],
             "hasMore": true,
+            "cursor": "2025-03-26T10:15:05.078Z|evnt_00000000000000000000000004",
             "snapshot": {
               "eventCount": 5,
               "inBandCount": 3
@@ -603,7 +603,7 @@
     },
     {
       "now": 1742984105080,
-      "client": {
+      "call": {
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -617,7 +617,6 @@
       "result": {
         "ok": {
           "events": {
-            "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000002",
             "data": [
               {
                 "correlationId": "step_1",
@@ -641,6 +640,7 @@
               }
             ],
             "hasMore": true,
+            "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000002",
             "snapshot": {
               "eventCount": 5,
               "inBandCount": 3

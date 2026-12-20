@@ -106,6 +106,17 @@ const SPEC9 = '@workflow/core 5.13.0 runtime/spec9/delivery.js';
 const GW = 'go-workflow worlds/core';
 const ok = (value) => ({ ok: value });
 const err = (sentinel, message) => ({ err: { code: 'conflict', sentinel, message } });
+
+// An `events.list` page: more follows while it has a cursor, and the log's
+// counts are its in-band count.
+const eventsPage = ({ data, cursor, inBandCount, maxEvents }) => ({
+  data,
+  ...(cursor ? { cursor } : {}),
+  hasMore: Boolean(cursor),
+  ...(inBandCount !== undefined ? { snapshot: { eventCount: inBandCount, inBandCount } } : {}),
+  ...(maxEvents !== undefined ? { maxEvents } : {}),
+});
+
 const call = {
   runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID } }),
   list: () => ({ method: 'events.list', input: { runId: RUN_ID } }),
@@ -156,10 +167,10 @@ const read = (v, runFields, events, inBandCount = 2, key = true) => {
   v.reply(get, ok({ run: run(runFields) }));
   if (key) {
     const [list, k] = v.effects(call.list(), call.key(runFields.deploymentId));
-    v.reply(list, ok({ events: { data: events, inBandCount } })).reply(k, ok({ encryptionKey: null }));
+    v.reply(list, ok({ events: eventsPage({ data: events, inBandCount }) })).reply(k, ok({ encryptionKey: null }));
   } else {
     const [list] = v.effects(call.list());
-    v.reply(list, ok({ events: { data: events, inBandCount } }));
+    v.reply(list, ok({ events: eventsPage({ data: events, inBandCount }) }));
   }
 };
 // Declares new steps, then queues their messages.
@@ -1176,10 +1187,10 @@ const readPages = (v, runFields, pages) => {
   pages.forEach((page, i) => {
     if (i === 0) {
       const [list, k] = v.effects(call.list(), call.key());
-      v.reply(list, ok({ events: page })).reply(k, ok({ encryptionKey: null }));
+      v.reply(list, ok({ events: eventsPage(page) })).reply(k, ok({ encryptionKey: null }));
     } else {
-      const [list] = v.effects({ method: 'events.list', input: { runId: RUN_ID, cursor: `p${i}` } });
-      v.reply(list, ok({ events: page }));
+      const [list] = v.effects({ method: 'events.list', input: { runId: RUN_ID, pagination: { cursor: `p${i}` } } });
+      v.reply(list, ok({ events: eventsPage(page) }));
     }
   });
 };
@@ -1227,7 +1238,7 @@ const readLate = (v, at, events) => {
   v.reply(get, ok({ run: run() }));
   const [list, k] = v.effects(call.list(), call.key());
   v.now = at;
-  v.reply(list, ok({ events: { data: events, inBandCount: 2 } })).reply(k, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: events, inBandCount: 2 }) })).reply(k, ok({ encryptionKey: null }));
 };
 {
   const v = new Vector('orchestrator-replay-timeout-retry', 'a delivery that spends its replay budget is delivered again while retries remain', deliveryStart({ meta: { messageId: MSG, attempt: 3, deliveryCount: 3 } }));
@@ -1545,7 +1556,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run() }));
   const [list] = v.effects(call.list());
-  v.reply(list, ok({ events: { data: [runCreated(), runStarted()], inBandCount: 2 } }));
+  v.reply(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], inBandCount: 2 }) }));
   v.expect(activation());
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${SPEC9} > run_started (isRunAlreadyStartedError, restartInPlace); errors isRunAlreadyStartedError`);

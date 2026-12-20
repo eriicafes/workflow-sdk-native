@@ -251,7 +251,9 @@
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "limit": 2
+          "pagination": {
+            "limit": 2
+          }
         }
       },
       "result": {
@@ -279,8 +281,12 @@
                 "eventType": "run_started"
               }
             ],
+            "hasMore": true,
             "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000002",
-            "inBandCount": 5
+            "snapshot": {
+              "eventCount": 5,
+              "inBandCount": 5
+            }
           }
         }
       }
@@ -291,8 +297,10 @@
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "limit": 2,
-          "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000002"
+          "pagination": {
+            "limit": 2,
+            "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000002"
+          }
         }
       },
       "result": {
@@ -322,8 +330,12 @@
                 "eventType": "wait_created"
               }
             ],
+            "hasMore": true,
             "cursor": "2025-03-26T10:15:05.078Z|evnt_00000000000000000000000004",
-            "inBandCount": 5
+            "snapshot": {
+              "eventCount": 5,
+              "inBandCount": 5
+            }
           }
         }
       }
@@ -334,8 +346,10 @@
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "limit": 2,
-          "cursor": "2025-03-26T10:15:05.078Z|evnt_00000000000000000000000004"
+          "pagination": {
+            "limit": 2,
+            "cursor": "2025-03-26T10:15:05.078Z|evnt_00000000000000000000000004"
+          }
         }
       },
       "result": {
@@ -354,7 +368,12 @@
                 "eventType": "wait_created"
               }
             ],
-            "inBandCount": 5
+            "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
+            "snapshot": {
+              "eventCount": 5,
+              "inBandCount": 5
+            }
           }
         }
       }
@@ -365,7 +384,9 @@
         "method": "events.list",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "limit": 5
+          "pagination": {
+            "limit": 5
+          }
         }
       },
       "result": {
@@ -426,7 +447,12 @@
                 "eventType": "wait_created"
               }
             ],
-            "inBandCount": 5
+            "hasMore": false,
+            "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
+            "snapshot": {
+              "eventCount": 5,
+              "inBandCount": 5
+            }
           }
         }
       }
