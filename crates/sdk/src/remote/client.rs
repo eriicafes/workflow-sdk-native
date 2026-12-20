@@ -38,6 +38,8 @@ use crate::world::{BoxFuture, World, unsupported, world_error};
 #[derive(Clone)]
 pub struct RemoteWorld {
     inner: Arc<Inner>,
+    /// The deployment this process runs, or `None` for the server's.
+    deployment_id: Option<String>,
 }
 
 struct Inner {
@@ -97,11 +99,21 @@ impl RemoteWorld {
                 http,
                 spec,
             }),
+            deployment_id: None,
         })
     }
 
+    /// Returns the World with the deployment this process runs, such as its
+    /// image tag or commit, which the runs it starts record. Without one,
+    /// the World reports the server's deployment.
+    pub fn with_deployment_id(mut self, deployment_id: impl Into<String>) -> Self {
+        self.deployment_id = Some(deployment_id.into()).filter(|id| !id.is_empty());
+        self
+    }
+
     /// Connects to the server `WORKFLOW_REMOTE_URL` names, with the token
-    /// in `WORKFLOW_REMOTE_TOKEN` when it is set.
+    /// in `WORKFLOW_REMOTE_TOKEN` and the deployment in
+    /// `WORKFLOW_REMOTE_DEPLOYMENT_ID` when they are set.
     pub async fn from_env() -> Result<Self, WorldError> {
         let url = std::env::var("WORKFLOW_REMOTE_URL").unwrap_or_default();
         if url.is_empty() {
@@ -113,7 +125,11 @@ impl RemoteWorld {
         let token = std::env::var("WORKFLOW_REMOTE_TOKEN")
             .ok()
             .filter(|token| !token.is_empty());
-        Self::connect(url, token).await
+        let world = Self::connect(url, token).await?;
+        Ok(match std::env::var("WORKFLOW_REMOTE_DEPLOYMENT_ID") {
+            Ok(deployment_id) => world.with_deployment_id(deployment_id),
+            Err(_) => world,
+        })
     }
 
     /// The Workflow SDK spec version of the runs the server's World
@@ -436,7 +452,9 @@ impl World for RemoteWorld {
     }
 
     fn deployment_id(&self) -> String {
-        self.inner.spec.deployment_id.clone()
+        self.deployment_id
+            .clone()
+            .unwrap_or_else(|| self.inner.spec.deployment_id.clone())
     }
 
     fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {

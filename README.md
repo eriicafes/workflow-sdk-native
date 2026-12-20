@@ -61,6 +61,7 @@ let world = workflow::local::LocalWorld::open_default()?;
 let options = RemoteOptions {
     token: Some(token.clone()),
     manifest: Some(Manifest::of(&workflow::Runners::linked())),
+    ..RemoteOptions::default()
 };
 let app = axum::Router::new().nest("/v1/workflow", router(world.clone(), options));
 let executor = RemoteExecutor::new(world, "http://localhost:3000/.well-known/workflow/v1/flow", Some(token));
@@ -68,8 +69,14 @@ tokio::spawn(async move { executor.run().await });
 axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
 ```
 
+The flow route can also be a closure of the deployment a delivery is
+addressed to, such as `|deployment: &str| Ok(format!("https://{deployment}.app.example.com/.well-known/workflow/v1/flow"))`,
+with `deployment_affinity` set in `RemoteOptions` so each run stays on the
+deployment that started it.
+
 `RemoteWorld` is the client: `RemoteWorld::from_env()` reads
-`WORKFLOW_REMOTE_URL` and `WORKFLOW_REMOTE_TOKEN` and makes the handshake.
+`WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN` and
+`WORKFLOW_REMOTE_DEPLOYMENT_ID` and makes the handshake.
 Its queue pushes to the flow route, served with `RemoteWorld::handle` as
 `VercelWorld::handle` serves Vercel's:
 

@@ -13,10 +13,13 @@ A JavaScript app selects the client with:
 WORKFLOW_TARGET_WORLD=@workflow/world-remote
 WORKFLOW_REMOTE_URL=https://app.example.com/v1/workflow
 WORKFLOW_REMOTE_TOKEN=...
+WORKFLOW_REMOTE_DEPLOYMENT_ID=...
 ```
 
 `WORKFLOW_REMOTE_URL` is the server's base URL, the prefix every route
-below is under. `WORKFLOW_REMOTE_TOKEN` is optional.
+below is under. `WORKFLOW_REMOTE_TOKEN` and `WORKFLOW_REMOTE_DEPLOYMENT_ID`
+are optional; the deployment is described under
+[Deployments](#deployments).
 
 The conformance vectors are in [`vectors/world-remote/`](vectors/world-remote/).
 
@@ -187,9 +190,9 @@ world.spec() -> {
 
 - `specVersion` is the Workflow SDK spec version of the runs the World
   creates, which the client reports as its World's `specVersion`.
-- `deploymentId` is the World's deployment when it answered. The client
-  reads the current one with `world.deploymentId`, since the server can be
-  redeployed.
+- `deploymentId` is the World's deployment when it answered. A client
+  without a deployment of its own reads the current one with
+  `world.deploymentId`, since the server can be redeployed.
 - `capabilities` are Workflow SDK World capabilities, in the SDK's names and
   shapes (`WorldCapabilities` in `@workflow/world`): `hookRetention` and
   `atomicStartHook` are `{active: bool}`, the others are booleans. The client
@@ -530,6 +533,24 @@ and one without `x-vqs-queue-name` or `x-vqs-message-id`, or whose queue is
 not under `prefix`, with 400. It answers `{"timeoutSeconds": n}` when the
 handler asks for the message again, `{"ok": true}` when it is done, and 500
 when the handler throws.
+
+### Deployments
+
+A client can name the deployment it runs, such as its image tag or commit,
+with the `deploymentId` option or `WORKFLOW_REMOTE_DEPLOYMENT_ID`. Its
+World's `getDeploymentId()` then returns it, so the runs it starts record it
+and their messages are addressed to it. Without one, `getDeploymentId()`
+asks the server with `world.deploymentId`.
+
+A server that posts each delivery to the flow route of the deployment the
+message is addressed to declares `deploymentAffinity` in the handshake. The
+app's runtime then replays a run only on the deployment the run records,
+re-queueing a delivery that reaches another deployment to the run's, and
+the server addresses the hook resumes and wakes it queues to the run's
+deployment. A message addressed to no deployment, such as one for a run that
+recorded none, goes to the route the server chose for it, normally the latest
+deployment's. A server without `deploymentAffinity` posts every delivery to
+one route and leaves runs unpinned.
 
 ## Webhooks
 

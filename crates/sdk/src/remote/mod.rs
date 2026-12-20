@@ -10,6 +10,7 @@
 //! let options = workflow::remote::RemoteOptions {
 //!     token: Some(std::env::var("WORKFLOW_REMOTE_TOKEN")?),
 //!     manifest: Some(workflow::remote::Manifest::linked()),
+//!     ..Default::default()
 //! };
 //! let app = axum::Router::new()
 //!     .nest("/v1/workflow", workflow::remote::router(world.clone(), options));
@@ -48,7 +49,7 @@ use std::collections::BTreeMap;
 use ciborium::value::Value;
 
 pub use client::RemoteWorld;
-pub use delivery::RemoteExecutor;
+pub use delivery::{FlowUrl, RemoteExecutor};
 pub use server::router;
 
 use crate::registry::Runners;
@@ -64,6 +65,11 @@ pub struct RemoteOptions {
     /// The app's workflows and steps, which `client.manifest` answers.
     /// Without one, `client.manifest` is not served.
     pub manifest: Option<Manifest>,
+    /// Declares `deploymentAffinity` for a World that does not, for a
+    /// server whose [`RemoteExecutor`] posts each delivery to the flow route
+    /// of the deployment it is addressed to. Runs then replay only on the
+    /// deployment they are pinned to.
+    pub deployment_affinity: bool,
 }
 
 /// An app's workflows and steps, as the Workflow SDK's build writes

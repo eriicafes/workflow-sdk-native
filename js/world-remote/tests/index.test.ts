@@ -73,6 +73,20 @@ test("reads the deployment on every call", async () => {
 	expect(calls.map((call) => call.method)).toEqual(["world.deploymentId", "world.deploymentId"]);
 });
 
+test("reports its own deployment from the deploymentId option or WORKFLOW_REMOTE_DEPLOYMENT_ID", async () => {
+	const option = await fakeWorld(() => "dpl_server", {}, { deploymentId: "dpl_app" });
+	await expect(option.world.getDeploymentId()).resolves.toBe("dpl_app");
+	expect(option.calls).toEqual([]);
+
+	vi.stubEnv("WORKFLOW_REMOTE_DEPLOYMENT_ID", "dpl_env");
+	const env = await fakeWorld(() => "dpl_server");
+	await expect(env.world.getDeploymentId()).resolves.toBe("dpl_env");
+
+	vi.stubEnv("WORKFLOW_REMOTE_DEPLOYMENT_ID", "");
+	const server = await fakeWorld(() => "dpl_server");
+	await expect(server.world.getDeploymentId()).resolves.toBe("dpl_server");
+});
+
 test("reads its URL and token from WORKFLOW_REMOTE_URL and WORKFLOW_REMOTE_TOKEN", async () => {
 	const authorization = async (options: Parameters<typeof createWorld>[0]) => {
 		let header: string | null = null;

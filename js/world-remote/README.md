@@ -43,6 +43,18 @@ World's `createQueueHandler`. The handler refuses a delivery without the
 token with 401 and answers 500 when the workflow handler throws, which the
 server retries.
 
+An app that is deployed in versions names its deployment, such as its image
+tag or commit, with `WORKFLOW_REMOTE_DEPLOYMENT_ID` or `deploymentId`:
+
+```js
+const world = await createWorld({ deploymentId: process.env.GIT_SHA });
+```
+
+Runs record the deployment that started them. A server that declares
+`deploymentAffinity` sends each run's deliveries to its deployment's flow
+route, so a run keeps running on the code that started it. Without a
+`deploymentId`, the World reports the server's deployment.
+
 ## Servers
 
 What a server serves, the RPC, stream reads, the stream socket, deliveries

@@ -328,6 +328,38 @@ pub(crate) fn respond(status: u16, body: &serde_json::Value) -> http::Response<B
         .expect("a valid response")
 }
 
+/// The flow route of the app that runs a deployment.
+///
+/// A [`String`] or `&str` is the same route for every deployment, and a
+/// closure `Fn(&str) -> Result<String, String>` builds a deployment's.
+pub trait FlowUrl: Send + Sync + 'static {
+    /// Returns the flow route of `deployment_id`. An empty `deployment_id`
+    /// is a delivery addressed to no deployment, such as one for a run that
+    /// recorded none, which normally goes to the latest deployment.
+    fn flow_url(&self, deployment_id: &str) -> Result<String, String>;
+}
+
+impl FlowUrl for String {
+    fn flow_url(&self, _deployment_id: &str) -> Result<String, String> {
+        Ok(self.clone())
+    }
+}
+
+impl FlowUrl for &'static str {
+    fn flow_url(&self, _deployment_id: &str) -> Result<String, String> {
+        Ok((*self).to_owned())
+    }
+}
+
+impl<F> FlowUrl for F
+where
+    F: Fn(&str) -> Result<String, String> + Send + Sync + 'static,
+{
+    fn flow_url(&self, deployment_id: &str) -> Result<String, String> {
+        self(deployment_id)
+    }
+}
+
 /// Pushes a World's deliveries to an app's flow route, as the Workflow
 /// SDK's local queue does: each message the World's queue delivers to this
 /// process is posted to the route, and settled with the route's answer.
@@ -335,6 +367,11 @@ pub(crate) fn respond(status: u16, body: &serde_json::Value) -> http::Response<B
 /// A server whose clients run their workflows in another process, such as
 /// a JavaScript app or a [`RemoteWorld`](super::RemoteWorld), runs one for
 /// each app.
+///
+/// Each delivery goes to the flow route its [`FlowUrl`] returns for the
+/// deployment the delivery is addressed to. A server whose `FlowUrl` routes
+/// by deployment declares it with
+/// [`RemoteOptions::deployment_affinity`](super::RemoteOptions::deployment_affinity).
 #[derive(Clone)]
 pub struct RemoteExecutor {
     inner: Arc<ExecutorInner>,
@@ -342,21 +379,21 @@ pub struct RemoteExecutor {
 
 struct ExecutorInner {
     world: Arc<dyn World>,
-    url: String,
+    flow_url: Box<dyn FlowUrl>,
     token: Option<String>,
     http: reqwest::Client,
 }
 
 impl RemoteExecutor {
     /// Returns an executor that posts `world`'s deliveries to the flow
-    /// route at `url`, such as
+    /// route `flow_url` returns, such as
     /// `https://app.example.com/.well-known/workflow/v1/flow`, with the
     /// bearer `token`.
-    pub fn new(world: impl World, url: impl Into<String>, token: Option<String>) -> Self {
+    pub fn new(world: impl World, flow_url: impl FlowUrl, token: Option<String>) -> Self {
         RemoteExecutor {
             inner: Arc::new(ExecutorInner {
                 world: Arc::new(world),
-                url: url.into(),
+                flow_url: Box::new(flow_url),
                 token,
                 http: reqwest::Client::new(),
             }),
@@ -401,10 +438,21 @@ impl RemoteExecutor {
             delivery_count: 1,
             created_at: None,
         });
+        let url = match self.inner.flow_url.flow_url(&message.deployment_id) {
+            Ok(url) => url,
+            Err(error) => {
+                return DeliveryOutcome::Retry {
+                    message: format!(
+                        "no flow route for deployment {:?}: {error}",
+                        message.deployment_id
+                    ),
+                };
+            }
+        };
         let mut request = self
             .inner
             .http
-            .post(&self.inner.url)
+            .post(url)
             .header(http::header::CONTENT_TYPE, "application/json")
             .header("x-vqs-queue-name", &queue_name)
             .header("x-vqs-message-id", &info.message_id)

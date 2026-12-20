@@ -6,11 +6,11 @@
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
@@ -159,6 +159,53 @@ async fn a_workflow_runs_on_a_remote_world() {
     );
 }
 
+#[workflow]
+async fn pinned_order(quantity: u32) -> Result<u32, workflow::Error> {
+    Ok(price(quantity).await)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
+    let served = TestWorld::new();
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1/workflow", server.local_addr().unwrap());
+    let options = RemoteOptions {
+        token: Some(TOKEN.into()),
+        deployment_affinity: true,
+        ..RemoteOptions::default()
+    };
+    let app = axum::Router::new().nest("/v1/workflow", router(served.clone(), options));
+    tokio::spawn(async move { axum::serve(server, app).await.unwrap() });
+
+    // The app's deployment dpl_a serves its flow route under /dpl_a.
+    let world = RemoteWorld::connect(&base, Some(TOKEN.into()))
+        .await
+        .unwrap()
+        .with_deployment_id("dpl_a");
+    assert!(world.capabilities().deployment_affinity);
+    let worker = Arc::new(Worker::new(world.clone()));
+    let flow = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", flow.local_addr().unwrap());
+    let reached = Arc::new(Mutex::new(Vec::new()));
+    let app = axum::Router::new()
+        .route("/{deployment}/flow", axum::routing::any(handle_deployment))
+        .with_state((world.clone(), worker.clone(), reached.clone()));
+    tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
+
+    let flow_url = move |deployment: &str| Ok(format!("{origin}/{deployment}/flow"));
+    let executor = RemoteExecutor::new(served.clone(), flow_url, Some(TOKEN.into()));
+    tokio::spawn(async move { executor.run().await });
+
+    let run = worker.client().start(pinned_order, 5).await.unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), 15);
+    let reached = reached.lock().unwrap();
+    assert!(!reached.is_empty());
+    assert!(
+        reached.iter().all(|deployment| deployment == "dpl_a"),
+        "{reached:?}"
+    );
+}
+
 /// The flow route.
 async fn handle(
     State((world, worker)): State<(RemoteWorld, Arc<Worker>)>,
@@ -176,4 +223,18 @@ async fn timeout<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(20), future)
         .await
         .expect("timed out")
+}
+
+/// A deployment's flow route state: the app and the deployments it served.
+type DeploymentApp = (RemoteWorld, Arc<Worker>, Arc<Mutex<Vec<String>>>);
+
+/// The flow route of a deployment, which records the deployments it
+/// served.
+async fn handle_deployment(
+    State((world, worker, reached)): State<DeploymentApp>,
+    Path(deployment): Path<String>,
+    request: Request,
+) -> Response {
+    reached.lock().unwrap().push(deployment);
+    handle(State((world, worker)), request).await
 }

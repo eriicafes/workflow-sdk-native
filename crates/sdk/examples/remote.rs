@@ -41,6 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = RemoteOptions {
         token: Some(TOKEN.into()),
         manifest: Some(Manifest::of(&Runners::linked())),
+        ..RemoteOptions::default()
     };
     let server = axum::Router::new().nest("/v1/workflow", router(world.clone(), options));
     tokio::spawn(async move { axum::serve(listener, server).await });

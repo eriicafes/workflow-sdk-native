@@ -58,6 +58,14 @@ export interface RemoteWorldOptions {
 	 * precedence on requests.
 	 */
 	token?: string;
+	/**
+	 * The app's deployment, such as its image tag or commit, which the runs it
+	 * starts are pinned to. A server whose World has deployment affinity sends
+	 * their deliveries to this deployment's flow route. Defaults to
+	 * `WORKFLOW_REMOTE_DEPLOYMENT_ID`, and without either, the World reports
+	 * the server's deployment.
+	 */
+	deploymentId?: string;
 	fetch?: typeof globalThis.fetch;
 	headers?: HeadersInit;
 }
@@ -78,7 +86,12 @@ type Usage = { getRun(runId: string): Promise<RunUsage> };
  * example `https://workflows.example.com/v1/workflow`.
  */
 export async function createWorld(options: RemoteWorldOptions = {}): Promise<RemoteWorld> {
-	const { token = environment("WORKFLOW_REMOTE_TOKEN"), url = environment("WORKFLOW_REMOTE_URL"), ...rest } = options;
+	const {
+		token = environment("WORKFLOW_REMOTE_TOKEN"),
+		url = environment("WORKFLOW_REMOTE_URL"),
+		deploymentId = environment("WORKFLOW_REMOTE_DEPLOYMENT_ID"),
+		...rest
+	} = options;
 	const headers = new Headers(options.headers);
 	if (token && !headers.has("Authorization")) {
 		headers.set("Authorization", `Bearer ${token}`);
@@ -88,7 +101,7 @@ export async function createWorld(options: RemoteWorldOptions = {}): Promise<Rem
 	// another version fails it instead of answering.
 	client.rpcVersion = RPC_VERSION;
 	const spec = await client.call<Partial<RPC.Spec> | null>("world.spec", {});
-	return new RemoteWorld(client, normalizeSpec(spec), { token });
+	return new RemoteWorld(client, normalizeSpec(spec), { token, deploymentId });
 }
 
 export class RemoteWorld implements World {
@@ -124,9 +137,10 @@ export class RemoteWorld implements World {
 	/** Reads the app's manifest. Only a server that serves one has it. */
 	readonly getManifest?: () => Promise<Manifest>;
 	/**
-	 * The deployment of the World behind the server, which runs started
-	 * through this World are pinned to. It is read on every call, since the
-	 * server can be redeployed while this World is in use.
+	 * The app's deployment, which runs started through this World are pinned
+	 * to. Without the `deploymentId` option it is the deployment of the World
+	 * behind the server, read on every call, since the server can be
+	 * redeployed while this World is in use.
 	 */
 	readonly getDeploymentId: World["getDeploymentId"];
 	/**
@@ -152,14 +166,17 @@ export class RemoteWorld implements World {
 	 */
 	readonly getEncryptionKeyForRun: NonNullable<World["getEncryptionKeyForRun"]>;
 
-	constructor(client: RPCClient, spec: RPC.Spec, options: { token?: string } = {}) {
+	constructor(client: RPCClient, spec: RPC.Spec, options: { token?: string; deploymentId?: string } = {}) {
 		client.rpcVersion = RPC_VERSION;
 		const { features, specVersion } = spec;
 		this._spec = spec;
 		this.specVersion = specVersion;
 		this.capabilities = parseWorldCapabilities(spec.capabilities) ?? {};
 		this.createQueueHandler = (prefix, handler) => queueHandler(prefix, handler, options.token);
-		this.getDeploymentId = () => client.call<string>("world.deploymentId", {});
+		const { deploymentId } = options;
+		this.getDeploymentId = deploymentId
+			? () => Promise.resolve(deploymentId)
+			: () => client.call<string>("world.deploymentId", {});
 		this.getEncryptionKeyForRun = (async (run: string | WorkflowRun, context?: Record<string, unknown>) => {
 			const runId = typeof run === "string" ? run : run.runId;
 			const deploymentId = typeof run === "string" ? context?.deploymentId : run.deploymentId;

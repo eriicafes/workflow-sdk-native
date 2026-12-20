@@ -22,8 +22,8 @@ use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::QueueMessage;
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{
-    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
-    EventsCreateRunInput, WorldCall, WorldErrorCode, WorldResult,
+    Capabilities, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
+    EventsCreateRunInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
 use super::wire::{
@@ -32,7 +32,8 @@ use super::wire::{
 };
 use super::{RemoteOptions, delivery, streams, usage, webhook};
 use crate::client::Client;
-use crate::world::{World, unsupported, world_error};
+use crate::world::{BoxFuture, Received, World, unsupported, world_error};
+use workflow_native_core::protocol::client::ClientFeatures;
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
 /// `streams.getChunks`.
@@ -57,8 +58,13 @@ pub(crate) struct Server {
 /// `/webhooks/{token}`. Mount them under the prefix clients use as their
 /// base URL, such as `/v1/workflow`.
 pub fn router(world: impl World, options: RemoteOptions) -> Router {
+    let world: Arc<dyn World> = if options.deployment_affinity {
+        Arc::new(Affine(world))
+    } else {
+        Arc::new(world)
+    };
     let server = Arc::new(Server {
-        world: Arc::new(world),
+        world,
         token: options.token,
         manifest: options.manifest.as_ref().map(super::Manifest::to_wire),
     });
@@ -970,5 +976,50 @@ impl IntoError for WorldErrorCode {
             sentinel: sentinel.to_owned(),
             ..world_error(self, message)
         }
+    }
+}
+
+/// A World that declares deployment affinity, for
+/// [`RemoteOptions::deployment_affinity`].
+struct Affine<W>(W);
+
+impl<W: World> World for Affine<W> {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            deployment_affinity: true,
+            ..self.0.capabilities()
+        }
+    }
+
+    fn deployment_id(&self) -> String {
+        self.0.deployment_id()
+    }
+
+    fn environment(&self) -> String {
+        self.0.environment()
+    }
+
+    fn create_run_id(&self) -> String {
+        self.0.create_run_id()
+    }
+
+    fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+        self.0.call(call)
+    }
+
+    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+        self.0.client_call(call)
+    }
+
+    fn client_features(&self) -> ClientFeatures {
+        self.0.client_features()
+    }
+
+    fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
+        self.0.hook_by_token(token)
+    }
+
+    fn receive(&self) -> BoxFuture<'_, Option<Received>> {
+        self.0.receive()
     }
 }
