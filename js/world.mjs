@@ -71,6 +71,11 @@ export function worldError(error) {
   if (typeof error?.name === "string" && error.name !== "Error") out.name = error.name;
   if (typeof error?.retryAfter === "number") out.retryAfter = Math.ceil(error.retryAfter * 1000);
   if (error?.retryAfter instanceof Date) out.retryAt = error.retryAfter.getTime();
+  if (error?.retryAt instanceof Date) out.retryAt = error.retryAt.getTime();
+  if (error?.lockTick) out.lockTick = toProtocol(error.lockTick, "LockTickRef");
+  if (Array.isArray(error?.lockHandoffs) && error.lockHandoffs.length > 0) {
+    out.lockHandoffs = error.lockHandoffs.map((handoff) => toProtocol(handoff, "LockHandoff"));
+  }
   if (typeof error?.conflictingRunId === "string") out.conflictingRunId = error.conflictingRunId;
   if (typeof error?.stepId === "string") out.stepId = error.stepId;
   return out;
@@ -164,6 +169,14 @@ async function answer(world, { method, input }, options) {
       if (opts.stepCreatedAt !== undefined && opts.stepCreatedAt !== null) params.stepCreatedAt = opts.stepCreatedAt;
       return { event: await create(world, input.runId, fields, params, fenced ? opts.inBandCount : undefined) };
     }
+    case "locks.tick": {
+      // Only a World that runs lock ticks has `locks`.
+      if (typeof world.locks?.tick !== "function") throw unimplemented("locks.tick is not implemented");
+      const result = await world.locks.tick({ id: input.id, deploymentId: input.deploymentId });
+      const lockTick = { lockHandoffs: result.lockHandoffs ?? [] };
+      if (result.next) lockTick.next = { id: input.id, at: result.next.at };
+      return { lockTick: toProtocol(lockTick, "LockTickResult") };
+    }
     default:
       throw unimplemented(`${method} is not implemented`);
   }
@@ -184,7 +197,7 @@ async function create(world, runId, event, params, expected) {
     event: result.event,
     inBandCount: expected !== undefined ? expected + 1 : await inBandCount(world, runId),
   };
-  for (const key of ["step", "hook", "wait", "stepCreated", "maxEvents", "events"]) {
+  for (const key of ["step", "hook", "wait", "stepCreated", "maxEvents", "events", "lockHandoffs", "lockTick"]) {
     if (result[key] !== undefined) out[key] = result[key];
   }
   if (result.run) out.run = { ...result.run, inBandCount: out.inBandCount };
