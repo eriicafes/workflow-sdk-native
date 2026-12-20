@@ -1,0 +1,54 @@
+{
+  "name": "the SDK message of a delivery with every field a runtime reads",
+  "source": "spec/world-remote.md",
+  "kind": "sdkMessage",
+  "queueName": "__wkf_workflow_order",
+  "message": {
+    "runId": "wrun_1",
+    "stepId": "step_1",
+    "stepName": "charge",
+    "stepAttempt": 2,
+    "stepResent": true,
+    "stepCreatedAt": 1700000000123,
+    "deploymentMismatchRetryCount": 1,
+    "replayDivergence": {
+      "eventId": "",
+      "count": 3
+    },
+    "runSpecVersion": 9,
+    "completeWaits": [
+      "wait_1"
+    ],
+    "recovery": true,
+    "waitContinuation": {
+      "correlationId": "wait_2",
+      "attempt": 1,
+      "resumeAtMs": 1700000001000
+    },
+    "runInput": {
+      "input": {
+        "__type": "Uint8Array",
+        "data": "aW5wdXQ="
+      },
+      "deploymentId": "dpl_1",
+      "workflowName": "order",
+      "specVersion": 9,
+      "attributes": {
+        "tier": "gold"
+      },
+      "startHook": {
+        "token": "token_1",
+        "hookId": "hook_1",
+        "tokenRetentionUntil": "2023-11-14T22:13:22.000Z",
+        "metadata": {
+          "__type": "Uint8Array",
+          "data": "bWV0YQ=="
+        }
+      },
+      "environment": "production"
+    },
+    "traceCarrier": {
+      "traceparent": "00-1"
+    }
+  }
+}

@@ -537,12 +537,14 @@ which serves flow and step deliveries. The request is the Workflow SDK's
 local queue delivery:
 
 - `POST` with the bearer token, when there is one.
-- The body is the SDK message as JSON, the `message` of the queued
-  `sdkMessage`, with byte values as `{"__type":"Uint8Array","data":"<base64>"}`.
-  The `sdkMessage` is the client's own: the server stores it and sends it
-  back unchanged, so a client queues the message its flow route reads. A
-  message queued without `sdkMessage`, such as one the server's World queued
-  itself, is built from the queue message.
+- The body is the Workflow SDK's message as JSON, whoever queued it, so
+  any SDK's flow route reads any client's messages. It is the `message` of
+  the queued `sdkMessage`, which the server sends back unchanged; a message
+  queued without one, such as one the server's World queued itself, gets
+  one built from the queue message. Byte values are written as
+  `{"__type":"Uint8Array","data":"<base64>"}`, times as Unix milliseconds,
+  and `runInput.startHook.tokenRetentionUntil` as `JSON.stringify` writes a
+  `Date`. `sdk-message.json` holds one with every field a runtime reads.
 - Headers: `x-vqs-queue-name`, `x-vqs-message-id`, `x-vqs-message-attempt`,
   `x-vqs-message-delivery-count` and `x-vqs-message-created-at` (RFC 3339).
 

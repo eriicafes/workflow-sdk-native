@@ -430,3 +430,59 @@ fn vector(file: &str) -> Json {
 fn directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/vectors/world-remote")
 }
+
+#[test]
+fn sdk_messages_round_trip() {
+    use std::collections::BTreeMap;
+    use workflow_native_core::protocol::entities::StartHook;
+    use workflow_native_core::protocol::payload::Payload as Bytes;
+    use workflow_native_core::protocol::queue::{QueueMessage, RunInput, WaitContinuation};
+    use workflow_native_core::protocol::time::Timestamp;
+    use workflow_native_world_vercel::queue::Payload;
+
+    let queue = "__wkf_workflow_order";
+    let message = QueueMessage {
+        run_id: "wrun_1".into(),
+        workflow_name: "order".into(),
+        queue_name: queue.into(),
+        step_id: Some("step_1".into()),
+        step_name: "charge".into(),
+        step_attempt: Some(2),
+        step_resent: true,
+        step_created_at: Some(Timestamp(1_700_000_000_123)),
+        deployment_mismatch_retry_count: 1,
+        replay_divergence_count: 3,
+        run_spec_version: 9,
+        complete_waits: vec!["wait_1".into()],
+        recovery: true,
+        wait_continuation: Some(WaitContinuation {
+            correlation_id: "wait_2".into(),
+            attempt: 1,
+            resume_at: Some(Timestamp(1_700_000_001_000)),
+            hop_at: None,
+        }),
+        run_input: Some(RunInput {
+            input: Bytes(b"input".to_vec()),
+            deployment_id: "dpl_1".into(),
+            workflow_name: "order".into(),
+            spec_version: 9,
+            attributes: BTreeMap::from([("tier".into(), "gold".into())]),
+            start_hook: Some(StartHook {
+                token: "token_1".into(),
+                hook_id: Some("hook_1".into()),
+                token_retention_until: Some(Timestamp(1_700_000_002_000)),
+                metadata: Some(Bytes(b"meta".to_vec())),
+            }),
+            environment: "production".into(),
+            ..Default::default()
+        }),
+        trace_carrier: Some(BTreeMap::from([("traceparent".into(), "00-1".into())])),
+        ..Default::default()
+    };
+    let json = super::delivery::encode_sdk(Payload::Invoke(Box::new(message.clone())), queue);
+    assert_eq!(json, vector("sdk-message.json")["message"], "{json}");
+    let Ok(Payload::Invoke(decoded)) = super::delivery::decode_sdk(queue, json) else {
+        panic!("the message does not decode");
+    };
+    assert_eq!(*decoded, message);
+}

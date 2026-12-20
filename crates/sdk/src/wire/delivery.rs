@@ -131,8 +131,20 @@ fn overlay(message: &mut QueueMessage, input: &Value) {
 /// Reads an SDK message's JSON, with byte values as
 /// `{"__type":"Uint8Array","data":"<base64>"}`.
 pub(crate) fn decode_sdk(queue_name: &str, message: serde_json::Value) -> Result<Payload, String> {
+    let mut payload = revive(message);
+    if let Some(Value::Map(run)) = get_mut(&mut payload, "runInput")
+        && let Some((_, Value::Map(hook))) = run
+            .iter_mut()
+            .find(|(k, _)| k.as_text() == Some("startHook"))
+        && let Some((_, until)) = hook
+            .iter_mut()
+            .find(|(k, _)| k.as_text() == Some("tokenRetentionUntil"))
+        && let Some(millis) = until.as_text().and_then(wire::parse_iso)
+    {
+        *until = int(millis);
+    }
     let body = map(vec![
-        ("payload", revive(message)),
+        ("payload", payload),
         ("queueName", Value::Text(queue_name.to_owned())),
     ]);
     Envelope::decode(&wire::encode(&body)).map(|envelope| envelope.payload)
@@ -149,6 +161,15 @@ pub(crate) fn encode_sdk(payload: Payload, queue_name: &str) -> serde_json::Valu
     get(&value, "payload")
         .cloned()
         .map_or(serde_json::Value::Null, sdk_json)
+}
+
+/// The value of a map's field.
+fn get_mut<'a>(value: &'a mut Value, name: &str) -> Option<&'a mut Value> {
+    value
+        .as_map_mut()?
+        .iter_mut()
+        .find(|(key, _)| key.as_text() == Some(name))
+        .map(|(_, item)| item)
 }
 
 /// A JSON value with its byte values revived.
@@ -187,6 +208,19 @@ fn sdk_json(value: Value) -> serde_json::Value {
             "__type": "Uint8Array",
             "data": STANDARD.encode(bytes),
         }),
+        // A date, as `JSON.stringify` writes one.
+        Value::Tag(1, inner) => {
+            let millis = match *inner {
+                Value::Integer(seconds) => i128::from(seconds) as i64 * 1000,
+                Value::Float(seconds) => (seconds * 1000.0).round() as i64,
+                _ => 0,
+            };
+            serde_json::Value::String(wire::format_iso(millis))
+        }
+        // A whole number, as `JSON.stringify` writes one.
+        Value::Float(f) if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 => {
+            serde_json::Value::from(f as i64)
+        }
         Value::Tag(_, inner) => sdk_json(*inner),
         Value::Array(items) => serde_json::Value::Array(items.into_iter().map(sdk_json).collect()),
         Value::Map(entries) => serde_json::Value::Object(

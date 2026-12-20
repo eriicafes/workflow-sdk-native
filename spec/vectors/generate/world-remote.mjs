@@ -282,6 +282,41 @@ vector('delivery', {
     { throws: true, status: 500 },
   ],
 });
+// The SDK message of a run's delivery, as the Workflow SDK writes it: byte
+// values as Uint8Array markers and the start hook's date as JSON.stringify
+// writes a Date.
+const uint8Array = (text) => ({ __type: 'Uint8Array', data: Buffer.from(text, 'utf8').toString('base64') });
+vector('sdk-message', {
+  name: 'the SDK message of a delivery with every field a runtime reads',
+  kind: 'sdkMessage',
+  queueName: '__wkf_workflow_order',
+  message: JSON.parse(
+    JSON.stringify({
+      runId: 'wrun_1',
+      stepId: 'step_1',
+      stepName: 'charge',
+      stepAttempt: 2,
+      stepResent: true,
+      stepCreatedAt: 1700000000123,
+      deploymentMismatchRetryCount: 1,
+      replayDivergence: { eventId: '', count: 3 },
+      runSpecVersion: 9,
+      completeWaits: ['wait_1'],
+      recovery: true,
+      waitContinuation: { correlationId: 'wait_2', attempt: 1, resumeAtMs: 1700000001000 },
+      runInput: {
+        input: uint8Array('input'),
+        deploymentId: 'dpl_1',
+        workflowName: 'order',
+        specVersion: 9,
+        attributes: { tier: 'gold' },
+        startHook: { token: 'token_1', hookId: 'hook_1', tokenRetentionUntil: new Date(1700000002000), metadata: uint8Array('meta') },
+        environment: 'production',
+      },
+      traceCarrier: { traceparent: '00-1' },
+    }),
+  ),
+});
 vector('delivery-refused', {
   name: 'deliveries the route refuses',
   kind: 'remoteDeliveryRefused',
