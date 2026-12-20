@@ -455,7 +455,11 @@ const KINDS: [Kind; 39] = [
     kind("event_not_found", "not_found", None),
     kind("hook_not_found", "not_found", Some("HookNotFoundError")),
     kind("lock-request-mismatch", "invalid_argument", None),
-    kind("lock-acquired-without-lock-created", "invalid_argument", None),
+    kind(
+        "lock-acquired-without-lock-created",
+        "invalid_argument",
+        None,
+    ),
     kind("lock-not-held", "invalid_argument", None),
     kind("lock-call-unknown", "invalid_argument", None),
     kind("event_invalid", "invalid_argument", None),
