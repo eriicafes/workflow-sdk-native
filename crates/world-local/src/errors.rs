@@ -27,16 +27,6 @@ pub(crate) fn entity_conflict(message: String) -> WorldError {
     )
 }
 
-/// `EntityConflictError` with its own code.
-pub(crate) fn entity_conflict_code(message: String, code: &str) -> WorldError {
-    error(
-        WorldErrorCode::Conflict,
-        code,
-        Some("EntityConflictError"),
-        message,
-    )
-}
-
 /// `RunExpiredError`.
 pub(crate) fn run_expired(message: String) -> WorldError {
     error(

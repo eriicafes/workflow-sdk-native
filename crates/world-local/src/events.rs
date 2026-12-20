@@ -1780,11 +1780,12 @@ fn acquire_lock(
         .store
         .has_correlation_event_after(run_id, correlation_id, created_slot)?
     {
-        return Err(errors::entity_conflict_code(
-            format!("{correlation_id} was already acquired"),
-            "lock-already-acquired",
-        )
-        .into());
+        // world-local's EntityConflictError carries the code
+        // `lock-already-acquired`; the protocol names it by its class, as
+        // the SDK's runtime recognizes it.
+        return Err(
+            errors::entity_conflict(format!("{correlation_id} was already acquired")).into(),
+        );
     }
     let now_ms = ctx.now.0;
     let result = on_lock_key(
