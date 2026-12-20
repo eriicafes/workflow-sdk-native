@@ -3,9 +3,10 @@
 //! `@workflow/native`'s World adapter answers them over that store.
 //!
 //! It keeps every refusal of the World contract: the in-band fence,
-//! terminal-run guards, step ordering, hook tokens and waits. It has none of
-//! the mechanisms concurrency needs: locks, rate limits, batches, queues and
-//! encryption keys answer `unimplemented`. Streams are kept in memory, as
+//! terminal-run guards, step ordering, hook tokens and waits. It records
+//! rate limit and lock calls as it records other events, without deciding
+//! them, as world-sim does, and has no lock ticks, batches, queues or
+//! encryption keys: those calls answer `unimplemented`. Streams are kept in memory, as
 //! world-sim's streamer keeps them. It is sans-IO: every call takes the
 //! World's clock.
 //!

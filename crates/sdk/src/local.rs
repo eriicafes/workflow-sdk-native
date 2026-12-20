@@ -116,6 +116,21 @@ impl LocalWorld {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Reads a page of a stream's chunks without waiting.
+    #[cfg(feature = "testing")]
+    pub(crate) fn read_chunks(
+        &self,
+        input: StreamsGetChunksInput,
+    ) -> Result<workflow_native_core::protocol::client::StreamChunksPage, WorldError> {
+        match self
+            .store()
+            .client_call(now(), ClientCall::StreamsGetChunks(input))?
+        {
+            ClientResult::StreamChunks(page) => Ok(page),
+            _ => unreachable!("streams.getChunks answers a page of chunks"),
+        }
+    }
+
     /// Reads a page of a stream's chunks, reading again until the call's
     /// `wait` passes while there is no chunk and the stream is open.
     async fn wait_for_chunks(

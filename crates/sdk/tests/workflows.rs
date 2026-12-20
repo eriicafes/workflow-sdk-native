@@ -121,6 +121,17 @@ async fn deterministic() -> (u64, String, u64) {
     (value, id, elapsed.as_millis() as u64 / 1_000_000)
 }
 
+#[workflow]
+async fn guarded(key: String) -> Result<u64, workflow::Error> {
+    let mut options = workflow::RateLimitOptions::new(key.clone(), 10, Duration::from_secs(60));
+    options.burst = Some(2);
+    workflow::rate_limit(options).await?;
+    workflow::with_lock(key, workflow::LockOptions::default(), async |slot| {
+        u64::from(add(slot.fencing_token() as u32, 0).await)
+    })
+    .await
+}
+
 fn worker() -> (TestWorld, Client) {
     let world = TestWorld::new(Runners::linked());
     let client = Client::new(world.clone());
@@ -132,6 +143,18 @@ async fn steps_run_and_join() {
     let (_world, client) = worker();
     let run = client.start(sum, (2, 3)).await.unwrap();
     assert_eq!(run.result().await.unwrap(), 13);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rate_limits_and_locks_run() {
+    let (_world, client) = worker();
+    let first = client.start(guarded, "key".to_owned()).await.unwrap();
+    let second = client.start(guarded, "key".to_owned()).await.unwrap();
+    let tokens = [
+        first.result().await.unwrap(),
+        second.result().await.unwrap(),
+    ];
+    assert_ne!(tokens[0], tokens[1]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

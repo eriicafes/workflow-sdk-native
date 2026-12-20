@@ -13,8 +13,8 @@ name = "workflow"
 
 [features]
 default = []
-# An in-memory World for tests: world-sim's store and an in-process queue.
-testing = ["dep:workflow-native-world-sim"]
+# A World for tests: the Local World in a temporary data directory.
+testing = ["local"]
 # The Local World: runs stored in world-local's SQLite database.
 local = ["dep:workflow-native-world-local"]
 # Client builds: #[workflow] keeps only each workflow's name and
@@ -48,7 +48,6 @@ anyhow = ["dep:anyhow"]
 [dependencies]
 workflow-native-core.workspace = true
 workflow-native-protocol.workspace = true
-workflow-native-world-sim = { workspace = true, optional = true }
 workflow-native-world-local = { workspace = true, optional = true }
 workflow-native-world-vercel = { workspace = true, optional = true }
 workflow-sdk-rs-macros.workspace = true
@@ -68,6 +67,7 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 tracing = "0.1"
 
 [dev-dependencies]
+workflow-native-world-sim.workspace = true
 workflow-sdk-rs = { path = ".", features = ["testing", "local", "vercel", "server", "remote"] }
 ciborium.workspace = true
 serde_bytes = "0.11"

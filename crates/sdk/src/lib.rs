@@ -102,9 +102,9 @@
 //! A crate of workflows that the binary never names is dropped by the
 //! linker; `use my_workflows as _;` keeps it.
 //!
-//! The `testing` feature adds [`testing::TestWorld`], an in-memory World,
-//! and the `local` feature [`local::LocalWorld`], which stores runs in the
-//! database the Workflow SDK's Local World keeps. The `vercel` feature adds
+//! The `local` feature adds [`local::LocalWorld`], which stores runs in the
+//! database the Workflow SDK's Local World keeps, and the `testing` feature
+//! [`testing::TestWorld`], a Local World in a temporary directory. The `vercel` feature adds
 //! [`vercel::VercelWorld`], which runs workflows on Vercel. The `server`
 //! feature adds [`server`], which serves any World over World Remote, and
 //! the `remote` feature [`remote::RemoteWorld`], a World such a server
