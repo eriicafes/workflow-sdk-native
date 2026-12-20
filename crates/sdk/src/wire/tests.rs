@@ -309,6 +309,42 @@ fn errors_name_their_sentinels_in_table_order() {
     assert_eq!(read.sentinel, "usage_read_failed");
 }
 
+#[test]
+fn lock_claim_refusals_carry_their_wake_ups_in_details() {
+    use workflow_native_core::protocol::ids::RunId;
+    use workflow_native_core::protocol::time::Timestamp;
+    use workflow_native_core::protocol::world::{LockHandoff, LockTickRef};
+
+    let mut error = crate::world::world_error(WorldErrorCode::TooEarly, "waiting");
+    error.sentinel = "too_early".into();
+    error.retry_at = Some(Timestamp(1_700_000_000_000));
+    error.lock_tick = Some(LockTickRef {
+        id: "lt:1".into(),
+        at: Timestamp(1_700_000_005_000),
+    });
+    error.lock_handoffs = vec![LockHandoff {
+        run_id: RunId("wrun_waiter".into()),
+        correlation_id: "lock_01".into(),
+        fencing_token: 3,
+        ..LockHandoff::default()
+    }];
+    let failure = wire::Failure {
+        error: Box::new(error.clone()),
+        details: None,
+        also: Vec::new(),
+    };
+    let value = wire::rpc_error(&failure);
+    let details = wire::get(&value, "details").expect("the refusal has details");
+    for key in ["retryAt", "lockTick", "lockHandoffs"] {
+        assert!(wire::get(details, key).is_some(), "details lack {key}");
+        assert!(wire::get(&value, key).is_none(), "{key} is outside details");
+    }
+    let read = wire::world_error_from(&value);
+    assert_eq!(read.retry_at, error.retry_at);
+    assert_eq!(read.lock_tick, error.lock_tick);
+    assert_eq!(read.lock_handoffs, error.lock_handoffs);
+}
+
 /// Reports whether an actual value matches a vector's value: every key of
 /// the expected maps, no others, and the markers for bytes, JSON text and
 /// times.

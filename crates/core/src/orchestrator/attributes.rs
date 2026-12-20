@@ -112,6 +112,7 @@ pub(crate) fn step_write(
                 kind: EventKind::AttrSet(data),
                 correlation_id: String::new(),
                 occurred_at: None,
+                consumed_through: None,
                 spec_version: run_write_spec_version(run),
             },
             options: EventsCreateOptions::default(),

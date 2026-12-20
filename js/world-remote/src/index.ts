@@ -329,6 +329,7 @@ export class RemoteWorld implements World {
 							data: jsonEncoded(event.eventData),
 							...(event.specVersion !== undefined ? { specVersion: event.specVersion } : {}),
 							...(options?.inBand && options.occurredAt ? { occurredAt: options.occurredAt } : {}),
+							...(options?.inBand && options.consumedThrough !== undefined ? { consumedThrough: options.consumedThrough } : {}),
 						},
 						options: createOptions(options),
 					})
@@ -342,12 +343,13 @@ export class RemoteWorld implements World {
 			createBatch: async (runId, events, options) => {
 				const result = await client.call<RPC.EventBatchResult>("events.createBatch", {
 					runId,
-					events: events.map(({ event, occurredAt }) => ({
+					events: events.map(({ event, occurredAt, consumedThrough }) => ({
 						eventType: event.eventType,
 						correlationId: event.correlationId ?? "",
 						data: jsonEncoded(event.eventData),
 						...(event.specVersion !== undefined ? { specVersion: event.specVersion } : {}),
 						...(occurredAt ? { occurredAt } : {}),
+						...(options?.inBand && consumedThrough !== undefined ? { consumedThrough } : {}),
 					})),
 					...(options?.inBand && options.expectedSeqInBand !== undefined ? { inBandCount: options.expectedSeqInBand } : {}),
 					...(options?.eventCount !== undefined ? { eventCount: options.eventCount } : {}),

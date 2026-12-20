@@ -558,8 +558,23 @@ pub(crate) fn rpc_error(failure: &Failure) -> Value {
     if let Some(sentinel) = first {
         set(&mut value, "sentinel", Value::Text(sentinel.to_owned()));
     }
-    if let Some(details) = &failure.details {
-        set(&mut value, "details", details.clone());
+    let mut details = failure.details.clone();
+    // A lock claim's refusal says when, and what wakes the call.
+    let mut detail = |key: &str, item: Value| {
+        let details = details.get_or_insert_with(|| map(Vec::new()));
+        set(details, key, item);
+    };
+    if let Some(at) = error.retry_at {
+        detail("retryAt", time(at.0));
+    }
+    if let Some(tick) = &error.lock_tick {
+        detail("lockTick", to_wire(tick));
+    }
+    if !error.lock_handoffs.is_empty() {
+        detail("lockHandoffs", to_wire(&error.lock_handoffs));
+    }
+    if let Some(details) = details {
+        set(&mut value, "details", details);
     }
     if let Some(run) = &error.conflicting_run_id {
         set(&mut value, "conflictingRunId", Value::Text(run.0.clone()));
@@ -585,15 +600,6 @@ pub(crate) fn rpc_error(failure: &Failure) -> Value {
     }
     if let Some(step) = &error.step_id {
         set(&mut value, "stepId", Value::Text(step.0.clone()));
-    }
-    if let Some(at) = error.retry_at {
-        set(&mut value, "retryAt", time(at.0));
-    }
-    if let Some(tick) = &error.lock_tick {
-        set(&mut value, "lockTick", to_wire(tick));
-    }
-    if !error.lock_handoffs.is_empty() {
-        set(&mut value, "lockHandoffs", to_wire(&error.lock_handoffs));
     }
     value
 }
@@ -627,7 +633,8 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
             u64::try_from((nanos + NANOS_PER_MILLI - 1).div_euclid(NANOS_PER_MILLI)).unwrap_or(0),
         )
     });
-    let read = |key: &str| get(value, key).cloned().map(|v| incoming(v, Some(key)));
+    let details = get(value, "details");
+    let detail = |key: &str| details.and_then(|details| get(details, key));
     WorldError {
         code,
         message,
@@ -638,9 +645,11 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
         retry_after,
         step_id: text(value, "stepId").map(|step| step.to_owned().into()),
         name,
-        retry_at: read("retryAt").and_then(|at| at.deserialized().ok()),
-        lock_tick: get(value, "lockTick").and_then(|tick| from_wire(tick.clone()).ok()),
-        lock_handoffs: get(value, "lockHandoffs")
+        retry_at: detail("retryAt")
+            .map(|at| incoming(at.clone(), Some("retryAt")))
+            .and_then(|at| at.deserialized().ok()),
+        lock_tick: detail("lockTick").and_then(|tick| from_wire(tick.clone()).ok()),
+        lock_handoffs: detail("lockHandoffs")
             .and_then(|list| from_wire(list.clone()).ok())
             .unwrap_or_default(),
     }

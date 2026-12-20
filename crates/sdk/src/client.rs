@@ -205,6 +205,7 @@ impl Client {
             }),
             correlation_id: hook.hook_id.0.clone(),
             occurred_at: None,
+            consumed_through: None,
             spec_version: SPEC_VERSION,
         };
         let create = EventsCreateInput {

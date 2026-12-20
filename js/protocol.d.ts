@@ -2657,6 +2657,13 @@ export type Millis = number;
  */
 export type NewEvent = {
   /**
+   * Sent with an in-band write the workflow consumed before it was
+   * committed: the highest slot of the log the writer held when the
+   * workflow consumed it. A World that declares `consumedThrough` stores
+   * it on the event as it is.
+   */
+  consumedThrough?: number | null;
+  /**
    * The step, hook or wait the event belongs to; empty for run events.
    */
   correlationId?: string;

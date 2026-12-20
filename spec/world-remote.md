@@ -151,7 +151,7 @@ keys.
 | `entity_conflict` | `conflict` | `EntityConflictError` | |
 | `run_not_supported` | `invalid_argument` | `RunNotSupportedError` | `runSpecVersion`, `worldSpecVersion` |
 | `attribute_invalid` | `invalid_argument` | `AttributeValidationError` | |
-| `too_early` | `too_early` | `TooEarlyError` | `retryAfter` |
+| `too_early` | `too_early` | `TooEarlyError` | `retryAfter`, and on a lock claim `retryAt`, `lockTick`, `lockHandoffs` |
 | `run_already_exists` | `conflict` | `EntityConflictError` | |
 | `run_expired` | `conflict` | `RunExpiredError` | `runId`, `runStatus`, `expiredAt` |
 | `step_not_startable` | `conflict` | | |
@@ -319,7 +319,7 @@ A message stored without an ID has an empty one.
 
 | Method | Input | Output |
 | --- | --- | --- |
-| `locks.tick` | `{id, deploymentId}` | `{lockHandoffs: [LockHandoff], next?: {id, at: time}}` |
+| `locks.tick` | `{id, deploymentId}` | `{lockHandoffs: [LockHandoff], next?: LockTickRef}` |
 
 `locks.tick` runs one of the World's lock ticks, which a delivery of a
 `LockTickPayload` asks for: it hands freed lock slots to waiting runs and
@@ -429,7 +429,7 @@ Step = {
 
 Event = {
   runId, eventId, eventType, correlationId, data: bytes, createdAt: time,
-  occurredAt?: time, specVersion, resumeId,
+  occurredAt?: time, consumedThrough?, specVersion, resumeId,
 }
 
 Hook = {
@@ -451,7 +451,10 @@ RunCreation = {
   allowReservedAttributes, fromRunStarted,
 }
 
-EventWrite = {eventType, correlationId, data: bytes, occurredAt?: time, specVersion}
+EventWrite = {
+  eventType, correlationId, data: bytes, occurredAt?: time,
+  consumedThrough?, specVersion,
+}
 
 EventOptions = {
   eventCount?, sinceCursor, resolveData, inBandCount?, resumeId,
@@ -461,7 +464,12 @@ EventOptions = {
 EventResult = {
   event?: Event, run?: Run, step?: Step, hook?: Hook, wait?: Wait,
   stepCreated, allocated, inBandCount, events?: [Event], hasMore?,
+  lockHandoffs?: [LockHandoff], lockTick?: LockTickRef,
 }
+
+LockHandoff = {runId, correlationId, fencingToken, workflowName?, deploymentId?}
+
+LockTickRef = {id, at: time}
 
 EventBatchResult = {
   results: [{status, error?, message?, event?, run?, step?, wait?}],

@@ -2566,6 +2566,11 @@ type NewEvent struct {
 	Data      any    `cbor:"data,omitempty"`
 	// The spec version of the writer.
 	SpecVersion uint32 `cbor:"specVersion"`
+	// Sent with an in-band write the workflow consumed before it was
+	// committed: the highest slot of the log the writer held when the
+	// workflow consumed it. A World that declares `consumedThrough` stores
+	// it on the event as it is.
+	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
 	// The step, hook or wait the event belongs to; empty for run events.
 	CorrelationID string `cbor:"correlationId,omitempty"`
 	// When the writer decided the event. A World stores an in-band write's

@@ -66,6 +66,8 @@ export function toEventResult(result: RPC.EventResult): EventResult {
 		...(result.stepCreated ? { stepCreated: true } : {}),
 		allocated: result.allocated,
 		...(result.events ? { events: result.events.map(withEventData), cursor: null, hasMore: result.hasMore ?? false } : {}),
+		...(result.lockHandoffs?.length ? { lockHandoffs: result.lockHandoffs } : {}),
+		...(result.lockTick ? { lockTick: { id: result.lockTick.id, at: result.lockTick.at.getTime() } } : {}),
 	} as EventResult;
 }
 

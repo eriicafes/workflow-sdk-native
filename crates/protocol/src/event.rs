@@ -165,6 +165,12 @@ pub struct NewEvent {
     /// `occurredAt` as the event's `createdAt`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurred_at: Option<Timestamp>,
+    /// Sent with an in-band write the workflow consumed before it was
+    /// committed: the highest slot of the log the writer held when the
+    /// workflow consumed it. A World that declares `consumedThrough` stores
+    /// it on the event as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumed_through: Option<u64>,
     /// The spec version of the writer.
     pub spec_version: u32,
 }

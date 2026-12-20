@@ -822,6 +822,7 @@ impl StepDelivery {
             }),
             correlation_id: String::new(),
             occurred_at: None,
+            consumed_through: None,
             spec_version: affinity::run_write_spec_version(run),
         };
         self.state = State::Mismatch;
@@ -858,6 +859,7 @@ impl StepDelivery {
             kind,
             correlation_id: self.step_id.0.clone(),
             occurred_at: None,
+            consumed_through: None,
             spec_version: crate::protocol::SPEC_VERSION,
         }
     }

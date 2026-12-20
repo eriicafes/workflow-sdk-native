@@ -252,6 +252,7 @@ impl Server {
                     )),
                     correlation_id: String::new(),
                     occurred_at: None,
+                    consumed_through: None,
                     spec_version: SPEC_VERSION,
                 };
                 let create = EventsCreateInput {

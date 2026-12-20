@@ -80,6 +80,21 @@ test("reports World failures as the SDK's error classes with their fields", asyn
 	expect((chained as RemoteWorldError).is("entity_conflict")).toBe(true);
 });
 
+test("reads the lock fields of a lock write's answer and refusal", async () => {
+	const at = new Date(1_700_000_000_000);
+	const handoff = { runId: "wrun_waiter", correlationId: "lock_01", fencingToken: 3 };
+	const { world } = await fakeWorld(({ input }) => {
+		const event = (input as { event: { correlationId: string } }).event;
+		if (event.correlationId === "lock_refused") {
+			return rpcFailure({ code: "too_early", message: "waiting", sentinel: "too_early", details: { retryAt: at, lockTick: { id: "lt:1", at }, lockHandoffs: [handoff] } });
+		}
+		return { event: { runId: "wrun_01", eventId: "evnt_01", eventType: "lock_created", correlationId: "lock_02", createdAt: at, specVersion: 11 }, allocated: 1, inBandCount: 1, lockHandoffs: [handoff], lockTick: { id: "lt:1", at } };
+	});
+	const write = (correlationId: string) => world.events.create("wrun_01", { eventType: "lock_created", correlationId, eventData: { key: "k", concurrency: 1, leaseTtlMs: 60_000 } } as never);
+	await expect(write("lock_02")).resolves.toMatchObject({ lockHandoffs: [handoff], lockTick: { id: "lt:1", at: at.getTime() } });
+	await expect(write("lock_refused")).rejects.toMatchObject({ name: "TooEarlyError", retryAt: at, lockTick: { id: "lt:1", at: at.getTime() }, lockHandoffs: [handoff] });
+});
+
 test("reports a transport failure with its status", async () => {
 	const { world } = await fakeWorld(() => new Response("unauthorized", { status: 401 }));
 	await expect(world.runs.get("wrun_01")).rejects.toMatchObject({ name: "WorkflowWorldError", code: "http_error", status: 401, message: "world-remote: RPC request failed with 401" });

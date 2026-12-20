@@ -191,6 +191,7 @@ fn world_calls_name_their_rpc_method() {
             kind: EventKind::WaitCompleted(None),
             correlation_id: "wait_01J".into(),
             occurred_at: Some(Timestamp(5)),
+            consumed_through: None,
             spec_version: SPEC_VERSION,
         },
         options: EventsCreateOptions {

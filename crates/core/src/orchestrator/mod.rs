@@ -1833,6 +1833,7 @@ impl OrchestratorDelivery {
             kind,
             correlation_id,
             occurred_at: Some(now),
+            consumed_through: None,
             spec_version: crate::protocol::SPEC_VERSION,
         }
     }

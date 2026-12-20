@@ -248,8 +248,9 @@ that implements `@workflow/world`'s `Storage`, walking the schema's shapes
 protocol defines, so the SDK's extras (`ownerId`, `projectId`, `environment`
 on hooks) are dropped. The calls map as follows:
 
-- An event's `data` is the SDK's `eventData`, and its `occurredAt` and the
-  options of `events.create` are the SDK's create params (`eventCount`,
+- An event's `data` is the SDK's `eventData`, and its `occurredAt`,
+  `consumedThrough` and the options of `events.create` are the SDK's create
+  params (`eventCount`,
   `resumeId`, `resumePayloadDigest`, `afterStepBody`, `stepCreatedAt`).
 - `inBandCount` on a write is the SDK's `inBand: true` with
   `expectedSeqInBand`. A page's `snapshot` is the SDK's, with `seq` as

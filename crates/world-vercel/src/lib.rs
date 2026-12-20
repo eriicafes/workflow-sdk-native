@@ -458,6 +458,7 @@ impl Operation {
                         kind,
                         correlation_id: Default::default(),
                         occurred_at: None,
+                        consumed_through: None,
                         spec_version: config.spec_version,
                     },
                     options: EventsCreateOptions::default(),

@@ -224,8 +224,11 @@ fn create_in_transaction(
         kind,
         correlation_id,
         spec_version,
+        consumed_through,
         ..
     } = new;
+    // How far a run-ahead write was consumed, which replays read back.
+    let consumed_through = consumed_through.filter(|_| params.in_band);
     if matches!(kind, EventKind::RunCreated(_))
         && let Err(message) = ulid::validate_run_id(run_id, ctx.now)
     {
@@ -571,6 +574,7 @@ fn create_in_transaction(
         kind,
         correlation_id,
         resume_id,
+        consumed_through,
         ..event_at(run_id, at, spec_version)
     };
 

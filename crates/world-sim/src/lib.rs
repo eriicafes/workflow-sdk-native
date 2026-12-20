@@ -105,6 +105,7 @@ impl SimWorld {
     pub fn capabilities(&self) -> Capabilities {
         Capabilities {
             in_band_fence: true,
+            consumed_through: true,
             ..Capabilities::default()
         }
     }
@@ -209,6 +210,7 @@ impl SimWorld {
             kind,
             correlation_id,
             occurred_at,
+            consumed_through,
             spec_version,
         } = new;
 
@@ -387,6 +389,9 @@ impl SimWorld {
         let mut appended = Event {
             kind,
             correlation_id: correlation_id.clone(),
+            // How far the workflow had consumed the log when it consumed
+            // this event ahead of its commit.
+            consumed_through: consumed_through.filter(|_| in_band),
             ..event(run_id, position, spec_version)
         };
 
@@ -804,6 +809,7 @@ impl SimWorld {
                 kind,
                 correlation_id: String::new(),
                 occurred_at: None,
+                consumed_through: None,
                 spec_version: self.run_spec_version,
             },
             options: Default::default(),

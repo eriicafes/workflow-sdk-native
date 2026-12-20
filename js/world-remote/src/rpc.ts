@@ -122,7 +122,11 @@ export namespace RPC {
 		inBandCount: number;
 		events?: Event[];
 		hasMore?: boolean;
+		lockHandoffs?: LockHandoff[];
+		lockTick?: LockTickRef;
 	};
+	export type LockHandoff = { runId: string; correlationId: string; fencingToken: number; workflowName?: string; deploymentId?: string };
+	export type LockTickRef = { id: string; at: Date };
 	export type BatchEventResult = {
 		status: number;
 		error?: string;
@@ -204,8 +208,8 @@ export namespace RPC {
 	};
 
 	export type LockTickResult = {
-		lockHandoffs?: { runId: string; correlationId: string; fencingToken: number; workflowName?: string; deploymentId?: string }[];
-		next?: { id: string; at: Date };
+		lockHandoffs?: LockHandoff[];
+		next?: LockTickRef;
 	};
 
 	export type StreamChunksResult = {
@@ -268,6 +272,12 @@ export class RemoteWorldError extends Error {
 	readonly expiredAt?: Date;
 	/** The stream of a stream_expired failure, which also has runId and expiredAt. */
 	readonly streamId?: string;
+	/** When a waiting lock call asks again, for a too_early lock claim. */
+	readonly retryAt?: Date;
+	/** The tick that wakes a waiting lock call, for a too_early lock claim. */
+	readonly lockTick?: { id: string; at: number };
+	/** The slots a refused lock write handed to waiting calls all the same. */
+	readonly lockHandoffs?: RPC.LockHandoff[];
 	/** The run's and the World's spec versions, for a run_not_supported failure. */
 	readonly runSpecVersion?: number;
 	readonly worldSpecVersion?: number;
@@ -318,6 +328,18 @@ export class RemoteWorldError extends Error {
 				this.claimedByRunId = text("runId");
 				this.claimedByHookId = text("hookId");
 				break;
+			case "too_early": {
+				this.retryAt = time("retryAt");
+				const tick = details?.lockTick as RPC.LockTickRef | undefined;
+				if (tick && typeof tick.id === "string" && tick.at instanceof Date) {
+					this.lockTick = { id: tick.id, at: tick.at.getTime() };
+				}
+				const handoffs = details?.lockHandoffs;
+				if (Array.isArray(handoffs) && handoffs.length > 0) {
+					this.lockHandoffs = handoffs as RPC.LockHandoff[];
+				}
+				break;
+			}
 			case "in_band_superseded":
 				this.status = 412;
 				this.seq = count("eventCount");

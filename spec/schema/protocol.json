@@ -5893,6 +5893,15 @@
         }
       ],
       "properties": {
+        "consumedThrough": {
+          "description": "Sent with an in-band write the workflow consumed before it was\ncommitted: the highest slot of the log the writer held when the\nworkflow consumed it. A World that declares `consumedThrough` stores\nit on the event as it is.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "correlationId": {
           "description": "The step, hook or wait the event belongs to; empty for run events.",
           "type": "string"

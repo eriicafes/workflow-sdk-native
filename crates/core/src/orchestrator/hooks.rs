@@ -416,6 +416,7 @@ impl OrchestratorDelivery {
             }),
             correlation_id: input.hook_id.as_str().to_owned(),
             occurred_at: ulid_time(&input.resume_id).map(Timestamp),
+            consumed_through: None,
             spec_version: crate::protocol::SPEC_VERSION,
         };
         let mut call = self.create_event(event);
