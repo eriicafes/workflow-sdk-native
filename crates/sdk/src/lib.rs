@@ -88,8 +88,8 @@
 //! # Rate limits and locks
 //!
 //! [`rate_limit`] waits for a slot under a rate shared by every run, and
-//! [`lock`] holds one of a key's slots until [`LockSlot::release`] gives it
-//! back. The World decides both, so they need a World that keeps them, such
+//! [`lock`] holds one of a key's slots until the slot is released or
+//! dropped; [`with_lock`] holds one while a closure runs. The World decides both, so they need a World that keeps them, such
 //! as the Local World; it creates runs of the spec version they need.
 //!
 //! # Worlds and executors
@@ -155,7 +155,9 @@ pub use api::{
 };
 pub use client::{Client, Run, RunStatus, resume_hook, set_world, start};
 pub use error::{Error, fatal, retry_after};
-pub use locks::{LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit};
+pub use locks::{
+    LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
+};
 pub use registry::{Runners, StepEntry, Workflow};
 pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use workflow_native_core::protocol::worker::Limits;

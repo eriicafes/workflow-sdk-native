@@ -10,7 +10,7 @@ use workflow_native_core::protocol::worker::{Command, CommandReply};
 
 use crate::Error;
 use crate::api::{halt, system_time};
-use crate::executor::{HeldSlot, with_replay};
+use crate::executor::{HeldSlot, Replay, with_replay};
 
 /// The longest a rate limit call waits.
 const MAX_WAIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -129,8 +129,11 @@ impl Default for LockOptions {
 /// Holds one of at most `concurrency` slots on a key, in workflow code.
 /// Returns the slot once it is held: a call that can't hold one at once
 /// waits its turn, first come first served, and the run suspends like
-/// [`sleep`](crate::sleep). Give the slot back with [`LockSlot::release`];
-/// one never given back is freed when the run ends or its lease runs out.
+/// [`sleep`](crate::sleep). Give the slot back with [`LockSlot::release`],
+/// which waits for the release to be recorded, or by dropping it, which
+/// doesn't; [`with_lock`] holds a slot while a closure runs. A slot the run
+/// ends with is freed by the World, and one whose lease runs out frees
+/// itself.
 ///
 /// Once the lease of a slot the run holds has run out, the run's next step,
 /// sleep, hook, lock or rate limit call fails with a `LockLostError`, while
@@ -190,6 +193,7 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
                 concurrency: options.concurrency,
                 fencing_token,
                 lease_expires_at: system_time(lease_expires_at.0),
+                held: true,
             })
         }
         Err((reason, max_concurrency)) => Err(sdk_error(ErrorRecord::lock_failed(
@@ -201,8 +205,29 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
     }
 }
 
+/// Holds a slot on `key` while `f` runs, in workflow code, then releases
+/// it and returns what `f` returned. As [`lock`], it returns the lock
+/// call's error.
+///
+/// # Panics
+///
+/// Outside workflow code.
+pub async fn with_lock<T>(
+    key: impl Into<String>,
+    options: LockOptions,
+    f: impl AsyncFnOnce(&LockSlot) -> T,
+) -> Result<T, Error> {
+    let slot = lock(key, options).await?;
+    let output = f(&slot).await;
+    slot.release().await;
+    Ok(output)
+}
+
 /// A slot a [`lock`] call holds. It belongs to its run: pass its
 /// [`fencing_token`](LockSlot::fencing_token) to steps, not the slot.
+///
+/// Dropping a slot releases it without waiting for the release to be
+/// recorded.
 #[derive(Debug)]
 pub struct LockSlot {
     lock_id: String,
@@ -210,6 +235,8 @@ pub struct LockSlot {
     concurrency: u64,
     fencing_token: u64,
     lease_expires_at: SystemTime,
+    /// Cleared once the slot is released.
+    held: bool,
 }
 
 impl LockSlot {
@@ -237,14 +264,9 @@ impl LockSlot {
 
     /// Gives the slot back, so the next call waiting gets it, and returns
     /// once the release is recorded.
-    pub async fn release(self) -> LockRelease {
-        let sent = with_replay(|replay| {
-            replay.let_go(&self.lock_id);
-            replay.command(Command::ReleaseLock {
-                lock_id: self.lock_id.clone(),
-            })
-        })
-        .flatten();
+    pub async fn release(mut self) -> LockRelease {
+        self.held = false;
+        let sent = with_replay(|replay| send_release(replay, &self.lock_id)).flatten();
         if sent.is_none() {
             halt().await;
             unreachable!("a halted replay never resumes");
@@ -265,6 +287,21 @@ impl LockSlot {
     }
 }
 
+impl Drop for LockSlot {
+    fn drop(&mut self) {
+        // Workflow code dropped as its replay ends, or unwinding from a
+        // panic, has stopped where it was.
+        if !self.held || std::thread::panicking() {
+            return;
+        }
+        with_replay(|replay| {
+            if !replay.closing.get() {
+                send_release(replay, &self.lock_id);
+            }
+        });
+    }
+}
+
 /// How a [`LockSlot::release`] went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LockRelease {
@@ -272,6 +309,14 @@ pub struct LockRelease {
     pub released: bool,
     /// Whether its lease had run out: the slot had gone to the next call.
     pub lease_expired: bool,
+}
+
+/// Asks the core to release a slot; `None` when the replay stopped.
+fn send_release(replay: &Replay, lock_id: &str) -> Option<CommandReply> {
+    replay.let_go(lock_id);
+    replay.command(Command::ReleaseLock {
+        lock_id: lock_id.to_owned(),
+    })
 }
 
 /// An error of the SDK's, as workflow code receives it.

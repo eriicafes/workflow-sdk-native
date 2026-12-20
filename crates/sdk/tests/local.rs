@@ -136,6 +136,23 @@ async fn exclusive(name: String) -> Result<(String, bool, bool), workflow::Error
 }
 
 #[workflow]
+async fn relock() -> Result<Vec<u64>, workflow::Error> {
+    let options = workflow::LockOptions::default;
+    let first = {
+        let slot = workflow::lock("relock", options()).await?;
+        enter("first".to_owned(), slot.fencing_token()).await;
+        slot.fencing_token()
+    };
+    let second = workflow::with_lock("relock", options(), async |slot| {
+        enter("second".to_owned(), slot.fencing_token()).await;
+        slot.fencing_token()
+    })
+    .await?;
+    let third = workflow::lock("relock", options()).await?;
+    Ok(vec![first, second, third.fencing_token()])
+}
+
+#[workflow]
 async fn too_many() -> Result<(), workflow::Error> {
     let options = workflow::LockOptions {
         concurrency: 0,
@@ -194,6 +211,22 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
         .await
         .unwrap_err();
     assert!(error.message().contains("concurrency"), "{error:?}");
+    world.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropped_and_scoped_slots_are_released() {
+    let world = LocalWorld::open(data_dir("relock"), Runners::linked()).unwrap();
+    let client = Client::new(world.clone());
+    let run = client.start(relock, ()).await.unwrap();
+    let tokens = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("each slot is released before the next lock call")
+        .unwrap();
+    assert!(
+        tokens.windows(2).all(|pair| pair[0] < pair[1]),
+        "{tokens:?}"
+    );
     world.close();
 }
 

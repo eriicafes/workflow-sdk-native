@@ -42,6 +42,9 @@ pub(crate) fn activate(
     let woken = Arc::new(Flag(AtomicBool::new(false)));
     let waker = Waker::from(woken.clone());
     let mut root = None;
+    // Dropped before `root`, so workflow code dropped with the replay
+    // knows not to act.
+    let _closing = Closing(replay.clone());
     for job in activation.jobs {
         if let Job::StartWorkflow { at, input } = job {
             replay.now.set(at);
@@ -105,6 +108,8 @@ pub(crate) struct Replay {
     pub(crate) now: Cell<Timestamp>,
     /// Set when a divergence stopped the replay.
     stopped: Cell<bool>,
+    /// Set once the activation ends, while it drops the workflow's future.
+    pub(crate) closing: Cell<bool>,
     /// The error that fails the run, set where workflow code cannot return
     /// one.
     failure: RefCell<Option<EncodedValue>>,
@@ -171,6 +176,7 @@ impl Replay {
             now: Cell::new(run.started_at),
             run,
             stopped: Cell::new(false),
+            closing: Cell::new(false),
             failure: RefCell::new(None),
             steps: RefCell::default(),
             waits: RefCell::default(),
@@ -466,6 +472,15 @@ pub(crate) fn with_replay<R>(f: impl FnOnce(&Replay) -> R) -> Option<R> {
 /// Reports whether the current thread runs workflow code.
 pub(crate) fn in_workflow() -> bool {
     CURRENT.with(|current| current.borrow().is_some())
+}
+
+/// Marks the replay as closing when dropped.
+struct Closing(Rc<Replay>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.0.closing.set(true);
+    }
 }
 
 /// Sets the current replay until dropped.
