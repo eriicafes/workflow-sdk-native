@@ -3,8 +3,8 @@
 //!
 //! [`LocalWorld`] stores every run in `world.db` in its data directory and
 //! decides each write in a SQLite transaction, as world-local does, so
-//! processes may share a data directory. Its queue is in memory and
-//! delivers to this process. Opening a data directory recovers what an
+//! processes may share a data directory. Its queue is in memory and its
+//! executor executes the deliveries in this process. Opening a data directory recovers what an
 //! earlier process left, as world-local does after a restart: it releases
 //! the steps left running and queues the tag's unfinished runs again. Only
 //! one process should run workflows on a data directory and tag at a time.
@@ -14,9 +14,8 @@
 //! database, since another process may write the stream.
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default()?;
-//! let worker = workflow::Worker::new(world);
-//! worker.run().await;
+//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::linked())?;
+//! let client = workflow::Client::new(world.clone());
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -37,7 +36,7 @@ pub use workflow_native_world_local::Config;
 use crate::Error;
 use crate::queue::MemoryQueue;
 use crate::runtime::now;
-use crate::world::{BoxFuture, Received, World, world_error};
+use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
 
 /// The longest a read of a stream's chunks waits for one.
 const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
@@ -62,35 +61,41 @@ impl LocalWorld {
     /// Opens the data directory `WORKFLOW_LOCAL_DATA_DIR` names, or
     /// `.workflow-data`, with its limits and spec version read from the
     /// environment as world-local reads them.
-    pub fn open_default() -> Result<Self, Error> {
-        Self::open_with(Config::from_env())
+    pub fn open_default(executor: impl Executor) -> Result<Self, Error> {
+        Self::open_with(Config::from_env(), executor)
     }
 
     /// Opens a data directory, creating it and its database when missing.
-    pub fn open(dir: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::open_with(Config {
+    pub fn open(dir: impl AsRef<Path>, executor: impl Executor) -> Result<Self, Error> {
+        let config = Config {
             data_dir: dir.as_ref().to_path_buf(),
             ..Config::from_env()
-        })
+        };
+        Self::open_with(config, executor)
     }
 
     /// Opens a data directory as `config` sets it up, and queues the runs a
-    /// restart left behind.
-    pub fn open_with(config: Config) -> Result<Self, Error> {
+    /// restart left behind. The World executes its deliveries with
+    /// `executor`, on tasks of the Tokio runtime it is opened or first
+    /// queues a message in.
+    pub fn open_with(config: Config, executor: impl Executor) -> Result<Self, Error> {
         let dir = config.data_dir.clone();
         let mut store = Store::open(config, now()).map_err(local_error)?;
         let queue = MemoryQueue::default();
         for message in store.recovery(now()).map_err(local_error)? {
             queue.enqueue(message);
         }
-        Ok(LocalWorld {
+        let world = LocalWorld {
             inner: Arc::new(Inner {
                 dir,
                 capabilities: store.capabilities(),
                 store: Mutex::new(store),
             }),
             queue,
-        })
+        };
+        let runtime = Runtime::new(world.clone());
+        world.queue.serve(BoundExecutor::new(executor, runtime));
+        Ok(world)
     }
 
     /// The data directory.
@@ -98,8 +103,7 @@ impl LocalWorld {
         &self.inner.dir
     }
 
-    /// Stops delivering messages: the worker's `run` returns once the
-    /// messages it holds are done.
+    /// Stops executing deliveries once those that are due are done.
     pub fn close(&self) {
         self.queue.close();
     }
@@ -185,10 +189,6 @@ impl World for LocalWorld {
             Err(error) => Err(world_error(WorldErrorCode::Internal, error.to_string())),
         };
         Box::pin(std::future::ready(hook))
-    }
-
-    fn receive(&self) -> BoxFuture<'_, Option<Received>> {
-        Box::pin(self.queue.receive())
     }
 }
 

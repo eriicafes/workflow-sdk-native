@@ -18,7 +18,7 @@ use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{WorldCall, WorldError};
 
-use super::server::Server;
+use super::rpc::Server;
 use super::streams::get_chunks;
 use crate::devalue::Node;
 use crate::devalue::node;

@@ -1,8 +1,9 @@
 //! A queue that delivers to this process, for the in-process Worlds.
 //!
-//! Messages wait until they are due, then go to the first `receive`. A
-//! message with an idempotency key it already took is the same message. A
-//! delivery that ends in a redelivery or retry queues its message again.
+//! Messages wait until they are due, then each is executed by the World's
+//! executor on its own task. A message with an idempotency key it already
+//! took is the same message. A delivery that ends in a redelivery or retry
+//! queues its message again.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -13,8 +14,7 @@ use workflow_native_core::protocol::queue::{DeliveryInfo, QueueMessage, QueueRes
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::DeliveryOutcome;
 
-use crate::runtime::now;
-use crate::world::Received;
+use crate::runtime::{BoundExecutor, Delivery, now};
 
 /// The queue. Clones share it.
 #[derive(Clone, Default)]
@@ -26,6 +26,8 @@ pub(crate) struct MemoryQueue {
 struct Inner {
     state: Mutex<State>,
     queued: Notify,
+    /// The executor, until the task that executes deliveries starts.
+    executor: Mutex<Option<BoundExecutor>>,
 }
 
 #[derive(Default)]
@@ -45,6 +47,43 @@ struct Waiting {
 }
 
 impl MemoryQueue {
+    /// Executes the queue's deliveries with `executor`, from now when a
+    /// Tokio runtime is running and otherwise from the first message queued
+    /// in one.
+    pub(crate) fn serve(&self, executor: BoundExecutor) {
+        *lock(&self.inner.executor) = Some(executor);
+        self.start();
+    }
+
+    /// Starts the task that executes deliveries, once.
+    fn start(&self) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let Some(executor) = lock(&self.inner.executor).take() else {
+            return;
+        };
+        let queue = self.clone();
+        handle.spawn(async move { queue.run(executor).await });
+    }
+
+    /// Executes due messages until the queue is closed, each on its own
+    /// task.
+    async fn run(self, executor: BoundExecutor) {
+        while let Some((message, waiting)) = self.receive().await {
+            let queue = self.clone();
+            let executor = executor.clone();
+            tokio::spawn(async move {
+                let delivery = Delivery {
+                    message,
+                    lock_tick: None,
+                };
+                let outcome = executor.execute(delivery).await;
+                queue.settle(waiting, outcome);
+            });
+        }
+    }
+
     /// Queues a message.
     pub(crate) fn enqueue(&self, mut message: QueueMessage) -> QueueResult {
         let mut state = lock(&self.inner.state);
@@ -72,17 +111,20 @@ impl MemoryQueue {
         );
         drop(state);
         self.inner.queued.notify_waiters();
+        self.start();
         QueueResult { message_id }
     }
 
-    /// Stops delivering: `receive` answers `None` once nothing is due.
+    /// Stops delivering once nothing is due.
     pub(crate) fn close(&self) {
+        lock(&self.inner.executor).take();
         lock(&self.inner.state).closed = true;
         self.inner.queued.notify_waiters();
     }
 
-    /// Waits for the next due message.
-    pub(crate) async fn receive(&self) -> Option<Received> {
+    /// Waits for the next due message, or `None` once the queue is closed
+    /// and nothing is due.
+    async fn receive(&self) -> Option<(QueueMessage, Waiting)> {
         loop {
             let notified = self.inner.queued.notified();
             let wait = {
@@ -95,12 +137,7 @@ impl MemoryQueue {
                         waiting.info.delivery_count += 1;
                         let mut message = waiting.message.clone();
                         message.delivery = Some(waiting.info.clone());
-                        let queue = self.clone();
-                        return Some(Received {
-                            message,
-                            lock_tick: None,
-                            settle: Box::new(move |outcome| queue.settle(waiting, outcome)),
-                        });
+                        return Some((message, waiting));
                     }
                     _ if state.closed => return None,
                     Some((due, _)) => Some(Duration::from_millis((due.0 - now().0).max(1) as u64)),

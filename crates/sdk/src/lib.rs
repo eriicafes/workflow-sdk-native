@@ -23,8 +23,7 @@
 //! }
 //!
 //! # async fn main() -> Result<(), workflow::Error> {
-//! let worker = workflow::Worker::new(workflow::testing::TestWorld::new());
-//! tokio::spawn({ let worker = worker.clone(); async move { worker.run().await } });
+//! let world = workflow::testing::TestWorld::new(workflow::Runners::linked());
 //! let run = place_order.start("order_1".into(), 100).await?;
 //! let charge = run.result().await?;
 //! # Ok(()) }
@@ -69,7 +68,7 @@
 //! `#[step]` keeps a function as it is: called outside a workflow, it runs
 //! its body. Called in workflow code, it schedules the step at once, which
 //! fixes its place in the run, and returns a future of its recorded
-//! result. A worker runs it, on tokio, with its retries: 3 by default, or
+//! result. The World's executor runs it, on tokio, with its retries: 3 by default, or
 //! `#[step(max_retries = N)]`. [`step::metadata`] describes the attempt.
 //!
 //! A step that returns `Result<T, E>` hands its recorded failure back to the
@@ -86,19 +85,23 @@
 //! format the Workflow SDK stores values in, so they must be owned types
 //! that implement `Serialize` and `DeserializeOwned`.
 //!
-//! # Workers
+//! # Worlds and executors
 //!
-//! A [`Worker`] runs the deliveries of a World: every workflow and step
-//! linked into the binary, or those [`Runners`] lists.
+//! A World stores runs and queues their deliveries, and an [`Executor`]
+//! runs each delivery: [`Runners`] runs the workflows and steps linked
+//! into the binary, or those it lists. A World that delivers in-process
+//! takes its executor when it is created, and one whose queue pushes to an
+//! HTTP route returns the route's handler from its executor.
 //! A crate of workflows that the binary never names is dropped by the
 //! linker; `use my_workflows as _;` keeps it.
 //!
 //! The `testing` feature adds [`testing::TestWorld`], an in-memory World,
 //! and the `local` feature [`local::LocalWorld`], which stores runs in the
 //! database the Workflow SDK's Local World keeps. The `vercel` feature adds
-//! [`vercel::VercelWorld`], which runs workflows on Vercel. The `remote`
-//! feature adds [`remote`]: a server that serves any World over World
-//! Remote, and [`remote::RemoteWorld`], a World such a server serves.
+//! [`vercel::VercelWorld`], which runs workflows on Vercel. The `server`
+//! feature adds [`server`], which serves any World over World Remote, and
+//! the `remote` feature [`remote::RemoteWorld`], a World such a server
+//! serves.
 //!
 //! # Client builds
 //!
@@ -120,11 +123,15 @@ mod executor;
 mod queue;
 mod registry;
 mod runtime;
+#[cfg(any(feature = "server", feature = "remote"))]
+mod wire;
 
 #[cfg(feature = "local")]
 pub mod local;
 #[cfg(feature = "remote")]
 pub mod remote;
+#[cfg(feature = "server")]
+pub mod server;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "vercel")]
@@ -140,7 +147,7 @@ pub use api::{
 };
 pub use client::{Client, Run, RunStatus, resume_hook, set_world, start};
 pub use error::{Error, fatal, retry_after};
-pub use registry::{DuplicateName, Runners, StepEntry, Workflow};
-pub use runtime::Worker;
+pub use registry::{Runners, StepEntry, Workflow};
+pub use runtime::{BoundExecutor, Delivery, Executor, Runtime};
 pub use workflow_native_core::protocol::worker::Limits;
 pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

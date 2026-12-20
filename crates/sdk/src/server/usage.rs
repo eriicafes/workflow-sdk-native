@@ -10,7 +10,7 @@ use workflow_native_core::protocol::event::{Event, EventKind};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCode, WorldResult};
 
-use super::wire::{Failure, int, map, rpc_sentinel, to_wire};
+use crate::wire::{Failure, int, map, rpc_sentinel, to_wire};
 use crate::world::{World, world_error};
 
 /// Counts a run's usage as the Workflow SDK's `RunUsageAggregates`.

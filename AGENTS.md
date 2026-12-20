@@ -83,10 +83,10 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p workflow-sdk-rs --features client --test client_build
-cargo test -p workflow-sdk-rs --features remote
+cargo test -p workflow-sdk-rs --features server,remote
 UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,remote
+RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,server,remote
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo test -p workflow-native-ffi --features json,world-sim
 cargo build -p workflow-native-ffi --release

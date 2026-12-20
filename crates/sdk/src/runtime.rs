@@ -1,9 +1,5 @@
-//! The host: runs deliveries through the core.
-//!
-//! For each delivered message it starts the core's machine, makes the World
-//! calls it asks for, runs workflow code when it activates the workflow,
-//! runs step functions on tokio when it awaits steps, and settles the
-//! message with the delivery's outcome.
+//! The host: executors and the runtime that runs deliveries through the
+//! core.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -11,107 +7,126 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::future::join_all;
 use tokio::sync::mpsc;
-use workflow_native_core::delivery::Delivery;
+use workflow_native_core::delivery::Delivery as Machine;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{LockTickMessage, QueueMessage, QueueResult};
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Limits, Next, ParentNotice,
-    StepCompletion, StepInvocation, StepOutcome,
+    DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Next, ParentNotice, StepCompletion,
+    StepInvocation, StepOutcome,
 };
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCode, WorldResult};
 
 use crate::error::timestamp;
-use crate::registry::{DuplicateName, Runners};
-use crate::world::World;
+use crate::registry::Runners;
+use crate::world::{BoxFuture, World};
 use crate::{Client, executor, step};
 
-/// Runs a World's deliveries: the workflows and steps linked into the
-/// binary, or those [`Runners`] lists.
-#[derive(Clone)]
-pub struct Worker {
-    runtime: Arc<Runtime>,
+/// A message a World's queue delivered, to execute.
+#[derive(Clone, Debug)]
+pub struct Delivery {
+    /// The message, with its [`delivery`](QueueMessage::delivery) facts.
+    pub message: QueueMessage,
+    /// The lock tick the message runs, which belongs to no run.
+    pub lock_tick: Option<LockTickMessage>,
 }
 
-impl Worker {
-    /// Returns a worker of every workflow and step linked into the binary,
-    /// and makes its World the one [`start`](crate::start) uses when no
-    /// other is set.
-    ///
-    /// # Panics
-    ///
-    /// When two workflows or two steps have one name, or in a build with
-    /// the `client` feature, which compiles workflows without their code.
-    pub fn new(world: impl World) -> Self {
-        if cfg!(feature = "client") {
-            panic!(
-                "workflow::Worker needs workflow code, which a build with the `client` feature leaves out"
-            );
-        }
-        Self::with_runners(world, Runners::linked()).unwrap_or_else(|error| panic!("{error}"))
-    }
+/// Executes each delivery a World's queue makes. [`Runners`] executes it
+/// with the workflows and steps it lists on a [`Runtime`], and
+/// [`RemoteExecutor`](crate::server::RemoteExecutor) sends it to an app's
+/// flow route instead.
+///
+/// The outcome acknowledges the message, asks for it again or makes the
+/// World retry it as its queue retries failures.
+pub trait Executor: Send + Sync + 'static {
+    /// Executes a delivery on `runtime`.
+    fn execute<'a>(
+        &'a self,
+        runtime: &'a Runtime,
+        delivery: Delivery,
+    ) -> BoxFuture<'a, DeliveryOutcome>;
+}
 
-    /// Returns a worker of the workflows and steps `runners` lists.
-    pub fn with_runners(world: impl World, runners: Runners) -> Result<Self, DuplicateName> {
-        runners.check()?;
-        let world: Arc<dyn World> = Arc::new(world);
-        crate::client::set_default_world(world.clone(), false);
-        Ok(Worker {
-            runtime: Arc::new(Runtime {
-                world,
-                runners,
-                limits: Mutex::new(Limits::default()),
-                sent_timers: Mutex::default(),
-            }),
-        })
-    }
-
-    /// Sets the core's execution limits, such as how many steps an
-    /// orchestrator runs inline. Clones of the worker share them, and
-    /// deliveries that start afterwards use them.
-    pub fn limits(self, limits: Limits) -> Self {
-        *lock(&self.runtime.limits) = limits;
-        self
-    }
-
-    /// Returns a client of the worker's World.
-    pub fn client(&self) -> Client {
-        Client::from_arc(self.runtime.world.clone())
-    }
-
-    /// Runs the messages the World's queue delivers to this process until
-    /// it delivers no more, each in its own task.
-    pub async fn run(&self) {
-        while let Some(received) = self.runtime.world.receive().await {
-            let runtime = self.runtime.clone();
-            tokio::spawn(async move {
-                let outcome = runtime.deliver(received.message, received.lock_tick).await;
-                (received.settle)(outcome);
-            });
-        }
-    }
-
-    /// Runs one delivered message and returns what to do with it.
-    pub async fn deliver(
-        &self,
-        message: QueueMessage,
-        lock_tick: Option<LockTickMessage>,
-    ) -> DeliveryOutcome {
-        self.runtime.deliver(message, lock_tick).await
+impl Executor for Runners {
+    fn execute<'a>(
+        &'a self,
+        runtime: &'a Runtime,
+        delivery: Delivery,
+    ) -> BoxFuture<'a, DeliveryOutcome> {
+        Box::pin(runtime.execute(self, delivery))
     }
 }
 
-pub(crate) struct Runtime {
+impl<E: Executor + ?Sized> Executor for Arc<E> {
+    fn execute<'a>(
+        &'a self,
+        runtime: &'a Runtime,
+        delivery: Delivery,
+    ) -> BoxFuture<'a, DeliveryOutcome> {
+        (**self).execute(runtime, delivery)
+    }
+}
+
+/// Executes a World's deliveries through the core: starts the core's
+/// machine for each, makes the World calls it asks for, runs workflow code
+/// when it activates the workflow and step functions on tokio when it
+/// awaits steps. A World builds one and hands it to its [`Executor`].
+pub struct Runtime {
     pub(crate) world: Arc<dyn World>,
-    runners: Runners,
-    limits: Mutex<Limits>,
     /// The near-due timers this process sent, by key.
     sent_timers: Mutex<SentKeys>,
 }
 
 impl Runtime {
+    /// Returns a runtime of `world`. The first World a runtime is made for
+    /// becomes the one [`start`](crate::start) uses, unless
+    /// [`set_world`](crate::set_world) set one.
+    pub fn new(world: impl World) -> Self {
+        Self::from_arc(Arc::new(world))
+    }
+
+    pub(crate) fn from_arc(world: Arc<dyn World>) -> Self {
+        crate::client::set_default_world(world.clone(), false);
+        Runtime {
+            world,
+            sent_timers: Mutex::default(),
+        }
+    }
+
+    /// Executes a delivery with the workflows and steps `runners` lists.
+    pub async fn execute(&self, runners: &Runners, delivery: Delivery) -> DeliveryOutcome {
+        self.deliver(runners, delivery.message, delivery.lock_tick)
+            .await
+    }
+}
+
+/// An [`Executor`] with the [`Runtime`] it executes on, as a World holds
+/// them. Clones share both.
+#[derive(Clone)]
+pub struct BoundExecutor {
+    executor: Arc<dyn Executor>,
+    runtime: Arc<Runtime>,
+}
+
+impl BoundExecutor {
+    /// Binds `executor` to `runtime`.
+    pub fn new(executor: impl Executor, runtime: Runtime) -> Self {
+        BoundExecutor {
+            executor: Arc::new(executor),
+            runtime: Arc::new(runtime),
+        }
+    }
+
+    /// Executes a delivery.
+    pub async fn execute(&self, delivery: Delivery) -> DeliveryOutcome {
+        self.executor.execute(&self.runtime, delivery).await
+    }
+}
+
+impl Runtime {
     async fn deliver(
         &self,
+        runners: &Runners,
         message: QueueMessage,
         lock_tick: Option<LockTickMessage>,
     ) -> DeliveryOutcome {
@@ -127,10 +142,10 @@ impl Runtime {
             deployment_id: self.world.deployment_id(),
             environment: self.world.environment(),
             capabilities: self.world.capabilities(),
-            registry: self.runners.protocol(),
-            limits: lock(&self.limits).clone(),
+            registry: runners.protocol(),
+            limits: runners.limits.clone(),
         };
-        let delivery = Arc::new(Mutex::new(Delivery::start(start)));
+        let delivery = Arc::new(Mutex::new(Machine::start(start)));
         let (completed_tx, mut completed_rx) = mpsc::unbounded_channel();
         let mut held: VecDeque<StepCompletion> = VecDeque::new();
         loop {
@@ -148,12 +163,12 @@ impl Runtime {
                         .collect()
                 }
                 Next::Activate(activation) => {
-                    let result = executor::activate(&self.runners, &delivery, activation);
+                    let result = executor::activate(runners, &delivery, activation);
                     vec![HostInput::Yield { result }]
                 }
                 Next::AwaitSteps { start, until } => {
                     for invocation in start {
-                        self.spawn_step(invocation, &delivery, completed_tx.clone());
+                        self.spawn_step(runners, invocation, &delivery, completed_tx.clone());
                     }
                     if held.is_empty() {
                         let first = match until {
@@ -209,12 +224,13 @@ impl Runtime {
 
     fn spawn_step(
         &self,
+        runners: &Runners,
         invocation: StepInvocation,
-        delivery: &Arc<Mutex<Delivery>>,
+        delivery: &Arc<Mutex<Machine>>,
         completed: mpsc::UnboundedSender<StepCompletion>,
     ) {
         let step_id = invocation.step_id.clone();
-        let Some(entry) = self.runners.step_entry(&invocation.step_name) else {
+        let Some(entry) = runners.step_entry(&invocation.step_name) else {
             // The core checks the registry first, so this only happens when
             // it changed under the delivery.
             let error =

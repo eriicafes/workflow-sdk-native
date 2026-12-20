@@ -1,9 +1,9 @@
 //! The backend runs are recorded in.
 //!
 //! A [`World`] answers the [`WorldCall`]s the core makes while it executes
-//! a delivery, the [`ClientCall`]s tools and clients make to inspect runs,
-//! and, for a World with a queue in this process, hands over the messages it
-//! delivers.
+//! a delivery and the [`ClientCall`]s tools and clients make to inspect
+//! runs. Its queue hands each delivery to an [`Executor`], bound to a
+//! [`Runtime`] of the World.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -16,6 +16,8 @@ pub use workflow_native_core::protocol::worker::DeliveryOutcome;
 pub use workflow_native_core::protocol::world::{
     Capabilities, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
+
+pub use crate::runtime::{BoundExecutor, Delivery, Executor, Runtime};
 
 /// A boxed future a [`World`] returns.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -59,24 +61,6 @@ pub trait World: Send + Sync + 'static {
 
     /// Looks a live hook up by its token.
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>>;
-
-    /// Waits for the next message the World's queue delivers to this
-    /// process, or `None` once it delivers no more. A World whose queue
-    /// pushes messages over HTTP, such as Vercel's, delivers none here.
-    fn receive(&self) -> BoxFuture<'_, Option<Received>> {
-        Box::pin(std::future::pending())
-    }
-}
-
-/// A message a World's queue delivered.
-pub struct Received {
-    /// The message, with its [`delivery`](QueueMessage::delivery) facts.
-    pub message: QueueMessage,
-    /// The lock tick the message runs, which belongs to no run.
-    pub lock_tick: Option<LockTickMessage>,
-    /// Settles the message with the delivery's outcome: acknowledges it,
-    /// delivers it again or retries it.
-    pub settle: Box<dyn FnOnce(DeliveryOutcome) + Send>,
 }
 
 impl<W: World + ?Sized> World for Arc<W> {
@@ -110,10 +94,6 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
         (**self).hook_by_token(token)
-    }
-
-    fn receive(&self) -> BoxFuture<'_, Option<Received>> {
-        (**self).receive()
     }
 }
 

@@ -15,9 +15,9 @@ use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::worker::DeliveryOutcome;
 use workflow_native_core::protocol::world::WorldErrorCode;
 
-use super::client::{End, StreamRead};
-use super::delivery::{outcome_response, read_delivery};
-use super::wire::{self, from_wire, incoming};
+use super::delivery::{has_bearer, outcome_response, read_delivery};
+use super::{self as wire, from_wire, incoming};
+use crate::remote::{End, StreamRead};
 
 #[test]
 fn wire_vectors() {
@@ -199,7 +199,7 @@ fn delivery_vectors() {
     let request = builder
         .body(Bytes::from(request["body"].as_str().unwrap().to_owned()))
         .unwrap();
-    let delivery = read_delivery(
+    let delivery = read_authorized(
         vector["token"].as_str(),
         vector["prefix"].as_str().unwrap(),
         &request,
@@ -253,7 +253,7 @@ fn delivery_refused_vectors() {
             builder = builder.header(name, value.as_str().unwrap());
         }
         let request = builder.body(Bytes::from_static(b"{}")).unwrap();
-        let refused = read_delivery(
+        let refused = read_authorized(
             vector["token"].as_str(),
             vector["prefix"].as_str().unwrap(),
             &request,
@@ -265,6 +265,24 @@ fn delivery_refused_vectors() {
             "{case}"
         );
     }
+}
+
+/// Reads a delivery as the remote World's queue handler does with the
+/// default authorization: the method, then the token, then the request.
+fn read_authorized(
+    token: Option<&str>,
+    prefix: &str,
+    request: &http::Request<Bytes>,
+) -> Result<super::delivery::FlowRequest, (u16, String)> {
+    if request.method() != http::Method::POST {
+        return Err((405, "method not allowed".into()));
+    }
+    if let Some(token) = token
+        && !has_bearer(request.headers(), token)
+    {
+        return Err((401, "unauthorized".into()));
+    }
+    read_delivery(prefix, request)
 }
 
 #[test]

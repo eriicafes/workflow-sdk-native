@@ -98,6 +98,11 @@ pub struct Config {
     pub max_events: u32,
     /// The longest a hook's token is kept past its run, in days.
     pub hook_retention_limit_days: f64,
+    /// Declares that the World's executor delivers each message to the
+    /// deployment it is addressed to, such as a remote executor that posts
+    /// to each deployment's flow route. Runs then replay only on the
+    /// deployment they are pinned to.
+    pub deployment_affinity: bool,
 }
 
 impl Config {
@@ -109,6 +114,7 @@ impl Config {
             spec_version: DEFAULT_SPEC_VERSION,
             max_events: DEFAULT_MAX_EVENTS,
             hook_retention_limit_days: DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
+            deployment_affinity: false,
         }
     }
 
@@ -227,6 +233,7 @@ impl LocalWorld {
             in_band_fence: true,
             hook_retention: true,
             hook_force_claim: true,
+            deployment_affinity: self.config.deployment_affinity,
             ..Capabilities::default()
         }
     }

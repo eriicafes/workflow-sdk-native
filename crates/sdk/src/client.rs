@@ -353,8 +353,9 @@ impl<T: DeserializeOwned> Run<T> {
 }
 
 /// Starts a run of a workflow on the default World: the World of the
-/// running step, or else the one [`set_world`] or the first
-/// [`Worker`](crate::Worker) set.
+/// running step, or else the one [`set_world`] set or the first a
+/// [`Runtime`](crate::Runtime) was made for, such as a World created with
+/// its executor.
 pub async fn start<W: Workflow>(workflow: W, args: W::Args) -> Result<Run<W::Output>, Error> {
     default_client()?.start(workflow, args).await
 }
@@ -387,10 +388,9 @@ fn default_client() -> Result<Client, Error> {
     let default = DEFAULT_WORLD
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    default
-        .clone()
-        .map(Client::from_arc)
-        .ok_or_else(|| Error::new("no World is set: call workflow::set_world or create a Worker"))
+    default.clone().map(Client::from_arc).ok_or_else(|| {
+        Error::new("no World is set: call workflow::set_world or create a World with an executor")
+    })
 }
 
 fn status(run: &entities::Run) -> RunStatus {

@@ -22,9 +22,19 @@ local = ["dep:workflow-native-world-local"]
 client = ["workflow-sdk-rs-macros/client"]
 # Vercel's World: runs on Vercel as `@workflow/world-vercel` does.
 vercel = ["dep:workflow-native-world-vercel", "dep:reqwest", "dep:http", "dep:bytes"]
-# World Remote: serves a World over HTTP, and a World that is a server's.
-remote = [
+# World Remote server: serves a World over HTTP, and executes its
+# deliveries in the app that runs the workflows.
+server = [
     "dep:axum",
+    "dep:ciborium",
+    "dep:serde_json",
+    "dep:workflow-native-world-vercel",
+    "dep:reqwest",
+    "dep:http",
+    "dep:bytes",
+]
+# World Remote client: a World a server serves, and the app's flow route.
+remote = [
     "dep:ciborium",
     "dep:serde_json",
     "dep:workflow-native-world-vercel",
@@ -58,7 +68,7 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 tracing = "0.1"
 
 [dev-dependencies]
-workflow-sdk-rs = { path = ".", features = ["testing", "local", "vercel", "remote"] }
+workflow-sdk-rs = { path = ".", features = ["testing", "local", "vercel", "server", "remote"] }
 ciborium.workspace = true
 serde_bytes = "0.11"
 hex.workspace = true
@@ -78,7 +88,7 @@ required-features = ["testing"]
 
 [[example]]
 name = "remote"
-required-features = ["remote", "testing"]
+required-features = ["server", "remote", "testing"]
 
 [package.metadata.docs.rs]
 features = ["testing", "local", "vercel", "remote"]

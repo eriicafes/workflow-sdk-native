@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
 use workflow_native_core::protocol::client::{
@@ -19,34 +18,74 @@ use workflow_native_core::protocol::world::{
     WorldResult,
 };
 
-use super::delivery::{self, FLOW_PREFIX};
-use super::wire::{
+use crate::wire::delivery;
+use crate::wire::{
     self, FrameReader, drop_empty, fill, flag, from_wire, get, incoming, int, integer, map, set,
     take, text, to_wire,
 };
-use crate::runtime::Worker;
 use crate::world::{BoxFuture, World, unsupported, world_error};
 
-/// A World served by a World Remote server, such as one [`router`]
-/// serves, over HTTP.
+/// How [`RemoteWorld::connect`] reaches the server.
+#[derive(Clone, Debug, Default)]
+pub struct Config {
+    /// The server's base URL, such as `https://app.example.com/v1/workflow`.
+    pub url: String,
+    /// Sent as a bearer token with every request, and required of the
+    /// deliveries [`queue`](super::queue()) serves.
+    pub token: Option<String>,
+    /// Sent with every request, such as a session cookie or a signature.
+    pub headers: http::HeaderMap,
+    /// The HTTP client, such as one with a proxy or client certificate.
+    /// Without one, a default client is used.
+    pub client: Option<reqwest::Client>,
+    /// The deployment this process runs, such as its image tag or commit,
+    /// which the runs it starts record. Without one, the World reports the
+    /// server's deployment.
+    pub deployment_id: Option<String>,
+}
+
+impl Config {
+    /// Returns the config `WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN`
+    /// and `WORKFLOW_REMOTE_DEPLOYMENT_ID` give.
+    pub fn from_env() -> Self {
+        let var = |name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value: &String| !value.is_empty())
+        };
+        Config {
+            url: var("WORKFLOW_REMOTE_URL").unwrap_or_default(),
+            token: var("WORKFLOW_REMOTE_TOKEN"),
+            deployment_id: var("WORKFLOW_REMOTE_DEPLOYMENT_ID"),
+            ..Default::default()
+        }
+    }
+}
+
+/// A World served by a World Remote server over HTTP, such as one
+/// [`handler`] serves.
 ///
-/// Its queue pushes deliveries to the app's flow route, so it delivers
-/// none to [`receive`](World::receive): serve the route with
-/// [`handle`](RemoteWorld::handle).
+/// The server pushes its runs' deliveries to the app's flow route, which
+/// [`queue`](super::queue()) serves.
 ///
-/// [`router`]: super::router
+/// [`handler`]: crate::server::handler
 #[derive(Clone)]
 pub struct RemoteWorld {
     inner: Arc<Inner>,
-    /// The deployment this process runs, or `None` for the server's.
-    deployment_id: Option<String>,
 }
 
 struct Inner {
+    transport: Transport,
+    deployment_id: Option<String>,
+    spec: Spec,
+}
+
+/// How requests reach the server.
+struct Transport {
     base: String,
     token: Option<String>,
+    headers: http::HeaderMap,
     http: reqwest::Client,
-    spec: Spec,
 }
 
 /// What the handshake said.
@@ -59,16 +98,21 @@ struct Spec {
 }
 
 impl RemoteWorld {
-    /// Connects to the server at `url`, its base URL such as
-    /// `https://app.example.com/v1/workflow`, with the bearer `token`, and
-    /// makes the handshake.
-    pub async fn connect(
-        url: impl Into<String>,
-        token: Option<String>,
-    ) -> Result<Self, WorldError> {
-        let base = url.into().trim_end_matches('/').to_owned();
-        let http = reqwest::Client::new();
-        let output = rpc(&http, &base, token.as_deref(), "world.spec", Value::Null).await?;
+    /// Connects to the server `config` names and makes the handshake.
+    pub async fn connect(config: Config) -> Result<Self, WorldError> {
+        if config.url.is_empty() {
+            return Err(world_error(
+                WorldErrorCode::InvalidArgument,
+                "the server's URL is not set",
+            ));
+        }
+        let transport = Transport {
+            base: config.url.trim_end_matches('/').to_owned(),
+            token: config.token,
+            headers: config.headers,
+            http: config.client.unwrap_or_default(),
+        };
+        let output = transport.rpc("world.spec", Value::Null).await?;
         let capabilities = get(&output, "capabilities").cloned().unwrap_or(Value::Null);
         let features = get(&output, "features").cloned().unwrap_or(Value::Null);
         let max_delay = integer(&features, "maxQueueDelayMs").unwrap_or(0);
@@ -94,42 +138,25 @@ impl RemoteWorld {
         };
         Ok(RemoteWorld {
             inner: Arc::new(Inner {
-                base,
-                token,
-                http,
+                transport,
+                deployment_id: config.deployment_id.filter(|id| !id.is_empty()),
                 spec,
             }),
-            deployment_id: None,
         })
     }
 
-    /// Returns the World with the deployment this process runs, such as its
-    /// image tag or commit, which the runs it starts record. Without one,
-    /// the World reports the server's deployment.
-    pub fn with_deployment_id(mut self, deployment_id: impl Into<String>) -> Self {
-        self.deployment_id = Some(deployment_id.into()).filter(|id| !id.is_empty());
-        self
-    }
-
-    /// Connects to the server `WORKFLOW_REMOTE_URL` names, with the token
-    /// in `WORKFLOW_REMOTE_TOKEN` and the deployment in
-    /// `WORKFLOW_REMOTE_DEPLOYMENT_ID` when they are set.
+    /// Connects with the config [`Config::from_env`] reads.
     pub async fn from_env() -> Result<Self, WorldError> {
-        let url = std::env::var("WORKFLOW_REMOTE_URL").unwrap_or_default();
-        if url.is_empty() {
+        if std::env::var("WORKFLOW_REMOTE_URL")
+            .unwrap_or_default()
+            .is_empty()
+        {
             return Err(world_error(
                 WorldErrorCode::InvalidArgument,
                 "WORKFLOW_REMOTE_URL is not set",
             ));
         }
-        let token = std::env::var("WORKFLOW_REMOTE_TOKEN")
-            .ok()
-            .filter(|token| !token.is_empty());
-        let world = Self::connect(url, token).await?;
-        Ok(match std::env::var("WORKFLOW_REMOTE_DEPLOYMENT_ID") {
-            Ok(deployment_id) => world.with_deployment_id(deployment_id),
-            Err(_) => world,
-        })
+        Self::connect(Config::from_env()).await
     }
 
     /// The Workflow SDK spec version of the runs the server's World
@@ -138,37 +165,14 @@ impl RemoteWorld {
         self.inner.spec.spec_version
     }
 
-    /// Handles a delivery the server pushed to the app's flow route: runs
-    /// its message through `worker` and answers as the Workflow SDK's
-    /// queue handler does. A request without the token is refused with
-    /// 401.
-    pub async fn handle(
-        &self,
-        worker: &Worker,
-        request: http::Request<Bytes>,
-    ) -> http::Response<Bytes> {
-        let delivery =
-            match delivery::read_delivery(self.inner.token.as_deref(), FLOW_PREFIX, &request) {
-                Ok(delivery) => delivery,
-                Err((status, error)) => {
-                    return delivery::respond(status, &serde_json::json!({ "error": error }));
-                }
-            };
-        let outcome = delivery::run_delivery(worker, delivery).await;
-        let (status, body) = delivery::outcome_response(&outcome);
-        delivery::respond(status, &body)
+    /// The token the World sends.
+    pub(crate) fn token(&self) -> Option<&str> {
+        self.inner.transport.token.as_deref()
     }
 
     /// Calls a method.
     async fn rpc(&self, method: &str, input: Value) -> Result<Value, WorldError> {
-        rpc(
-            &self.inner.http,
-            &self.inner.base,
-            self.inner.token.as_deref(),
-            method,
-            input,
-        )
-        .await
+        self.inner.transport.rpc(method, input).await
     }
 
     async fn world_call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
@@ -404,14 +408,11 @@ impl RemoteWorld {
     ) -> Result<StreamChunksPage, WorldError> {
         let url = format!(
             "{}/runs/{}/streams/{}?startIndex={start}",
-            self.inner.base,
+            self.inner.transport.base,
             encode_segment(run_id),
             encode_segment(name)
         );
-        let mut request = self.inner.http.get(url);
-        if let Some(token) = &self.inner.token {
-            request = request.bearer_auth(token);
-        }
+        let request = self.inner.transport.request(reqwest::Method::GET, url);
         let deadline = tokio::time::Instant::now() + wait;
         let mut read = StreamRead::new(start);
         let page = |read: &StreamRead| StreamChunksPage {
@@ -452,7 +453,8 @@ impl World for RemoteWorld {
     }
 
     fn deployment_id(&self) -> String {
-        self.deployment_id
+        self.inner
+            .deployment_id
             .clone()
             .unwrap_or_else(|| self.inner.spec.deployment_id.clone())
     }
@@ -546,47 +548,48 @@ impl StreamRead {
     }
 }
 
-/// Makes an RPC request.
-async fn rpc(
-    http: &reqwest::Client,
-    base: &str,
-    token: Option<&str>,
-    method: &str,
-    input: Value,
-) -> Result<Value, WorldError> {
-    let body = map(vec![
-        ("method", Value::Text(method.to_owned())),
-        ("input", input),
-        ("rpcVersion", Value::Integer(wire::RPC_VERSION.into())),
-    ]);
-    let mut request = http
-        .post(format!("{base}/rpc"))
-        .header(http::header::CONTENT_TYPE, wire::CONTENT_TYPE)
-        .body(wire::encode(&body));
-    if let Some(token) = token {
-        request = request.bearer_auth(token);
+impl Transport {
+    /// Returns a request with the token and headers.
+    fn request(&self, method: reqwest::Method, url: String) -> reqwest::RequestBuilder {
+        let mut request = self.http.request(method, url).headers(self.headers.clone());
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        request
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| transport(format!("{method}: {error}")))?;
-    let status = response.status();
-    if status != http::StatusCode::OK {
-        return Err(transport(format!("{method}: the server answered {status}")));
+
+    /// Makes an RPC request.
+    async fn rpc(&self, method: &str, input: Value) -> Result<Value, WorldError> {
+        let body = map(vec![
+            ("method", Value::Text(method.to_owned())),
+            ("input", input),
+            ("rpcVersion", Value::Integer(wire::RPC_VERSION.into())),
+        ]);
+        let response = self
+            .request(reqwest::Method::POST, format!("{}/rpc", self.base))
+            .header(http::header::CONTENT_TYPE, wire::CONTENT_TYPE)
+            .body(wire::encode(&body))
+            .send()
+            .await
+            .map_err(|error| transport(format!("{method}: {error}")))?;
+        let status = response.status();
+        if status != http::StatusCode::OK {
+            return Err(transport(format!("{method}: the server answered {status}")));
+        }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| transport(format!("{method}: {error}")))?;
+        let mut answer =
+            wire::decode(&body).map_err(|error| transport(format!("{method}: {error}")))?;
+        if let Some(error) = take(&mut answer, "error").filter(|error| !error.is_null()) {
+            return Err(wire::world_error_of(&error));
+        }
+        Ok(incoming(
+            take(&mut answer, "output").unwrap_or(Value::Null),
+            None,
+        ))
     }
-    let body = response
-        .bytes()
-        .await
-        .map_err(|error| transport(format!("{method}: {error}")))?;
-    let mut answer =
-        wire::decode(&body).map_err(|error| transport(format!("{method}: {error}")))?;
-    if let Some(error) = take(&mut answer, "error").filter(|error| !error.is_null()) {
-        return Err(wire::world_error_of(&error));
-    }
-    Ok(incoming(
-        take(&mut answer, "output").unwrap_or(Value::Null),
-        None,
-    ))
 }
 
 /// Splits a client call into its method and wire input.

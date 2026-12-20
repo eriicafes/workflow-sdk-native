@@ -48,43 +48,52 @@ npx workflow web
 
 ### In Rust
 
-The SDK's `remote` feature serves any Rust World over World Remote and runs
-workflows on a World another process serves. `workflow::remote::router`
-returns an axum `Router` to mount under a prefix; deliveries reach an app's
-flow route through a `RemoteExecutor`, which posts each one the World's
-queue delivers:
+A process plays one or more of three roles: the World, which stores runs
+and queues their deliveries; the executor, which runs the deliveries; and
+the client, which starts runs and reads them. In one process all three are
+in-process calls. With World Remote, an app keeps the client, and the
+executor if it runs the workflows, and reaches the World over HTTP, such as
+when it can't hold the World's credentials or libraries.
+
+The `server` feature serves any Rust World over World Remote.
+`workflow::server::handler` returns an axum `Router` to mount under a
+prefix, protected by a token, by middleware, or both. A World whose
+workflows run in the app executes its deliveries with a `RemoteExecutor`,
+which posts each one to the app's flow route:
 
 ```rust
-use workflow::remote::{Manifest, RemoteExecutor, RemoteOptions, router};
+use workflow::server::{self, Manifest, Options, RemoteExecutor};
 
-let world = workflow::local::LocalWorld::open_default()?;
-let options = RemoteOptions {
-    token: Some(token.clone()),
-    manifest: Some(Manifest::of(&workflow::Runners::linked())),
-    ..RemoteOptions::default()
+let flow = "http://localhost:3000/.well-known/workflow/v1/flow";
+let world = workflow::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
+let options = Options {
+    token: Some(token),
+    manifest: Some(Manifest::linked()),
+    ..Options::default()
 };
-let app = axum::Router::new().nest("/v1/workflow", router(world.clone(), options));
-let executor = RemoteExecutor::new(world, "http://localhost:3000/.well-known/workflow/v1/flow", Some(token));
-tokio::spawn(async move { executor.run().await });
+let app = axum::Router::new().nest("/v1/workflow", server::handler(world, options));
 axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
 ```
 
 The flow route can also be a closure of the deployment a delivery is
 addressed to, such as `|deployment: &str| Ok(format!("https://{deployment}.app.example.com/.well-known/workflow/v1/flow"))`,
-with `deployment_affinity` set in `RemoteOptions` so each run stays on the
-deployment that started it.
+with the World declaring deployment affinity, as the Local World does with
+`Config::deployment_affinity`, so each run stays on the deployment that
+started it.
 
-`RemoteWorld` is the client: `RemoteWorld::from_env()` reads
-`WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN` and
-`WORKFLOW_REMOTE_DEPLOYMENT_ID` and makes the handshake.
-Its queue pushes to the flow route, served with `RemoteWorld::handle` as
-`VercelWorld::handle` serves Vercel's:
+The `remote` feature is the app's side. `RemoteWorld` is the client:
+`RemoteWorld::connect` takes a `Config` with the server's URL, a token,
+headers, an HTTP client and the app's deployment, and
+`RemoteWorld::from_env()` reads `WORKFLOW_REMOTE_URL`,
+`WORKFLOW_REMOTE_TOKEN` and `WORKFLOW_REMOTE_DEPLOYMENT_ID`. An app that
+also executes serves its flow route with `workflow::remote::queue`, which
+requires the World's token unless `authorize` decides instead:
 
 ```rust
 let world = workflow::remote::RemoteWorld::from_env().await?;
-let worker = workflow::Worker::new(world.clone());
+let flow = workflow::remote::queue(world.clone(), workflow::Runners::linked());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
-let response = world.handle(&worker, request).await;
+let response = flow.handle(request).await;
 ```
 
 See `crates/sdk/examples/remote.rs`.
@@ -101,7 +110,7 @@ cargo add tokio --features macros,rt-multi-thread
 
 ```rust
 use std::time::Duration;
-use workflow::{step, workflow, Worker};
+use workflow::{step, workflow, Runners};
 
 #[step(max_retries = 5)]
 async fn charge(order_id: String, cents: u64) -> Result<String, workflow::Error> {
@@ -117,8 +126,7 @@ async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::E
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let worker = Worker::new(workflow::local::LocalWorld::open_default()?);
-    tokio::spawn({ let worker = worker.clone(); async move { worker.run().await } });
+    let world = workflow::local::LocalWorld::open_default(Runners::linked())?;
     let run = place_order.start("order_1".into(), 4200).await?;
     println!("{}", run.result().await?);
     Ok(())
@@ -138,14 +146,15 @@ does: runs are stored by Vercel's workflow API and their messages carried by
 Vercel Queues, which pushes each one to the deployment's flow route,
 `/.well-known/workflow/v1/flow`. `VercelWorld::from_env` reads the
 deployment, project, region, OIDC token and deployment key from the
-variables Vercel sets; serve the route with `VercelWorld::handle`, which
+variables Vercel sets. Serve the route, and add its `queue/v2beta` trigger
+to `vercel.json`, with the handler `workflow::vercel::queue` returns, which
 takes and returns `http` types, from any framework:
 
 ```rust
 let world = workflow::vercel::VercelWorld::from_env();
-let worker = workflow::Worker::new(world.clone());
+let flow = workflow::vercel::queue(world.clone(), workflow::Runners::linked());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
-let response = world.handle(&worker, request).await;
+let response = flow.handle(request).await;
 ```
 
 - `spec/` describes the protocol.

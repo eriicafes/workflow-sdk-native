@@ -188,3 +188,16 @@ test("refuses a delivery without the World's token or for another prefix", async
 	const other = await world.createQueueHandler("__other_", async () => undefined)(delivery({ Authorization: "Bearer secret" }));
 	expect(other.status).toBe(400);
 });
+
+test("authorizeDelivery decides in place of the token", async () => {
+	const { world } = await fakeWorld(() => undefined, {}, { token: "secret", authorizeDelivery: async (request) => request.headers.get("x-signature") === "ok" });
+	const route = world.createQueueHandler("__wkf_workflow_", async () => undefined);
+	const delivery = (headers: Record<string, string>) =>
+		new Request("http://app/.well-known/workflow/v1/flow", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "x-vqs-queue-name": "__wkf_workflow_x", "x-vqs-message-id": "msg_x", "x-vqs-message-attempt": "1", ...headers },
+			body: JSON.stringify({ runId: "wrun_x" }),
+		});
+	expect((await route(delivery({ Authorization: "Bearer secret" }))).status).toBe(401);
+	expect((await route(delivery({ "x-signature": "ok" }))).status).toBe(200);
+});

@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use bytes::Bytes;
 use ciborium::value::Value;
-use http::{HeaderMap, StatusCode, Uri, header};
+use http::{StatusCode, Uri, header};
 use tokio::sync::mpsc;
 use workflow_native_core::protocol::client::{
     ClientCall, ClientResult, StreamChunk, StreamChunksPage, StreamRef, StreamsGetChunksInput,
@@ -20,8 +20,8 @@ use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCode};
 
-use super::server::{MAX_WAIT, POLL, Server};
-use super::wire::{self, Failure, Frame, FrameReader, get, int, join_chunks, map, split_chunks};
+use super::rpc::{MAX_WAIT, POLL, Server};
+use crate::wire::{self, Failure, Frame, FrameReader, get, int, join_chunks, map, split_chunks};
 use crate::world::{World, world_error};
 
 /// How long a stream read waits for a chunk before it sends a ping.
@@ -68,11 +68,7 @@ pub(crate) async fn read(
     State(server): State<Arc<Server>>,
     Path((run_id, name)): Path<(String, String)>,
     uri: Uri,
-    headers: HeaderMap,
 ) -> Response {
-    if let Some(refusal) = server.refuse(&headers) {
-        return refusal;
-    }
     let start_index = query(&uri, "startIndex")
         .and_then(|value| value.parse::<i64>().ok())
         .unwrap_or(0);
@@ -183,12 +179,8 @@ pub(crate) async fn socket(
     State(server): State<Arc<Server>>,
     Path((run_id, name)): Path<(String, String)>,
     uri: Uri,
-    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    if let Some(refusal) = server.refuse(&headers) {
-        return refusal;
-    }
     if query(&uri, "writerId").is_none_or(|writer| writer.is_empty()) {
         return Response::builder()
             .status(StatusCode::BAD_REQUEST)

@@ -1,18 +1,17 @@
-//! The workflows and steps a worker runs.
+//! The workflows and steps a World executes.
 //!
-//! `#[workflow]` and `#[step]` add each function to link-time lists, so a
-//! [`Worker`](crate::Worker) runs every workflow and step linked into the
+//! `#[workflow]` and `#[step]` add each function to link-time lists, so
+//! [`Runners::linked`] holds every workflow and step linked into the
 //! binary. A crate the binary links but never names is left out by the
 //! linker; `use my_workflows as _;` keeps it. [`Runners`] lists them by
 //! hand instead.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::worker::{RegisteredStep, Registry};
+use workflow_native_core::protocol::worker::{Limits, RegisteredStep, Registry};
 
 use crate::Error;
 use crate::world::BoxFuture;
@@ -81,21 +80,35 @@ pub static WORKFLOWS: [WorkflowEntry];
 #[linkme::distributed_slice]
 pub static STEPS: [StepEntry];
 
-/// The workflows and steps a worker runs.
+/// The workflows and steps a World executes, an [`Executor`](crate::world::Executor).
 #[derive(Default)]
 pub struct Runners {
     workflows: BTreeMap<&'static str, &'static WorkflowEntry>,
     steps: BTreeMap<&'static str, &'static StepEntry>,
-    duplicate: Option<&'static str>,
+    pub(crate) limits: Limits,
 }
 
 impl Runners {
     /// Returns an empty list.
+    ///
+    /// # Panics
+    ///
+    /// In a build with the `client` feature, which compiles workflows
+    /// without their code.
     pub fn new() -> Self {
+        if cfg!(feature = "client") {
+            panic!(
+                "workflow::Runners needs workflow code, which a build with the `client` feature leaves out"
+            );
+        }
         Self::default()
     }
 
     /// Returns every workflow and step linked into the binary.
+    ///
+    /// # Panics
+    ///
+    /// In a client build, or when two workflows or two steps have one name.
     pub fn linked() -> Self {
         let mut runners = Runners::new();
         for entry in WORKFLOWS.iter() {
@@ -111,7 +124,8 @@ impl Runners {
     ///
     /// # Panics
     ///
-    /// In a client build, where workflows have no runner.
+    /// In a client build, where workflows have no runner, or when another
+    /// workflow has its name.
     pub fn workflow(mut self, workflow: impl Workflow) -> Self {
         let entry = workflow
             .entry()
@@ -121,27 +135,30 @@ impl Runners {
     }
 
     /// Adds a step, named with [`step_entry!`](crate::step_entry).
+    ///
+    /// # Panics
+    ///
+    /// When another step has its name.
     pub fn step(mut self, step: &'static StepEntry) -> Self {
         self.add_step(step);
         self
     }
 
-    /// Checks that no name is registered twice.
-    pub(crate) fn check(&self) -> Result<(), DuplicateName> {
-        match self.duplicate {
-            Some(name) => Err(DuplicateName(name)),
-            None => Ok(()),
-        }
+    /// Sets the core's execution limits, such as how many steps an
+    /// orchestrator runs inline.
+    pub fn limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// The names of the workflows.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub(crate) fn workflow_names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.workflows.keys().copied()
     }
 
     /// The names of the steps.
-    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub(crate) fn step_names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.steps.keys().copied()
     }
@@ -173,7 +190,7 @@ impl Runners {
         if let Some(existing) = self.workflows.insert(entry.name, entry)
             && !std::ptr::eq(existing, entry)
         {
-            self.duplicate.get_or_insert(entry.name);
+            panic!("two workflows are registered as {:?}", entry.name);
         }
     }
 
@@ -181,19 +198,7 @@ impl Runners {
         if let Some(existing) = self.steps.insert(entry.name, entry)
             && !std::ptr::eq(existing, entry)
         {
-            self.duplicate.get_or_insert(entry.name);
+            panic!("two steps are registered as {:?}", entry.name);
         }
     }
 }
-
-/// Two workflows or two steps registered under one name.
-#[derive(Debug)]
-pub struct DuplicateName(&'static str);
-
-impl fmt::Display for DuplicateName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "two workflows or steps are registered as {:?}", self.0)
-    }
-}
-
-impl std::error::Error for DuplicateName {}

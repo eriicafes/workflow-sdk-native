@@ -1,7 +1,7 @@
 //! What step code reads about its step.
 //!
 //! A step function is a regular function: called outside a workflow it runs
-//! its body, and these functions report no step. Called by a worker for
+//! its body, and these functions report no step. Called by an executor for
 //! one of its step's attempts, they describe the attempt.
 
 use std::future::Future;

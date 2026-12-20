@@ -5,6 +5,9 @@
 //! the keys the protocol holds times, durations and event data in. Reading
 //! converts them back and drops nulls, so a missing key and a null both read
 //! as the field's default.
+//!
+//! The server and the client each use part of it.
+#![cfg_attr(not(all(feature = "server", feature = "remote")), allow(dead_code))]
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,6 +19,11 @@ use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::world::world_error;
+
+pub(crate) mod delivery;
+
+#[cfg(all(test, feature = "server", feature = "remote"))]
+mod tests;
 
 /// The RPC's media type.
 pub(crate) const CONTENT_TYPE: &str = "application/cbor";
@@ -887,4 +895,14 @@ fn length_prefixed(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let length = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
     let rest = &bytes[4..];
     (rest.len() >= length).then(|| rest.split_at(length))
+}
+
+/// Compares secrets in time that does not depend on where they differ.
+pub(crate) fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut difference = a.len() ^ b.len();
+    for (index, byte) in a.iter().enumerate() {
+        difference |= usize::from(byte ^ b.get(index).copied().unwrap_or(!byte));
+    }
+    difference == 0
 }

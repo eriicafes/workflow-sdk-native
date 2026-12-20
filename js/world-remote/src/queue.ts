@@ -4,19 +4,22 @@ import { runCreation, type RunCreation } from "./events.js";
 import { base64Decode, base64Encode, durationNanoseconds, environment } from "./utils.js";
 
 // queueHandler returns the route handler createQueueHandler returns, which
-// accepts only deliveries that carry token, when it is set.
-export function queueHandler(prefix: string, handler: Parameters<World["createQueueHandler"]>[1], token: string | undefined): (request: Request) => Promise<Response> {
-	const expected = token ? `Bearer ${token}` : undefined;
+// accepts only the deliveries authorize accepts.
+export function queueHandler(
+	prefix: string,
+	handler: Parameters<World["createQueueHandler"]>[1],
+	authorize: (request: Request) => boolean | Promise<boolean>,
+): (request: Request) => Promise<Response> {
 	return async (request) => {
 		if (request.method !== "POST") {
 			return Response.json({ error: "world-remote: deliveries are POST requests" }, { status: 405 });
 		}
-		const presented = request.headers.get("Authorization");
-		if (expected !== undefined && !sameSecret(presented ?? "", expected)) {
+		if (!(await authorize(request))) {
+			const presented = request.headers.get("Authorization");
 			// Counted, not awaited: the 401 does not wait on a meter, and a failure
 			// to count is dropped.
 			recordDeliveryRefused(presented ? "wrong-key" : "no-key").catch(() => {});
-			return Response.json({ error: "world-remote: the delivery's token is not the World's" }, { status: 401 });
+			return Response.json({ error: "world-remote: the delivery is not authorized" }, { status: 401 });
 		}
 		const queueName = request.headers.get("x-vqs-queue-name");
 		const messageId = request.headers.get("x-vqs-message-id");
@@ -147,6 +150,16 @@ function sameSecret(actual: string, expected: string): boolean {
 const flowRoute = "/.well-known/workflow/v1/flow";
 
 let refusedCounter: Promise<Counter | undefined> | undefined;
+
+// bearerAuthorizer returns an authorize function that accepts the requests
+// that carry token, or every request when token is not set.
+export function bearerAuthorizer(token: string | undefined): (request: Request) => boolean {
+	if (!token) {
+		return () => true;
+	}
+	const expected = `Bearer ${token}`;
+	return (request) => sameSecret(request.headers.get("Authorization") ?? "", expected);
+}
 
 // recordDeliveryRefused counts a delivery refused for not carrying the World's
 // token in the Workflow SDK's workflow.queue.delivery.refused counter, with

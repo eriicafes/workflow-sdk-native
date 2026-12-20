@@ -1,10 +1,10 @@
-//! Workers run the workflows and steps their runners list.
+//! Worlds run the workflows and steps their runners list.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
 use workflow::testing::TestWorld;
-use workflow::{Runners, StepEntry, Worker, step, step_entry, workflow};
+use workflow::{Client, Runners, StepEntry, step, step_entry, workflow};
 
 mod math {
     use workflow::step;
@@ -27,16 +27,11 @@ async fn double(value: u32) -> u32 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn explicit_runners_run_what_they_list() {
-    let world = TestWorld::new();
     let runners = Runners::new()
         .workflow(double)
         .step(step_entry!(math::times_two));
-    let worker = Worker::with_runners(world.clone(), runners).unwrap();
-    let client = worker.client();
-    tokio::spawn({
-        let worker = worker.clone();
-        async move { worker.run().await }
-    });
+    let world = TestWorld::new(runners);
+    let client = Client::new(world.clone());
     let run = client.start(double, 21).await.unwrap();
     assert_eq!(run.result().await.unwrap(), 42);
     world.close();
@@ -64,12 +59,12 @@ static SECOND: StepEntry = StepEntry {
 };
 
 #[test]
+fn a_step_can_be_added_twice() {
+    Runners::new().step(&FIRST).step(&FIRST);
+}
+
+#[test]
+#[should_panic(expected = "step//shared//name")]
 fn duplicate_names_are_refused() {
-    let runners = Runners::new().step(&FIRST).step(&FIRST);
-    assert!(Worker::with_runners(TestWorld::new(), runners).is_ok());
-    let runners = Runners::new().step(&FIRST).step(&SECOND);
-    let error = Worker::with_runners(TestWorld::new(), runners)
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("step//shared//name"), "{error}");
+    Runners::new().step(&FIRST).step(&SECOND);
 }

@@ -1,15 +1,16 @@
 //! Vercel's World: runs stored by Vercel's workflow API and messages carried
 //! by Vercel Queues, as `@workflow/world-vercel` runs them.
 //!
-//! Vercel Queues pushes each message to the deployment's flow route,
-//! [`FLOW_ROUTE`]. Serve it with
-//! [`VercelWorld::handle`], from any HTTP framework:
+//! Vercel Queues pushes each message to the function its queue trigger
+//! names, the deployment's flow route. [`queue()`] returns the route's
+//! handler, which executes each message with an executor, from any HTTP
+//! framework, while the rest of the app uses the same World as its client:
 //!
 //! ```ignore
 //! let world = workflow::vercel::VercelWorld::from_env();
-//! let worker = workflow::Worker::new(world.clone());
-//! // In the flow route's handler, with the request as `http::Request<Bytes>`:
-//! let response = world.handle(&worker, request).await;
+//! let flow = workflow::vercel::queue(world.clone(), workflow::Runners::linked());
+//! // In the flow route's function, with the request as `http::Request<Bytes>`:
+//! let response = flow.handle(request).await;
 //! ```
 //!
 //! Inside a Vercel deployment, [`Options::from_env`] reads everything from
@@ -44,10 +45,36 @@ use workflow_native_world_vercel::{
 };
 
 pub use workflow_native_world_vercel::Project;
-pub use workflow_native_world_vercel::queue::FLOW_ROUTE;
 
-use crate::runtime::{Worker, now};
+use crate::runtime::now;
+use crate::world::{BoundExecutor, Delivery as Execution, Executor, Runtime};
 use crate::world::{BoxFuture, QueueMessage, World, world_error};
+
+/// Returns the handler of the flow route Vercel Queues pushes `world`'s
+/// messages to, which executes each with `executor`.
+pub fn queue(world: VercelWorld, executor: impl Executor) -> QueueHandler {
+    let runtime = Runtime::new(world.clone());
+    QueueHandler {
+        executor: BoundExecutor::new(executor, runtime),
+        world,
+    }
+}
+
+/// The flow route's handler, which [`queue()`] returns. Clones share it.
+#[derive(Clone)]
+pub struct QueueHandler {
+    world: VercelWorld,
+    executor: BoundExecutor,
+}
+
+impl QueueHandler {
+    /// Handles a delivery Vercel Queues pushed: executes its message, then
+    /// acknowledges it, delivers it again or retries it, as the Workflow
+    /// SDK's queue handler does. The answer is the push's response.
+    pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
+        self.world.handle(&self.executor, request).await
+    }
+}
 
 /// Where a [`VercelWorld`] sends its requests and what it authorizes them
 /// with.
@@ -181,13 +208,13 @@ impl VercelWorld {
         Self::new(Options::from_env())
     }
 
-    /// Handles a delivery Vercel Queues pushed to the flow route: runs its
-    /// message through `worker`, then acknowledges it, delivers it again
-    /// or retries it, as the Workflow SDK's queue handler does. The answer
-    /// is the push's response.
-    pub async fn handle(
+    /// Handles a delivery Vercel Queues pushed to the flow route: executes
+    /// its message, then acknowledges it, delivers it again or retries it,
+    /// as the Workflow SDK's queue handler does. The answer is the push's
+    /// response.
+    async fn handle(
         &self,
-        worker: &Worker,
+        executor: &BoundExecutor,
         request: http::Request<Bytes>,
     ) -> http::Response<Bytes> {
         if request.method() != http::Method::POST {
@@ -231,7 +258,7 @@ impl VercelWorld {
             delivery
         };
         let _lease = self.renew_lease(&queue, &delivery);
-        match self.process(worker, &queue, &delivery).await {
+        match self.process(executor, &queue, &delivery).await {
             Ok(()) => success(),
             Err(error) => {
                 tracing::warn!(message_id = delivery.message_id, %error, "settling a Vercel Queues delivery failed");
@@ -243,7 +270,7 @@ impl VercelWorld {
     /// Runs a delivery's message and settles it.
     async fn process(
         &self,
-        worker: &Worker,
+        executor: &BoundExecutor,
         queue: &Queue,
         delivery: &Delivery,
     ) -> Result<(), String> {
@@ -272,7 +299,13 @@ impl VercelWorld {
                     delivery: Some(info(delivery, 0)),
                     ..QueueMessage::default()
                 };
-                match worker.deliver(message, Some(tick.clone())).await {
+                match executor
+                    .execute(Execution {
+                        message,
+                        lock_tick: Some(tick.clone()),
+                    })
+                    .await
+                {
                     DeliveryOutcome::Ack => self.ack(queue, delivery, 0).await.map(|_| ()),
                     DeliveryOutcome::Redeliver { after } => {
                         let not_before = Timestamp(now().0 + after.0 as i64);
@@ -293,7 +326,7 @@ impl VercelWorld {
                 if message.queue_name.is_empty() {
                     message.queue_name = envelope.queue_name;
                 }
-                self.invoke(worker, queue, delivery, message).await
+                self.invoke(executor, queue, delivery, message).await
             }
         }
     }
@@ -303,7 +336,7 @@ impl VercelWorld {
     /// does.
     async fn invoke(
         &self,
-        worker: &Worker,
+        executor: &BoundExecutor,
         queue: &Queue,
         delivery: &Delivery,
         mut message: QueueMessage,
@@ -313,7 +346,13 @@ impl VercelWorld {
         let mut coalesced = 0;
         loop {
             message.delivery = Some(info(delivery, rerun));
-            match worker.deliver(message.clone(), None).await {
+            match executor
+                .execute(Execution {
+                    message: message.clone(),
+                    lock_tick: None,
+                })
+                .await
+            {
                 DeliveryOutcome::Ack => match self.ack(queue, delivery, coalesced).await? {
                     Ack::Done => return Ok(()),
                     Ack::Coalesced(_) if rerun >= queue::MAX_COALESCED_RERUNS => {

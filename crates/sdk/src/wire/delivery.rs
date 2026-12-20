@@ -1,29 +1,26 @@
 //! Deliveries: queue messages to and from the Workflow SDK's message JSON,
-//! the flow route that runs them, and [`RemoteExecutor`], which pushes a
-//! World's deliveries to an app's flow route.
-
-use std::sync::Arc;
+//! and the flow route requests that carry them.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use ciborium::value::Value;
 use workflow_native_core::protocol::SPEC_VERSION;
-use workflow_native_core::protocol::queue::{DeliveryInfo, LockTickMessage, QueueMessage};
+use workflow_native_core::protocol::queue::{DeliveryInfo, QueueMessage};
 use workflow_native_core::protocol::time::{Millis, Timestamp};
 use workflow_native_core::protocol::worker::DeliveryOutcome;
 use workflow_native_world_vercel::queue::{self as vqs, Envelope, Payload};
 
-use super::server::same;
-use super::wire::{self, drop_empty, fill, from_wire, get, incoming, int, map, set, take, text};
-use crate::runtime::Worker;
-use crate::world::{Received, World};
+use super::{
+    self as wire, drop_empty, fill, from_wire, get, incoming, int, map, same, set, take, text,
+};
+use crate::world::{BoundExecutor, Delivery};
 
 /// The prefix of the queues a flow route serves.
 pub(crate) const FLOW_PREFIX: &str = "__wkf_workflow_";
 
 /// The longest a delivery is put off for.
-const MAX_REDELIVERY_SECONDS: u64 = 15 * 60;
+pub(crate) const MAX_REDELIVERY_SECONDS: u64 = 15 * 60;
 
 /// Reads `queue.queue`'s input as a queue message: the SDK message it
 /// carries in `sdkMessage`, with the fields the queue keeps outside it, or,
@@ -101,7 +98,7 @@ pub(crate) fn queue_input(message: &QueueMessage) -> Value {
 }
 
 /// The queue of a message: its own, or its workflow's.
-fn queue_name_of(message: &QueueMessage) -> String {
+pub(crate) fn queue_name_of(message: &QueueMessage) -> String {
     if message.queue_name.is_empty() {
         vqs::queue_name(&message.workflow_name, "")
     } else {
@@ -204,7 +201,7 @@ fn sdk_json(value: Value) -> serde_json::Value {
 
 /// A delivery to a flow route, read from its request.
 #[derive(Debug)]
-pub(crate) struct Delivery {
+pub(crate) struct FlowRequest {
     /// The message, as its JSON reads with byte values revived.
     pub(crate) message: Value,
     /// The queue it was sent to.
@@ -219,15 +216,24 @@ pub(crate) struct Delivery {
     pub(crate) created_at: Option<Timestamp>,
 }
 
+/// Reports whether a request carries `token` as its bearer token. An empty
+/// token matches no request.
+pub(crate) fn has_bearer(headers: &http::HeaderMap, token: &str) -> bool {
+    let sent = headers
+        .get(http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
+    !token.is_empty() && sent.is_some_and(|sent| same(sent, token))
+}
+
 /// Reads a delivery as the Workflow SDK's queue handler does, or the
-/// status it refuses it with: 405 for a method other than POST, 401 without
-/// the token, and 400 without a queue name or message ID, for a queue not
-/// under `prefix`, or for a body that is not JSON.
+/// status it refuses it with: 405 for a method other than POST, and 400
+/// without a queue name or message ID, for a queue not under `prefix`, or
+/// for a body that is not JSON.
 pub(crate) fn read_delivery(
-    token: Option<&str>,
     prefix: &str,
     request: &http::Request<Bytes>,
-) -> Result<Delivery, (u16, String)> {
+) -> Result<FlowRequest, (u16, String)> {
     if request.method() != http::Method::POST {
         return Err((405, "method not allowed".into()));
     }
@@ -238,12 +244,6 @@ pub(crate) fn read_delivery(
             .and_then(|value| value.to_str().ok())
             .filter(|value| !value.is_empty())
     };
-    if let Some(token) = token {
-        let sent = header("authorization").and_then(|value| value.strip_prefix("Bearer "));
-        if token.is_empty() || !sent.is_some_and(|sent| same(sent, token)) {
-            return Err((401, "unauthorized".into()));
-        }
-    }
     let (Some(queue_name), Some(message_id)) =
         (header("x-vqs-queue-name"), header("x-vqs-message-id"))
     else {
@@ -257,7 +257,7 @@ pub(crate) fn read_delivery(
     let attempt = header("x-vqs-message-attempt")
         .and_then(|value| value.parse().ok())
         .unwrap_or(1);
-    Ok(Delivery {
+    Ok(FlowRequest {
         message: revive(json),
         queue_name: queue_name.to_owned(),
         message_id: message_id.to_owned(),
@@ -271,8 +271,11 @@ pub(crate) fn read_delivery(
     })
 }
 
-/// Runs a delivery through a worker.
-pub(crate) async fn run_delivery(worker: &Worker, delivery: Delivery) -> DeliveryOutcome {
+/// Executes a flow route's delivery.
+pub(crate) async fn run_delivery(
+    executor: &BoundExecutor,
+    delivery: FlowRequest,
+) -> DeliveryOutcome {
     let info = DeliveryInfo {
         message_id: delivery.message_id.clone(),
         attempt: delivery.attempt,
@@ -292,14 +295,24 @@ pub(crate) async fn run_delivery(worker: &Worker, delivery: Delivery) -> Deliver
             let mut message = *message;
             message.queue_name = delivery.queue_name;
             message.delivery = Some(info);
-            worker.deliver(message, None).await
+            executor
+                .execute(Delivery {
+                    message,
+                    lock_tick: None,
+                })
+                .await
         }
         Payload::LockTick(tick) => {
             let message = QueueMessage {
                 delivery: Some(info),
                 ..QueueMessage::default()
             };
-            worker.deliver(message, Some(tick)).await
+            executor
+                .execute(Delivery {
+                    message,
+                    lock_tick: Some(tick),
+                })
+                .await
         }
         Payload::HealthCheck(_) => DeliveryOutcome::Ack,
     }
@@ -326,178 +339,4 @@ pub(crate) fn respond(status: u16, body: &serde_json::Value) -> http::Response<B
         .header(http::header::CONTENT_TYPE, "application/json")
         .body(Bytes::from(wire::json_text(body)))
         .expect("a valid response")
-}
-
-/// The flow route of the app that runs a deployment.
-///
-/// A [`String`] or `&str` is the same route for every deployment, and a
-/// closure `Fn(&str) -> Result<String, String>` builds a deployment's.
-pub trait FlowUrl: Send + Sync + 'static {
-    /// Returns the flow route of `deployment_id`. An empty `deployment_id`
-    /// is a delivery addressed to no deployment, such as one for a run that
-    /// recorded none, which normally goes to the latest deployment.
-    fn flow_url(&self, deployment_id: &str) -> Result<String, String>;
-}
-
-impl FlowUrl for String {
-    fn flow_url(&self, _deployment_id: &str) -> Result<String, String> {
-        Ok(self.clone())
-    }
-}
-
-impl FlowUrl for &'static str {
-    fn flow_url(&self, _deployment_id: &str) -> Result<String, String> {
-        Ok((*self).to_owned())
-    }
-}
-
-impl<F> FlowUrl for F
-where
-    F: Fn(&str) -> Result<String, String> + Send + Sync + 'static,
-{
-    fn flow_url(&self, deployment_id: &str) -> Result<String, String> {
-        self(deployment_id)
-    }
-}
-
-/// Pushes a World's deliveries to an app's flow route, as the Workflow
-/// SDK's local queue does: each message the World's queue delivers to this
-/// process is posted to the route, and settled with the route's answer.
-///
-/// A server whose clients run their workflows in another process, such as
-/// a JavaScript app or a [`RemoteWorld`](super::RemoteWorld), runs one for
-/// each app.
-///
-/// Each delivery goes to the flow route its [`FlowUrl`] returns for the
-/// deployment the delivery is addressed to. A server whose `FlowUrl` routes
-/// by deployment declares it with
-/// [`RemoteOptions::deployment_affinity`](super::RemoteOptions::deployment_affinity).
-#[derive(Clone)]
-pub struct RemoteExecutor {
-    inner: Arc<ExecutorInner>,
-}
-
-struct ExecutorInner {
-    world: Arc<dyn World>,
-    flow_url: Box<dyn FlowUrl>,
-    token: Option<String>,
-    http: reqwest::Client,
-}
-
-impl RemoteExecutor {
-    /// Returns an executor that posts `world`'s deliveries to the flow
-    /// route `flow_url` returns, such as
-    /// `https://app.example.com/.well-known/workflow/v1/flow`, with the
-    /// bearer `token`.
-    pub fn new(world: impl World, flow_url: impl FlowUrl, token: Option<String>) -> Self {
-        RemoteExecutor {
-            inner: Arc::new(ExecutorInner {
-                world: Arc::new(world),
-                flow_url: Box::new(flow_url),
-                token,
-                http: reqwest::Client::new(),
-            }),
-        }
-    }
-
-    /// Posts deliveries until the World delivers no more, each on its own
-    /// task.
-    pub async fn run(&self) {
-        while let Some(received) = self.inner.world.receive().await {
-            let executor = self.clone();
-            tokio::spawn(async move {
-                let Received {
-                    message,
-                    lock_tick,
-                    settle,
-                } = received;
-                let outcome = executor.post(&message, lock_tick).await;
-                settle(outcome);
-            });
-        }
-    }
-
-    /// Posts a delivery and reads its outcome from the route's answer.
-    async fn post(
-        &self,
-        message: &QueueMessage,
-        lock_tick: Option<LockTickMessage>,
-    ) -> DeliveryOutcome {
-        let (queue_name, payload) = match lock_tick {
-            Some(tick) => (vqs::lock_tick_queue_name(""), Payload::LockTick(tick)),
-            None => {
-                let mut message = message.clone();
-                message.delivery = None;
-                (queue_name_of(&message), Payload::Invoke(Box::new(message)))
-            }
-        };
-        let body = wire::json_text(&encode_sdk(payload, &queue_name));
-        let info = message.delivery.clone().unwrap_or(DeliveryInfo {
-            message_id: String::new(),
-            attempt: 1,
-            delivery_count: 1,
-            created_at: None,
-        });
-        let url = match self.inner.flow_url.flow_url(&message.deployment_id) {
-            Ok(url) => url,
-            Err(error) => {
-                return DeliveryOutcome::Retry {
-                    message: format!(
-                        "no flow route for deployment {:?}: {error}",
-                        message.deployment_id
-                    ),
-                };
-            }
-        };
-        let mut request = self
-            .inner
-            .http
-            .post(url)
-            .header(http::header::CONTENT_TYPE, "application/json")
-            .header("x-vqs-queue-name", &queue_name)
-            .header("x-vqs-message-id", &info.message_id)
-            .header("x-vqs-message-attempt", info.attempt.max(1).to_string())
-            .body(body);
-        if info.delivery_count > 0 {
-            request = request.header(
-                "x-vqs-message-delivery-count",
-                info.delivery_count.to_string(),
-            );
-        }
-        if let Some(at) = info.created_at {
-            request = request.header("x-vqs-message-created-at", wire::format_iso(at.0));
-        }
-        if let Some(token) = &self.inner.token {
-            request = request.bearer_auth(token);
-        }
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(error) => {
-                return DeliveryOutcome::Retry {
-                    message: format!("the flow route did not answer: {error}"),
-                };
-            }
-        };
-        let status = response.status();
-        if status == http::StatusCode::UNAUTHORIZED {
-            return DeliveryOutcome::Retry {
-                message: "the flow route refused the token".into(),
-            };
-        }
-        if !status.is_success() {
-            return DeliveryOutcome::Retry {
-                message: format!("the flow route answered {status}"),
-            };
-        }
-        let body = response.bytes().await.unwrap_or_default();
-        let seconds = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|json| json.get("timeoutSeconds")?.as_f64());
-        match seconds {
-            Some(seconds) if seconds >= 0.0 => DeliveryOutcome::Redeliver {
-                after: Millis((seconds.min(MAX_REDELIVERY_SECONDS as f64) * 1000.0) as u64),
-            },
-            _ => DeliveryOutcome::Ack,
-        }
-    }
 }

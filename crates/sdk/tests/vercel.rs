@@ -16,8 +16,8 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use workflow::vercel::{Options, VercelWorld};
-use workflow::{Client, Worker, step, workflow};
+use workflow::vercel::{Options, QueueHandler, VercelWorld};
+use workflow::{Client, Runners, step, workflow};
 use workflow_native_core::protocol::event::{EventType, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Timestamp;
@@ -221,12 +221,12 @@ async fn malformed_pushes_are_refused() {
     let request = http::Request::post("/.well-known/workflow/v1/flow")
         .body(Bytes::from_static(b"{}"))
         .unwrap();
-    let response = fake.world.handle(&fake.worker, request).await;
+    let response = fake.flow.handle(request).await;
     assert_eq!(response.status(), 400);
     let request = http::Request::get("/.well-known/workflow/v1/flow")
         .body(Bytes::new())
         .unwrap();
-    assert_eq!(fake.world.handle(&fake.worker, request).await.status(), 405);
+    assert_eq!(fake.flow.handle(request).await.status(), 405);
 }
 
 /// A run's whole wait, bounded.
@@ -240,12 +240,11 @@ async fn timeout<T>(future: impl Future<Output = T>) -> T {
 /// timeout, so retries and timers come quickly.
 const SCALE_MS: u64 = 50;
 
-/// A fake of Vercel's workflow API and Vercel Queues, with a World and a
-/// worker of it.
+/// A fake of Vercel's workflow API and Vercel Queues, with a World and its
+/// flow route.
 struct Fake {
     state: Arc<State>,
-    world: VercelWorld,
-    worker: Worker,
+    flow: QueueHandler,
     client: Client,
 }
 
@@ -267,17 +266,16 @@ impl Fake {
             deployment_key: Some([7; 32]),
             ..Options::default()
         });
-        let worker = Worker::new(world.clone());
-        let client = worker.client();
+        let flow = workflow::vercel::queue(world.clone(), Runners::linked());
+        let client = Client::new(world);
         state
             .pusher
-            .set((world.clone(), worker.clone()))
+            .set(flow.clone())
             .unwrap_or_else(|_| unreachable!());
         tokio::spawn(dispatch(state.clone()));
         Fake {
             state,
-            world,
-            worker,
+            flow,
             client,
         }
     }
@@ -323,7 +321,7 @@ struct State {
     queue: Mutex<Vqs>,
     problems: Mutex<Vec<String>>,
     stats: Mutex<Stats>,
-    pusher: OnceLock<(VercelWorld, Worker)>,
+    pusher: OnceLock<QueueHandler>,
 }
 
 /// What the fake's queue did.
@@ -445,8 +443,8 @@ async fn dispatch(state: Arc<State>) {
         for (id, handle, request) in pushes {
             let state = state.clone();
             tokio::spawn(async move {
-                let (world, worker) = state.pusher.get().unwrap();
-                let response = world.handle(worker, request).await;
+                let flow = state.pusher.get().unwrap();
+                let response = flow.handle(request).await;
                 if response.status() != 200 {
                     state.problem(format!(
                         "push of message {id} answered {}: {:?}",

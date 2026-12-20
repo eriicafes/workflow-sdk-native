@@ -1,13 +1,11 @@
-//! The server: a World's RPC, stream reads, stream socket and webhooks.
+//! The RPC.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
 use axum::response::Response;
-use axum::routing::{self, any, post};
 use ciborium::value::Value;
 use http::{HeaderMap, StatusCode, header};
 use serde::de::DeserializeOwned;
@@ -22,18 +20,18 @@ use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::QueueMessage;
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{
-    Capabilities, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
-    EventsCreateRunInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
+    EventsCreateRunInput, WorldCall, WorldErrorCode, WorldResult,
 };
 
-use super::wire::{
+use super::{streams, usage};
+use crate::client::Client;
+use crate::wire::delivery;
+use crate::wire::{
     self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
     take, text, to_wire,
 };
-use super::{RemoteOptions, delivery, streams, usage, webhook};
-use crate::client::Client;
-use crate::world::{BoxFuture, Received, World, unsupported, world_error};
-use workflow_native_core::protocol::client::ClientFeatures;
+use crate::world::{World, unsupported, world_error};
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
 /// `streams.getChunks`.
@@ -48,58 +46,18 @@ const MAX_BODY: usize = 8 << 20;
 /// What the routes serve.
 pub(crate) struct Server {
     pub(crate) world: Arc<dyn World>,
-    token: Option<String>,
     manifest: Option<Value>,
 }
 
-/// Returns the routes that serve `world` over World Remote: `POST /rpc`,
-/// `GET /runs/{runId}/streams/{name}`,
-/// `GET /websockets/v1/runs/{runId}/streams/{name}` and
-/// `/webhooks/{token}`. Mount them under the prefix clients use as their
-/// base URL, such as `/v1/workflow`.
-pub fn router(world: impl World, options: RemoteOptions) -> Router {
-    let world: Arc<dyn World> = if options.deployment_affinity {
-        Arc::new(Affine(world))
-    } else {
-        Arc::new(world)
-    };
-    let server = Arc::new(Server {
-        world,
-        token: options.token,
-        manifest: options.manifest.as_ref().map(super::Manifest::to_wire),
-    });
-    Router::new()
-        .route("/rpc", post(rpc))
-        .route("/runs/{run_id}/streams/{name}", routing::get(streams::read))
-        .route(
-            "/websockets/v1/runs/{run_id}/streams/{name}",
-            routing::get(streams::socket),
-        )
-        .route("/webhooks/{token}", any(webhook::serve))
-        .with_state(server)
+impl Server {
+    /// Returns the server of `world`, serving `manifest` at
+    /// `client.manifest` when there is one.
+    pub(crate) fn new(world: Arc<dyn World>, manifest: Option<Value>) -> Self {
+        Server { world, manifest }
+    }
 }
 
 impl Server {
-    /// Refuses a request without the server's token, or `None` for one the
-    /// server serves.
-    pub(crate) fn refuse(&self, headers: &HeaderMap) -> Option<Response> {
-        let token = self.token.as_deref()?;
-        let sent = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "));
-        if !token.is_empty() && sent.is_some_and(|sent| same(sent, token)) {
-            return None;
-        }
-        Some(
-            Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .header(header::WWW_AUTHENTICATE, "Bearer")
-                .body(Body::from("unauthorized"))
-                .expect("a valid response"),
-        )
-    }
-
     pub(crate) fn client(&self) -> Client {
         Client::from_arc(self.world.clone())
     }
@@ -728,10 +686,11 @@ impl Server {
 }
 
 /// `POST /rpc`.
-async fn rpc(State(server): State<Arc<Server>>, headers: HeaderMap, body: Body) -> Response {
-    if let Some(refusal) = server.refuse(&headers) {
-        return refusal;
-    }
+pub(crate) async fn rpc(
+    State(server): State<Arc<Server>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
     let media_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -947,16 +906,6 @@ fn unexpected(method: &str, result: &WorldResult) -> Failure {
     .into()
 }
 
-/// Compares secrets in time that does not depend on where they differ.
-pub(crate) fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let mut difference = a.len() ^ b.len();
-    for (index, byte) in a.iter().enumerate() {
-        difference |= usize::from(byte ^ b.get(index).copied().unwrap_or(!byte));
-    }
-    difference == 0
-}
-
 /// Builds World errors with a sentinel.
 trait IntoError {
     fn into_error(
@@ -976,50 +925,5 @@ impl IntoError for WorldErrorCode {
             sentinel: sentinel.to_owned(),
             ..world_error(self, message)
         }
-    }
-}
-
-/// A World that declares deployment affinity, for
-/// [`RemoteOptions::deployment_affinity`].
-struct Affine<W>(W);
-
-impl<W: World> World for Affine<W> {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            deployment_affinity: true,
-            ..self.0.capabilities()
-        }
-    }
-
-    fn deployment_id(&self) -> String {
-        self.0.deployment_id()
-    }
-
-    fn environment(&self) -> String {
-        self.0.environment()
-    }
-
-    fn create_run_id(&self) -> String {
-        self.0.create_run_id()
-    }
-
-    fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-        self.0.call(call)
-    }
-
-    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-        self.0.client_call(call)
-    }
-
-    fn client_features(&self) -> ClientFeatures {
-        self.0.client_features()
-    }
-
-    fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
-        self.0.hook_by_token(token)
-    }
-
-    fn receive(&self) -> BoxFuture<'_, Option<Received>> {
-        self.0.receive()
     }
 }

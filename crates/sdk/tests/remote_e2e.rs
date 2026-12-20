@@ -1,11 +1,11 @@
 //! A workflow with steps, a hook and a stream runs on a [`RemoteWorld`]
 //! whose server serves the testing World: the server's executor pushes
-//! each delivery to the app's flow route, which runs it through
-//! [`RemoteWorld::handle`].
+//! each delivery to the app's flow route, which [`remote::queue`] serves.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -14,10 +14,12 @@ use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
-use workflow::remote::{RemoteExecutor, RemoteOptions, RemoteWorld, router};
+use workflow::local::{Config as LocalConfig, LocalWorld};
+use workflow::remote::{self, Config, QueueHandler, RemoteWorld};
+use workflow::server::{Options, RemoteExecutor, handler};
 use workflow::testing::TestWorld;
 use workflow::world::World;
-use workflow::{Worker, step, workflow};
+use workflow::{Client, Runners, step, workflow};
 use workflow_native_core::protocol::client::{
     ClientCall, ClientResult, StreamRef, StreamsGetChunksInput,
 };
@@ -78,38 +80,28 @@ async fn remote_order(quantity: u32) -> Result<String, workflow::Error> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_workflow_runs_on_a_remote_world() {
-    // The server: the testing World over World Remote.
-    let served = TestWorld::new();
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1/workflow", server.local_addr().unwrap());
-    let options = RemoteOptions {
-        token: Some(TOKEN.into()),
-        ..RemoteOptions::default()
-    };
-    let app = axum::Router::new().nest("/v1/workflow", router(served.clone(), options));
-    tokio::spawn(async move { axum::serve(server, app).await.unwrap() });
-
-    // The app: its flow route runs deliveries on a RemoteWorld.
-    let world = RemoteWorld::connect(&base, Some(TOKEN.into()))
-        .await
-        .unwrap();
-    REMOTE.set(world.clone()).ok().expect("set once");
-    let worker = Arc::new(Worker::new(world.clone()));
     let flow = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let flow_url = format!(
         "http://{}/.well-known/workflow/v1/flow",
         flow.local_addr().unwrap()
     );
+
+    // The server: the testing World over World Remote, pushing its
+    // deliveries to the app's flow route.
+    let served = TestWorld::new(RemoteExecutor::new(flow_url, Some(TOKEN.into())));
+    serve(server, served.clone());
+
+    // The app: the client, and the executor behind its flow route.
+    let world = connect(&base, None).await;
+    REMOTE.set(world.clone()).ok().expect("set once");
     let app = axum::Router::new()
         .route("/.well-known/workflow/v1/flow", axum::routing::any(handle))
-        .with_state((world.clone(), worker.clone()));
+        .with_state(remote::queue(world.clone(), Runners::linked()));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
-    // The server pushes the World's deliveries to the flow route.
-    let executor = RemoteExecutor::new(served.clone(), flow_url, Some(TOKEN.into()));
-    tokio::spawn(async move { executor.run().await });
-
-    let client = worker.client();
+    let client = Client::new(world.clone());
     let run = client.start(remote_order, 4).await.unwrap();
     let approval = Approval { by: "ada".into() };
     timeout(async {
@@ -166,37 +158,35 @@ async fn pinned_order(quantity: u32) -> Result<u32, workflow::Error> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
-    let served = TestWorld::new();
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1/workflow", server.local_addr().unwrap());
-    let options = RemoteOptions {
-        token: Some(TOKEN.into()),
-        deployment_affinity: true,
-        ..RemoteOptions::default()
-    };
-    let app = axum::Router::new().nest("/v1/workflow", router(served.clone(), options));
-    tokio::spawn(async move { axum::serve(server, app).await.unwrap() });
-
-    // The app's deployment dpl_a serves its flow route under /dpl_a.
-    let world = RemoteWorld::connect(&base, Some(TOKEN.into()))
-        .await
-        .unwrap()
-        .with_deployment_id("dpl_a");
-    assert!(world.capabilities().deployment_affinity);
-    let worker = Arc::new(Worker::new(world.clone()));
     let flow = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", flow.local_addr().unwrap());
+
+    // The server routes each delivery to the deployment it is addressed
+    // to, so its World declares deployment affinity.
+    let flow_url = move |deployment: &str| Ok(format!("{origin}/{deployment}/flow"));
+    let config = LocalConfig {
+        deployment_affinity: true,
+        ..LocalConfig::new(data_dir("affinity"))
+    };
+    let served =
+        LocalWorld::open_with(config, RemoteExecutor::new(flow_url, Some(TOKEN.into()))).unwrap();
+    serve(server, served.clone());
+
+    // The app's deployment dpl_a serves its flow route under /dpl_a.
+    let world = connect(&base, Some("dpl_a")).await;
+    assert!(world.capabilities().deployment_affinity);
     let reached = Arc::new(Mutex::new(Vec::new()));
     let app = axum::Router::new()
         .route("/{deployment}/flow", axum::routing::any(handle_deployment))
-        .with_state((world.clone(), worker.clone(), reached.clone()));
+        .with_state((
+            remote::queue(world.clone(), Runners::linked()),
+            reached.clone(),
+        ));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
-    let flow_url = move |deployment: &str| Ok(format!("{origin}/{deployment}/flow"));
-    let executor = RemoteExecutor::new(served.clone(), flow_url, Some(TOKEN.into()));
-    tokio::spawn(async move { executor.run().await });
-
-    let run = worker.client().start(pinned_order, 5).await.unwrap();
+    let run = Client::new(world).start(pinned_order, 5).await.unwrap();
     assert_eq!(timeout(run.result()).await.unwrap(), 15);
     let reached = reached.lock().unwrap();
     assert!(!reached.is_empty());
@@ -206,16 +196,33 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
     );
 }
 
+/// Serves `world` over World Remote on `listener`.
+fn serve(listener: TcpListener, world: impl World) {
+    let options = Options {
+        token: Some(TOKEN.into()),
+        ..Options::default()
+    };
+    let app = axum::Router::new().nest("/v1/workflow", handler(world, options));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+}
+
+/// Connects the app's World, of `deployment_id` when one is given.
+async fn connect(base: &str, deployment_id: Option<&str>) -> RemoteWorld {
+    RemoteWorld::connect(Config {
+        url: base.to_owned(),
+        token: Some(TOKEN.into()),
+        deployment_id: deployment_id.map(str::to_owned),
+        ..Config::default()
+    })
+    .await
+    .unwrap()
+}
+
 /// The flow route.
-async fn handle(
-    State((world, worker)): State<(RemoteWorld, Arc<Worker>)>,
-    request: Request,
-) -> Response {
+async fn handle(State(flow): State<QueueHandler>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, 1 << 20).await.unwrap_or_default();
-    let response = world
-        .handle(&worker, http::Request::from_parts(parts, body))
-        .await;
+    let response = flow.handle(http::Request::from_parts(parts, body)).await;
     response.map(Body::from)
 }
 
@@ -225,16 +232,21 @@ async fn timeout<T>(future: impl Future<Output = T>) -> T {
         .expect("timed out")
 }
 
-/// A deployment's flow route state: the app and the deployments it served.
-type DeploymentApp = (RemoteWorld, Arc<Worker>, Arc<Mutex<Vec<String>>>);
-
 /// The flow route of a deployment, which records the deployments it
 /// served.
 async fn handle_deployment(
-    State((world, worker, reached)): State<DeploymentApp>,
+    State((flow, reached)): State<(QueueHandler, Arc<Mutex<Vec<String>>>)>,
     Path(deployment): Path<String>,
     request: Request,
 ) -> Response {
     reached.lock().unwrap().push(deployment);
-    handle(State((world, worker)), request).await
+    handle(State(flow), request).await
+}
+
+/// Returns an empty data directory for a test.
+fn data_dir(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("workflow-remote-e2e-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
 }

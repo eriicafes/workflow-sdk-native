@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use workflow::{StepError, Worker, step, workflow};
+use workflow::{Runners, StepError, step, workflow};
 
 #[derive(Debug, StepError)]
 enum PaymentError {
@@ -79,12 +79,7 @@ async fn place_order(
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::local::LocalWorld::open_default()?;
-    let worker = Worker::new(world.clone());
-    tokio::spawn({
-        let worker = worker.clone();
-        async move { worker.run().await }
-    });
+    let world = workflow::local::LocalWorld::open_default(Runners::linked())?;
 
     let small = place_order.start("order_1".into(), 2, 4_200).await?;
     let large = place_order.start("order_2".into(), 1, 250_000).await?;

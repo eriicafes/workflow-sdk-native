@@ -1,183 +1,93 @@
-//! World Remote: serves a World to other processes over HTTP, and uses a
-//! World another process serves.
+//! World Remote client: a World another process serves over HTTP, as
+//! [`server::handler`](crate::server::handler) or any World Remote server
+//! does.
 //!
-//! [`router`] serves any [`World`] as the World Remote protocol
-//! (`spec/world-remote.md`) describes, so the Workflow SDK's web UI, CLI and
-//! JavaScript runtime, and [`RemoteWorld`], use it as their own:
-//!
-//! ```ignore
-//! let world = workflow::testing::TestWorld::new();
-//! let options = workflow::remote::RemoteOptions {
-//!     token: Some(std::env::var("WORKFLOW_REMOTE_TOKEN")?),
-//!     manifest: Some(workflow::remote::Manifest::linked()),
-//!     ..Default::default()
-//! };
-//! let app = axum::Router::new()
-//!     .nest("/v1/workflow", workflow::remote::router(world.clone(), options));
-//! // Push the World's deliveries to the app that runs the workflows.
-//! let executor = workflow::remote::RemoteExecutor::new(
-//!     world,
-//!     "https://app.example.com/.well-known/workflow/v1/flow",
-//!     Some(token),
-//! );
-//! tokio::spawn(async move { executor.run().await });
-//! ```
-//!
-//! [`RemoteWorld`] is a World on such a server. Its runs' deliveries are
-//! pushed to the app's flow route, which [`RemoteWorld::handle`] serves:
+//! An app that cannot hold the World's credentials or libraries uses it
+//! through [`RemoteWorld`]. A server that pushes the World's deliveries to
+//! the app, such as with a [`RemoteExecutor`](crate::server::RemoteExecutor),
+//! posts them to the app's flow route, which [`queue()`] serves:
 //!
 //! ```ignore
 //! let world = workflow::remote::RemoteWorld::from_env().await?;
-//! let worker = workflow::Worker::new(world.clone());
+//! let flow = workflow::remote::queue(world.clone(), workflow::Runners::linked());
 //! // POST /.well-known/workflow/v1/flow
-//! let response = world.handle(&worker, request).await;
+//! let response = flow.handle(request).await;
 //! ```
 
 mod client;
-mod delivery;
-mod server;
-mod streams;
-mod usage;
-mod webhook;
-mod wire;
 
-#[cfg(test)]
-mod tests;
+use std::sync::Arc;
 
-use std::collections::BTreeMap;
+use bytes::Bytes;
 
-use ciborium::value::Value;
+pub use client::{Config, RemoteWorld};
+#[cfg(all(test, feature = "server"))]
+pub(crate) use client::{End, StreamRead};
 
-pub use client::RemoteWorld;
-pub use delivery::{FlowUrl, RemoteExecutor};
-pub use server::router;
+use crate::wire::delivery::{self, FLOW_PREFIX, has_bearer};
+use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime};
 
-use crate::registry::Runners;
-#[cfg(doc)]
-use crate::world::World;
+/// Decides whether a request to the flow route comes from the server.
+pub type Authorize =
+    Arc<dyn for<'a> Fn(&'a http::Request<Bytes>) -> BoxFuture<'a, bool> + Send + Sync>;
 
-/// How [`router`] serves a World.
-#[derive(Clone, Debug, Default)]
-pub struct RemoteOptions {
-    /// The bearer token every route but webhooks requires. `None` serves
-    /// every request, and an empty token refuses every one.
-    pub token: Option<String>,
-    /// The app's workflows and steps, which `client.manifest` answers.
-    /// Without one, `client.manifest` is not served.
-    pub manifest: Option<Manifest>,
-    /// Declares `deploymentAffinity` for a World that does not, for a
-    /// server whose [`RemoteExecutor`] posts each delivery to the flow route
-    /// of the deployment it is addressed to. Runs then replay only on the
-    /// deployment they are pinned to.
-    pub deployment_affinity: bool,
+/// Returns the app's flow route for `world`: it runs each delivery the
+/// server pushes through `executor`, and answers as the Workflow SDK's
+/// queue handler does. When the World has a token, only requests that
+/// carry it are served, unless [`QueueHandler::authorize`] decides instead.
+pub fn queue(world: RemoteWorld, executor: impl Executor) -> QueueHandler {
+    QueueHandler {
+        token: world.token().map(str::to_owned),
+        authorize: None,
+        executor: BoundExecutor::new(executor, Runtime::new(world)),
+    }
 }
 
-/// An app's workflows and steps, as the Workflow SDK's build writes
-/// `.well-known/workflow/v1/manifest.json`: keyed by the module that
-/// declares them, then by their function's name.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Manifest {
-    workflows: BTreeMap<String, BTreeMap<String, String>>,
-    steps: BTreeMap<String, BTreeMap<String, String>>,
+/// The app's flow route, which [`queue()`] returns.
+#[derive(Clone)]
+pub struct QueueHandler {
+    token: Option<String>,
+    authorize: Option<Authorize>,
+    executor: BoundExecutor,
 }
 
-impl Manifest {
-    /// Returns an empty manifest.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Returns the manifest of every workflow and step linked into the
-    /// binary.
-    pub fn linked() -> Self {
-        Self::of(&Runners::linked())
-    }
-
-    /// Returns the manifest of the workflows and steps a worker runs.
-    pub fn of(runners: &Runners) -> Self {
-        let mut manifest = Manifest::new();
-        for name in runners.workflow_names() {
-            manifest = manifest.workflow(name);
-        }
-        for name in runners.step_names() {
-            manifest = manifest.step(name);
-        }
-        manifest
-    }
-
-    /// Adds a workflow by its name, such as `workflow//app::orders//place`.
-    pub fn workflow(mut self, name: &str) -> Self {
-        let (file, short) = split_name(name);
-        self.workflows
-            .entry(file)
-            .or_default()
-            .insert(short, name.to_owned());
+impl QueueHandler {
+    /// Returns the handler with `authorize` deciding which requests are
+    /// served, in place of the World's token. A request it refuses is
+    /// answered with 401.
+    pub fn authorize<F>(mut self, authorize: F) -> Self
+    where
+        F: for<'a> Fn(&'a http::Request<Bytes>) -> BoxFuture<'a, bool> + Send + Sync + 'static,
+    {
+        self.authorize = Some(Arc::new(authorize));
         self
     }
 
-    /// Adds a step by its name, such as `step//app::orders//charge`.
-    pub fn step(mut self, name: &str) -> Self {
-        let (file, short) = split_name(name);
-        self.steps
-            .entry(file)
-            .or_default()
-            .insert(short, name.to_owned());
-        self
-    }
-
-    /// The manifest as `client.manifest` answers it.
-    fn to_wire(&self) -> Value {
-        let group = |entries: &BTreeMap<String, BTreeMap<String, String>>,
-                     entry: fn(&str) -> Value| {
-            Value::Map(
-                entries
-                    .iter()
-                    .map(|(file, names)| {
-                        let names = names
-                            .iter()
-                            .map(|(short, name)| (Value::Text(short.clone()), entry(name)))
-                            .collect();
-                        (Value::Text(file.clone()), Value::Map(names))
-                    })
-                    .collect(),
-            )
+    /// Handles a request to the flow route.
+    pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
+        if request.method() != http::Method::POST {
+            return refuse(405, "method not allowed");
+        }
+        let authorized = match &self.authorize {
+            Some(authorize) => authorize(&request).await,
+            None => self
+                .token
+                .as_deref()
+                .is_none_or(|token| has_bearer(request.headers(), token)),
         };
-        wire::map(vec![
-            ("version", Value::Text("1.0.0".into())),
-            (
-                "workflows",
-                group(&self.workflows, |name| {
-                    wire::map(vec![
-                        ("workflowId", Value::Text(name.to_owned())),
-                        (
-                            "graph",
-                            wire::map(vec![
-                                ("nodes", Value::Array(Vec::new())),
-                                ("edges", Value::Array(Vec::new())),
-                            ]),
-                        ),
-                    ])
-                }),
-            ),
-            (
-                "steps",
-                group(&self.steps, |name| {
-                    wire::map(vec![("stepId", Value::Text(name.to_owned()))])
-                }),
-            ),
-        ])
+        if !authorized {
+            return refuse(401, "unauthorized");
+        }
+        let flow = match delivery::read_delivery(FLOW_PREFIX, &request) {
+            Ok(flow) => flow,
+            Err((status, error)) => return refuse(status, &error),
+        };
+        let outcome = delivery::run_delivery(&self.executor, flow).await;
+        let (status, body) = delivery::outcome_response(&outcome);
+        delivery::respond(status, &body)
     }
 }
 
-/// Splits a `kind//<module>//<function>` name into the module and the
-/// function. A name of fewer parts is both.
-fn split_name(name: &str) -> (String, String) {
-    let parts: Vec<&str> = name.split("//").collect();
-    if parts.len() < 3 {
-        return (name.to_owned(), name.to_owned());
-    }
-    (
-        parts[1..parts.len() - 1].join("//"),
-        parts[parts.len() - 1].to_owned(),
-    )
+fn refuse(status: u16, error: &str) -> http::Response<Bytes> {
+    delivery::respond(status, &serde_json::json!({ "error": error }))
 }

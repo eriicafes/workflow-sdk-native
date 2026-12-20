@@ -24,13 +24,13 @@ jobs:
       - run: cargo test --workspace
       - run: cargo test -p workflow-native-ffi --features json,world-sim
       - run: cargo test -p workflow-sdk-rs --features client --test client_build
-      - run: cargo test -p workflow-sdk-rs --features remote
+      - run: cargo test -p workflow-sdk-rs --features server,remote
       - run: cargo clippy -p workflow-native-ffi --features json,world-sim --all-targets -- -D warnings
       - run: cargo clippy -p workflow-native-protocol --features schema --all-targets -- -D warnings
       - name: Docs
         run: |
           cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-          cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,remote
+          cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,server,remote
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Schema is current

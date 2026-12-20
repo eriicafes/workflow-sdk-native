@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use workflow::testing::TestWorld;
-use workflow::{Client, StepError, Worker, step, workflow};
+use workflow::{Client, Runners, StepError, step, workflow};
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {
@@ -122,10 +122,8 @@ async fn deterministic() -> (u64, String, u64) {
 }
 
 fn worker() -> (TestWorld, Client) {
-    let world = TestWorld::new();
-    let worker = Worker::new(world.clone());
-    let client = worker.client();
-    tokio::spawn(async move { worker.run().await });
+    let world = TestWorld::new(Runners::linked());
+    let client = Client::new(world.clone());
     (world, client)
 }
 

@@ -1,11 +1,27 @@
 # World Remote
 
-World Remote serves a World to another process over HTTP. The process that
-holds the World is the server: a Go app with go-workflow's
-`worlds.HTTPHandler`, or any app that implements this document. The client is
-`@workflow/world-remote` (`js/world-remote`), a Workflow SDK World, so the
-Workflow SDK's web UI, CLI and JavaScript runtime use the server's World as
-their own. A client written in another language follows the same rules.
+World Remote serves a World to another process over HTTP. A process plays
+one or more of three roles: the World, which stores runs and queues their
+deliveries; the executor, which runs the deliveries; and the client, which
+starts runs and reads them. In one process all three are in-process calls.
+World Remote splits them, with at least the client in the app:
+
+- Client only: the server holds the World and executes its deliveries. The
+  Workflow SDK's web UI and CLI are such clients.
+- Client and executor: the server holds only the World and pushes each
+  delivery to the app's flow route (see Deliveries).
+
+An app is a client when it can't hold the World's credentials or libraries,
+or shouldn't reach its storage, and reaches it over HTTP with a token, other
+authentication, or a private network instead.
+
+The process that holds the World is the server: a Go app with go-workflow's
+`worlds.HTTPHandler`, a Rust app with the SDK's `server` feature, or any app
+that implements this document. The clients are `@workflow/world-remote`
+(`js/world-remote`), a Workflow SDK World, so the Workflow SDK's web UI, CLI
+and JavaScript runtime use the server's World as their own; go-workflow's
+`worlds/remote`; and the Rust SDK's `remote` feature. A client written in
+another language follows the same rules.
 
 A JavaScript app selects the client with:
 
@@ -43,6 +59,13 @@ treat an empty token as no token: one configured with an empty token refuses
 every client request. A webhook's token in its URL authorizes the request.
 Deliveries carry the same bearer token, and the client refuses one without
 it with 401.
+
+The token is the default, not the only check. A server can put its own
+middleware around the client routes, such as a session or address check, in
+place of the token or with it. A client sends its own headers and can use its
+own HTTP client, such as one with a client certificate. The app's flow route
+can decide which deliveries it serves in place of the token, such as by a
+signature.
 
 ## The RPC
 
@@ -508,7 +531,7 @@ encoding:
 
 ## Deliveries
 
-The server's World pushes each delivery of a JavaScript app's runs to the
+The server's World pushes each delivery of an executing app's runs to the
 app's flow route, such as `https://app.example.com/.well-known/workflow/v1/flow`,
 which serves flow and step deliveries. The request is the Workflow SDK's
 local queue delivery:
@@ -516,8 +539,10 @@ local queue delivery:
 - `POST` with the bearer token, when there is one.
 - The body is the SDK message as JSON, the `message` of the queued
   `sdkMessage`, with byte values as `{"__type":"Uint8Array","data":"<base64>"}`.
-  A message queued without `sdkMessage`, by a runtime of another language,
-  is built from the queue message.
+  The `sdkMessage` is the client's own: the server stores it and sends it
+  back unchanged, so a client queues the message its flow route reads. A
+  message queued without `sdkMessage`, such as one the server's World queued
+  itself, is built from the queue message.
 - Headers: `x-vqs-queue-name`, `x-vqs-message-id`, `x-vqs-message-attempt`,
   `x-vqs-message-delivery-count` and `x-vqs-message-created-at` (RFC 3339).
 
@@ -528,7 +553,8 @@ other status, or a request that fails, is a failure the server retries as its
 queue retries failures; 401 means the token is not the app's.
 
 The client's `createQueueHandler(prefix, handler)` is the app's route: it
-refuses a request that is not a POST with 405, one without the token with 401,
+refuses a request that is not a POST with 405, one without the token, or that
+its `authorizeDelivery` option refuses, with 401,
 and one without `x-vqs-queue-name` or `x-vqs-message-id`, or whose queue is
 not under `prefix`, with 400. It answers `{"timeoutSeconds": n}` when the
 handler asks for the message again, `{"ok": true}` when it is done, and 500

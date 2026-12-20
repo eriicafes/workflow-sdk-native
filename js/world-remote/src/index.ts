@@ -27,7 +27,7 @@ import type {
 import { buildRunUsage, parseWorldCapabilities, USAGE_READ_FAILED, USAGE_UNAVAILABLE } from "@workflow/world";
 import { toHook, toRun, toStep, toWait } from "./entities.js";
 import { createOptions, jsonEncoded, runCreation, startHookConflict, toEventResult, withEventData, withEventDataPage } from "./events.js";
-import { queueHandler, queueInput } from "./queue.js";
+import { bearerAuthorizer, queueHandler, queueInput } from "./queue.js";
 import { RemoteWorldError, RPCClient, type RPC } from "./rpc.js";
 import { createReadableStream, getStreamChunks, readStream } from "./stream-reader.js";
 import { RemoteStreamWriteSession } from "./stream-socket.js";
@@ -53,7 +53,8 @@ export interface RemoteWorldOptions {
 	url?: string;
 	/**
 	 * Sent as a bearer token with every RPC, stream read and stream socket
-	 * request, and required on deliveries to the queue handler. Defaults to
+	 * request, and required on deliveries to the queue handler unless
+	 * `authorizeDelivery` decides instead. Defaults to
 	 * `WORKFLOW_REMOTE_TOKEN`. An `Authorization` header in `headers` takes
 	 * precedence on requests.
 	 */
@@ -66,6 +67,12 @@ export interface RemoteWorldOptions {
 	 * the server's deployment.
 	 */
 	deploymentId?: string;
+	/**
+	 * Decides whether a delivery to the app's flow route comes from the
+	 * server, such as by a signature or the caller's address, in place of the
+	 * token. A delivery it refuses is answered with 401.
+	 */
+	authorizeDelivery?: (request: Request) => boolean | Promise<boolean>;
 	fetch?: typeof globalThis.fetch;
 	headers?: HeadersInit;
 }
@@ -90,6 +97,7 @@ export async function createWorld(options: RemoteWorldOptions = {}): Promise<Rem
 		token = environment("WORKFLOW_REMOTE_TOKEN"),
 		url = environment("WORKFLOW_REMOTE_URL"),
 		deploymentId = environment("WORKFLOW_REMOTE_DEPLOYMENT_ID"),
+		authorizeDelivery = bearerAuthorizer(token),
 		...rest
 	} = options;
 	const headers = new Headers(options.headers);
@@ -101,7 +109,7 @@ export async function createWorld(options: RemoteWorldOptions = {}): Promise<Rem
 	// another version fails it instead of answering.
 	client.rpcVersion = RPC_VERSION;
 	const spec = await client.call<Partial<RPC.Spec> | null>("world.spec", {});
-	return new RemoteWorld(client, normalizeSpec(spec), { token, deploymentId });
+	return new RemoteWorld(client, normalizeSpec(spec), { authorizeDelivery, deploymentId });
 }
 
 export class RemoteWorld implements World {
@@ -145,8 +153,8 @@ export class RemoteWorld implements World {
 	readonly getDeploymentId: World["getDeploymentId"];
 	/**
 	 * The server's World authenticates the deliveries it sends to the app's
-	 * flow route with the World's bearer token, which the queue handler
-	 * checks, so the SDK runtime does not check them itself.
+	 * flow route, with the World's bearer token by default, which the queue
+	 * handler checks, so the SDK runtime does not check them itself.
 	 */
 	readonly queueAuthMode = "skip" as const;
 	/**
@@ -155,8 +163,9 @@ export class RemoteWorld implements World {
 	 * JSON, with its queue name, message ID, attempt, delivery count and
 	 * creation time in x-vqs-* headers. It answers {timeoutSeconds} when
 	 * `handler` asks for the message again, and {ok: true} when the message is
-	 * done. A delivery without the World's token is refused with 401, and a
-	 * handler that throws fails it with 500, which the World retries.
+	 * done. A delivery without the World's token, or that `authorizeDelivery`
+	 * refuses, is refused with 401, and a handler that throws fails it with
+	 * 500, which the World retries.
 	 */
 	readonly createQueueHandler: World["createQueueHandler"];
 	/**
@@ -166,13 +175,18 @@ export class RemoteWorld implements World {
 	 */
 	readonly getEncryptionKeyForRun: NonNullable<World["getEncryptionKeyForRun"]>;
 
-	constructor(client: RPCClient, spec: RPC.Spec, options: { token?: string; deploymentId?: string } = {}) {
+	constructor(
+		client: RPCClient,
+		spec: RPC.Spec,
+		options: { authorizeDelivery?: (request: Request) => boolean | Promise<boolean>; deploymentId?: string } = {},
+	) {
 		client.rpcVersion = RPC_VERSION;
 		const { features, specVersion } = spec;
 		this._spec = spec;
 		this.specVersion = specVersion;
 		this.capabilities = parseWorldCapabilities(spec.capabilities) ?? {};
-		this.createQueueHandler = (prefix, handler) => queueHandler(prefix, handler, options.token);
+		const authorize = options.authorizeDelivery ?? bearerAuthorizer(undefined);
+		this.createQueueHandler = (prefix, handler) => queueHandler(prefix, handler, authorize);
 		const { deploymentId } = options;
 		this.getDeploymentId = deploymentId
 			? () => Promise.resolve(deploymentId)

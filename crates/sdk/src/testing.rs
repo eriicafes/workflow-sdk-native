@@ -1,13 +1,12 @@
 //! An in-memory World for tests.
 //!
 //! [`TestWorld`] keeps runs in world-sim's store, the Workflow SDK's
-//! reference World, and delivers its queue's messages to this process:
+//! reference World, and executes its queue's messages in this process:
 //!
 //! ```ignore
-//! let world = workflow::testing::TestWorld::new();
-//! let worker = workflow::Worker::new(world.clone());
-//! tokio::spawn({ let worker = worker.clone(); async move { worker.run().await } });
-//! let run = worker.client().start(place_order, ("order_1".into(), 100)).await?;
+//! let world = workflow::testing::TestWorld::new(workflow::Runners::linked());
+//! let client = workflow::Client::new(world.clone());
+//! let run = client.start(place_order, ("order_1".into(), 100)).await?;
 //! assert_eq!(run.result().await?, "charged");
 //! ```
 
@@ -27,7 +26,7 @@ use workflow_native_world_sim::SimWorld;
 
 use crate::queue::MemoryQueue;
 use crate::runtime::now;
-use crate::world::{BoxFuture, Received, World, world_error};
+use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
 
 /// The longest `streams.getChunks` waits for a chunk.
 const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
@@ -40,12 +39,6 @@ pub struct TestWorld {
     queue: MemoryQueue,
 }
 
-impl Default for TestWorld {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 struct Inner {
     store: Mutex<SimWorld>,
     /// Wakes `streams.getChunks` calls that wait, on every stream write
@@ -54,19 +47,23 @@ struct Inner {
 }
 
 impl TestWorld {
-    /// Returns an empty World.
-    pub fn new() -> Self {
-        TestWorld {
+    /// Returns an empty World that executes its deliveries with
+    /// `executor`, on tasks of the Tokio runtime it is created or first
+    /// queues a message in.
+    pub fn new(executor: impl Executor) -> Self {
+        let world = TestWorld {
             inner: Arc::new(Inner {
                 store: Mutex::new(SimWorld::new()),
                 streams_changed: Notify::new(),
             }),
             queue: MemoryQueue::default(),
-        }
+        };
+        let runtime = Runtime::new(world.clone());
+        world.queue.serve(BoundExecutor::new(executor, runtime));
+        world
     }
 
-    /// Stops delivering messages: the worker's `run` returns once the
-    /// messages it holds are done.
+    /// Stops executing deliveries once those that are due are done.
     pub fn close(&self) {
         self.queue.close();
     }
@@ -172,10 +169,6 @@ impl World for TestWorld {
                 format!("Hook with token {token} not found"),
             )
         })))
-    }
-
-    fn receive(&self) -> BoxFuture<'_, Option<Received>> {
-        Box::pin(self.queue.receive())
     }
 }
 

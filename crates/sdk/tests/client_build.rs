@@ -20,6 +20,6 @@ fn client_builds_keep_names_and_leave_code_out() {
 
 #[test]
 #[should_panic(expected = "client")]
-fn client_builds_run_no_workers() {
-    workflow::Worker::new(workflow::testing::TestWorld::new());
+fn client_builds_run_no_workflows() {
+    workflow::Runners::linked();
 }

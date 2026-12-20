@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use workflow::local::LocalWorld;
-use workflow::{RunStatus, Worker, step, workflow};
+use workflow::world::{BoxFuture, Delivery, DeliveryOutcome, Executor, Runtime};
+use workflow::{Client, RunStatus, Runners, step, workflow};
 
 #[step]
 async fn shout(text: String) -> String {
@@ -24,21 +25,15 @@ async fn greet(name: String) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_are_stored_in_the_data_directory() {
     let dir = data_dir("stored");
-    let world = LocalWorld::open(&dir).unwrap();
-    let worker = Worker::new(world.clone());
-    let client = worker.client();
-    let running = tokio::spawn({
-        let worker = worker.clone();
-        async move { worker.run().await }
-    });
+    let world = LocalWorld::open(&dir, Runners::linked()).unwrap();
+    let client = Client::new(world.clone());
     let run = client.start(greet, "ada".to_owned()).await.unwrap();
     assert_eq!(run.result().await.unwrap(), "HELLO ADA!");
     world.close();
-    running.await.unwrap();
-    drop((worker, client, world));
+    drop((client, world));
 
-    let reopened = LocalWorld::open(&dir).unwrap();
-    let run = workflow::Client::new(reopened).run::<String>(run.id());
+    let reopened = LocalWorld::open(&dir, Runners::new()).unwrap();
+    let run = Client::new(reopened).run::<String>(run.id());
     assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
     assert_eq!(run.result().await.unwrap(), "HELLO ADA!");
 
@@ -68,21 +63,16 @@ async fn runs_are_stored_in_the_data_directory() {
 #[tokio::test(flavor = "multi_thread")]
 async fn reopening_queues_runs_that_have_not_ended() {
     let dir = data_dir("recovered");
-    let world = LocalWorld::open(&dir).unwrap();
-    let run = workflow::Client::new(world.clone())
+    let world = LocalWorld::open(&dir, Idle).unwrap();
+    let run = Client::new(world.clone())
         .start(greet, "bo".to_owned())
         .await
         .unwrap();
     world.close();
     drop(world);
 
-    let world = LocalWorld::open(&dir).unwrap();
-    let worker = Worker::new(world.clone());
-    tokio::spawn({
-        let worker = worker.clone();
-        async move { worker.run().await }
-    });
-    let run = worker.client().run::<String>(run.id());
+    let world = LocalWorld::open(&dir, Runners::linked()).unwrap();
+    let run = Client::new(world.clone()).run::<String>(run.id());
     assert_eq!(run.result().await.unwrap(), "HELLO BO!");
     world.close();
 }
@@ -95,13 +85,11 @@ async fn client_calls_read_the_data_directory() {
     use workflow_native_core::protocol::world::WorldCall;
 
     let dir = data_dir("client");
-    let world = LocalWorld::open(&dir).unwrap();
-    let worker = Worker::new(world.clone());
-    tokio::spawn({
-        let worker = worker.clone();
-        async move { worker.run().await }
-    });
-    let run = worker.client().start(greet, "cy".to_owned()).await.unwrap();
+    let world = LocalWorld::open(&dir, Runners::linked()).unwrap();
+    let run = Client::new(world.clone())
+        .start(greet, "cy".to_owned())
+        .await
+        .unwrap();
     run.result().await.unwrap();
     let listed = world
         .client_call(ClientCall::RunsList(RunsListInput::default()))
@@ -149,4 +137,13 @@ fn data_dir(name: &str) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     dir
+}
+
+/// Executes no delivery, leaving the World's messages queued.
+struct Idle;
+
+impl Executor for Idle {
+    fn execute<'a>(&'a self, _: &'a Runtime, _: Delivery) -> BoxFuture<'a, DeliveryOutcome> {
+        Box::pin(std::future::pending())
+    }
 }

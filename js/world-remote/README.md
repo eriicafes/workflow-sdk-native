@@ -41,7 +41,14 @@ The server's World pushes a run's deliveries to the app's flow route,
 `/.well-known/workflow/v1/flow`, which the Workflow SDK serves with the
 World's `createQueueHandler`. The handler refuses a delivery without the
 token with 401 and answers 500 when the workflow handler throws, which the
-server retries.
+server retries. `authorizeDelivery` decides which deliveries are served in
+place of the token, such as by a signature or the caller's address:
+
+```js
+const world = await createWorld({
+  authorizeDelivery: (request) => verifySignature(request),
+});
+```
 
 An app that is deployed in versions names its deployment, such as its image
 tag or commit, with `WORKFLOW_REMOTE_DEPLOYMENT_ID` or `deploymentId`:
