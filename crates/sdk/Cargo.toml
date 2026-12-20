@@ -83,6 +83,10 @@ name = "order"
 required-features = ["local"]
 
 [[example]]
+name = "locks"
+required-features = ["local"]
+
+[[example]]
 name = "approval"
 required-features = ["testing"]
 

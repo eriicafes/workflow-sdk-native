@@ -1,0 +1,47 @@
+//! Rate limits and locks on the Local World: runs that sync accounts share
+//! an API's rate limit, and each account is synced by one run at a time.
+//!
+//! ```sh
+//! cargo run -p workflow-sdk-rs --example locks --features local
+//! ```
+
+use std::time::Duration;
+
+use workflow::{LockOptions, RateLimitOptions, Runners, step, workflow};
+
+/// Calls the API; the fencing token lets it refuse an older holder.
+#[step]
+async fn sync(account: String, fencing_token: u64) -> String {
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    format!("{account}: synced with token {fencing_token}")
+}
+
+#[workflow]
+async fn sync_account(account: String) -> Result<String, workflow::Error> {
+    // Every run shares the API's 5 calls per second, 2 at once.
+    let mut rate = RateLimitOptions::new("api", 5, Duration::from_secs(1));
+    rate.burst = Some(2);
+    workflow::rate_limit(rate).await?;
+    // One run syncs an account at a time; the slot is released when the
+    // closure returns.
+    let key = format!("account:{account}");
+    workflow::with_lock(key, LockOptions::default(), async |slot| {
+        sync(account, slot.fencing_token()).await
+    })
+    .await
+}
+
+#[tokio::main]
+async fn main() -> Result<(), workflow::Error> {
+    let world = workflow::local::LocalWorld::open_default(Runners::linked())?;
+
+    let mut runs = Vec::new();
+    for account in ["alice", "bob", "alice", "carol"] {
+        runs.push(sync_account.start(account.into()).await?);
+    }
+    for run in runs {
+        println!("{}: {}", run.id(), run.result().await?);
+    }
+    world.close();
+    Ok(())
+}

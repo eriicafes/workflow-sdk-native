@@ -231,6 +231,28 @@ async fn dropped_and_scoped_slots_are_released() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn runs_older_than_locks_are_refused_them() {
+    let config = workflow::local::Config {
+        spec_version: 10,
+        ..workflow::local::Config::new(data_dir("old-spec"))
+    };
+    let world = LocalWorld::open_with(config, Runners::linked()).unwrap();
+    let client = Client::new(world.clone());
+    let run = client.start(exclusive, "a".to_owned()).await.unwrap();
+    let error = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the run fails")
+        .unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("experimental_lock() needs a run at spec version 11"),
+        "{error:?}"
+    );
+    world.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rate_limits_refuse_calls_past_their_longest_wait() {
     let world = LocalWorld::open(data_dir("rates"), Runners::linked()).unwrap();
     let client = Client::new(world.clone());

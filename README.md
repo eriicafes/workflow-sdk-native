@@ -137,7 +137,11 @@ Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`. The
 `local` feature is the Workflow SDK's Local World, which stores runs in
-SQLite where the SDK's CLI and web UI read them, and `testing` has an in-memory World. See `crates/sdk/examples/`.
+SQLite where the SDK's CLI and web UI read them, and `testing` runs it in a
+temporary directory for tests. `workflow::rate_limit`, `workflow::lock` and
+`workflow::with_lock` are the SDK's `experimental_rateLimit()` and
+`experimental_lock()`; a lock slot is released when dropped. See
+`crates/sdk/examples/`.
 
 ### On Vercel
 
