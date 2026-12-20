@@ -600,7 +600,7 @@ pub(crate) fn rpc_error(failure: &Failure) -> Value {
 
 /// Reads an RPC error as a World error. A failure that is also a usage
 /// error is that error, as the Workflow SDK's client reports it.
-pub(crate) fn world_error_of(value: &Value) -> WorldError {
+pub(crate) fn world_error_from(value: &Value) -> WorldError {
     let code = text(value, "code").map_or(WorldErrorCode::Internal, parse_code);
     let message = text(value, "message").unwrap_or_default().to_owned();
     let mut sentinel = text(value, "sentinel").unwrap_or_default().to_owned();

@@ -17,10 +17,13 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
     let mut world = SimWorld::new();
     let mut start: DeliveryStart = serde_json::from_value(serde_json::json!({
         "protocolVersion": 0,
-        "message": {
-            "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-            "workflowName": "order",
-            "delivery": { "messageId": "msg_1", "attempt": 1, "deliveryCount": 1, "createdAt": 1742984105076u64 }
+        "message": { "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX" },
+        "meta": {
+            "queueName": "__wkf_workflow_order",
+            "messageId": "msg_1",
+            "attempt": 1,
+            "deliveryCount": 1,
+            "createdAt": 1742984105076u64
         },
         "now": 1742984115076u64,
         "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -29,7 +32,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
     }))
     .unwrap();
     start.capabilities = world.capabilities();
-    let run_id = start.message.run_id.clone();
+    let run_id = start.invoke().unwrap().run_id.clone();
     let now = start.now;
     let created: EventsCreateRunInput = serde_json::from_value(serde_json::json!({
         "runId": run_id,
@@ -49,8 +52,12 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
                 for effect in effects {
                     let result = match effect.call {
                         WorldCall::EncryptionKey { .. } => Ok(WorldResult::EncryptionKey(None)),
-                        WorldCall::QueueBatch { items } => Ok(WorldResult::QueuedBatch(
-                            items.iter().map(|_| Ok(QueueResult::default())).collect(),
+                        WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
+                            batch
+                                .items
+                                .iter()
+                                .map(|_| Ok(QueueResult::default()))
+                                .collect(),
                         )),
                         call => {
                             if let WorldCall::EventsCreateBatch(_) = call {

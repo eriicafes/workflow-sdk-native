@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::entities::{Hook, Run, Step, Wait};
 use crate::event::{Event, NewEvent, RunCreatedData};
 use crate::ids::{EventId, RunId, StepId};
-use crate::queue::{LockTickMessage, QueueMessage, QueueResult};
+use crate::queue::{QueueBatchInput, QueueInput, QueueResult};
 use crate::time::Timestamp;
 
 /// A World call.
@@ -52,30 +52,14 @@ pub enum WorldCall {
     EventsCreateBatch(EventsCreateBatchInput),
     /// Queues one message.
     #[serde(rename = "queue.queue")]
-    Queue(Box<QueueMessage>),
-    /// Queues a lock tick message on the lock tick queue, due at
-    /// `notBefore`. Sends with one idempotency key are one message.
-    #[serde(rename = "queue.lockTick")]
-    QueueLockTick {
-        /// The message.
-        tick: LockTickMessage,
-        /// When it is due.
-        #[serde(rename = "notBefore")]
-        not_before: Timestamp,
-        /// The message's key: the tick and its grid point.
-        #[serde(rename = "idempotencyKey")]
-        idempotency_key: String,
-    },
+    Queue(Box<QueueInput>),
+    /// Queues messages on one queue; each succeeds or fails on its own.
+    #[serde(rename = "queue.queueBatch")]
+    QueueBatch(QueueBatchInput),
     /// Runs a lock tick: the World hands free slots of the tick's lock queue
     /// to its waiting calls, and names the next tick while calls still wait.
     #[serde(rename = "locks.tick")]
-    LocksTick(LockTickMessage),
-    /// Queues messages; each item succeeds or fails on its own.
-    #[serde(rename = "queue.queueBatch")]
-    QueueBatch {
-        /// The messages.
-        items: Vec<QueueMessage>,
-    },
+    LocksTick(LockTickParams),
     /// Resolves the 32-byte key a run's payloads are encrypted with.
     #[serde(rename = "runs.encryptionKey")]
     EncryptionKey {
@@ -97,6 +81,25 @@ pub enum WorldCall {
         /// The chunks, in order.
         chunks: Vec<crate::payload::Payload>,
     },
+}
+
+impl WorldCall {
+    /// The World RPC method the call maps to.
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::RunsGet { .. } => "runs.get",
+            Self::EventsList(_) => "events.list",
+            Self::EventsGet { .. } => "events.get",
+            Self::EventsCreateRun(_) => "events.createRun",
+            Self::EventsCreate(_) => "events.create",
+            Self::EventsCreateBatch(_) => "events.createBatch",
+            Self::Queue(_) => "queue.queue",
+            Self::QueueBatch(_) => "queue.queueBatch",
+            Self::LocksTick(_) => "locks.tick",
+            Self::EncryptionKey { .. } => "runs.encryptionKey",
+            Self::StreamsWrite { .. } => "streams.writeMulti",
+        }
+    }
 }
 
 /// The arguments of `events.list`.
@@ -405,45 +408,147 @@ pub enum WorldErrorCode {
     Internal,
 }
 
-/// The World behavior the core adapts to: the Workflow SDK's
-/// `WorldCapabilities` the core reads, under the SDK's names, and the
-/// native `batch` and `maxQueueDelay`. Each is unsupported when unset, so a
-/// host that declares nothing gets the conservative behavior.
+/// The World behavior the core adapts to, as the Workflow SDK's
+/// `WorldCapabilities` names it. Each is unsupported when unset, so a World
+/// that declares nothing gets the conservative behavior.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
+    /// The World keeps a hook's token past the hook's end, until its
+    /// `tokenRetentionUntil`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_retention: Option<Active>,
+    /// `events.createRun` creates a run's start hook with the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atomic_start_hook: Option<Active>,
+    /// The World enforces a step's `maxConcurrency`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub max_concurrency: bool,
     /// The World fences in-band writes: its `events.list` reports the run's
     /// in-band count and it refuses a stale in-band write as
     /// `in_band_superseded`. A run of spec version 9 or later needs it, and
     /// its orchestrator writes nothing without it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub in_band_fence: bool,
-    /// The World serves `events.createBatch`. Without it the core writes a
-    /// batch's events one at a time with `events.create`, as the SDK does
-    /// for a World with no batch method.
-    #[serde(default)]
-    pub batch: bool,
-    /// Deliveries can be addressed to a deployment, and runs replay only on
-    /// the deployment they are pinned to.
-    #[serde(default)]
-    pub deployment_affinity: bool,
-    /// The World keeps a hook's token past the hook's end, until its
-    /// `tokenRetentionUntil`.
-    #[serde(default)]
-    pub hook_retention: bool,
-    /// A hook created with `force` can take its token from the run that
-    /// holds it.
-    #[serde(default)]
-    pub hook_force_claim: bool,
+    /// An in-band write's answer reports the slots it consumed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub consumed_through: bool,
+    /// `events.createBatch` reports every item's outcome before any later
+    /// write of the run is admitted.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub batch_outcome_barrier: bool,
+    /// The World admits rate limit events.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rate_limits: bool,
+    /// Rate limit events may be written in `events.createBatch`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rate_events_in_batch: bool,
+    /// The World admits lock events.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locks: bool,
     /// The World runs lock ticks with `locks.tick`: it may answer a waiting
     /// lock call with a tick instead of a retry time.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub lock_ticks: bool,
-    /// The furthest ahead the queue accepts a message; later timers are
-    /// reached in hops. `None` means no limit.
+    /// A hook resume names itself, and the World writes its `hook_received`
+    /// once.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hook_resume_dedup: bool,
+    /// A hook resume returns the hook it resolved.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resolved_hook_resume: bool,
+    /// A hook created with `force` can take its token from the run that
+    /// holds it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hook_force_claim: bool,
+    /// Deliveries can be addressed to a deployment, and runs replay only on
+    /// the deployment they are pinned to.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deployment_affinity: bool,
+}
+
+/// A capability that is on for some runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Active {
+    /// Reports whether it is on.
+    pub active: bool,
+}
+
+impl Capabilities {
+    /// Reports whether the World keeps hook tokens past the hook's end.
+    pub fn hook_retention(&self) -> bool {
+        self.hook_retention.is_some_and(|c| c.active)
+    }
+}
+
+/// What a World Remote server answers `world.spec` with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Spec {
+    /// The RPC version the server speaks.
+    pub rpc_version: u32,
+    /// The spec version of the runs the World creates.
+    pub spec_version: u32,
+    /// The World's deployment when it answered.
+    #[serde(default)]
+    pub deployment_id: String,
+    /// The World's capabilities.
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    /// The optional members the server serves.
+    #[serde(default)]
+    pub features: Features,
+}
+
+/// The optional World members that are not capabilities. Each is off when
+/// unset.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Features {
+    /// The `analytics.*` calls.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub analytics: bool,
+    /// `runs.setAttributes`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub set_attributes: bool,
+    /// `runs.deleteDataMany`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub delete_data: bool,
+    /// Run IDs carry the region that created them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub regional_run_ids: bool,
+    /// `events.createBatch`. Without it events are written one at a time
+    /// with `events.create`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub create_batch: bool,
+    /// The furthest ahead the queue accepts a message, in milliseconds;
+    /// later timers are reached in hops. `None` means no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_queue_delay: Option<crate::time::Millis>,
+    pub max_queue_delay_ms: Option<u64>,
+    /// `deployments.manifest`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub manifest: bool,
+    /// The stream read calls.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stream_read: bool,
+    /// `usage.*`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub usage: bool,
+}
+
+/// The input of `locks.tick`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockTickParams {
+    /// The tick, as the World named it.
+    pub id: String,
+    /// The deployment the tick runs on.
+    pub deployment_id: String,
 }
 
 /// The answer of `locks.tick`.

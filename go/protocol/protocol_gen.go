@@ -15,6 +15,12 @@ type Activation struct {
 	Jobs []Job `cbor:"jobs"`
 }
 
+// Active is a capability that is on for some runs.
+type Active struct {
+	// Reports whether it is on.
+	Active bool `cbor:"active"`
+}
+
 // AnalyticsAttributeKey is an attribute key and the runs that carry it.
 type AnalyticsAttributeKey struct {
 	// The key.
@@ -413,24 +419,29 @@ type AttributeWriter struct {
 	StepID *StepID `cbor:"stepId,omitempty"`
 }
 
-// Capabilities is the World behavior the core adapts to: the Workflow SDK's
-// `WorldCapabilities` the core reads, under the SDK's names, and the
-// native `batch` and `maxQueueDelay`. Each is unsupported when unset, so a
-// host that declares nothing gets the conservative behavior.
+// Capabilities is the World behavior the core adapts to, as the Workflow SDK's
+// `WorldCapabilities` names it. Each is unsupported when unset, so a World
+// that declares nothing gets the conservative behavior.
 type Capabilities struct {
-	// The World serves `events.createBatch`. Without it the core writes a
-	// batch's events one at a time with `events.create`, as the SDK does
-	// for a World with no batch method.
-	Batch bool `cbor:"batch,omitempty"`
+	// `events.createRun` creates a run's start hook with the run.
+	AtomicStartHook *Active `cbor:"atomicStartHook,omitempty"`
+	// `events.createBatch` reports every item's outcome before any later
+	// write of the run is admitted.
+	BatchOutcomeBarrier bool `cbor:"batchOutcomeBarrier,omitempty"`
+	// An in-band write's answer reports the slots it consumed.
+	ConsumedThrough bool `cbor:"consumedThrough,omitempty"`
 	// Deliveries can be addressed to a deployment, and runs replay only on
 	// the deployment they are pinned to.
 	DeploymentAffinity bool `cbor:"deploymentAffinity,omitempty"`
 	// A hook created with `force` can take its token from the run that
 	// holds it.
 	HookForceClaim bool `cbor:"hookForceClaim,omitempty"`
+	// A hook resume names itself, and the World writes its `hook_received`
+	// once.
+	HookResumeDedup bool `cbor:"hookResumeDedup,omitempty"`
 	// The World keeps a hook's token past the hook's end, until its
 	// `tokenRetentionUntil`.
-	HookRetention bool `cbor:"hookRetention,omitempty"`
+	HookRetention *Active `cbor:"hookRetention,omitempty"`
 	// The World fences in-band writes: its `events.list` reports the run's
 	// in-band count and it refuses a stale in-band write as
 	// `in_band_superseded`. A run of spec version 9 or later needs it, and
@@ -439,9 +450,16 @@ type Capabilities struct {
 	// The World runs lock ticks with `locks.tick`: it may answer a waiting
 	// lock call with a tick instead of a retry time.
 	LockTicks bool `cbor:"lockTicks,omitempty"`
-	// The furthest ahead the queue accepts a message; later timers are
-	// reached in hops. `None` means no limit.
-	MaxQueueDelay *Millis `cbor:"maxQueueDelay,omitempty"`
+	// The World admits lock events.
+	Locks bool `cbor:"locks,omitempty"`
+	// The World enforces a step's `maxConcurrency`.
+	MaxConcurrency bool `cbor:"maxConcurrency,omitempty"`
+	// Rate limit events may be written in `events.createBatch`.
+	RateEventsInBatch bool `cbor:"rateEventsInBatch,omitempty"`
+	// The World admits rate limit events.
+	RateLimits bool `cbor:"rateLimits,omitempty"`
+	// A hook resume returns the hook it resolved.
+	ResolvedHookResume bool `cbor:"resolvedHookResume,omitempty"`
 }
 
 // ClientCall is a World call a tool or client makes.
@@ -833,17 +851,6 @@ type ClientCallAnalyticsWaitsGet struct {
 
 type ClientCallAnalyticsWaitsList struct {
 	Input AnalyticsWaitsListInput `cbor:"input"`
-}
-
-// ClientFeatures is the optional calls a World serves, under the World RPC's feature names.
-// Each is off when unset.
-type ClientFeatures struct {
-	// The `analytics.*` calls.
-	Analytics bool `cbor:"analytics,omitempty"`
-	// `runs.deleteDataMany`.
-	DeleteData bool `cbor:"deleteData,omitempty"`
-	// `runs.setAttributes`.
-	SetAttributes bool `cbor:"setAttributes,omitempty"`
 }
 
 // ClientResult is the result of a client call, by call.
@@ -1438,20 +1445,6 @@ type DeleteRunDataResult struct {
 	Status *Status `cbor:"status,omitempty"`
 }
 
-// DeliveryInfo is facts about one delivery of a message.
-type DeliveryInfo struct {
-	// The queued message's ID, the same on every delivery of it.
-	MessageID string `cbor:"messageId"`
-	// The 1-based number of this delivery, not counting handoffs; zero when
-	// the World does not count.
-	Attempt uint32 `cbor:"attempt,omitempty"`
-	// When the message was queued, when the queue reports it.
-	CreatedAt *Timestamp `cbor:"createdAt,omitempty"`
-	// The 1-based number of this delivery, counting handoffs; zero when the
-	// World does not count.
-	DeliveryCount uint32 `cbor:"deliveryCount,omitempty"`
-}
-
 // DeliveryOutcome is how a delivery ended, which tells the host what to do with its message.
 type DeliveryOutcome struct {
 	// Acknowledge the message.
@@ -1524,6 +1517,12 @@ type DeliveryStart struct {
 	// The worker protocol version the host speaks; the core refuses
 	// another.
 	ProtocolVersion uint32 `cbor:"protocolVersion"`
+	// The delivered message: a run's or a lock tick. The host answers a
+	// health check itself.
+	Message QueuePayload `cbor:"message"`
+	// The delivery, as the queue describes it. Its `queueName` names the
+	// message's workflow and the queues the core sends to.
+	Meta QueueMeta `cbor:"meta"`
 	// The host's current time.
 	Now Timestamp `cbor:"now"`
 	// 32 random bytes from the host, which seed the core's nonces and
@@ -1543,12 +1542,10 @@ type DeliveryStart struct {
 	// A run's first message from a client in another environment is
 	// acknowledged without running it, so the run isn't created twice.
 	Environment string `cbor:"environment,omitempty"`
+	// The optional World members the World has.
+	Features *Features `cbor:"features,omitempty"`
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits,omitempty"`
-	// The delivered lock tick message, which belongs to no run.
-	LockTick *LockTickMessage `cbor:"lockTick,omitempty"`
-	// The delivered message; unset for a lock tick.
-	Message *QueueMessage `cbor:"message,omitempty"`
 }
 
 // Effect is one World call the machine asks for.
@@ -1848,6 +1845,44 @@ type EventsPage struct {
 	// The log's counts as of the read, from a World that fences in-band
 	// writes.
 	Snapshot *EventLogSnapshot `cbor:"snapshot,omitempty"`
+}
+
+// Features is the optional World members that are not capabilities. Each is off when
+// unset.
+type Features struct {
+	// The `analytics.*` calls.
+	Analytics bool `cbor:"analytics,omitempty"`
+	// `events.createBatch`. Without it events are written one at a time
+	// with `events.create`.
+	CreateBatch bool `cbor:"createBatch,omitempty"`
+	// `runs.deleteDataMany`.
+	DeleteData bool `cbor:"deleteData,omitempty"`
+	// `deployments.manifest`.
+	Manifest bool `cbor:"manifest,omitempty"`
+	// The furthest ahead the queue accepts a message, in milliseconds;
+	// later timers are reached in hops. `None` means no limit.
+	MaxQueueDelayMs *uint64 `cbor:"maxQueueDelayMs,omitempty"`
+	// Run IDs carry the region that created them.
+	RegionalRunIDs bool `cbor:"regionalRunIds,omitempty"`
+	// `runs.setAttributes`.
+	SetAttributes bool `cbor:"setAttributes,omitempty"`
+	// The stream read calls.
+	StreamRead bool `cbor:"streamRead,omitempty"`
+	// `usage.*`.
+	Usage bool `cbor:"usage,omitempty"`
+}
+
+// HealthCheckPayload is a health check probe: the delivery answers it on the stream
+// HealthCheckPayload::stream_name of the run
+// HealthCheckPayload::stream_run_id.
+type HealthCheckPayload struct {
+	// Marks the message a health check.
+	HealthCheck Marker `cbor:"__healthCheck"`
+	// Names the probe.
+	CorrelationID string `cbor:"correlationId"`
+	// The run the prober is about to create, whose public key the answer
+	// carries.
+	ProbeRunID *string `cbor:"probeRunId,omitempty"`
 }
 
 // Hook is the view of a hook. A hook exists from its hook_created until its
@@ -2514,10 +2549,19 @@ type LockReleasedData struct {
 	Released *bool `cbor:"released,omitempty"`
 }
 
-// LockTickMessage is a message that runs one of the World's lock ticks. It belongs to no run:
-// the host queues it on the queue the Workflow SDK's `getLockTickQueueName`
-// names and delivers it with `DeliveryStart.lockTick`.
-type LockTickMessage struct {
+// LockTickParams is the input of `locks.tick`.
+type LockTickParams struct {
+	// The tick, as the World named it.
+	ID string `cbor:"id"`
+	// The deployment the tick runs on.
+	DeploymentID string `cbor:"deploymentId"`
+}
+
+// LockTickPayload is a message that runs one of the World's lock ticks, sent on the lock tick
+// queue. It belongs to no run.
+type LockTickPayload struct {
+	// Marks the message a lock tick.
+	LockTick Marker `cbor:"__lockTick"`
 	// The tick, as the World named it.
 	ID string `cbor:"id"`
 	// The deployment the tick runs on.
@@ -2539,6 +2583,9 @@ type LockTickResult struct {
 	// The next tick, while calls still wait.
 	Next *LockTickRef `cbor:"next,omitempty"`
 }
+
+// Marker is generated from the protocol's Marker.
+type Marker bool
 
 // Millis is a span of milliseconds.
 type Millis int64
@@ -2712,68 +2759,68 @@ type ParentNotice struct {
 // Payload is bytes: a byte string in CBOR, standard base64 in JSON.
 type Payload []byte
 
-// QueueMessage is a message to queue, and a delivery of one.
-type QueueMessage struct {
-	// The run the message belongs to.
-	RunID RunID `cbor:"runId"`
-	// The workflow of the run, so a World can route its messages.
-	WorkflowName string `cbor:"workflowName"`
-	// Waits an orchestrator that wakes the run completes first, due or not.
-	CompleteWaits []string `cbor:"completeWaits,omitempty"`
-	// Facts about this delivery, which the World sets when it delivers the
-	// message and ignores when it queues one.
-	Delivery *DeliveryInfo `cbor:"delivery,omitempty"`
+// QueueBatchInput is `queue.queueBatch`'s input: messages for one queue.
+type QueueBatchInput struct {
+	// The queue.
+	QueueName string `cbor:"queueName"`
+	// The messages, in order.
+	Items []QueueBatchItem `cbor:"items"`
+}
+
+// QueueBatchItem is one message of a QueueBatchInput.
+type QueueBatchItem struct {
+	// The message.
+	Message QueuePayload `cbor:"message"`
+	// What the queue keeps outside it.
+	Opts *QueueOptions `cbor:"opts,omitempty"`
+}
+
+// QueueInput is `queue.queue`'s input: a message and the queue to send it to.
+type QueueInput struct {
+	// The queue: the workflow's, or the lock tick queue.
+	QueueName string `cbor:"queueName"`
+	// The message.
+	Message QueuePayload `cbor:"message"`
+	// What the queue keeps outside the message.
+	Opts *QueueOptions `cbor:"opts,omitempty"`
+}
+
+// QueueMeta is what a queue handler is told about the message it is handed: its `meta`.
+type QueueMeta struct {
+	// The queue the message was sent to.
+	QueueName string `cbor:"queueName"`
+	// The message's ID, the same on every delivery of it.
+	MessageID string `cbor:"messageId"`
+	// The 1-based number of this delivery, not counting handoffs; zero when
+	// the World does not count.
+	Attempt uint32 `cbor:"attempt,omitempty"`
+	// When the message was queued, when the queue reports it.
+	CreatedAt *Timestamp `cbor:"createdAt,omitempty"`
+	// The 1-based number of this delivery, counting handoffs; zero when the
+	// World does not count.
+	DeliveryCount uint32 `cbor:"deliveryCount,omitempty"`
+	// The deployment the message was addressed to, when the sender named
+	// one.
+	DeploymentID string `cbor:"deploymentId,omitempty"`
+}
+
+// QueueOptions is what the queue keeps outside a message.
+type QueueOptions struct {
+	// How long to wait before delivering the message, in seconds.
+	DelaySeconds *float64 `cbor:"delaySeconds,omitempty"`
 	// The deployment the message is addressed to.
 	DeploymentID string `cbor:"deploymentId,omitempty"`
-	// Re-routes of this message to its run's deployment so far.
-	DeploymentMismatchRetryCount uint32 `cbor:"deploymentMismatchRetryCount,omitempty"`
-	// A resume of a hook carried on an orchestrator message, as older
-	// producers send it: the orchestrator appends its `hook_received` when the
-	// log lacks it.
-	HookInput *HookResumeInput `cbor:"hookInput,omitempty"`
-	// Identifies retries of the same send to Worlds that deduplicate.
+	// Sends with one key, while the first message with it exists, store
+	// one message.
 	IdempotencyKey string `cbor:"idempotencyKey,omitempty"`
-	// The earliest time the message may be delivered.
-	NotBefore *Timestamp `cbor:"notBefore,omitempty"`
-	// The queue to use; empty selects the World's default.
-	QueueName string `cbor:"queueName,omitempty"`
-	// Marks an orchestrator a World queued after it lost the messages it held.
-	Recovery bool `cbor:"recovery,omitempty"`
-	// Recovery deliveries queued after this message's replay diverged.
-	ReplayDivergenceCount uint32 `cbor:"replayDivergenceCount,omitempty"`
-	// How long the message may live, redeliveries included.
-	Retention *Millis `cbor:"retention,omitempty"`
-	// The run's immutable identity, on a step message, so its delivery
-	// starts the step without reading the run.
-	RunContext *RunDispatchContext `cbor:"runContext,omitempty"`
-	// The run's creation data, on the run's first orchestrator message only.
-	// When the run's `run_created` never landed, the orchestrator creates
-	// the run from it with its `run_started`.
-	RunInput *RunInput `cbor:"runInput,omitempty"`
+	// How long the message may live, redeliveries included, in seconds.
+	RetentionSeconds *float64 `cbor:"retentionSeconds,omitempty"`
 	// The spec version of the message's run.
-	RunSpecVersion uint32 `cbor:"runSpecVersion,omitempty"`
-	// The attempt a step message is queued for, when above 1.
-	StepAttempt *uint32 `cbor:"stepAttempt,omitempty"`
-	// When the step was created, on its first attempt's message.
-	StepCreatedAt *Timestamp `cbor:"stepCreatedAt,omitempty"`
-	// The `step_created` event of a step message's step, which its
-	// delivery reads the input from when the message does not carry it.
-	StepCreatedEventID *EventID `cbor:"stepCreatedEventId,omitempty"`
-	// The step a step message runs; `None` makes it an orchestrator message.
-	StepID *StepID `cbor:"stepId,omitempty"`
-	// The step's input, on a step message of a run whose spec carries it
-	// when it fits MAX_STEP_MESSAGE_INPUT_BYTES.
-	StepInput *StepDispatchInput `cbor:"stepInput,omitempty"`
-	// The step's registered name, on a step message.
-	StepName string `cbor:"stepName,omitempty"`
-	// Marks a step message sent again by an orchestrator that could not tell
-	// whether the first was sent; its delivery reads the log before it runs.
-	StepResent bool `cbor:"stepResent,omitempty"`
-	// The trace context the message was sent in.
-	TraceCarrier map[string]string `cbor:"traceCarrier,omitempty"`
-	// Marks a timer message of a wait.
-	WaitContinuation *WaitContinuation `cbor:"waitContinuation,omitempty"`
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
 }
+
+// QueuePayload is a queued message: a run's, a health check or a lock tick.
+type QueuePayload = any
 
 // QueueResult is the result of queueing one message.
 type QueueResult struct {
@@ -2860,6 +2907,15 @@ type Registry struct {
 	// Steps. A step delivery runs a step by its name alone, without
 	// replaying its workflow, as the Workflow SDK does.
 	Steps []RegisteredStep `cbor:"steps"`
+}
+
+// ReplayDivergence is the recovery deliveries queued after a message's replay diverged.
+type ReplayDivergence struct {
+	// How many recovery deliveries were queued.
+	Count uint32 `cbor:"count"`
+	// The event the replay diverged at; empty when the sender did not name
+	// it.
+	EventID string `cbor:"eventId,omitempty"`
 }
 
 // ResolveData is the payloads a read returns.
@@ -3096,6 +3152,20 @@ const (
 	// Newest first.
 	SortOrderDesc SortOrder = "desc"
 )
+
+// Spec is what a World Remote server answers `world.spec` with.
+type Spec struct {
+	// The RPC version the server speaks.
+	RpcVersion uint32 `cbor:"rpcVersion"`
+	// The spec version of the runs the World creates.
+	SpecVersion uint32 `cbor:"specVersion"`
+	// The World's capabilities.
+	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
+	// The World's deployment when it answered.
+	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// The optional members the server serves.
+	Features *Features `cbor:"features,omitempty"`
+}
 
 // StartHook is a hook created with its run, which claims its token in the same write.
 type StartHook struct {
@@ -3453,9 +3523,9 @@ type WaitContinuation struct {
 	// The timer's attempt.
 	Attempt uint32 `cbor:"attempt,omitempty"`
 	// When this hop is due, before the wait is.
-	HopAt *Timestamp `cbor:"hopAt,omitempty"`
-	// When the wait is due.
-	ResumeAt *Timestamp `cbor:"resumeAt,omitempty"`
+	HopAtMs *Timestamp `cbor:"hopAtMs,omitempty"`
+	// When the wait is due, on an intermediate hop.
+	ResumeAtMs *Timestamp `cbor:"resumeAtMs,omitempty"`
 }
 
 // WaitCreatedData is the data of a wait_created event.
@@ -3479,6 +3549,54 @@ const (
 	// A wait_completed event recorded it.
 	WaitStatusCompleted WaitStatus = "completed"
 )
+
+// WorkflowInvokePayload is a run's orchestrator or step message.
+type WorkflowInvokePayload struct {
+	// The run the message belongs to.
+	RunID RunID `cbor:"runId"`
+	// Waits an orchestrator that wakes the run completes first, due or not.
+	CompleteWaits []string `cbor:"completeWaits,omitempty"`
+	// Re-routes of this message to its run's deployment so far.
+	DeploymentMismatchRetryCount uint32 `cbor:"deploymentMismatchRetryCount,omitempty"`
+	// A resume of a hook carried on an orchestrator message, as older
+	// producers send it: the orchestrator appends its `hook_received` when the
+	// log lacks it.
+	HookInput *HookResumeInput `cbor:"hookInput,omitempty"`
+	// Marks an orchestrator a World queued after it lost the messages it held.
+	Recovery bool `cbor:"recovery,omitempty"`
+	// The recovery deliveries queued after this message's replay diverged.
+	ReplayDivergence *ReplayDivergence `cbor:"replayDivergence,omitempty"`
+	// The run's immutable identity, on a step message, so its delivery
+	// starts the step without reading the run.
+	RunContext *RunDispatchContext `cbor:"runContext,omitempty"`
+	// The run's creation data, on the run's first orchestrator message only.
+	// When the run's `run_created` never landed, the orchestrator creates
+	// the run from it with its `run_started`.
+	RunInput *RunInput `cbor:"runInput,omitempty"`
+	// The spec version of the message's run.
+	RunSpecVersion uint32 `cbor:"runSpecVersion,omitempty"`
+	// The attempt a step message is queued for, when above 1.
+	StepAttempt *uint32 `cbor:"stepAttempt,omitempty"`
+	// When the step was created, on its first attempt's message.
+	StepCreatedAt *Timestamp `cbor:"stepCreatedAt,omitempty"`
+	// The `step_created` event of a step message's step, which its
+	// delivery reads the input from when the message does not carry it.
+	StepCreatedEventID *EventID `cbor:"stepCreatedEventId,omitempty"`
+	// The step a step message runs; `None` makes it an orchestrator message.
+	StepID *StepID `cbor:"stepId,omitempty"`
+	// The step's input, on a step message of a run whose spec carries it
+	// when it fits MAX_STEP_MESSAGE_INPUT_BYTES.
+	StepInput *StepDispatchInput `cbor:"stepInput,omitempty"`
+	// The step's registered name, on a step message.
+	StepName string `cbor:"stepName,omitempty"`
+	// Marks a step message sent again by an orchestrator that could not tell
+	// whether the first was sent; its delivery reads the log before it runs.
+	StepResent bool `cbor:"stepResent,omitempty"`
+	// The trace context the message was sent in.
+	TraceCarrier map[string]string `cbor:"traceCarrier,omitempty"`
+	// Marks a timer message of a wait.
+	WaitContinuation *WaitContinuation `cbor:"waitContinuation,omitempty"`
+}
 
 // WorkflowYield is where the workflow stopped.
 type WorkflowYield struct {
@@ -3575,14 +3693,11 @@ type WorldCall struct {
 	EventsCreateBatch *WorldCallEventsCreateBatch `cbor:"-"`
 	// Queues one message.
 	QueueQueue *WorldCallQueueQueue `cbor:"-"`
-	// Queues a lock tick message on the lock tick queue, due at
-	// `notBefore`. Sends with one idempotency key are one message.
-	QueueLockTick *WorldCallQueueLockTick `cbor:"-"`
+	// Queues messages on one queue; each succeeds or fails on its own.
+	QueueQueueBatch *WorldCallQueueQueueBatch `cbor:"-"`
 	// Runs a lock tick: the World hands free slots of the tick's lock queue
 	// to its waiting calls, and names the next tick while calls still wait.
 	LocksTick *WorldCallLocksTick `cbor:"-"`
-	// Queues messages; each item succeeds or fails on its own.
-	QueueQueueBatch *WorldCallQueueQueueBatch `cbor:"-"`
 	// Resolves the 32-byte key a run's payloads are encrypted with.
 	RunsEncryptionKey *WorldCallRunsEncryptionKey `cbor:"-"`
 	// Appends chunks to a run's stream.
@@ -3627,21 +3742,16 @@ func (u WorldCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*WorldCallQueueQueue
 		}{"queue.queue", u.QueueQueue})
-	case u.QueueLockTick != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallQueueLockTick
-		}{"queue.lockTick", u.QueueLockTick})
-	case u.LocksTick != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallLocksTick
-		}{"locks.tick", u.LocksTick})
 	case u.QueueQueueBatch != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
 			*WorldCallQueueQueueBatch
 		}{"queue.queueBatch", u.QueueQueueBatch})
+	case u.LocksTick != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*WorldCallLocksTick
+		}{"locks.tick", u.LocksTick})
 	case u.RunsEncryptionKey != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
@@ -3685,15 +3795,12 @@ func (u *WorldCall) UnmarshalCBOR(data []byte) error {
 	case "queue.queue":
 		u.QueueQueue = new(WorldCallQueueQueue)
 		return decoding.Unmarshal(data, u.QueueQueue)
-	case "queue.lockTick":
-		u.QueueLockTick = new(WorldCallQueueLockTick)
-		return decoding.Unmarshal(data, u.QueueLockTick)
-	case "locks.tick":
-		u.LocksTick = new(WorldCallLocksTick)
-		return decoding.Unmarshal(data, u.LocksTick)
 	case "queue.queueBatch":
 		u.QueueQueueBatch = new(WorldCallQueueQueueBatch)
 		return decoding.Unmarshal(data, u.QueueQueueBatch)
+	case "locks.tick":
+		u.LocksTick = new(WorldCallLocksTick)
+		return decoding.Unmarshal(data, u.LocksTick)
 	case "runs.encryptionKey":
 		u.RunsEncryptionKey = new(WorldCallRunsEncryptionKey)
 		return decoding.Unmarshal(data, u.RunsEncryptionKey)
@@ -3729,19 +3836,15 @@ type WorldCallEventsCreateBatch struct {
 }
 
 type WorldCallQueueQueue struct {
-	Input QueueMessage `cbor:"input"`
-}
-
-type WorldCallQueueLockTick struct {
-	Input WorldCallQueueLockTickInput `cbor:"input"`
-}
-
-type WorldCallLocksTick struct {
-	Input LockTickMessage `cbor:"input"`
+	Input QueueInput `cbor:"input"`
 }
 
 type WorldCallQueueQueueBatch struct {
-	Input WorldCallQueueQueueBatchInput `cbor:"input"`
+	Input QueueBatchInput `cbor:"input"`
+}
+
+type WorldCallLocksTick struct {
+	Input LockTickParams `cbor:"input"`
 }
 
 type WorldCallRunsEncryptionKey struct {
@@ -3762,20 +3865,6 @@ type WorldCallEventsGetInput struct {
 	RunID RunID `cbor:"runId"`
 	// The event.
 	EventID EventID `cbor:"eventId"`
-}
-
-type WorldCallQueueLockTickInput struct {
-	// The message.
-	Tick LockTickMessage `cbor:"tick"`
-	// When it is due.
-	NotBefore Timestamp `cbor:"notBefore"`
-	// The message's key: the tick and its grid point.
-	IdempotencyKey string `cbor:"idempotencyKey"`
-}
-
-type WorldCallQueueQueueBatchInput struct {
-	// The messages.
-	Items []QueueMessage `cbor:"items"`
 }
 
 type WorldCallRunsEncryptionKeyInput struct {
@@ -3929,6 +4018,7 @@ var FieldKinds = map[string]map[string]string{
 	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
 	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
+	"Capabilities":                                 {"atomicStartHook": "object:Active", "hookRetention": "object:Active"},
 	"ClientCallAnalyticsAttributesList":            {"input": "object:AnalyticsAttributesListInput"},
 	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventRef"},
 	"ClientCallAnalyticsEventsGetMany":             {"input": "object:AnalyticsEventsGetManyInput"},
@@ -3961,8 +4051,7 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                                 {"until": "time"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
-	"DeliveryInfo":                                 {"createdAt": "time"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "lockTick": "object:LockTickMessage", "message": "object:QueueMessage", "now": "time", "registry": "object:Registry"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "features": "object:Features", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "registry": "object:Registry"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
@@ -4008,7 +4097,10 @@ var FieldKinds = map[string]map[string]string{
 	"NextWait":                                     {"until": "time"},
 	"PageInfo":                                     {"currentWindowStart": "time", "maxWindowStart": "time"},
 	"ParentNotice":                                 {"payload": "bytes"},
-	"QueueMessage":                                 {"delivery": "object:DeliveryInfo", "hookInput": "object:HookResumeInput", "notBefore": "time", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
+	"QueueBatchInput":                              {"items": "array:object:QueueBatchItem"},
+	"QueueBatchItem":                               {"opts": "object:QueueOptions"},
+	"QueueInput":                                   {"opts": "object:QueueOptions"},
+	"QueueMeta":                                    {"createdAt": "time"},
 	"RateAcquiredData":                             {"acquireAt": "time", "expiresAt": "time"},
 	"RateCreatedData":                              {"acquireAt": "time", "expiresAt": "time"},
 	"RateFailedData":                               {"acquireAt": "time", "expiresAt": "time"},
@@ -4023,6 +4115,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunList":                                      {"data": "array:object:Run", "pageInfo": "object:PageInfo"},
 	"RunsListInput":                                {"pagination": "object:Pagination"},
 	"RunsSetAttributesInput":                       {"changes": "array:object:AttributeChange"},
+	"Spec":                                         {"capabilities": "object:Capabilities", "features": "object:Features"},
 	"StartHook":                                    {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"Step":                                         {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
 	"StepCreatedData":                              {"input": "bytes"},
@@ -4038,18 +4131,18 @@ var FieldKinds = map[string]map[string]string{
 	"StreamChunksPage":                             {"data": "array:object:StreamChunk"},
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"WaitCompletedData":                            {"resumeAt": "time"},
-	"WaitContinuation":                             {"hopAt": "time", "resumeAt": "time"},
+	"WaitContinuation":                             {"hopAtMs": "time", "resumeAtMs": "time"},
 	"WaitCreatedData":                              {"resumeAt": "time"},
+	"WorkflowInvokePayload":                        {"hookInput": "object:HookResumeInput", "replayDivergence": "object:ReplayDivergence", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
 	"WorkflowYieldCompleted":                       {"output": "bytes"},
 	"WorkflowYieldFailed":                          {"error": "bytes"},
 	"WorldCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"WorldCallEventsCreateRun":                     {"input": "object:EventsCreateRunInput"},
 	"WorldCallEventsList":                          {"input": "object:EventsListInput"},
-	"WorldCallLocksTick":                           {"input": "object:LockTickMessage"},
-	"WorldCallQueueLockTickInput":                  {"notBefore": "time", "tick": "object:LockTickMessage"},
-	"WorldCallQueueQueue":                          {"input": "object:QueueMessage"},
-	"WorldCallQueueQueueBatchInput":                {"items": "array:object:QueueMessage"},
+	"WorldCallLocksTick":                           {"input": "object:LockTickParams"},
+	"WorldCallQueueQueue":                          {"input": "object:QueueInput"},
+	"WorldCallQueueQueueBatch":                     {"input": "object:QueueBatchInput"},
 	"WorldCallStreamsWriteMultiInput":              {"chunks": "array:bytes"},
 	"WorldError":                                   {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
 }

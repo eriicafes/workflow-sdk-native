@@ -25,18 +25,19 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
-use workflow_native_core::protocol::client::{ClientCall, ClientFeatures, ClientResult};
+use workflow_native_core::protocol::client::{ClientCall, ClientResult};
 use workflow_native_core::protocol::entities::Hook;
-use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload as Chunk;
-use workflow_native_core::protocol::queue::{DeliveryInfo, QueueResult};
+use workflow_native_core::protocol::queue::{
+    QueueBatchInput, QueueHandlerResult, QueueInput, QueueMeta, QueueOptions, QueuePayload,
+    QueueResult,
+};
 use workflow_native_core::protocol::time::{Millis, Timestamp};
-use workflow_native_core::protocol::worker::DeliveryOutcome;
 use workflow_native_core::protocol::world::{
-    Capabilities, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    Capabilities, Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_native_world_vercel::queue::{
-    self, Ack, Delivery, Envelope, HealthCheck, Outgoing, Queue, Route, SendFailure,
+    self, Ack, Delivery, Envelope, Outgoing, Queue, Route, SendFailure,
 };
 use workflow_native_world_vercel::run_id::{self, RunIds};
 use workflow_native_world_vercel::{
@@ -47,8 +48,7 @@ use workflow_native_world_vercel::{
 pub use workflow_native_world_vercel::Project;
 
 use crate::runtime::now;
-use crate::world::{BoundExecutor, Delivery as Execution, Executor, Runtime};
-use crate::world::{BoxFuture, QueueMessage, World, world_error};
+use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
 
 /// Returns the handler of the flow route Vercel Queues pushes `world`'s
 /// messages to, which executes each with `executor`.
@@ -114,9 +114,6 @@ pub struct Options {
     /// The region it runs in, where its runs are created, `iad1` when
     /// empty. `from_env` reads `VERCEL_REGION`.
     pub region: String,
-    /// The prefix of its queues' names. `from_env` reads
-    /// `WORKFLOW_QUEUE_NAMESPACE`.
-    pub namespace: String,
     /// The longest delay a message is sent with, in seconds, 23 hours when
     /// zero. `from_env` reads `VERCEL_QUEUE_MAX_DELAY_SECONDS`.
     pub max_delay: u64,
@@ -148,7 +145,6 @@ impl Options {
             deployment_id: var("VERCEL_DEPLOYMENT_ID"),
             environment,
             region: var("VERCEL_REGION"),
-            namespace: var("WORKFLOW_QUEUE_NAMESPACE"),
             max_delay: var("VERCEL_QUEUE_MAX_DELAY_SECONDS")
                 .parse()
                 .unwrap_or_default(),
@@ -267,7 +263,9 @@ impl VercelWorld {
         }
     }
 
-    /// Runs a delivery's message and settles it.
+    /// Runs a delivery's message, again for each message Vercel Queues
+    /// coalesced into it, and settles it as the Workflow SDK's
+    /// `deliveryCallback` does.
     async fn process(
         &self,
         executor: &BoundExecutor,
@@ -286,98 +284,73 @@ impl VercelWorld {
             .clone()
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| self.inner.options.deployment_id.clone());
-        match envelope.payload {
-            queue::Payload::HealthCheck(check) => {
-                if let Err(error) = self.health_check(&check).await {
-                    tracing::warn!(%error.message, "a health check failed");
-                    return self.retry(queue, delivery).await;
-                }
-                self.ack(queue, delivery, 0).await.map(|_| ())
-            }
-            queue::Payload::LockTick(tick) => {
-                let message = QueueMessage {
-                    delivery: Some(info(delivery, 0)),
-                    ..QueueMessage::default()
-                };
-                match executor
-                    .execute(Execution {
-                        message,
-                        lock_tick: Some(tick.clone()),
-                    })
-                    .await
-                {
-                    DeliveryOutcome::Ack => self.ack(queue, delivery, 0).await.map(|_| ()),
-                    DeliveryOutcome::Redeliver { after } => {
-                        let not_before = Timestamp(now().0 + after.0 as i64);
-                        let outgoing = queue.lock_tick(&tick, not_before, "", now());
-                        self.send_message(queue, outgoing)
-                            .await
-                            .map_err(|error| error.message)?;
-                        self.ack(queue, delivery, 0).await.map(|_| ())
-                    }
-                    DeliveryOutcome::Retry { .. } => self.retry(queue, delivery).await,
-                }
-            }
-            queue::Payload::Invoke(message) => {
-                let mut message = *message;
-                if message.deployment_id.is_empty() {
-                    message.deployment_id = deployment_id;
-                }
-                if message.queue_name.is_empty() {
-                    message.queue_name = envelope.queue_name;
-                }
-                self.invoke(executor, queue, delivery, message).await
-            }
-        }
-    }
-
-    /// Runs a run's message, again for each message Vercel Queues coalesced
-    /// into it, and settles it as the Workflow SDK's `deliveryCallback`
-    /// does.
-    async fn invoke(
-        &self,
-        executor: &BoundExecutor,
-        queue: &Queue,
-        delivery: &Delivery,
-        mut message: QueueMessage,
-    ) -> Result<(), String> {
-        let single = queue::is_single_orchestrator(&message) && queue::is_orchestrator(&message);
+        let message = envelope.payload;
+        let single = message
+            .invoke()
+            .is_some_and(|run| queue::is_single_orchestrator(run) && queue::is_orchestrator(run));
         let mut rerun = 0;
         let mut coalesced = 0;
         loop {
-            message.delivery = Some(info(delivery, rerun));
-            match executor
-                .execute(Execution {
-                    message: message.clone(),
-                    lock_tick: None,
-                })
-                .await
-            {
-                DeliveryOutcome::Ack => match self.ack(queue, delivery, coalesced).await? {
+            let meta = QueueMeta {
+                queue_name: envelope.queue_name.clone(),
+                message_id: delivery.message_id.clone(),
+                attempt: delivery.attempt(),
+                delivery_count: delivery.delivery_count + rerun,
+                created_at: delivery.created_at,
+                deployment_id: deployment_id.clone(),
+            };
+            match executor.execute(message.clone(), meta).await {
+                Ok(QueueHandlerResult {
+                    timeout_seconds: None,
+                }) => match self.ack(queue, delivery, coalesced).await? {
                     Ack::Done => return Ok(()),
                     Ack::Coalesced(_) if rerun >= queue::MAX_COALESCED_RERUNS => {
-                        return self.hand_off(queue, delivery, &message).await;
+                        return self
+                            .hand_off(
+                                queue,
+                                delivery,
+                                &envelope.queue_name,
+                                &message,
+                                &deployment_id,
+                            )
+                            .await;
                     }
                     Ack::Coalesced(count) => {
                         rerun += 1;
                         coalesced = count;
                     }
                 },
-                DeliveryOutcome::Redeliver { after } if !single => {
-                    let mut again = message.clone();
-                    again.idempotency_key.clear();
-                    again.delivery = None;
-                    again.not_before = (after.0 > 0).then(|| Timestamp(now().0 + after.0 as i64));
-                    let outgoing = queue.message(&again, now());
-                    self.send_message(queue, outgoing)
+                Ok(QueueHandlerResult {
+                    timeout_seconds: Some(seconds),
+                }) if !single => {
+                    let again = QueueInput {
+                        queue_name: envelope.queue_name.clone(),
+                        message: message.clone(),
+                        opts: QueueOptions {
+                            deployment_id,
+                            delay_seconds: Some(seconds).filter(|seconds| *seconds > 0.0),
+                            ..QueueOptions::default()
+                        },
+                    };
+                    self.send_message(queue, queue.message(&again))
                         .await
                         .map_err(|error| error.message)?;
                     return self.ack(queue, delivery, 0).await.map(|_| ());
                 }
-                DeliveryOutcome::Redeliver { after } => {
-                    let seconds = after.0.div_ceil(1000);
+                Ok(QueueHandlerResult {
+                    timeout_seconds: Some(seconds),
+                }) => {
+                    let seconds = seconds.max(0.0).ceil() as u64;
                     if seconds == 0 {
-                        return self.hand_off(queue, delivery, &message).await;
+                        return self
+                            .hand_off(
+                                queue,
+                                delivery,
+                                &envelope.queue_name,
+                                &message,
+                                &deployment_id,
+                            )
+                            .await;
                     }
                     return self
                         .visibility(
@@ -388,7 +361,7 @@ impl VercelWorld {
                         )
                         .await;
                 }
-                DeliveryOutcome::Retry { message: error } => {
+                Err(error) => {
                     tracing::warn!(message_id = delivery.message_id, %error, "a delivery failed; Vercel Queues retries it");
                     return self.retry(queue, delivery).await;
                 }
@@ -402,16 +375,23 @@ impl VercelWorld {
         &self,
         queue: &Queue,
         delivery: &Delivery,
-        message: &QueueMessage,
+        queue_name: &str,
+        message: &QueuePayload,
+        deployment_id: &str,
     ) -> Result<(), String> {
         if queue::rotation(delivery, now()).is_some()
-            && let Some(mut next) = queue::continuation(message)
+            && let Some(next) = message.invoke().and_then(queue::continuation)
         {
-            next.not_before = Some(Timestamp(
-                now().0 + queue::ROTATION_DELAY_SECONDS as i64 * 1000,
-            ));
-            let outgoing = queue.message(&next, now());
-            self.send_message(queue, outgoing)
+            let next = QueueInput {
+                queue_name: queue_name.to_owned(),
+                message: QueuePayload::Invoke(Box::new(next)),
+                opts: QueueOptions {
+                    deployment_id: deployment_id.to_owned(),
+                    delay_seconds: Some(queue::ROTATION_DELAY_SECONDS as f64),
+                    ..QueueOptions::default()
+                },
+            };
+            self.send_message(queue, queue.message(&next))
                 .await
                 .map_err(|error| error.message)?;
             return self.ack(queue, delivery, 0).await.map(|_| ());
@@ -490,32 +470,6 @@ impl VercelWorld {
         }))
     }
 
-    /// Answers a health check: writes its result to the check's stream.
-    async fn health_check(&self, check: &HealthCheck) -> Result<(), WorldError> {
-        let run_id = check.run_id();
-        let name = check.stream_name();
-        let result = format!(
-            "{{\"healthy\":true,\"correlationId\":{},\"specVersion\":{},\"timestamp\":{}}}",
-            json_string(&check.correlation_id),
-            workflow_native_core::protocol::SPEC_VERSION,
-            now().0,
-        );
-        self.operate(WorldCall::StreamsWrite {
-            run_id: RunId(run_id.clone()),
-            name: name.clone(),
-            chunks: vec![Chunk(result.into_bytes())],
-        })
-        .await?;
-        let request = workflow_native_world_vercel::stream_close_request(
-            &self.config(),
-            &run_id,
-            &name,
-            now(),
-        );
-        let response = self.respond(&request).await?;
-        workflow_native_world_vercel::read_stream_close(&response, now())
-    }
-
     /// The client of the World's storage, authorized by the latest token.
     fn config(&self) -> Config {
         let options = &self.inner.options;
@@ -578,7 +532,6 @@ impl VercelWorld {
             headers,
             deployment_id: options.deployment_id.clone(),
             region: options.region.clone(),
-            namespace: options.namespace.clone(),
             max_delay: options.max_delay,
         }
     }
@@ -659,13 +612,18 @@ impl VercelWorld {
     async fn send_batch(
         &self,
         queue: &Queue,
-        items: Vec<QueueMessage>,
+        batch: QueueBatchInput,
     ) -> Vec<Result<QueueResult, WorldError>> {
-        let mut results: Vec<Option<Result<QueueResult, WorldError>>> = vec![None; items.len()];
+        let mut results: Vec<Option<Result<QueueResult, WorldError>>> =
+            vec![None; batch.items.len()];
         let mut groups: BTreeMap<(String, String, String), Vec<(usize, Outgoing)>> =
             BTreeMap::new();
-        for (index, item) in items.iter().enumerate() {
-            let outgoing = queue.message(item, now());
+        for (index, item) in batch.items.into_iter().enumerate() {
+            let outgoing = queue.message(&QueueInput {
+                queue_name: batch.queue_name.clone(),
+                message: item.message,
+                opts: item.opts,
+            });
             let key = (
                 outgoing.region.clone(),
                 outgoing.deployment_id.clone(),
@@ -831,9 +789,13 @@ impl VercelWorld {
 
 impl World for VercelWorld {
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            max_queue_delay: Some(Millis(self.inner.options.max_delay * 1000)),
-            ..workflow_native_world_vercel::capabilities()
+        workflow_native_world_vercel::capabilities()
+    }
+
+    fn features(&self) -> Features {
+        Features {
+            max_queue_delay_ms: Some(self.inner.options.max_delay * 1000),
+            ..workflow_native_world_vercel::features()
         }
     }
 
@@ -852,26 +814,16 @@ impl World for VercelWorld {
     fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
         Box::pin(async move {
             match call {
-                WorldCall::Queue(message) => {
+                WorldCall::Queue(input) => {
                     let queue = self.queue();
-                    let outgoing = queue.message(&message, now());
+                    let outgoing = queue.message(&input);
                     let message_id = self.send_message(&queue, outgoing).await?;
                     Ok(WorldResult::Queued(QueueResult { message_id }))
                 }
-                WorldCall::QueueLockTick {
-                    tick,
-                    not_before,
-                    idempotency_key,
-                } => {
-                    let queue = self.queue();
-                    let outgoing = queue.lock_tick(&tick, not_before, &idempotency_key, now());
-                    let message_id = self.send_message(&queue, outgoing).await?;
-                    Ok(WorldResult::Queued(QueueResult { message_id }))
-                }
-                WorldCall::QueueBatch { items } => {
+                WorldCall::QueueBatch(batch) => {
                     let queue = self.queue();
                     Ok(WorldResult::QueuedBatch(
-                        self.send_batch(&queue, items).await,
+                        self.send_batch(&queue, batch).await,
                     ))
                 }
                 WorldCall::EncryptionKey {
@@ -888,14 +840,6 @@ impl World for VercelWorld {
 
     fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
         Box::pin(self.operate_client(call))
-    }
-
-    fn client_features(&self) -> ClientFeatures {
-        ClientFeatures {
-            analytics: true,
-            set_attributes: true,
-            delete_data: true,
-        }
     }
 
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
@@ -939,17 +883,6 @@ struct LeaseGuard(tokio::task::JoinHandle<()>);
 impl Drop for LeaseGuard {
     fn drop(&mut self) {
         self.0.abort();
-    }
-}
-
-/// The delivery facts of a message's run: `rerun` counts the runs of a
-/// delivery Vercel Queues coalesced messages into.
-fn info(delivery: &Delivery, rerun: u32) -> DeliveryInfo {
-    DeliveryInfo {
-        message_id: delivery.message_id.clone(),
-        attempt: delivery.attempt(),
-        delivery_count: delivery.delivery_count + rerun,
-        created_at: delivery.created_at,
     }
 }
 
@@ -1033,17 +966,5 @@ mod tests {
             ..SendFailure::transport("bad")
         };
         assert_eq!(send_backoff(&refused, 1, started), None);
-    }
-
-    #[test]
-    fn deliveries_count_their_reruns() {
-        let delivery = Delivery {
-            message_id: "m1".into(),
-            delivery_count: 3,
-            handoff_count: 1,
-            ..Delivery::default()
-        };
-        let info = info(&delivery, 2);
-        assert_eq!((info.attempt, info.delivery_count), (2, 5));
     }
 }

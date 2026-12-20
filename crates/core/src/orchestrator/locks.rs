@@ -17,7 +17,7 @@ use super::{
     ENTITY_CONFLICT, OrchestratorDelivery, Pass, State, USER_ERROR, event_type_name,
     validation_failure,
 };
-use crate::delivery::{Action, iso_8601, retry};
+use crate::delivery::{Action, delivery_prefix, iso_8601, retry};
 use crate::error::ErrorRecord;
 use crate::lock_tick;
 use crate::protocol::event::{
@@ -374,7 +374,7 @@ impl OrchestratorDelivery {
                             error,
                         };
                         return Action::Effects(vec![WorldCall::RunsGet {
-                            run_id: self.start.message.run_id.clone(),
+                            run_id: self.message.run_id.clone(),
                         }]);
                     }
                     CallWrite::Lock(..) if validation_failure(&error) || lock_refusal(&error) => {
@@ -488,17 +488,18 @@ impl OrchestratorDelivery {
     /// claimed in this delivery, and every other run is woken once before
     /// the delivery ends.
     pub(super) fn take_handoffs(&mut self, handoffs: &[LockHandoff]) {
-        let own = self.start.message.run_id.clone();
+        let own = self.message.run_id.clone();
         for handoff in handoffs {
             if handoff.run_id == own {
                 self.own_handoffs.insert(handoff.correlation_id.clone());
             }
         }
-        for wake in lock_tick::wakes(handoffs, Some(&own.0)) {
+        let prefix = delivery_prefix(&self.start).to_owned();
+        for wake in lock_tick::wakes(&prefix, handoffs, Some(&own.0)) {
             if !self
                 .lock_wakes
                 .iter()
-                .any(|known| known.run_id == wake.run_id)
+                .any(|known| lock_tick::woken_run(known) == lock_tick::woken_run(&wake))
             {
                 self.lock_wakes.push(wake);
             }
@@ -514,17 +515,23 @@ impl OrchestratorDelivery {
         if !self.start.capabilities.lock_ticks || !lock_tick::valid(tick) {
             return;
         }
-        let deployment = &self.start.deployment_id;
-        let call = lock_tick::arm_call(&tick.id, deployment, tick.at);
-        if !self.lock_tick_arms.contains(&call) {
-            self.lock_tick_arms.push(call);
+        let tick = LockTickRef {
+            id: tick.id.clone(),
+            at: lock_tick::grid_time(tick.at),
+        };
+        if !self.lock_tick_arms.contains(&tick) {
+            self.lock_tick_arms.push(tick);
         }
     }
 
     /// What the delivery owes before it ends with `outcome`, however it
     /// ends: the wakes of the runs its writes handed lock slots to, and the
     /// lock ticks its answers named. `None` when it owes nothing.
-    pub(crate) fn owed_sends(&mut self, outcome: &DeliveryOutcome) -> Option<Action> {
+    pub(crate) fn owed_sends(
+        &mut self,
+        now: Timestamp,
+        outcome: &DeliveryOutcome,
+    ) -> Option<Action> {
         if self.lock_wakes.is_empty() && self.lock_tick_arms.is_empty() {
             return None;
         }
@@ -533,7 +540,13 @@ impl OrchestratorDelivery {
             .map(|message| WorldCall::Queue(Box::new(message)))
             .collect();
         let wakes = calls.len();
-        calls.append(&mut self.lock_tick_arms);
+        let prefix = delivery_prefix(&self.start);
+        let deployment = &self.start.deployment_id;
+        calls.extend(
+            std::mem::take(&mut self.lock_tick_arms)
+                .into_iter()
+                .map(|tick| lock_tick::arm_call(prefix, &tick.id, deployment, tick.at, now)),
+        );
         self.state = State::LockWakes {
             outcome: outcome.clone(),
             wakes,
@@ -555,7 +568,7 @@ impl OrchestratorDelivery {
             return Action::Done(outcome);
         }
         match results.into_iter().skip(wakes).find_map(Result::err) {
-            Some(error) => retry(crate::delivery::call_failed("queue.lockTick", &error)),
+            Some(error) => retry(crate::delivery::call_failed("queue.queue", &error)),
             None => Action::Done(outcome),
         }
     }

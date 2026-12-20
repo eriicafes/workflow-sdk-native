@@ -17,16 +17,18 @@ use workflow_native_core::protocol::event::{
 };
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::QueueMessage;
+use workflow_native_core::protocol::queue::{
+    QueueBatchInput, QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload,
+    workflow_queue_name,
+};
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{
     EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
-    EventsCreateRunInput, WorldCall, WorldErrorCode, WorldResult,
+    EventsCreateRunInput, LockTickParams, Spec, WorldCall, WorldErrorCode, WorldResult,
 };
 
 use super::{streams, usage};
-use crate::client::Client;
-use crate::wire::delivery;
+use crate::client::{Client, queue_prefix};
 use crate::wire::{
     self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
     take, text, to_wire,
@@ -182,15 +184,22 @@ impl Server {
                 Ok(to_wire(&hook))
             }
             "queue.queue" => {
-                let message = delivery::queue_message(input).map_err(invalid)?;
-                match world.call(WorldCall::Queue(Box::new(message))).await? {
+                let input: QueueInput = decode(incoming(input, None))?;
+                match world.call(WorldCall::Queue(Box::new(input))).await? {
                     WorldResult::Queued(result) => {
                         Ok(map(vec![("messageId", Value::Text(result.message_id))]))
                     }
                     other => Err(unexpected("queue.queue", &other)),
                 }
             }
-            "queue.queueBatch" => self.queue_batch(input).await,
+            "queue.queueBatch" => self.queue_batch(decode(incoming(input, None))?).await,
+            "locks.tick" => {
+                let input: LockTickParams = decode(incoming(input, None))?;
+                match world.call(WorldCall::LocksTick(input)).await? {
+                    WorldResult::LockTick(result) => Ok(to_wire(&result)),
+                    other => Err(unexpected("locks.tick", &other)),
+                }
+            }
             "streams.write"
             | "streams.writeMulti"
             | "client.streams.write"
@@ -230,7 +239,7 @@ impl Server {
                 usage::run_usage(world.as_ref(), &run_id(&input)?).await
             }
             method if method.starts_with("analytics.") => {
-                if !world.client_features().analytics {
+                if !world.features().analytics {
                     return Err(unsupported(method).into());
                 }
                 self.client_call(method, incoming(input, None)).await
@@ -303,45 +312,18 @@ impl Server {
 
     /// The handshake.
     fn spec(&self) -> Value {
-        let capabilities = self.world.capabilities();
-        let features = self.world.client_features();
-        let mut flags = map(Vec::new());
-        if capabilities.hook_retention {
-            set(
-                &mut flags,
-                "hookRetention",
-                map(vec![("active", Value::Bool(true))]),
-            );
-        }
-        for (name, on) in [
-            ("inBandFence", capabilities.in_band_fence),
-            ("hookForceClaim", capabilities.hook_force_claim),
-            ("deploymentAffinity", capabilities.deployment_affinity),
-        ] {
-            if on {
-                set(&mut flags, name, Value::Bool(true));
-            }
-        }
-        let max_delay = capabilities.max_queue_delay.map_or(0, |delay| delay.0);
-        map(vec![
-            ("rpcVersion", Value::Integer(wire::RPC_VERSION.into())),
-            ("specVersion", Value::Integer(SPEC_VERSION.into())),
-            ("deploymentId", Value::Text(self.world.deployment_id())),
-            ("capabilities", flags),
-            (
-                "features",
-                map(vec![
-                    ("analytics", Value::Bool(features.analytics)),
-                    ("usage", Value::Bool(true)),
-                    ("setAttributes", Value::Bool(features.set_attributes)),
-                    ("deleteData", Value::Bool(features.delete_data)),
-                    ("regionalRunIds", Value::Bool(false)),
-                    ("manifest", Value::Bool(self.manifest.is_some())),
-                    ("streamRead", Value::Bool(true)),
-                    ("maxQueueDelayMs", Value::Integer(max_delay.into())),
-                ]),
-            ),
-        ])
+        let mut features = self.world.features();
+        features.create_batch = true;
+        features.usage = true;
+        features.manifest = self.manifest.is_some();
+        features.stream_read = true;
+        to_wire(&Spec {
+            rpc_version: wire::RPC_VERSION as u32,
+            spec_version: SPEC_VERSION,
+            deployment_id: self.world.deployment_id(),
+            capabilities: self.world.capabilities(),
+            features,
+        })
     }
 
     /// Makes a client call from its RPC input, and answers its result.
@@ -472,7 +454,7 @@ impl Server {
             set(&mut input, "events", Value::Array(events));
         }
         let input: EventsCreateBatchInput = decode(input)?;
-        if self.world.capabilities().batch {
+        if self.world.features().create_batch {
             let batch = match self.world.call(WorldCall::EventsCreateBatch(input)).await? {
                 WorldResult::EventBatch(batch) => batch,
                 other => return Err(unexpected("events.createBatch", &other)),
@@ -540,29 +522,18 @@ impl Server {
 
     /// `queue.queueBatch`: the World's batch, or one message at a time on a
     /// World without one.
-    async fn queue_batch(&self, input: Value) -> Result<Value, Failure> {
-        let items = match get(&input, "items") {
-            Some(Value::Array(items)) => items.clone(),
-            None | Some(Value::Null) => Vec::new(),
-            _ => return Err(invalid("items is not a list")),
-        };
-        let messages = items
-            .into_iter()
-            .map(delivery::queue_message)
-            .collect::<Result<Vec<QueueMessage>, String>>()
-            .map_err(invalid)?;
-        let results = match self
-            .world
-            .call(WorldCall::QueueBatch {
-                items: messages.clone(),
-            })
-            .await
-        {
+    async fn queue_batch(&self, input: QueueBatchInput) -> Result<Value, Failure> {
+        let results = match self.world.call(WorldCall::QueueBatch(input.clone())).await {
             Ok(WorldResult::QueuedBatch(results)) => results,
             Ok(other) => return Err(unexpected("queue.queueBatch", &other)),
             Err(error) if error.code == WorldErrorCode::Unimplemented => {
                 let mut results = Vec::new();
-                for message in messages {
+                for item in input.items {
+                    let message = QueueInput {
+                        queue_name: input.queue_name.clone(),
+                        message: item.message,
+                        opts: item.opts,
+                    };
                     results.push(
                         match self.world.call(WorldCall::Queue(Box::new(message))).await {
                             Ok(WorldResult::Queued(result)) => Ok(result),
@@ -670,16 +641,23 @@ impl Server {
         if selected.is_empty() && is_terminal(run.status) {
             return Ok(0);
         }
-        let mut message = QueueMessage {
-            run_id: run_id.clone(),
-            workflow_name: run.workflow_name.clone(),
-            run_spec_version: SPEC_VERSION,
-            complete_waits: selected.clone(),
-            ..QueueMessage::default()
+        let mut opts = QueueOptions {
+            spec_version: Some(run.spec_version).filter(|spec| *spec > 0),
+            ..QueueOptions::default()
         };
         if self.world.capabilities().deployment_affinity {
-            message.deployment_id = run.deployment_id.clone();
+            opts.deployment_id = run.deployment_id.clone();
         }
+        let message = QueueInput {
+            queue_name: workflow_queue_name(&queue_prefix(), &run.workflow_name),
+            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                run_id: run_id.clone(),
+                run_spec_version: run.spec_version,
+                complete_waits: selected.clone(),
+                ..WorkflowInvokePayload::default()
+            })),
+            opts,
+        };
         self.world.call(WorldCall::Queue(Box::new(message))).await?;
         Ok(selected.len())
     }

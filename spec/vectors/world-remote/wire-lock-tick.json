@@ -1,0 +1,14 @@
+{
+  "name": "a lock tick request",
+  "source": "spec/world-remote.md",
+  "kind": "remoteWire",
+  "value": {
+    "method": "locks.tick",
+    "input": {
+      "id": "tick_order",
+      "deploymentId": "dpl_a"
+    },
+    "rpcVersion": 1
+  },
+  "cbor": "b90003666d6574686f646a6c6f636b732e7469636b65696e707574b900026269646a7469636b5f6f726465726c6465706c6f796d656e7449646564706c5f616a72706356657273696f6e01"
+}

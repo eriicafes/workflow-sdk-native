@@ -6,17 +6,17 @@
     "protocolVersion": 0,
     "message": {
       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
       "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
       "stepName": "charge",
-      "delivery": {
-        "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105176
-      },
       "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000007",
       "stepCreatedAt": 1742984105176
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105176
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -306,9 +306,14 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "runSpecVersion": 9
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9
+                },
+                "opts": {
+                  "specVersion": 9
+                }
               }
             }
           }

@@ -5,14 +5,14 @@
   "start": {
     "protocolVersion": 0,
     "message": {
-      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
-      "delivery": {
-        "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105076
-      }
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -31,8 +31,10 @@
       "maxInlineSteps": 0
     },
     "capabilities": {
-      "inBandFence": true,
-      "batch": false
+      "inBandFence": true
+    },
+    "features": {
+      "createBatch": false
     }
   },
   "script": [
@@ -335,44 +337,53 @@
             "call": {
               "method": "queue.queueBatch",
               "input": {
+                "queueName": "__wkf_workflow_order",
                 "items": [
                   {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "workflowName": "order",
-                    "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "stepName": "charge",
-                    "stepCreatedAt": 1742984115076,
-                    "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000010",
-                    "stepInput": {
-                      "input": "ZGV2bFtbN11d"
+                    "message": {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "runSpecVersion": 9,
+                      "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "stepName": "charge",
+                      "stepCreatedAt": 1742984115076,
+                      "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000010",
+                      "stepInput": {
+                        "input": "ZGV2bFtbN11d"
+                      },
+                      "runContext": {
+                        "deploymentId": "",
+                        "specVersion": 9,
+                        "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                      }
                     },
-                    "runContext": {
-                      "deploymentId": "",
-                      "specVersion": 9,
-                      "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-                    },
-                    "idempotencyKey": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C:c0ca2371",
-                    "runSpecVersion": 9,
-                    "retention": 604800000
+                    "opts": {
+                      "idempotencyKey": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C:c0ca2371",
+                      "retentionSeconds": 604800,
+                      "specVersion": 9
+                    }
                   },
                   {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "workflowName": "order",
-                    "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                    "stepName": "charge",
-                    "stepCreatedAt": 1742984115076,
-                    "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000011",
-                    "stepInput": {
-                      "input": "ZGV2bFtbN11d"
+                    "message": {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "runSpecVersion": 9,
+                      "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+                      "stepName": "charge",
+                      "stepCreatedAt": 1742984115076,
+                      "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000011",
+                      "stepInput": {
+                        "input": "ZGV2bFtbN11d"
+                      },
+                      "runContext": {
+                        "deploymentId": "",
+                        "specVersion": 9,
+                        "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                      }
                     },
-                    "runContext": {
-                      "deploymentId": "",
-                      "specVersion": 9,
-                      "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-                    },
-                    "idempotencyKey": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D:c0ca2371",
-                    "runSpecVersion": 9,
-                    "retention": 604800000
+                    "opts": {
+                      "idempotencyKey": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D:c0ca2371",
+                      "retentionSeconds": 604800,
+                      "specVersion": 9
+                    }
                   }
                 ]
               }

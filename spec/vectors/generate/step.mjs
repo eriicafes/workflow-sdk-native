@@ -37,19 +37,19 @@ const created = () => event('step_created', { stepName: STEP, workflowName: WORK
 const started = (attempt, at) => event('step_started', { stepName: STEP, attempt }, at);
 const retrying = (attempt, at, retryAfter, error) => event('step_retrying', { stepName: STEP, attempt, error, retryAfter }, at);
 
-const message = (fields = {}) => ({
-  runId: RUN_ID, workflowName: WORKFLOW, stepId: STEP_ID, stepName: STEP,
-  delivery: { messageId: 'msg_1', attempt: 1, deliveryCount: 1, createdAt: CREATED },
-  ...fields,
-});
+// The workflow's queue, under no queue namespace.
+const QUEUE = `__wkf_workflow_${WORKFLOW}`;
 const deliveryStart = (fields = {}) => ({
   protocolVersion: 0,
-  message: message(fields.message),
+  message: { runId: RUN_ID, stepId: STEP_ID, stepName: STEP, ...fields.message },
+  meta: { queueName: QUEUE, messageId: 'msg_1', attempt: 1, deliveryCount: 1, createdAt: CREATED, ...fields.meta },
   now: NOW,
   entropy: b64(Buffer.alloc(32, 7)),
   registry: { workflows: [WORKFLOW], steps: [{ name: STEP, maxRetries: 2 }] },
-  ...Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'message')),
+  ...Object.fromEntries(Object.entries(fields).filter(([k]) => !['message', 'meta'].includes(k))),
 });
+// A run message queued with `queue.queue`.
+const queueCall = (message, opts = {}) => ({ method: 'queue.queue', input: { queueName: QUEUE, message, ...(Object.keys(opts).length ? { opts } : {}) } });
 
 class Vector {
   constructor(file, name, start) {
@@ -77,7 +77,7 @@ const call = {
   key: () => ({ method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId: '' } }),
   get: (eventId) => ({ method: 'events.get', input: { runId: RUN_ID, eventId } }),
   create: (eventType, data, options = {}) => ({ method: 'events.create', input: { runId: RUN_ID, event: { eventType, data, correlationId: STEP_ID, specVersion: 9 }, options } }),
-  wake: () => ({ method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, runSpecVersion: 9 } }),
+  wake: () => queueCall({ runId: RUN_ID, runSpecVersion: 9 }, { specVersion: 9 }),
 };
 const ok = (value) => ({ ok: value });
 const eventResult = (e) => ok({ event: { event: e, inBandCount: 3 } });
@@ -125,17 +125,17 @@ const readRunAndInput = (v, creation) => {
 };
 // A message as the SDK sends it for a step created by `creation`.
 const RUN_STARTED = T0 + 50;
-const sdkMessage = (creation, fields = {}) => ({
+const stepMessage = (creation, fields = {}) => ({
   stepCreatedEventId: creation.eventId, stepCreatedAt: CREATED, stepInput: { input: creation.data.input },
   runContext: { deploymentId: '', specVersion: 9, startedAt: RUN_STARTED, rootRunId: RUN_ID }, ...fields,
 });
-const redelivery = (attempt = 2) => ({ delivery: { messageId: 'msg_1', attempt, deliveryCount: attempt, createdAt: CREATED } });
+const redelivery = (attempt = 2) => ({ meta: { attempt, deliveryCount: attempt } });
 const wake = (v) => { const [w] = v.effects(call.wake()); v.reply(w, ok({ queued: {} })); };
 
 // 1. The first attempt completes.
 {
   const creation = created();
-  const v = new Vector('step-completes', "a step completes on its first attempt, from the run's identity and the input its message carries", deliveryStart({ message: sdkMessage(creation) }));
+  const v = new Vector('step-completes', "a step completes on its first attempt, from the run's identity and the input its message carries", deliveryStart({ message: stepMessage(creation) }));
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5, NOW + 5, { key: true, runStartedAt: RUN_STARTED });
   v.send({ type: 'stepsCompleted', completed: [{ stepId: STEP_ID, outcome: { type: 'completed', output: b64('[42]') } }] });
   const [w] = v.effects(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
@@ -198,7 +198,7 @@ const boom = await stepError(new Error('boom'));
     started(2, CREATED + 1030), retrying(2, CREATED + 1040, CREATED + 2040, b64('devl' + boom)),
   ];
   const v = new Vector('step-last-attempt-fails', "the last attempt's failure fails the step, with the step's error as its cause",
-    deliveryStart({ message: { stepAttempt: 3, delivery: { messageId: 'msg_1', attempt: 3, deliveryCount: 3, createdAt: CREATED } } }));
+    deliveryStart({ message: { stepAttempt: 3 }, meta: { attempt: 3, deliveryCount: 3 } }));
   readRunAndLog(v, log);
   readInput(v, log[0], false);
   startAttempt(v, 3, {}, NOW + 5, CREATED + 10);
@@ -230,7 +230,7 @@ const boom = await stepError(new Error('boom'));
     started(3, CREATED + 2050),
   ];
   const v = new Vector('step-attempts-used-up', 'a step whose attempts all started fails without running again',
-    deliveryStart({ message: { stepAttempt: 3, delivery: { messageId: 'msg_1', attempt: 4, deliveryCount: 4, createdAt: CREATED } } }));
+    deliveryStart({ message: { stepAttempt: 3 }, meta: { attempt: 4, deliveryCount: 4 } }));
   readRunAndLog(v, log);
   const msg = `Step "${STEP}" exceeded max retries (2 retries): attempt 3 started at ${new Date(CREATED + 2050).toISOString()} and never recorded a result. The invocation running it likely crashed, ran out of memory, hit its timeout, or was stopped before it could record the result. Check that invocation's logs for the cause.`;
   const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 4, error: await errorPayload(new errs.FatalError(msg)) };
@@ -244,7 +244,7 @@ const boom = await stepError(new Error('boom'));
 {
   const log = [created(), started(1, CREATED + 10), retrying(1, CREATED + 20, NOW + 2_500, b64('devl' + boom))];
   const v = new Vector('step-retry-not-due', 'a delivery before the retry is due asks for the message again when it is',
-    deliveryStart({ message: { delivery: { messageId: 'msg_1', attempt: 2, deliveryCount: 2, createdAt: CREATED } } }));
+    deliveryStart({ meta: { attempt: 2, deliveryCount: 2 } }));
   readRunAndLog(v, log);
   v.done({ type: 'redeliver', after: 3000 }).write(`${SDK_SOURCE}; runtime/spec9/step-delivery.js > decideStepDelivery`);
 }
@@ -253,7 +253,7 @@ const boom = await stepError(new Error('boom'));
 {
   const log = [created(), started(1, CREATED + 10), event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, CREATED + 20)];
   const v = new Vector('step-already-finished', 'a finished step wakes the orchestrator and runs nothing',
-    deliveryStart({ message: { delivery: { messageId: 'msg_1', attempt: 2, deliveryCount: 2, createdAt: CREATED } } }));
+    deliveryStart({ meta: { attempt: 2, deliveryCount: 2 } }));
   readRunAndLog(v, log);
   wake(v);
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-delivery.js > decideStepDelivery`);
@@ -268,7 +268,7 @@ const boom = await stepError(new Error('boom'));
 }
 {
   const log = [created(), event('run_failed', { error: b64('devl[1]') }, CREATED + 5, '')];
-  const v = new Vector('step-run-failed-in-log', "a run the log shows finished runs nothing, even while the run's status lags", deliveryStart({ message: redelivery() }));
+  const v = new Vector('step-run-failed-in-log', "a run the log shows finished runs nothing, even while the run's status lags", deliveryStart(redelivery()));
   readRunAndLog(v, log);
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-delivery.js > decideStepDelivery`);
 }
@@ -277,7 +277,7 @@ const boom = await stepError(new Error('boom'));
 {
   const creation = created();
   const v = new Vector('step-not-registered', 'a step the SDK has not registered fails without starting',
-    deliveryStart({ registry: { workflows: [WORKFLOW], steps: [] }, message: sdkMessage(creation) }));
+    deliveryStart({ registry: { workflows: [WORKFLOW], steps: [] }, message: stepMessage(creation) }));
   const [k] = v.effects(call.key());
   v.reply(k, ok({ encryptionKey: null }));
   const msg = `Step "${STEP}" is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.`;
@@ -291,7 +291,7 @@ const boom = await stepError(new Error('boom'));
 // 11. The World throttles the start.
 {
   const creation = created();
-  const v = new Vector('step-start-throttled', 'a throttled start asks for the message again after the time the World names', deliveryStart({ message: sdkMessage(creation, { runContext: undefined }) }));
+  const v = new Vector('step-start-throttled', 'a throttled start asks for the message again after the time the World names', deliveryStart({ message: stepMessage(creation, { runContext: undefined }) }));
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run() }));
   const [start] = v.effects(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
@@ -303,7 +303,7 @@ const boom = await stepError(new Error('boom'));
 {
   const now = CREATED + 2 * 60 * 60 * 1000;
   const v = new Vector('step-past-max-deliveries', 'a step message past the most deliveries fails a step no delivery started for an hour',
-    deliveryStart({ now, message: { delivery: { messageId: 'msg_1', attempt: 49, deliveryCount: 49, createdAt: CREATED } } }));
+    deliveryStart({ now, meta: { attempt: 49, deliveryCount: 49 } }));
   readRunAndLog(v, [created()]);
   const msg = `Step "${STEP}" failed with MAX_DELIVERIES_EXCEEDED: its queue message was delivered 49 times (more than 48) without the step starting`;
   const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: await errorPayload(new errs.FatalError(msg)) };
@@ -315,7 +315,7 @@ const boom = await stepError(new Error('boom'));
 
 // 13. A log read in pages.
 {
-  const v = new Vector('step-log-in-pages', 'the log is read page by page before the delivery decides', deliveryStart({ message: redelivery() }));
+  const v = new Vector('step-log-in-pages', 'the log is read page by page before the delivery decides', deliveryStart(redelivery()));
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run() }));
   const other = event('step_created', { stepName: 'ship', workflowName: WORKFLOW, input: b64('devl[[1],1]') }, CREATED - 50, 'step_01JQ8Z5K3MFYCPCM3H3DPQJ2AD');
@@ -359,7 +359,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
 {
   const v = new Vector('step-deployment-reroute', "a step delivered to a deployment other than its run's is queued again on the run's deployment", pinned({ message: { stepAttempt: 2, deploymentMismatchRetryCount: 1 } }));
   readPinnedRun(v);
-  const [q] = v.effects({ method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, stepId: STEP_ID, stepName: STEP, stepAttempt: 2, notBefore: NOW + 2000, deploymentId: 'dpl_a', deploymentMismatchRetryCount: 2, runSpecVersion: 9, retention: 7 * 86_400_000 } });
+  const [q] = v.effects(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 2, stepId: STEP_ID, stepName: STEP, stepAttempt: 2 }, { deploymentId: 'dpl_a', delaySeconds: 2, retentionSeconds: 7 * 86_400, specVersion: 9 }));
   v.reply(q, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(GUARD_SOURCE);
 }
@@ -375,7 +375,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
 
 // 17. Worlds without deployment affinity run the step anywhere.
 {
-  const v = new Vector('step-deployment-unpinned', 'a World without deployment affinity runs a step on any deployment', deliveryStart({ deploymentId: 'dpl_b', message: redelivery() }));
+  const v = new Vector('step-deployment-unpinned', 'a World without deployment affinity runs a step on any deployment', deliveryStart({ deploymentId: 'dpl_b', ...redelivery() }));
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run({ deploymentId: 'dpl_a' }) }));
   const [list, key] = v.effects(call.list(), { method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId: 'dpl_a' } });
@@ -417,9 +417,9 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
 {
   const creation = created();
   const context = { deploymentId: 'dpl_a', specVersion: 9, startedAt: RUN_STARTED, rootRunId: RUN_ID };
-  const message = sdkMessage(creation, { runContext: context });
+  const message = stepMessage(creation, { runContext: context });
   const v = new Vector('step-deployment-reroute-context', "a step whose message names its run's deployment is re-routed there without reading the run", pinned({ message }));
-  const [q] = v.effects({ method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, stepId: STEP_ID, stepName: STEP, stepCreatedAt: CREATED, stepCreatedEventId: creation.eventId, stepInput: message.stepInput, runContext: context, notBefore: NOW + 1000, deploymentId: 'dpl_a', deploymentMismatchRetryCount: 1, runSpecVersion: 9, retention: 7 * 86_400_000 } });
+  const [q] = v.effects(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1, stepId: STEP_ID, stepName: STEP, stepCreatedEventId: creation.eventId, stepCreatedAt: CREATED, stepInput: message.stepInput, runContext: context }, { deploymentId: 'dpl_a', delaySeconds: 1, retentionSeconds: 7 * 86_400, specVersion: 9 }));
   v.reply(q, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${GUARD_SOURCE} (runContext); runtime/spec9/delivery.js > guardDeployment`);
 }
@@ -429,7 +429,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const log = [created(), started(1, CREATED + 10), retrying(1, CREATED + 20, CREATED + 1020, b64('devl' + boom))];
   const context = { deploymentId: '', specVersion: 9, startedAt: RUN_STARTED, rootRunId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0ROOT' };
   const v = new Vector('step-retry-reads-log', "a retry's delivery reads the log before it runs, with the run's identity and input from its message",
-    deliveryStart({ message: { ...sdkMessage(log[0], { runContext: context }), ...redelivery() } }));
+    deliveryStart({ message: stepMessage(log[0], { runContext: context }), ...redelivery() }));
   const [list, key] = v.effects(call.list(), call.key());
   v.reply(list, ok({ events: { data: log } })).reply(key, ok({ encryptionKey: null }));
   startAttempt(v, 2, {}, NOW + 5, CREATED + 10, { runStartedAt: RUN_STARTED, rootRunId: context.rootRunId });
@@ -463,7 +463,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const creation = created();
   const log = [creation, started(1, CREATED + 10), event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, CREATED + 20)];
   const v = new Vector('step-resent-reads-log', "a resent message's first delivery reads the log and finds the step finished",
-    deliveryStart({ message: sdkMessage(creation, { stepResent: true }) }));
+    deliveryStart({ message: stepMessage(creation, { stepResent: true }) }));
   const [list, key] = v.effects(call.list(), call.key());
   v.reply(list, ok({ events: { data: log } })).reply(key, ok({ encryptionKey: null }));
   wake(v);
@@ -480,7 +480,7 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   let message;
   try { validateAttributeChanges(reserved); } catch (error) { message = error.message; }
   const creation = created();
-  const v = new Vector('step-sets-attributes', 'step code sets attributes with an out-of-band write naming its attempt', deliveryStart({ message: sdkMessage(creation) }));
+  const v = new Vector('step-sets-attributes', 'step code sets attributes with an out-of-band write naming its attempt', deliveryStart({ message: stepMessage(creation) }));
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5, NOW + 5, { key: true, runStartedAt: RUN_STARTED });
   const changes = [{ key: 'region', value: 'eu' }, { key: 'plan', value: null }];
   v.stepCommand({ type: 'setAttributes', changes }, {
@@ -504,7 +504,7 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
     created(), started(1, CREATED + 10), retrying(1, CREATED + 20, CREATED + 1020, b64('devl' + boom)),
   ];
   const v = new Vector('step-lock-lost', 'a retry of a step created under a lock slot whose lease has passed fails with LockLostError without running',
-    deliveryStart({ message: { stepAttempt: 2, ...redelivery(2) } }));
+    deliveryStart({ message: { stepAttempt: 2 }, ...redelivery(2) }));
   readRunAndLog(v, log);
   const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 2, error: await errorPayload(new errs.LockLostError('db', 7, new Date(lease))) };
   const [w] = v.effects(call.create('step_failed', data));
@@ -521,7 +521,7 @@ console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).len
   const { formatSerializationError } = await import(`${SDK}/@workflow/core/dist/serialization/errors.js`);
   const input = b64(await ser.dehydrateStepArguments(unserializableStepInputPlaceholder(), RUN_ID, undefined, globalThis, false, true));
   const creation = event('step_created', { stepName: STEP, workflowName: WORKFLOW, input, inline: true, creatorMessageId: 'msg_0' }, CREATED);
-  const v = new Vector('step-arguments-placeholder', "a step whose input is the placeholder of arguments that failed to serialize fails with a SerializationError without running", deliveryStart({ message: sdkMessage(creation) }));
+  const v = new Vector('step-arguments-placeholder', "a step whose input is the placeholder of arguments that failed to serialize fails with a SerializationError without running", deliveryStart({ message: stepMessage(creation) }));
   const [start] = v.effects(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
   v.reply(start, eventResult(started(1, NOW + 5)));
   const [k] = v.effects(call.key());

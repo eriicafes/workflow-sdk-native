@@ -243,6 +243,9 @@ func (g *generator) scalar(s schema) (string, error) {
 		}
 		return "int64", nil
 	}
+	if s["const"] == true {
+		return "bool", nil
+	}
 	return "", fmt.Errorf("unknown scalar %v", s)
 }
 

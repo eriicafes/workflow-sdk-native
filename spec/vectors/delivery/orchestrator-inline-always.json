@@ -5,14 +5,14 @@
   "start": {
     "protocolVersion": 0,
     "message": {
-      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
-      "delivery": {
-        "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105076
-      }
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -32,8 +32,10 @@
       "maxInlineStepsDuration": 0
     },
     "capabilities": {
-      "inBandFence": true,
-      "batch": true
+      "inBandFence": true
+    },
+    "features": {
+      "createBatch": true
     }
   },
   "script": [

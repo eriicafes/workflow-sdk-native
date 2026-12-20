@@ -9,15 +9,17 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-pub use workflow_native_core::protocol::client::{ClientCall, ClientFeatures, ClientResult};
+pub use workflow_native_core::protocol::client::{ClientCall, ClientResult};
 pub use workflow_native_core::protocol::entities::{Hook, Run};
-pub use workflow_native_core::protocol::queue::{LockTickMessage, QueueMessage};
-pub use workflow_native_core::protocol::worker::DeliveryOutcome;
+pub use workflow_native_core::protocol::queue::{
+    HealthCheckPayload, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueHandlerResult,
+    QueueInput, QueueMeta, QueueOptions, QueuePayload, QueueResult, WorkflowInvokePayload,
+};
 pub use workflow_native_core::protocol::world::{
-    Capabilities, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    Capabilities, Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
-pub use crate::runtime::{BoundExecutor, Delivery, Executor, Runtime};
+pub use crate::runtime::{BoundExecutor, Executor, Runtime};
 
 /// A boxed future a [`World`] returns.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -49,14 +51,15 @@ pub trait World: Send + Sync + 'static {
 
     /// Makes a call a tool or client makes: listing runs, steps, events
     /// and hooks, reading streams, the optional calls
-    /// [`client_features`](World::client_features) names, and analytics. A
+    /// [`features`](World::features) names, and analytics. A
     /// call the World does not serve fails with
     /// [`WorldErrorCode::Unimplemented`].
     fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>>;
 
-    /// The optional client calls the World serves. None by default.
-    fn client_features(&self) -> ClientFeatures {
-        ClientFeatures::default()
+    /// What else the World serves beyond its capabilities, such as batch
+    /// writes and analytics. None by default.
+    fn features(&self) -> Features {
+        Features::default()
     }
 
     /// Looks a live hook up by its token.
@@ -88,8 +91,8 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).client_call(call)
     }
 
-    fn client_features(&self) -> ClientFeatures {
-        (**self).client_features()
+    fn features(&self) -> Features {
+        (**self).features()
     }
 
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {

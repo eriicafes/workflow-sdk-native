@@ -1,7 +1,7 @@
 {
-  "name": "the SDK message of a delivery with every field a runtime reads",
+  "name": "a run message with every field a runtime reads, as a flow route receives it",
   "source": "spec/world-remote.md",
-  "kind": "sdkMessage",
+  "kind": "queueMessage",
   "queueName": "__wkf_workflow_order",
   "message": {
     "runId": "wrun_1",

@@ -725,16 +725,17 @@ that serves its queue (`lockTick{id, at}`, on an event's result or a
 too-early claim's refusal) instead of a retry time: the call then has no
 timer, and is not asked again in the delivery. Before the delivery ends,
 however it ends, it arms every tick it was named, after its wakes:
-`queue.lockTick` with `{id, deploymentId}` (its own deployment), due at the
-tick's time rounded up to a 5-second grid and keyed
-`lock-tick:<id>:<gridMs>`, so every waiter's arm of one tick is one message.
+`queue.queue` with a `LockTickPayload` `{id, deploymentId}` (its own
+deployment) on its lock tick queue, due at the tick's time rounded up to a
+5-second grid and keyed `lock-tick:<id>:<gridMs>`, so every waiter's arm of
+one tick is one message.
 A tick that fails to arm fails the delivery (`Retry`), as nothing else would
 wake those calls; its redelivery asks again and arms again. A tick ID
 outside `[A-Za-z0-9:_-]{1,256}` is dropped, as if the World named none.
 
-The host queues the message on its lock tick queue (the SDK's
-`getLockTickQueueName`) and delivers it with `DeliveryStart.lockTick`, no run
-message. That delivery runs `locks.tick{id, deploymentId}`: it wakes each
+The lock tick queue is the SDK's `getLockTickQueueName`, and the host
+delivers its messages with the `LockTickPayload` as `DeliveryStart.message`.
+That delivery runs `locks.tick{id, deploymentId}`: it wakes each
 run the tick handed a slot to, as above, and while the World names a next
 tick, arms it at the later of its time and a second from `now`, on the grid.
 A tick the World refuses for good (`invalid_argument`), and any tick on a

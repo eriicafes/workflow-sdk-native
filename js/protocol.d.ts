@@ -18,6 +18,16 @@ export type Activation = {
 };
 
 /**
+ * A capability that is on for some runs.
+ */
+export type Active = {
+  /**
+   * Reports whether it is on.
+   */
+  active: boolean;
+};
+
+/**
  * An attribute key and the runs that carry it.
  */
 export type AnalyticsAttributeKey = {
@@ -733,18 +743,24 @@ export type AttributeWriter = {
 };
 
 /**
- * The World behavior the core adapts to: the Workflow SDK's
- * `WorldCapabilities` the core reads, under the SDK's names, and the
- * native `batch` and `maxQueueDelay`. Each is unsupported when unset, so a
- * host that declares nothing gets the conservative behavior.
+ * The World behavior the core adapts to, as the Workflow SDK's
+ * `WorldCapabilities` names it. Each is unsupported when unset, so a World
+ * that declares nothing gets the conservative behavior.
  */
 export type Capabilities = {
   /**
-   * The World serves `events.createBatch`. Without it the core writes a
-   * batch's events one at a time with `events.create`, as the SDK does
-   * for a World with no batch method.
+   * `events.createRun` creates a run's start hook with the run.
    */
-  batch?: boolean;
+  atomicStartHook?: Active | null;
+  /**
+   * `events.createBatch` reports every item's outcome before any later
+   * write of the run is admitted.
+   */
+  batchOutcomeBarrier?: boolean;
+  /**
+   * An in-band write's answer reports the slots it consumed.
+   */
+  consumedThrough?: boolean;
   /**
    * Deliveries can be addressed to a deployment, and runs replay only on
    * the deployment they are pinned to.
@@ -756,10 +772,15 @@ export type Capabilities = {
    */
   hookForceClaim?: boolean;
   /**
+   * A hook resume names itself, and the World writes its `hook_received`
+   * once.
+   */
+  hookResumeDedup?: boolean;
+  /**
    * The World keeps a hook's token past the hook's end, until its
    * `tokenRetentionUntil`.
    */
-  hookRetention?: boolean;
+  hookRetention?: Active | null;
   /**
    * The World fences in-band writes: its `events.list` reports the run's
    * in-band count and it refuses a stale in-band write as
@@ -773,10 +794,25 @@ export type Capabilities = {
    */
   lockTicks?: boolean;
   /**
-   * The furthest ahead the queue accepts a message; later timers are
-   * reached in hops. `None` means no limit.
+   * The World admits lock events.
    */
-  maxQueueDelay?: Millis | null;
+  locks?: boolean;
+  /**
+   * The World enforces a step's `maxConcurrency`.
+   */
+  maxConcurrency?: boolean;
+  /**
+   * Rate limit events may be written in `events.createBatch`.
+   */
+  rateEventsInBatch?: boolean;
+  /**
+   * The World admits rate limit events.
+   */
+  rateLimits?: boolean;
+  /**
+   * A hook resume returns the hook it resolved.
+   */
+  resolvedHookResume?: boolean;
 };
 
 /**
@@ -860,25 +896,6 @@ export type ClientCall = {
 } | {
   input: AnalyticsWaitsListInput;
   method: "analytics.waits.list";
-};
-
-/**
- * The optional calls a World serves, under the World RPC's feature names.
- * Each is off when unset.
- */
-export type ClientFeatures = {
-  /**
-   * The `analytics.*` calls.
-   */
-  analytics?: boolean;
-  /**
-   * `runs.deleteDataMany`.
-   */
-  deleteData?: boolean;
-  /**
-   * `runs.setAttributes`.
-   */
-  setAttributes?: boolean;
 };
 
 /**
@@ -1241,30 +1258,6 @@ export type DeleteRunDataResult = {
 };
 
 /**
- * Facts about one delivery of a message.
- */
-export type DeliveryInfo = {
-  /**
-   * The 1-based number of this delivery, not counting handoffs; zero when
-   * the World does not count.
-   */
-  attempt?: number;
-  /**
-   * When the message was queued, when the queue reports it.
-   */
-  createdAt?: Timestamp | null;
-  /**
-   * The 1-based number of this delivery, counting handoffs; zero when the
-   * World does not count.
-   */
-  deliveryCount?: number;
-  /**
-   * The queued message's ID, the same on every delivery of it.
-   */
-  messageId: string;
-};
-
-/**
  * How a delivery ended, which tells the host what to do with its message.
  */
 export type DeliveryOutcome = {
@@ -1310,17 +1303,23 @@ export type DeliveryStart = {
    */
   environment?: string;
   /**
+   * The optional World members the World has.
+   */
+  features?: Features;
+  /**
    * Execution limits; defaults apply to unset fields.
    */
   limits?: Limits;
   /**
-   * The delivered lock tick message, which belongs to no run.
+   * The delivered message: a run's or a lock tick. The host answers a
+   * health check itself.
    */
-  lockTick?: LockTickMessage | null;
+  message: QueuePayload;
   /**
-   * The delivered message; unset for a lock tick.
+   * The delivery, as the queue describes it. Its `queueName` names the
+   * message's workflow and the queues the core sends to.
    */
-  message?: QueueMessage;
+  meta: QueueMeta;
   /**
    * The host's current time.
    */
@@ -1831,6 +1830,72 @@ export type EventsPage = {
    * writes.
    */
   snapshot?: EventLogSnapshot | null;
+};
+
+/**
+ * The optional World members that are not capabilities. Each is off when
+ * unset.
+ */
+export type Features = {
+  /**
+   * The `analytics.*` calls.
+   */
+  analytics?: boolean;
+  /**
+   * `events.createBatch`. Without it events are written one at a time
+   * with `events.create`.
+   */
+  createBatch?: boolean;
+  /**
+   * `runs.deleteDataMany`.
+   */
+  deleteData?: boolean;
+  /**
+   * `deployments.manifest`.
+   */
+  manifest?: boolean;
+  /**
+   * The furthest ahead the queue accepts a message, in milliseconds;
+   * later timers are reached in hops. `None` means no limit.
+   */
+  maxQueueDelayMs?: number | null;
+  /**
+   * Run IDs carry the region that created them.
+   */
+  regionalRunIds?: boolean;
+  /**
+   * `runs.setAttributes`.
+   */
+  setAttributes?: boolean;
+  /**
+   * The stream read calls.
+   */
+  streamRead?: boolean;
+  /**
+   * `usage.*`.
+   */
+  usage?: boolean;
+};
+
+/**
+ * A health check probe: the delivery answers it on the stream
+ * [`HealthCheckPayload::stream_name`] of the run
+ * [`HealthCheckPayload::stream_run_id`].
+ */
+export type HealthCheckPayload = {
+  /**
+   * Marks the message a health check.
+   */
+  __healthCheck: Marker;
+  /**
+   * Names the probe.
+   */
+  correlationId: string;
+  /**
+   * The run the prober is about to create, whose public key the answer
+   * carries.
+   */
+  probeRunId?: string | null;
 };
 
 /**
@@ -2551,11 +2616,28 @@ export type LockReleasedData = {
 };
 
 /**
- * A message that runs one of the World's lock ticks. It belongs to no run:
- * the host queues it on the queue the Workflow SDK's `getLockTickQueueName`
- * names and delivers it with `DeliveryStart.lockTick`.
+ * The input of `locks.tick`.
  */
-export type LockTickMessage = {
+export type LockTickParams = {
+  /**
+   * The deployment the tick runs on.
+   */
+  deploymentId: string;
+  /**
+   * The tick, as the World named it.
+   */
+  id: string;
+};
+
+/**
+ * A message that runs one of the World's lock ticks, sent on the lock tick
+ * queue. It belongs to no run.
+ */
+export type LockTickPayload = {
+  /**
+   * Marks the message a lock tick.
+   */
+  __lockTick: Marker;
   /**
    * The deployment the tick runs on.
    */
@@ -2593,6 +2675,8 @@ export type LockTickResult = {
    */
   next?: LockTickRef | null;
 };
+
+export type Marker = true;
 
 /**
  * A span of milliseconds.
@@ -2812,119 +2896,115 @@ export type ParentNotice = {
 export type Payload = Uint8Array;
 
 /**
- * A message to queue, and a delivery of one.
+ * `queue.queueBatch`'s input: messages for one queue.
  */
-export type QueueMessage = {
+export type QueueBatchInput = {
   /**
-   * Waits an orchestrator that wakes the run completes first, due or not.
+   * The messages, in order.
    */
-  completeWaits?: string[];
+  items: QueueBatchItem[];
   /**
-   * Facts about this delivery, which the World sets when it delivers the
-   * message and ignores when it queues one.
+   * The queue.
    */
-  delivery?: DeliveryInfo | null;
+  queueName: string;
+};
+
+/**
+ * One message of a [`QueueBatchInput`].
+ */
+export type QueueBatchItem = {
+  /**
+   * The message.
+   */
+  message: QueuePayload;
+  /**
+   * What the queue keeps outside it.
+   */
+  opts?: QueueOptions;
+};
+
+/**
+ * `queue.queue`'s input: a message and the queue to send it to.
+ */
+export type QueueInput = {
+  /**
+   * The message.
+   */
+  message: QueuePayload;
+  /**
+   * What the queue keeps outside the message.
+   */
+  opts?: QueueOptions;
+  /**
+   * The queue: the workflow's, or the lock tick queue.
+   */
+  queueName: string;
+};
+
+/**
+ * What a queue handler is told about the message it is handed: its `meta`.
+ */
+export type QueueMeta = {
+  /**
+   * The 1-based number of this delivery, not counting handoffs; zero when
+   * the World does not count.
+   */
+  attempt?: number;
+  /**
+   * When the message was queued, when the queue reports it.
+   */
+  createdAt?: Timestamp | null;
+  /**
+   * The 1-based number of this delivery, counting handoffs; zero when the
+   * World does not count.
+   */
+  deliveryCount?: number;
+  /**
+   * The deployment the message was addressed to, when the sender named
+   * one.
+   */
+  deploymentId?: string;
+  /**
+   * The message's ID, the same on every delivery of it.
+   */
+  messageId: string;
+  /**
+   * The queue the message was sent to.
+   */
+  queueName: string;
+};
+
+/**
+ * What the queue keeps outside a message.
+ */
+export type QueueOptions = {
+  /**
+   * How long to wait before delivering the message, in seconds.
+   */
+  delaySeconds?: number | null;
   /**
    * The deployment the message is addressed to.
    */
   deploymentId?: string;
   /**
-   * Re-routes of this message to its run's deployment so far.
-   */
-  deploymentMismatchRetryCount?: number;
-  /**
-   * A resume of a hook carried on an orchestrator message, as older
-   * producers send it: the orchestrator appends its `hook_received` when the
-   * log lacks it.
-   */
-  hookInput?: HookResumeInput | null;
-  /**
-   * Identifies retries of the same send to Worlds that deduplicate.
+   * Sends with one key, while the first message with it exists, store
+   * one message.
    */
   idempotencyKey?: string;
   /**
-   * The earliest time the message may be delivered.
+   * How long the message may live, redeliveries included, in seconds.
    */
-  notBefore?: Timestamp | null;
-  /**
-   * The queue to use; empty selects the World's default.
-   */
-  queueName?: string;
-  /**
-   * Marks an orchestrator a World queued after it lost the messages it held.
-   */
-  recovery?: boolean;
-  /**
-   * Recovery deliveries queued after this message's replay diverged.
-   */
-  replayDivergenceCount?: number;
-  /**
-   * How long the message may live, redeliveries included.
-   */
-  retention?: Millis | null;
-  /**
-   * The run's immutable identity, on a step message, so its delivery
-   * starts the step without reading the run.
-   */
-  runContext?: RunDispatchContext | null;
-  /**
-   * The run the message belongs to.
-   */
-  runId: RunId;
-  /**
-   * The run's creation data, on the run's first orchestrator message only.
-   * When the run's `run_created` never landed, the orchestrator creates
-   * the run from it with its `run_started`.
-   */
-  runInput?: RunInput | null;
+  retentionSeconds?: number | null;
   /**
    * The spec version of the message's run.
    */
-  runSpecVersion?: number;
-  /**
-   * The attempt a step message is queued for, when above 1.
-   */
-  stepAttempt?: number | null;
-  /**
-   * When the step was created, on its first attempt's message.
-   */
-  stepCreatedAt?: Timestamp | null;
-  /**
-   * The `step_created` event of a step message's step, which its
-   * delivery reads the input from when the message does not carry it.
-   */
-  stepCreatedEventId?: EventId | null;
-  /**
-   * The step a step message runs; `None` makes it an orchestrator message.
-   */
-  stepId?: StepId | null;
-  /**
-   * The step's input, on a step message of a run whose spec carries it
-   * when it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`].
-   */
-  stepInput?: StepDispatchInput | null;
-  /**
-   * The step's registered name, on a step message.
-   */
-  stepName?: string;
-  /**
-   * Marks a step message sent again by an orchestrator that could not tell
-   * whether the first was sent; its delivery reads the log before it runs.
-   */
-  stepResent?: boolean;
-  /**
-   * The trace context the message was sent in.
-   */
-  traceCarrier?: { [key: string]: string } | null;
-  /**
-   * Marks a timer message of a wait.
-   */
-  waitContinuation?: WaitContinuation | null;
-  /**
-   * The workflow of the run, so a World can route its messages.
-   */
-  workflowName: string;
+  specVersion?: number | null;
 };
+
+/**
+ * A queued message: a run's, a health check or a lock tick.
+ */
+export type QueuePayload = HealthCheckPayload | LockTickPayload | WorkflowInvokePayload;
 
 /**
  * The result of queueing one message.
@@ -3081,6 +3161,21 @@ export type Registry = {
    * Workflow names.
    */
   workflows: string[];
+};
+
+/**
+ * The recovery deliveries queued after a message's replay diverged.
+ */
+export type ReplayDivergence = {
+  /**
+   * How many recovery deliveries were queued.
+   */
+  count: number;
+  /**
+   * The event the replay diverged at; empty when the sender did not name
+   * it.
+   */
+  eventId?: string;
 };
 
 /**
@@ -3461,6 +3556,32 @@ export type RunsSetAttributesInput = {
  * An order by creation time.
  */
 export type SortOrder = "asc" | "desc";
+
+/**
+ * What a World Remote server answers `world.spec` with.
+ */
+export type Spec = {
+  /**
+   * The World's capabilities.
+   */
+  capabilities?: Capabilities;
+  /**
+   * The World's deployment when it answered.
+   */
+  deploymentId?: string;
+  /**
+   * The optional members the server serves.
+   */
+  features?: Features;
+  /**
+   * The RPC version the server speaks.
+   */
+  rpcVersion: number;
+  /**
+   * The spec version of the runs the World creates.
+   */
+  specVersion: number;
+};
 
 /**
  * A hook created with its run, which claims its token in the same write.
@@ -4009,11 +4130,11 @@ export type WaitContinuation = {
   /**
    * When this hop is due, before the wait is.
    */
-  hopAt?: Timestamp | null;
+  hopAtMs?: Timestamp | null;
   /**
-   * When the wait is due.
+   * When the wait is due, on an intermediate hop.
    */
-  resumeAt?: Timestamp | null;
+  resumeAtMs?: Timestamp | null;
 };
 
 /**
@@ -4040,6 +4161,92 @@ export type WaitId = string;
  * The state of a wait.
  */
 export type WaitStatus = "waiting" | "completed";
+
+/**
+ * A run's orchestrator or step message.
+ */
+export type WorkflowInvokePayload = {
+  /**
+   * Waits an orchestrator that wakes the run completes first, due or not.
+   */
+  completeWaits?: string[];
+  /**
+   * Re-routes of this message to its run's deployment so far.
+   */
+  deploymentMismatchRetryCount?: number;
+  /**
+   * A resume of a hook carried on an orchestrator message, as older
+   * producers send it: the orchestrator appends its `hook_received` when the
+   * log lacks it.
+   */
+  hookInput?: HookResumeInput | null;
+  /**
+   * Marks an orchestrator a World queued after it lost the messages it held.
+   */
+  recovery?: boolean;
+  /**
+   * The recovery deliveries queued after this message's replay diverged.
+   */
+  replayDivergence?: ReplayDivergence | null;
+  /**
+   * The run's immutable identity, on a step message, so its delivery
+   * starts the step without reading the run.
+   */
+  runContext?: RunDispatchContext | null;
+  /**
+   * The run the message belongs to.
+   */
+  runId: RunId;
+  /**
+   * The run's creation data, on the run's first orchestrator message only.
+   * When the run's `run_created` never landed, the orchestrator creates
+   * the run from it with its `run_started`.
+   */
+  runInput?: RunInput | null;
+  /**
+   * The spec version of the message's run.
+   */
+  runSpecVersion?: number;
+  /**
+   * The attempt a step message is queued for, when above 1.
+   */
+  stepAttempt?: number | null;
+  /**
+   * When the step was created, on its first attempt's message.
+   */
+  stepCreatedAt?: Timestamp | null;
+  /**
+   * The `step_created` event of a step message's step, which its
+   * delivery reads the input from when the message does not carry it.
+   */
+  stepCreatedEventId?: EventId | null;
+  /**
+   * The step a step message runs; `None` makes it an orchestrator message.
+   */
+  stepId?: StepId | null;
+  /**
+   * The step's input, on a step message of a run whose spec carries it
+   * when it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`].
+   */
+  stepInput?: StepDispatchInput | null;
+  /**
+   * The step's registered name, on a step message.
+   */
+  stepName?: string;
+  /**
+   * Marks a step message sent again by an orchestrator that could not tell
+   * whether the first was sent; its delivery reads the log before it runs.
+   */
+  stepResent?: boolean;
+  /**
+   * The trace context the message was sent in.
+   */
+  traceCarrier?: { [key: string]: string } | null;
+  /**
+   * Marks a timer message of a wait.
+   */
+  waitContinuation?: WaitContinuation | null;
+};
 
 /**
  * Where the workflow stopped.
@@ -4098,35 +4305,14 @@ export type WorldCall = {
   input: EventsCreateBatchInput;
   method: "events.createBatch";
 } | {
-  input: QueueMessage;
+  input: QueueInput;
   method: "queue.queue";
 } | {
-  input: {
-    /**
-     * The message's key: the tick and its grid point.
-     */
-    idempotencyKey: string;
-    /**
-     * When it is due.
-     */
-    notBefore: Timestamp;
-    /**
-     * The message.
-     */
-    tick: LockTickMessage;
-  };
-  method: "queue.lockTick";
-} | {
-  input: LockTickMessage;
-  method: "locks.tick";
-} | {
-  input: {
-    /**
-     * The messages.
-     */
-    items: QueueMessage[];
-  };
+  input: QueueBatchInput;
   method: "queue.queueBatch";
+} | {
+  input: LockTickParams;
+  method: "locks.tick";
 } | {
   input: {
     /**

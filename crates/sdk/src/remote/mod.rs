@@ -24,7 +24,8 @@ pub use client::{Config, RemoteWorld};
 #[cfg(all(test, feature = "server"))]
 pub(crate) use client::{End, StreamRead};
 
-use crate::wire::delivery::{self, FLOW_PREFIX, has_bearer};
+use crate::client::queue_prefix;
+use crate::wire::delivery::{self, has_bearer};
 use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime};
 
 /// Decides whether a request to the flow route comes from the server.
@@ -78,12 +79,12 @@ impl QueueHandler {
         if !authorized {
             return refuse(401, "unauthorized");
         }
-        let flow = match delivery::read_delivery(FLOW_PREFIX, &request) {
+        let flow = match delivery::read_delivery(&queue_prefix(), &request) {
             Ok(flow) => flow,
             Err((status, error)) => return refuse(status, &error),
         };
-        let outcome = delivery::run_delivery(&self.executor, flow).await;
-        let (status, body) = delivery::outcome_response(&outcome);
+        let result = delivery::run_delivery(&self.executor, flow).await;
+        let (status, body) = delivery::outcome_response(&result);
         delivery::respond(status, &body)
     }
 }

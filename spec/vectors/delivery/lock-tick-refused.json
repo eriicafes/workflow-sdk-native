@@ -4,9 +4,14 @@
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
-    "lockTick": {
+    "message": {
+      "__lockTick": true,
       "id": "q:db",
       "deploymentId": "dpl_a"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_$lock-ticks",
+      "messageId": "msg_tick"
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",

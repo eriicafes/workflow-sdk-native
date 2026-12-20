@@ -148,6 +148,6 @@ pub use api::{
 pub use client::{Client, Run, RunStatus, resume_hook, set_world, start};
 pub use error::{Error, fatal, retry_after};
 pub use registry::{Runners, StepEntry, Workflow};
-pub use runtime::{BoundExecutor, Delivery, Executor, Runtime};
+pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use workflow_native_core::protocol::worker::Limits;
 pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

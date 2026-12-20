@@ -6,15 +6,8 @@
     "protocolVersion": 0,
     "message": {
       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
       "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
       "stepName": "charge",
-      "delivery": {
-        "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105176
-      },
       "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000052",
       "stepCreatedAt": 1742984105176,
       "stepInput": {
@@ -26,6 +19,13 @@
         "startedAt": 1742984105126,
         "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
       }
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105176
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -55,26 +55,31 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                "stepName": "charge",
-                "stepCreatedAt": 1742984105176,
-                "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000052",
-                "stepInput": {
-                  "input": "ZGV2bFtbMV0sMTAwXQ=="
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9,
+                  "deploymentMismatchRetryCount": 1,
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "stepName": "charge",
+                  "stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000052",
+                  "stepCreatedAt": 1742984105176,
+                  "stepInput": {
+                    "input": "ZGV2bFtbMV0sMTAwXQ=="
+                  },
+                  "runContext": {
+                    "deploymentId": "dpl_a",
+                    "specVersion": 9,
+                    "startedAt": 1742984105126,
+                    "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                  }
                 },
-                "runContext": {
+                "opts": {
                   "deploymentId": "dpl_a",
-                  "specVersion": 9,
-                  "startedAt": 1742984105126,
-                  "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-                },
-                "notBefore": 1742984116076,
-                "deploymentId": "dpl_a",
-                "deploymentMismatchRetryCount": 1,
-                "runSpecVersion": 9,
-                "retention": 604800000
+                  "delaySeconds": 1,
+                  "retentionSeconds": 604800,
+                  "specVersion": 9
+                }
               }
             }
           }

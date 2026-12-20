@@ -5,14 +5,14 @@
   "start": {
     "protocolVersion": 0,
     "message": {
-      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
-      "delivery": {
-        "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105076
-      }
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -32,8 +32,10 @@
     },
     "capabilities": {
       "inBandFence": true,
-      "batch": true,
       "hookForceClaim": true
+    },
+    "features": {
+      "createBatch": true
     }
   },
   "script": [
@@ -241,10 +243,15 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
-                "workflowName": "refund",
-                "deploymentId": "dpl_1",
-                "runSpecVersion": 9
+                "queueName": "__wkf_workflow_refund",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
+                  "runSpecVersion": 9
+                },
+                "opts": {
+                  "deploymentId": "dpl_1",
+                  "specVersion": 9
+                }
               }
             }
           }

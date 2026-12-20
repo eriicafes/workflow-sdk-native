@@ -14,7 +14,10 @@ use crate::lock_tick::LockTickDelivery;
 use crate::orchestrator::OrchestratorDelivery;
 use crate::protocol::entities::Run;
 use crate::protocol::payload::Payload;
-use crate::protocol::queue::{QueueMessage, RunDispatchContext};
+use crate::protocol::queue::{
+    QueueInput, QueueOptions, QueuePayload, RunDispatchContext, WORKFLOW_QUEUE_PREFIX,
+    WorkflowInvokePayload, queue_prefix, queue_workflow_name, workflow_queue_name,
+};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput,
@@ -84,18 +87,26 @@ impl Delivery {
             (Machine::Done, retry(message))
         } else if refusal.is_some() {
             (Machine::Done, Action::Done(DeliveryOutcome::Ack))
-        } else if start.lock_tick.is_some() {
-            let (machine, action) = LockTickDelivery::start(start);
-            (Machine::LockTick(Box::new(machine)), action)
-        } else if start.message.step_id.is_none() {
-            match OrchestratorDelivery::start(start) {
-                Ok((machine, action)) => (Machine::Orchestrator(Box::new(machine)), action),
-                Err(message) => (Machine::Done, retry(message)),
-            }
         } else {
-            match StepDelivery::start(start) {
-                Ok((machine, action)) => (Machine::Step(Box::new(machine)), action),
-                Err(message) => (Machine::Done, retry(message)),
+            match start.message.clone() {
+                QueuePayload::LockTick(tick) => {
+                    let (machine, action) = LockTickDelivery::start(start, tick);
+                    (Machine::LockTick(Box::new(machine)), action)
+                }
+                QueuePayload::HealthCheck(_) => (
+                    Machine::Done,
+                    retry("the host answers health checks".to_owned()),
+                ),
+                QueuePayload::Invoke(message) if message.step_id.is_none() => {
+                    match OrchestratorDelivery::start(start, *message) {
+                        Ok((machine, action)) => (Machine::Orchestrator(Box::new(machine)), action),
+                        Err(message) => (Machine::Done, retry(message)),
+                    }
+                }
+                QueuePayload::Invoke(message) => match StepDelivery::start(start, *message) {
+                    Ok((machine, action)) => (Machine::Step(Box::new(machine)), action),
+                    Err(message) => (Machine::Done, retry(message)),
+                },
             }
         };
         let mut delivery = Delivery {
@@ -325,7 +336,7 @@ impl Delivery {
             }
             if let Machine::Orchestrator(orchestrator) = &mut self.machine {
                 // However the orchestrator ends, it first sends what it owes.
-                if let Some(owed) = orchestrator.owed_sends(outcome) {
+                if let Some(owed) = orchestrator.owed_sends(self.now, outcome) {
                     return self.enter(owed);
                 }
                 self.notify_parent = orchestrator.take_parent_notice();
@@ -380,15 +391,52 @@ pub(crate) fn call_failed(call: &str, error: &WorldError) -> String {
     format!("{call} failed{sentinel}: {}", error.message)
 }
 
-/// The orchestrator message that consumes what a step delivery recorded.
-pub(crate) fn wake_message(run: &crate::protocol::entities::Run) -> QueueMessage {
-    QueueMessage {
-        run_id: run.run_id.clone(),
-        workflow_name: run.workflow_name.clone(),
-        deployment_id: run.deployment_id.clone(),
-        run_spec_version: run.spec_version,
-        ..Default::default()
+/// The queue prefix of the delivery's queue, which the core's messages go
+/// under.
+pub(crate) fn delivery_prefix(start: &DeliveryStart) -> &str {
+    queue_prefix(&start.meta.queue_name).unwrap_or(WORKFLOW_QUEUE_PREFIX)
+}
+
+/// The workflow the delivery's queue belongs to.
+pub(crate) fn delivery_workflow(start: &DeliveryStart) -> &str {
+    queue_workflow_name(&start.meta.queue_name).unwrap_or_default()
+}
+
+/// A run message on the queue of `workflow_name`.
+pub(crate) fn run_queue_input(
+    prefix: &str,
+    workflow_name: &str,
+    message: WorkflowInvokePayload,
+    opts: QueueOptions,
+) -> QueueInput {
+    QueueInput {
+        queue_name: workflow_queue_name(prefix, workflow_name),
+        message: QueuePayload::Invoke(Box::new(message)),
+        opts,
     }
+}
+
+/// The delay of a message due at `at`, or `None` when it is due by `now`.
+pub(crate) fn delay_seconds(now: Timestamp, at: Timestamp) -> Option<f64> {
+    (at.0 > now.0).then(|| (at.0 - now.0) as f64 / 1000.0)
+}
+
+/// The orchestrator message that consumes what a step delivery recorded.
+pub(crate) fn wake_message(prefix: &str, run: &crate::protocol::entities::Run) -> QueueInput {
+    run_queue_input(
+        prefix,
+        &run.workflow_name,
+        WorkflowInvokePayload {
+            run_id: run.run_id.clone(),
+            run_spec_version: run.spec_version,
+            ..Default::default()
+        },
+        QueueOptions {
+            deployment_id: run.deployment_id.clone(),
+            spec_version: Some(run.spec_version).filter(|v| *v > 0),
+            ..Default::default()
+        },
+    )
 }
 
 /// Formats a time as JavaScript's `Date.prototype.toISOString` does.
@@ -484,10 +532,11 @@ pub(crate) fn run_context(run: &Run) -> RunDispatchContext {
 /// when either environment is unknown, and the message is acknowledged
 /// without a write.
 fn cross_environment(start: &DeliveryStart) -> Option<String> {
-    if start.lock_tick.is_some() || start.message.step_id.is_some() {
+    let message = start.invoke()?;
+    if message.step_id.is_some() {
         return None;
     }
-    let creator = &start.message.run_input.as_ref()?.environment;
+    let creator = &message.run_input.as_ref()?.environment;
     let current = &start.environment;
     if creator.is_empty() || current.is_empty() || creator == current {
         return None;
@@ -529,12 +578,14 @@ mod tests {
     fn step_start() -> DeliveryStart {
         DeliveryStart {
             protocol_version: crate::PROTOCOL_VERSION,
-            lock_tick: None,
-            message: QueueMessage {
+            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
                 run_id: crate::protocol::ids::RunId("wrun_1".into()),
-                workflow_name: "w".into(),
                 step_id: Some(crate::protocol::ids::StepId("step_1".into())),
                 step_name: "s".into(),
+                ..Default::default()
+            })),
+            meta: crate::protocol::queue::QueueMeta {
+                queue_name: "__wkf_workflow_w".into(),
                 ..Default::default()
             },
             now: Timestamp(0),
@@ -542,6 +593,7 @@ mod tests {
             deployment_id: String::new(),
             environment: String::new(),
             capabilities: Default::default(),
+            features: Default::default(),
             registry: Default::default(),
             limits: Default::default(),
         }

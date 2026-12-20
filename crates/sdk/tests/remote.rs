@@ -17,7 +17,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use workflow::remote::{self, Config, RemoteWorld};
 use workflow::server::{Middleware, Options, handler};
 use workflow::testing::TestWorld;
-use workflow::world::{BoxFuture, Delivery, DeliveryOutcome, Executor, Runtime, World};
+use workflow::world::{
+    BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime, World,
+};
 use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
@@ -152,7 +154,7 @@ async fn client_middleware_decides_who_is_served() {
     })
     .await
     .unwrap();
-    assert!(world.capabilities().batch);
+    assert!(world.features().create_batch);
     assert!(connect(&base, None).await.is_err());
 }
 
@@ -429,7 +431,7 @@ async fn the_client_handshakes_and_calls() {
     let world = connect(&base, Some(TOKEN.into())).await.unwrap();
     let local = TestWorld::new(Idle);
     assert_eq!(world.deployment_id(), local.deployment_id());
-    assert!(world.capabilities().batch);
+    assert!(world.features().create_batch);
     let missing = world
         .hook_by_token("tok_missing")
         .await
@@ -672,7 +674,12 @@ fn vectors(kind: &str) -> Vec<Json> {
 struct Idle;
 
 impl Executor for Idle {
-    fn execute<'a>(&'a self, _: &'a Runtime, _: Delivery) -> BoxFuture<'a, DeliveryOutcome> {
+    fn execute<'a>(
+        &'a self,
+        _: &'a Runtime,
+        _: QueuePayload,
+        _: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
         Box::pin(std::future::pending())
     }
 }

@@ -63,12 +63,11 @@ use workflow_native_protocol::entities::Hook;
 use workflow_native_protocol::event::{Event, EventKind, EventType, NewEvent};
 use workflow_native_protocol::ids::RunId;
 use workflow_native_protocol::payload::Payload;
-use workflow_native_protocol::queue::LockTickMessage;
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{
-    Capabilities, EventBatchResult, EventPage, EventResult, EventsCreateBatchInput,
-    EventsCreateInput, EventsCreateOptions, EventsListInput, LockTickRef, LockTickResult,
-    WorldCall, WorldError, WorldResult,
+    Active, Capabilities, EventBatchResult, EventPage, EventResult, EventsCreateBatchInput,
+    EventsCreateInput, EventsCreateOptions, EventsListInput, Features, LockTickParams, LockTickRef,
+    LockTickResult, WorldCall, WorldError, WorldResult,
 };
 
 pub use client::ClientOperation;
@@ -94,13 +93,33 @@ pub const MAX_QUEUE_DELAY: Millis = Millis(23 * 60 * 60 * 1000);
 /// declares them.
 pub fn capabilities() -> Capabilities {
     Capabilities {
+        hook_retention: Some(Active { active: true }),
+        atomic_start_hook: Some(Active { active: true }),
+        max_concurrency: true,
         in_band_fence: true,
-        batch: true,
-        deployment_affinity: true,
-        hook_retention: true,
-        hook_force_claim: true,
+        consumed_through: true,
+        batch_outcome_barrier: true,
+        rate_limits: true,
+        rate_events_in_batch: true,
+        locks: true,
         lock_ticks: true,
-        max_queue_delay: Some(MAX_QUEUE_DELAY),
+        resolved_hook_resume: true,
+        hook_force_claim: true,
+        deployment_affinity: true,
+        ..Capabilities::default()
+    }
+}
+
+/// The optional members Vercel's World has, besides the analytics and
+/// usage calls its client serves.
+pub fn features() -> Features {
+    Features {
+        set_attributes: true,
+        delete_data: true,
+        regional_run_ids: true,
+        create_batch: true,
+        max_queue_delay_ms: Some(MAX_QUEUE_DELAY.0),
+        ..Features::default()
     }
 }
 
@@ -377,7 +396,7 @@ enum Call {
     Get(RunId, String),
     Create(Box<EventsCreateInput>),
     Batch(EventsCreateBatchInput),
-    LockTick(LockTickMessage),
+    LockTick(LockTickParams),
     Stream {
         run_id: RunId,
         name: String,

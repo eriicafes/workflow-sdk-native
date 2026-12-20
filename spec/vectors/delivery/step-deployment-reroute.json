@@ -6,17 +6,17 @@
     "protocolVersion": 0,
     "message": {
       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
       "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
       "stepName": "charge",
-      "delivery": {
-        "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105176
-      },
       "stepAttempt": 2,
       "deploymentMismatchRetryCount": 1
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105176
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -85,16 +85,21 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                "stepName": "charge",
-                "stepAttempt": 2,
-                "notBefore": 1742984117076,
-                "deploymentId": "dpl_a",
-                "deploymentMismatchRetryCount": 2,
-                "runSpecVersion": 9,
-                "retention": 604800000
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9,
+                  "deploymentMismatchRetryCount": 2,
+                  "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                  "stepName": "charge",
+                  "stepAttempt": 2
+                },
+                "opts": {
+                  "deploymentId": "dpl_a",
+                  "delaySeconds": 2,
+                  "retentionSeconds": 604800,
+                  "specVersion": 9
+                }
               }
             }
           }

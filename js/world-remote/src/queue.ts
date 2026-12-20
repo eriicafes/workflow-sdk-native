@@ -1,7 +1,6 @@
 import type { Counter } from "@opentelemetry/api";
 import type { MessageId, World } from "@workflow/world";
-import { runCreation, type RunCreation } from "./events.js";
-import { base64Decode, base64Encode, durationNanoseconds, environment } from "./utils.js";
+import { base64Decode, base64Encode, environment } from "./utils.js";
 
 // queueHandler returns the route handler createQueueHandler returns, which
 // accepts only the deliveries authorize accepts.
@@ -56,69 +55,10 @@ export function queueHandler(
 	};
 }
 
-// queueInput returns the World's delivery for a message the Workflow SDK
-// queues, for a World that creates runs at specVersion. What the World has
-// no use for, such as the trace carrier and the resume's timing, is left out.
-export function queueInput(queueName: string, message: Parameters<World["queue"]>[1], options: Parameters<World["queue"]>[2], specVersion: number): Record<string, unknown> {
-	const fields = message as {
-		runId: string;
-		stepId?: string;
-		stepName?: string;
-		stepAttempt?: number;
-		stepResent?: boolean;
-		stepCreatedAt?: number;
-		recovery?: boolean;
-		completeWaits?: string[];
-		runSpecVersion?: number;
-		deploymentMismatchRetryCount?: number;
-		runInput?: RunCreation;
-	};
-	// The SDK names a queue after its workflow, which the World routes the
-	// delivery by. The World's own queue names are not the SDK's, so an SDK
-	// name is not passed on as one.
-	const sdk = sdkQueue(queueName);
-	const { runInput } = fields;
-	// A run's first message carries its creation and is stored once, keyed
-	// by the run. The run it creates is recorded at the World's spec version.
-	const runSpecVersion = runInput ? specVersion : (fields.runSpecVersion ?? options?.specVersion);
-	const idempotencyKey = options?.idempotencyKey ?? (runInput ? fields.runId : undefined);
-	return {
-		...(sdk ? (sdk.workflowName ? { workflowName: sdk.workflowName } : {}) : { queueName }),
-		runId: fields.runId,
-		// The whole message and its queue name, which the World stores and
-		// delivers back to the app's flow route unchanged.
-		sdkMessage: sdkMessageBytes(queueName, message),
-		...(fields.stepId ? { stepId: fields.stepId } : {}),
-		...(fields.stepName ? { stepName: fields.stepName } : {}),
-		...(fields.stepAttempt ? { stepAttempt: fields.stepAttempt } : {}),
-		...(fields.stepResent ? { stepResent: true } : {}),
-		// The SDK carries the step's creation time as epoch milliseconds.
-		...(typeof fields.stepCreatedAt === "number" && Number.isFinite(fields.stepCreatedAt) ? { stepCreatedAt: new Date(fields.stepCreatedAt) } : {}),
-		...(fields.recovery ? { recovery: true } : {}),
-		...(fields.deploymentMismatchRetryCount ? { deploymentMismatchRetryCount: fields.deploymentMismatchRetryCount } : {}),
-		...(fields.completeWaits?.length ? { completeWaits: fields.completeWaits } : {}),
-		...(runSpecVersion ? { runSpecVersion } : {}),
-		...(runInput ? { runInput: runCreation(fields.runId, runInput) } : {}),
-		...(idempotencyKey ? { idempotencyKey } : {}),
-		...(options?.deploymentId ? { deploymentId: options.deploymentId } : {}),
-		...(options?.delaySeconds ? { notBefore: new Date(Date.now() + options.delaySeconds * 1_000) } : {}),
-		...(options?.retentionSeconds ? { retention: durationNanoseconds(options.retentionSeconds * 1_000) } : {}),
-	};
-}
-
-// sdkQueue reads a Workflow SDK queue name, "__wkf_workflow_<name>" or
-// "__wkf_step_<name>", with an optional namespace as in
-// "__<namespace>_wkf_workflow_<name>". It returns the workflow a workflow
-// queue is for, and undefined for a name that is not the SDK's.
-function sdkQueue(queueName: string): { workflowName?: string } | undefined {
-	const match = /^__(?:[^_]+_)?wkf_(workflow|step)_(.+)$/.exec(queueName);
-	return match ? (match[1] === "workflow" ? { workflowName: match[2] } : {}) : undefined;
-}
-
-// sdkMessageBytes returns a queued message and its queue name as JSON, with
-// Uint8Array values as the Workflow SDK's local queue writes them.
-function sdkMessageBytes(queueName: string, message: unknown): Uint8Array {
-	return new TextEncoder().encode(JSON.stringify({ queueName, message }, typedJsonReplacer));
+// queueItem returns a queued message and its options as the queue calls
+// take them. The World stores the message and delivers it back unchanged.
+export function queueItem(message: Parameters<World["queue"]>[1], opts: Parameters<World["queue"]>[2]): Record<string, unknown> {
+	return opts && Object.keys(opts).length > 0 ? { message, opts } : { message };
 }
 
 // typedJsonReplacer writes a Uint8Array as {"__type":"Uint8Array","data":

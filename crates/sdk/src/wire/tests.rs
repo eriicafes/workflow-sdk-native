@@ -10,9 +10,8 @@ use ciborium::value::Value;
 use serde_json::Value as Json;
 use workflow_native_core::protocol::entities::Run;
 use workflow_native_core::protocol::event::{Event, EventKind};
+use workflow_native_core::protocol::queue::QueueHandlerResult;
 use workflow_native_core::protocol::status::Status;
-use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::worker::DeliveryOutcome;
 use workflow_native_core::protocol::world::WorldErrorCode;
 
 use super::delivery::{has_bearer, outcome_response, read_delivery};
@@ -37,7 +36,7 @@ fn wire_vectors() {
         );
         count += 1;
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 9);
 }
 
 #[test]
@@ -88,7 +87,7 @@ fn error_vectors() {
             same(&serde_json::json!({ "error": vector["error"] }), &decoded),
             "{name}"
         );
-        let error = wire::world_error_of(wire::get(&decoded, "error").unwrap());
+        let error = wire::world_error_from(wire::get(&decoded, "error").unwrap());
         let expect = &vector["expect"];
         assert_eq!(
             u64::from(wire::status(&error)),
@@ -207,7 +206,10 @@ fn delivery_vectors() {
     .unwrap();
     let expect = &vector["expect"];
     assert!(
-        same(&expect["message"], &delivery.message),
+        same(
+            &expect["message"],
+            &super::delivery::revive(delivery.message.clone())
+        ),
         "{:?}",
         delivery.message
     );
@@ -225,16 +227,11 @@ fn delivery_vectors() {
     );
     for outcome in vector["outcomes"].as_array().unwrap() {
         let result = if outcome["throws"] == Json::Bool(true) {
-            DeliveryOutcome::Retry {
-                message: "the handler threw".into(),
-            }
+            Err(crate::Error::new("the handler threw"))
         } else {
-            match outcome["handler"]["timeoutSeconds"].as_u64() {
-                Some(seconds) => DeliveryOutcome::Redeliver {
-                    after: Millis(seconds * 1000),
-                },
-                None => DeliveryOutcome::Ack,
-            }
+            Ok(QueueHandlerResult {
+                timeout_seconds: outcome["handler"]["timeoutSeconds"].as_f64(),
+            })
         };
         let (status, body) = outcome_response(&result);
         assert_eq!(u64::from(status), outcome["status"].as_u64().unwrap());
@@ -308,7 +305,7 @@ fn errors_name_their_sentinels_in_table_order() {
     let value = wire::rpc_error(&failure);
     assert_eq!(wire::text(&value, "sentinel"), Some("usage_read_failed"));
     assert_eq!(wire::text(&value, "code"), Some("internal"));
-    let read = wire::world_error_of(&value);
+    let read = wire::world_error_from(&value);
     assert_eq!(read.sentinel, "usage_read_failed");
 }
 
@@ -432,34 +429,36 @@ fn directory() -> PathBuf {
 }
 
 #[test]
-fn sdk_messages_round_trip() {
+fn queue_messages_round_trip() {
     use std::collections::BTreeMap;
     use workflow_native_core::protocol::entities::StartHook;
     use workflow_native_core::protocol::payload::Payload as Bytes;
-    use workflow_native_core::protocol::queue::{QueueMessage, RunInput, WaitContinuation};
+    use workflow_native_core::protocol::queue::{
+        QueuePayload, ReplayDivergence, RunInput, WaitContinuation, WorkflowInvokePayload,
+    };
     use workflow_native_core::protocol::time::Timestamp;
-    use workflow_native_world_vercel::queue::Payload;
 
     let queue = "__wkf_workflow_order";
-    let message = QueueMessage {
+    let message = QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
         run_id: "wrun_1".into(),
-        workflow_name: "order".into(),
-        queue_name: queue.into(),
         step_id: Some("step_1".into()),
         step_name: "charge".into(),
         step_attempt: Some(2),
         step_resent: true,
         step_created_at: Some(Timestamp(1_700_000_000_123)),
         deployment_mismatch_retry_count: 1,
-        replay_divergence_count: 3,
+        replay_divergence: Some(ReplayDivergence {
+            event_id: String::new(),
+            count: 3,
+        }),
         run_spec_version: 9,
         complete_waits: vec!["wait_1".into()],
         recovery: true,
         wait_continuation: Some(WaitContinuation {
             correlation_id: "wait_2".into(),
             attempt: 1,
-            resume_at: Some(Timestamp(1_700_000_001_000)),
-            hop_at: None,
+            resume_at_ms: Some(Timestamp(1_700_000_001_000)),
+            hop_at_ms: None,
         }),
         run_input: Some(RunInput {
             input: Bytes(b"input".to_vec()),
@@ -478,11 +477,9 @@ fn sdk_messages_round_trip() {
         }),
         trace_carrier: Some(BTreeMap::from([("traceparent".into(), "00-1".into())])),
         ..Default::default()
-    };
-    let json = super::delivery::encode_sdk(Payload::Invoke(Box::new(message.clone())), queue);
-    assert_eq!(json, vector("sdk-message.json")["message"], "{json}");
-    let Ok(Payload::Invoke(decoded)) = super::delivery::decode_sdk(queue, json) else {
-        panic!("the message does not decode");
-    };
-    assert_eq!(*decoded, message);
+    }));
+    let json = super::delivery::encode_message(&message, queue);
+    assert_eq!(json, vector("queue-message.json")["message"], "{json}");
+    let decoded = super::delivery::decode_message(queue, json).unwrap();
+    assert_eq!(decoded, message);
 }

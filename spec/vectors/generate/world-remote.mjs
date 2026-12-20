@@ -111,6 +111,38 @@ const WIRE = [
     },
   },
   {
+    file: 'wire-queue',
+    name: 'a queue request, its message and options passed through',
+    value: {
+      method: 'queue.queue',
+      input: {
+        queueName: '__wkf_workflow_order',
+        message: {
+          runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX',
+          runSpecVersion: 9,
+          runInput: { input: bytes('devl[[1]]'), deploymentId: 'dpl_a', workflowName: 'order', specVersion: 9 },
+        },
+        opts: { deploymentId: 'dpl_a', specVersion: 9 },
+      },
+      rpcVersion: 1,
+    },
+  },
+  {
+    file: 'wire-lock-tick',
+    name: 'a lock tick request',
+    value: { method: 'locks.tick', input: { id: 'tick_order', deploymentId: 'dpl_a' }, rpcVersion: 1 },
+  },
+  {
+    file: 'wire-lock-tick-result',
+    name: 'a lock tick that hands a slot over and names the next tick',
+    value: {
+      output: {
+        lockHandoffs: [{ runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX', correlationId: 'lock_a', fencingToken: 2, workflowName: 'order', deploymentId: 'dpl_a' }],
+        next: { id: 'tick_order', at: time('2025-03-26T10:15:10.000Z') },
+      },
+    },
+  },
+  {
     file: 'wire-error',
     name: 'an error with details and another error in its chain',
     value: {
@@ -282,13 +314,13 @@ vector('delivery', {
     { throws: true, status: 500 },
   ],
 });
-// The SDK message of a run's delivery, as the Workflow SDK writes it: byte
-// values as Uint8Array markers and the start hook's date as JSON.stringify
-// writes a Date.
+// A run's message as a flow route receives it, as the Workflow SDK's JSON
+// transport writes it: byte values as Uint8Array markers and the start hook's
+// date as JSON.stringify writes a Date.
 const uint8Array = (text) => ({ __type: 'Uint8Array', data: Buffer.from(text, 'utf8').toString('base64') });
-vector('sdk-message', {
-  name: 'the SDK message of a delivery with every field a runtime reads',
-  kind: 'sdkMessage',
+vector('queue-message', {
+  name: 'a run message with every field a runtime reads, as a flow route receives it',
+  kind: 'queueMessage',
   queueName: '__wkf_workflow_order',
   message: JSON.parse(
     JSON.stringify({
@@ -350,16 +382,8 @@ vector('script-handshake', {
         specVersion: any,
         deploymentId: { $capture: 'deployment' },
         capabilities: any,
-        features: {
-          analytics: any,
-          usage: any,
-          setAttributes: any,
-          deleteData: any,
-          regionalRunIds: any,
-          manifest: any,
-          streamRead: any,
-          maxQueueDelayMs: any,
-        },
+        // A Spec leaves out the features that are off.
+        features: any,
       },
     },
     { call: { method: 'world.deploymentId' }, output: { $var: 'deployment' } },

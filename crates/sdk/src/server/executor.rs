@@ -3,14 +3,12 @@
 
 use std::sync::Arc;
 
-use workflow_native_core::protocol::queue::DeliveryInfo;
-use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::worker::DeliveryOutcome;
-use workflow_native_world_vercel::queue::{self as vqs, Payload};
+use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
 
-use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, encode_sdk, queue_name_of};
+use crate::Error;
+use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, encode_message};
 use crate::wire::{self};
-use crate::world::{BoxFuture, Delivery, Executor, Runtime};
+use crate::world::{BoxFuture, Executor, Runtime};
 
 /// The flow route of the app that runs a deployment.
 ///
@@ -90,93 +88,70 @@ impl RemoteExecutor {
         self
     }
 
-    /// Posts a delivery and reads its outcome from the route's answer.
-    async fn post(&self, delivery: Delivery) -> DeliveryOutcome {
-        let Delivery { message, lock_tick } = delivery;
-        let info = message.delivery.clone().unwrap_or(DeliveryInfo {
-            message_id: String::new(),
-            attempt: 1,
-            delivery_count: 1,
-            created_at: None,
-        });
-        let deployment_id = message.deployment_id.clone();
-        let (queue_name, payload) = match lock_tick {
-            Some(tick) => (vqs::lock_tick_queue_name(""), Payload::LockTick(tick)),
-            None => {
-                let mut message = message;
-                message.delivery = None;
-                (queue_name_of(&message), Payload::Invoke(Box::new(message)))
-            }
-        };
-        let body = wire::json_text(&encode_sdk(payload, &queue_name));
-        let url = match self.flow_url.flow_url(&deployment_id) {
-            Ok(url) => url,
-            Err(error) => {
-                return DeliveryOutcome::Retry {
-                    message: format!("no flow route for deployment {deployment_id:?}: {error}"),
-                };
-            }
-        };
+    /// Posts a message and reads the result from the route's answer.
+    async fn post(
+        &self,
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> Result<QueueHandlerResult, Error> {
+        let deployment_id = &meta.deployment_id;
+        let body = wire::json_text(&encode_message(&message, &meta.queue_name));
+        let url = self.flow_url.flow_url(deployment_id).map_err(|error| {
+            Error::new(format!(
+                "no flow route for deployment {deployment_id:?}: {error}"
+            ))
+        })?;
         let mut request = self
             .http
             .post(url)
             .headers(self.headers.clone())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .header("x-vqs-queue-name", &queue_name)
-            .header("x-vqs-message-id", &info.message_id)
-            .header("x-vqs-message-attempt", info.attempt.max(1).to_string())
+            .header("x-vqs-queue-name", &meta.queue_name)
+            .header("x-vqs-message-id", &meta.message_id)
+            .header("x-vqs-message-attempt", meta.attempt.max(1).to_string())
             .body(body);
-        if info.delivery_count > 0 {
+        if meta.delivery_count > 0 {
             request = request.header(
                 "x-vqs-message-delivery-count",
-                info.delivery_count.to_string(),
+                meta.delivery_count.to_string(),
             );
         }
-        if let Some(at) = info.created_at {
+        if let Some(at) = meta.created_at {
             request = request.header("x-vqs-message-created-at", wire::format_iso(at.0));
         }
         if let Some(token) = &self.token {
             request = request.bearer_auth(token);
         }
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(error) => {
-                return DeliveryOutcome::Retry {
-                    message: format!("the flow route did not answer: {error}"),
-                };
-            }
-        };
+        let response = request
+            .send()
+            .await
+            .map_err(|error| Error::new(format!("the flow route did not answer: {error}")))?;
         let status = response.status();
         if status == http::StatusCode::UNAUTHORIZED {
-            return DeliveryOutcome::Retry {
-                message: "the flow route refused the token".into(),
-            };
+            return Err(Error::new("the flow route refused the token"));
         }
         if !status.is_success() {
-            return DeliveryOutcome::Retry {
-                message: format!("the flow route answered {status}"),
-            };
+            return Err(Error::new(format!("the flow route answered {status}")));
         }
         let body = response.bytes().await.unwrap_or_default();
         let seconds = serde_json::from_slice::<serde_json::Value>(&body)
             .ok()
-            .and_then(|json| json.get("timeoutSeconds")?.as_f64());
-        match seconds {
-            Some(seconds) if seconds >= 0.0 => DeliveryOutcome::Redeliver {
-                after: Millis((seconds.min(MAX_REDELIVERY_SECONDS as f64) * 1000.0) as u64),
-            },
-            _ => DeliveryOutcome::Ack,
-        }
+            .and_then(|json| json.get("timeoutSeconds")?.as_f64())
+            .filter(|seconds| *seconds >= 0.0);
+        Ok(QueueHandlerResult {
+            timeout_seconds: seconds.map(|seconds| seconds.min(MAX_REDELIVERY_SECONDS as f64)),
+        })
     }
 }
 
 impl Executor for RemoteExecutor {
-    /// Posts the delivery to the app. It does not use `runtime`.
+    /// Posts the message to the app. It does not use `runtime`.
     fn execute<'a>(
         &'a self,
         _runtime: &'a Runtime,
-        delivery: Delivery,
-    ) -> BoxFuture<'a, DeliveryOutcome> {
-        Box::pin(self.post(delivery))
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
+        Box::pin(self.post(message, meta))
     }
 }

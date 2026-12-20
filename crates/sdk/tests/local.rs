@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use workflow::local::LocalWorld;
-use workflow::world::{BoxFuture, Delivery, DeliveryOutcome, Executor, Runtime};
+use workflow::world::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
 use workflow::{Client, RunStatus, Runners, step, workflow};
 
 #[step]
@@ -100,7 +100,7 @@ async fn client_calls_read_the_data_directory() {
     };
     assert_eq!(page.data.len(), 1);
     assert_eq!(page.data[0].run_id.as_str(), run.id());
-    assert!(world.client_features().analytics);
+    assert!(world.features().analytics);
 
     // A read that waits sees a chunk written while it waits.
     let read = StreamsGetChunksInput {
@@ -143,7 +143,12 @@ fn data_dir(name: &str) -> PathBuf {
 struct Idle;
 
 impl Executor for Idle {
-    fn execute<'a>(&'a self, _: &'a Runtime, _: Delivery) -> BoxFuture<'a, DeliveryOutcome> {
+    fn execute<'a>(
+        &'a self,
+        _: &'a Runtime,
+        _: QueuePayload,
+        _: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
         Box::pin(std::future::pending())
     }
 }

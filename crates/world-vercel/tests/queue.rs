@@ -7,8 +7,9 @@ use workflow_native_protocol::entities::StartHook;
 use workflow_native_protocol::ids::{RunId, StepId};
 use workflow_native_protocol::payload::Payload as Bytes;
 use workflow_native_protocol::queue::{
-    LockTickMessage, QueueMessage, QueueResult, RunDispatchContext, RunInput, StepDispatchInput,
-    WaitContinuation,
+    HealthCheckPayload, LockTickPayload, QueueInput, QueueOptions, QueuePayload, QueueResult,
+    ReplayDivergence, RunDispatchContext, RunInput, StepDispatchInput, WaitContinuation,
+    WorkflowInvokePayload, lock_tick_queue_name, queue_workflow_name, workflow_queue_name,
 };
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_world_vercel::queue::*;
@@ -19,27 +20,31 @@ const RUN: &str = "wrun_41ARZ3NDEK0GV4RRFFQ69G5FAV";
 
 #[test]
 fn names() {
-    assert_eq!(queue_name("sum", ""), "__wkf_workflow_sum");
-    assert_eq!(queue_name("sum", "acme"), "__acme_wkf_workflow_sum");
-    assert_eq!(lock_tick_queue_name(""), "__wkf_workflow_$lock-ticks");
+    assert_eq!(
+        lock_tick_queue_name("__acme_wkf_workflow_sum"),
+        "__acme_wkf_workflow_$lock-ticks"
+    );
     assert_eq!(
         topic("__wkf_workflow_$lock-ticks"),
         "__wkf_workflow_-lock-ticks"
     );
     assert_eq!(topic("__wkf_workflow_a/b.c"), "__wkf_workflow_a-b-c");
-    assert_eq!(workflow_name("__wkf_workflow_sum"), Some("sum"));
-    assert_eq!(workflow_name("__acme_wkf_workflow_sum"), Some("sum"));
-    assert_eq!(workflow_name("__wkf_workflow_$lock-ticks"), None);
-    assert_eq!(workflow_name("__Acme_wkf_workflow_sum"), None);
-    assert_eq!(workflow_name("__wkf_step_sum"), None);
+    assert_eq!(queue_workflow_name("__wkf_workflow_sum"), Some("sum"));
+    assert_eq!(queue_workflow_name("__acme_wkf_workflow_sum"), Some("sum"));
+    assert_eq!(queue_workflow_name("__wkf_workflow_$lock-ticks"), None);
+    assert_eq!(queue_workflow_name("__Acme_wkf_workflow_sum"), None);
+    assert_eq!(queue_workflow_name("__wkf_step_sum"), None);
     assert!(is_lock_tick_queue("__acme_wkf_workflow_$lock-ticks"));
+    assert!(is_flow_queue(&workflow_queue_name(
+        "__acme_wkf_workflow_",
+        "sum"
+    )));
 }
 
 #[test]
 fn step_message_encodes_as_cbor_x() {
-    let message = QueueMessage {
+    let message = WorkflowInvokePayload {
         run_id: RunId(RUN.into()),
-        workflow_name: "sum".into(),
         step_id: Some(StepId("step_1".into())),
         step_name: "add".into(),
         step_input: Some(StepDispatchInput {
@@ -51,12 +56,10 @@ fn step_message_encodes_as_cbor_x() {
             started_at: Some(NOW),
             root_run_id: RUN.into(),
         }),
-        deployment_id: "dpl_1".into(),
-        idempotency_key: "key".into(),
-        ..QueueMessage::default()
+        ..WorkflowInvokePayload::default()
     };
     let envelope = Envelope {
-        payload: Payload::Invoke(Box::new(message.clone())),
+        payload: QueuePayload::Invoke(Box::new(message.clone())),
         queue_name: "__wkf_workflow_sum".into(),
         deployment_id: Some("dpl_1".into()),
     };
@@ -65,33 +68,24 @@ fn step_message_encodes_as_cbor_x() {
         "b90003677061796c6f6164b900056572756e4964781f7772756e5f343141525a334e44454b304756345252464651363947354641566673746570496466737465705f3168737465704e616d65636164646973746570496e707574b9000165696e707574d840430102036a72756e436f6e74657874b900046c6465706c6f796d656e7449646564706c5f316b7370656356657273696f6e0969737461727465644174fb42795d1f2cc7400069726f6f7452756e4964781f7772756e5f343141525a334e44454b304756345252464651363947354641566971756575654e616d65725f5f776b665f776f726b666c6f775f73756d6c6465706c6f796d656e7449646564706c5f31"
     );
     let decoded = Envelope::decode(&envelope.encode()).unwrap();
-    let Payload::Invoke(read) = decoded.payload else {
+    let QueuePayload::Invoke(read) = decoded.payload else {
         panic!("a run's message");
     };
-    assert_eq!(
-        *read,
-        QueueMessage {
-            queue_name: "__wkf_workflow_sum".into(),
-            deployment_id: String::new(),
-            idempotency_key: String::new(),
-            ..message
-        }
-    );
+    assert_eq!(*read, message);
     assert_eq!(decoded.deployment_id.as_deref(), Some("dpl_1"));
 }
 
 #[test]
 fn first_message_encodes_as_cbor_x() {
-    let message = QueueMessage {
+    let message = WorkflowInvokePayload {
         run_id: RunId(RUN.into()),
-        workflow_name: "sum".into(),
         run_spec_version: 9,
         complete_waits: vec!["wait_1".into()],
         wait_continuation: Some(WaitContinuation {
             correlation_id: "wait_1".into(),
             attempt: 2,
-            resume_at: Some(NOW),
-            hop_at: Some(Timestamp(1_742_980_000_000)),
+            resume_at_ms: Some(NOW),
+            hop_at_ms: Some(Timestamp(1_742_980_000_000)),
         }),
         run_input: Some(RunInput {
             input: Bytes(vec![100, 101]),
@@ -107,38 +101,34 @@ fn first_message_encodes_as_cbor_x() {
             ..RunInput::default()
         }),
         trace_carrier: Some([("traceparent".to_owned(), "00-1-2-01".to_owned())].into()),
-        replay_divergence_count: 2,
-        not_before: Some(NOW),
-        ..QueueMessage::default()
+        replay_divergence: Some(ReplayDivergence {
+            event_id: String::new(),
+            count: 2,
+        }),
+        ..WorkflowInvokePayload::default()
     };
     let envelope = Envelope {
-        payload: Payload::Invoke(Box::new(message.clone())),
+        payload: QueuePayload::Invoke(Box::new(message.clone())),
         queue_name: "__wkf_workflow_sum".into(),
         deployment_id: None,
     };
     assert_eq!(
         hex(&envelope.encode()),
-        "b90002677061796c6f6164b900076572756e4964781f7772756e5f343141525a334e44454b304756345252464651363947354641566e72756e5370656356657273696f6e096d636f6d706c65746557616974738166776169745f317077616974436f6e74696e756174696f6eb900046d636f7272656c6174696f6e496466776169745f3167617474656d7074026a726573756d6541744d73fb42795d1f2cc7400067686f7041744d73fb42795d1b429000006872756e496e707574b9000565696e707574d8404264656c6465706c6f796d656e7449646564706c5f316c776f726b666c6f774e616d656373756d6b7370656356657273696f6e09697374617274486f6f6bb9000365746f6b656e63746f6b73746f6b656e526574656e74696f6e556e74696cc11a67e3d3a9686d65746164617461d84041096c747261636543617272696572b900016b7472616365706172656e746930302d312d322d3031707265706c6179446976657267656e6365b90002676576656e7449646065636f756e74026971756575654e616d65725f5f776b665f776f726b666c6f775f73756d"
+        "b90002677061796c6f6164b900076572756e4964781f7772756e5f343141525a334e44454b304756345252464651363947354641566e72756e5370656356657273696f6e096c747261636543617272696572b900016b7472616365706172656e746930302d312d322d3031707265706c6179446976657267656e6365b90002676576656e7449646065636f756e74027077616974436f6e74696e756174696f6eb900046d636f7272656c6174696f6e496466776169745f3167617474656d7074026a726573756d6541744d73fb42795d1f2cc7400067686f7041744d73fb42795d1b429000006d636f6d706c65746557616974738166776169745f316872756e496e707574b9000565696e707574d8404264656c6465706c6f796d656e7449646564706c5f316c776f726b666c6f774e616d656373756d6b7370656356657273696f6e09697374617274486f6f6bb9000365746f6b656e63746f6b73746f6b656e526574656e74696f6e556e74696cc11a67e3d3a9686d65746164617461d84041096971756575654e616d65725f5f776b665f776f726b666c6f775f73756d"
     );
-    let Payload::Invoke(read) = Envelope::decode(&envelope.encode()).unwrap().payload else {
+    let QueuePayload::Invoke(read) = Envelope::decode(&envelope.encode()).unwrap().payload else {
         panic!("a run's message");
     };
-    assert_eq!(
-        *read,
-        QueueMessage {
-            queue_name: "__wkf_workflow_sum".into(),
-            not_before: None,
-            ..message
-        }
-    );
+    assert_eq!(*read, message);
 }
 
 #[test]
 fn lock_ticks_and_health_checks_encode_as_cbor_x() {
     let tick = Envelope {
-        payload: Payload::LockTick(LockTickMessage {
+        payload: QueuePayload::LockTick(LockTickPayload {
             id: "lock:a".into(),
             deployment_id: "dpl_1".into(),
+            ..LockTickPayload::default()
         }),
         queue_name: "__wkf_workflow_$lock-ticks".into(),
         deployment_id: Some("dpl_1".into()),
@@ -149,9 +139,10 @@ fn lock_ticks_and_health_checks_encode_as_cbor_x() {
     );
     assert_eq!(Envelope::decode(&tick.encode()).unwrap(), tick);
     let check = Envelope {
-        payload: Payload::HealthCheck(HealthCheck {
+        payload: QueuePayload::HealthCheck(HealthCheckPayload {
             correlation_id: "c1".into(),
             probe_run_id: Some("wrun_1".into()),
+            ..HealthCheckPayload::default()
         }),
         queue_name: "__wkf_workflow_health_check".into(),
         deployment_id: None,
@@ -167,43 +158,47 @@ fn lock_ticks_and_health_checks_encode_as_cbor_x() {
 fn json_messages_decode() {
     // The SDK's JSON transport, of runs before spec 3.
     let body = br#"{"payload":{"runId":"wrun_1","requestedAt":"2025-03-26T10:15:05.076Z","runSpecVersion":2},"queueName":"__wkf_workflow_sum"}"#;
-    let Payload::Invoke(message) = Envelope::decode(body).unwrap().payload else {
+    let envelope = Envelope::decode(body).unwrap();
+    assert_eq!(queue_workflow_name(&envelope.queue_name), Some("sum"));
+    let QueuePayload::Invoke(message) = envelope.payload else {
         panic!("a run's message");
     };
     assert_eq!(message.run_id.as_str(), "wrun_1");
-    assert_eq!(message.workflow_name, "sum");
     assert_eq!(message.run_spec_version, 2);
 }
 
 #[test]
 fn concurrency_keys() {
     let queue = "__wkf_workflow_sum";
-    let orchestrator = |spec| QueueMessage {
+    let orchestrator = |spec| WorkflowInvokePayload {
         run_id: RunId(RUN.into()),
         run_spec_version: spec,
-        ..QueueMessage::default()
+        ..WorkflowInvokePayload::default()
     };
-    let key = |message: QueueMessage| concurrency_key(queue, &Payload::Invoke(Box::new(message)));
+    let key = |message: WorkflowInvokePayload| {
+        concurrency_key(queue, &QueuePayload::Invoke(Box::new(message)))
+    };
     assert_eq!(key(orchestrator(9)).as_deref(), Some(RUN));
     assert_eq!(key(orchestrator(8)), None);
     assert_eq!(key(orchestrator(0)), None);
-    let step = QueueMessage {
+    let step = WorkflowInvokePayload {
         step_id: Some(StepId("step_1".into())),
         ..orchestrator(9)
     };
     assert_eq!(key(step), None);
-    let hop = QueueMessage {
+    let hop = WorkflowInvokePayload {
         wait_continuation: Some(WaitContinuation {
             correlation_id: "wait_1".into(),
-            resume_at: Some(NOW),
+            resume_at_ms: Some(NOW),
             ..WaitContinuation::default()
         }),
         ..orchestrator(9)
     };
     assert_eq!(key(hop), None);
-    let tick = Payload::LockTick(LockTickMessage {
+    let tick = QueuePayload::LockTick(LockTickPayload {
         id: "t".into(),
         deployment_id: "d".into(),
+        ..LockTickPayload::default()
     });
     assert_eq!(
         concurrency_key("__wkf_workflow_$lock-ticks", &tick).as_deref(),
@@ -215,26 +210,19 @@ fn concurrency_keys() {
 #[test]
 fn lifetimes() {
     // resolveMessageLifetime.
-    assert_eq!(lifetime(Millis(0), None, MAX_DELAY_SECONDS), (0, None));
-    assert_eq!(lifetime(Millis(1_200), None, MAX_DELAY_SECONDS), (2, None));
+    assert_eq!(lifetime(0.0, None, MAX_DELAY_SECONDS), (0, None));
+    assert_eq!(lifetime(1.2, None, MAX_DELAY_SECONDS), (2, None));
     assert_eq!(
-        lifetime(Millis(48 * 3_600_000), None, MAX_DELAY_SECONDS),
+        lifetime(48.0 * 3600.0, None, MAX_DELAY_SECONDS),
         (MAX_DELAY_SECONDS, None)
     );
+    assert_eq!(lifetime(5.0, Some(1.0), MAX_DELAY_SECONDS), (0, Some(60)));
     assert_eq!(
-        lifetime(Millis(5_000), Some(Millis(1_000)), MAX_DELAY_SECONDS),
-        (0, Some(60))
-    );
-    assert_eq!(
-        lifetime(
-            Millis(10 * 3_600_000),
-            Some(Millis(5 * 3_600_000)),
-            MAX_DELAY_SECONDS
-        ),
+        lifetime(10.0 * 3600.0, Some(5.0 * 3600.0), MAX_DELAY_SECONDS),
         (4 * 3600, Some(5 * 3600))
     );
     assert_eq!(
-        lifetime(Millis(0), Some(Millis(30 * 86_400_000)), MAX_DELAY_SECONDS),
+        lifetime(0.0, Some(30.0 * 86_400.0), MAX_DELAY_SECONDS),
         (0, Some(7 * 86_400))
     );
 }
@@ -266,16 +254,15 @@ fn rotations() {
         rotation(&delivery(NOW.0, 9_900), NOW),
         Some("handoff-bound")
     );
-    let continued = continuation(&QueueMessage {
+    let continued = continuation(&WorkflowInvokePayload {
         run_id: RunId(RUN.into()),
-        workflow_name: "sum".into(),
         recovery: true,
         complete_waits: vec!["wait_1".into()],
         run_input: Some(RunInput {
             spec_version: 9,
             ..RunInput::default()
         }),
-        ..QueueMessage::default()
+        ..WorkflowInvokePayload::default()
     })
     .unwrap();
     assert_eq!(continued.run_spec_version, 9);
@@ -286,15 +273,20 @@ fn rotations() {
 #[test]
 fn sends() {
     let queue = queue(Route::Direct);
-    let message = QueueMessage {
-        run_id: RunId(RUN.into()),
-        workflow_name: "sum".into(),
-        step_id: Some(StepId("step_1".into())),
-        idempotency_key: "step_1".into(),
-        not_before: Some(Timestamp(NOW.0 + 1_500)),
-        ..QueueMessage::default()
+    let message = QueueInput {
+        queue_name: "__wkf_workflow_sum".into(),
+        message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+            run_id: RunId(RUN.into()),
+            step_id: Some(StepId("step_1".into())),
+            ..WorkflowInvokePayload::default()
+        })),
+        opts: QueueOptions {
+            idempotency_key: "step_1".into(),
+            delay_seconds: Some(1.5),
+            ..QueueOptions::default()
+        },
     };
-    let outgoing = queue.message(&message, NOW);
+    let outgoing = queue.message(&message);
     assert_eq!(outgoing.region, "iad1");
     assert_eq!(outgoing.deployment_id, "dpl_self");
     let request = queue.send_request(&outgoing, NOW);
@@ -318,7 +310,7 @@ fn sends() {
     assert_eq!(request.header("vqs-experimental-concurrency-key"), None);
 
     let proxied = queue_with(Route::Proxy("https://api.vercel.com/v1/workflow".into()));
-    let request = proxied.send_request(&proxied.message(&message, NOW), NOW);
+    let request = proxied.send_request(&proxied.message(&message), NOW);
     assert_eq!(
         request.url,
         "https://api.vercel.com/v1/workflow/queues-proxy/api/v3/topic/__wkf_workflow_sum"
@@ -359,16 +351,18 @@ fn sends() {
 #[test]
 fn batches() {
     let queue = queue(Route::Direct);
-    let message = |id: &str| QueueMessage {
-        run_id: RunId(RUN.into()),
-        workflow_name: "sum".into(),
-        idempotency_key: id.into(),
-        ..QueueMessage::default()
+    let message = |id: &str| QueueInput {
+        queue_name: "__wkf_workflow_sum".into(),
+        message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+            run_id: RunId(RUN.into()),
+            ..WorkflowInvokePayload::default()
+        })),
+        opts: QueueOptions {
+            idempotency_key: id.into(),
+            ..QueueOptions::default()
+        },
     };
-    let items = [
-        queue.message(&message("a"), NOW),
-        queue.message(&message("b"), NOW),
-    ];
+    let items = [queue.message(&message("a")), queue.message(&message("b"))];
     let request = queue.batch_request(&items, "b0", NOW);
     assert_eq!(
         request.url,
@@ -512,7 +506,6 @@ fn queue_with(route: Route) -> Queue {
         headers: vec![("Authorization".into(), "Bearer oidc".into())],
         deployment_id: "dpl_self".into(),
         region: "iad1".into(),
-        namespace: String::new(),
         max_delay: MAX_DELAY_SECONDS,
     }
 }

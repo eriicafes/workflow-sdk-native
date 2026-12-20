@@ -13,20 +13,174 @@ use crate::entities::StartHook;
 use crate::event::{JsonValue, RunCreatedData};
 use crate::ids::{EventId, HookId, RunId, StepId};
 use crate::payload::Payload;
-use crate::time::{Millis, Timestamp};
+use crate::time::Timestamp;
 
-/// A message to queue, and a delivery of one.
+/// The prefix of a workflow's queue outside any queue namespace.
+pub const WORKFLOW_QUEUE_PREFIX: &str = "__wkf_workflow_";
+
+/// The workflow part of the lock tick queue's name.
+pub const LOCK_TICK_QUEUE_ID: &str = "$lock-ticks";
+
+/// `queue.queue`'s input: a message and the queue to send it to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct QueueInput {
+    /// The queue: the workflow's, or the lock tick queue.
+    pub queue_name: String,
+    /// The message.
+    pub message: QueuePayload,
+    /// What the queue keeps outside the message.
+    #[serde(default, skip_serializing_if = "QueueOptions::is_empty")]
+    pub opts: QueueOptions,
+}
+
+/// `queue.queueBatch`'s input: messages for one queue.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct QueueBatchInput {
+    /// The queue.
+    pub queue_name: String,
+    /// The messages, in order.
+    pub items: Vec<QueueBatchItem>,
+}
+
+/// One message of a [`QueueBatchInput`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct QueueBatchItem {
+    /// The message.
+    pub message: QueuePayload,
+    /// What the queue keeps outside it.
+    #[serde(default, skip_serializing_if = "QueueOptions::is_empty")]
+    pub opts: QueueOptions,
+}
+
+/// A queued message: a run's, a health check or a lock tick.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum QueuePayload {
+    /// A health check probe.
+    HealthCheck(HealthCheckPayload),
+    /// A lock tick, which belongs to no run.
+    LockTick(LockTickPayload),
+    /// A run's orchestrator or step message.
+    Invoke(Box<WorkflowInvokePayload>),
+}
+
+impl Default for QueuePayload {
+    fn default() -> Self {
+        QueuePayload::Invoke(Box::default())
+    }
+}
+
+impl QueuePayload {
+    /// The run's message, when it is one.
+    pub fn invoke(&self) -> Option<&WorkflowInvokePayload> {
+        match self {
+            QueuePayload::Invoke(message) => Some(message),
+            _ => None,
+        }
+    }
+}
+
+/// What the queue keeps outside a message.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct QueueMessage {
+pub struct QueueOptions {
+    /// The deployment the message is addressed to.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub deployment_id: String,
+    /// Sends with one key, while the first message with it exists, store
+    /// one message.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub idempotency_key: String,
+    /// How long to wait before delivering the message, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_seconds: Option<f64>,
+    /// How long the message may live, redeliveries included, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_seconds: Option<f64>,
+    /// The spec version of the message's run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_version: Option<u32>,
+}
+
+impl QueueOptions {
+    fn is_empty(&self) -> bool {
+        *self == QueueOptions::default()
+    }
+}
+
+/// What a queue handler is told about the message it is handed: its `meta`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct QueueMeta {
+    /// The queue the message was sent to.
+    pub queue_name: String,
+    /// The message's ID, the same on every delivery of it.
+    pub message_id: String,
+    /// The 1-based number of this delivery, not counting handoffs; zero when
+    /// the World does not count.
+    #[serde(default)]
+    pub attempt: u32,
+    /// The 1-based number of this delivery, counting handoffs; zero when the
+    /// World does not count.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub delivery_count: u32,
+    /// When the message was queued, when the queue reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<Timestamp>,
+    /// The deployment the message was addressed to, when the sender named
+    /// one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub deployment_id: String,
+}
+
+/// What a queue handler answers: empty to acknowledge the message, or
+/// `timeoutSeconds` to have it delivered again after that many seconds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct QueueHandlerResult {
+    /// Seconds until the message is delivered again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<f64>,
+}
+
+/// A run's orchestrator or step message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowInvokePayload {
     /// The run the message belongs to.
     pub run_id: RunId,
-    /// The workflow of the run, so a World can route its messages.
-    pub workflow_name: String,
-    /// The queue to use; empty selects the World's default.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub queue_name: String,
+    /// The spec version of the message's run.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub run_spec_version: u32,
+    /// Marks an orchestrator a World queued after it lost the messages it held.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub recovery: bool,
+    /// The trace context the message was sent in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_carrier: Option<BTreeMap<String, String>>,
+    /// The recovery deliveries queued after this message's replay diverged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_divergence: Option<ReplayDivergence>,
+    /// Re-routes of this message to its run's deployment so far.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deployment_mismatch_retry_count: u32,
+    /// Marks a timer message of a wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_continuation: Option<WaitContinuation>,
+    /// Waits an orchestrator that wakes the run completes first, due or not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complete_waits: Vec<String>,
     /// The step a step message runs; `None` makes it an orchestrator message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_id: Option<StepId>,
@@ -40,13 +194,23 @@ pub struct QueueMessage {
     /// whether the first was sent; its delivery reads the log before it runs.
     #[serde(default, skip_serializing_if = "is_false")]
     pub step_resent: bool,
-    /// When the step was created, on its first attempt's message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub step_created_at: Option<Timestamp>,
     /// The `step_created` event of a step message's step, which its
     /// delivery reads the input from when the message does not carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_created_event_id: Option<EventId>,
+    /// When the step was created, on its first attempt's message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_created_at: Option<Timestamp>,
+    /// The run's creation data, on the run's first orchestrator message only.
+    /// When the run's `run_created` never landed, the orchestrator creates
+    /// the run from it with its `run_started`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_input: Option<RunInput>,
+    /// A resume of a hook carried on an orchestrator message, as older
+    /// producers send it: the orchestrator appends its `hook_received` when the
+    /// log lacks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_input: Option<HookResumeInput>,
     /// The step's input, on a step message of a run whose spec carries it
     /// when it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,53 +219,141 @@ pub struct QueueMessage {
     /// starts the step without reading the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_context: Option<RunDispatchContext>,
-    /// The earliest time the message may be delivered.
+}
+
+/// The recovery deliveries queued after a message's replay diverged.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayDivergence {
+    /// The event the replay diverged at; empty when the sender did not name
+    /// it.
+    #[serde(default)]
+    pub event_id: String,
+    /// How many recovery deliveries were queued.
+    pub count: u32,
+}
+
+/// A health check probe: the delivery answers it on the stream
+/// [`HealthCheckPayload::stream_name`] of the run
+/// [`HealthCheckPayload::stream_run_id`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HealthCheckPayload {
+    /// Marks the message a health check.
+    #[serde(rename = "__healthCheck")]
+    pub health_check: Marker,
+    /// Names the probe.
+    pub correlation_id: String,
+    /// The run the prober is about to create, whose public key the answer
+    /// carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub not_before: Option<Timestamp>,
-    /// Identifies retries of the same send to Worlds that deduplicate.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub idempotency_key: String,
-    /// The deployment the message is addressed to.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub probe_run_id: Option<String>,
+}
+
+impl HealthCheckPayload {
+    /// The run the answer's stream belongs to.
+    pub fn stream_run_id(&self) -> String {
+        format!("wrun_hc_{}", self.correlation_id)
+    }
+
+    /// The stream the answer is written to.
+    pub fn stream_name(&self) -> String {
+        format!("__health_check__{}", self.correlation_id)
+    }
+}
+
+/// A message that runs one of the World's lock ticks, sent on the lock tick
+/// queue. It belongs to no run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockTickPayload {
+    /// Marks the message a lock tick.
+    #[serde(rename = "__lockTick")]
+    pub lock_tick: Marker,
+    /// The tick, as the World named it.
+    pub id: String,
+    /// The deployment the tick runs on.
     pub deployment_id: String,
-    /// Re-routes of this message to its run's deployment so far.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub deployment_mismatch_retry_count: u32,
-    /// Recovery deliveries queued after this message's replay diverged.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub replay_divergence_count: u32,
-    /// The spec version of the message's run.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub run_spec_version: u32,
-    /// Waits an orchestrator that wakes the run completes first, due or not.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub complete_waits: Vec<String>,
-    /// Marks an orchestrator a World queued after it lost the messages it held.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub recovery: bool,
-    /// Marks a timer message of a wait.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_continuation: Option<WaitContinuation>,
-    /// A resume of a hook carried on an orchestrator message, as older
-    /// producers send it: the orchestrator appends its `hook_received` when the
-    /// log lacks it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hook_input: Option<HookResumeInput>,
-    /// The run's creation data, on the run's first orchestrator message only.
-    /// When the run's `run_created` never landed, the orchestrator creates
-    /// the run from it with its `run_started`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_input: Option<RunInput>,
-    /// How long the message may live, redeliveries included.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retention: Option<Millis>,
-    /// The trace context the message was sent in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trace_carrier: Option<std::collections::BTreeMap<String, String>>,
-    /// Facts about this delivery, which the World sets when it delivers the
-    /// message and ignores when it queues one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery: Option<DeliveryInfo>,
+}
+
+/// The `true` that marks a health check or lock tick message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marker;
+
+impl Serialize for Marker {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
+    }
+}
+
+impl<'de> Deserialize<'de> for Marker {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if bool::deserialize(deserializer)? {
+            Ok(Marker)
+        } else {
+            Err(serde::de::Error::custom("a marker must be true"))
+        }
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Marker {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Marker".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"const": true})
+    }
+}
+
+/// The queue prefix of the namespace `namespace`: `__wkf_workflow_`
+/// without one, `__<namespace>_wkf_workflow_` with one.
+pub fn workflow_queue_prefix(namespace: &str) -> String {
+    if namespace.is_empty() {
+        WORKFLOW_QUEUE_PREFIX.to_owned()
+    } else {
+        format!("__{namespace}_wkf_workflow_")
+    }
+}
+
+/// The queue of a workflow's messages under the queue prefix `prefix`,
+/// such as [`WORKFLOW_QUEUE_PREFIX`].
+pub fn workflow_queue_name(prefix: &str, workflow_name: &str) -> String {
+    format!("{prefix}{workflow_name}")
+}
+
+/// The prefix of a flow queue's name, through `wkf_workflow_`, or `None`
+/// for a name that is not a flow queue's.
+pub fn queue_prefix(queue_name: &str) -> Option<&str> {
+    const KIND: &str = "wkf_workflow_";
+    let rest = queue_name.strip_prefix("__")?;
+    if rest.starts_with(KIND) {
+        return Some(&queue_name[..2 + KIND.len()]);
+    }
+    let (namespace, after) = rest.split_once('_')?;
+    let mut chars = namespace.chars();
+    let valid = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    (valid && after.starts_with(KIND)).then(|| &queue_name[..2 + namespace.len() + 1 + KIND.len()])
+}
+
+/// The workflow of a flow queue's name, or `None` for a name that is not a
+/// flow queue's or is the lock tick queue.
+pub fn queue_workflow_name(queue_name: &str) -> Option<&str> {
+    let name = &queue_name[queue_prefix(queue_name)?.len()..];
+    (!name.is_empty() && name != LOCK_TICK_QUEUE_ID).then_some(name)
+}
+
+/// The lock tick queue under the prefix of the flow queue `queue_name`.
+pub fn lock_tick_queue_name(queue_name: &str) -> String {
+    workflow_queue_name(
+        queue_prefix(queue_name).unwrap_or(WORKFLOW_QUEUE_PREFIX),
+        LOCK_TICK_QUEUE_ID,
+    )
 }
 
 /// A run's creation data, carried on its first orchestrator message.
@@ -187,26 +439,6 @@ pub struct RunDispatchContext {
     pub root_run_id: String,
 }
 
-/// Facts about one delivery of a message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct DeliveryInfo {
-    /// The queued message's ID, the same on every delivery of it.
-    pub message_id: String,
-    /// The 1-based number of this delivery, not counting handoffs; zero when
-    /// the World does not count.
-    #[serde(default)]
-    pub attempt: u32,
-    /// The 1-based number of this delivery, counting handoffs; zero when the
-    /// World does not count.
-    #[serde(default)]
-    pub delivery_count: u32,
-    /// When the message was queued, when the queue reports it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<Timestamp>,
-}
-
 /// Marks a timer message of a wait. A wait due further ahead than the
 /// queue's maximum delay is reached in hops.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -218,12 +450,12 @@ pub struct WaitContinuation {
     /// The timer's attempt.
     #[serde(default)]
     pub attempt: u32,
-    /// When the wait is due.
+    /// When the wait is due, on an intermediate hop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resume_at: Option<Timestamp>,
+    pub resume_at_ms: Option<Timestamp>,
     /// When this hop is due, before the wait is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hop_at: Option<Timestamp>,
+    pub hop_at_ms: Option<Timestamp>,
 }
 
 /// A resume of a hook carried on an orchestrator message.
@@ -255,19 +487,6 @@ pub struct QueueResult {
     /// The stored message's ID, when the queue named it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub message_id: String,
-}
-
-/// A message that runs one of the World's lock ticks. It belongs to no run:
-/// the host queues it on the queue the Workflow SDK's `getLockTickQueueName`
-/// names and delivers it with `DeliveryStart.lockTick`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct LockTickMessage {
-    /// The tick, as the World named it.
-    pub id: String,
-    /// The deployment the tick runs on.
-    pub deployment_id: String,
 }
 
 fn is_false(value: &bool) -> bool {

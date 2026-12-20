@@ -8,8 +8,7 @@
 
 use crate::error::{Cause, ErrorRecord};
 use crate::protocol::entities::Run;
-use crate::protocol::queue::QueueMessage;
-use crate::protocol::time::Timestamp;
+use crate::protocol::queue::{QueueInput, QueuePayload};
 use crate::protocol::worker::DeliveryStart;
 use crate::protocol::world::WorldError;
 
@@ -27,23 +26,20 @@ pub(crate) enum Guard {
     /// The delivery runs here.
     Continue,
     /// Queue the message again, addressed to the run's deployment.
-    Reroute(Box<QueueMessage>),
+    Reroute(Box<QueueInput>),
     /// Fail the run.
     Fail(ErrorRecord),
 }
 
-/// Checks that the delivery runs on its run's deployment. `message` is the
+/// Checks that the delivery runs on its run's deployment. `input` is the
 /// message to queue again, which the guard addresses and delays.
-pub(crate) fn guard(
-    start: &DeliveryStart,
-    run: &Run,
-    now: Timestamp,
-    mut message: QueueMessage,
-) -> Guard {
+pub(crate) fn guard(start: &DeliveryStart, run: &Run, mut input: QueueInput) -> Guard {
     if !start.capabilities.deployment_affinity || run.deployment_id == start.deployment_id {
         return Guard::Continue;
     }
-    let retries = start.message.deployment_mismatch_retry_count;
+    let retries = start
+        .invoke()
+        .map_or(0, |message| message.deployment_mismatch_retry_count);
     let max_retries = start
         .limits
         .deployment_mismatch_max_retries
@@ -52,11 +48,14 @@ pub(crate) fn guard(
         return Guard::Fail(mismatch(start, run, retries, None));
     }
     let delay = 2i64.saturating_pow(retries).min(MAX_REROUTE_DELAY_SECONDS);
-    message.deployment_id = run.deployment_id.clone();
-    message.run_spec_version = run.spec_version;
-    message.deployment_mismatch_retry_count = retries + 1;
-    message.not_before = Some(Timestamp(now.0 + delay * 1000));
-    Guard::Reroute(Box::new(message))
+    if let QueuePayload::Invoke(message) = &mut input.message {
+        message.run_spec_version = run.spec_version;
+        message.deployment_mismatch_retry_count = retries + 1;
+    }
+    input.opts.deployment_id = run.deployment_id.clone();
+    input.opts.spec_version = Some(run.spec_version).filter(|v| *v > 0);
+    input.opts.delay_seconds = Some(delay as f64);
+    Guard::Reroute(Box::new(input))
 }
 
 /// Decides what a failed re-route does: a deployment that is gone fails the

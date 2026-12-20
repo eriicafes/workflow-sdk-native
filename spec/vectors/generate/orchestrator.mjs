@@ -57,23 +57,29 @@ const stepStarted = (id, at) => event('step_started', { stepName: STEP, attempt:
 const stepCompleted = (id, result, at) => event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl' + result) }, at, id);
 const stepFailed = (id, error, at) => event('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + error) }, at, id);
 
-const message = (fields = {}) => ({
-  runId: RUN_ID, workflowName: WORKFLOW,
-  delivery: { messageId: MSG, attempt: 1, deliveryCount: 1, createdAt: T0 },
-  ...fields,
-});
+// The workflow's queue, and the lock tick queue, under no queue namespace.
+const QUEUE = `__wkf_workflow_${WORKFLOW}`;
+const LOCK_TICK_QUEUE = '__wkf_workflow_$lock-ticks';
+// The delivery, as the queue describes it.
+const meta = (fields = {}) => ({ queueName: QUEUE, messageId: MSG, attempt: 1, deliveryCount: 1, createdAt: T0, ...fields });
 const deliveryStart = (fields = {}) => ({
   protocolVersion: 0,
-  message: message(fields.message),
+  message: { runId: RUN_ID, ...fields.message },
+  meta: meta(fields.meta),
   now: NOW,
   entropy: b64(Buffer.alloc(32, 7)),
   registry: { workflows: [WORKFLOW], steps: [{ name: STEP, maxRetries: 2 }] },
   // Steps are queued unless a vector runs them inline.
   limits: { maxInlineSteps: 0 },
-  ...Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'message')),
+  ...Object.fromEntries(Object.entries(fields).filter(([k]) => !['message', 'meta', 'features'].includes(k))),
   // The World fences in-band writes and takes batches unless a vector says.
-  capabilities: { inBandFence: true, batch: true, ...fields.capabilities },
+  capabilities: { inBandFence: true, ...fields.capabilities },
+  features: { createBatch: true, ...fields.features },
 });
+// A run message queued with `queue.queue`, delayed until `at` when it is
+// later than `now`.
+const queueCall = (message, opts = {}, queueName = QUEUE) => ({ method: 'queue.queue', input: { queueName, message, ...(Object.keys(opts).length ? { opts } : {}) } });
+const delayUntil = (at, now = NOW) => (at > now ? { delaySeconds: (at - now) / 1000 } : {});
 
 class Vector {
   constructor(file, name, start) {
@@ -106,7 +112,7 @@ const call = {
   key: (deploymentId = '') => ({ method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId } }),
   create: (newEvent, eventCount, inBandCount) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBandCount } } }),
   batch: (events, eventCount, inBandCount) => ({ method: 'events.createBatch', input: { runId: RUN_ID, inBandCount, eventCount, events } }),
-  queueBatch: (items) => ({ method: 'queue.queueBatch', input: { items } }),
+  queueBatch: (items) => ({ method: 'queue.queueBatch', input: { queueName: QUEUE, items } }),
 };
 const newEvent = (eventType, data, correlationId, occurredAt = NOW) => ({
   eventType, ...(data === undefined ? {} : { data }), ...(correlationId ? { correlationId } : {}), occurredAt, specVersion: 9,
@@ -115,14 +121,17 @@ const eventResult = (e, inBandCount) => ok({ event: { event: e, inBandCount } })
 const batchResult = (events, inBandCount) => ok({ eventBatch: { results: events.map((e, i) => ({ ok: { event: e, inBandCount: inBandCount + i } })) } });
 // A step's message, as the SDK's stepDispatchMessage builds it.
 const stepMessage = (id, { resent = false, createdAt = NOW, maxRetries = 2, runFields = {}, created = createdEvents[id] } = {}) => ({
-  runId: RUN_ID, workflowName: WORKFLOW, stepId: id, stepName: STEP,
-  ...(resent ? { stepResent: true } : {}), stepCreatedAt: createdAt,
-  stepCreatedEventId: created.eventId,
-  ...(!resent && (runFields.specVersion ?? 9) >= 3 && created.data.input.length * 3 / 4 <= 128 * 1024 ? { stepInput: { input: created.data.input } } : {}),
-  runContext: runContext(run(runFields)),
-  idempotencyKey: stepDispatchIdempotencyKey(id, STEP), runSpecVersion: 9,
-  retention: maxRetries === 0 ? DAY : 7 * DAY,
+  message: {
+    runId: RUN_ID, runSpecVersion: 9, stepId: id, stepName: STEP,
+    ...(resent ? { stepResent: true } : {}), stepCreatedAt: createdAt,
+    stepCreatedEventId: created.eventId,
+    ...(!resent && (runFields.specVersion ?? 9) >= 3 && created.data.input.length * 3 / 4 <= 128 * 1024 ? { stepInput: { input: created.data.input } } : {}),
+    runContext: runContext(run(runFields)),
+  },
+  opts: stepOpts(id, maxRetries),
 });
+// A step message's options: its key, and a retention that outlives its retries.
+const stepOpts = (id, maxRetries = 2) => ({ idempotencyKey: stepDispatchIdempotencyKey(id, STEP), retentionSeconds: (maxRetries === 0 ? DAY : 7 * DAY) / 1000, specVersion: 9 });
 const runContext = (r) => ({
   deploymentId: r.deploymentId ?? '', specVersion: r.specVersion || 1,
   ...(r.startedAt ? { startedAt: r.startedAt } : {}),
@@ -195,7 +204,7 @@ const queue = (v, messages) => {
 
 // 2a. On a World without batches, the events are written one at a time.
 {
-  const v = new Vector('orchestrator-no-batch', 'on a World without events.createBatch, steps scheduled together are declared one write at a time', deliveryStart({ capabilities: { batch: false } }));
+  const v = new Vector('orchestrator-no-batch', 'on a World without events.createBatch, steps scheduled together are declared one write at a time', deliveryStart({ features: { createBatch: false } }));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
   v.command(schedule(), scheduled(ids[0]));
@@ -368,7 +377,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
 // 13. A redelivery queues again the messages of steps that haven't started.
 {
   const v = new Vector('orchestrator-resends-steps', "a redelivered orchestrator queues again the messages of steps that haven't started",
-    deliveryStart({ message: { delivery: { messageId: 'msg_2', attempt: 2, deliveryCount: 2, createdAt: T0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_2', attempt: 2, deliveryCount: 2 } }));
   const log = [runCreated(), runStarted(), stepCreated(ids[0], T0 + 60), stepCreated(ids[1], T0 + 60), stepStarted(ids[1], T0 + 70)];
   read(v, {}, log, 4);
   v.expect(activation());
@@ -430,14 +439,10 @@ const waitCreated = (id, resumeAt, creator, at = T0 + 60) => event('wait_created
 const waitCompleted = (id, resumeAt, at) => event('wait_completed', { resumeAt }, at, id);
 const sleep = (until) => ({ type: 'sleep', until });
 const waitScheduled = (waitId) => ({ type: 'waitScheduled', waitId });
-const timer = (id, resumeAt, { hopAt = resumeAt, attempt = 0, key, queueName, notBefore = hopAt } = {}) => ({
-  method: 'queue.queue',
-  input: {
-    runId: RUN_ID, workflowName: WORKFLOW, ...(queueName ? { queueName } : {}), runSpecVersion: 9, notBefore,
-    idempotencyKey: key ?? `wait:${id}:${resumeAt}:${hopAt}${attempt > 0 ? `:a${attempt}` : ''}`,
-    waitContinuation: { correlationId: id, attempt, ...(hopAt < resumeAt ? { resumeAt, hopAt } : {}) },
-  },
-});
+const timer = (id, resumeAt, { hopAt = resumeAt, attempt = 0, key, notBefore = hopAt, now = NOW } = {}) => queueCall(
+  { runId: RUN_ID, runSpecVersion: 9, waitContinuation: { correlationId: id, attempt, ...(hopAt < resumeAt ? { resumeAtMs: resumeAt, hopAtMs: hopAt } : {}) } },
+  { idempotencyKey: key ?? `wait:${id}:${resumeAt}:${hopAt}${attempt > 0 ? `:a${attempt}` : ''}`, ...delayUntil(notBefore, now), specVersion: 9 },
+);
 const queued = (v, ids) => { for (const id of ids) v.reply(id, ok({ queued: {} })); };
 const WAIT_SOURCE = '@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js';
 const completeRun = (v, eventCount, inBandCount) => {
@@ -487,7 +492,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   const [w] = idsOf('wait');
   const resumeAt = NOW - 1000;
   const v = new Vector('orchestrator-wait-completes', "a due wait is completed before the replay, which fires it",
-    deliveryStart({ message: { delivery: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1, createdAt: T0 }, waitContinuation: { correlationId: w, attempt: 0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: w, attempt: 0 } } }));
   read(v, {}, [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG)], 3);
   const done = newEvent('wait_completed', { resumeAt }, w);
   const [c] = v.effects(call.create(done, 3, 3));
@@ -520,7 +525,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   const [w] = idsOf('wait');
   const resumeAt = NOW + 2000;
   const v = new Vector('orchestrator-wait-early-timer', 'a timer delivered before its wait is due arms it again under the next attempt',
-    deliveryStart({ message: { delivery: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1, createdAt: T0 }, waitContinuation: { correlationId: w, attempt: 0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: w, attempt: 0 } } }));
   read(v, {}, [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG)], 3);
   v.expect(activation());
   v.command(sleep(resumeAt), waitScheduled(w));
@@ -534,7 +539,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   const [w] = idsOf('wait');
   const resumeAt = NOW + 3 * HOUR;
   const v = new Vector('orchestrator-wait-hops', "a wait further away than the queue's maximum delay is armed with its first hop",
-    deliveryStart({ capabilities: { maxQueueDelay: HOUR } }));
+    deliveryStart({ features: { maxQueueDelayMs: HOUR } }));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
   v.command(sleep(resumeAt), waitScheduled(w));
@@ -550,8 +555,8 @@ const completeRun = (v, eventCount, inBandCount) => {
   const resumeAt = NOW + 2 * HOUR;
   const hopAt = NOW;
   const v = new Vector('orchestrator-wait-next-hop', 'the delivery of an intermediate hop only queues the next hop',
-    deliveryStart({ capabilities: { maxQueueDelay: HOUR }, message: { queueName: '__wkf_workflow_order', delivery: { messageId: 'msg_hop', attempt: 1, deliveryCount: 1, createdAt: T0 }, waitContinuation: { correlationId: w, attempt: 0, resumeAt, hopAt } } }));
-  queued(v, v.effects(timer(w, resumeAt, { hopAt: hopAt + HOUR, queueName: '__wkf_workflow_order' })));
+    deliveryStart({ features: { maxQueueDelayMs: HOUR }, meta: { messageId: 'msg_hop', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: w, attempt: 0, resumeAtMs: resumeAt, hopAtMs: hopAt } } }));
+  queued(v, v.effects(timer(w, resumeAt, { hopAt: hopAt + HOUR })));
   v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > continueWaitHop; ${GW} timers.go continueWaitHop`);
 }
 
@@ -560,7 +565,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   const [w1, w2] = idsOf('wait', 'wait');
   const r1 = NOW + HOUR, r2 = NOW + 2 * HOUR;
   const v = new Vector('orchestrator-wait-woken', 'a message completes the waits it names before they are due, and only those',
-    deliveryStart({ message: { completeWaits: [w2], delivery: { messageId: 'msg_wake', attempt: 1, deliveryCount: 1, createdAt: T0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_wake' }, message: { completeWaits: [w2] } }));
   read(v, {}, [runCreated(), runStarted(), waitCreated(w1, r1, MSG), waitCreated(w2, r2, MSG)], 4);
   queued(v, v.effects(timer(w1, r1)));
   const done = newEvent('wait_completed', { resumeAt: r2 }, w2);
@@ -598,7 +603,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   const [w1, w2, w3] = idsOf('wait', 'wait', 'wait');
   const near = NOW + 2000, own = NOW + HOUR, far = NOW + HOUR;
   const v = new Vector('orchestrator-wait-near-due', 'a redelivered orchestrator arms near-due waits of every chain, keyed by its second',
-    deliveryStart({ message: { delivery: { messageId: MSG, attempt: 2, deliveryCount: 2, createdAt: T0 } } }));
+    deliveryStart({ meta: { messageId: MSG, attempt: 2, deliveryCount: 2 } }));
   read(v, {}, [runCreated(), runStarted(), waitCreated(w1, near, 'other'), waitCreated(w2, own, MSG), waitCreated(w3, far, 'other')], 5);
   v.expect(activation());
   v.command(sleep(near), waitScheduled(w1));
@@ -754,7 +759,7 @@ const writeHook = (v, e, eventCount, inBandCount, answer) => {
 {
   const [h1, h2] = drawsOf('hook!', 'hook!');
   const from = { runId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH', hookId: 'hook_01JQ8Z5K3M4N5P6Q7R8S9T0OTH', workflowName: 'refund', deploymentId: 'dpl_1', runSpecVersion: 9 };
-  const wake = { method: 'queue.queue', input: { runId: from.runId, workflowName: 'refund', deploymentId: 'dpl_1', runSpecVersion: 9 } };
+  const wake = queueCall({ runId: from.runId, runSpecVersion: 9 }, { deploymentId: 'dpl_1', specVersion: 9 }, '__wkf_workflow_refund');
   const v = new Vector('orchestrator-hook-force', 'a forced claim wakes the run it took the token from, and keeps waking it while it writes hooks for a day', deliveryStart({ capabilities: { hookForceClaim: true } }));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
@@ -797,7 +802,7 @@ const writeHook = (v, e, eventCount, inBandCount, answer) => {
 // Hooks the workflow created as it ended are recorded, without releases.
 {
   const [h1, h2] = drawsOf('hook!', 'hook!');
-  const v = new Vector('orchestrator-hook-unawaited', 'hooks created as the run ends are recorded before it ends; a release no later hook needs is left to the run end', deliveryStart({ capabilities: { hookRetention: true } }));
+  const v = new Vector('orchestrator-hook-unawaited', 'hooks created as the run ends are recorded before it ends; a release no later hook needs is left to the run end', deliveryStart({ capabilities: { hookRetention: { active: true } } }));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
   v.command(createHook({ token: 'order-1' }), hookCreated(h1, 'order-1'));
@@ -1065,7 +1070,8 @@ const writeOutcome = (v, e, eventCount, inBandCount, options = {}) => {
   v.expect(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'failed', error: b64(boom), message: 'boom', fatal: false });
   writeOutcome(v, newEvent('step_retrying', { stepName: STEP, attempt: 1, error: b64('devl' + boom), retryAfter: NOW + 1000, creatorMessageId: MSG }, s), 3, 3);
-  const handoff = { method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, stepId: s, stepName: STEP, stepAttempt: 2, stepCreatedEventId: createdEvents[s].eventId, stepInput: { input: createdEvents[s].data.input }, runContext: runContext(run()), notBefore: NOW + 1000, idempotencyKey: stepDispatchIdempotencyKey(s, STEP), runSpecVersion: 9, retention: 7 * DAY } };
+  const { idempotencyKey, ...retained } = stepOpts(s);
+  const handoff = queueCall({ runId: RUN_ID, runSpecVersion: 9, stepId: s, stepName: STEP, stepAttempt: 2, stepCreatedEventId: createdEvents[s].eventId, stepInput: { input: createdEvents[s].data.input }, runContext: runContext(run()) }, { idempotencyKey, ...delayUntil(NOW + 1000), ...retained });
   queued(v, v.effects(handoff));
   v.expect(activation());
   v.command(schedule(), scheduled(s));
@@ -1114,13 +1120,13 @@ const writeOutcome = (v, e, eventCount, inBandCount, options = {}) => {
 {
   const [s] = idsOf('step');
   const boom = await stepErrorText(new Error('boom'));
-  const v = new Vector('orchestrator-inline-resend', "a redelivered orchestrator sends again the message of an inline step its retry handed to step deliveries", inlineStart({ message: { delivery: { messageId: MSG, attempt: 2, deliveryCount: 2, createdAt: T0 } } }));
+  const v = new Vector('orchestrator-inline-resend', "a redelivered orchestrator sends again the message of an inline step its retry handed to step deliveries", inlineStart({ meta: { messageId: MSG, attempt: 2, deliveryCount: 2 } }));
   const retrying = event('step_retrying', { stepName: STEP, attempt: 1, error: b64('devl' + boom), retryAfter: T0 + 1070, creatorMessageId: MSG }, T0 + 70, s);
   read(v, {}, [runCreated(), runStarted(), inlineStarted(s, T0 + 60), retrying], 4);
   v.expect(activation());
   v.command(schedule(), scheduled(s));
   v.yield({ type: 'blocked' });
-  queue(v, [{ runId: RUN_ID, workflowName: WORKFLOW, stepId: s, stepName: STEP, stepAttempt: 2, stepResent: true, stepCreatedEventId: createdEvents[s].eventId, runContext: runContext(run()), idempotencyKey: stepDispatchIdempotencyKey(s, STEP), runSpecVersion: 9, retention: 7 * DAY }]);
+  queue(v, [{ message: { runId: RUN_ID, runSpecVersion: 9, stepId: s, stepName: STEP, stepAttempt: 2, stepResent: true, stepCreatedEventId: createdEvents[s].eventId, runContext: runContext(run()) }, opts: stepOpts(s) }]);
   v.done({ type: 'ack' }).write(`runtime/spec9/creator-rules.js > stepsToReenqueue`);
 }
 
@@ -1134,7 +1140,7 @@ const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentM
 {
   const v = new Vector('orchestrator-deployment-reroute', "an orchestrator delivered to a deployment other than its run's is queued again on the run's deployment before it writes", pinned());
   read(v, { deploymentId: 'dpl_a', status: 'pending' }, [runCreated()]);
-  const [q] = v.effects({ method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, notBefore: NOW + 1000, deploymentId: 'dpl_a', deploymentMismatchRetryCount: 1, runSpecVersion: 9 } });
+  const [q] = v.effects(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1 }, { deploymentId: 'dpl_a', delaySeconds: 1, specVersion: 9 }));
   v.reply(q, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${GUARD}; ${GW} runtime_test.go TestDeploymentAffinityReroutesDeliveriesToTheRunsDeployment`);
 }
@@ -1153,7 +1159,7 @@ const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentM
 {
   const v = new Vector('orchestrator-deployment-unavailable', "a re-route the queue refuses because the run's deployment is gone fails the run at once", pinned());
   read(v, { deploymentId: 'dpl_a' }, [runCreated(), runStarted()]);
-  const [q] = v.effects({ method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, notBefore: NOW + 1000, deploymentId: 'dpl_a', deploymentMismatchRetryCount: 1, runSpecVersion: 9 } });
+  const [q] = v.effects(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1 }, { deploymentId: 'dpl_a', delaySeconds: 1, specVersion: 9 }));
   v.reply(q, { err: { code: 'not_found', message: 'deployment dpl_a not found', sentinel: 'deployment_unavailable' } });
   const end = newEvent('run_failed', { error: await mismatchError(0, noStack(new Error('deployment dpl_a not found'))), errorCode: 'DEPLOYMENT_MISMATCH' }, undefined, NOW);
   const [c] = v.effects(call.create(end, 2, 2));
@@ -1224,13 +1230,13 @@ const readLate = (v, at, events) => {
   v.reply(list, ok({ events: { data: events, inBandCount: 2 } })).reply(k, ok({ encryptionKey: null }));
 };
 {
-  const v = new Vector('orchestrator-replay-timeout-retry', 'a delivery that spends its replay budget is delivered again while retries remain', deliveryStart({ message: { delivery: { messageId: MSG, attempt: 3, deliveryCount: 3, createdAt: T0 } } }));
+  const v = new Vector('orchestrator-replay-timeout-retry', 'a delivery that spends its replay budget is delivered again while retries remain', deliveryStart({ meta: { messageId: MSG, attempt: 3, deliveryCount: 3 } }));
   readLate(v, NOW + 240_000, [runCreated(), runStarted()]);
   v.done({ type: 'retry', message: 'Workflow replay exceeded maximum duration (240s)' });
   v.write(`${BUDGET_SOURCE}; ${GW} runtime_test.go TestFlowThatReplaysPastItsBudgetIsRetriedAndThenFailsItsRun`);
 }
 {
-  const v = new Vector('orchestrator-replay-timeout-fails', 'a delivery that spends its replay budget after its retries fails the run', deliveryStart({ message: { delivery: { messageId: MSG, attempt: 4, deliveryCount: 4, createdAt: T0 } } }));
+  const v = new Vector('orchestrator-replay-timeout-fails', 'a delivery that spends its replay budget after its retries fails the run', deliveryStart({ meta: { messageId: MSG, attempt: 4, deliveryCount: 4 } }));
   readLate(v, NOW + 240_000, [runCreated(), runStarted()]);
   const error = await runError(new errs.FatalError(errs.formatErrorMessageWithDetails('Workflow replay exceeded maximum duration (240s) after 4 attempts', { hint: `Replay time grows with the size of the event log. ${errs.QUICKJS_SNAPSHOT_REMEDIATION}`, slug: 'replay-timeout' })));
   const end = newEvent('run_failed', { error, errorCode: 'REPLAY_TIMEOUT' }, undefined, v.now);
@@ -1269,7 +1275,7 @@ const readLate = (v, at, events) => {
   const v = new Vector('orchestrator-spec-hand-on', "an orchestrator of a run of an earlier spec version is handed, unchanged but for its hint, to that spec's orchestrator", deliveryStart({ message: { runSpecVersion: 9, completeWaits: ['wait_01JQ8Z5K3M00000000000000AA'] } }));
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run({ specVersion: 8, deploymentId: 'dpl_a' }) }));
-  const [q] = v.effects({ method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, deploymentId: 'dpl_a', runSpecVersion: 8, completeWaits: ['wait_01JQ8Z5K3M00000000000000AA'] } });
+  const [q] = v.effects(queueCall({ runId: RUN_ID, runSpecVersion: 8, completeWaits: ['wait_01JQ8Z5K3M00000000000000AA'] }, { deploymentId: 'dpl_a', specVersion: 8 }));
   v.reply(q, ok({ queued: {} }));
   v.done({ type: 'ack' }).write('@workflow/core 5.13.0 runtime/delivery.js > handOffToRunOrchestrator; runtime/spec9/delivery.js');
 }
@@ -1685,7 +1691,7 @@ for (const [file, sentinel, code] of [['orchestrator-hook-input-expired', 'run_e
   const [[h, t]] = drawsOf('hook');
   const v = new Vector('orchestrator-hook-input-reroute', 'a re-routed orchestrator carries the resume on its message', pinned({ message: { hookInput: resumeInput(h, t) } }));
   read(v, { deploymentId: 'dpl_a' }, [runCreated(), runStarted()]);
-  const [q] = v.effects({ method: 'queue.queue', input: { runId: RUN_ID, workflowName: WORKFLOW, notBefore: NOW + 1000, deploymentId: 'dpl_a', deploymentMismatchRetryCount: 1, runSpecVersion: 9, hookInput: resumeInput(h, t) } });
+  const [q] = v.effects(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1, hookInput: resumeInput(h, t) }, { deploymentId: 'dpl_a', delaySeconds: 1, specVersion: 9 }));
   v.reply(q, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${GUARD} (hookInput)`);
 }
@@ -1758,7 +1764,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   v.expect(activation());
   v.command(schedule(), scheduled(s));
   v.yield({ type: 'blocked' });
-  queue(v, [{ runId: RUN_ID, workflowName: WORKFLOW, stepId: s, stepName: STEP, stepAttempt: 2, stepResent: true, stepCreatedEventId: createdEvents[s].eventId, runContext: runContext(run()), idempotencyKey: stepDispatchIdempotencyKey(s, STEP), runSpecVersion: 9, retention: 7 * DAY }]);
+  queue(v, [{ message: { runId: RUN_ID, runSpecVersion: 9, stepId: s, stepName: STEP, stepAttempt: 2, stepResent: true, stepCreatedEventId: createdEvents[s].eventId, runContext: runContext(run()) }, opts: stepOpts(s) }]);
   v.done({ type: 'ack' }).write(`runtime/spec9/creator-rules.js > stepsToReenqueue; runtime/spec9/log-state.js > stepCreatedAtField`);
 }
 
@@ -1901,7 +1907,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const acquireAt = NOW - 1000;
   const created = event('rate_created', { ...rateData, acquireAt }, T0 + 60, r);
   const v = new Vector('orchestrator-rate-claimed', "a due rate limit call's slot is claimed before the replay",
-    deliveryStart({ message: { delivery: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1, createdAt: T0 }, waitContinuation: { correlationId: r, attempt: 0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: r, attempt: 0 } } }));
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
   const [c] = v.effects(call.create(callEvent('rate_acquired', { createdSlot: 3 }, r, 10), 3, 3));
   v.reply(c, eventResult(event('rate_acquired', { createdSlot: 3 }, NOW, r), 4));
@@ -1957,7 +1963,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.effects(call.create(end, 4, 4));
   v.reply(e, eventResult(event('run_completed', end.data, NOW), 5));
-  const [w] = v.effects({ method: 'queue.queue', input: { runId: other, workflowName: WORKFLOW, runSpecVersion: 11 } });
+  const [w] = v.effects(queueCall({ runId: other, runSpecVersion: 11 }, { specVersion: 11 }));
   v.reply(w, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${LOCK_SOURCE} > lockHandoffs`);
 }
@@ -1967,7 +1973,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
 {
   const [l] = idsOf('lock');
   const v = new Vector('orchestrator-lock-waits', 'a waiting lock call is asked again once per delivery and its timer armed on its grid when it is still too early',
-    deliveryStart({ message: { delivery: { messageId: 'msg_2', attempt: 1, deliveryCount: 1, createdAt: T0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_2', attempt: 1, deliveryCount: 1 } }));
   const retryAt = T0 + 60 + 10 * 60_000;
   const created = event('lock_created', { ...lockData, retryAt }, T0 + 60, l);
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
@@ -2045,13 +2051,13 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
 const TICK_SOURCE = '@workflow/core 5.13.0 runtime/lock-tick.js, runtime/spec9/delivery.js (onLockTick, awaitLockTickArms) and @workflow/world lock-ticks.js';
 const tickStart = (fields = {}) => deliveryStart({ deploymentId: 'dpl_a', capabilities: { lockTicks: true }, ...fields });
 const gridOf = (at) => Math.ceil(at / 5000) * 5000;
-const tickArm = (id, at, deploymentId = 'dpl_a') => ({ method: 'queue.lockTick', input: { tick: { id, deploymentId }, notBefore: gridOf(at), idempotencyKey: `lock-tick:${id}:${gridOf(at)}` } });
+const tickArm = (id, at, deploymentId = 'dpl_a', now = NOW) => queueCall({ __lockTick: true, id, deploymentId }, { deploymentId, idempotencyKey: `lock-tick:${id}:${gridOf(at)}`, ...delayUntil(gridOf(at), now) }, LOCK_TICK_QUEUE);
 
 // A waiting lock call the World answers with a tick has no timer: the
 // delivery arms the tick before it ends.
 for (const [file, name, armResult, outcome] of [
   ['orchestrator-lock-tick-armed', 'a lock call the World answers with a tick, and no retry time, arms the tick instead of a timer', ok({ queued: {} }), { type: 'ack' }],
-  ['orchestrator-lock-tick-arm-fails', 'a delivery whose tick fails to arm is retried, since the waiting call has no timer of its own', { err: { code: 'internal', message: 'queue down' } }, { type: 'retry', message: 'queue.lockTick failed: queue down' }],
+  ['orchestrator-lock-tick-arm-fails', 'a delivery whose tick fails to arm is retried, since the waiting call has no timer of its own', { err: { code: 'internal', message: 'queue down' } }, { type: 'retry', message: 'queue.queue failed: queue down' }],
 ]) {
   const [l] = idsOf('lock');
   const tick = { id: 'q:db', at: NOW + 12_000 };
@@ -2070,7 +2076,7 @@ for (const [file, name, armResult, outcome] of [
 // A tick's delivery runs the tick, wakes the runs it handed slots to, and
 // arms the next tick.
 const tickDelivery = (fields = {}) => ({
-  protocolVersion: 0, lockTick: { id: 'q:db', deploymentId: 'dpl_a' }, now: NOW,
+  protocolVersion: 0, message: { __lockTick: true, id: 'q:db', deploymentId: 'dpl_a' }, meta: { queueName: LOCK_TICK_QUEUE, messageId: 'msg_tick' }, now: NOW,
   entropy: b64(Buffer.alloc(32, 7)), deploymentId: 'dpl_a', capabilities: { lockTicks: true },
   registry: { workflows: [WORKFLOW], steps: [] }, ...fields,
 });
@@ -2086,7 +2092,7 @@ const tickDelivery = (fields = {}) => ({
     ],
     next: { id: 'q:db', at: NOW + 200 },
   } }));
-  const [w] = v.effects({ method: 'queue.queue', input: { runId: other('A'), workflowName: WORKFLOW, deploymentId: 'dpl_b', runSpecVersion: 11 } });
+  const [w] = v.effects(queueCall({ runId: other('A'), runSpecVersion: 11 }, { deploymentId: 'dpl_b', specVersion: 11 }));
   v.reply(w, { err: { code: 'internal', message: 'queue down' } });
   const [r] = v.effects(tickArm('q:db', NOW + 1000));
   v.reply(r, ok({ queued: {} }));
@@ -2107,7 +2113,7 @@ const tickDelivery = (fields = {}) => ({
   const tick = { id: 'q:db', at: NOW + 3_000 };
   const created = event('lock_created', { ...lockData, lockTicks: true }, T0 + 60, l);
   const v = new Vector('orchestrator-lock-claim-tick', 'a claim still waiting with a tick and no retry time is not asked again or timed, and arms the tick',
-    tickStart({ message: { delivery: { messageId: 'msg_2', attempt: 1, deliveryCount: 1, createdAt: T0 } } }));
+    tickStart({ meta: { messageId: 'msg_2', attempt: 1, deliveryCount: 1 } }));
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
   const [c] = v.effects(call.create(callEvent('lock_acquired', { createdSlot: 3, lockTicks: true }, l, 11), 3, 3));
   v.reply(c, { err: { code: 'too_early', message: 'still waiting', lockTick: tick } });
@@ -2157,7 +2163,7 @@ const claimed = (v, r, at, eventCount) => {
   const created = event('rate_created', { ...rateData, acquireAt }, T0 + 60, r);
   const log = slotted([runCreated(), runStarted(), created]);
   const v = new Vector('orchestrator-rate-wait-woken', 'a rate limit wait woken early waits on, and reads the log again when the host saw it grow',
-    deliveryStart({ message: { delivery: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1, createdAt: T0 }, waitContinuation: { correlationId: r, attempt: 0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: r, attempt: 0 } } }));
   read(v, R11, log, 3);
   v.expect(activation11());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
@@ -2203,7 +2209,7 @@ const claimed = (v, r, at, eventCount) => {
   const acquireAt = NOW - 1000;
   const created = event('rate_created', { ...rateData, acquireAt }, T0 + 60, r);
   const v = new Vector('orchestrator-rate-too-early', 'a rate limit claim the World finds too early is made again after 10 ms',
-    deliveryStart({ message: { delivery: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1, createdAt: T0 }, waitContinuation: { correlationId: r, attempt: 0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: r, attempt: 0 } } }));
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
   const [c] = v.effects(call.create(callEvent('rate_acquired', { createdSlot: 3 }, r, 10), 3, 3));
   v.reply(c, { err: { code: 'too_early', message: 'slot not due' } });
@@ -2217,7 +2223,7 @@ const claimed = (v, r, at, eventCount) => {
   const acquireAt = NOW - 1000;
   const created = event('rate_created', { ...rateData, acquireAt }, T0 + 60, r);
   const v = new Vector('orchestrator-rate-too-early-timer', "a rate limit claim still too early after 10, 20, 40 and 80 ms is left to the call's timer",
-    deliveryStart({ message: { delivery: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1, createdAt: T0 }, waitContinuation: { correlationId: r, attempt: 0 } } }));
+    deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: r, attempt: 0 } } }));
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
   let at = NOW;
   for (const backoff of [10, 20, 40, 80, undefined]) {
@@ -2228,7 +2234,7 @@ const claimed = (v, r, at, eventCount) => {
     v.wait(at);
     v.woke(at);
   }
-  queued(v, v.effects(timer(r, at + 1000)));
+  queued(v, v.effects(timer(r, at + 1000, { now: v.now })));
   v.expect(activation11());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });

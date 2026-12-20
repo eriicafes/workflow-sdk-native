@@ -1,0 +1,25 @@
+{
+  "name": "a lock tick that hands a slot over and names the next tick",
+  "source": "spec/world-remote.md",
+  "kind": "remoteWire",
+  "value": {
+    "output": {
+      "lockHandoffs": [
+        {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "correlationId": "lock_a",
+          "fencingToken": 2,
+          "workflowName": "order",
+          "deploymentId": "dpl_a"
+        }
+      ],
+      "next": {
+        "id": "tick_order",
+        "at": {
+          "$time": "2025-03-26T10:15:10.000Z"
+        }
+      }
+    }
+  },
+  "cbor": "b90001666f7574707574b900026c6c6f636b48616e646f66667381b900056572756e4964781f7772756e5f30314a51385a354b334d344e35503651375238533954305657586d636f7272656c6174696f6e4964666c6f636b5f616c66656e63696e67546f6b656e026c776f726b666c6f774e616d65656f726465726c6465706c6f796d656e7449646564706c5f61646e657874b900026269646a7469636b5f6f72646572626174c07818323032352d30332d32365431303a31353a31302e3030305a"
+}

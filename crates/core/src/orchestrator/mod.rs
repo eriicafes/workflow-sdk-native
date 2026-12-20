@@ -17,7 +17,10 @@ pub(crate) mod locks;
 mod timers;
 
 use crate::affinity::{self, Guard};
-use crate::delivery::{Action, call_failed, iso_8601, retry, run_context, wrap_payload};
+use crate::delivery::{
+    Action, call_failed, delivery_prefix, delivery_workflow, iso_8601, retry, run_context,
+    run_queue_input, wrap_payload,
+};
 use crate::envelope::{self, Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
 use crate::protocol::entities::Run;
@@ -29,8 +32,9 @@ use crate::protocol::event::{
 use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{
-    MAX_STEP_MESSAGE_INPUT_BYTES, QueueMessage, RunInput,
-    SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT, StepDispatchInput,
+    MAX_STEP_MESSAGE_INPUT_BYTES, QueueBatchInput, QueueBatchItem, QueueInput, QueueOptions,
+    QueuePayload, RunInput, SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT, StepDispatchInput,
+    WorkflowInvokePayload, workflow_queue_name,
 };
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
@@ -123,6 +127,8 @@ const RESEND_MAX_AGE: i64 = 23 * 60 * 60 * 1000;
 /// The machine of one orchestrator delivery.
 pub(crate) struct OrchestratorDelivery {
     start: DeliveryStart,
+    /// The delivered message.
+    message: WorkflowInvokePayload,
     entropy: Entropy,
     registered: bool,
     run: Option<Run>,
@@ -184,9 +190,10 @@ pub(crate) struct OrchestratorDelivery {
     /// The waiting lock calls one of this run's own writes handed a slot.
     own_handoffs: HashSet<String>,
     /// The wakes owed to other runs this delivery handed lock slots to.
-    lock_wakes: Vec<QueueMessage>,
-    /// The `queue.lockTick` sends that arm the ticks the World named.
-    lock_tick_arms: Vec<WorldCall>,
+    lock_wakes: Vec<QueueInput>,
+    /// The ticks the World named, to arm on the lock tick queue, at their
+    /// grid points.
+    lock_tick_arms: Vec<crate::protocol::world::LockTickRef>,
     /// The claims made again of the rate limit slot being claimed, which
     /// the World found too early.
     rate_retries: usize,
@@ -256,7 +263,7 @@ enum State {
     AwaitingInline { until: Option<Timestamp> },
     /// Waiting for an inline attempt's outcome; `handoff` is the step's
     /// message to its next attempt, when it retries.
-    InlineOutcome { handoff: Option<Box<QueueMessage>> },
+    InlineOutcome { handoff: Option<Box<QueueInput>> },
     /// Waiting for the message that hands a retried inline step to step
     /// deliveries.
     HandOff,
@@ -343,8 +350,12 @@ struct Log {
 }
 
 impl OrchestratorDelivery {
-    /// Starts the machine; the message has no step ID.
-    pub(crate) fn start(start: DeliveryStart) -> Result<(Self, Action), String> {
+    /// Starts the machine for `start`'s message, `message`, which has no
+    /// step ID.
+    pub(crate) fn start(
+        start: DeliveryStart,
+        message: WorkflowInvokePayload,
+    ) -> Result<(Self, Action), String> {
         let seed: [u8; 32] = start.entropy.0.as_slice().try_into().map_err(|_| {
             format!(
                 "the host's entropy is {} bytes, not 32",
@@ -354,7 +365,8 @@ impl OrchestratorDelivery {
         let registered = start
             .registry
             .workflows
-            .contains(&start.message.workflow_name);
+            .iter()
+            .any(|name| name == delivery_workflow(&start));
         let mut machine = OrchestratorDelivery {
             entropy: Entropy::new(seed),
             registered,
@@ -368,7 +380,7 @@ impl OrchestratorDelivery {
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
-            wake_up: start.message.complete_waits.iter().cloned().collect(),
+            wake_up: message.complete_waits.iter().cloned().collect(),
             ran_inline: HashSet::new(),
             inline_queue: VecDeque::new(),
             starting: Vec::new(),
@@ -390,6 +402,7 @@ impl OrchestratorDelivery {
             rate_retries: 0,
             state: State::ReadRun,
             start,
+            message,
         };
         if let Some(action) = timers::continue_hop(&mut machine) {
             return Ok((machine, action));
@@ -424,12 +437,18 @@ impl OrchestratorDelivery {
                     // A run of an earlier spec reached this orchestrator on a
                     // wrong routing hint: hand its message to the run's own.
                     if run.spec_version != 0 && run.spec_version < SINGLE_ORCHESTRATOR_SPEC {
-                        let message = QueueMessage {
-                            run_spec_version: run.spec_version,
-                            deployment_id: run.deployment_id.clone(),
-                            delivery: None,
-                            ..self.start.message.clone()
-                        };
+                        let message = self.queue_input(
+                            &run.workflow_name,
+                            WorkflowInvokePayload {
+                                run_spec_version: run.spec_version,
+                                ..self.message.clone()
+                            },
+                            QueueOptions {
+                                deployment_id: run.deployment_id.clone(),
+                                spec_version: Some(run.spec_version),
+                                ..Default::default()
+                            },
+                        );
                         self.state = State::HandOn;
                         return Action::Effects(vec![WorldCall::Queue(Box::new(message))]);
                     }
@@ -455,7 +474,7 @@ impl OrchestratorDelivery {
                 }
                 // Resilient start: the run's first message carries what the
                 // World needs to create the run from its run_started.
-                _ if self.start.message.run_input.is_some() => self.start_resilient(now),
+                _ if self.message.run_input.is_some() => self.start_resilient(now),
                 Some(Err(error)) => retry(call_failed("runs.get", &error)),
                 _ => retry("runs.get returned no run"),
             },
@@ -510,16 +529,19 @@ impl OrchestratorDelivery {
                 ) {
                     return retry(format!(
                         "the event log of run {} does not start with run_created",
-                        self.start.message.run_id.0
+                        self.message.run_id.0
                     ));
                 }
-                let reroute = QueueMessage {
-                    run_id: self.start.message.run_id.clone(),
-                    workflow_name: self.start.message.workflow_name.clone(),
-                    hook_input: self.start.message.hook_input.clone(),
-                    ..Default::default()
-                };
-                match affinity::guard(&self.start, self.run(), now, reroute) {
+                let reroute = self.queue_input(
+                    &self.run().workflow_name,
+                    WorkflowInvokePayload {
+                        run_id: self.message.run_id.clone(),
+                        hook_input: self.message.hook_input.clone(),
+                        ..Default::default()
+                    },
+                    QueueOptions::default(),
+                );
+                match affinity::guard(&self.start, self.run(), reroute) {
                     Guard::Continue => {}
                     Guard::Reroute(message) => {
                         self.state = State::Reroute;
@@ -1155,24 +1177,30 @@ impl OrchestratorDelivery {
     /// redelivery those of steps a delivery that stopped created and may not
     /// have queued; then ends the delivery.
     fn queue_steps(&mut self, now: Timestamp) -> Action {
-        let messages: Vec<QueueMessage> = self
+        let items: Vec<QueueBatchItem> = self
             .owed_messages(now)
             .into_iter()
-            .filter(|message| {
-                let id = message
-                    .step_id
-                    .as_ref()
+            .filter(|item| {
+                let id = item
+                    .message
+                    .invoke()
+                    .and_then(|message| message.step_id.as_ref())
                     .expect("a step message names its step");
                 self.queued.insert(id.0.clone())
             })
             .collect();
-        if messages.is_empty() {
+        if items.is_empty() {
             return self.next_inline(now);
         }
-        let calls = messages
+        let queue_name =
+            workflow_queue_name(delivery_prefix(&self.start), &self.run().workflow_name);
+        let calls = items
             .chunks(QUEUE_BATCH_SIZE)
-            .map(|items| WorldCall::QueueBatch {
-                items: items.to_vec(),
+            .map(|items| {
+                WorldCall::QueueBatch(QueueBatchInput {
+                    queue_name: queue_name.clone(),
+                    items: items.to_vec(),
+                })
             })
             .collect();
         self.state = State::QueueSteps;
@@ -1187,16 +1215,10 @@ impl OrchestratorDelivery {
     /// and on a recovery, every step without a result that runs from its own
     /// message. Every send of a step's message has the same key, so a World
     /// that deduplicates stores one.
-    fn owed_messages(&self, now: Timestamp) -> Vec<QueueMessage> {
+    fn owed_messages(&self, now: Timestamp) -> Vec<QueueBatchItem> {
         let message_id = self.message_id();
-        let recovery = self.start.message.recovery;
-        let redelivery = recovery
-            || self
-                .start
-                .message
-                .delivery
-                .as_ref()
-                .is_none_or(|delivery| delivery.delivery_count != 1);
+        let recovery = self.message.recovery;
+        let redelivery = recovery || self.start.meta.delivery_count != 1;
         let run = self.run();
         inline::log_steps(&self.log.events)
             .into_iter()
@@ -1226,28 +1248,33 @@ impl OrchestratorDelivery {
                     return None;
                 }
                 let attempt = step.starts + 1;
-                Some(QueueMessage {
-                    run_id: run.run_id.clone(),
-                    workflow_name: run.workflow_name.clone(),
-                    deployment_id: run.deployment_id.clone(),
-                    run_spec_version: crate::protocol::SPEC_VERSION,
-                    step_id: Some(StepId(step.id.to_owned())),
-                    step_name: step.name.to_owned(),
-                    step_attempt: (attempt > 1).then_some(attempt),
-                    step_resent: !own,
-                    step_created_at: step.created_at.filter(|_| attempt == 1),
-                    step_created_event_id: Some(step.created_event_id.clone()),
-                    // As the SDK sends them, the messages it sends again
-                    // leave their input to the creation event.
-                    step_input: if own {
-                        carried_input(run, step.input)
-                    } else {
-                        None
+                Some(QueueBatchItem {
+                    message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                        run_id: run.run_id.clone(),
+                        run_spec_version: crate::protocol::SPEC_VERSION,
+                        step_id: Some(StepId(step.id.to_owned())),
+                        step_name: step.name.to_owned(),
+                        step_attempt: (attempt > 1).then_some(attempt),
+                        step_resent: !own,
+                        step_created_at: step.created_at.filter(|_| attempt == 1),
+                        step_created_event_id: Some(step.created_event_id.clone()),
+                        // As the SDK sends them, the messages it sends again
+                        // leave their input to the creation event.
+                        step_input: if own {
+                            carried_input(run, step.input)
+                        } else {
+                            None
+                        },
+                        run_context: Some(run_context(run)),
+                        ..Default::default()
+                    })),
+                    opts: QueueOptions {
+                        deployment_id: run.deployment_id.clone(),
+                        idempotency_key: step_message_key(step.id, step.name),
+                        retention_seconds: Some(step_retention(self.max_retries(step.name))),
+                        spec_version: Some(crate::protocol::SPEC_VERSION),
+                        ..Default::default()
                     },
-                    run_context: Some(run_context(run)),
-                    idempotency_key: step_message_key(step.id, step.name),
-                    retention: Some(step_retention(self.max_retries(step.name))),
-                    ..Default::default()
                 })
             })
             .collect()
@@ -1387,12 +1414,7 @@ impl OrchestratorDelivery {
             return None;
         }
         let seconds = limit as f64 / 1000.0;
-        let attempt = self
-            .start
-            .message
-            .delivery
-            .as_ref()
-            .map_or(1, |delivery| delivery.attempt);
+        let attempt = self.start.meta.attempt.max(1);
         if attempt <= REPLAY_TIMEOUT_MAX_RETRIES {
             return Some(retry(format!(
                 "Workflow replay exceeded maximum duration ({seconds}s)"
@@ -1556,7 +1578,7 @@ impl OrchestratorDelivery {
     /// creation data, so a World that never saw `run_created` creates the
     /// run from it.
     fn run_started(&self, now: Timestamp) -> NewEvent {
-        let input = self.start.message.run_input.as_ref();
+        let input = self.message.run_input.as_ref();
         let mut event = self.new_event(
             EventKind::RunStarted(input.map(RunInput::creation_data)),
             String::new(),
@@ -1587,7 +1609,6 @@ impl OrchestratorDelivery {
     /// carries, so the candidate never becomes a run.
     fn start_hook_refused(&self, error: &WorldError) -> bool {
         let candidate = self
-            .start
             .message
             .run_input
             .as_ref()
@@ -1596,10 +1617,21 @@ impl OrchestratorDelivery {
             && (error.sentinel == HOOK_CONFLICT || error.sentinel == START_HOOK_ADMISSION_REJECTED)
     }
 
+    /// A run message on the queue of `workflow_name`, under the delivery's
+    /// queue prefix.
+    pub(super) fn queue_input(
+        &self,
+        workflow_name: &str,
+        message: WorkflowInvokePayload,
+        opts: QueueOptions,
+    ) -> QueueInput {
+        run_queue_input(delivery_prefix(&self.start), workflow_name, message, opts)
+    }
+
     fn read_run(&mut self) -> Action {
         self.state = State::ReadRun;
         Action::Effects(vec![WorldCall::RunsGet {
-            run_id: self.start.message.run_id.clone(),
+            run_id: self.message.run_id.clone(),
         }])
     }
 
@@ -1641,23 +1673,23 @@ impl OrchestratorDelivery {
         result: Option<Result<WorldResult, WorldError>>,
         drain: bool,
     ) -> Result<(), Action> {
-        let call = if self.start.capabilities.batch {
+        let call = if self.start.features.create_batch {
             "events.createBatch"
         } else {
             "events.create"
         };
         let batch: EventBatchResult = match result {
-            Some(Ok(WorldResult::EventBatch(batch))) if self.start.capabilities.batch => batch,
+            Some(Ok(WorldResult::EventBatch(batch))) if self.start.features.create_batch => batch,
             // On a World without batches the batch is one event, written
             // alone; its answer or refusal is the batch's one result.
-            Some(Ok(WorldResult::Event(result))) if !self.start.capabilities.batch => {
+            Some(Ok(WorldResult::Event(result))) if !self.start.features.create_batch => {
                 EventBatchResult {
                     results: vec![Ok(*result)],
                     events: Vec::new(),
                     more_events: false,
                 }
             }
-            Some(Err(error)) if !self.start.capabilities.batch => EventBatchResult {
+            Some(Err(error)) if !self.start.features.create_batch => EventBatchResult {
                 results: vec![Err(error)],
                 events: Vec::new(),
                 more_events: false,
@@ -1719,7 +1751,7 @@ impl OrchestratorDelivery {
                 error: Box::new(error.clone()),
             };
             return Action::Effects(vec![WorldCall::RunsGet {
-                run_id: self.start.message.run_id.clone(),
+                run_id: self.message.run_id.clone(),
             }]);
         }
         self.fail_world(now, error)
@@ -1779,17 +1811,12 @@ impl OrchestratorDelivery {
     }
 
     fn message_id(&self) -> String {
-        self.start
-            .message
-            .delivery
-            .as_ref()
-            .map(|delivery| delivery.message_id.clone())
-            .unwrap_or_default()
+        self.start.meta.message_id.clone()
     }
 
     fn list_events(&self, cursor: Option<String>) -> WorldCall {
         WorldCall::EventsList(EventsListInput {
-            run_id: self.start.message.run_id.clone(),
+            run_id: self.message.run_id.clone(),
             cursor,
             limit: None,
         })
@@ -1806,7 +1833,7 @@ impl OrchestratorDelivery {
 
     /// The most events one write holds: one on a World without batches.
     fn batch_limit(&self) -> usize {
-        if self.start.capabilities.batch {
+        if self.start.features.create_batch {
             MAX_BATCH_EVENTS
         } else {
             1
@@ -1815,7 +1842,7 @@ impl OrchestratorDelivery {
 
     fn create_event(&self, event: NewEvent) -> WorldCall {
         WorldCall::EventsCreate(EventsCreateInput {
-            run_id: self.start.message.run_id.clone(),
+            run_id: self.message.run_id.clone(),
             event,
             options: EventsCreateOptions {
                 event_count: Some(self.log.events.len() as u64),
@@ -1830,12 +1857,12 @@ impl OrchestratorDelivery {
             .iter()
             .map(|event| matches!(event.kind, EventKind::AttrSet(_)))
             .collect();
-        if !self.start.capabilities.batch {
+        if !self.start.features.create_batch {
             let event = events.into_iter().next().expect("a batch holds an event");
             return self.create_event(event);
         }
         WorldCall::EventsCreateBatch(EventsCreateBatchInput {
-            run_id: self.start.message.run_id.clone(),
+            run_id: self.message.run_id.clone(),
             in_band_count: Some(self.in_band),
             event_count: Some(self.log.events.len() as u64),
             events,

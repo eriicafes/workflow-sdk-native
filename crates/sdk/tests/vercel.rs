@@ -20,13 +20,14 @@ use workflow::vercel::{Options, QueueHandler, VercelWorld};
 use workflow::{Client, Runners, step, workflow};
 use workflow_native_core::protocol::event::{EventType, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
+use workflow_native_core::protocol::queue::{HealthCheckPayload, QueuePayload};
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
 };
 use workflow_native_world_sim::SimWorld;
-use workflow_native_world_vercel::queue::{Envelope, HealthCheck, Payload};
+use workflow_native_world_vercel::queue::Envelope;
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {
@@ -185,12 +186,12 @@ async fn messages_coalesced_into_a_delivery_run_it_again() {
 #[tokio::test(flavor = "multi_thread")]
 async fn health_checks_answer_on_their_stream() {
     let fake = Fake::start().await;
-    let check = HealthCheck {
+    let check = HealthCheckPayload {
         correlation_id: "hc_1".into(),
-        probe_run_id: None,
+        ..HealthCheckPayload::default()
     };
     let envelope = Envelope {
-        payload: Payload::HealthCheck(check.clone()),
+        payload: QueuePayload::HealthCheck(check.clone()),
         queue_name: "__wkf_workflow_health".into(),
         deployment_id: None,
     };
@@ -198,7 +199,7 @@ async fn health_checks_answer_on_their_stream() {
         .enqueue("__wkf_workflow_health", envelope.encode(), None, None, 0);
     let stream = timeout(async {
         loop {
-            if let Some(stream) = fake.stream(&check.run_id(), &check.stream_name())
+            if let Some(stream) = fake.stream(&check.stream_run_id(), &check.stream_name())
                 && stream.closed
             {
                 return stream;

@@ -6,12 +6,12 @@ use std::fs;
 
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
-use workflow_native_protocol::client::{ClientCall, ClientFeatures, ClientResult};
+use workflow_native_protocol::client::{ClientCall, ClientResult};
 use workflow_native_protocol::event::Event;
 use workflow_native_protocol::worker::{
     Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand, WorkflowYield,
 };
-use workflow_native_protocol::world::{WorldCall, WorldError, WorldResult};
+use workflow_native_protocol::world::{Features, Spec, WorldCall, WorldError, WorldResult};
 
 #[test]
 fn schema_is_current() {
@@ -36,7 +36,8 @@ fn schema_is_current() {
         Event,
         ClientCall,
         ClientResult,
-        ClientFeatures
+        Features,
+        Spec
     );
     let schema = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",

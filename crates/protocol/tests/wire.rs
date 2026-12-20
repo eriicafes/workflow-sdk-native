@@ -15,7 +15,9 @@ use workflow_native_protocol::event::{
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
 use workflow_native_protocol::queue::{
-    HookResumeInput, QueueMessage, RunDispatchContext, RunInput, StepDispatchInput,
+    HookResumeInput, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueInput, QueueMeta,
+    QueueOptions, QueuePayload, RunDispatchContext, RunInput, StepDispatchInput,
+    WorkflowInvokePayload,
 };
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
@@ -24,8 +26,8 @@ use workflow_native_protocol::worker::{
     StepCompletion, StepOutcome, WorkflowYield,
 };
 use workflow_native_protocol::world::{
-    EventPage, EventResult, EventsCreateInput, EventsCreateOptions, LockHandoff, LockTickRef,
-    WorldCall, WorldError, WorldErrorCode, WorldResult,
+    EventPage, EventResult, EventsCreateInput, EventsCreateOptions, Features, LockHandoff,
+    LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_native_protocol::{PROTOCOL_VERSION, SPEC_VERSION};
 
@@ -189,6 +191,33 @@ fn world_calls_name_their_rpc_method() {
     round_trip(&workflow_native_protocol::worker::CommandReply::Call {
         call: Box::new(call),
     });
+    let batch = WorldCall::QueueBatch(QueueBatchInput {
+        queue_name: "__wkf_workflow_onboard".into(),
+        items: vec![QueueBatchItem {
+            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                run_id: RunId::from("wrun_01J"),
+                step_id: Some(StepId::from("step_01J")),
+                ..Default::default()
+            })),
+            opts: QueueOptions {
+                idempotency_key: "step_01J".into(),
+                retention_seconds: Some(86_400.5),
+                spec_version: Some(SPEC_VERSION),
+                ..Default::default()
+            },
+        }],
+    });
+    assert_eq!(
+        serde_json::to_value(&batch).unwrap(),
+        json!({"method": "queue.queueBatch", "input": {
+            "queueName": "__wkf_workflow_onboard",
+            "items": [{
+                "message": {"runId": "wrun_01J", "stepId": "step_01J"},
+                "opts": {"idempotencyKey": "step_01J", "retentionSeconds": 86_400.5, "specVersion": SPEC_VERSION},
+            }],
+        }})
+    );
+    round_trip(&batch);
     let get = WorldCall::EventsGet {
         run_id: RunId::from("wrun_01J"),
         event_id: EventId::from("evnt_01J"),
@@ -211,10 +240,8 @@ fn worker_messages_round_trip() {
     };
     round_trip(&DeliveryStart {
         protocol_version: PROTOCOL_VERSION,
-        lock_tick: None,
-        message: QueueMessage {
+        message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
             run_id: run.run_id.clone(),
-            workflow_name: run.workflow_name.clone(),
             hook_input: Some(HookResumeInput {
                 resume_id: "01JQ8Z5K9M4N5P6Q7R8S9T0RES".into(),
                 hook_id: HookId::from("hook_01J"),
@@ -250,12 +277,21 @@ fn worker_messages_round_trip() {
                 root_run_id: "wrun_01R".into(),
             }),
             ..Default::default()
+        })),
+        meta: QueueMeta {
+            queue_name: "__wkf_workflow_onboard".into(),
+            message_id: "msg_01J".into(),
+            attempt: 1,
+            delivery_count: 2,
+            created_at: Some(Timestamp(18)),
+            deployment_id: "dpl_a".into(),
         },
         now: Timestamp(20),
         entropy: Payload(vec![7; 32]),
         deployment_id: String::new(),
         environment: "production".into(),
         capabilities: Default::default(),
+        features: Default::default(),
         registry: Registry {
             workflows: vec!["onboard".into()],
             steps: vec![RegisteredStep {
@@ -630,18 +666,31 @@ fn rate_limits_and_locks_round_trip() {
 
 #[test]
 fn lock_ticks_round_trip() {
-    use workflow_native_protocol::queue::LockTickMessage;
-    use workflow_native_protocol::world::LockTickResult;
-    let tick = LockTickMessage {
+    use workflow_native_protocol::world::{LockTickParams, LockTickResult};
+    let tick = LockTickPayload {
         id: "q:db".into(),
         deployment_id: "dpl_a".into(),
+        ..Default::default()
     };
-    round_trip(&WorldCall::QueueLockTick {
-        tick: tick.clone(),
-        not_before: Timestamp(15_000),
-        idempotency_key: "lock-tick:q:db:15000".into(),
-    });
-    round_trip(&WorldCall::LocksTick(tick.clone()));
+    let arm = WorldCall::Queue(Box::new(QueueInput {
+        queue_name: "__wkf_workflow_$lock-ticks".into(),
+        message: QueuePayload::LockTick(tick.clone()),
+        opts: QueueOptions {
+            deployment_id: "dpl_a".into(),
+            idempotency_key: "lock-tick:q:db:15000".into(),
+            delay_seconds: Some(5.0),
+            ..Default::default()
+        },
+    }));
+    assert_eq!(
+        serde_json::to_value(&arm).unwrap()["input"]["message"],
+        json!({"__lockTick": true, "id": "q:db", "deploymentId": "dpl_a"})
+    );
+    round_trip(&arm);
+    round_trip(&WorldCall::LocksTick(LockTickParams {
+        id: "q:db".into(),
+        deployment_id: "dpl_a".into(),
+    }));
     round_trip(&WorldResult::LockTick(LockTickResult {
         lock_handoffs: vec![LockHandoff {
             run_id: RunId("wrun_2".into()),
@@ -658,13 +707,15 @@ fn lock_ticks_round_trip() {
     // A tick's delivery carries no run message.
     let start: DeliveryStart = serde_json::from_value(json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "lockTick": {"id": "q:db", "deploymentId": "dpl_a"},
+        "message": {"__lockTick": true, "id": "q:db", "deploymentId": "dpl_a"},
+        "meta": {"queueName": "__wkf_workflow_$lock-ticks", "messageId": "msg_1", "attempt": 1},
         "now": 1,
         "entropy": "",
         "registry": {"workflows": [], "steps": []},
     }))
     .unwrap();
-    assert_eq!(start.lock_tick, Some(tick));
+    assert_eq!(start.message, QueuePayload::LockTick(tick));
+    assert!(start.invoke().is_none());
     round_trip(&start);
 }
 
@@ -1050,10 +1101,11 @@ fn client_messages_round_trip() {
     for result in &results {
         round_trip(result);
     }
-    round_trip(&ClientFeatures {
+    round_trip(&Features {
         analytics: true,
-        set_attributes: false,
         delete_data: true,
+        max_queue_delay_ms: Some(82_800_000),
+        ..Default::default()
     });
 }
 

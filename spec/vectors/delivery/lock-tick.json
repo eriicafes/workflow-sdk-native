@@ -4,9 +4,14 @@
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
-    "lockTick": {
+    "message": {
+      "__lockTick": true,
       "id": "q:db",
       "deploymentId": "dpl_a"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_$lock-ticks",
+      "messageId": "msg_tick"
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -88,10 +93,15 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
-                "workflowName": "order",
-                "deploymentId": "dpl_b",
-                "runSpecVersion": 11
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
+                  "runSpecVersion": 11
+                },
+                "opts": {
+                  "deploymentId": "dpl_b",
+                  "specVersion": 11
+                }
               }
             }
           }
@@ -120,14 +130,19 @@
           {
             "id": 3,
             "call": {
-              "method": "queue.lockTick",
+              "method": "queue.queue",
               "input": {
-                "tick": {
+                "queueName": "__wkf_workflow_$lock-ticks",
+                "message": {
+                  "__lockTick": true,
                   "id": "q:db",
                   "deploymentId": "dpl_a"
                 },
-                "notBefore": 1742984120000,
-                "idempotencyKey": "lock-tick:q:db:1742984120000"
+                "opts": {
+                  "deploymentId": "dpl_a",
+                  "idempotencyKey": "lock-tick:q:db:1742984120000",
+                  "delaySeconds": 4.924
+                }
               }
             }
           }

@@ -8,8 +8,11 @@ use std::time::{Duration, SystemTime};
 use futures_util::future::join_all;
 use tokio::sync::mpsc;
 use workflow_native_core::delivery::Delivery as Machine;
+use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{LockTickMessage, QueueMessage, QueueResult};
+use workflow_native_core::protocol::queue::{
+    HealthCheckPayload, QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
+};
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{
     DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Next, ParentNotice, StepCompletion,
@@ -20,40 +23,34 @@ use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCod
 use crate::error::timestamp;
 use crate::registry::Runners;
 use crate::world::{BoxFuture, World};
-use crate::{Client, executor, step};
+use crate::{Client, Error, executor, step};
 
-/// A message a World's queue delivered, to execute.
-#[derive(Clone, Debug)]
-pub struct Delivery {
-    /// The message, with its [`delivery`](QueueMessage::delivery) facts.
-    pub message: QueueMessage,
-    /// The lock tick the message runs, which belongs to no run.
-    pub lock_tick: Option<LockTickMessage>,
-}
-
-/// Executes each delivery a World's queue makes. [`Runners`] executes it
-/// with the workflows and steps it lists on a [`Runtime`], and
-/// [`RemoteExecutor`](crate::server::RemoteExecutor) sends it to an app's
-/// flow route instead.
+/// Executes each message a World's queue delivers, as a queue handler.
+/// [`Runners`] executes it with the workflows and steps it lists on a
+/// [`Runtime`], and [`RemoteExecutor`](crate::server::RemoteExecutor) sends
+/// it to an app's flow route instead.
 ///
-/// The outcome acknowledges the message, asks for it again or makes the
-/// World retry it as its queue retries failures.
+/// An empty result acknowledges the message, `timeout_seconds` has it
+/// delivered again after that many seconds, and an error has the World
+/// retry it as its queue retries failures.
 pub trait Executor: Send + Sync + 'static {
-    /// Executes a delivery on `runtime`.
+    /// Executes a message on `runtime`.
     fn execute<'a>(
         &'a self,
         runtime: &'a Runtime,
-        delivery: Delivery,
-    ) -> BoxFuture<'a, DeliveryOutcome>;
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>>;
 }
 
 impl Executor for Runners {
     fn execute<'a>(
         &'a self,
         runtime: &'a Runtime,
-        delivery: Delivery,
-    ) -> BoxFuture<'a, DeliveryOutcome> {
-        Box::pin(runtime.execute(self, delivery))
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
+        Box::pin(runtime.execute(self, message, meta))
     }
 }
 
@@ -61,9 +58,10 @@ impl<E: Executor + ?Sized> Executor for Arc<E> {
     fn execute<'a>(
         &'a self,
         runtime: &'a Runtime,
-        delivery: Delivery,
-    ) -> BoxFuture<'a, DeliveryOutcome> {
-        (**self).execute(runtime, delivery)
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
+        (**self).execute(runtime, message, meta)
     }
 }
 
@@ -93,10 +91,28 @@ impl Runtime {
         }
     }
 
-    /// Executes a delivery with the workflows and steps `runners` lists.
-    pub async fn execute(&self, runners: &Runners, delivery: Delivery) -> DeliveryOutcome {
-        self.deliver(runners, delivery.message, delivery.lock_tick)
-            .await
+    /// Executes a message with the workflows and steps `runners` lists,
+    /// and answers a health check.
+    pub async fn execute(
+        &self,
+        runners: &Runners,
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> Result<QueueHandlerResult, Error> {
+        if let QueuePayload::HealthCheck(check) = &message {
+            return self
+                .health_check(check)
+                .await
+                .map(|()| QueueHandlerResult::default())
+                .map_err(|error| Error::new(error.message));
+        }
+        match self.deliver(runners, message, meta).await {
+            DeliveryOutcome::Ack => Ok(QueueHandlerResult::default()),
+            DeliveryOutcome::Redeliver { after } => Ok(QueueHandlerResult {
+                timeout_seconds: Some(after.0 as f64 / 1000.0),
+            }),
+            DeliveryOutcome::Retry { message } => Err(Error::new(message)),
+        }
     }
 }
 
@@ -117,9 +133,13 @@ impl BoundExecutor {
         }
     }
 
-    /// Executes a delivery.
-    pub async fn execute(&self, delivery: Delivery) -> DeliveryOutcome {
-        self.executor.execute(&self.runtime, delivery).await
+    /// Executes a message.
+    pub async fn execute(
+        &self,
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> Result<QueueHandlerResult, Error> {
+        self.executor.execute(&self.runtime, message, meta).await
     }
 }
 
@@ -127,21 +147,25 @@ impl Runtime {
     async fn deliver(
         &self,
         runners: &Runners,
-        message: QueueMessage,
-        lock_tick: Option<LockTickMessage>,
+        message: QueuePayload,
+        meta: QueueMeta,
     ) -> DeliveryOutcome {
-        let run_id = message.run_id.clone();
+        let run_id = message
+            .invoke()
+            .map(|message| message.run_id.clone())
+            .unwrap_or_default();
         let mut entropy = vec![0u8; 32];
         getrandom::fill(&mut entropy).expect("the system has no randomness");
         let start = DeliveryStart {
             protocol_version: workflow_native_core::PROTOCOL_VERSION,
             message,
-            lock_tick,
+            meta,
             now: now(),
             entropy: Payload(entropy),
             deployment_id: self.world.deployment_id(),
             environment: self.world.environment(),
             capabilities: self.world.capabilities(),
+            features: self.world.features(),
             registry: runners.protocol(),
             limits: runners.limits.clone(),
         };
@@ -259,8 +283,8 @@ impl Runtime {
     /// would drop the repeat by its key anyway.
     async fn call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
         let key = match &call {
-            WorldCall::Queue(message) if near_due_key(&message.idempotency_key) => {
-                Some(message.idempotency_key.clone())
+            WorldCall::Queue(input) if near_due_key(&input.opts.idempotency_key) => {
+                Some(input.opts.idempotency_key.clone())
             }
             _ => None,
         };
@@ -318,6 +342,51 @@ impl Runtime {
             tokio::time::sleep(Duration::from_millis(*delay)).await;
         }
     }
+}
+
+impl Runtime {
+    /// Answers a health check as the Workflow SDK's
+    /// `handleHealthCheckMessage` does: writes the result to the check's
+    /// stream and closes it.
+    async fn health_check(&self, check: &HealthCheckPayload) -> Result<(), WorldError> {
+        let run_id = RunId(check.stream_run_id());
+        let name = check.stream_name();
+        let result = health_check_answer(check);
+        self.world
+            .call(WorldCall::StreamsWrite {
+                run_id: run_id.clone(),
+                name: name.clone(),
+                chunks: vec![Payload(result.into_bytes())],
+            })
+            .await?;
+        self.world
+            .client_call(crate::world::ClientCall::StreamsClose(
+                workflow_native_core::protocol::client::StreamRef { run_id, name },
+            ))
+            .await
+            .map(|_| ())
+    }
+}
+
+/// A health check's answer: `{"healthy":true,"correlationId":…,
+/// "specVersion":…,"timestamp":…}`.
+fn health_check_answer(check: &HealthCheckPayload) -> String {
+    let mut id = String::with_capacity(check.correlation_id.len() + 2);
+    id.push('"');
+    for char in check.correlation_id.chars() {
+        match char {
+            '"' => id.push_str("\\\""),
+            '\\' => id.push_str("\\\\"),
+            char if (char as u32) < 0x20 => id.push_str(&format!("\\u{:04x}", char as u32)),
+            char => id.push(char),
+        }
+    }
+    id.push('"');
+    format!(
+        "{{\"healthy\":true,\"correlationId\":{id},\"specVersion\":{},\"timestamp\":{}}}",
+        workflow_native_core::protocol::SPEC_VERSION,
+        now().0,
+    )
 }
 
 /// Reports whether `key` is a timer's key by the second it was sent,

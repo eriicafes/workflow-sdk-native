@@ -10,8 +10,8 @@
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
-    Action, ROOT_RUN_ID_ATTRIBUTE, call_failed, iso_8601, redeliver_after, retry, run_context,
-    wake_message, wrap_payload,
+    Action, ROOT_RUN_ID_ATTRIBUTE, call_failed, delivery_prefix, delivery_workflow, iso_8601,
+    redeliver_after, retry, run_context, run_queue_input, wake_message, wrap_payload,
 };
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
@@ -22,9 +22,9 @@ use crate::protocol::event::{
 };
 use crate::protocol::ids::{RunId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
-use crate::protocol::queue::{QueueMessage, RunDispatchContext};
+use crate::protocol::queue::{QueueInput, QueueOptions, RunDispatchContext, WorkflowInvokePayload};
 use crate::protocol::status::Status;
-use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{
     DeliveryOutcome, DeliveryStart, RunInfo, StepCompletion, StepInvocation, StepOutcome,
 };
@@ -53,6 +53,8 @@ const RETRY_EXPIRY_SLACK: i64 = 30 * 60 * 1000;
 /// The machine of one step delivery.
 pub(crate) struct StepDelivery {
     start: DeliveryStart,
+    /// The delivered message.
+    message: WorkflowInvokePayload,
     step_id: StepId,
     step_name: String,
     max_retries: u32,
@@ -147,10 +149,13 @@ impl StepDelivery {
         self.run.as_ref()
     }
 
-    /// Starts the machine; the message has a step ID.
-    pub(crate) fn start(start: DeliveryStart) -> Result<(Self, Action), String> {
-        let step_id = start
-            .message
+    /// Starts the machine for `start`'s message, `message`, which has a step
+    /// ID.
+    pub(crate) fn start(
+        start: DeliveryStart,
+        message: WorkflowInvokePayload,
+    ) -> Result<(Self, Action), String> {
+        let step_id = message
             .step_id
             .clone()
             .expect("a step delivery's message has a step ID");
@@ -160,7 +165,7 @@ impl StepDelivery {
                 start.entropy.0.len()
             )
         })?;
-        let step_name = start.message.step_name.clone();
+        let step_name = message.step_name.clone();
         let registration = start
             .registry
             .steps
@@ -182,17 +187,18 @@ impl StepDelivery {
             events: Vec::new(),
             state: State::ReadRun,
             start,
+            message,
         };
         // As the SDK does, a message that carries the run's identity starts
         // the step without reading the run.
-        if let Some(context) = &machine.start.message.run_context {
-            machine.run = Some(context_run(&machine.start.message, context));
+        if let Some(context) = &machine.message.run_context {
+            machine.run = Some(context_run(&machine.start, &machine.message, context));
             let now = machine.start.now;
             let action = machine.run_known(now);
             return Ok((machine, action));
         }
         let call = WorldCall::RunsGet {
-            run_id: machine.start.message.run_id.clone(),
+            run_id: machine.message.run_id.clone(),
         };
         Ok((machine, Action::Effects(vec![call])))
     }
@@ -260,7 +266,7 @@ impl StepDelivery {
                     let Some(input) = input else {
                         return retry(format!(
                             "event {} of run {} is not the creation of step {}",
-                            event.event_id.0, self.start.message.run_id.0, self.step_id.0
+                            event.event_id.0, self.message.run_id.0, self.step_id.0
                         ));
                     };
                     self.start_attempt(now, attempt, first_started_at, input)
@@ -345,12 +351,7 @@ impl StepDelivery {
             .next()
             .expect("the delivery takes at least one completion")
             .outcome;
-        let message_created_at = self
-            .start
-            .message
-            .delivery
-            .as_ref()
-            .and_then(|delivery| delivery.created_at);
+        let message_created_at = self.start.meta.created_at;
         match attempt_result(
             &self.step_name,
             attempt,
@@ -458,12 +459,7 @@ impl StepDelivery {
                 error: exceeded_retries(&self.step_name, retries, attempt, last_started_at),
             };
         }
-        let deliveries = self
-            .start
-            .message
-            .delivery
-            .as_ref()
-            .map_or(0, |delivery| delivery.attempt);
+        let deliveries = self.start.meta.attempt;
         let max_deliveries = self.max_deliveries();
         if deliveries > max_deliveries && self.stalled(now) {
             let message = format!(
@@ -503,7 +499,7 @@ impl StepDelivery {
     /// it, as the SDK's step handler does.
     fn run_known(&mut self, now: Timestamp) -> Action {
         let run = self.run.as_ref().expect("the run is known");
-        match affinity::guard(&self.start, run, now, self.reroute_message()) {
+        match affinity::guard(&self.start, run, self.reroute_message()) {
             Guard::Continue => {}
             Guard::Reroute(message) => {
                 self.state = State::Reroute;
@@ -514,7 +510,7 @@ impl StepDelivery {
         if self.needs_log() {
             return self.read_log(AfterLog::Decide);
         }
-        let attempt = self.start.message.step_attempt.unwrap_or(1);
+        let attempt = self.message.step_attempt.unwrap_or(1);
         self.begin(now, attempt, None)
     }
 
@@ -522,12 +518,10 @@ impl StepDelivery {
     /// delivery but the first of a message that marks neither a retry nor a
     /// resend, and any delivery past the most deliveries.
     fn needs_log(&self) -> bool {
-        let message = &self.start.message;
-        let (deliveries, delivery_count) = message.delivery.as_ref().map_or((0, 0), |delivery| {
-            (delivery.attempt, delivery.delivery_count)
-        });
-        deliveries > self.max_deliveries()
-            || delivery_count != 1
+        let message = &self.message;
+        let meta = &self.start.meta;
+        meta.attempt > self.max_deliveries()
+            || meta.delivery_count != 1
             || message.step_attempt.unwrap_or(1) > 1
             || message.step_resent
     }
@@ -547,7 +541,7 @@ impl StepDelivery {
         attempt: u32,
         first_started_at: Option<Timestamp>,
     ) -> Action {
-        match self.start.message.step_input.clone() {
+        match self.message.step_input.clone() {
             Some(carried) => self.start_attempt(now, attempt, first_started_at, carried.input),
             None => self.read_input(attempt, first_started_at),
         }
@@ -557,7 +551,7 @@ impl StepDelivery {
     /// message names, else the one the log shows, reading the log for it
     /// when the delivery has not.
     fn read_input(&mut self, attempt: u32, first_started_at: Option<Timestamp>) -> Action {
-        let named = self.start.message.step_created_event_id.clone();
+        let named = self.message.step_created_event_id.clone();
         let found = named.or_else(|| {
             self.step_events()
                 .find(|event| match &event.kind {
@@ -574,7 +568,7 @@ impl StepDelivery {
                     first_started_at,
                 };
                 let call = WorldCall::EventsGet {
-                    run_id: self.start.message.run_id.clone(),
+                    run_id: self.message.run_id.clone(),
                     event_id,
                 };
                 self.effects_with_key(vec![call])
@@ -585,7 +579,7 @@ impl StepDelivery {
             }),
             None => retry(format!(
                 "step {} of run {} has no creation event",
-                self.step_id.0, self.start.message.run_id.0
+                self.step_id.0, self.message.run_id.0
             )),
         }
     }
@@ -609,7 +603,7 @@ impl StepDelivery {
         // The step's creation time, as the message carries it or the log
         // read anyway shows it, on its first attempt.
         let step_created_at = if attempt == 1 {
-            self.start.message.step_created_at.or_else(|| {
+            self.message.step_created_at.or_else(|| {
                 self.step_events().find_map(|event| match event.kind {
                     EventKind::StepCreated(_) => Some(event.created_at),
                     _ => None,
@@ -779,7 +773,7 @@ impl StepDelivery {
     /// with `then`.
     fn wake(&mut self, then: DeliveryOutcome) -> Action {
         let run = self.run.as_ref().expect("the run was read");
-        let call = WorldCall::Queue(Box::new(wake_message(run)));
+        let call = WorldCall::Queue(Box::new(wake_message(delivery_prefix(&self.start), run)));
         self.state = State::Wake { then };
         Action::Effects(vec![call])
     }
@@ -787,22 +781,28 @@ impl StepDelivery {
     /// The step's message, to queue again on the run's deployment. It keeps
     /// the step's retention but not its key, which the queue holds for the
     /// message this delivery acknowledges.
-    fn reroute_message(&self) -> QueueMessage {
-        let message = &self.start.message;
-        QueueMessage {
-            run_id: message.run_id.clone(),
-            workflow_name: message.workflow_name.clone(),
-            step_id: Some(self.step_id.clone()),
-            step_name: self.step_name.clone(),
-            step_attempt: message.step_attempt,
-            step_resent: message.step_resent,
-            step_created_at: message.step_created_at,
-            step_created_event_id: message.step_created_event_id.clone(),
-            step_input: message.step_input.clone(),
-            run_context: message.run_context.clone(),
-            retention: Some(step_retention(self.max_retries)),
-            ..Default::default()
-        }
+    fn reroute_message(&self) -> QueueInput {
+        let message = &self.message;
+        run_queue_input(
+            delivery_prefix(&self.start),
+            delivery_workflow(&self.start),
+            WorkflowInvokePayload {
+                run_id: message.run_id.clone(),
+                step_id: Some(self.step_id.clone()),
+                step_name: self.step_name.clone(),
+                step_attempt: message.step_attempt,
+                step_resent: message.step_resent,
+                step_created_at: message.step_created_at,
+                step_created_event_id: message.step_created_event_id.clone(),
+                step_input: message.step_input.clone(),
+                run_context: message.run_context.clone(),
+                ..Default::default()
+            },
+            QueueOptions {
+                retention_seconds: Some(step_retention(self.max_retries)),
+                ..Default::default()
+            },
+        )
     }
 
     /// Fails the run of a delivery that reached the wrong deployment,
@@ -840,7 +840,7 @@ impl StepDelivery {
 
     fn list_events(&self, cursor: Option<String>) -> WorldCall {
         WorldCall::EventsList(EventsListInput {
-            run_id: self.start.message.run_id.clone(),
+            run_id: self.message.run_id.clone(),
             cursor,
             limit: None,
         })
@@ -857,7 +857,7 @@ impl StepDelivery {
 
     fn create_event(&self, event: NewEvent, options: EventsCreateOptions) -> WorldCall {
         WorldCall::EventsCreate(EventsCreateInput {
-            run_id: self.start.message.run_id.clone(),
+            run_id: self.message.run_id.clone(),
             event,
             options,
         })
@@ -866,10 +866,14 @@ impl StepDelivery {
 
 /// Returns the run a step message's run context names, as far as the
 /// delivery needs it: a running run of the message's workflow.
-fn context_run(message: &QueueMessage, context: &RunDispatchContext) -> Run {
+fn context_run(
+    start: &DeliveryStart,
+    message: &WorkflowInvokePayload,
+    context: &RunDispatchContext,
+) -> Run {
     Run {
         run_id: message.run_id.clone(),
-        workflow_name: message.workflow_name.clone(),
+        workflow_name: delivery_workflow(start).to_owned(),
         status: Status::Running,
         input: None,
         output: None,
@@ -1034,11 +1038,11 @@ fn retries_word(retries: u32) -> &'static str {
 }
 
 /// How long a queue keeps a step's message.
-pub(crate) fn step_retention(max_retries: u32) -> Millis {
+pub(crate) fn step_retention(max_retries: u32) -> f64 {
     let retention = if max_retries > 0 {
         RETENTION_WITH_RETRIES
     } else {
         RETENTION_WITHOUT_RETRIES
     };
-    Millis(retention as u64)
+    retention as f64 / 1000.0
 }

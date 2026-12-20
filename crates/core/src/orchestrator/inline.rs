@@ -15,12 +15,12 @@ use std::collections::HashMap;
 
 use super::{OrchestratorDelivery, State, carried_input, step_message_key};
 use crate::delivery::run_context;
-use crate::delivery::{Action, retry};
+use crate::delivery::{Action, delay_seconds, retry};
 use crate::envelope;
 use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData};
 use crate::protocol::ids::{EventId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
-use crate::protocol::queue::QueueMessage;
+use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
     DeliveryOutcome, InlinePolicy, StepCompletion, StepInvocation, StepOutcome,
@@ -357,22 +357,27 @@ impl OrchestratorDelivery {
                 let run_info = self.run();
                 let steps = log_steps(&self.log.events);
                 let created = steps.iter().find(|step| step.id == run.id.0);
-                let handoff = QueueMessage {
-                    run_id: run_info.run_id.clone(),
-                    workflow_name: run_info.workflow_name.clone(),
-                    deployment_id: run_info.deployment_id.clone(),
-                    run_spec_version: crate::protocol::SPEC_VERSION,
-                    step_id: Some(run.id.clone()),
-                    step_name: run.name.clone(),
-                    step_attempt: Some(run.attempt + 1),
-                    step_created_event_id: created.map(|step| step.created_event_id.clone()),
-                    step_input: created.and_then(|step| carried_input(run_info, step.input)),
-                    run_context: Some(run_context(run_info)),
-                    not_before: Some(retry_at),
-                    idempotency_key: step_message_key(&run.id.0, &run.name),
-                    retention: Some(step_retention(max_retries)),
-                    ..Default::default()
-                };
+                let handoff = self.queue_input(
+                    &run_info.workflow_name,
+                    WorkflowInvokePayload {
+                        run_id: run_info.run_id.clone(),
+                        run_spec_version: crate::protocol::SPEC_VERSION,
+                        step_id: Some(run.id.clone()),
+                        step_name: run.name.clone(),
+                        step_attempt: Some(run.attempt + 1),
+                        step_created_event_id: created.map(|step| step.created_event_id.clone()),
+                        step_input: created.and_then(|step| carried_input(run_info, step.input)),
+                        run_context: Some(run_context(run_info)),
+                        ..Default::default()
+                    },
+                    QueueOptions {
+                        deployment_id: run_info.deployment_id.clone(),
+                        idempotency_key: step_message_key(&run.id.0, &run.name),
+                        delay_seconds: delay_seconds(now, retry_at),
+                        retention_seconds: Some(step_retention(max_retries)),
+                        spec_version: Some(crate::protocol::SPEC_VERSION),
+                    },
+                );
                 self.write_inline_outcome(now, &run, kind, false, Some(handoff))
             }
         }
@@ -383,7 +388,7 @@ impl OrchestratorDelivery {
     pub(super) fn inline_written(
         &mut self,
         now: Timestamp,
-        handoff: Option<QueueMessage>,
+        handoff: Option<QueueInput>,
         result: Option<Result<WorldResult, WorldError>>,
     ) -> Action {
         if self.draining.is_some() {
@@ -450,7 +455,7 @@ impl OrchestratorDelivery {
         run: &InlineRun,
         kind: EventKind,
         after_step_body: bool,
-        handoff: Option<QueueMessage>,
+        handoff: Option<QueueInput>,
     ) -> Action {
         let event = self.new_event(kind, run.id.0.clone(), now);
         let mut call = self.create_event(event);

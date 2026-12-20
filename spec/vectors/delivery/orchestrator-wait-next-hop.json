@@ -6,20 +6,19 @@
     "protocolVersion": 0,
     "message": {
       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
-      "delivery": {
-        "messageId": "msg_hop",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105076
-      },
-      "queueName": "__wkf_workflow_order",
       "waitContinuation": {
         "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
         "attempt": 0,
-        "resumeAt": 1742991315076,
-        "hopAt": 1742984115076
+        "resumeAtMs": 1742991315076,
+        "hopAtMs": 1742984115076
       }
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_hop",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -38,9 +37,11 @@
       "maxInlineSteps": 0
     },
     "capabilities": {
-      "inBandFence": true,
-      "batch": true,
-      "maxQueueDelay": 3600000
+      "inBandFence": true
+    },
+    "features": {
+      "createBatch": true,
+      "maxQueueDelayMs": 3600000
     }
   },
   "script": [
@@ -53,17 +54,21 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
                 "queueName": "__wkf_workflow_order",
-                "runSpecVersion": 9,
-                "notBefore": 1742987715076,
-                "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742991315076:1742987715076",
-                "waitContinuation": {
-                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "attempt": 0,
-                  "resumeAt": 1742991315076,
-                  "hopAt": 1742987715076
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9,
+                  "waitContinuation": {
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "attempt": 0,
+                    "resumeAtMs": 1742991315076,
+                    "hopAtMs": 1742987715076
+                  }
+                },
+                "opts": {
+                  "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742991315076:1742987715076",
+                  "delaySeconds": 3600,
+                  "specVersion": 9
                 }
               }
             }

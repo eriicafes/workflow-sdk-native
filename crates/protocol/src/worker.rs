@@ -48,9 +48,9 @@ use serde::{Deserialize, Serialize};
 use crate::entities::{AttributeChange, HookForceClaim};
 use crate::ids::{HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
-use crate::queue::QueueMessage;
+use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
 use crate::time::{Millis, Timestamp};
-use crate::world::{Capabilities, WorldCall, WorldError, WorldResult};
+use crate::world::{Capabilities, Features, WorldCall, WorldError, WorldResult};
 
 /// Starts the machine for one delivery.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,12 +60,12 @@ pub struct DeliveryStart {
     /// The worker protocol version the host speaks; the core refuses
     /// another.
     pub protocol_version: u32,
-    /// The delivered message; unset for a lock tick.
-    #[serde(default)]
-    pub message: QueueMessage,
-    /// The delivered lock tick message, which belongs to no run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lock_tick: Option<crate::queue::LockTickMessage>,
+    /// The delivered message: a run's or a lock tick. The host answers a
+    /// health check itself.
+    pub message: QueuePayload,
+    /// The delivery, as the queue describes it. Its `queueName` names the
+    /// message's workflow and the queues the core sends to.
+    pub meta: QueueMeta,
     /// The host's current time.
     pub now: Timestamp,
     /// 32 random bytes from the host, which seed the core's nonces and
@@ -85,12 +85,22 @@ pub struct DeliveryStart {
     /// What the World supports.
     #[serde(default)]
     pub capabilities: Capabilities,
+    /// The optional World members the World has.
+    #[serde(default)]
+    pub features: Features,
     /// What the SDK has registered, so the core fails a run or step that
     /// names something unknown without activating the SDK.
     pub registry: Registry,
     /// Execution limits; defaults apply to unset fields.
     #[serde(default)]
     pub limits: Limits,
+}
+
+impl DeliveryStart {
+    /// The delivered run message, when it is one.
+    pub fn invoke(&self) -> Option<&WorkflowInvokePayload> {
+        self.message.invoke()
+    }
 }
 
 /// The workflows and steps an SDK has registered.

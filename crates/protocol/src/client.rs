@@ -9,7 +9,8 @@
 //!
 //! A World that does not serve a call answers it with
 //! [`WorldErrorCode::Unimplemented`](crate::world::WorldErrorCode::Unimplemented).
-//! [`ClientFeatures`] names the optional calls a World serves.
+//! [`Features`](crate::world::Features) names the optional calls a World
+//! serves.
 
 use std::collections::BTreeMap;
 
@@ -148,23 +149,6 @@ impl ClientCall {
     pub fn is_analytics(&self) -> bool {
         self.method().starts_with("analytics.")
     }
-}
-
-/// The optional calls a World serves, under the World RPC's feature names.
-/// Each is off when unset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ClientFeatures {
-    /// The `analytics.*` calls.
-    #[serde(default)]
-    pub analytics: bool,
-    /// `runs.setAttributes`.
-    #[serde(default)]
-    pub set_attributes: bool,
-    /// `runs.deleteDataMany`.
-    #[serde(default)]
-    pub delete_data: bool,
 }
 
 /// The page of a list to read.

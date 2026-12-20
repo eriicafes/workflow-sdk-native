@@ -98,7 +98,7 @@ client reports as such. A request with another content type is refused with
 
 - **Names.** Maps that stand for records have lower camel case keys:
   `runId`, `createdAt`, `inBandCount`. An acronym is one word: `runId`,
-  `deploymentId`, `baseUrl`, `sdkMessage`. Maps that hold data keep their
+  `deploymentId`, `baseUrl`. Maps that hold data keep their
   keys as they are: `attributes`, `executionContext`, `traceCarrier`, a
   webhook response's `header`, the manifest's `workflows` and `steps`.
 - **Unknown keys** are ignored by both sides, and a missing key is its
@@ -190,7 +190,8 @@ A client reports a failure with the HTTP status of its code: `not_found`
 
 ### The handshake
 
-A client calls `world.spec` before any other method:
+A client calls `world.spec` before any other method. Its answer is a
+`Spec`:
 
 ```
 world.spec() -> {
@@ -204,9 +205,10 @@ world.spec() -> {
     setAttributes: bool,
     deleteData: bool,
     regionalRunIds: bool,
+    createBatch: bool,
     manifest: bool,
     streamRead: bool,
-    maxQueueDelayMs: uint,
+    maxQueueDelayMs?: uint,
   },
 }
 ```
@@ -231,10 +233,12 @@ world.spec() -> {
   - `deleteData`: `runs.deleteDataMany`.
   - `regionalRunIds`: run IDs carry a region, and the client asks
     `client.runs.newId` for them.
+  - `createBatch`: the client writes a run's events with
+    `events.createBatch`. A server sets it.
   - `manifest`: `client.manifest`.
   - `streamRead`: the stream read route.
   - `maxQueueDelayMs`: the furthest ahead the World's queue accepts a
-    message, or 0 for no limit.
+    message; absent or 0 for no limit.
 
 ### Methods
 
@@ -300,12 +304,26 @@ of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
 
 | Method | Input | Output |
 | --- | --- | --- |
-| `queue.queue` | `QueueMessage` | `{messageId}` |
-| `queue.queueBatch` | `{items: [QueueMessage]}` | `[{messageId, error?, retryable?}]` |
+| `queue.queue` | `{queueName, message: QueuePayload, opts?: QueueOptions}` | `{messageId}` |
+| `queue.queueBatch` | `{queueName, items: [{message: QueuePayload, opts?: QueueOptions}]}` | `[{messageId, error?, retryable?}]` |
+
+The inputs are the Workflow SDK's `queue(queueName, message, opts)`
+arguments, which the server's World queues as they are and delivers back
+unchanged (see Deliveries).
 
 `queue.queueBatch` answers one result per item, in order: the message's ID,
 or the error it was refused with and whether sending it again may store it.
 A message stored without an ID has an empty one.
+
+**Locks** (capability `lockTicks`)
+
+| Method | Input | Output |
+| --- | --- | --- |
+| `locks.tick` | `{id, deploymentId}` | `{lockHandoffs: [LockHandoff], next?: {id, at: time}}` |
+
+`locks.tick` runs one of the World's lock ticks, which a delivery of a
+`LockTickPayload` asks for: it hands freed lock slots to waiting runs and
+names the next tick, if any.
 
 **Streams**
 
@@ -450,15 +468,24 @@ EventBatchResult = {
   inBandCount, allocated, events?: [Event], hasMore?,
 }
 
-QueueMessage = {
-  runId, queueName, workflowName, stepId?, notBefore?: time,
-  idempotencyKey, deploymentId, deploymentMismatchRetryCount,
-  replayDivergenceCount, messageId, attempt, deliveryCount, stepName,
-  stepAttempt, stepResent, stepCreatedAt: time, runSpecVersion,
-  runInput?: RunCreation, runEnvironment, completeWaits: [text],
-  recovery, waitContinuation?: {correlationId, attempt, resumeAt?: time,
-  hopAt?: time}, retention: duration, createdAt: time,
-  traceCarrier?: {text: text}, sdkMessage?: bytes,
+QueuePayload = WorkflowInvokePayload | HealthCheckPayload | LockTickPayload
+
+WorkflowInvokePayload = {
+  runId, runSpecVersion?, recovery?, traceCarrier?: {text: text},
+  replayDivergence?: {eventId, count}, deploymentMismatchRetryCount?,
+  waitContinuation?: {correlationId, attempt, resumeAtMs?, hopAtMs?},
+  completeWaits?: [text], stepId?, stepName?, stepAttempt?, stepResent?,
+  stepCreatedEventId?, stepCreatedAt?: time, runInput?: RunCreation,
+  hookInput?, stepInput?: {input: bytes}, runContext?,
+}
+
+HealthCheckPayload = {__healthCheck: true, correlationId, probeRunId?}
+
+LockTickPayload = {__lockTick: true, id, deploymentId}
+
+QueueOptions = {
+  deploymentId?, idempotencyKey?, delaySeconds?: float,
+  retentionSeconds?: float, specVersion?,
 }
 
 Manifest = {
@@ -469,11 +496,7 @@ Manifest = {
 ```
 
 `eventCount` and `inBandCount` on writes are the counts the writer expects
-the run's log to be at, which the World fences on. A queue message from a
-Workflow SDK runtime carries the SDK's own message in `sdkMessage`, the JSON
-`{queueName, message}` with byte values as
-`{"__type":"Uint8Array","data":"<base64>"}`; the World delivers it back
-unchanged (see Deliveries).
+the run's log to be at, which the World fences on.
 
 The manifest lists an app's workflows and steps as the SDK's build writes
 `.well-known/workflow/v1/manifest.json`, keyed by the file or package that
@@ -537,14 +560,12 @@ which serves flow and step deliveries. The request is the Workflow SDK's
 local queue delivery:
 
 - `POST` with the bearer token, when there is one.
-- The body is the Workflow SDK's message as JSON, whoever queued it, so
-  any SDK's flow route reads any client's messages. It is the `message` of
-  the queued `sdkMessage`, which the server sends back unchanged; a message
-  queued without one, such as one the server's World queued itself, gets
-  one built from the queue message. Byte values are written as
+- The body is the queued message as JSON, as the Workflow SDK's JSON
+  transport writes it, so any SDK's flow route reads any client's
+  messages. Byte values are written as
   `{"__type":"Uint8Array","data":"<base64>"}`, times as Unix milliseconds,
   and `runInput.startHook.tokenRetentionUntil` as `JSON.stringify` writes a
-  `Date`. `sdk-message.json` holds one with every field a runtime reads.
+  `Date`. `queue-message.json` holds one with every field a runtime reads.
 - Headers: `x-vqs-queue-name`, `x-vqs-message-id`, `x-vqs-message-attempt`,
   `x-vqs-message-delivery-count` and `x-vqs-message-created-at` (RFC 3339).
 

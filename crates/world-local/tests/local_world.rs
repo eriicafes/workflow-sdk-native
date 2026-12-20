@@ -269,7 +269,7 @@ fn tagged_worlds_keep_to_their_runs() {
     assert!(untagged.recovery(Timestamp(T0)).unwrap().is_empty());
     let recovered = open(&dir, Some("test")).recovery(Timestamp(T0)).unwrap();
     assert_eq!(recovered.len(), 1);
-    assert_eq!(recovered[0].run_id.0, run);
+    assert_eq!(recovered[0].message.invoke().unwrap().run_id.0, run);
 }
 
 #[test]
@@ -304,10 +304,11 @@ fn reopening_wakes_runs_and_their_open_waits() {
     let mut world = open_at(&dir, None, T0 + 1_000);
     let messages = world.recovery(Timestamp(T0 + 1_000)).unwrap();
     assert_eq!(messages.len(), 2);
-    assert!(messages[0].recovery);
-    assert_eq!(messages[1].not_before, Some(Timestamp(T0 + 5_000)));
+    assert_eq!(messages[0].queue_name, "__wkf_workflow_order");
+    assert!(messages[0].message.invoke().unwrap().recovery);
+    assert_eq!(messages[1].opts.delay_seconds, Some(4.0));
     assert_eq!(
-        messages[1].idempotency_key,
+        messages[1].opts.idempotency_key,
         format!("recovery-wait:{run}:{run}-wait_1:{}", T0 + 5_000)
     );
     // A single-orchestrator run's inline start carries no owner: its

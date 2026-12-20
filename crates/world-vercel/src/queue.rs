@@ -11,13 +11,15 @@
 //! delivery.
 
 use ciborium::value::Value;
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::queue::{LockTickMessage, QueueMessage, QueueResult};
+use workflow_native_protocol::queue::{
+    HealthCheckPayload, LOCK_TICK_QUEUE_ID, LockTickPayload, QueueInput, QueuePayload, QueueResult,
+    WorkflowInvokePayload, queue_prefix, queue_workflow_name,
+};
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::WorldError;
 
 use crate::time::{format_iso, parse_http_date, parse_iso};
-use crate::wire::{self, field, normalize, set_field, take_field, uint};
+use crate::wire::{self, field, normalize, set_field, take_field};
 use crate::{Method, Request, Response, component, errors, find, run_id};
 
 /// The route Vercel pushes the World's messages to.
@@ -60,49 +62,16 @@ const ROTATION_HANDOFF_MARGIN: u32 = 100;
 /// The delay of the message a rotation sends, past the acknowledgment of
 /// the one it replaces.
 pub const ROTATION_DELAY_SECONDS: u64 = 1;
-const LOCK_TICK_QUEUE_ID: &str = "$lock-ticks";
 const CONTENT_TYPE: &str = "application/cbor";
-
-/// The queue of a workflow's messages: `__wkf_workflow_<name>`, or
-/// `__<namespace>_wkf_workflow_<name>` in a namespace.
-pub fn queue_name(workflow_name: &str, namespace: &str) -> String {
-    format!("{}{workflow_name}", prefix(namespace))
-}
-
-/// The queue of lock tick messages.
-pub fn lock_tick_queue_name(namespace: &str) -> String {
-    queue_name(LOCK_TICK_QUEUE_ID, namespace)
-}
-
-/// The workflow of a flow queue's name, or `None` for a name that is not a
-/// flow queue's or is the lock tick queue.
-pub fn workflow_name(queue_name: &str) -> Option<&str> {
-    let rest = queue_name.strip_prefix("__")?;
-    let name = match rest.strip_prefix("wkf_workflow_") {
-        Some(name) => name,
-        None => {
-            let (namespace, rest) = rest.split_once('_')?;
-            let mut chars = namespace.chars();
-            let valid = chars.next().is_some_and(|c| c.is_ascii_lowercase())
-                && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-            if !valid {
-                return None;
-            }
-            rest.strip_prefix("wkf_workflow_")?
-        }
-    };
-    (!name.is_empty() && name != LOCK_TICK_QUEUE_ID).then_some(name)
-}
 
 /// Whether a queue name is a flow queue's, the lock tick queue included.
 pub fn is_flow_queue(queue_name: &str) -> bool {
-    workflow_name(queue_name).is_some() || is_lock_tick_queue(queue_name)
+    queue_prefix(queue_name).is_some_and(|prefix| queue_name.len() > prefix.len())
 }
 
 /// Whether a queue name is the lock tick queue's.
 pub fn is_lock_tick_queue(queue_name: &str) -> bool {
-    queue_name.ends_with(&format!("wkf_workflow_{LOCK_TICK_QUEUE_ID}"))
-        && queue_name.starts_with("__")
+    queue_prefix(queue_name).is_some_and(|prefix| &queue_name[prefix.len()..] == LOCK_TICK_QUEUE_ID)
 }
 
 /// The topic a queue's messages are sent to: its name with every character
@@ -120,47 +89,12 @@ pub fn topic(queue_name: &str) -> String {
         .collect()
 }
 
-/// What a message carries.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Payload {
-    /// A run's message, to its orchestrator or a step.
-    Invoke(Box<QueueMessage>),
-    /// A lock tick.
-    LockTick(LockTickMessage),
-    /// A health check probe.
-    HealthCheck(HealthCheck),
-}
-
-/// A health check probe: the delivery answers it on
-/// the stream [`HealthCheck::stream_name`] of the run
-/// [`HealthCheck::run_id`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct HealthCheck {
-    /// Names the probe.
-    pub correlation_id: String,
-    /// The run the prober is about to create, whose public key the answer
-    /// carries.
-    pub probe_run_id: Option<String>,
-}
-
-impl HealthCheck {
-    /// The run the answer's stream belongs to.
-    pub fn run_id(&self) -> String {
-        format!("wrun_hc_{}", self.correlation_id)
-    }
-
-    /// The stream the answer is written to.
-    pub fn stream_name(&self) -> String {
-        format!("__health_check__{}", self.correlation_id)
-    }
-}
-
 /// A message body: its payload, the queue it was sent to, and the
 /// deployment it was addressed to when the sender named one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
     /// The payload.
-    pub payload: Payload,
+    pub payload: QueuePayload,
     /// The queue the message was sent to.
     pub queue_name: String,
     /// The deployment the sender addressed it to.
@@ -170,24 +104,7 @@ pub struct Envelope {
 impl Envelope {
     /// Encodes the envelope as the SDK's CBOR transport does.
     pub fn encode(&self) -> Vec<u8> {
-        let payload = match &self.payload {
-            Payload::Invoke(message) => invoke_value(message),
-            Payload::LockTick(tick) => map(vec![
-                ("__lockTick", Value::Bool(true)),
-                ("id", Value::Text(tick.id.clone())),
-                ("deploymentId", Value::Text(tick.deployment_id.clone())),
-            ]),
-            Payload::HealthCheck(check) => {
-                let mut entries = vec![
-                    ("__healthCheck", Value::Bool(true)),
-                    ("correlationId", Value::Text(check.correlation_id.clone())),
-                ];
-                if let Some(run) = &check.probe_run_id {
-                    entries.push(("probeRunId", Value::Text(run.clone())));
-                }
-                map(entries)
-            }
-        };
+        let payload = payload_value(&self.payload);
         let mut entries = vec![
             ("payload", payload),
             ("queueName", Value::Text(self.queue_name.clone())),
@@ -222,25 +139,21 @@ impl Envelope {
                     .and_then(Value::as_text)
                     .map(str::to_owned)
             };
-            Payload::HealthCheck(HealthCheck {
+            QueuePayload::HealthCheck(HealthCheckPayload {
                 correlation_id: text("correlationId").ok_or("health check has no correlationId")?,
                 probe_run_id: text("probeRunId").or_else(|| text("runId")),
+                ..HealthCheckPayload::default()
             })
         } else if field(&payload, "__lockTick") == Some(&Value::Bool(true)) {
-            let text = |name| {
-                field(&payload, name)
-                    .and_then(Value::as_text)
-                    .map(str::to_owned)
-                    .ok_or(format!("lock tick has no {name}"))
-            };
-            Payload::LockTick(LockTickMessage {
-                id: text("id")?,
-                deployment_id: text("deploymentId")?,
-            })
+            let tick: LockTickPayload = payload
+                .deserialized()
+                .map_err(|error| format!("invalid lock tick: {error}"))?;
+            QueuePayload::LockTick(tick)
         } else {
-            let workflow = workflow_name(&queue_name)
-                .ok_or_else(|| format!("{queue_name} is not a workflow's queue"))?;
-            Payload::Invoke(Box::new(invoke_message(payload, workflow, &queue_name)?))
+            if queue_workflow_name(&queue_name).is_none() {
+                return Err(format!("{queue_name} is not a workflow's queue"));
+            }
+            QueuePayload::Invoke(Box::new(invoke_message(payload)?))
         };
         Ok(Envelope {
             payload,
@@ -252,7 +165,7 @@ impl Envelope {
 
 /// The run spec version a message carries: its `runInput`'s, else its
 /// `runContext`'s, else its `runSpecVersion`.
-pub fn spec_version(message: &QueueMessage) -> Option<u32> {
+pub fn spec_version(message: &WorkflowInvokePayload) -> Option<u32> {
     message
         .run_input
         .as_ref()
@@ -262,31 +175,33 @@ pub fn spec_version(message: &QueueMessage) -> Option<u32> {
 }
 
 /// Whether a message belongs to a run with one orchestrator at a time.
-pub fn is_single_orchestrator(message: &QueueMessage) -> bool {
+pub fn is_single_orchestrator(message: &WorkflowInvokePayload) -> bool {
     spec_version(message).is_some_and(|spec| spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR)
 }
 
 /// Whether a message wakes its run's orchestrator: not a step's, and not an
 /// intermediate hop of a wait's timer.
-pub fn is_orchestrator(message: &QueueMessage) -> bool {
+pub fn is_orchestrator(message: &WorkflowInvokePayload) -> bool {
     message.step_id.is_none()
         && !message
             .wait_continuation
             .as_ref()
-            .is_some_and(|wait| wait.resume_at.is_some())
+            .is_some_and(|wait| wait.resume_at_ms.is_some())
 }
 
 /// The concurrency key of a message on a queue: the run ID of a
 /// single-orchestrator run's orchestrator message, so Vercel Queues runs one
 /// at a time and coalesces the others into it, `lock-tick:<id>` for a lock
 /// tick, and none for anything else.
-pub fn concurrency_key(queue_name: &str, payload: &Payload) -> Option<String> {
+pub fn concurrency_key(queue_name: &str, payload: &QueuePayload) -> Option<String> {
     if !is_flow_queue(queue_name) {
         return None;
     }
     match payload {
-        Payload::LockTick(tick) => Some(format!("lock-tick:{}", tick.id)),
-        Payload::Invoke(message) if is_single_orchestrator(message) && is_orchestrator(message) => {
+        QueuePayload::LockTick(tick) => Some(format!("lock-tick:{}", tick.id)),
+        QueuePayload::Invoke(message)
+            if is_single_orchestrator(message) && is_orchestrator(message) =>
+        {
             Some(message.run_id.as_str().to_owned())
         }
         _ => None,
@@ -294,25 +209,21 @@ pub fn concurrency_key(queue_name: &str, payload: &Payload) -> Option<String> {
 }
 
 /// The message that continues a single-orchestrator run's orchestrator
-/// message on a new one: what it
-/// is a wake for, without what marks a first or recovered delivery. `None`
-/// for a message that is not one.
-pub fn continuation(message: &QueueMessage) -> Option<QueueMessage> {
+/// message on a new one: what it is a wake for, without what marks a first
+/// or recovered delivery. `None` for a message that is not one.
+pub fn continuation(message: &WorkflowInvokePayload) -> Option<WorkflowInvokePayload> {
     if !is_single_orchestrator(message) || !is_orchestrator(message) {
         return None;
     }
-    Some(QueueMessage {
+    Some(WorkflowInvokePayload {
         run_id: message.run_id.clone(),
-        workflow_name: message.workflow_name.clone(),
-        queue_name: message.queue_name.clone(),
         run_context: message.run_context.clone(),
         trace_carrier: message.trace_carrier.clone(),
         wait_continuation: message.wait_continuation.clone(),
         complete_waits: message.complete_waits.clone(),
         hook_input: message.hook_input.clone(),
         run_spec_version: spec_version(message).unwrap_or_default(),
-        deployment_id: message.deployment_id.clone(),
-        ..QueueMessage::default()
+        ..WorkflowInvokePayload::default()
     })
 }
 
@@ -320,18 +231,15 @@ pub fn continuation(message: &QueueMessage) -> Option<QueueMessage> {
 /// retention clamped to what Vercel Queues accepts, and the delay to an hour
 /// short of the retention, or to `max_delay` without one. Zero sends no
 /// header.
-pub fn lifetime(delay: Millis, retention: Option<Millis>, max_delay: u64) -> (u64, Option<u64>) {
+pub fn lifetime(delay: f64, retention: Option<f64>, max_delay: u64) -> (u64, Option<u64>) {
     let retention = retention.map(|retention| {
-        retention
-            .0
-            .div_ceil(1000)
-            .clamp(MIN_RETENTION_SECONDS, MAX_RETENTION_SECONDS)
+        (retention.max(0.0).ceil() as u64).clamp(MIN_RETENTION_SECONDS, MAX_RETENTION_SECONDS)
     });
     let cap = match retention {
         Some(retention) => retention.saturating_sub(RETENTION_DELAY_BUFFER_SECONDS),
         None => max_delay,
     };
-    (delay.0.div_ceil(1000).min(cap), retention)
+    ((delay.max(0.0).ceil() as u64).min(cap), retention)
 }
 
 /// The visibility timeout of a failed delivery's retry: one second doubling
@@ -393,8 +301,6 @@ pub struct Queue {
     pub deployment_id: String,
     /// The region messages of runs whose IDs name none are sent to.
     pub region: String,
-    /// The queue namespace, empty for none.
-    pub namespace: String,
     /// The longest delay of a message without a retention.
     pub max_delay: u64,
 }
@@ -415,63 +321,35 @@ pub struct Outgoing {
 }
 
 impl Queue {
-    /// Prepares a run's message: to the queue it names, else its workflow's,
-    /// in its run's region, addressed to its deployment, with its keys and
-    /// lifetime.
-    pub fn message(&self, message: &QueueMessage, now: Timestamp) -> Outgoing {
-        let queue_name = if message.queue_name.is_empty() {
-            queue_name(&message.workflow_name, &self.namespace)
-        } else {
-            message.queue_name.clone()
-        };
-        let explicit = (!message.deployment_id.is_empty()).then(|| message.deployment_id.clone());
-        let delay = message
-            .not_before
-            .map(|at| Millis((at.0 - now.0).max(0) as u64))
-            .unwrap_or_default();
-        let mut headers = vec![(
-            "x-vercel-workflow-run-id".to_owned(),
-            message.run_id.as_str().to_owned(),
-        )];
-        if let Some(step) = &message.step_id {
-            headers.push(("x-vercel-workflow-step-id".into(), step.as_str().to_owned()));
+    /// Prepares a message: to its queue, in its run's region, addressed to
+    /// the deployment its options name, with its keys and lifetime.
+    pub fn message(&self, input: &QueueInput) -> Outgoing {
+        let mut headers = Vec::new();
+        let mut region = self.region.clone();
+        if let QueuePayload::Invoke(message) = &input.message {
+            headers.push((
+                "x-vercel-workflow-run-id".to_owned(),
+                message.run_id.as_str().to_owned(),
+            ));
+            if let Some(step) = &message.step_id {
+                headers.push(("x-vercel-workflow-step-id".into(), step.as_str().to_owned()));
+            }
+            if let Some(named) = run_id::region_of(message.run_id.as_str()) {
+                region = named.to_owned();
+            }
         }
-        let region = run_id::region_of(message.run_id.as_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| self.region.clone());
+        let opts = &input.opts;
         self.prepare(
             Envelope {
-                payload: Payload::Invoke(Box::new(message.clone())),
-                queue_name,
-                deployment_id: explicit,
+                payload: input.message.clone(),
+                queue_name: input.queue_name.clone(),
+                deployment_id: (!opts.deployment_id.is_empty()).then(|| opts.deployment_id.clone()),
             },
             region,
-            &message.idempotency_key,
-            delay,
-            message.retention,
+            &opts.idempotency_key,
+            opts.delay_seconds.unwrap_or_default(),
+            opts.retention_seconds,
             headers,
-        )
-    }
-
-    /// Prepares a lock tick message, due at `not_before`.
-    pub fn lock_tick(
-        &self,
-        tick: &LockTickMessage,
-        not_before: Timestamp,
-        idempotency_key: &str,
-        now: Timestamp,
-    ) -> Outgoing {
-        self.prepare(
-            Envelope {
-                payload: Payload::LockTick(tick.clone()),
-                queue_name: lock_tick_queue_name(&self.namespace),
-                deployment_id: Some(tick.deployment_id.clone()),
-            },
-            self.region.clone(),
-            idempotency_key,
-            Millis((not_before.0 - now.0).max(0) as u64),
-            None,
-            Vec::new(),
         )
     }
 
@@ -480,8 +358,8 @@ impl Queue {
         envelope: Envelope,
         region: String,
         idempotency_key: &str,
-        delay: Millis,
-        retention: Option<Millis>,
+        delay: f64,
+        retention: Option<f64>,
         mut headers: Vec<(String, String)>,
     ) -> Outgoing {
         if !idempotency_key.is_empty() {
@@ -1004,45 +882,9 @@ pub fn read_visibility(response: &Response) -> Result<Option<String>, String> {
         .map(str::to_owned))
 }
 
-/// The payload of a run's message.
-fn invoke_value(message: &QueueMessage) -> Value {
-    let mut value = Value::serialized(message).unwrap_or(Value::Map(Vec::new()));
-    for name in [
-        "workflowName",
-        "queueName",
-        "notBefore",
-        "idempotencyKey",
-        "deploymentId",
-        "retention",
-        "delivery",
-        "replayDivergenceCount",
-    ] {
-        take_field(&mut value, name);
-    }
-    if message.replay_divergence_count > 0 {
-        set_field(
-            &mut value,
-            "replayDivergence",
-            map(vec![
-                ("eventId", Value::Text(String::new())),
-                (
-                    "count",
-                    Value::Integer(message.replay_divergence_count.into()),
-                ),
-            ]),
-        );
-    }
-    if let Some(Value::Map(entries)) = field(&value, "waitContinuation").cloned() {
-        let renamed = entries
-            .into_iter()
-            .map(|(key, item)| match key.as_text() {
-                Some("resumeAt") => (Value::Text("resumeAtMs".into()), item),
-                Some("hopAt") => (Value::Text("hopAtMs".into()), item),
-                _ => (key, item),
-            })
-            .collect();
-        set_field(&mut value, "waitContinuation", Value::Map(renamed));
-    }
+/// The payload of a message, as the SDK's CBOR transport writes it.
+fn payload_value(payload: &QueuePayload) -> Value {
+    let mut value = Value::serialized(payload).unwrap_or(Value::Map(Vec::new()));
     if let Some(hook) = value
         .as_map_mut()
         .and_then(|entries| {
@@ -1067,62 +909,24 @@ fn invoke_value(message: &QueueMessage) -> Value {
     value
 }
 
-/// Reads a run's message of a workflow's queue.
-fn invoke_message(mut payload: Value, workflow: &str, queue: &str) -> Result<QueueMessage, String> {
+/// Reads a run's message.
+fn invoke_message(mut payload: Value) -> Result<WorkflowInvokePayload, String> {
     let run_id = field(&payload, "runId")
         .and_then(Value::as_text)
         .map(str::to_owned)
         .ok_or("message has no runId")?;
-    if let Some(divergence) = take_field(&mut payload, "replayDivergence")
-        && let Some(count) = uint(field(&divergence, "count"))
-    {
-        set_field(
-            &mut payload,
-            "replayDivergenceCount",
-            Value::Integer(count.into()),
-        );
-    }
-    if let Some(Value::Map(entries)) = take_field(&mut payload, "waitContinuation") {
-        let renamed = entries
-            .into_iter()
-            .map(|(key, item)| match key.as_text() {
-                Some("resumeAtMs") => (Value::Text("resumeAt".into()), item),
-                Some("hopAtMs") => (Value::Text("hopAt".into()), item),
-                _ => (key, item),
-            })
-            .collect();
-        set_field(&mut payload, "waitContinuation", Value::Map(renamed));
-    }
     if let Some(mut context) = take_field(&mut payload, "runContext") {
         if field(&context, "rootRunId").is_none() {
-            set_field(&mut context, "rootRunId", Value::Text(run_id.clone()));
+            set_field(&mut context, "rootRunId", Value::Text(run_id));
         }
         set_field(&mut payload, "runContext", context);
     }
     if field(&payload, "recovery") != Some(&Value::Bool(true)) {
         take_field(&mut payload, "recovery");
     }
-    for name in [
-        "requestedAt",
-        "hookResumeTiming",
-        "wakeEventId",
-        "input",
-        "invoke",
-        "requestId",
-    ] {
-        take_field(&mut payload, name);
-    }
-    set_field(
-        &mut payload,
-        "workflowName",
-        Value::Text(workflow.to_owned()),
-    );
-    set_field(&mut payload, "queueName", Value::Text(queue.to_owned()));
-    let mut message: QueueMessage = payload
+    payload
         .deserialized()
-        .map_err(|error| format!("invalid workflow message: {error}"))?;
-    message.run_id = RunId(run_id);
-    Ok(message)
+        .map_err(|error| format!("invalid workflow message: {error}"))
 }
 
 /// Tags byte strings as `cbor-x` writes a `Uint8Array`: tag 64.
@@ -1134,14 +938,6 @@ fn tag_bytes(value: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(tag_bytes),
         Value::Map(entries) => entries.iter_mut().for_each(|(_, item)| tag_bytes(item)),
         _ => {}
-    }
-}
-
-fn prefix(namespace: &str) -> String {
-    if namespace.is_empty() {
-        "__wkf_workflow_".into()
-    } else {
-        format!("__{namespace}_wkf_workflow_")
     }
 }
 

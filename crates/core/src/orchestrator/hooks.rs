@@ -16,7 +16,7 @@ use super::{
     State, USER_ERROR, event_type_name, fatal_validation, run_ended, superseded,
     validation_failure,
 };
-use crate::delivery::{Action, call_failed, retry};
+use crate::delivery::{Action, call_failed, delivery_prefix, retry, run_queue_input};
 use crate::envelope;
 use crate::protocol::entities::HookForceClaim;
 use crate::protocol::event::{
@@ -24,7 +24,7 @@ use crate::protocol::event::{
 };
 use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::payload::EncodedValue;
-use crate::protocol::queue::QueueMessage;
+use crate::protocol::queue::{QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{CommandReply, DeliveryOutcome, Job};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
@@ -130,7 +130,7 @@ impl OrchestratorDelivery {
         // The World's capabilities, checked as the SDK checks them, after
         // the start hook and before the hook draws an ID.
         let capabilities = &self.start.capabilities;
-        if options.token_retention_until.is_some() && !capabilities.hook_retention {
+        if options.token_retention_until.is_some() && !capabilities.hook_retention() {
             return Ok(CommandReply::Rejected {
                 message: "The configured World does not support `minRetention` for Hooks.".into(),
             });
@@ -320,6 +320,7 @@ impl OrchestratorDelivery {
             skipped: HashSet::new(),
         };
         let own = self.run().run_id.clone();
+        let prefix = delivery_prefix(&self.start);
         let wakes: Vec<WorldCall> = self
             .log
             .events
@@ -329,7 +330,7 @@ impl OrchestratorDelivery {
                 EventKind::HookCreated(data) => data
                     .force_claimed_from
                     .as_ref()
-                    .and_then(|from| wake(&own, &event.correlation_id, from)),
+                    .and_then(|from| wake(prefix, &own, &event.correlation_id, from)),
                 _ => None,
             })
             .collect();
@@ -397,7 +398,7 @@ impl OrchestratorDelivery {
     /// the SDK does for older producers, unless the log holds it, then
     /// starts the pass. Its time is the resume ID's.
     pub(super) fn resume_hook(&mut self, now: Timestamp) -> Action {
-        let Some(input) = &self.start.message.hook_input else {
+        let Some(input) = &self.message.hook_input else {
             return self.begin_pass(now);
         };
         let held = self.log.events.iter().any(|event| {
@@ -486,10 +487,14 @@ impl OrchestratorDelivery {
                 self.merge(*result);
                 if creating {
                     let own = self.run().run_id.clone();
-                    if let Some(call) = claimed_from
-                        .as_ref()
-                        .and_then(|from| wake(&own, &writes.pass.hooks[index].id.0, from))
-                    {
+                    if let Some(call) = claimed_from.as_ref().and_then(|from| {
+                        wake(
+                            delivery_prefix(&self.start),
+                            &own,
+                            &writes.pass.hooks[index].id.0,
+                            from,
+                        )
+                    }) {
                         self.state = State::WakeVictims(Box::new(writes));
                         return Action::Effects(vec![call]);
                     }
@@ -616,26 +621,33 @@ fn later_claim(pass: &Pass, index: usize) -> bool {
 /// Returns the message that wakes the run a forced claim took a token from,
 /// so it reads the loss while it runs. A run of unknown workflow is not
 /// woken.
-fn wake(own: &RunId, hook_id: &str, from: &HookForceClaim) -> Option<WorldCall> {
+fn wake(prefix: &str, own: &RunId, hook_id: &str, from: &HookForceClaim) -> Option<WorldCall> {
     if from.run_id == *own || from.workflow_name.is_empty() {
         return None;
     }
     let spec_version = from
         .run_spec_version
         .unwrap_or(crate::protocol::SPEC_VERSION_LEGACY);
-    Some(WorldCall::Queue(Box::new(QueueMessage {
-        run_id: from.run_id.clone(),
-        workflow_name: from.workflow_name.clone(),
-        deployment_id: from.deployment_id.clone(),
-        run_spec_version: spec_version,
-        // A run before the single orchestrator takes one wake per claim.
-        idempotency_key: if spec_version < crate::protocol::SPEC_VERSION {
-            format!("hook-force-claim-{hook_id}")
-        } else {
-            String::new()
+    Some(WorldCall::Queue(Box::new(run_queue_input(
+        prefix,
+        &from.workflow_name,
+        WorkflowInvokePayload {
+            run_id: from.run_id.clone(),
+            run_spec_version: spec_version,
+            ..Default::default()
         },
-        ..Default::default()
-    })))
+        QueueOptions {
+            deployment_id: from.deployment_id.clone(),
+            // A run before the single orchestrator takes one wake per claim.
+            idempotency_key: if spec_version < crate::protocol::SPEC_VERSION {
+                format!("hook-force-claim-{hook_id}")
+            } else {
+                String::new()
+            },
+            spec_version: Some(spec_version),
+            ..Default::default()
+        },
+    ))))
 }
 
 /// The SDK's `startHookOptionsError`: what its `createHook()` throws when it

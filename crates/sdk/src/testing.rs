@@ -26,7 +26,7 @@ use workflow_native_world_sim::SimWorld;
 
 use crate::queue::MemoryQueue;
 use crate::runtime::now;
-use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
+use crate::world::{BoundExecutor, BoxFuture, Executor, QueueInput, Runtime, World, world_error};
 
 /// The longest `streams.getChunks` waits for a chunk.
 const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
@@ -128,10 +128,17 @@ impl World for TestWorld {
     fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
         let result = match call {
             WorldCall::Queue(message) => Ok(WorldResult::Queued(self.queue.enqueue(*message))),
-            WorldCall::QueueBatch { items } => Ok(WorldResult::QueuedBatch(
-                items
+            WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
+                batch
+                    .items
                     .into_iter()
-                    .map(|message| Ok(self.queue.enqueue(message)))
+                    .map(|item| {
+                        Ok(self.queue.enqueue(QueueInput {
+                            queue_name: batch.queue_name.clone(),
+                            message: item.message,
+                            opts: item.opts,
+                        }))
+                    })
                     .collect(),
             )),
             WorldCall::EncryptionKey { .. } => Ok(WorldResult::EncryptionKey(None)),

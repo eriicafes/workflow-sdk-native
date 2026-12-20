@@ -33,12 +33,15 @@ use rusqlite::{Connection, TransactionBehavior};
 use workflow_native_protocol::entities::{Hook, Run};
 use workflow_native_protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use workflow_native_protocol::payload::Payload;
-use workflow_native_protocol::queue::QueueMessage;
+use workflow_native_protocol::queue::{
+    QueueInput, QueueOptions, QueuePayload, WORKFLOW_QUEUE_PREFIX, WorkflowInvokePayload,
+    workflow_queue_name,
+};
 use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
-    Capabilities, EventResult, EventsCreateInput, EventsCreateRunInput, WorldCall, WorldError,
-    WorldErrorCode, WorldResult,
+    Active, Capabilities, EventResult, EventsCreateInput, EventsCreateRunInput, WorldCall,
+    WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_native_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
@@ -225,13 +228,16 @@ impl LocalWorld {
         &self.config.data_dir
     }
 
-    /// The capabilities world-local declares: the in-band fence, hook token
-    /// retention and forced hook claims. Its rate limits and locks need no
-    /// capability: the World decides them in its writes.
+    /// The capabilities world-local declares for its storage. The queue's,
+    /// such as `maxConcurrency`, are its host's.
     pub fn capabilities(&self) -> Capabilities {
         Capabilities {
+            hook_retention: Some(Active { active: true }),
+            atomic_start_hook: Some(Active { active: true }),
             in_band_fence: true,
-            hook_retention: true,
+            rate_limits: true,
+            locks: true,
+            hook_resume_dedup: true,
             hook_force_claim: true,
             deployment_affinity: self.config.deployment_affinity,
             ..Capabilities::default()
@@ -301,7 +307,7 @@ impl LocalWorld {
                 }
                 Ok(WorldResult::Done)
             }
-            other => Err(errors::unimplemented(method(&other))),
+            other => Err(errors::unimplemented(other.method())),
         }
     }
 
@@ -320,22 +326,32 @@ impl LocalWorld {
     /// released, then gets a recovery message and, as a backstop, a wake for
     /// each open wait due within the queue's longest timer. It assumes no
     /// other process runs workflows on this data directory and tag.
-    pub fn recovery(&mut self, now: Timestamp) -> Result<Vec<QueueMessage>, Error> {
+    pub fn recovery(&mut self, now: Timestamp) -> Result<Vec<QueueInput>, Error> {
         let mut messages = Vec::new();
         for run in self.active_runs()? {
             self.release_orphaned_steps(now, &run)?;
-            let message = QueueMessage {
+            let wake = |message: WorkflowInvokePayload, opts: QueueOptions| QueueInput {
+                queue_name: workflow_queue_name(WORKFLOW_QUEUE_PREFIX, &run.workflow_name),
+                message: QueuePayload::Invoke(Box::new(message)),
+                opts: QueueOptions {
+                    deployment_id: run.deployment_id.clone(),
+                    spec_version: Some(run.spec_version).filter(|v| *v > 0),
+                    ..opts
+                },
+            };
+            let message = WorkflowInvokePayload {
                 run_id: run.run_id.clone(),
-                workflow_name: run.workflow_name.clone(),
-                deployment_id: run.deployment_id.clone(),
                 run_spec_version: run.spec_version,
-                ..QueueMessage::default()
+                ..WorkflowInvokePayload::default()
             };
             let waits = self.store().waits(&run.run_id.0)?;
-            messages.push(QueueMessage {
-                recovery: true,
-                ..message.clone()
-            });
+            messages.push(wake(
+                WorkflowInvokePayload {
+                    recovery: true,
+                    ..message.clone()
+                },
+                QueueOptions::default(),
+            ));
             for wait in waits {
                 if wait.status != WaitStatus::Waiting {
                     continue;
@@ -344,14 +360,17 @@ impl LocalWorld {
                 let Some(delay_s) = backstop_wake_delay_seconds(resume_at, now.0) else {
                     continue;
                 };
-                messages.push(QueueMessage {
-                    not_before: Some(Timestamp(now.0 + delay_s * 1000)),
-                    idempotency_key: format!(
-                        "recovery-wait:{}:{}:{resume_at}",
-                        run.run_id, wait.wait_id
-                    ),
-                    ..message.clone()
-                });
+                messages.push(wake(
+                    message.clone(),
+                    QueueOptions {
+                        idempotency_key: format!(
+                            "recovery-wait:{}:{}:{resume_at}",
+                            run.run_id, wait.wait_id
+                        ),
+                        delay_seconds: Some(delay_s as f64),
+                        ..QueueOptions::default()
+                    },
+                ));
             }
         }
         Ok(messages)
@@ -704,22 +723,5 @@ fn fail_error(fail: Fail) -> WorldError {
     match fail {
         Fail::Refuse(error) | Fail::Recorded(error) => error,
         Fail::Store(error) => store_error(error),
-    }
-}
-
-fn method(call: &WorldCall) -> &'static str {
-    match call {
-        WorldCall::RunsGet { .. } => "runs.get",
-        WorldCall::EventsList(_) => "events.list",
-        WorldCall::EventsGet { .. } => "events.get",
-        WorldCall::EventsCreateRun(_) => "events.createRun",
-        WorldCall::EventsCreate(_) => "events.create",
-        WorldCall::EventsCreateBatch(_) => "events.createBatch",
-        WorldCall::Queue(_) => "queue.queue",
-        WorldCall::QueueLockTick { .. } => "queue.lockTick",
-        WorldCall::LocksTick(_) => "locks.tick",
-        WorldCall::QueueBatch { .. } => "queue.queueBatch",
-        WorldCall::EncryptionKey { .. } => "runs.encryptionKey",
-        WorldCall::StreamsWrite { .. } => "streams.writeMulti",
     }
 }

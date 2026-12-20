@@ -21,6 +21,19 @@
       ],
       "type": "object"
     },
+    "Active": {
+      "description": "A capability that is on for some runs.",
+      "properties": {
+        "active": {
+          "description": "Reports whether it is on.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "active"
+      ],
+      "type": "object"
+    },
     "AnalyticsAttributeKey": {
       "description": "An attribute key and the runs that carry it.",
       "properties": {
@@ -1209,48 +1222,77 @@
       "type": "object"
     },
     "Capabilities": {
-      "description": "The World behavior the core adapts to: the Workflow SDK's\n`WorldCapabilities` the core reads, under the SDK's names, and the\nnative `batch` and `maxQueueDelay`. Each is unsupported when unset, so a\nhost that declares nothing gets the conservative behavior.",
+      "description": "The World behavior the core adapts to, as the Workflow SDK's\n`WorldCapabilities` names it. Each is unsupported when unset, so a World\nthat declares nothing gets the conservative behavior.",
       "properties": {
-        "batch": {
-          "default": false,
-          "description": "The World serves `events.createBatch`. Without it the core writes a\nbatch's events one at a time with `events.create`, as the SDK does\nfor a World with no batch method.",
-          "type": "boolean"
-        },
-        "deploymentAffinity": {
-          "default": false,
-          "description": "Deliveries can be addressed to a deployment, and runs replay only on\nthe deployment they are pinned to.",
-          "type": "boolean"
-        },
-        "hookForceClaim": {
-          "default": false,
-          "description": "A hook created with `force` can take its token from the run that\nholds it.",
-          "type": "boolean"
-        },
-        "hookRetention": {
-          "default": false,
-          "description": "The World keeps a hook's token past the hook's end, until its\n`tokenRetentionUntil`.",
-          "type": "boolean"
-        },
-        "inBandFence": {
-          "default": false,
-          "description": "The World fences in-band writes: its `events.list` reports the run's\nin-band count and it refuses a stale in-band write as\n`in_band_superseded`. A run of spec version 9 or later needs it, and\nits orchestrator writes nothing without it.",
-          "type": "boolean"
-        },
-        "lockTicks": {
-          "default": false,
-          "description": "The World runs lock ticks with `locks.tick`: it may answer a waiting\nlock call with a tick instead of a retry time.",
-          "type": "boolean"
-        },
-        "maxQueueDelay": {
+        "atomicStartHook": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Millis"
+              "$ref": "#/$defs/Active"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The furthest ahead the queue accepts a message; later timers are\nreached in hops. `None` means no limit."
+          "description": "`events.createRun` creates a run's start hook with the run."
+        },
+        "batchOutcomeBarrier": {
+          "description": "`events.createBatch` reports every item's outcome before any later\nwrite of the run is admitted.",
+          "type": "boolean"
+        },
+        "consumedThrough": {
+          "description": "An in-band write's answer reports the slots it consumed.",
+          "type": "boolean"
+        },
+        "deploymentAffinity": {
+          "description": "Deliveries can be addressed to a deployment, and runs replay only on\nthe deployment they are pinned to.",
+          "type": "boolean"
+        },
+        "hookForceClaim": {
+          "description": "A hook created with `force` can take its token from the run that\nholds it.",
+          "type": "boolean"
+        },
+        "hookResumeDedup": {
+          "description": "A hook resume names itself, and the World writes its `hook_received`\nonce.",
+          "type": "boolean"
+        },
+        "hookRetention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Active"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The World keeps a hook's token past the hook's end, until its\n`tokenRetentionUntil`."
+        },
+        "inBandFence": {
+          "description": "The World fences in-band writes: its `events.list` reports the run's\nin-band count and it refuses a stale in-band write as\n`in_band_superseded`. A run of spec version 9 or later needs it, and\nits orchestrator writes nothing without it.",
+          "type": "boolean"
+        },
+        "lockTicks": {
+          "description": "The World runs lock ticks with `locks.tick`: it may answer a waiting\nlock call with a tick instead of a retry time.",
+          "type": "boolean"
+        },
+        "locks": {
+          "description": "The World admits lock events.",
+          "type": "boolean"
+        },
+        "maxConcurrency": {
+          "description": "The World enforces a step's `maxConcurrency`.",
+          "type": "boolean"
+        },
+        "rateEventsInBatch": {
+          "description": "Rate limit events may be written in `events.createBatch`.",
+          "type": "boolean"
+        },
+        "rateLimits": {
+          "description": "The World admits rate limit events.",
+          "type": "boolean"
+        },
+        "resolvedHookResume": {
+          "description": "A hook resume returns the hook it resolved.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -1701,27 +1743,6 @@
           "type": "object"
         }
       ]
-    },
-    "ClientFeatures": {
-      "description": "The optional calls a World serves, under the World RPC's feature names.\nEach is off when unset.",
-      "properties": {
-        "analytics": {
-          "default": false,
-          "description": "The `analytics.*` calls.",
-          "type": "boolean"
-        },
-        "deleteData": {
-          "default": false,
-          "description": "`runs.deleteDataMany`.",
-          "type": "boolean"
-        },
-        "setAttributes": {
-          "default": false,
-          "description": "`runs.setAttributes`.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
     },
     "ClientResult": {
       "description": "The result of a client call, by call.",
@@ -2762,44 +2783,6 @@
       ],
       "type": "object"
     },
-    "DeliveryInfo": {
-      "description": "Facts about one delivery of a message.",
-      "properties": {
-        "attempt": {
-          "default": 0,
-          "description": "The 1-based number of this delivery, not counting handoffs; zero when\nthe World does not count.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "createdAt": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Timestamp"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "When the message was queued, when the queue reports it."
-        },
-        "deliveryCount": {
-          "default": 0,
-          "description": "The 1-based number of this delivery, counting handoffs; zero when the\nWorld does not count.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "messageId": {
-          "description": "The queued message's ID, the same on every delivery of it.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "messageId"
-      ],
-      "type": "object"
-    },
     "DeliveryOutcome": {
       "description": "How a delivery ended, which tells the host what to do with its message.",
       "oneOf": [
@@ -2859,14 +2842,7 @@
       "properties": {
         "capabilities": {
           "$ref": "#/$defs/Capabilities",
-          "default": {
-            "batch": false,
-            "deploymentAffinity": false,
-            "hookForceClaim": false,
-            "hookRetention": false,
-            "inBandFence": false,
-            "lockTicks": false
-          },
+          "default": {},
           "description": "What the World supports."
         },
         "deploymentId": {
@@ -2882,29 +2858,23 @@
           "description": "The environment the host's World writes in, such as Vercel's\n`production` or `preview`; empty when the World has no environments.\nA run's first message from a client in another environment is\nacknowledged without running it, so the run isn't created twice.",
           "type": "string"
         },
+        "features": {
+          "$ref": "#/$defs/Features",
+          "default": {},
+          "description": "The optional World members the World has."
+        },
         "limits": {
           "$ref": "#/$defs/Limits",
           "default": {},
           "description": "Execution limits; defaults apply to unset fields."
         },
-        "lockTick": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/LockTickMessage"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The delivered lock tick message, which belongs to no run."
-        },
         "message": {
-          "$ref": "#/$defs/QueueMessage",
-          "default": {
-            "runId": "",
-            "workflowName": ""
-          },
-          "description": "The delivered message; unset for a lock tick."
+          "$ref": "#/$defs/QueuePayload",
+          "description": "The delivered message: a run's or a lock tick. The host answers a\nhealth check itself."
+        },
+        "meta": {
+          "$ref": "#/$defs/QueueMeta",
+          "description": "The delivery, as the queue describes it. Its `queueName` names the\nmessage's workflow and the queues the core sends to."
         },
         "now": {
           "$ref": "#/$defs/Timestamp",
@@ -2923,6 +2893,8 @@
       },
       "required": [
         "protocolVersion",
+        "message",
+        "meta",
         "now",
         "entropy",
         "registry"
@@ -4141,6 +4113,78 @@
       "required": [
         "data",
         "hasMore"
+      ],
+      "type": "object"
+    },
+    "Features": {
+      "description": "The optional World members that are not capabilities. Each is off when\nunset.",
+      "properties": {
+        "analytics": {
+          "description": "The `analytics.*` calls.",
+          "type": "boolean"
+        },
+        "createBatch": {
+          "description": "`events.createBatch`. Without it events are written one at a time\nwith `events.create`.",
+          "type": "boolean"
+        },
+        "deleteData": {
+          "description": "`runs.deleteDataMany`.",
+          "type": "boolean"
+        },
+        "manifest": {
+          "description": "`deployments.manifest`.",
+          "type": "boolean"
+        },
+        "maxQueueDelayMs": {
+          "description": "The furthest ahead the queue accepts a message, in milliseconds;\nlater timers are reached in hops. `None` means no limit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "regionalRunIds": {
+          "description": "Run IDs carry the region that created them.",
+          "type": "boolean"
+        },
+        "setAttributes": {
+          "description": "`runs.setAttributes`.",
+          "type": "boolean"
+        },
+        "streamRead": {
+          "description": "The stream read calls.",
+          "type": "boolean"
+        },
+        "usage": {
+          "description": "`usage.*`.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "HealthCheckPayload": {
+      "description": "A health check probe: the delivery answers it on the stream\n[`HealthCheckPayload::stream_name`] of the run\n[`HealthCheckPayload::stream_run_id`].",
+      "properties": {
+        "__healthCheck": {
+          "$ref": "#/$defs/Marker",
+          "description": "Marks the message a health check."
+        },
+        "correlationId": {
+          "description": "Names the probe.",
+          "type": "string"
+        },
+        "probeRunId": {
+          "description": "The run the prober is about to create, whose public key the answer\ncarries.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "__healthCheck",
+        "correlationId"
       ],
       "type": "object"
     },
@@ -5386,8 +5430,8 @@
       ],
       "type": "object"
     },
-    "LockTickMessage": {
-      "description": "A message that runs one of the World's lock ticks. It belongs to no run:\nthe host queues it on the queue the Workflow SDK's `getLockTickQueueName`\nnames and delivers it with `DeliveryStart.lockTick`.",
+    "LockTickParams": {
+      "description": "The input of `locks.tick`.",
       "properties": {
         "deploymentId": {
           "description": "The deployment the tick runs on.",
@@ -5399,6 +5443,29 @@
         }
       },
       "required": [
+        "id",
+        "deploymentId"
+      ],
+      "type": "object"
+    },
+    "LockTickPayload": {
+      "description": "A message that runs one of the World's lock ticks, sent on the lock tick\nqueue. It belongs to no run.",
+      "properties": {
+        "__lockTick": {
+          "$ref": "#/$defs/Marker",
+          "description": "Marks the message a lock tick."
+        },
+        "deploymentId": {
+          "description": "The deployment the tick runs on.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The tick, as the World named it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "__lockTick",
         "id",
         "deploymentId"
       ],
@@ -5445,6 +5512,9 @@
         }
       },
       "type": "object"
+    },
+    "Marker": {
+      "const": true
     },
     "Millis": {
       "description": "A span of milliseconds.",
@@ -6155,53 +6225,77 @@
       "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
       "type": "string"
     },
-    "QueueMessage": {
-      "description": "A message to queue, and a delivery of one.",
+    "QueueBatchInput": {
+      "description": "`queue.queueBatch`'s input: messages for one queue.",
       "properties": {
-        "completeWaits": {
-          "description": "Waits an orchestrator that wakes the run completes first, due or not.",
+        "items": {
+          "description": "The messages, in order.",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/QueueBatchItem"
           },
           "type": "array"
         },
-        "delivery": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DeliveryInfo"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Facts about this delivery, which the World sets when it delivers the\nmessage and ignores when it queues one."
-        },
-        "deploymentId": {
-          "description": "The deployment the message is addressed to.",
+        "queueName": {
+          "description": "The queue.",
           "type": "string"
+        }
+      },
+      "required": [
+        "queueName",
+        "items"
+      ],
+      "type": "object"
+    },
+    "QueueBatchItem": {
+      "description": "One message of a [`QueueBatchInput`].",
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/QueuePayload",
+          "description": "The message."
         },
-        "deploymentMismatchRetryCount": {
-          "description": "Re-routes of this message to its run's deployment so far.",
+        "opts": {
+          "$ref": "#/$defs/QueueOptions",
+          "description": "What the queue keeps outside it."
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "QueueInput": {
+      "description": "`queue.queue`'s input: a message and the queue to send it to.",
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/QueuePayload",
+          "description": "The message."
+        },
+        "opts": {
+          "$ref": "#/$defs/QueueOptions",
+          "description": "What the queue keeps outside the message."
+        },
+        "queueName": {
+          "description": "The queue: the workflow's, or the lock tick queue.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "queueName",
+        "message"
+      ],
+      "type": "object"
+    },
+    "QueueMeta": {
+      "description": "What a queue handler is told about the message it is handed: its `meta`.",
+      "properties": {
+        "attempt": {
+          "default": 0,
+          "description": "The 1-based number of this delivery, not counting handoffs; zero when\nthe World does not count.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
-        "hookInput": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/HookResumeInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "A resume of a hook carried on an orchestrator message, as older\nproducers send it: the orchestrator appends its `hook_received` when the\nlog lacks it."
-        },
-        "idempotencyKey": {
-          "description": "Identifies retries of the same send to Worlds that deduplicate.",
-          "type": "string"
-        },
-        "notBefore": {
+        "createdAt": {
           "anyOf": [
             {
               "$ref": "#/$defs/Timestamp"
@@ -6210,157 +6304,88 @@
               "type": "null"
             }
           ],
-          "description": "The earliest time the message may be delivered."
+          "description": "When the message was queued, when the queue reports it."
         },
-        "queueName": {
-          "description": "The queue to use; empty selects the World's default.",
+        "deliveryCount": {
+          "description": "The 1-based number of this delivery, counting handoffs; zero when the\nWorld does not count.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deploymentId": {
+          "description": "The deployment the message was addressed to, when the sender named\none.",
           "type": "string"
         },
-        "recovery": {
-          "description": "Marks an orchestrator a World queued after it lost the messages it held.",
-          "type": "boolean"
+        "messageId": {
+          "description": "The message's ID, the same on every delivery of it.",
+          "type": "string"
         },
-        "replayDivergenceCount": {
-          "description": "Recovery deliveries queued after this message's replay diverged.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "queueName": {
+          "description": "The queue the message was sent to.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "queueName",
+        "messageId"
+      ],
+      "type": "object"
+    },
+    "QueueOptions": {
+      "description": "What the queue keeps outside a message.",
+      "properties": {
+        "delaySeconds": {
+          "description": "How long to wait before delivering the message, in seconds.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
         },
-        "retention": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Millis"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How long the message may live, redeliveries included."
+        "deploymentId": {
+          "description": "The deployment the message is addressed to.",
+          "type": "string"
         },
-        "runContext": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunDispatchContext"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The run's immutable identity, on a step message, so its delivery\nstarts the step without reading the run."
+        "idempotencyKey": {
+          "description": "Sends with one key, while the first message with it exists, store\none message.",
+          "type": "string"
         },
-        "runId": {
-          "$ref": "#/$defs/RunId",
-          "description": "The run the message belongs to."
+        "retentionSeconds": {
+          "description": "How long the message may live, redeliveries included, in seconds.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
         },
-        "runInput": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The run's creation data, on the run's first orchestrator message only.\nWhen the run's `run_created` never landed, the orchestrator creates\nthe run from it with its `run_started`."
-        },
-        "runSpecVersion": {
+        "specVersion": {
           "description": "The spec version of the message's run.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "stepAttempt": {
-          "description": "The attempt a step message is queued for, when above 1.",
           "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
             "null"
           ]
-        },
-        "stepCreatedAt": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Timestamp"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "When the step was created, on its first attempt's message."
-        },
-        "stepCreatedEventId": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/EventId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The `step_created` event of a step message's step, which its\ndelivery reads the input from when the message does not carry it."
-        },
-        "stepId": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StepId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The step a step message runs; `None` makes it an orchestrator message."
-        },
-        "stepInput": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StepDispatchInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The step's input, on a step message of a run whose spec carries it\nwhen it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`]."
-        },
-        "stepName": {
-          "description": "The step's registered name, on a step message.",
-          "type": "string"
-        },
-        "stepResent": {
-          "description": "Marks a step message sent again by an orchestrator that could not tell\nwhether the first was sent; its delivery reads the log before it runs.",
-          "type": "boolean"
-        },
-        "traceCarrier": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "The trace context the message was sent in.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "waitContinuation": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WaitContinuation"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Marks a timer message of a wait."
-        },
-        "workflowName": {
-          "description": "The workflow of the run, so a World can route its messages.",
-          "type": "string"
         }
       },
-      "required": [
-        "runId",
-        "workflowName"
-      ],
       "type": "object"
+    },
+    "QueuePayload": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HealthCheckPayload",
+          "description": "A health check probe."
+        },
+        {
+          "$ref": "#/$defs/LockTickPayload",
+          "description": "A lock tick, which belongs to no run."
+        },
+        {
+          "$ref": "#/$defs/WorkflowInvokePayload",
+          "description": "A run's orchestrator or step message."
+        }
+      ],
+      "description": "A queued message: a run's, a health check or a lock tick."
     },
     "QueueResult": {
       "description": "The result of queueing one message.",
@@ -6625,6 +6650,26 @@
       "required": [
         "workflows",
         "steps"
+      ],
+      "type": "object"
+    },
+    "ReplayDivergence": {
+      "description": "The recovery deliveries queued after a message's replay diverged.",
+      "properties": {
+        "count": {
+          "description": "How many recovery deliveries were queued.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "eventId": {
+          "default": "",
+          "description": "The event the replay diverged at; empty when the sender did not name\nit.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "count"
       ],
       "type": "object"
     },
@@ -7287,6 +7332,43 @@
           "type": "string"
         }
       ]
+    },
+    "Spec": {
+      "description": "What a World Remote server answers `world.spec` with.",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities",
+          "default": {},
+          "description": "The World's capabilities."
+        },
+        "deploymentId": {
+          "default": "",
+          "description": "The World's deployment when it answered.",
+          "type": "string"
+        },
+        "features": {
+          "$ref": "#/$defs/Features",
+          "default": {},
+          "description": "The optional members the server serves."
+        },
+        "rpcVersion": {
+          "description": "The RPC version the server speaks.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "specVersion": {
+          "description": "The spec version of the runs the World creates.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rpcVersion",
+        "specVersion"
+      ],
+      "type": "object"
     },
     "StartHook": {
       "description": "A hook created with its run, which claims its token in the same write.",
@@ -8193,7 +8275,7 @@
           "description": "The wait's correlation ID.",
           "type": "string"
         },
-        "hopAt": {
+        "hopAtMs": {
           "anyOf": [
             {
               "$ref": "#/$defs/Timestamp"
@@ -8204,7 +8286,7 @@
           ],
           "description": "When this hop is due, before the wait is."
         },
-        "resumeAt": {
+        "resumeAtMs": {
           "anyOf": [
             {
               "$ref": "#/$defs/Timestamp"
@@ -8213,7 +8295,7 @@
               "type": "null"
             }
           ],
-          "description": "When the wait is due."
+          "description": "When the wait is due, on an intermediate hop."
         }
       },
       "required": [
@@ -8256,6 +8338,168 @@
           "type": "string"
         }
       ]
+    },
+    "WorkflowInvokePayload": {
+      "description": "A run's orchestrator or step message.",
+      "properties": {
+        "completeWaits": {
+          "description": "Waits an orchestrator that wakes the run completes first, due or not.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deploymentMismatchRetryCount": {
+          "description": "Re-routes of this message to its run's deployment so far.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hookInput": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookResumeInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A resume of a hook carried on an orchestrator message, as older\nproducers send it: the orchestrator appends its `hook_received` when the\nlog lacks it."
+        },
+        "recovery": {
+          "description": "Marks an orchestrator a World queued after it lost the messages it held.",
+          "type": "boolean"
+        },
+        "replayDivergence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReplayDivergence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The recovery deliveries queued after this message's replay diverged."
+        },
+        "runContext": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunDispatchContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's immutable identity, on a step message, so its delivery\nstarts the step without reading the run."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run the message belongs to."
+        },
+        "runInput": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's creation data, on the run's first orchestrator message only.\nWhen the run's `run_created` never landed, the orchestrator creates\nthe run from it with its `run_started`."
+        },
+        "runSpecVersion": {
+          "description": "The spec version of the message's run.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stepAttempt": {
+          "description": "The attempt a step message is queued for, when above 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stepCreatedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the step was created, on its first attempt's message."
+        },
+        "stepCreatedEventId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `step_created` event of a step message's step, which its\ndelivery reads the input from when the message does not carry it."
+        },
+        "stepId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step a step message runs; `None` makes it an orchestrator message."
+        },
+        "stepInput": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepDispatchInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step's input, on a step message of a run whose spec carries it\nwhen it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`]."
+        },
+        "stepName": {
+          "description": "The step's registered name, on a step message.",
+          "type": "string"
+        },
+        "stepResent": {
+          "description": "Marks a step message sent again by an orchestrator that could not tell\nwhether the first was sent; its delivery reads the log before it runs.",
+          "type": "boolean"
+        },
+        "traceCarrier": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The trace context the message was sent in.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "waitContinuation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitContinuation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Marks a timer message of a wait."
+        }
+      },
+      "required": [
+        "runId"
+      ],
+      "type": "object"
     },
     "WorkflowYield": {
       "description": "Where the workflow stopped.",
@@ -8456,7 +8700,7 @@
           "description": "Queues one message.",
           "properties": {
             "input": {
-              "$ref": "#/$defs/QueueMessage"
+              "$ref": "#/$defs/QueueInput"
             },
             "method": {
               "const": "queue.queue",
@@ -8470,32 +8714,13 @@
           "type": "object"
         },
         {
-          "description": "Queues a lock tick message on the lock tick queue, due at\n`notBefore`. Sends with one idempotency key are one message.",
+          "description": "Queues messages on one queue; each succeeds or fails on its own.",
           "properties": {
             "input": {
-              "properties": {
-                "idempotencyKey": {
-                  "description": "The message's key: the tick and its grid point.",
-                  "type": "string"
-                },
-                "notBefore": {
-                  "$ref": "#/$defs/Timestamp",
-                  "description": "When it is due."
-                },
-                "tick": {
-                  "$ref": "#/$defs/LockTickMessage",
-                  "description": "The message."
-                }
-              },
-              "required": [
-                "tick",
-                "notBefore",
-                "idempotencyKey"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/QueueBatchInput"
             },
             "method": {
-              "const": "queue.lockTick",
+              "const": "queue.queueBatch",
               "type": "string"
             }
           },
@@ -8509,39 +8734,10 @@
           "description": "Runs a lock tick: the World hands free slots of the tick's lock queue\nto its waiting calls, and names the next tick while calls still wait.",
           "properties": {
             "input": {
-              "$ref": "#/$defs/LockTickMessage"
+              "$ref": "#/$defs/LockTickParams"
             },
             "method": {
               "const": "locks.tick",
-              "type": "string"
-            }
-          },
-          "required": [
-            "method",
-            "input"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Queues messages; each item succeeds or fails on its own.",
-          "properties": {
-            "input": {
-              "properties": {
-                "items": {
-                  "description": "The messages.",
-                  "items": {
-                    "$ref": "#/$defs/QueueMessage"
-                  },
-                  "type": "array"
-                }
-              },
-              "required": [
-                "items"
-              ],
-              "type": "object"
-            },
-            "method": {
-              "const": "queue.queueBatch",
               "type": "string"
             }
           },
@@ -8895,9 +9091,6 @@
     "ClientCall": {
       "$ref": "#/$defs/ClientCall"
     },
-    "ClientFeatures": {
-      "$ref": "#/$defs/ClientFeatures"
-    },
     "ClientResult": {
       "$ref": "#/$defs/ClientResult"
     },
@@ -8913,11 +9106,17 @@
     "Event": {
       "$ref": "#/$defs/Event"
     },
+    "Features": {
+      "$ref": "#/$defs/Features"
+    },
     "HostMessage": {
       "$ref": "#/$defs/HostMessage"
     },
     "Next": {
       "$ref": "#/$defs/Next"
+    },
+    "Spec": {
+      "$ref": "#/$defs/Spec"
     },
     "StepCommand": {
       "$ref": "#/$defs/StepCommand"

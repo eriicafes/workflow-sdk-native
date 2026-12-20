@@ -5,132 +5,23 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use ciborium::value::Value;
-use workflow_native_core::protocol::SPEC_VERSION;
-use workflow_native_core::protocol::queue::{DeliveryInfo, QueueMessage};
-use workflow_native_core::protocol::time::{Millis, Timestamp};
-use workflow_native_core::protocol::worker::DeliveryOutcome;
-use workflow_native_world_vercel::queue::{self as vqs, Envelope, Payload};
+use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
+use workflow_native_core::protocol::time::Timestamp;
+use workflow_native_world_vercel::queue::Envelope;
 
-use super::{
-    self as wire, drop_empty, fill, from_wire, get, incoming, int, map, same, set, take, text,
-};
-use crate::world::{BoundExecutor, Delivery};
-
-/// The prefix of the queues a flow route serves.
-pub(crate) const FLOW_PREFIX: &str = "__wkf_workflow_";
+use super::{self as wire, get, int, map, same};
+use crate::Error;
+use crate::world::BoundExecutor;
 
 /// The longest a delivery is put off for.
 pub(crate) const MAX_REDELIVERY_SECONDS: u64 = 15 * 60;
 
-/// Reads `queue.queue`'s input as a queue message: the SDK message it
-/// carries in `sdkMessage`, with the fields the queue keeps outside it, or,
-/// for a message without one, its fields.
-pub(crate) fn queue_message(input: Value) -> Result<QueueMessage, String> {
-    let mut input = incoming(input, None);
-    let sdk = take(&mut input, "sdkMessage");
-    for key in ["messageId", "attempt", "deliveryCount", "createdAt"] {
-        take(&mut input, key);
-    }
-    if let Some(Value::Bytes(sdk)) = sdk {
-        let json: serde_json::Value = serde_json::from_slice(&sdk)
-            .map_err(|error| format!("sdkMessage is not JSON: {error}"))?;
-        let queue_name = json
-            .get("queueName")
-            .and_then(serde_json::Value::as_str)
-            .or_else(|| text(&input, "queueName"))
-            .unwrap_or_default()
-            .to_owned();
-        let message = json.get("message").cloned().unwrap_or_default();
-        let mut message = match decode_sdk(&queue_name, message)? {
-            Payload::Invoke(message) => *message,
-            _ => return Err("sdkMessage is not a run's message".into()),
-        };
-        overlay(&mut message, &input);
-        message.queue_name = queue_name;
-        return Ok(message);
-    }
-    let environment = take(&mut input, "runEnvironment");
-    if let Some(mut run) = take(&mut input, "runInput") {
-        take(&mut run, "runId");
-        take(&mut run, "fromRunStarted");
-        fill(&mut run, "input", Value::Bytes(Vec::new()));
-        let workflow = text(&input, "workflowName").unwrap_or_default().to_owned();
-        fill(&mut run, "workflowName", Value::Text(workflow));
-        let spec = wire::integer(&input, "runSpecVersion")
-            .filter(|spec| *spec > 0)
-            .unwrap_or(SPEC_VERSION.into());
-        fill(&mut run, "specVersion", int(spec as i64));
-        if let Some(environment) = environment {
-            set(&mut run, "environment", environment);
-        }
-        set(&mut input, "runInput", run);
-    }
-    drop_empty(&mut input, &["stepId"]);
-    fill(&mut input, "runId", Value::Text(String::new()));
-    fill(&mut input, "workflowName", Value::Text(String::new()));
-    from_wire(input)
-}
-
-/// Returns a queue message as `queue.queue`'s input: its fields, and the
-/// SDK message a server delivers back in `sdkMessage`.
-pub(crate) fn queue_input(message: &QueueMessage) -> Value {
-    let queue_name = queue_name_of(message);
-    let mut value = wire::to_wire(message);
-    take(&mut value, "delivery");
-    set(&mut value, "queueName", Value::Text(queue_name.clone()));
-    if let Some(run) = &message.run_input {
-        set(
-            &mut value,
-            "runEnvironment",
-            Value::Text(run.environment.clone()),
-        );
-    }
-    let sdk = serde_json::json!({
-        "queueName": queue_name.clone(),
-        "message": encode_sdk(Payload::Invoke(Box::new(message.clone())), &queue_name),
-    });
-    set(
-        &mut value,
-        "sdkMessage",
-        Value::Bytes(wire::json_text(&sdk)),
-    );
-    value
-}
-
-/// The queue of a message: its own, or its workflow's.
-pub(crate) fn queue_name_of(message: &QueueMessage) -> String {
-    if message.queue_name.is_empty() {
-        vqs::queue_name(&message.workflow_name, "")
-    } else {
-        message.queue_name.clone()
-    }
-}
-
-/// Sets the fields a queue keeps outside the SDK message.
-fn overlay(message: &mut QueueMessage, input: &Value) {
-    if let Some(Value::Integer(at)) = get(input, "notBefore") {
-        message.not_before = Some(Timestamp(i128::from(*at) as i64));
-    }
-    if let Some(key) = text(input, "idempotencyKey") {
-        message.idempotency_key = key.to_owned();
-    }
-    if let Some(deployment) = text(input, "deploymentId").filter(|d| !d.is_empty()) {
-        message.deployment_id = deployment.to_owned();
-    }
-    if let Some(retention) = wire::integer(input, "retention").filter(|r| *r > 0) {
-        message.retention = Some(Millis(retention as u64));
-    }
-    if let Some(count) = wire::integer(input, "replayDivergenceCount").filter(|c| *c > 0) {
-        message.replay_divergence_count = count as u32;
-    }
-    if let Some(run) = text(input, "runId").filter(|run| !run.is_empty()) {
-        message.run_id = run.into();
-    }
-}
-
-/// Reads an SDK message's JSON, with byte values as
-/// `{"__type":"Uint8Array","data":"<base64>"}`.
-pub(crate) fn decode_sdk(queue_name: &str, message: serde_json::Value) -> Result<Payload, String> {
+/// Reads a message from the JSON a flow route receives, with byte values as
+/// `{"__type":"Uint8Array","data":"<base64>"}` and dates as ISO strings.
+pub(crate) fn decode_message(
+    queue_name: &str,
+    message: serde_json::Value,
+) -> Result<QueuePayload, String> {
     let mut payload = revive(message);
     if let Some(Value::Map(run)) = get_mut(&mut payload, "runInput")
         && let Some((_, Value::Map(hook))) = run
@@ -150,17 +41,17 @@ pub(crate) fn decode_sdk(queue_name: &str, message: serde_json::Value) -> Result
     Envelope::decode(&wire::encode(&body)).map(|envelope| envelope.payload)
 }
 
-/// Returns an SDK message's JSON.
-pub(crate) fn encode_sdk(payload: Payload, queue_name: &str) -> serde_json::Value {
+/// Returns the JSON a flow route receives for a message.
+pub(crate) fn encode_message(message: &QueuePayload, queue_name: &str) -> serde_json::Value {
     let envelope = Envelope {
-        payload,
+        payload: message.clone(),
         queue_name: queue_name.to_owned(),
         deployment_id: None,
     };
     let value = wire::decode(&envelope.encode()).unwrap_or(Value::Null);
     get(&value, "payload")
         .cloned()
-        .map_or(serde_json::Value::Null, sdk_json)
+        .map_or(serde_json::Value::Null, message_json)
 }
 
 /// The value of a map's field.
@@ -201,8 +92,8 @@ pub(crate) fn revive(json: serde_json::Value) -> Value {
     }
 }
 
-/// A CBOR value as the SDK's message JSON writes it.
-fn sdk_json(value: Value) -> serde_json::Value {
+/// A CBOR value as a flow route's message JSON writes it.
+fn message_json(value: Value) -> serde_json::Value {
     match value {
         Value::Bytes(bytes) => serde_json::json!({
             "__type": "Uint8Array",
@@ -221,12 +112,14 @@ fn sdk_json(value: Value) -> serde_json::Value {
         Value::Float(f) if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 => {
             serde_json::Value::from(f as i64)
         }
-        Value::Tag(_, inner) => sdk_json(*inner),
-        Value::Array(items) => serde_json::Value::Array(items.into_iter().map(sdk_json).collect()),
+        Value::Tag(_, inner) => message_json(*inner),
+        Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(message_json).collect())
+        }
         Value::Map(entries) => serde_json::Value::Object(
             entries
                 .into_iter()
-                .filter_map(|(name, item)| Some((name.into_text().ok()?, sdk_json(item))))
+                .filter_map(|(name, item)| Some((name.into_text().ok()?, message_json(item))))
                 .collect(),
         ),
         other => wire::to_json(other, None),
@@ -236,8 +129,8 @@ fn sdk_json(value: Value) -> serde_json::Value {
 /// A delivery to a flow route, read from its request.
 #[derive(Debug)]
 pub(crate) struct FlowRequest {
-    /// The message, as its JSON reads with byte values revived.
-    pub(crate) message: Value,
+    /// The message's JSON.
+    pub(crate) message: serde_json::Value,
     /// The queue it was sent to.
     pub(crate) queue_name: String,
     /// Its ID.
@@ -292,7 +185,7 @@ pub(crate) fn read_delivery(
         .and_then(|value| value.parse().ok())
         .unwrap_or(1);
     Ok(FlowRequest {
-        message: revive(json),
+        message: json,
         queue_name: queue_name.to_owned(),
         message_id: message_id.to_owned(),
         attempt,
@@ -309,60 +202,34 @@ pub(crate) fn read_delivery(
 pub(crate) async fn run_delivery(
     executor: &BoundExecutor,
     delivery: FlowRequest,
-) -> DeliveryOutcome {
-    let info = DeliveryInfo {
-        message_id: delivery.message_id.clone(),
+) -> Result<QueueHandlerResult, Error> {
+    let meta = QueueMeta {
+        queue_name: delivery.queue_name,
+        message_id: delivery.message_id,
         attempt: delivery.attempt,
         delivery_count: delivery.delivery_count,
         created_at: delivery.created_at,
+        deployment_id: String::new(),
     };
-    let body = map(vec![
-        ("payload", delivery.message),
-        ("queueName", Value::Text(delivery.queue_name.clone())),
-    ]);
-    let payload = match Envelope::decode(&wire::encode(&body)) {
-        Ok(envelope) => envelope.payload,
-        Err(message) => return DeliveryOutcome::Retry { message },
-    };
-    match payload {
-        Payload::Invoke(message) => {
-            let mut message = *message;
-            message.queue_name = delivery.queue_name;
-            message.delivery = Some(info);
-            executor
-                .execute(Delivery {
-                    message,
-                    lock_tick: None,
-                })
-                .await
-        }
-        Payload::LockTick(tick) => {
-            let message = QueueMessage {
-                delivery: Some(info),
-                ..QueueMessage::default()
-            };
-            executor
-                .execute(Delivery {
-                    message,
-                    lock_tick: Some(tick),
-                })
-                .await
-        }
-        Payload::HealthCheck(_) => DeliveryOutcome::Ack,
-    }
+    let message = decode_message(&meta.queue_name, delivery.message).map_err(Error::new)?;
+    executor.execute(message, meta).await
 }
 
-/// The flow route's answer to a delivery's outcome: `{"timeoutSeconds": n}`
+/// The flow route's answer to a delivery's result: `{"timeoutSeconds": n}`
 /// to deliver it again after `n` seconds, `{"ok": true}` when it is done, and
 /// 500 when it failed.
-pub(crate) fn outcome_response(outcome: &DeliveryOutcome) -> (u16, serde_json::Value) {
-    match outcome {
-        DeliveryOutcome::Ack => (200, serde_json::json!({ "ok": true })),
-        DeliveryOutcome::Redeliver { after } => (
+pub(crate) fn outcome_response(
+    result: &Result<QueueHandlerResult, Error>,
+) -> (u16, serde_json::Value) {
+    match result {
+        Ok(QueueHandlerResult {
+            timeout_seconds: Some(seconds),
+        }) => (
             200,
-            serde_json::json!({ "timeoutSeconds": after.0.div_ceil(1000) }),
+            serde_json::json!({ "timeoutSeconds": seconds.max(0.0).ceil() as u64 }),
         ),
-        DeliveryOutcome::Retry { message } => (500, serde_json::json!({ "error": message })),
+        Ok(_) => (200, serde_json::json!({ "ok": true })),
+        Err(error) => (500, serde_json::json!({ "error": error.to_string() })),
     }
 }
 

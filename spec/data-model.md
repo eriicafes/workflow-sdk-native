@@ -156,6 +156,70 @@ generate their protocol types from it, as the Go module's `go/protocol` is.
 The schema also says which fields hold bytes and times, which is what a host
 converting a World's JSON event data needs.
 
+## The World interface
+
+Every SDK's World has the shape of `@workflow/world`'s `World`, so a World,
+an executor and a client written in different languages work together:
+
+- **Methods.** A World has the JavaScript World's namespaces and methods:
+  `runs.get`, `events.create`, `hooks.list`, `queue.queue`,
+  `queue.queueBatch`, `locks.tick`, `streams.write` and the rest. A group
+  that is optional in JavaScript, such as `locks`, is optional in every
+  SDK, and a World without it answers `unimplemented`.
+- **Inputs.** A method takes one input, named after the method
+  (`EventsCreateInput` for `events.create`), whose fields are the
+  JavaScript method's parameters under their names. `queue(queueName,
+  message, opts)` takes `QueueInput` with `queueName`, `message` and
+  `opts`.
+- **Types.** A type keeps its JavaScript name: `QueuePayload`,
+  `WorkflowInvokePayload`, `HealthCheckPayload`, `LockTickPayload`,
+  `QueueOptions`, `QueueResult`, `QueueBatchResult`, `RunInput`,
+  `StepDispatchInput`, `RunDispatchContext`, `HookResumeInput`,
+  `WaitContinuation`, `StartHook`, `LockTickResult` and `Capabilities` for
+  `WorldCapabilities`. A type JavaScript leaves unnamed takes the name of
+  the parameter or method it comes from: `QueueMeta` for a queue handler's
+  `meta`, `QueueHandlerResult` for what the handler returns, and `Spec` for
+  World Remote's `world.spec`. Names carry no transport prefix, and a
+  function is named for what it returns.
+- **Capabilities.** A World declares its `Capabilities` under the
+  JavaScript names and meanings. What else it serves, such as batch writes
+  or analytics, it declares in `Features`.
+- **Handlers.** An executor takes a delivered message and its `QueueMeta`
+  (`queueName`, `messageId`, `attempt`, `deliveryCount`, `createdAt`, and
+  the `deploymentId` the message was addressed to, which JavaScript's meta
+  leaves out) and
+  answers a `QueueHandlerResult`: empty to acknowledge the message, or
+  `timeoutSeconds` to have it delivered again after that many seconds. An
+  error has the World retry it as its queue retries failures.
+
+World Remote's RPC methods are the same methods, under the same names, and
+take the same inputs.
+
+### Queue messages
+
+Every message of a run is queued on its workflow's queue,
+`__wkf_workflow_<workflowName>`, or `__<namespace>_wkf_workflow_<workflowName>`
+under a queue namespace, and a lock tick on the lock tick queue,
+`__wkf_workflow_$lock-ticks`. The message is a `QueuePayload`, one of:
+
+- `WorkflowInvokePayload`: a run's orchestrator or step message. It holds
+  the run (`runId`, `runSpecVersion`), a step message's step (`stepId`,
+  `stepName`, `stepAttempt`, `stepResent`, `stepCreatedAt`,
+  `stepCreatedEventId`, `stepInput`, `runContext`), a wait's timer
+  (`waitContinuation`), a run's creation on its first message
+  (`runInput`), a hook resume (`hookInput`) and the rest of the SDK's
+  fields the native runtimes read: `recovery`, `completeWaits`,
+  `replayDivergence`, `deploymentMismatchRetryCount` and `traceCarrier`.
+- `HealthCheckPayload`: `{__healthCheck: true, correlationId}`.
+- `LockTickPayload`: `{__lockTick: true, id, deploymentId}`.
+
+`QueueOptions` holds what the queue keeps outside the message:
+`deploymentId`, `idempotencyKey`, `delaySeconds`, `retentionSeconds` and the
+run's `specVersion`. Times in a message are Unix milliseconds, except
+`runInput.startHook.tokenRetentionUntil`, a time. In JSON, bytes are written
+as `{"__type":"Uint8Array","data":"<base64>"}` and that time as
+`Date.toISOString` writes it; in CBOR they are a byte string and a time.
+
 ## World adapters
 
 The core sees events, runs, steps and hooks in the protocol's form. A host
@@ -249,8 +313,8 @@ and `analytics.usage.getRun` are left out. Each follows the SDK's method:
   order asked: `deleted`, `already_deleted`, `skipped`, `not_created`,
   `not_found` or `failed`.
 
-`ClientFeatures` names the optional calls a World serves: `analytics`,
-`setAttributes` and `deleteData`. A World answers a call it does not serve
+`Features` names the optional calls a World serves, such as `analytics`,
+`setAttributes`, `deleteData` and `createBatch`. A World answers a call it does not serve
 with `unimplemented`.
 
 ### Vercel's World

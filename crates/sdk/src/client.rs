@@ -12,7 +12,9 @@ use workflow_native_core::protocol::event::{
 };
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{QueueMessage, RunInput};
+use workflow_native_core::protocol::queue::{
+    QueueInput, QueueOptions, QueuePayload, RunInput, WorkflowInvokePayload, workflow_queue_name,
+};
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsCreateRunInput, WorldCall, WorldError,
@@ -115,12 +117,9 @@ impl Client {
         run_id: RunId,
         data: RunCreatedData,
     ) -> Result<(), WorldError> {
-        let message = QueueMessage {
+        let prefix = queue_prefix();
+        let message = WorkflowInvokePayload {
             run_id: run_id.clone(),
-            workflow_name: data.workflow_name.clone(),
-            idempotency_key: run_id.0.clone(),
-            deployment_id: data.deployment_id.clone(),
-            run_spec_version: SPEC_VERSION,
             run_input: Some(RunInput {
                 input: data.input.clone(),
                 deployment_id: data.deployment_id.clone(),
@@ -133,7 +132,16 @@ impl Client {
                 start_hook: data.start_hook.clone(),
                 environment: self.world.environment(),
             }),
-            ..QueueMessage::default()
+            ..WorkflowInvokePayload::default()
+        };
+        let queue = QueueInput {
+            queue_name: workflow_queue_name(&prefix, &data.workflow_name),
+            message: QueuePayload::Invoke(Box::new(message)),
+            opts: QueueOptions {
+                deployment_id: data.deployment_id.clone(),
+                spec_version: Some(SPEC_VERSION),
+                ..QueueOptions::default()
+            },
         };
         let create = WorldCall::EventsCreateRun(EventsCreateRunInput {
             run_id,
@@ -142,7 +150,7 @@ impl Client {
         });
         let (created, queued) = tokio::join!(
             self.world.call(create),
-            self.world.call(WorldCall::Queue(Box::new(message)))
+            self.world.call(WorldCall::Queue(Box::new(queue)))
         );
         queued?;
         match created {
@@ -200,16 +208,24 @@ impl Client {
             },
         };
         self.world.call(WorldCall::EventsCreate(create)).await?;
-        let mut message = QueueMessage {
-            run_id: hook.run_id.clone(),
-            workflow_name: hook.resume_context.workflow_name.clone(),
-            run_spec_version: SPEC_VERSION,
-            ..QueueMessage::default()
+        let context = &hook.resume_context;
+        let mut opts = QueueOptions {
+            spec_version: Some(context.run_spec_version).filter(|spec| *spec > 0),
+            ..QueueOptions::default()
         };
         if self.world.capabilities().deployment_affinity {
-            message.deployment_id = hook.resume_context.deployment_id.clone();
+            opts.deployment_id = context.deployment_id.clone();
         }
-        self.world.call(WorldCall::Queue(Box::new(message))).await?;
+        let queue = QueueInput {
+            queue_name: workflow_queue_name(&queue_prefix(), &context.workflow_name),
+            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                run_id: hook.run_id.clone(),
+                run_spec_version: context.run_spec_version,
+                ..WorkflowInvokePayload::default()
+            })),
+            opts,
+        };
+        self.world.call(WorldCall::Queue(Box::new(queue))).await?;
         Ok(())
     }
 
@@ -455,6 +471,14 @@ pub(crate) fn ulid() -> String {
         .rev()
         .map(|digit| ALPHABET[((value >> (5 * digit)) & 31) as usize] as char)
         .collect()
+}
+
+/// The prefix of the queues runs are sent to: under the namespace
+/// `WORKFLOW_QUEUE_NAMESPACE` names, as the Workflow SDK's are.
+pub(crate) fn queue_prefix() -> String {
+    workflow_native_core::protocol::queue::workflow_queue_prefix(
+        &std::env::var("WORKFLOW_QUEUE_NAMESPACE").unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]

@@ -203,6 +203,11 @@ export namespace RPC {
 		waitMs?: number;
 	};
 
+	export type LockTickResult = {
+		lockHandoffs?: { runId: string; correlationId: string; fencingToken: number; workflowName?: string; deploymentId?: string }[];
+		next?: { id: string; at: Date };
+	};
+
 	export type StreamChunksResult = {
 		data: { index: number; data: Uint8Array }[];
 		cursor: string | null;

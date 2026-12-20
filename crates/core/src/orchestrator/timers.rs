@@ -17,9 +17,9 @@
 use std::collections::HashSet;
 
 use super::{ENTITY_CONFLICT, OrchestratorDelivery, State, USER_ERROR, locks, retry_queue};
-use crate::delivery::Action;
+use crate::delivery::{Action, delay_seconds};
 use crate::protocol::event::{EventKind, WaitCompletedData};
-use crate::protocol::queue::{QueueMessage, WaitContinuation};
+use crate::protocol::queue::{QueueInput, QueueOptions, WaitContinuation, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -396,7 +396,7 @@ impl OrchestratorDelivery {
     /// coalesced timer first arms every open wait due within
     /// [`NEAR_DUE_WINDOW`], whatever its chain.
     pub(super) fn arm_timers(&mut self, now: Timestamp) -> Vec<WorldCall> {
-        let message = &self.start.message;
+        let message = &self.message;
         let recovery = message.recovery;
         let may_hold = self.may_hold_coalesced_timer();
         let continuation = message.wait_continuation.clone();
@@ -502,11 +502,12 @@ impl OrchestratorDelivery {
         }
         let mut timer = self.wait_timer(&id, resume_at, attempt, None, now);
         let intermediate = timer
-            .wait_continuation
-            .as_ref()
-            .is_some_and(|continuation| continuation.resume_at.is_some());
+            .message
+            .invoke()
+            .and_then(|message| message.wait_continuation.as_ref())
+            .is_some_and(|continuation| continuation.resume_at_ms.is_some());
         if near_due || self.may_hold_coalesced_timer() && !intermediate && attempt == 0 {
-            timer.idempotency_key =
+            timer.opts.idempotency_key =
                 format!("wait:{id}:{}:s{}", resume_at.0, now.0.div_euclid(1000));
         }
         Some(WorldCall::Queue(Box::new(timer)))
@@ -521,12 +522,12 @@ impl OrchestratorDelivery {
         attempt: u32,
         after: Option<Timestamp>,
         now: Timestamp,
-    ) -> QueueMessage {
+    ) -> QueueInput {
         let hop_at = hop_deadline(
             resume_at,
             now,
             after,
-            self.start.capabilities.max_queue_delay,
+            self.start.features.max_queue_delay_ms,
         );
         let mut key = format!("wait:{id}:{}:{}", resume_at.0, hop_at.0);
         if attempt > 0 {
@@ -545,26 +546,34 @@ impl OrchestratorDelivery {
         } else {
             hop_at
         };
-        let message = &self.start.message;
         let (workflow_name, deployment_id) = match &self.run {
-            Some(run) => (&run.workflow_name, &run.deployment_id),
-            None => (&message.workflow_name, &message.deployment_id),
+            Some(run) => (run.workflow_name.as_str(), run.deployment_id.clone()),
+            None => (
+                crate::delivery::delivery_workflow(&self.start),
+                String::new(),
+            ),
         };
-        QueueMessage {
-            run_id: message.run_id.clone(),
-            workflow_name: workflow_name.clone(),
-            deployment_id: deployment_id.clone(),
-            run_spec_version: crate::protocol::SPEC_VERSION,
-            not_before: Some(not_before),
-            idempotency_key: key,
-            wait_continuation: Some(WaitContinuation {
-                correlation_id: id.to_owned(),
-                attempt,
-                resume_at: intermediate.then_some(resume_at),
-                hop_at: intermediate.then_some(hop_at),
-            }),
-            ..Default::default()
-        }
+        self.queue_input(
+            workflow_name,
+            WorkflowInvokePayload {
+                run_id: self.message.run_id.clone(),
+                run_spec_version: crate::protocol::SPEC_VERSION,
+                wait_continuation: Some(WaitContinuation {
+                    correlation_id: id.to_owned(),
+                    attempt,
+                    resume_at_ms: intermediate.then_some(resume_at),
+                    hop_at_ms: intermediate.then_some(hop_at),
+                }),
+                ..Default::default()
+            },
+            QueueOptions {
+                deployment_id,
+                idempotency_key: key,
+                delay_seconds: delay_seconds(now, not_before),
+                spec_version: Some(crate::protocol::SPEC_VERSION),
+                ..Default::default()
+            },
+        )
     }
 
     /// Returns the waits that are due by `now`, or that the message asks to
@@ -646,29 +655,25 @@ impl OrchestratorDelivery {
     /// Reports whether the queue may have coalesced a timer into the
     /// delivery: any delivery but its message's first.
     fn may_hold_coalesced_timer(&self) -> bool {
-        self.start
-            .message
-            .delivery
-            .as_ref()
-            .is_none_or(|delivery| delivery.delivery_count != 1)
+        self.start.meta.delivery_count != 1
     }
 }
 
 /// Starts a delivery of an intermediate hop of a wait's timer, which only
 /// queues the next hop.
 pub(super) fn continue_hop(machine: &mut OrchestratorDelivery) -> Option<Action> {
-    let continuation = machine.start.message.wait_continuation.clone()?;
-    let (Some(resume_at), Some(hop_at)) = (continuation.resume_at, continuation.hop_at) else {
+    let continuation = machine.message.wait_continuation.clone()?;
+    let (Some(resume_at), Some(hop_at)) = (continuation.resume_at_ms, continuation.hop_at_ms)
+    else {
         return None;
     };
-    let mut next = machine.wait_timer(
+    let next = machine.wait_timer(
         &continuation.correlation_id,
         resume_at,
         continuation.attempt,
         Some(hop_at),
         machine.start.now,
     );
-    next.queue_name = machine.start.message.queue_name.clone();
     machine.state = State::Hop;
     Some(Action::Effects(vec![WorldCall::Queue(Box::new(next))]))
 }
@@ -712,9 +717,9 @@ fn hop_deadline(
     resume_at: Timestamp,
     now: Timestamp,
     after: Option<Timestamp>,
-    max_delay: Option<Millis>,
+    max_delay: Option<u64>,
 ) -> Timestamp {
-    let Some(Millis(max)) = max_delay.filter(|delay| delay.0 > 0) else {
+    let Some(max) = max_delay.filter(|delay| *delay > 0) else {
         return resume_at;
     };
     let max = max as i64;
@@ -736,7 +741,7 @@ mod tests {
 
     #[test]
     fn hops_are_anchored_on_the_deadline() {
-        let max = Some(Millis(100));
+        let max = Some(100);
         assert_eq!(
             hop_deadline(Timestamp(1000), Timestamp(0), None, None),
             Timestamp(1000)

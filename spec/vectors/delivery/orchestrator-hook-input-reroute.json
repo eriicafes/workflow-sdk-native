@@ -6,13 +6,6 @@
     "protocolVersion": 0,
     "message": {
       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
-      "delivery": {
-        "messageId": "msg_1",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105076
-      },
       "hookInput": {
         "resumeId": "01JQ8Z5K9M4N5P6Q7R8S9T0RES",
         "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
@@ -20,6 +13,13 @@
         "payload": "ZGV2bFs1XQ==",
         "payloadDigest": "d5"
       }
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -40,8 +40,10 @@
     "deploymentId": "dpl_b",
     "capabilities": {
       "inBandFence": true,
-      "batch": true,
       "deploymentAffinity": true
+    },
+    "features": {
+      "createBatch": true
     }
   },
   "script": [
@@ -169,18 +171,23 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "notBefore": 1742984116076,
-                "deploymentId": "dpl_a",
-                "deploymentMismatchRetryCount": 1,
-                "runSpecVersion": 9,
-                "hookInput": {
-                  "resumeId": "01JQ8Z5K9M4N5P6Q7R8S9T0RES",
-                  "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "token": "tZFlNPIzXC_cbWxOGKCYQ",
-                  "payload": "ZGV2bFs1XQ==",
-                  "payloadDigest": "d5"
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9,
+                  "deploymentMismatchRetryCount": 1,
+                  "hookInput": {
+                    "resumeId": "01JQ8Z5K9M4N5P6Q7R8S9T0RES",
+                    "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "token": "tZFlNPIzXC_cbWxOGKCYQ",
+                    "payload": "ZGV2bFs1XQ==",
+                    "payloadDigest": "d5"
+                  }
+                },
+                "opts": {
+                  "deploymentId": "dpl_a",
+                  "delaySeconds": 1,
+                  "specVersion": 9
                 }
               }
             }

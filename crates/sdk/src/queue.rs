@@ -10,11 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::Notify;
-use workflow_native_core::protocol::queue::{DeliveryInfo, QueueMessage, QueueResult};
+use workflow_native_core::protocol::queue::{
+    QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult,
+};
 use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::worker::DeliveryOutcome;
 
-use crate::runtime::{BoundExecutor, Delivery, now};
+use crate::Error;
+use crate::runtime::{BoundExecutor, now};
 
 /// The queue. Clones share it.
 #[derive(Clone, Default)]
@@ -42,8 +44,8 @@ struct State {
 }
 
 struct Waiting {
-    message: QueueMessage,
-    info: DeliveryInfo,
+    message: QueuePayload,
+    meta: QueueMeta,
 }
 
 impl MemoryQueue {
@@ -70,42 +72,45 @@ impl MemoryQueue {
     /// Executes due messages until the queue is closed, each on its own
     /// task.
     async fn run(self, executor: BoundExecutor) {
-        while let Some((message, waiting)) = self.receive().await {
+        while let Some(waiting) = self.receive().await {
             let queue = self.clone();
             let executor = executor.clone();
             tokio::spawn(async move {
-                let delivery = Delivery {
-                    message,
-                    lock_tick: None,
-                };
-                let outcome = executor.execute(delivery).await;
-                queue.settle(waiting, outcome);
+                let result = executor
+                    .execute(waiting.message.clone(), waiting.meta.clone())
+                    .await;
+                queue.settle(waiting, result);
             });
         }
     }
 
     /// Queues a message.
-    pub(crate) fn enqueue(&self, mut message: QueueMessage) -> QueueResult {
+    pub(crate) fn enqueue(&self, input: QueueInput) -> QueueResult {
+        let QueueInput {
+            queue_name,
+            message,
+            opts,
+        } = input;
         let mut state = lock(&self.inner.state);
-        if !message.idempotency_key.is_empty()
-            && !state.keys.insert(message.idempotency_key.clone())
-        {
+        if !opts.idempotency_key.is_empty() && !state.keys.insert(opts.idempotency_key.clone()) {
             return QueueResult::default();
         }
         state.sent += 1;
         let message_id = format!("msg_{}", crate::client::ulid());
-        let due = message.not_before.unwrap_or_default().max(now());
-        message.delivery = None;
+        let delay = opts.delay_seconds.unwrap_or_default().max(0.0);
+        let due = now().add_millis((delay * 1000.0).ceil() as i64);
         let order = state.sent;
         state.waiting.insert(
             (due, order),
             Waiting {
                 message,
-                info: DeliveryInfo {
+                meta: QueueMeta {
+                    queue_name,
                     message_id: message_id.clone(),
                     attempt: 0,
                     delivery_count: 0,
                     created_at: Some(now()),
+                    deployment_id: opts.deployment_id,
                 },
             },
         );
@@ -124,7 +129,7 @@ impl MemoryQueue {
 
     /// Waits for the next due message, or `None` once the queue is closed
     /// and nothing is due.
-    async fn receive(&self) -> Option<(QueueMessage, Waiting)> {
+    async fn receive(&self) -> Option<Waiting> {
         loop {
             let notified = self.inner.queued.notified();
             let wait = {
@@ -133,11 +138,9 @@ impl MemoryQueue {
                 match first {
                     Some(key) if key.0 <= now() => {
                         let mut waiting = state.waiting.remove(&key).expect("the key was read");
-                        waiting.info.attempt += 1;
-                        waiting.info.delivery_count += 1;
-                        let mut message = waiting.message.clone();
-                        message.delivery = Some(waiting.info.clone());
-                        return Some((message, waiting));
+                        waiting.meta.attempt += 1;
+                        waiting.meta.delivery_count += 1;
+                        return Some(waiting);
                     }
                     _ if state.closed => return None,
                     Some((due, _)) => Some(Duration::from_millis((due.0 - now().0).max(1) as u64)),
@@ -153,20 +156,24 @@ impl MemoryQueue {
         }
     }
 
-    /// Settles a delivered message: a redelivery or retry queues it again.
-    fn settle(&self, mut waiting: Waiting, outcome: DeliveryOutcome) {
-        let delay = match outcome {
-            DeliveryOutcome::Ack => return,
-            DeliveryOutcome::Redeliver { after } => {
-                if after.0 == 0 {
+    /// Settles a delivered message: a timeout or error queues it again.
+    fn settle(&self, mut waiting: Waiting, result: Result<QueueHandlerResult, Error>) {
+        let delay = match result {
+            Ok(QueueHandlerResult {
+                timeout_seconds: None,
+            }) => return,
+            Ok(QueueHandlerResult {
+                timeout_seconds: Some(seconds),
+            }) => {
+                if seconds <= 0.0 {
                     // A handoff is not an attempt.
-                    waiting.info.attempt -= 1;
+                    waiting.meta.attempt -= 1;
                 }
-                Duration::from_millis(after.0)
+                Duration::from_secs_f64(seconds.max(0.0))
             }
-            DeliveryOutcome::Retry { message } => {
-                tracing::warn!(run_id = %waiting.message.run_id, "delivery failed: {message}");
-                let exponent = waiting.info.attempt.saturating_sub(1).min(6);
+            Err(error) => {
+                tracing::warn!(queue = waiting.meta.queue_name, "delivery failed: {error}");
+                let exponent = waiting.meta.attempt.saturating_sub(1).min(6);
                 Duration::from_millis(100 << exponent)
             }
         };

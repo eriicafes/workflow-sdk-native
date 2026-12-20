@@ -6,16 +6,16 @@
     "protocolVersion": 0,
     "message": {
       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-      "workflowName": "order",
-      "delivery": {
-        "messageId": "msg_wake",
-        "attempt": 1,
-        "deliveryCount": 1,
-        "createdAt": 1742984105076
-      },
       "completeWaits": [
         "wait_01JQ8Z5K3M6G4WXDR51YHYTE1D"
       ]
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_wake",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -34,8 +34,10 @@
       "maxInlineSteps": 0
     },
     "capabilities": {
-      "inBandFence": true,
-      "batch": true
+      "inBandFence": true
+    },
+    "features": {
+      "createBatch": true
     }
   },
   "script": [
@@ -186,14 +188,19 @@
             "call": {
               "method": "queue.queue",
               "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "runSpecVersion": 9,
-                "notBefore": 1742987715076,
-                "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742987715076:1742987715076",
-                "waitContinuation": {
-                  "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                  "attempt": 0
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9,
+                  "waitContinuation": {
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "attempt": 0
+                  }
+                },
+                "opts": {
+                  "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742987715076:1742987715076",
+                  "delaySeconds": 3600,
+                  "specVersion": 9
                 }
               }
             }

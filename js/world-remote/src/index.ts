@@ -27,7 +27,7 @@ import type {
 import { buildRunUsage, parseWorldCapabilities, USAGE_READ_FAILED, USAGE_UNAVAILABLE } from "@workflow/world";
 import { toHook, toRun, toStep, toWait } from "./entities.js";
 import { createOptions, jsonEncoded, runCreation, startHookConflict, toEventResult, withEventData, withEventDataPage } from "./events.js";
-import { bearerAuthorizer, queueHandler, queueInput } from "./queue.js";
+import { bearerAuthorizer, queueHandler, queueItem } from "./queue.js";
 import { RemoteWorldError, RPCClient, type RPC } from "./rpc.js";
 import { createReadableStream, getStreamChunks, readStream } from "./stream-reader.js";
 import { RemoteStreamWriteSession } from "./stream-socket.js";
@@ -127,6 +127,8 @@ export class RemoteWorld implements World {
 	readonly hooks: World["hooks"];
 	readonly queue: World["queue"];
 	readonly queueBatch: NonNullable<World["queueBatch"]>;
+	/** The lock tick method, on a World that declares `lockTicks`. */
+	readonly locks?: World["locks"];
 	/**
 	 * Reports a queue failure that means the deployment a message was
 	 * addressed to cannot receive it, so the SDK stops retrying the send.
@@ -204,8 +206,11 @@ export class RemoteWorld implements World {
 		this.steps = RemoteWorld.createSteps(client);
 		this.events = RemoteWorld.createEvents(client);
 		this.hooks = RemoteWorld.createHooks(client);
-		this.queue = (queueName, message, opts) => client.call<{ messageId: MessageId | null }>("queue.queue", queueInput(queueName, message, opts, specVersion));
-		this.queueBatch = RemoteWorld.createQueueBatch(client, specVersion);
+		this.queue = (queueName, message, opts) => client.call<{ messageId: MessageId | null }>("queue.queue", { queueName, ...queueItem(message, opts) });
+		this.queueBatch = RemoteWorld.createQueueBatch(client);
+		if (this.capabilities.lockTicks) {
+			this.locks = RemoteWorld.createLocks(client);
+		}
 		if (this.capabilities.deploymentAffinity) {
 			this.resolveLatestDeploymentId = () => client.call<string>("client.runs.startDeployment", { latest: true });
 		}
@@ -379,7 +384,19 @@ export class RemoteWorld implements World {
 		};
 	}
 
-	private static createQueueBatch(client: RPCClient, specVersion: number): NonNullable<World["queueBatch"]> {
+	private static createLocks(client: RPCClient): NonNullable<World["locks"]> {
+		return {
+			tick: async (params) => {
+				const result = await client.call<RPC.LockTickResult>("locks.tick", params);
+				return {
+					lockHandoffs: result.lockHandoffs ?? [],
+					...(result.next ? { next: { at: result.next.at.getTime() } } : {}),
+				};
+			},
+		};
+	}
+
+	private static createQueueBatch(client: RPCClient): NonNullable<World["queueBatch"]> {
 		return async (queueName, messages) => {
 			// The World answers for each message: its ID, or the error it was
 			// refused with and whether sending the batch again may store it.
@@ -387,7 +404,8 @@ export class RemoteWorld implements World {
 			// request. A message stored without an ID has an empty one.
 			const results =
 				(await client.call<RPC.QueueBatchResult[] | null>("queue.queueBatch", {
-					items: messages.map(({ message, opts }) => queueInput(queueName, message, opts, specVersion)),
+					queueName,
+					items: messages.map(({ message, opts }) => queueItem(message, opts)),
 				})) ?? [];
 			if (results.length !== messages.length) {
 				throw new RemoteWorldError("invalid_response", `world-remote: queued ${messages.length} messages and got ${results.length} results`);

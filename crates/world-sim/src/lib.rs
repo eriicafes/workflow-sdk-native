@@ -148,7 +148,7 @@ impl SimWorld {
                 self.write_stream(&run_id, &name, chunks);
                 Ok(WorldResult::Done)
             }
-            other => Err(errors::unimplemented(method(&other))),
+            other => Err(errors::unimplemented(other.method())),
         }
     }
 
@@ -993,21 +993,4 @@ fn resume_context(run: &Run) -> HookResumeContext {
 
 fn wait_key(run_id: &RunId, correlation_id: &str) -> String {
     format!("{run_id}:{correlation_id}")
-}
-
-fn method(call: &WorldCall) -> &'static str {
-    match call {
-        WorldCall::RunsGet { .. } => "runs.get",
-        WorldCall::EventsList(_) => "events.list",
-        WorldCall::EventsGet { .. } => "events.get",
-        WorldCall::EventsCreateRun(_) => "events.createRun",
-        WorldCall::EventsCreate(_) => "events.create",
-        WorldCall::EventsCreateBatch(_) => "events.createBatch",
-        WorldCall::Queue(_) => "queue.queue",
-        WorldCall::QueueLockTick { .. } => "queue.lockTick",
-        WorldCall::LocksTick(_) => "locks.tick",
-        WorldCall::QueueBatch { .. } => "queue.queueBatch",
-        WorldCall::EncryptionKey { .. } => "runs.encryptionKey",
-        WorldCall::StreamsWrite { .. } => "streams.writeMulti",
-    }
 }

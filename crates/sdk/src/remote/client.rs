@@ -6,19 +6,16 @@ use std::time::Duration;
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
 use workflow_native_core::protocol::client::{
-    ClientCall, ClientFeatures, ClientResult, Page, StreamChunk, StreamChunksPage,
-    StreamsGetChunksInput,
+    ClientCall, ClientResult, Page, StreamChunk, StreamChunksPage, StreamsGetChunksInput,
 };
 use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::QueueResult;
-use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{
-    Capabilities, EventBatchResult, EventPage, EventResult, WorldCall, WorldError, WorldErrorCode,
-    WorldResult,
+    Capabilities, EventBatchResult, EventPage, EventResult, Features, Spec, WorldCall, WorldError,
+    WorldErrorCode, WorldResult,
 };
 
-use crate::wire::delivery;
 use crate::wire::{
     self, FrameReader, drop_empty, fill, flag, from_wire, get, incoming, int, integer, map, set,
     take, text, to_wire,
@@ -88,15 +85,6 @@ struct Transport {
     http: reqwest::Client,
 }
 
-/// What the handshake said.
-struct Spec {
-    spec_version: u32,
-    deployment_id: String,
-    capabilities: Capabilities,
-    features: ClientFeatures,
-    stream_read: bool,
-}
-
 impl RemoteWorld {
     /// Connects to the server `config` names and makes the handshake.
     pub async fn connect(config: Config) -> Result<Self, WorldError> {
@@ -112,30 +100,9 @@ impl RemoteWorld {
             headers: config.headers,
             http: config.client.unwrap_or_default(),
         };
-        let output = transport.rpc("world.spec", Value::Null).await?;
-        let capabilities = get(&output, "capabilities").cloned().unwrap_or(Value::Null);
-        let features = get(&output, "features").cloned().unwrap_or(Value::Null);
-        let max_delay = integer(&features, "maxQueueDelayMs").unwrap_or(0);
-        let spec = Spec {
-            spec_version: integer(&output, "specVersion").unwrap_or(0) as u32,
-            deployment_id: text(&output, "deploymentId").unwrap_or_default().to_owned(),
-            capabilities: Capabilities {
-                in_band_fence: flag(&capabilities, "inBandFence"),
-                batch: true,
-                deployment_affinity: flag(&capabilities, "deploymentAffinity"),
-                hook_retention: get(&capabilities, "hookRetention")
-                    .is_some_and(|retention| flag(retention, "active")),
-                hook_force_claim: flag(&capabilities, "hookForceClaim"),
-                lock_ticks: false,
-                max_queue_delay: (max_delay > 0).then_some(Millis(max_delay as u64)),
-            },
-            features: ClientFeatures {
-                analytics: flag(&features, "analytics"),
-                set_attributes: flag(&features, "setAttributes"),
-                delete_data: flag(&features, "deleteData"),
-            },
-            stream_read: flag(&features, "streamRead"),
-        };
+        let mut spec: Spec = read(transport.rpc("world.spec", Value::Null).await?)?;
+        // 0 is no limit.
+        spec.features.max_queue_delay_ms = spec.features.max_queue_delay_ms.filter(|ms| *ms > 0);
         Ok(RemoteWorld {
             inner: Arc::new(Inner {
                 transport,
@@ -252,22 +219,14 @@ impl RemoteWorld {
                 let output = self.rpc("events.createBatch", to_wire(&input)).await?;
                 Ok(WorldResult::EventBatch(batch_result(output)?))
             }
-            WorldCall::Queue(message) => {
-                let output = self
-                    .rpc("queue.queue", delivery::queue_input(&message))
-                    .await?;
+            WorldCall::Queue(input) => {
+                let output = self.rpc("queue.queue", to_wire(&*input)).await?;
                 Ok(WorldResult::Queued(QueueResult {
                     message_id: text(&output, "messageId").unwrap_or_default().to_owned(),
                 }))
             }
-            WorldCall::QueueBatch { items } => {
-                let items = items.iter().map(delivery::queue_input).collect();
-                let output = self
-                    .rpc(
-                        "queue.queueBatch",
-                        map(vec![("items", Value::Array(items))]),
-                    )
-                    .await?;
+            WorldCall::QueueBatch(batch) => {
+                let output = self.rpc("queue.queueBatch", to_wire(&batch)).await?;
                 let results = match output {
                     Value::Array(results) => results,
                     _ => Vec::new(),
@@ -325,8 +284,9 @@ impl RemoteWorld {
                 self.rpc("streams.writeMulti", input).await?;
                 Ok(WorldResult::Done)
             }
-            call @ (WorldCall::QueueLockTick { .. } | WorldCall::LocksTick(_)) => {
-                Err(unsupported(world_method(&call)))
+            WorldCall::LocksTick(input) => {
+                let output = self.rpc("locks.tick", to_wire(&input)).await?;
+                Ok(WorldResult::LockTick(read(output)?))
             }
         }
     }
@@ -377,7 +337,7 @@ impl RemoteWorld {
         };
         let wait = input.wait.map_or(0, |wait| wait.0);
         if let Some(start) = start {
-            if wait > 0 && self.inner.spec.stream_read {
+            if wait > 0 && self.inner.spec.features.stream_read {
                 return self
                     .read_stream(
                         &input.run_id.0,
@@ -467,8 +427,8 @@ impl World for RemoteWorld {
         Box::pin(self.client_rpc(call))
     }
 
-    fn client_features(&self) -> ClientFeatures {
-        self.inner.spec.features
+    fn features(&self) -> Features {
+        self.inner.spec.features.clone()
     }
 
     fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
@@ -539,7 +499,7 @@ impl StreamRead {
                 "error" => {
                     self.end = Some(End::Error);
                     let error = get(&frame.meta, "error").cloned().unwrap_or(Value::Null);
-                    return Err(wire::world_error_of(&error));
+                    return Err(wire::world_error_from(&error));
                 }
                 _ => {}
             }
@@ -583,7 +543,7 @@ impl Transport {
         let mut answer =
             wire::decode(&body).map_err(|error| transport(format!("{method}: {error}")))?;
         if let Some(error) = take(&mut answer, "error").filter(|error| !error.is_null()) {
-            return Err(wire::world_error_of(&error));
+            return Err(wire::world_error_from(&error));
         }
         Ok(incoming(
             take(&mut answer, "output").unwrap_or(Value::Null),
@@ -680,9 +640,9 @@ fn batch_result(output: Value) -> Result<EventBatchResult, WorldError> {
             fill(&mut item, "inBandCount", int(in_band_count));
             results.push(event_result(item));
         } else if let Some(failure) = get(&item, "failure") {
-            results.push(Err(wire::world_error_of(failure)));
+            results.push(Err(wire::world_error_from(failure)));
         } else {
-            results.push(Err(wire::world_error_of(&map(vec![
+            results.push(Err(wire::world_error_from(&map(vec![
                 ("code", get(&item, "error").cloned().unwrap_or(Value::Null)),
                 (
                     "message",
@@ -826,14 +786,6 @@ fn transport(message: impl Into<String>) -> WorldError {
         WorldErrorCode::Internal,
         format!("world-remote: {}", message.into()),
     )
-}
-
-fn world_method(call: &WorldCall) -> &'static str {
-    match call {
-        WorldCall::QueueLockTick { .. } => "queue.lockTick",
-        WorldCall::LocksTick(_) => "locks.tick",
-        _ => "",
-    }
 }
 
 /// Percent-encodes a URL path segment.

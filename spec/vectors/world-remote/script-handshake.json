@@ -19,30 +19,7 @@
           "$any": true
         },
         "features": {
-          "analytics": {
-            "$any": true
-          },
-          "usage": {
-            "$any": true
-          },
-          "setAttributes": {
-            "$any": true
-          },
-          "deleteData": {
-            "$any": true
-          },
-          "regionalRunIds": {
-            "$any": true
-          },
-          "manifest": {
-            "$any": true
-          },
-          "streamRead": {
-            "$any": true
-          },
-          "maxQueueDelayMs": {
-            "$any": true
-          }
+          "$any": true
         }
       }
     },
