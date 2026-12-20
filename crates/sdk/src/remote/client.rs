@@ -383,6 +383,10 @@ impl World for RemoteWorld {
         self.inner.spec.capabilities.clone()
     }
 
+    fn spec_version(&self) -> u32 {
+        self.inner.spec.spec_version
+    }
+
     fn deployment_id(&self) -> String {
         self.inner
             .deployment_id

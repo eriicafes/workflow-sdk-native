@@ -121,6 +121,91 @@ async fn client_calls_read_the_data_directory() {
     world.close();
 }
 
+#[step]
+async fn enter(name: String, token: u64) -> String {
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    format!("{name}:{token}")
+}
+
+#[workflow]
+async fn exclusive(name: String) -> Result<(String, bool, bool), workflow::Error> {
+    let slot = workflow::lock("exclusive", workflow::LockOptions::default()).await?;
+    let entered = enter(name, slot.fencing_token()).await;
+    let release = slot.release().await;
+    Ok((entered, release.released, release.lease_expired))
+}
+
+#[workflow]
+async fn too_many() -> Result<(), workflow::Error> {
+    let options = workflow::LockOptions {
+        concurrency: 0,
+        ..workflow::LockOptions::default()
+    };
+    workflow::lock("too-many", options).await.map(|_| ())
+}
+
+#[workflow]
+async fn limited(calls: u32) -> Result<u32, workflow::Error> {
+    let mut passed = 0;
+    for _ in 0..calls {
+        let mut options = workflow::RateLimitOptions::new("limited", 1, Duration::from_secs(60));
+        options.max_wait = Some(Duration::from_secs(1));
+        match workflow::rate_limit(options).await {
+            Ok(()) => passed += 1,
+            Err(error) if error.name() == "RateLimitMaxWaitError" => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(passed)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn locks_hand_their_slot_to_one_run_at_a_time() {
+    let world = LocalWorld::open(data_dir("locks"), Runners::linked()).unwrap();
+    let client = Client::new(world.clone());
+    let (a, b) = workflow::future::join(
+        async {
+            client
+                .start(exclusive, "a".to_owned())
+                .await
+                .unwrap()
+                .result()
+                .await
+        },
+        async {
+            client
+                .start(exclusive, "b".to_owned())
+                .await
+                .unwrap()
+                .result()
+                .await
+        },
+    )
+    .await;
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert!(a.1 && !a.2 && b.1 && !b.2, "{a:?} {b:?}");
+    let token = |entered: &str| entered.split(':').nth(1).unwrap().parse::<u64>().unwrap();
+    assert_ne!(token(&a.0), token(&b.0));
+    let error = client
+        .start(too_many, ())
+        .await
+        .unwrap()
+        .result()
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("concurrency"), "{error:?}");
+    world.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rate_limits_refuse_calls_past_their_longest_wait() {
+    let world = LocalWorld::open(data_dir("rates"), Runners::linked()).unwrap();
+    let client = Client::new(world.clone());
+    let run = client.start(limited, 3).await.unwrap();
+    assert_eq!(run.result().await.unwrap(), 1);
+    world.close();
+}
+
 fn data_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "workflow-sdk-rs-local-{name}-{}",

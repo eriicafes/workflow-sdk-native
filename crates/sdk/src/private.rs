@@ -163,12 +163,22 @@ fn schedule(
             )),
         },
     };
-    let step = with_replay(|replay| match replay.command(command) {
-        Some(CommandReply::StepScheduled { step_id }) => Some(step_id),
-        _ => None,
+    let step = with_replay(|replay| {
+        if let Some(lost) = replay.lease_lost() {
+            return Some(Err(lost));
+        }
+        match replay.command(command) {
+            Some(CommandReply::StepScheduled { step_id }) => Some(Ok(step_id)),
+            _ => None,
+        }
     })
     .flatten();
     async move {
+        let step = match step {
+            Some(Ok(step)) => Some(step),
+            Some(Err(lost)) => return Err(lost),
+            None => None,
+        };
         let Some(step) = step else {
             crate::api::halt().await;
             unreachable!("a halted replay never resumes")

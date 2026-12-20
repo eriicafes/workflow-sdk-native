@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 
 use workflow_native_core::delivery::Delivery;
+use workflow_native_core::error::ErrorRecord;
 use workflow_native_core::protocol::ids::{HookId, RunId, StepId, WaitId};
 use workflow_native_core::protocol::payload::EncodedValue;
 use workflow_native_core::protocol::time::Timestamp;
@@ -111,7 +112,36 @@ pub(crate) struct Replay {
     waits: RefCell<HashMap<WaitId, ()>>,
     hooks: RefCell<HashMap<HookId, HookState>>,
     attributes: RefCell<HashMap<String, ()>>,
+    rates: RefCell<HashMap<String, RateOutcome>>,
+    locks: RefCell<HashMap<String, LockState>>,
+    /// The slots workflow code holds, in the order it got them: from a lock
+    /// call's resolution until its release.
+    held: RefCell<Vec<HeldSlot>>,
     wakers: RefCell<HashMap<Key, Waker>>,
+}
+
+/// How a rate limit call settled: it went ahead, or its slot was past its
+/// longest wait.
+pub(crate) type RateOutcome = Result<(), Option<Timestamp>>;
+
+/// How a lock call settled: the held slot's fencing token and lease, or
+/// the reason and the World's most concurrency it failed with.
+pub(crate) type LockOutcome = Result<(u64, Timestamp), (String, Option<u64>)>;
+
+/// What a lock call has received.
+#[derive(Default)]
+pub(crate) struct LockState {
+    pub(crate) outcome: Option<LockOutcome>,
+    /// Whether the slot was still held, and whether its lease had run out.
+    pub(crate) released: Option<(bool, bool)>,
+}
+
+/// A slot workflow code holds.
+pub(crate) struct HeldSlot {
+    pub(crate) lock_id: String,
+    pub(crate) key: String,
+    pub(crate) fencing_token: u64,
+    pub(crate) lease_expires_at: Timestamp,
 }
 
 /// What a hook has received.
@@ -130,6 +160,8 @@ pub(crate) enum Key {
     Wait(WaitId),
     Hook(HookId),
     Attributes(String),
+    Rate(String),
+    Lock(String),
 }
 
 impl Replay {
@@ -144,6 +176,9 @@ impl Replay {
             waits: RefCell::default(),
             hooks: RefCell::default(),
             attributes: RefCell::default(),
+            rates: RefCell::default(),
+            locks: RefCell::default(),
+            held: RefCell::default(),
             wakers: RefCell::default(),
         }
     }
@@ -152,6 +187,19 @@ impl Replay {
     /// the run with `FatalError(message)`, as the SDK throws it where the
     /// workflow made the call; both answer `None`.
     pub(crate) fn command(&self, command: Command) -> Option<CommandReply> {
+        match self.try_command(command)? {
+            Ok(reply) => Some(reply),
+            Err(message) => {
+                self.fail(crate::fatal(Error::new(message)).to_devalue());
+                None
+            }
+        }
+    }
+
+    /// Sends a command and returns a rejection's message as an error, for
+    /// calls that return their errors to workflow code. A divergence stops
+    /// the replay and answers `None`.
+    pub(crate) fn try_command(&self, command: Command) -> Option<Result<CommandReply, String>> {
         if self.stopped.get() || self.failure.borrow().is_some() {
             return None;
         }
@@ -165,11 +213,8 @@ impl Replay {
                 self.stopped.set(true);
                 None
             }
-            Ok(CommandReply::Rejected { message }) => {
-                self.fail(crate::fatal(Error::new(message)).to_devalue());
-                None
-            }
-            Ok(reply) => Some(reply),
+            Ok(CommandReply::Rejected { message }) => Some(Err(message)),
+            Ok(reply) => Some(Ok(reply)),
             Err(error) => {
                 self.fail(Error::new(error.to_string()).to_devalue());
                 None
@@ -213,6 +258,54 @@ impl Replay {
             self.register(Key::Attributes(id.to_owned()), cx);
         }
         set
+    }
+
+    /// Returns a rate limit call's outcome once it settled, registering
+    /// the waker otherwise.
+    pub(crate) fn rate_settled(&self, rate: &str, cx: &Context<'_>) -> Option<RateOutcome> {
+        let outcome = self.rates.borrow().get(rate).cloned();
+        if outcome.is_none() {
+            self.register(Key::Rate(rate.to_owned()), cx);
+        }
+        outcome
+    }
+
+    /// Reads a lock call's state; `poll` returns `None` to wait for the
+    /// call's next job.
+    pub(crate) fn poll_lock<T>(
+        &self,
+        lock: &str,
+        cx: &Context<'_>,
+        poll: impl FnOnce(&LockState) -> Option<T>,
+    ) -> Option<T> {
+        let result = poll(self.locks.borrow_mut().entry(lock.to_owned()).or_default());
+        if result.is_none() {
+            self.register(Key::Lock(lock.to_owned()), cx);
+        }
+        result
+    }
+
+    /// Records a slot workflow code holds from now on.
+    pub(crate) fn hold(&self, slot: HeldSlot) {
+        self.held.borrow_mut().push(slot);
+    }
+
+    /// Forgets a slot workflow code gave back.
+    pub(crate) fn let_go(&self, lock_id: &str) {
+        self.held
+            .borrow_mut()
+            .retain(|slot| slot.lock_id != lock_id);
+    }
+
+    /// The SDK's `LockLostError` for the first slot workflow code holds
+    /// whose lease has passed by the replay clock, as the SDK's
+    /// `lockLeaseLost` finds it: nothing more may run under it.
+    pub(crate) fn lease_lost(&self) -> Option<Error> {
+        let now = self.now.get();
+        let held = self.held.borrow();
+        let slot = held.iter().find(|slot| now >= slot.lease_expires_at)?;
+        let record = ErrorRecord::lock_lost(&slot.key, slot.fencing_token, slot.lease_expires_at);
+        Some(Error::from_devalue(&record.to_devalue()))
     }
 
     /// Reads a hook's state; `poll` returns `None` to wait for the hook's
@@ -286,15 +379,61 @@ impl Replay {
                     .insert(attributes_id.clone(), ());
                 Key::Attributes(attributes_id)
             }
-            // The SDK has no rate limit or lock calls yet, and workflow
-            // code never sees a cancellation: the World refuses the
+            Job::RateAcquired { at, rate_id } => {
+                self.now.set(at);
+                self.rates.borrow_mut().insert(rate_id.clone(), Ok(()));
+                Key::Rate(rate_id)
+            }
+            Job::RateFailed {
+                at,
+                rate_id,
+                acquire_at,
+            } => {
+                self.now.set(at);
+                self.rates
+                    .borrow_mut()
+                    .insert(rate_id.clone(), Err(acquire_at));
+                Key::Rate(rate_id)
+            }
+            Job::LockAcquired {
+                at,
+                lock_id,
+                fencing_token,
+                lease_expires_at,
+            } => {
+                self.now.set(at);
+                self.lock(&lock_id, |lock| {
+                    lock.outcome = Some(Ok((fencing_token, lease_expires_at)));
+                });
+                Key::Lock(lock_id)
+            }
+            Job::LockFailed {
+                at,
+                lock_id,
+                reason,
+                max_concurrency,
+            } => {
+                self.now.set(at);
+                self.lock(&lock_id, |lock| {
+                    lock.outcome = Some(Err((reason, max_concurrency)));
+                });
+                Key::Lock(lock_id)
+            }
+            Job::LockReleased {
+                at,
+                lock_id,
+                released,
+                lease_expired,
+            } => {
+                self.now.set(at);
+                self.lock(&lock_id, |lock| {
+                    lock.released = Some((released, lease_expired));
+                });
+                Key::Lock(lock_id)
+            }
+            // Workflow code never sees a cancellation: the World refuses the
             // cancelled run's writes.
-            Job::RateAcquired { at, .. }
-            | Job::RateFailed { at, .. }
-            | Job::LockAcquired { at, .. }
-            | Job::LockFailed { at, .. }
-            | Job::LockReleased { at, .. }
-            | Job::Cancel { at, .. } => {
+            Job::Cancel { at, .. } => {
                 self.now.set(at);
                 return;
             }
@@ -302,6 +441,10 @@ impl Replay {
         if let Some(waker) = self.wakers.borrow_mut().remove(&key) {
             waker.wake();
         }
+    }
+
+    fn lock(&self, lock: &str, change: impl FnOnce(&mut LockState)) {
+        change(self.locks.borrow_mut().entry(lock.to_owned()).or_default());
     }
 
     fn hook(&self, hook: &HookId, change: impl FnOnce(&mut HookState)) {

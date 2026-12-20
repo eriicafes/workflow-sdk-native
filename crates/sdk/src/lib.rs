@@ -85,6 +85,13 @@
 //! format the Workflow SDK stores values in, so they must be owned types
 //! that implement `Serialize` and `DeserializeOwned`.
 //!
+//! # Rate limits and locks
+//!
+//! [`rate_limit`] waits for a slot under a rate shared by every run, and
+//! [`lock`] holds one of a key's slots until [`LockSlot::release`] gives it
+//! back. The World decides both, so they need a World that keeps them, such
+//! as the Local World; it creates runs of the spec version they need.
+//!
 //! # Worlds and executors
 //!
 //! A World stores runs and queues their deliveries, and an [`Executor`]
@@ -119,6 +126,7 @@ mod api;
 mod client;
 mod error;
 mod executor;
+mod locks;
 #[cfg(any(feature = "testing", feature = "local"))]
 mod queue;
 mod registry;
@@ -147,6 +155,7 @@ pub use api::{
 };
 pub use client::{Client, Run, RunStatus, resume_hook, set_world, start};
 pub use error::{Error, fatal, retry_after};
+pub use locks::{LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit};
 pub use registry::{Runners, StepEntry, Workflow};
 pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use workflow_native_core::protocol::worker::Limits;

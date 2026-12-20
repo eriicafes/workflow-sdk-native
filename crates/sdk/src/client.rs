@@ -118,13 +118,14 @@ impl Client {
         data: RunCreatedData,
     ) -> Result<(), WorldError> {
         let prefix = queue_prefix();
+        let spec_version = self.world.spec_version();
         let message = WorkflowInvokePayload {
             run_id: run_id.clone(),
             run_input: Some(RunInput {
                 input: data.input.clone(),
                 deployment_id: data.deployment_id.clone(),
                 workflow_name: data.workflow_name.clone(),
-                spec_version: SPEC_VERSION,
+                spec_version,
                 execution_context: data.execution_context.clone(),
                 attributes: data.attributes.clone(),
                 allow_reserved_attributes: data.allow_reserved_attributes,
@@ -139,7 +140,7 @@ impl Client {
             message: QueuePayload::Invoke(Box::new(message)),
             opts: QueueOptions {
                 deployment_id: data.deployment_id.clone(),
-                spec_version: Some(SPEC_VERSION),
+                spec_version: Some(spec_version),
                 ..QueueOptions::default()
             },
         };

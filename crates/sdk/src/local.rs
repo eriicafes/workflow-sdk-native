@@ -53,6 +53,7 @@ pub struct LocalWorld {
 struct Inner {
     dir: PathBuf,
     capabilities: Capabilities,
+    spec_version: u32,
     store: Mutex<Store>,
 }
 
@@ -88,6 +89,7 @@ impl LocalWorld {
             inner: Arc::new(Inner {
                 dir,
                 capabilities: store.capabilities(),
+                spec_version: store.spec_version(),
                 store: Mutex::new(store),
             }),
             queue,
@@ -144,6 +146,10 @@ impl LocalWorld {
 impl World for LocalWorld {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities.clone()
+    }
+
+    fn spec_version(&self) -> u32 {
+        self.inner.spec_version
     }
 
     fn features(&self) -> Features {

@@ -18,8 +18,8 @@ use super::{
     ENTITY_CONFLICT, OrchestratorDelivery, Pass, State, USER_ERROR, event_type_name,
     validation_failure,
 };
-use crate::delivery::{Action, delivery_prefix, iso_8601, retry};
-use crate::error::ErrorRecord;
+use crate::delivery::{Action, delivery_prefix, retry};
+use crate::error::{ErrorRecord, json_string};
 use crate::lock_tick;
 use crate::protocol::event::{
     AttrSetData, Event, EventKind, LockAcquiredData, LockCreatedData, LockReleasedData,
@@ -772,11 +772,6 @@ fn known_version(spec_version: u32) -> String {
     }
 }
 
-/// `value` as `JSON.stringify` writes a string.
-fn json_string(value: &str) -> String {
-    serde_json::to_string(value).expect("a string serializes")
-}
-
 /// The first `units` UTF-16 code units of `value`, as `String.slice` takes
 /// them, without splitting a character.
 fn utf16_prefix(value: &str, units: usize) -> &str {
@@ -864,20 +859,7 @@ pub(crate) struct LostLock {
 impl LostLock {
     /// The SDK's `LockLostError` for the slot, as a step's error.
     pub(crate) fn error(&self) -> ErrorRecord {
-        use crate::error::{Cause, ERROR_DOCS, FieldValue};
-        let mut error = ErrorRecord::typed(
-            "LockLostError",
-            format!(
-                "Lock {}: its lease expired at {} while held. A step that was already running could finish, but nothing more can run under it\n╰▶ docs: {ERROR_DOCS}/lock-lost",
-                json_string(&self.key),
-                iso_8601(self.lease_expires_at)
-            ),
-        )
-        .with_field("key", FieldValue::String(self.key.clone()))
-        .with_field("fencingToken", FieldValue::Int(self.fencing_token as i64))
-        .with_field("leaseExpiresAt", FieldValue::Date(self.lease_expires_at));
-        error.cause = Some(Box::new(Cause::Undefined));
-        error
+        ErrorRecord::lock_lost(&self.key, self.fencing_token, self.lease_expires_at)
     }
 }
 

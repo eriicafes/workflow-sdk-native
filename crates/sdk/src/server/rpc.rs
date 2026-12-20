@@ -315,7 +315,7 @@ impl Server {
         features.stream_read = true;
         to_wire(&Spec {
             rpc_version: wire::RPC_VERSION as u32,
-            spec_version: SPEC_VERSION,
+            spec_version: self.world.spec_version(),
             deployment_id: self.world.deployment_id(),
             capabilities: self.world.capabilities(),
             features,

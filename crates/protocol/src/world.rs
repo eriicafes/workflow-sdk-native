@@ -513,6 +513,19 @@ impl Capabilities {
     pub fn hook_retention(&self) -> bool {
         self.hook_retention.is_some_and(|c| c.active)
     }
+
+    /// The spec version a World of these capabilities creates runs with, as
+    /// the Workflow SDK's `mintedSpecVersion` picks it: the
+    /// single-orchestrator version, then the rate limit version once the
+    /// World keeps rate limits, then the lock version once it also keeps
+    /// locks.
+    pub fn minted_spec_version(&self) -> u32 {
+        match (self.rate_limits, self.locks) {
+            (true, true) => crate::SPEC_VERSION_LOCKS,
+            (true, false) => crate::SPEC_VERSION_RATE_LIMITS,
+            _ => crate::SPEC_VERSION,
+        }
+    }
 }
 
 /// What a World Remote server answers `world.spec` with.

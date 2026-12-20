@@ -23,7 +23,9 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use crate::delivery::iso_8601;
 use crate::devalue::Spliceable;
+use crate::protocol::time::Timestamp;
 
 /// The type of a plain error.
 pub const PLAIN_ERROR: &str = "Error";
@@ -75,7 +77,7 @@ pub enum FieldValue {
     /// A boolean.
     Bool(bool),
     /// A time, written as the SDK's `Date` reducer writes one.
-    Date(crate::protocol::time::Timestamp),
+    Date(Timestamp),
 }
 
 impl ErrorRecord {
@@ -161,6 +163,94 @@ impl ErrorRecord {
             );
         }
         header(self.error_name(), &self.message)
+    }
+
+    /// The SDK's `RateLimitMaxWaitError`: a rate limit call's slot comes
+    /// after its longest wait.
+    pub fn rate_limit_max_wait(key: &str, would_acquire_at: Option<Timestamp>) -> Self {
+        let next = would_acquire_at
+            .map(|at| format!(" (next slot at {})", iso_8601(at)))
+            .unwrap_or_default();
+        let message = format!("Rate limit \"{key}\" has no slot within the call's maxWait{next}");
+        let error = sdk_error("RateLimitMaxWaitError", &message, "rate-limit-max-wait")
+            .with_field("key", FieldValue::String(key.to_owned()));
+        match would_acquire_at {
+            Some(at) => error.with_field("wouldAcquireAt", FieldValue::Date(at)),
+            None => error,
+        }
+    }
+
+    /// The SDK's error for a lock call that ended without holding a slot,
+    /// by the reason the World recorded: `LockWaitlistFullError`,
+    /// `LockConcurrencyTooHighError`, or `LockFailedError` for any other
+    /// reason.
+    pub fn lock_failed(
+        key: &str,
+        concurrency: u64,
+        reason: &str,
+        max_concurrency: Option<u64>,
+    ) -> Self {
+        let field = || FieldValue::String(key.to_owned());
+        match reason {
+            "waitlist_full" => sdk_error(
+                "LockWaitlistFullError",
+                &format!(
+                    "Lock {} has too many calls waiting for it already",
+                    json_string(key)
+                ),
+                "lock-waitlist-full",
+            )
+            .with_field("key", field()),
+            "concurrency_too_high" => {
+                let message = match max_concurrency {
+                    Some(max) => format!(
+                        "Lock {} asked for concurrency {concurrency}, but this World accepts at most {max}",
+                        json_string(key)
+                    ),
+                    None => format!(
+                        "Lock {} asked for concurrency {concurrency}, which is more than this World accepts",
+                        json_string(key)
+                    ),
+                };
+                let error = sdk_error(
+                    "LockConcurrencyTooHighError",
+                    &message,
+                    "lock-concurrency-too-high",
+                )
+                .with_field("key", field())
+                .with_field("concurrency", FieldValue::Int(concurrency as i64));
+                match max_concurrency {
+                    Some(max) => error.with_field("maxConcurrency", FieldValue::Int(max as i64)),
+                    None => error,
+                }
+            }
+            _ => sdk_error(
+                "LockFailedError",
+                &format!(
+                    "Lock {} failed before it was held ({reason})",
+                    json_string(key)
+                ),
+                "lock-failed",
+            )
+            .with_field("key", field())
+            .with_field("reason", FieldValue::String(reason.to_owned())),
+        }
+    }
+
+    /// The SDK's `LockLostError`: a held slot's lease ran out.
+    pub fn lock_lost(key: &str, fencing_token: u64, lease_expires_at: Timestamp) -> Self {
+        sdk_error(
+            "LockLostError",
+            &format!(
+                "Lock {}: its lease expired at {} while held. A step that was already running could finish, but nothing more can run under it",
+                json_string(key),
+                iso_8601(lease_expires_at)
+            ),
+            "lock-lost",
+        )
+        .with_field("key", FieldValue::String(key.to_owned()))
+        .with_field("fencingToken", FieldValue::Int(fencing_token as i64))
+        .with_field("leaseExpiresAt", FieldValue::Date(lease_expires_at))
     }
 
     /// Appends a field.
@@ -305,6 +395,19 @@ fn string_literal(value: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// One of the SDK's typed errors, whose message ends with the link to its
+/// docs.
+fn sdk_error(r#type: &str, message: &str, slug: &str) -> ErrorRecord {
+    let mut error = ErrorRecord::typed(r#type, format!("{message}\n╰▶ docs: {ERROR_DOCS}/{slug}"));
+    error.cause = Some(Box::new(Cause::Undefined));
+    error
+}
+
+/// `value` as `JSON.stringify` writes a string.
+pub(crate) fn json_string(value: &str) -> String {
+    serde_json::to_string(value).expect("a string serializes")
 }
 
 #[cfg(test)]

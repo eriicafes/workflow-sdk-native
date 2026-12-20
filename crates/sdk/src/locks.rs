@@ -1,0 +1,280 @@
+//! Rate limits and locks: calls the World decides, shared by every run of
+//! the project and environment, as the Workflow SDK's
+//! `experimental_rateLimit()` and `experimental_lock()`.
+
+use std::task::Poll;
+use std::time::{Duration, SystemTime};
+
+use workflow_native_core::error::ErrorRecord;
+use workflow_native_core::protocol::worker::{Command, CommandReply};
+
+use crate::Error;
+use crate::api::{halt, system_time};
+use crate::executor::{HeldSlot, with_replay};
+
+/// The longest a rate limit call waits.
+const MAX_WAIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// One [`rate_limit`] call.
+#[derive(Clone, Debug)]
+pub struct RateLimitOptions {
+    /// What is limited. Every call with the same key shares its rate. From
+    /// 1 character to 512 bytes; keys that start with `$` are reserved. Keys
+    /// are stored as they are in the run's events, so they should hold no
+    /// personal data.
+    pub key: String,
+    /// How many calls the key lets through per `period`.
+    pub limit: u64,
+    /// The period `limit` applies to, at most a day.
+    pub period: Duration,
+    /// The longest the call waits for its slot, at most and by default 30
+    /// days.
+    pub max_wait: Option<Duration>,
+    /// How many calls may go ahead at once on an idle key; one, no burst,
+    /// by default.
+    pub burst: Option<u64>,
+    /// Allows a key that starts with `$`, which the Workflow SDK's
+    /// libraries own.
+    pub allow_reserved_key: bool,
+}
+
+impl RateLimitOptions {
+    /// Returns the options of a call on `key`, which lets `limit` calls
+    /// through per `period`.
+    pub fn new(key: impl Into<String>, limit: u64, period: Duration) -> Self {
+        RateLimitOptions {
+            key: key.into(),
+            limit,
+            period,
+            max_wait: None,
+            burst: None,
+            allow_reserved_key: false,
+        }
+    }
+}
+
+/// Waits for a slot under a rate limit, in workflow code. Calls on one key
+/// get slots at most `limit` per `period`. A call whose slot is now returns
+/// at once; otherwise the run sleeps until its slot, like [`sleep`](crate::sleep).
+/// When the slot would come after `max_wait`, the call returns a
+/// `RateLimitMaxWaitError` without using up a slot.
+///
+/// Experimental: needs a World that keeps rate limits, and runs created at
+/// spec version 10 or later.
+///
+/// # Panics
+///
+/// Outside workflow code.
+pub async fn rate_limit(options: RateLimitOptions) -> Result<(), Error> {
+    let key = options.key.clone();
+    let scheduled = with_replay(|replay| {
+        if let Some(lost) = replay.lease_lost() {
+            return Some(Err(lost));
+        }
+        let max_wait = options.max_wait.unwrap_or(MAX_WAIT).min(MAX_WAIT);
+        let command = Command::RateLimit {
+            key: options.key,
+            limit: options.limit,
+            period_ms: options.period.as_millis() as u64,
+            expires_at: replay.now.get().add_millis(max_wait.as_millis() as i64),
+            burst: options.burst,
+            allow_reserved_key: options.allow_reserved_key,
+        };
+        match replay.try_command(command)? {
+            Ok(CommandReply::RateScheduled { rate_id }) => Some(Ok(rate_id)),
+            Ok(_) => None,
+            Err(message) => Some(Err(Error::named("RangeError", message))),
+        }
+    })
+    .expect("workflow::rate_limit is called outside workflow code");
+    let Some(rate_id) = scheduled.transpose()? else {
+        halt().await;
+        unreachable!("a halted replay never resumes");
+    };
+    let settled = std::future::poll_fn(|cx| {
+        match with_replay(|replay| replay.rate_settled(&rate_id, cx)).flatten() {
+            Some(outcome) => Poll::Ready(outcome),
+            None => Poll::Pending,
+        }
+    })
+    .await;
+    settled.map_err(|acquire_at| sdk_error(ErrorRecord::rate_limit_max_wait(&key, acquire_at)))
+}
+
+/// One [`lock`] call.
+#[derive(Clone, Debug)]
+pub struct LockOptions {
+    /// How many calls on the key may hold a slot at once; one, a mutex, by
+    /// default.
+    pub concurrency: u64,
+    /// How long the slot is held at most, from a minute to a day; an hour
+    /// by default. A slot whose lease runs out frees itself for the next
+    /// call.
+    pub lease: Duration,
+    /// Allows a key that starts with `$`, which the Workflow SDK's
+    /// libraries own.
+    pub allow_reserved_key: bool,
+}
+
+impl Default for LockOptions {
+    fn default() -> Self {
+        LockOptions {
+            concurrency: 1,
+            lease: Duration::from_secs(60 * 60),
+            allow_reserved_key: false,
+        }
+    }
+}
+
+/// Holds one of at most `concurrency` slots on a key, in workflow code.
+/// Returns the slot once it is held: a call that can't hold one at once
+/// waits its turn, first come first served, and the run suspends like
+/// [`sleep`](crate::sleep). Give the slot back with [`LockSlot::release`];
+/// one never given back is freed when the run ends or its lease runs out.
+///
+/// Once the lease of a slot the run holds has run out, the run's next step,
+/// sleep, hook, lock or rate limit call fails with a `LockLostError`, while
+/// a step already running finishes.
+///
+/// Experimental: needs a World that keeps locks, and runs created at spec
+/// version 11 or later.
+///
+/// # Panics
+///
+/// Outside workflow code.
+pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSlot, Error> {
+    let key = key.into();
+    let scheduled = with_replay(|replay| {
+        if let Some(lost) = replay.lease_lost() {
+            return Some(Err(lost));
+        }
+        let command = Command::Lock {
+            key: key.clone(),
+            concurrency: options.concurrency,
+            lease_ttl_ms: options.lease.as_millis() as u64,
+            allow_reserved_key: options.allow_reserved_key,
+        };
+        match replay.try_command(command)? {
+            Ok(CommandReply::LockScheduled { lock_id }) => Some(Ok(lock_id)),
+            Ok(_) => None,
+            Err(message) => Some(Err(Error::named("RangeError", message))),
+        }
+    })
+    .expect("workflow::lock is called outside workflow code");
+    let Some(lock_id) = scheduled.transpose()? else {
+        halt().await;
+        unreachable!("a halted replay never resumes");
+    };
+    let outcome = std::future::poll_fn(|cx| {
+        match with_replay(|replay| replay.poll_lock(&lock_id, cx, |lock| lock.outcome.clone()))
+            .flatten()
+        {
+            Some(outcome) => Poll::Ready(outcome),
+            None => Poll::Pending,
+        }
+    })
+    .await;
+    match outcome {
+        Ok((fencing_token, lease_expires_at)) => {
+            with_replay(|replay| {
+                replay.hold(HeldSlot {
+                    lock_id: lock_id.clone(),
+                    key: key.clone(),
+                    fencing_token,
+                    lease_expires_at,
+                })
+            });
+            Ok(LockSlot {
+                lock_id,
+                key,
+                concurrency: options.concurrency,
+                fencing_token,
+                lease_expires_at: system_time(lease_expires_at.0),
+            })
+        }
+        Err((reason, max_concurrency)) => Err(sdk_error(ErrorRecord::lock_failed(
+            &key,
+            options.concurrency,
+            &reason,
+            max_concurrency,
+        ))),
+    }
+}
+
+/// A slot a [`lock`] call holds. It belongs to its run: pass its
+/// [`fencing_token`](LockSlot::fencing_token) to steps, not the slot.
+#[derive(Debug)]
+pub struct LockSlot {
+    lock_id: String,
+    key: String,
+    concurrency: u64,
+    fencing_token: u64,
+    lease_expires_at: SystemTime,
+}
+
+impl LockSlot {
+    /// The lock's key.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// How many calls the key lets hold a slot at once, as this call asked.
+    pub fn concurrency(&self) -> u64 {
+        self.concurrency
+    }
+
+    /// The slot's fencing token: unique per key and increasing with each
+    /// slot the key hands out. A resource that must never see two holders
+    /// at once can refuse a holder with an older token.
+    pub fn fencing_token(&self) -> u64 {
+        self.fencing_token
+    }
+
+    /// When the slot frees itself if it isn't given back first.
+    pub fn lease_expires_at(&self) -> SystemTime {
+        self.lease_expires_at
+    }
+
+    /// Gives the slot back, so the next call waiting gets it, and returns
+    /// once the release is recorded.
+    pub async fn release(self) -> LockRelease {
+        let sent = with_replay(|replay| {
+            replay.let_go(&self.lock_id);
+            replay.command(Command::ReleaseLock {
+                lock_id: self.lock_id.clone(),
+            })
+        })
+        .flatten();
+        if sent.is_none() {
+            halt().await;
+            unreachable!("a halted replay never resumes");
+        }
+        let (released, lease_expired) = std::future::poll_fn(|cx| {
+            match with_replay(|replay| replay.poll_lock(&self.lock_id, cx, |lock| lock.released))
+                .flatten()
+            {
+                Some(release) => Poll::Ready(release),
+                None => Poll::Pending,
+            }
+        })
+        .await;
+        LockRelease {
+            released,
+            lease_expired,
+        }
+    }
+}
+
+/// How a [`LockSlot::release`] went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LockRelease {
+    /// Whether the slot was still held.
+    pub released: bool,
+    /// Whether its lease had run out: the slot had gone to the next call.
+    pub lease_expired: bool,
+}
+
+/// An error of the SDK's, as workflow code receives it.
+fn sdk_error(record: ErrorRecord) -> Error {
+    Error::from_devalue(&record.to_devalue())
+}

@@ -54,6 +54,13 @@ pub trait World: Send + Sync + 'static {
         Features::default()
     }
 
+    /// The spec version of the runs the World creates. By default the
+    /// version its capabilities allow, as the Workflow SDK's
+    /// `mintedSpecVersion` picks it.
+    fn spec_version(&self) -> u32 {
+        self.capabilities().minted_spec_version()
+    }
+
     /// The deployment this process runs, when the World has deployments.
     fn deployment_id(&self) -> String {
         String::new()
@@ -116,6 +123,10 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn features(&self) -> Features {
         (**self).features()
+    }
+
+    fn spec_version(&self) -> u32 {
+        (**self).spec_version()
     }
 
     fn deployment_id(&self) -> String {

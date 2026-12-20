@@ -21,7 +21,7 @@ use workflow_native_core::protocol::worker::{Command, CommandReply};
 
 use crate::Error;
 use crate::error::timestamp;
-use crate::executor::{self, with_replay};
+use crate::executor::{self, Replay, with_replay};
 
 /// Returns the current time: in workflow code, the replay clock, which
 /// reads the time of the last event the replay reached.
@@ -81,6 +81,12 @@ pub fn sleep(duration: Duration) -> Sleep {
 /// Waits until a time: in workflow code, a durable timer.
 pub fn sleep_until(deadline: SystemTime) -> Sleep {
     let Some(wait) = with_replay(|replay| {
+        // A lost lease fails the run where the sleep is called, as the
+        // SDK's `sleep()` throws its `LockLostError`.
+        if let Some(lost) = replay.lease_lost() {
+            replay.fail(lost.to_devalue());
+            return None;
+        }
         let until = timestamp(deadline);
         match replay.command(Command::Sleep { until }) {
             Some(CommandReply::WaitScheduled { wait_id }) => Some(wait_id),
@@ -227,6 +233,9 @@ pub fn create_hook<T: DeserializeOwned>() -> Hook<T> {
 /// Outside workflow code.
 pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
     let created = with_replay(|replay| {
+        if let Some(lost) = replay.lease_lost() {
+            return Err(lost);
+        }
         let command = Command::CreateHook {
             token: options.token,
             metadata: None,
@@ -235,16 +244,21 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
             system: false,
             token_retention_until: None,
         };
-        match replay.command(command) {
+        Ok(match replay.command(command) {
             Some(CommandReply::HookCreated { hook_id, token }) => Some((hook_id, token)),
             _ => None,
-        }
+        })
     })
     .expect("workflow::create_hook is called outside workflow code");
+    let (created, lost) = match created {
+        Ok(created) => (created, None),
+        Err(lost) => (None, Some(lost)),
+    };
     let (id, token) = created.unzip();
     Hook {
         id,
         token: token.unwrap_or_default(),
+        lost,
         _payload: PhantomData,
     }
 }
@@ -255,6 +269,8 @@ pub struct Hook<T> {
     /// `None` when the replay stopped as the hook was created.
     id: Option<HookId>,
     token: String,
+    /// The `LockLostError` the hook was created under.
+    lost: Option<Error>,
     _payload: PhantomData<fn() -> T>,
 }
 
@@ -268,6 +284,12 @@ impl<T: DeserializeOwned> Hook<T> {
     /// as `T`, a token another run holds, and a token another hook took
     /// return an error.
     pub async fn next(&mut self) -> Result<T, Error> {
+        if let Some(lost) = self.lost.clone() {
+            return Err(lost);
+        }
+        if let Some(lost) = with_replay(Replay::lease_lost).flatten() {
+            return Err(lost);
+        }
         let Some(id) = self.id.clone() else {
             halt().await;
             unreachable!("a halted replay never resumes");

@@ -229,6 +229,11 @@ impl LocalWorld {
         &self.config.data_dir
     }
 
+    /// The spec version of the runs `events.createRun` creates.
+    pub fn spec_version(&self) -> u32 {
+        self.config.spec_version
+    }
+
     /// The capabilities world-local declares for its storage. The queue's,
     /// such as `maxConcurrency`, are its host's.
     pub fn capabilities(&self) -> Capabilities {
