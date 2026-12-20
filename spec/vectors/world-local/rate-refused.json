@@ -1,0 +1,372 @@
+{
+  "name": "rate events world-local may not decide are refused and reserve nothing",
+  "source": "@workflow/world-local 5.7.2 src/storage/rate-limits.test.ts > rate limits on the Local World > refuses rate events it may not decide",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {
+              "deploymentId": "dpl_rate",
+              "workflowName": "rateWorkflow",
+              "input": "ZGV2bFtbXV0="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": {
+                "deploymentId": "dpl_rate",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "rateWorkflow"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 9,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 9,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "rate_created",
+            "specVersion": 10,
+            "data": {
+              "key": "openai",
+              "limit": 1,
+              "periodMs": 60000,
+              "expiresAt": 1742984705076,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "rate_1",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "invalid_argument",
+          "message": "rate_created can only be written to a run stamped at spec version 10 or later",
+          "name": "WorkflowWorldError"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 10,
+            "data": {
+              "deploymentId": "dpl_rate",
+              "workflowName": "rateWorkflow",
+              "input": "ZGV2bFtbXV0="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "data": {
+                "deploymentId": "dpl_rate",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "rateWorkflow"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 10,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "rate_created",
+            "specVersion": 10,
+            "data": {
+              "key": "openai",
+              "limit": 1,
+              "periodMs": 60000,
+              "expiresAt": 1742984705076,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "rate_2"
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "err": {
+          "code": "invalid_argument",
+          "message": "rate_created is written only by the run's orchestrator (in-band)",
+          "name": "WorkflowWorldError"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "rate_failed",
+            "specVersion": 10,
+            "data": {
+              "key": "openai",
+              "limit": 1,
+              "periodMs": 60000,
+              "reason": "max_wait"
+            },
+            "correlationId": "rate_x",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "invalid_argument",
+          "message": "rate_failed is written only by the World",
+          "name": "WorkflowWorldError"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "rate_created",
+            "specVersion": 10,
+            "data": {
+              "key": "",
+              "limit": 1,
+              "periodMs": 60000,
+              "expiresAt": 1742984705076,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "rate_3",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "invalid_argument",
+          "message": "rate limit key must be a non-empty string",
+          "name": "WorkflowWorldError"
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "rate_created",
+            "specVersion": 10,
+            "data": {
+              "key": "openai",
+              "limit": 1,
+              "periodMs": 60000,
+              "expiresAt": 1742984705076,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "rate_4",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "rate_4",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "data": {
+                "acquireAt": 1742984105076,
+                "expiresAt": 1742984705076,
+                "key": "openai",
+                "limit": 1,
+                "periodMs": 60000
+              },
+              "eventType": "rate_acquired"
+            },
+            "inBandCount": 3
+          }
+        }
+      }
+    }
+  ]
+}

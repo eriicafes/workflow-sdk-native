@@ -1,6 +1,7 @@
-//! The World vectors in `spec/vectors/world`, through world-local's
-//! database. Every call opens the data directory again, so the vectors check
-//! what it stores as well as how it answers.
+//! The World vectors in `spec/vectors/world`, whose reference is world-sim,
+//! and in `spec/vectors/world-local`, whose reference is world-local itself,
+//! through world-local's database. Every call opens the data directory again,
+//! so the vectors check what it stores as well as how it answers.
 
 use std::fs;
 use std::path::PathBuf;
@@ -27,39 +28,21 @@ struct Entry {
 
 #[test]
 fn world_vectors() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/world");
-    let mut failures = Vec::new();
-    let mut count = 0;
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        let data_dir = data_dir(&vector.name);
-        for (i, entry) in vector.script.into_iter().enumerate() {
-            let mut world = open(&data_dir, entry.now);
-            let mut answer = match world.call(entry.now, entry.call) {
-                Ok(result) => serde_json::json!({ "ok": result }),
-                Err(error) => serde_json::json!({ "err": error }),
-            };
-            // From a call world-local answers otherwise on, the run's state
-            // may differ from world-sim's.
-            if diverges(&vector.name, i).is_some() {
-                break;
-            }
-            let mut want = entry.result;
-            normalize(&mut want);
-            normalize(&mut answer);
-            if let Err(path) = covers(&want, &answer, String::new()) {
-                failures.push(format!(
-                    "{} [{i}]: {path} differs\nwant: {}\ngot:  {}",
-                    vector.name, want, answer
-                ));
-                break;
-            }
-        }
-        count += 1;
-    }
-    assert!(count > 0);
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    play(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/world"),
+        Reference::WorldSim,
+    );
+}
+
+#[test]
+fn world_local_vectors() {
+    play(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../spec/vectors/world-local"
+        ),
+        Reference::WorldLocal,
+    );
 }
 
 #[test]
@@ -164,6 +147,54 @@ fn stream_chunks_number_from_one() {
             .unwrap(),
         ClientResult::StreamNames(vec![name])
     );
+}
+
+/// The World a directory's vectors were generated from.
+#[derive(Clone, Copy, PartialEq)]
+enum Reference {
+    /// world-sim, which world-local answers otherwise in places
+    /// (`diverges`, `normalize`).
+    WorldSim,
+    /// world-local itself, answered exactly.
+    WorldLocal,
+}
+
+// Plays every vector of a directory against a new data directory each.
+fn play(dir: &str, reference: Reference) {
+    let mut failures = Vec::new();
+    let mut count = 0;
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let data_dir = data_dir(&vector.name);
+        for (i, entry) in vector.script.into_iter().enumerate() {
+            let mut world = open(&data_dir, entry.now);
+            let mut answer = match world.call(entry.now, entry.call) {
+                Ok(result) => serde_json::json!({ "ok": result }),
+                Err(error) => serde_json::json!({ "err": error }),
+            };
+            // From a call world-local answers otherwise on, the run's state
+            // may differ from world-sim's.
+            if reference == Reference::WorldSim && diverges(&vector.name, i).is_some() {
+                break;
+            }
+            let mut want = entry.result;
+            if reference == Reference::WorldSim {
+                normalize(&mut want);
+                normalize(&mut answer);
+            }
+            if let Err(path) = covers(&want, &answer, String::new()) {
+                failures.push(format!(
+                    "{} [{i}]: {path} differs\nwant: {}\ngot:  {}",
+                    vector.name, want, answer
+                ));
+                break;
+            }
+        }
+        count += 1;
+    }
+    assert!(count > 0);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 /// The calls where world-local answers otherwise than world-sim, which the

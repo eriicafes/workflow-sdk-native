@@ -17,6 +17,9 @@ importers:
       '@workflow/world':
         specifier: 5.5.1
         version: 5.5.1
+      '@workflow/world-local':
+        specifier: 5.7.2
+        version: 5.7.2
       cbor-x:
         specifier: ^1.6.9
         version: 1.6.9
@@ -136,14 +139,29 @@ packages:
   '@workflow/errors@5.3.1':
     resolution: {integrity: sha512-hBFMNTS+CSX9M+Gl3q1mF5E+1ktTYH+W2xBzxp+WWUt9hi/ymoFpCXtckfkBZajMaBi1q6vlEbD0jOu+6VH9IA==}
 
+  '@workflow/errors@5.3.2':
+    resolution: {integrity: sha512-BcwF5UmPgnBETsFpMv8RJvGrlaoGzfNLoMgNU/K4Xpag3vNOw3F0oWg1LWmVgeXdBLTaV24QhJ/PD6bTyAsJ6w==}
+
   '@workflow/serde@5.0.1':
     resolution: {integrity: sha512-l+r76+MhsNuES8fBCMT87twZxjdLiTwfRMg7V4ZJazOS81xgzmIVS8bX5z5XD/wmyQ2uVMIVstpkZqhyYU1KZw==}
 
   '@workflow/utils@5.2.1':
     resolution: {integrity: sha512-XGNgQ0jhNZOU7v7ncUjgVIkw12gwIu6XaKvJe4dOmhHu2Lyu1+Q7Wne/kKyVB6qogpaQENwZb8JB1Tc3QyMaRw==}
 
+  '@workflow/utils@5.2.2':
+    resolution: {integrity: sha512-P5uBeaXUJnaMwh6s2a59KUbEO43J6p6b6yeyb4/95Gl6YBIWECwGCu6Tid1GXW5p8EYv2EJh5AAOdYzJ2sUCIQ==}
+
   '@workflow/world-local@5.7.1':
     resolution: {integrity: sha512-dZFT0poPB+g5E/O7Kl9dg9S/4ZRfNI0oohGBTyLZsL6Hy95ccVduy1x6epIMaMukNQIWkfH98O4Xqm4EhJIPcg==}
+    engines: {node: '>=22.13.0'}
+    peerDependencies:
+      '@opentelemetry/api': '1'
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+
+  '@workflow/world-local@5.7.2':
+    resolution: {integrity: sha512-XkSmlyk7NtoZcKffgIoyqZaBrQ/ef2gmUBQe7ezwZUM4ITOJNae8JqdBW08bL+qrTOLTfkJqNTSwvcWyZR+fLQ==}
     engines: {node: '>=22.13.0'}
     peerDependencies:
       '@opentelemetry/api': '1'
@@ -161,6 +179,9 @@ packages:
 
   '@workflow/world@5.5.1':
     resolution: {integrity: sha512-K+PQAvdDmfaqG5GFxykXLK1W2/j40Smjl7+s3iX2p+hlXifSvcT5y0Amx56cRigTzFG4XQpEo1o1LZFibqJxMQ==}
+
+  '@workflow/world@5.5.2':
+    resolution: {integrity: sha512-gWOPB34xk00qCBRDcpW9p9tMQtncufg00Vx6IrK9nQEhTUTToNnXTesMmbu0qhHIDmkh9OU35A+pJqTNLMObUw==}
 
   acorn@8.19.0:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
@@ -442,9 +463,19 @@ snapshots:
       '@workflow/world': 5.5.1
       ms: 2.1.3
 
+  '@workflow/errors@5.3.2':
+    dependencies:
+      '@workflow/utils': 5.2.2
+      '@workflow/world': 5.5.2
+      ms: 2.1.3
+
   '@workflow/serde@5.0.1': {}
 
   '@workflow/utils@5.2.1':
+    dependencies:
+      ms: 2.1.3
+
+  '@workflow/utils@5.2.2':
     dependencies:
       ms: 2.1.3
 
@@ -453,6 +484,16 @@ snapshots:
       '@workflow/errors': 5.3.1
       '@workflow/utils': 5.2.1
       '@workflow/world': 5.5.1
+      async-sema: 3.1.1
+      ulid: 3.0.2
+      undici: 7.30.5
+      zod: 4.6.7
+
+  '@workflow/world-local@5.7.2':
+    dependencies:
+      '@workflow/errors': 5.3.2
+      '@workflow/utils': 5.2.2
+      '@workflow/world': 5.5.2
       async-sema: 3.1.1
       ulid: 3.0.2
       undici: 7.30.5
@@ -479,6 +520,12 @@ snapshots:
   '@workflow/world@5.5.1':
     dependencies:
       '@workflow/utils': 5.2.1
+      ulid: 3.0.2
+      zod: 4.6.7
+
+  '@workflow/world@5.5.2':
+    dependencies:
+      '@workflow/utils': 5.2.2
       ulid: 3.0.2
       zod: 4.6.7
 

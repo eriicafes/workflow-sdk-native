@@ -1,0 +1,417 @@
+{
+  "name": "a late rate_acquired on a cancelled run is refused and reserves nothing",
+  "source": "@workflow/world-local 5.7.2 src/storage/rate-limits.test.ts > rate limits on the Local World > refuses a late rate_acquired on a cancelled run, reserving nothing",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 10,
+            "data": {
+              "deploymentId": "dpl_rate",
+              "workflowName": "rateWorkflow",
+              "input": "ZGV2bFtbXV0="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "data": {
+                "deploymentId": "dpl_rate",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "rateWorkflow"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 10,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "rate_created",
+            "specVersion": 10,
+            "data": {
+              "key": "openai",
+              "limit": 1,
+              "periodMs": 60000,
+              "expiresAt": 1742984705076,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "rate_1",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "rate_1",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "data": {
+                "acquireAt": 1742984105076,
+                "expiresAt": 1742984705076,
+                "key": "openai",
+                "limit": 1,
+                "periodMs": 60000
+              },
+              "eventType": "rate_acquired"
+            },
+            "inBandCount": 3
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "rate_created",
+            "specVersion": 10,
+            "data": {
+              "key": "openai",
+              "limit": 1,
+              "periodMs": 60000,
+              "expiresAt": 1742984705076,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "rate_2",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 3
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "rate_2",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000004",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "data": {
+                "acquireAt": 1742984165076,
+                "creatorMessageId": "msg_1",
+                "expiresAt": 1742984705076,
+                "key": "openai",
+                "limit": 1,
+                "periodMs": 60000
+              },
+              "eventType": "rate_created"
+            },
+            "inBandCount": 4
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_cancelled",
+            "specVersion": 10
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000005",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "data": null,
+              "eventType": "run_cancelled"
+            },
+            "inBandCount": 4,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "completedAt": 1742984105076,
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 4,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 10,
+              "startedAt": 1742984105076,
+              "status": "cancelled",
+              "updatedAt": 1742984105076,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984171077,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "rate_acquired",
+            "specVersion": 10,
+            "data": {
+              "createdSlot": 4
+            },
+            "correlationId": "rate_2",
+            "occurredAt": 1742984171077
+          },
+          "options": {
+            "inBandCount": 4
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "conflict",
+          "message": "Cannot acquire a rate limit slot on run in terminal state \"cancelled\"",
+          "sentinel": "entity_conflict",
+          "name": "EntityConflictError"
+        }
+      }
+    },
+    {
+      "now": 1742984171077,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 10,
+            "data": {
+              "deploymentId": "dpl_rate",
+              "workflowName": "rateWorkflow",
+              "input": "ZGV2bFtbXV0="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984171077,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "data": {
+                "deploymentId": "dpl_rate",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "rateWorkflow"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984171077,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "status": "pending",
+              "updatedAt": 1742984171077,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984171077,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 10,
+            "occurredAt": 1742984171077
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984171077,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984171077,
+              "deploymentId": "dpl_rate",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "startedAt": 1742984171077,
+              "status": "running",
+              "updatedAt": 1742984171077,
+              "workflowName": "rateWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984171077,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+          "event": {
+            "eventType": "rate_created",
+            "specVersion": 10,
+            "data": {
+              "key": "openai",
+              "limit": 1,
+              "periodMs": 60000,
+              "expiresAt": 1742984771077,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "rate_3",
+            "occurredAt": 1742984171077
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "rate_3",
+              "createdAt": 1742984171077,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 10,
+              "data": {
+                "acquireAt": 1742984225076,
+                "creatorMessageId": "msg_1",
+                "expiresAt": 1742984771077,
+                "key": "openai",
+                "limit": 1,
+                "periodMs": 60000
+              },
+              "eventType": "rate_created"
+            },
+            "inBandCount": 3
+          }
+        }
+      }
+    }
+  ]
+}

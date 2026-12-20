@@ -1,0 +1,303 @@
+{
+  "name": "a lock_acquired of a call that still waits is refused too early, committing nothing",
+  "source": "@workflow/world-local 5.7.2 src/storage/locks.test.ts > locks on the Local World > refuses a lock_acquired with TooEarlyError while the call still waits",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_created",
+            "specVersion": 11,
+            "data": {
+              "deploymentId": "dpl_lock",
+              "workflowName": "lockWorkflow",
+              "input": "ZGV2bFtbXV0="
+            }
+          },
+          "options": {}
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000001",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "data": {
+                "deploymentId": "dpl_lock",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "lockWorkflow"
+              },
+              "eventType": "run_created"
+            },
+            "inBandCount": 1,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_lock",
+              "inBandCount": 1,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "run_started",
+            "specVersion": 11,
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 1
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000002",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "data": null,
+              "eventType": "run_started"
+            },
+            "inBandCount": 2,
+            "maxEvents": 25000,
+            "run": {
+              "attributes": {},
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_lock",
+              "inBandCount": 2,
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "lock_created",
+            "specVersion": 11,
+            "data": {
+              "key": "db",
+              "concurrency": 1,
+              "leaseTtlMs": 3600000,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "lock_1",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 2
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "lock_1",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000003",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "data": {
+                "concurrency": 1,
+                "fencingToken": 1,
+                "heldAt": 1742984105076,
+                "key": "db",
+                "leaseExpiresAt": 1742987705076,
+                "leaseTtlMs": 3600000
+              },
+              "eventType": "lock_acquired"
+            },
+            "inBandCount": 3
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "lock_created",
+            "specVersion": 11,
+            "data": {
+              "key": "db",
+              "concurrency": 1,
+              "leaseTtlMs": 3600000,
+              "creatorMessageId": "msg_1"
+            },
+            "correlationId": "lock_2",
+            "occurredAt": 1742984105076
+          },
+          "options": {
+            "inBandCount": 3
+          }
+        }
+      },
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "correlationId": "lock_2",
+              "createdAt": 1742984105076,
+              "eventId": "evnt_00000000000000000000000004",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "data": {
+                "concurrency": 1,
+                "creatorMessageId": "msg_1",
+                "key": "db",
+                "leaseTtlMs": 3600000,
+                "retryAt": 1742984170076
+              },
+              "eventType": "lock_created"
+            },
+            "inBandCount": 4
+          }
+        }
+      }
+    },
+    {
+      "now": 1742984106076,
+      "call": {
+        "method": "events.create",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "event": {
+            "eventType": "lock_acquired",
+            "specVersion": 11,
+            "data": {
+              "createdSlot": 4
+            },
+            "correlationId": "lock_2",
+            "occurredAt": 1742984106076
+          },
+          "options": {
+            "inBandCount": 4
+          }
+        }
+      },
+      "result": {
+        "err": {
+          "code": "too_early",
+          "message": "Lock call \"lock_2\" is still waiting for a slot on its key",
+          "sentinel": "too_early",
+          "name": "TooEarlyError",
+          "retryAfter": 65000,
+          "retryAt": 1742984171076
+        }
+      }
+    },
+    {
+      "now": 1742984106076,
+      "call": {
+        "method": "events.list",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        }
+      },
+      "result": {
+        "ok": {
+          "events": {
+            "data": [
+              {
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000001",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11,
+                "data": {
+                  "deploymentId": "dpl_lock",
+                  "input": "ZGV2bFtbXV0=",
+                  "workflowName": "lockWorkflow"
+                },
+                "eventType": "run_created"
+              },
+              {
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000002",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11,
+                "data": null,
+                "eventType": "run_started"
+              },
+              {
+                "correlationId": "lock_1",
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000003",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11,
+                "data": {
+                  "concurrency": 1,
+                  "fencingToken": 1,
+                  "heldAt": 1742984105076,
+                  "key": "db",
+                  "leaseExpiresAt": 1742987705076,
+                  "leaseTtlMs": 3600000
+                },
+                "eventType": "lock_acquired"
+              },
+              {
+                "correlationId": "lock_2",
+                "createdAt": 1742984105076,
+                "eventId": "evnt_00000000000000000000000004",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11,
+                "data": {
+                  "concurrency": 1,
+                  "creatorMessageId": "msg_1",
+                  "key": "db",
+                  "leaseTtlMs": 3600000,
+                  "retryAt": 1742984170076
+                },
+                "eventType": "lock_created"
+              }
+            ],
+            "hasMore": false,
+            "cursor": "key:evnt_00000000000000000000000004",
+            "snapshot": {
+              "eventCount": 4,
+              "inBandCount": 4
+            },
+            "maxEvents": 25000
+          }
+        }
+      }
+    }
+  ]
+}

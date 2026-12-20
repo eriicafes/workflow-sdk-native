@@ -1,4 +1,5 @@
-//! The World vectors in `spec/vectors/world` and `spec/vectors/world-client`:
+//! The World vectors in `spec/vectors/world`, `spec/vectors/world-local` and
+//! `spec/vectors/world-client`:
 //! every call and answer decodes as the protocol's types and encodes back to
 //! the same JSON, less the fields left at their defaults.
 
@@ -29,25 +30,18 @@ struct Entry {
 
 #[test]
 fn world_vectors_decode() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/world");
-    let mut count = 0;
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(vector.kind, "world", "{}", vector.name);
-        for (i, entry) in vector.script.into_iter().enumerate() {
-            let at = format!("{} [{i}]", vector.name);
-            let call = entry.call.as_ref().expect("a World call");
-            same::<WorldCall>(call, &at);
-            match (entry.result.get("ok"), entry.result.get("err")) {
-                (Some(ok), None) => same::<WorldResult>(ok, &at),
-                (None, Some(err)) => same::<WorldError>(err, &at),
-                _ => panic!("{at}: result is neither ok nor err"),
-            }
-        }
-        count += 1;
-    }
-    assert!(count > 0);
+    decode_world(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/world"
+    ));
+}
+
+#[test]
+fn world_local_vectors_decode() {
+    decode_world(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/world-local"
+    ));
 }
 
 #[test]
@@ -81,6 +75,28 @@ fn world_client_vectors_decode() {
             }
             match (ok, entry.result.get("err")) {
                 (Some(_), None) => {}
+                (None, Some(err)) => same::<WorldError>(err, &at),
+                _ => panic!("{at}: result is neither ok nor err"),
+            }
+        }
+        count += 1;
+    }
+    assert!(count > 0);
+}
+
+// Decodes every World vector of a directory and encodes it back.
+fn decode_world(dir: &str) {
+    let mut count = 0;
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let vector: Vector = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(vector.kind, "world", "{}", vector.name);
+        for (i, entry) in vector.script.into_iter().enumerate() {
+            let at = format!("{} [{i}]", vector.name);
+            let call = entry.call.as_ref().expect("a World call");
+            same::<WorldCall>(call, &at);
+            match (entry.result.get("ok"), entry.result.get("err")) {
+                (Some(ok), None) => same::<WorldResult>(ok, &at),
                 (None, Some(err)) => same::<WorldError>(err, &at),
                 _ => panic!("{at}: result is neither ok nor err"),
             }

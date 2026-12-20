@@ -29,6 +29,9 @@ their first source.
 - **World vectors** (`vectors/world/`): World calls, each with the time it
   is made at and the answer of the Workflow SDK's reference World. They pin
   what a World answers, for Worlds written for the core.
+- **World Local vectors** (`vectors/world-local/`): World vectors of rate
+  limits and locks, answered by the Workflow SDK's Local World, which keeps
+  both. They pin what a World that declares rate limits and locks answers.
 - **World client vectors** (`vectors/world-client/`): the same, with the
   client calls (`ClientCall`s) that read runs, steps, events, hooks and
   streams. They pin what a World answers tools and clients.
@@ -208,6 +211,23 @@ in-band fence, terminal-run guards, step ordering, hook tokens, waits) and
 leaves out what only concurrency needs: locks, rate limits, batches, queues,
 streams and encryption keys, which answer `unimplemented`.
 
+### World Local vectors
+
+A World Local vector plays as a World vector does, with `kind` `world`, in
+its own directory because its reference World is another:
+`@workflow/world-local`'s storage, the SDK's Local World, which decides rate
+limits and locks in each write. Its runs are of spec version 11
+(`SPEC_VERSION_LOCKS`) for locks and 10 (`SPEC_VERSION_RATE_LIMITS`) for rate
+limits. They cover `rate_created` answered as `rate_acquired`, `rate_created`
+or `rate_failed`, a `rate_acquired` refused as `too_early` before its slot,
+bursts and late wakes; `lock_created` answered as `lock_acquired` or
+`lock_created` with its `retryAt`, the `lockHandoffs` of a release or of a
+run's end, fencing tokens, leases running out, a waiting claim refused as
+`too_early` with its `retryAt`, and the lock refusals (`lock-not-held`,
+`lock-call-unknown`, `lock-acquired-without-lock-created`,
+`lock-request-mismatch`). world-local runs no lock ticks: it names no
+`lockTick` and answers `locks.tick` `unimplemented`, so no vector pins a tick.
+
 ### World client vectors
 
 A World client vector plays as a World vector does, with `kind`
@@ -253,12 +273,16 @@ base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
 ## Running them
 
 - **The Rust core**: a test in `crates/core` runs every vector.
-- **The protocol**: a test in `crates/protocol` decodes every World and
-  World client vector and encodes it back.
+- **The protocol**: a test in `crates/protocol` decodes every World, World
+  Local and World client vector and encodes it back.
 - **World implementations**: `crates/world-sim` answers every World and
-  World client vector as world-sim does. Its `tests/core.rs` runs an orchestrator delivery of the
-  core against it, with its capabilities, so the core writes one event at a
-  time.
+  World client vector as world-sim does. It keeps no rate limits or locks,
+  so it doesn't run the World Local vectors. Its `tests/core.rs` runs an
+  orchestrator delivery of the core against it, with its capabilities, so
+  the core writes one event at a time. `crates/world-local` answers each
+  World vector up to the first call where world-local answers otherwise
+  than world-sim (its test names each with its reason), and every World
+  Local vector exactly.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
 - **World Remote**: `@workflow/world-remote` runs the wire, error, stream
@@ -288,6 +312,13 @@ pinned in its `package.json`. `pnpm generate` writes them again:
   `src/store.ts` is copied to `world-sim/store.ts` unchanged, from the
   commit `world-sim/source.json` names, and Node runs it by stripping its
   types.
+- `world-local.mjs`: the World Local vectors, the same way, against
+  `@workflow/world-local`'s storage (`createStorage`) in a new data
+  directory per vector. world-local reads its clock from `Date`, so the
+  generator replaces `Date` with one whose `now` is the call's, as the SDK's
+  own tests fake `Date`; runs are named and events are numbered by their log
+  slot, so nothing else varies. It pins world-local 5.7.2, the release whose
+  storage is that of the commit world-sim's copy names.
 - `world-client.mjs`: the World client vectors, the same way, with
   world-sim's `src/streams.ts` copied to `world-sim/streams.ts` from the
   same commit.

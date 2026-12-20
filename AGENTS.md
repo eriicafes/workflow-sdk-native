@@ -39,7 +39,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   decides it as world-local does, locks and rate limits included. It
   answers client calls too, analytics (`analytics.rs`) included. The host
   holds the queue and queues the runs `LocalWorld::recovery` returns after
-  a restart.
+  a restart. The World vectors and the World Local vectors (its rate
+  limits and locks, generated from world-local itself) pin it.
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
   the core, devalue (`workflow::devalue`), and the `local`, `testing`,
