@@ -148,6 +148,10 @@ keys.
 | `event_not_found` | `not_found` | | |
 | `hook_not_found` | `not_found` | `HookNotFoundError` | `token` |
 | `event_invalid` | `invalid_argument` | | |
+| `lock-request-mismatch` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
+| `lock-acquired-without-lock-created` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
+| `lock-not-held` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
+| `lock-call-unknown` | `invalid_argument` | `WorkflowWorldError` with this `code` | |
 | `entity_conflict` | `conflict` | `EntityConflictError` | |
 | `run_not_supported` | `invalid_argument` | `RunNotSupportedError` | `runSpecVersion`, `worldSpecVersion` |
 | `attribute_invalid` | `invalid_argument` | `AttributeValidationError` | |

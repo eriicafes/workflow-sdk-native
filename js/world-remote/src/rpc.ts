@@ -247,6 +247,10 @@ const sdkErrorNames: Record<string, string> = {
 	in_band_superseded: "InBandSupersededError",
 };
 
+// lockRefusalCodes are the sentinels of a lock write the World refused for
+// good, which are the Workflow SDK's LOCK_REFUSAL_CODES.
+const lockRefusalCodes: ReadonlySet<string> = new Set(["lock-request-mismatch", "lock-acquired-without-lock-created", "lock-not-held", "lock-call-unknown"]);
+
 export class RemoteWorldError extends Error {
 	readonly code: string;
 	status?: number;
@@ -290,7 +294,9 @@ export class RemoteWorldError extends Error {
 		// of the World is its WorkflowWorldError, which callers read the
 		// status of.
 		this.name = (sentinel && sdkErrorNames[sentinel]) || (sentinel || status !== undefined ? "WorkflowWorldError" : "RemoteWorldError");
-		this.code = code;
+		// A lock write refused for good is read by its Workflow SDK code
+		// (LOCK_REFUSAL_CODES), which the sentinel is.
+		this.code = sentinel && lockRefusalCodes.has(sentinel) ? sentinel : code;
 		this.status = status;
 		this.sentinel = sentinel;
 		this.also = also;

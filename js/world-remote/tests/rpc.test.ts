@@ -95,6 +95,12 @@ test("reads the lock fields of a lock write's answer and refusal", async () => {
 	await expect(write("lock_refused")).rejects.toMatchObject({ name: "TooEarlyError", retryAt: at, lockTick: { id: "lt:1", at: at.getTime() }, lockHandoffs: [handoff] });
 });
 
+test("reports a lock write refused for good by its Workflow SDK code", async () => {
+	const { world } = await fakeWorld(() => rpcFailure({ code: "invalid_argument", message: "not held", sentinel: "lock-not-held", details: { code: "lock-not-held", message: "not held" } }));
+	const release = world.events.create("wrun_01", { eventType: "lock_released", correlationId: "lock_01", eventData: { fencingToken: 7 } } as never);
+	await expect(release).rejects.toMatchObject({ name: "WorkflowWorldError", code: "lock-not-held", sentinel: "lock-not-held" });
+});
+
 test("reports a transport failure with its status", async () => {
 	const { world } = await fakeWorld(() => new Response("unauthorized", { status: 401 }));
 	await expect(world.runs.get("wrun_01")).rejects.toMatchObject({ name: "WorkflowWorldError", code: "http_error", status: 401, message: "world-remote: RPC request failed with 401" });

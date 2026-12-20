@@ -443,7 +443,7 @@ const fn kind(sentinel: &'static str, code: &'static str, name: Option<&'static 
 }
 
 /// The sentinel table, in its order.
-const KINDS: [Kind; 35] = [
+const KINDS: [Kind; 39] = [
     kind("start_unconfirmed", "internal", None),
     kind("workflow_not_registered", "not_found", None),
     kind(
@@ -454,6 +454,10 @@ const KINDS: [Kind; 35] = [
     kind("step_not_found", "not_found", None),
     kind("event_not_found", "not_found", None),
     kind("hook_not_found", "not_found", Some("HookNotFoundError")),
+    kind("lock-request-mismatch", "invalid_argument", None),
+    kind("lock-acquired-without-lock-created", "invalid_argument", None),
+    kind("lock-not-held", "invalid_argument", None),
+    kind("lock-call-unknown", "invalid_argument", None),
     kind("event_invalid", "invalid_argument", None),
     kind("entity_conflict", "conflict", Some("EntityConflictError")),
     kind(
