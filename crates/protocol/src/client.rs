@@ -37,7 +37,7 @@ pub enum ClientCall {
     RunsSetAttributes(RunsSetAttributesInput),
     /// Deletes the payloads of finished runs. Feature `deleteData`.
     #[serde(rename = "runs.deleteDataMany")]
-    RunsDeleteDataMany(RunsDeleteDataInput),
+    RunsDeleteDataMany(RunsDeleteDataManyInput),
     /// Reads a step.
     #[serde(rename = "steps.get")]
     StepsGet(StepsGetInput),
@@ -93,7 +93,7 @@ pub enum ClientCall {
     /// Lists the metadata of the events of one step, hook or wait of a run.
     /// Feature `analytics`.
     #[serde(rename = "analytics.events.listByCorrelationId")]
-    AnalyticsEventsListByCorrelationId(AnalyticsEventsByCorrelationInput),
+    AnalyticsEventsListByCorrelationId(AnalyticsEventsListByCorrelationIdInput),
     /// Reads a hook's metadata. Feature `analytics`.
     #[serde(rename = "analytics.hooks.get")]
     AnalyticsHooksGet(AnalyticsHookRef),
@@ -239,7 +239,7 @@ pub struct RunsSetAttributesInput {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct RunsDeleteDataInput {
+pub struct RunsDeleteDataManyInput {
     /// The runs, from 1 to 100 distinct IDs.
     pub run_ids: Vec<RunId>,
 }
@@ -297,6 +297,18 @@ pub struct EventsListByCorrelationIdInput {
 pub struct HooksGetInput {
     /// The hook.
     pub hook_id: HookId,
+    /// Whether the hook carries its metadata.
+    #[serde(default, skip_serializing_if = "is_all")]
+    pub resolve_data: ResolveData,
+}
+
+/// The arguments of `hooks.getByToken`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HooksGetByTokenInput {
+    /// The hook's token.
+    pub token: String,
     /// Whether the hook carries its metadata.
     #[serde(default, skip_serializing_if = "is_all")]
     pub resolve_data: ResolveData,
@@ -465,7 +477,7 @@ pub struct AnalyticsEventsListInput {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct AnalyticsEventsByCorrelationInput {
+pub struct AnalyticsEventsListByCorrelationIdInput {
     /// The run the correlation ID belongs to.
     pub run_id: RunId,
     /// The step, hook or wait.

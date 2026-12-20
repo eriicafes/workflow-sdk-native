@@ -2,6 +2,9 @@
 
 use std::sync::Arc;
 use std::time::Duration;
+use workflow_native_core::protocol::world::{
+    EventsGetInput, RunsEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
+};
 
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
@@ -144,7 +147,7 @@ impl RemoteWorld {
 
     async fn world_call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
-            WorldCall::RunsGet { run_id } => {
+            WorldCall::RunsGet(RunsGetInput { run_id }) => {
                 let output = self
                     .rpc("runs.get", map(vec![("runId", Value::Text(run_id.0))]))
                     .await?;
@@ -154,7 +157,7 @@ impl RemoteWorld {
                 let output = self.rpc("events.list", to_wire(&input)).await?;
                 Ok(WorldResult::Events(read(fill_page(output, fill_event))?))
             }
-            WorldCall::EventsGet { run_id, event_id } => {
+            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
                 let input = map(vec![
                     ("runId", Value::Text(run_id.0)),
                     ("eventId", Value::Text(event_id.0)),
@@ -220,10 +223,10 @@ impl RemoteWorld {
                         .collect(),
                 ))
             }
-            WorldCall::EncryptionKey {
+            WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
                 run_id,
                 deployment_id,
-            } => {
+            }) => {
                 let input = map(vec![
                     ("runId", Value::Text(run_id.0)),
                     ("deploymentId", Value::Text(deployment_id)),
@@ -235,11 +238,11 @@ impl RemoteWorld {
                     },
                 ))
             }
-            WorldCall::StreamsWrite {
+            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
                 name,
                 chunks,
-            } => {
+            }) => {
                 let chunks = chunks
                     .into_iter()
                     .map(|chunk| Value::Bytes(chunk.0))
@@ -387,30 +390,40 @@ impl World for RemoteWorld {
             .unwrap_or_else(|| self.inner.spec.deployment_id.clone())
     }
 
-    fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
-        Box::pin(self.world_call(call))
-    }
-
-    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-        Box::pin(self.client_rpc(call))
-    }
-
     fn features(&self) -> Features {
         self.inner.spec.features.clone()
     }
 
-    fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
+    crate::world::namespace_accessors!();
+}
+
+impl RemoteWorld {
+    pub(crate) fn dispatch(
+        &self,
+        call: WorldCall,
+    ) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+        Box::pin(self.world_call(call))
+    }
+
+    pub(crate) fn dispatch_client(
+        &self,
+        call: ClientCall,
+    ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+        Box::pin(self.client_rpc(call))
+    }
+
+    pub(crate) fn hook_by_token(
+        &self,
+        input: crate::world::HooksGetByTokenInput,
+    ) -> BoxFuture<'_, Result<Hook, WorldError>> {
         Box::pin(async move {
-            let output = self
-                .rpc(
-                    "hooks.getByToken",
-                    map(vec![("token", Value::Text(token.to_owned()))]),
-                )
-                .await?;
+            let output = self.rpc("hooks.getByToken", to_wire(&input)).await?;
             read(fill_hook(output))
         })
     }
 }
+
+crate::world::serve_namespaces!(RemoteWorld);
 
 /// The cursor of a read through the stream read route: the index of the
 /// next chunk.

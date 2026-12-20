@@ -12,6 +12,7 @@
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use workflow_native_core::protocol::world::{RunsEncryptionKeyInput, StreamsWriteMultiInput};
 
 use tokio::sync::Notify;
 use workflow_native_core::protocol::client::{
@@ -125,7 +126,14 @@ impl World for TestWorld {
         lock(&self.inner.store).capabilities()
     }
 
-    fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+    crate::world::namespace_accessors!();
+}
+
+impl TestWorld {
+    pub(crate) fn dispatch(
+        &self,
+        call: WorldCall,
+    ) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
         let result = match call {
             WorldCall::Queue(message) => Ok(WorldResult::Queued(self.queue.enqueue(*message))),
             WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
@@ -141,8 +149,10 @@ impl World for TestWorld {
                     })
                     .collect(),
             )),
-            WorldCall::EncryptionKey { .. } => Ok(WorldResult::EncryptionKey(None)),
-            call @ WorldCall::StreamsWrite { .. } => {
+            WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput { .. }) => {
+                Ok(WorldResult::EncryptionKey(None))
+            }
+            call @ WorldCall::StreamsWriteMulti(StreamsWriteMultiInput { .. }) => {
                 let result = lock(&self.inner.store).call(now(), call);
                 self.inner.streams_changed.notify_waiters();
                 result
@@ -152,7 +162,10 @@ impl World for TestWorld {
         Box::pin(std::future::ready(result))
     }
 
-    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+    pub(crate) fn dispatch_client(
+        &self,
+        call: ClientCall,
+    ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
         match call {
             ClientCall::StreamsGetChunks(input) if input.wait.is_some() => {
                 Box::pin(self.wait_for_chunks(input))
@@ -168,8 +181,12 @@ impl World for TestWorld {
         }
     }
 
-    fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
-        let hook = lock(&self.inner.store).hook_by_token(token).cloned();
+    pub(crate) fn hook_by_token(
+        &self,
+        input: crate::world::HooksGetByTokenInput,
+    ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+        let token = input.token;
+        let hook = lock(&self.inner.store).hook_by_token(&token).cloned();
         Box::pin(std::future::ready(hook.ok_or_else(|| {
             world_error(
                 WorldErrorCode::NotFound,
@@ -178,6 +195,8 @@ impl World for TestWorld {
         })))
     }
 }
+
+crate::world::serve_namespaces!(TestWorld);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex

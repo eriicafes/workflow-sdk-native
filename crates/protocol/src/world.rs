@@ -23,25 +23,14 @@ use crate::time::Timestamp;
 pub enum WorldCall {
     /// Reads a run.
     #[serde(rename = "runs.get")]
-    RunsGet {
-        /// The run.
-        #[serde(rename = "runId")]
-        run_id: RunId,
-    },
+    RunsGet(RunsGetInput),
     /// Lists a run's events, in log order unless the pagination says
     /// otherwise.
     #[serde(rename = "events.list")]
     EventsList(EventsListInput),
     /// Reads one event of a run, with its data.
     #[serde(rename = "events.get")]
-    EventsGet {
-        /// The run.
-        #[serde(rename = "runId")]
-        run_id: RunId,
-        /// The event.
-        #[serde(rename = "eventId")]
-        event_id: EventId,
-    },
+    EventsGet(EventsGetInput),
     /// Creates a run and its run_created event.
     #[serde(rename = "events.createRun")]
     EventsCreateRun(EventsCreateRunInput),
@@ -63,44 +52,73 @@ pub enum WorldCall {
     LocksTick(LockTickParams),
     /// Resolves the 32-byte key a run's payloads are encrypted with.
     #[serde(rename = "runs.encryptionKey")]
-    EncryptionKey {
-        /// The run.
-        #[serde(rename = "runId")]
-        run_id: RunId,
-        /// The run's deployment.
-        #[serde(rename = "deploymentId")]
-        deployment_id: String,
-    },
+    RunsEncryptionKey(RunsEncryptionKeyInput),
     /// Appends chunks to a run's stream.
     #[serde(rename = "streams.writeMulti")]
-    StreamsWrite {
-        /// The run.
-        #[serde(rename = "runId")]
-        run_id: RunId,
-        /// The stream's name.
-        name: String,
-        /// The chunks, in order.
-        chunks: Vec<crate::payload::Payload>,
-    },
+    StreamsWriteMulti(StreamsWriteMultiInput),
 }
 
 impl WorldCall {
     /// The World RPC method the call maps to.
     pub fn method(&self) -> &'static str {
         match self {
-            Self::RunsGet { .. } => "runs.get",
+            Self::RunsGet(_) => "runs.get",
             Self::EventsList(_) => "events.list",
-            Self::EventsGet { .. } => "events.get",
+            Self::EventsGet(_) => "events.get",
             Self::EventsCreateRun(_) => "events.createRun",
             Self::EventsCreate(_) => "events.create",
             Self::EventsCreateBatch(_) => "events.createBatch",
             Self::Queue(_) => "queue.queue",
             Self::QueueBatch(_) => "queue.queueBatch",
             Self::LocksTick(_) => "locks.tick",
-            Self::EncryptionKey { .. } => "runs.encryptionKey",
-            Self::StreamsWrite { .. } => "streams.writeMulti",
+            Self::RunsEncryptionKey(_) => "runs.encryptionKey",
+            Self::StreamsWriteMulti(_) => "streams.writeMulti",
         }
     }
+}
+
+/// The arguments of `runs.get`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunsGetInput {
+    /// The run.
+    pub run_id: RunId,
+}
+
+/// The arguments of `runs.encryptionKey`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunsEncryptionKeyInput {
+    /// The run.
+    pub run_id: RunId,
+    /// The run's deployment.
+    pub deployment_id: String,
+}
+
+/// The arguments of `events.get`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EventsGetInput {
+    /// The run.
+    pub run_id: RunId,
+    /// The event.
+    pub event_id: EventId,
+}
+
+/// The arguments of `streams.writeMulti`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct StreamsWriteMultiInput {
+    /// The run.
+    pub run_id: RunId,
+    /// The stream's name.
+    pub name: String,
+    /// The chunks, in order.
+    pub chunks: Vec<crate::payload::Payload>,
 }
 
 /// The arguments of `events.list`.

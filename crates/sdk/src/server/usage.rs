@@ -2,40 +2,33 @@
 //! streams through any World's client calls.
 
 use ciborium::value::Value;
-use workflow_native_core::protocol::client::{
-    ClientCall, ClientResult, Pagination, ResolveData, RunRef, StreamsGetChunksInput,
-};
 use workflow_native_core::protocol::event::{Event, EventKind};
 use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCode, WorldResult};
 
 use crate::wire::{Failure, int, map, rpc_sentinel, to_wire};
-use crate::world::{World, world_error};
+use crate::world::{
+    EventsListInput, Pagination, ResolveData, RunRef, RunsGetInput, StreamsGetChunksInput, World,
+    WorldError, WorldErrorCode, world_error,
+};
 
 /// Counts a run's usage as the Workflow SDK's `RunUsageAggregates`.
 pub(crate) async fn run_usage(world: &dyn World, run_id: &RunId) -> Result<Value, Failure> {
-    let call = WorldCall::RunsGet {
+    let input = RunsGetInput {
         run_id: run_id.clone(),
     };
-    let run = match world.call(call).await? {
-        WorldResult::Run(run) => run,
-        other => return Err(read_failed(unexpected("runs.get", &other))),
-    };
+    let run = world.runs().get(input).await?;
     let mut counts = Counts::default();
     let mut cursor = None;
     loop {
-        let call = WorldCall::EventsList(workflow_native_core::protocol::world::EventsListInput {
+        let input = EventsListInput {
             run_id: run_id.clone(),
             pagination: Pagination {
                 cursor: cursor.take(),
                 ..Pagination::default()
             },
             resolve_data: ResolveData::All,
-        });
-        let page = match world.call(call).await.map_err(read_failed)? {
-            WorldResult::Events(page) => page,
-            other => return Err(read_failed(unexpected("events.list", &other))),
         };
+        let page = world.events().list(input).await.map_err(read_failed)?;
         for event in &page.data {
             counts.add(event);
         }
@@ -60,27 +53,25 @@ pub(crate) async fn run_usage(world: &dyn World, run_id: &RunId) -> Result<Value
 
 /// The bytes written to a run's streams.
 async fn stream_bytes(world: &dyn World, run_id: &RunId) -> Result<u64, Failure> {
-    let call = ClientCall::StreamsList(RunRef {
+    let input = RunRef {
         run_id: run_id.clone(),
-    });
-    let names = match world.client_call(call).await.map_err(read_failed)? {
-        ClientResult::StreamNames(names) => names,
-        _ => return Err(read_failed(unexpected_client("streams.list"))),
     };
+    let names = world.streams().list(input).await.map_err(read_failed)?;
     let mut total = 0;
     for name in names {
         let mut cursor = None;
         loop {
-            let call = ClientCall::StreamsGetChunks(StreamsGetChunksInput {
+            let input = StreamsGetChunksInput {
                 run_id: run_id.clone(),
                 name: name.clone(),
                 cursor: cursor.take(),
                 ..StreamsGetChunksInput::default()
-            });
-            let page = match world.client_call(call).await.map_err(read_failed)? {
-                ClientResult::StreamChunks(page) => page,
-                _ => return Err(read_failed(unexpected_client("streams.getChunks"))),
             };
+            let page = world
+                .streams()
+                .get_chunks(input)
+                .await
+                .map_err(read_failed)?;
             total += page
                 .data
                 .iter()
@@ -368,17 +359,3 @@ const KNOWN: [&str; 5] = [
     "deadline_exceeded",
     "corrupted_event_log",
 ];
-
-fn unexpected(method: &str, result: &WorldResult) -> WorldError {
-    world_error(
-        WorldErrorCode::Internal,
-        format!("{method} answered {result:?}"),
-    )
-}
-
-fn unexpected_client(method: &str) -> WorldError {
-    world_error(
-        WorldErrorCode::Internal,
-        format!("{method} answered another result"),
-    )
-}

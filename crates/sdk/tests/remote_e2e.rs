@@ -18,15 +18,10 @@ use workflow::local::{Config as LocalConfig, LocalWorld};
 use workflow::remote::{self, Config, QueueHandler, RemoteWorld};
 use workflow::server::{Options, RemoteExecutor, handler};
 use workflow::testing::TestWorld;
-use workflow::world::World;
+use workflow::world::{Payload, StreamRef, StreamsGetChunksInput, StreamsWriteMultiInput, World};
 use workflow::{Client, Runners, step, workflow};
-use workflow_native_core::protocol::client::{
-    ClientCall, ClientResult, StreamRef, StreamsGetChunksInput,
-};
 use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::world::WorldCall;
 
 const TOKEN: &str = "secret";
 
@@ -47,19 +42,20 @@ async fn price(quantity: u32) -> u32 {
 async fn publish(line: String) -> Result<(), workflow::Error> {
     let world = REMOTE.get().expect("the remote World is set");
     let run_id = RunId(workflow::step::metadata().expect("in a step").run_id);
-    world
-        .call(WorldCall::StreamsWrite {
+    let streams = world.streams();
+    streams
+        .write_multi(StreamsWriteMultiInput {
             run_id: run_id.clone(),
             name: "receipt".into(),
             chunks: vec![Payload(line.into_bytes())],
         })
         .await
         .map_err(|error| workflow::Error::new(error.message))?;
-    world
-        .client_call(ClientCall::StreamsClose(StreamRef {
+    streams
+        .close(StreamRef {
             run_id,
             name: "receipt".into(),
-        }))
+        })
         .await
         .map_err(|error| workflow::Error::new(error.message))?;
     Ok(())
@@ -124,19 +120,17 @@ async fn a_workflow_runs_on_a_remote_world() {
     let mut cursor = None;
     loop {
         let page = world
-            .client_call(ClientCall::StreamsGetChunks(StreamsGetChunksInput {
+            .streams()
+            .get_chunks(StreamsGetChunksInput {
                 run_id: RunId(run.id().to_owned()),
                 name: "receipt".into(),
                 start_index: cursor.is_none().then_some(0),
                 cursor: cursor.take(),
                 limit: None,
                 wait: Some(Millis(5000)),
-            }))
+            })
             .await
             .unwrap();
-        let ClientResult::StreamChunks(page) = page else {
-            panic!("read {page:?}");
-        };
         chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0));
         if page.done {
             break;

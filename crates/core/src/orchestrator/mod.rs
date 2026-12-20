@@ -8,6 +8,7 @@
 //! writes are in-band, fenced by the run's in-band count, so of two overlapping
 //! orchestrators only one writes.
 
+use crate::protocol::world::{RunsEncryptionKeyInput, RunsGetInput};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(crate) mod attributes;
@@ -465,10 +466,10 @@ impl OrchestratorDelivery {
                     let mut calls = vec![self.list_events(None)];
                     if key {
                         let run = self.run();
-                        calls.push(WorldCall::EncryptionKey {
+                        calls.push(WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
                             run_id: run.run_id.clone(),
                             deployment_id: run.deployment_id.clone(),
-                        });
+                        }));
                     }
                     self.state = State::ReadLog { first: true, key };
                     Action::Effects(calls)
@@ -1632,9 +1633,9 @@ impl OrchestratorDelivery {
 
     fn read_run(&mut self) -> Action {
         self.state = State::ReadRun;
-        Action::Effects(vec![WorldCall::RunsGet {
+        Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
             run_id: self.message.run_id.clone(),
-        }])
+        })])
     }
 
     fn take_key(&mut self, key: Option<Payload>) -> Result<(), String> {
@@ -1752,9 +1753,9 @@ impl OrchestratorDelivery {
             self.state = State::RunEnded {
                 error: Box::new(error.clone()),
             };
-            return Action::Effects(vec![WorldCall::RunsGet {
+            return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
                 run_id: self.message.run_id.clone(),
-            }]);
+            })]);
         }
         self.fail_world(now, error)
     }

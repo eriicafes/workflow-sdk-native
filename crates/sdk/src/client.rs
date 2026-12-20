@@ -17,13 +17,13 @@ use workflow_native_core::protocol::queue::{
 };
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{
-    EventsCreateInput, EventsCreateOptions, EventsCreateRunInput, WorldCall, WorldError,
-    WorldErrorCode, WorldResult,
+    EventsCreateInput, EventsCreateOptions, EventsCreateRunInput, RunsEncryptionKeyInput,
+    RunsGetInput, WorldError, WorldErrorCode,
 };
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
 use crate::registry::Workflow;
-use crate::world::{World, world_error};
+use crate::world::{HooksGetByTokenInput, World, world_error};
 use crate::{Error, executor};
 
 /// A client of a World: starts runs and resumes hooks.
@@ -143,14 +143,14 @@ impl Client {
                 ..QueueOptions::default()
             },
         };
-        let create = WorldCall::EventsCreateRun(EventsCreateRunInput {
+        let create = EventsCreateRunInput {
             run_id,
             data,
             from_run_started: false,
-        });
+        };
         let (created, queued) = tokio::join!(
-            self.world.call(create),
-            self.world.call(WorldCall::Queue(Box::new(queue)))
+            self.world.events().create_run(create),
+            self.world.queue(queue)
         );
         queued?;
         match created {
@@ -171,7 +171,14 @@ impl Client {
         token: &str,
         text: String,
     ) -> Result<(), WorldError> {
-        let hook = self.world.hook_by_token(token).await?;
+        let hook = self
+            .world
+            .hooks()
+            .get_by_token(HooksGetByTokenInput {
+                token: token.to_owned(),
+                ..HooksGetByTokenInput::default()
+            })
+            .await?;
         let keys = self
             .run_keys(&hook.run_id, &hook.resume_context.deployment_id)
             .await
@@ -207,7 +214,7 @@ impl Client {
                 ..EventsCreateOptions::default()
             },
         };
-        self.world.call(WorldCall::EventsCreate(create)).await?;
+        self.world.events().create(create).await?;
         let context = &hook.resume_context;
         let mut opts = QueueOptions {
             spec_version: Some(context.run_spec_version).filter(|spec| *spec > 0),
@@ -225,7 +232,7 @@ impl Client {
             })),
             opts,
         };
-        self.world.call(WorldCall::Queue(Box::new(queue))).await?;
+        self.world.queue(queue).await?;
         Ok(())
     }
 
@@ -235,12 +242,12 @@ impl Client {
         run_id: &RunId,
         deployment_id: &str,
     ) -> Result<Option<RunKeys>, Error> {
-        let call = WorldCall::EncryptionKey {
+        let input = RunsEncryptionKeyInput {
             run_id: run_id.clone(),
             deployment_id: deployment_id.to_owned(),
         };
-        match self.world.call(call).await {
-            Ok(WorldResult::EncryptionKey(Some(Payload(key)))) => {
+        match self.world.runs().encryption_key(input).await {
+            Ok(Some(Payload(key))) => {
                 let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| {
                     Error::new(format!("the run's key is {} bytes, not 32", key.len()))
                 })?;
@@ -329,12 +336,11 @@ impl<T: DeserializeOwned> Run<T> {
     }
 
     async fn read(&self) -> Result<entities::Run, Error> {
-        let call = WorldCall::RunsGet {
+        let input = RunsGetInput {
             run_id: self.id.clone(),
         };
-        match self.world.call(call).await {
-            Ok(WorldResult::Run(run)) => Ok(*run),
-            Ok(other) => Err(Error::new(format!("runs.get answered {other:?}"))),
+        match self.world.runs().get(input).await {
+            Ok(run) => Ok(run),
             Err(error) if error.code == WorldErrorCode::NotFound => Err(Error::named(
                 "WorkflowRunNotFoundError",
                 format!("run {} not found", self.id),

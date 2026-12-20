@@ -21,6 +21,7 @@ mod cursor;
 mod errors;
 
 use std::collections::{BTreeMap, BTreeSet};
+use workflow_native_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 use workflow_native_protocol::entities::{Hook, HookResumeContext, Run, Step, Wait};
 use workflow_native_protocol::event::{
@@ -110,7 +111,7 @@ impl SimWorld {
     /// Answers a World call made when the World's clock reads `now`.
     pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
-            WorldCall::RunsGet { run_id } => {
+            WorldCall::RunsGet(RunsGetInput { run_id }) => {
                 let run = self
                     .runs
                     .get(&run_id)
@@ -118,7 +119,7 @@ impl SimWorld {
                 Ok(WorldResult::Run(Box::new(self.counted(run.clone()))))
             }
             WorldCall::EventsList(input) => Ok(WorldResult::Events(self.list(input))),
-            WorldCall::EventsGet { run_id, event_id } => {
+            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
                 let event = self
                     .events
                     .iter()
@@ -140,11 +141,11 @@ impl SimWorld {
             WorldCall::EventsCreate(input) => self
                 .create(now, input)
                 .map(|result| WorldResult::Event(Box::new(result))),
-            WorldCall::StreamsWrite {
+            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
                 name,
                 chunks,
-            } => {
+            }) => {
                 self.write_stream(&run_id, &name, chunks);
                 Ok(WorldResult::Done)
             }

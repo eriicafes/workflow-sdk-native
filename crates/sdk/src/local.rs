@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use workflow_native_core::protocol::world::RunsEncryptionKeyInput;
 
 use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_native_core::protocol::entities::Hook;
@@ -145,7 +146,23 @@ impl World for LocalWorld {
         self.inner.capabilities.clone()
     }
 
-    fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+    fn features(&self) -> Features {
+        Features {
+            analytics: true,
+            set_attributes: true,
+            delete_data: true,
+            ..Features::default()
+        }
+    }
+
+    crate::world::namespace_accessors!();
+}
+
+impl LocalWorld {
+    pub(crate) fn dispatch(
+        &self,
+        call: WorldCall,
+    ) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
         let result = match call {
             WorldCall::Queue(message) => Ok(WorldResult::Queued(self.queue.enqueue(*message))),
             WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
@@ -161,13 +178,18 @@ impl World for LocalWorld {
                     })
                     .collect(),
             )),
-            WorldCall::EncryptionKey { .. } => Ok(WorldResult::EncryptionKey(None)),
+            WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput { .. }) => {
+                Ok(WorldResult::EncryptionKey(None))
+            }
             call => self.store().call(now(), call),
         };
         Box::pin(std::future::ready(result))
     }
 
-    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+    pub(crate) fn dispatch_client(
+        &self,
+        call: ClientCall,
+    ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
         match call {
             ClientCall::StreamsGetChunks(input) if input.wait.is_some() => {
                 Box::pin(self.wait_for_chunks(input))
@@ -176,17 +198,12 @@ impl World for LocalWorld {
         }
     }
 
-    fn features(&self) -> Features {
-        Features {
-            analytics: true,
-            set_attributes: true,
-            delete_data: true,
-            ..Features::default()
-        }
-    }
-
-    fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
-        let hook = match self.store().hook_by_token(token) {
+    pub(crate) fn hook_by_token(
+        &self,
+        input: crate::world::HooksGetByTokenInput,
+    ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+        let token = input.token;
+        let hook = match self.store().hook_by_token(&token) {
             Ok(Some(hook)) => Ok(hook),
             Ok(None) => Err(world_error(
                 WorldErrorCode::NotFound,
@@ -197,6 +214,8 @@ impl World for LocalWorld {
         Box::pin(std::future::ready(hook))
     }
 }
+
+crate::world::serve_namespaces!(LocalWorld);
 
 fn local_error(error: workflow_native_world_local::Error) -> Error {
     Error::new(error.to_string())

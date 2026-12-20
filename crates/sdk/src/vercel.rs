@@ -23,6 +23,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
+use workflow_native_core::protocol::world::{RunsEncryptionKeyInput, RunsGetInput};
 
 use bytes::Bytes;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
@@ -811,7 +812,14 @@ impl World for VercelWorld {
         lock(&self.inner.run_ids).next(&self.inner.options.region, now().0, random_bytes())
     }
 
-    fn call(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+    crate::world::namespace_accessors!();
+}
+
+impl VercelWorld {
+    pub(crate) fn dispatch(
+        &self,
+        call: WorldCall,
+    ) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
         Box::pin(async move {
             match call {
                 WorldCall::Queue(input) => {
@@ -826,10 +834,10 @@ impl World for VercelWorld {
                         self.send_batch(&queue, batch).await,
                     ))
                 }
-                WorldCall::EncryptionKey {
+                WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
                     run_id,
                     deployment_id,
-                } => {
+                }) => {
                     let key = self.run_key(run_id.as_str(), &deployment_id).await?;
                     Ok(WorldResult::EncryptionKey(key.map(Chunk)))
                 }
@@ -838,19 +846,26 @@ impl World for VercelWorld {
         })
     }
 
-    fn client_call(&self, call: ClientCall) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+    pub(crate) fn dispatch_client(
+        &self,
+        call: ClientCall,
+    ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
         Box::pin(self.operate_client(call))
     }
 
-    fn hook_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Hook, WorldError>> {
+    pub(crate) fn hook_by_token(
+        &self,
+        input: crate::world::HooksGetByTokenInput,
+    ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+        let token = input.token;
         Box::pin(async move {
-            let request = workflow_native_world_vercel::hook_request(&self.config(), token, now());
+            let request = workflow_native_world_vercel::hook_request(&self.config(), &token, now());
             let response = self.respond(&request).await?;
-            let mut hook = workflow_native_world_vercel::read_hook(token, &response, now())?;
+            let mut hook = workflow_native_world_vercel::read_hook(&token, &response, now())?;
             if hook.resume_context.workflow_name.is_empty() {
-                let call = WorldCall::RunsGet {
+                let call = WorldCall::RunsGet(RunsGetInput {
                     run_id: hook.run_id.clone(),
-                };
+                });
                 if let WorldResult::Run(run) = self.operate(call).await? {
                     hook.resume_context.workflow_name = run.workflow_name;
                     hook.resume_context.deployment_id = run.deployment_id;
@@ -861,6 +876,8 @@ impl World for VercelWorld {
         })
     }
 }
+
+crate::world::serve_namespaces!(VercelWorld);
 
 /// How long one request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);

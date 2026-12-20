@@ -127,22 +127,22 @@ type AnalyticsEventRef struct {
 	EventID EventID `cbor:"eventId"`
 }
 
-// AnalyticsEventsByCorrelationInput is the arguments of `analytics.events.listByCorrelationId`.
-type AnalyticsEventsByCorrelationInput struct {
-	// The run the correlation ID belongs to.
-	RunID RunID `cbor:"runId"`
-	// The step, hook or wait.
-	CorrelationID string `cbor:"correlationId"`
-	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
-}
-
 // AnalyticsEventsGetManyInput is the arguments of `analytics.events.getMany`.
 type AnalyticsEventsGetManyInput struct {
 	// The events' run.
 	RunID RunID `cbor:"runId"`
 	// The events, at most 100 distinct IDs.
 	EventIDs []EventID `cbor:"eventIds"`
+}
+
+// AnalyticsEventsListByCorrelationIDInput is the arguments of `analytics.events.listByCorrelationId`.
+type AnalyticsEventsListByCorrelationIDInput struct {
+	// The run the correlation ID belongs to.
+	RunID RunID `cbor:"runId"`
+	// The step, hook or wait.
+	CorrelationID string `cbor:"correlationId"`
+	// The page to read.
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsEventsListInput is the arguments of `analytics.events.list`.
@@ -747,7 +747,7 @@ type ClientCallRunsSetAttributes struct {
 }
 
 type ClientCallRunsDeleteDataMany struct {
-	Input RunsDeleteDataInput `cbor:"input"`
+	Input RunsDeleteDataManyInput `cbor:"input"`
 }
 
 type ClientCallStepsGet struct {
@@ -819,7 +819,7 @@ type ClientCallAnalyticsEventsList struct {
 }
 
 type ClientCallAnalyticsEventsListByCorrelationID struct {
-	Input AnalyticsEventsByCorrelationInput `cbor:"input"`
+	Input AnalyticsEventsListByCorrelationIDInput `cbor:"input"`
 }
 
 type ClientCallAnalyticsHooksGet struct {
@@ -1768,6 +1768,14 @@ type EventsCreateRunInput struct {
 	Input Payload `cbor:"input,omitempty"`
 	// The run's start hook, created with the run.
 	StartHook *StartHook `cbor:"startHook,omitempty"`
+}
+
+// EventsGetInput is the arguments of `events.get`.
+type EventsGetInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The event.
+	EventID EventID `cbor:"eventId"`
 }
 
 // EventsListByCorrelationIDInput is the arguments of `events.listByCorrelationId`.
@@ -3074,10 +3082,24 @@ type RunRef struct {
 	RunID RunID `cbor:"runId"`
 }
 
-// RunsDeleteDataInput is the arguments of `runs.deleteDataMany`.
-type RunsDeleteDataInput struct {
+// RunsDeleteDataManyInput is the arguments of `runs.deleteDataMany`.
+type RunsDeleteDataManyInput struct {
 	// The runs, from 1 to 100 distinct IDs.
 	RunIDs []RunID `cbor:"runIds"`
+}
+
+// RunsEncryptionKeyInput is the arguments of `runs.encryptionKey`.
+type RunsEncryptionKeyInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The run's deployment.
+	DeploymentID string `cbor:"deploymentId"`
+}
+
+// RunsGetInput is the arguments of `runs.get`.
+type RunsGetInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
 }
 
 // RunsListInput is the arguments of `runs.list`.
@@ -3443,6 +3465,16 @@ type StreamsGetChunksInput struct {
 	Wait *Millis `cbor:"wait,omitempty"`
 }
 
+// StreamsWriteMultiInput is the arguments of `streams.writeMulti`.
+type StreamsWriteMultiInput struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The stream's name.
+	Name string `cbor:"name"`
+	// The chunks, in order.
+	Chunks []Payload `cbor:"chunks"`
+}
+
 // Timestamp is unix milliseconds.
 type Timestamp int64
 
@@ -3773,7 +3805,7 @@ func (u *WorldCall) UnmarshalCBOR(data []byte) error {
 }
 
 type WorldCallRunsGet struct {
-	Input WorldCallRunsGetInput `cbor:"input"`
+	Input RunsGetInput `cbor:"input"`
 }
 
 type WorldCallEventsList struct {
@@ -3781,7 +3813,7 @@ type WorldCallEventsList struct {
 }
 
 type WorldCallEventsGet struct {
-	Input WorldCallEventsGetInput `cbor:"input"`
+	Input EventsGetInput `cbor:"input"`
 }
 
 type WorldCallEventsCreateRun struct {
@@ -3809,39 +3841,11 @@ type WorldCallLocksTick struct {
 }
 
 type WorldCallRunsEncryptionKey struct {
-	Input WorldCallRunsEncryptionKeyInput `cbor:"input"`
+	Input RunsEncryptionKeyInput `cbor:"input"`
 }
 
 type WorldCallStreamsWriteMulti struct {
-	Input WorldCallStreamsWriteMultiInput `cbor:"input"`
-}
-
-type WorldCallRunsGetInput struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-}
-
-type WorldCallEventsGetInput struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The event.
-	EventID EventID `cbor:"eventId"`
-}
-
-type WorldCallRunsEncryptionKeyInput struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The run's deployment.
-	DeploymentID string `cbor:"deploymentId"`
-}
-
-type WorldCallStreamsWriteMultiInput struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
-	// The stream's name.
-	Name string `cbor:"name"`
-	// The chunks, in order.
-	Chunks []Payload `cbor:"chunks"`
+	Input StreamsWriteMultiInput `cbor:"input"`
 }
 
 // WorldError is a failed World call, as the World RPC reports one.
@@ -3965,7 +3969,7 @@ var FieldKinds = map[string]map[string]string{
 	"AnalyticsAttributesListInput":                 {"endTime": "time", "pagination": "object:Pagination", "startTime": "time"},
 	"AnalyticsEvent":                               {"createdAt": "time", "resumeAt": "time", "retryAfter": "time", "runCreatedAt": "time"},
 	"AnalyticsEventList":                           {"data": "array:object:AnalyticsEvent", "pageInfo": "object:PageInfo"},
-	"AnalyticsEventsByCorrelationInput":            {"pagination": "object:Pagination"},
+	"AnalyticsEventsListByCorrelationIDInput":      {"pagination": "object:Pagination"},
 	"AnalyticsEventsListInput":                     {"pagination": "object:Pagination"},
 	"AnalyticsHook":                                {"createdAt": "time", "disposedAt": "time", "receivedAt": "time", "updatedAt": "time"},
 	"AnalyticsHookList":                            {"data": "array:object:AnalyticsHook", "pageInfo": "object:PageInfo"},
@@ -3984,7 +3988,7 @@ var FieldKinds = map[string]map[string]string{
 	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventRef"},
 	"ClientCallAnalyticsEventsGetMany":             {"input": "object:AnalyticsEventsGetManyInput"},
 	"ClientCallAnalyticsEventsList":                {"input": "object:AnalyticsEventsListInput"},
-	"ClientCallAnalyticsEventsListByCorrelationID": {"input": "object:AnalyticsEventsByCorrelationInput"},
+	"ClientCallAnalyticsEventsListByCorrelationID": {"input": "object:AnalyticsEventsListByCorrelationIDInput"},
 	"ClientCallAnalyticsHooksGet":                  {"input": "object:AnalyticsHookRef"},
 	"ClientCallAnalyticsHooksList":                 {"input": "object:AnalyticsRunScopedInput"},
 	"ClientCallAnalyticsRunsGet":                   {"input": "object:RunRef"},
@@ -3996,7 +4000,7 @@ var FieldKinds = map[string]map[string]string{
 	"ClientCallEventsListByCorrelationID":          {"input": "object:EventsListByCorrelationIDInput"},
 	"ClientCallHooksGet":                           {"input": "object:HooksGetInput"},
 	"ClientCallHooksList":                          {"input": "object:HooksListInput"},
-	"ClientCallRunsDeleteDataMany":                 {"input": "object:RunsDeleteDataInput"},
+	"ClientCallRunsDeleteDataMany":                 {"input": "object:RunsDeleteDataManyInput"},
 	"ClientCallRunsList":                           {"input": "object:RunsListInput"},
 	"ClientCallRunsSetAttributes":                  {"input": "object:RunsSetAttributesInput"},
 	"ClientCallStepsGet":                           {"input": "object:StepsGetInput"},
@@ -4088,6 +4092,7 @@ var FieldKinds = map[string]map[string]string{
 	"StepsListInput":                               {"pagination": "object:Pagination"},
 	"StreamChunk":                                  {"data": "bytes"},
 	"StreamChunksPage":                             {"data": "array:object:StreamChunk"},
+	"StreamsWriteMultiInput":                       {"chunks": "array:bytes"},
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"WaitCompletedData":                            {"resumeAt": "time"},
 	"WaitContinuation":                             {"hopAtMs": "time", "resumeAtMs": "time"},
@@ -4098,11 +4103,14 @@ var FieldKinds = map[string]map[string]string{
 	"WorldCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"WorldCallEventsCreateRun":                     {"input": "object:EventsCreateRunInput"},
+	"WorldCallEventsGet":                           {"input": "object:EventsGetInput"},
 	"WorldCallEventsList":                          {"input": "object:EventsListInput"},
 	"WorldCallLocksTick":                           {"input": "object:LockTickParams"},
 	"WorldCallQueueQueue":                          {"input": "object:QueueInput"},
 	"WorldCallQueueQueueBatch":                     {"input": "object:QueueBatchInput"},
-	"WorldCallStreamsWriteMultiInput":              {"chunks": "array:bytes"},
+	"WorldCallRunsEncryptionKey":                   {"input": "object:RunsEncryptionKeyInput"},
+	"WorldCallRunsGet":                             {"input": "object:RunsGetInput"},
+	"WorldCallStreamsWriteMulti":                   {"input": "object:StreamsWriteMultiInput"},
 	"WorldError":                                   {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
 }
 

@@ -13,16 +13,16 @@ use ciborium::value::Value;
 use http::{StatusCode, Uri, header};
 use tokio::sync::mpsc;
 use workflow_native_core::protocol::client::{
-    ClientCall, ClientResult, StreamChunk, StreamChunksPage, StreamRef, StreamsGetChunksInput,
+    StreamChunk, StreamChunksPage, StreamRef, StreamsGetChunksInput,
 };
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCode};
+use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldError};
 
 use super::rpc::{MAX_WAIT, POLL, Server};
 use crate::wire::{self, Failure, Frame, FrameReader, get, int, join_chunks, map, split_chunks};
-use crate::world::{World, world_error};
+use crate::world::World;
 
 /// How long a stream read waits for a chunk before it sends a ping.
 const PING_INTERVAL: Duration = Duration::from_secs(10);
@@ -42,18 +42,7 @@ pub(crate) async fn get_chunks(
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         input.wait = (!left.is_zero()).then_some(Millis(left.as_millis() as u64));
-        let page = match world
-            .client_call(ClientCall::StreamsGetChunks(input.clone()))
-            .await?
-        {
-            ClientResult::StreamChunks(page) => page,
-            _ => {
-                return Err(world_error(
-                    WorldErrorCode::Internal,
-                    "streams.getChunks answered another result",
-                ));
-            }
-        };
+        let page = world.streams().get_chunks(input.clone()).await?;
         let now = tokio::time::Instant::now();
         if !page.data.is_empty() || page.done || now >= deadline {
             return Ok(page);
@@ -225,22 +214,22 @@ async fn serve_socket(world: Arc<dyn World>, run_id: RunId, name: String, mut so
                             continue;
                         }
                     };
-                    let call = WorldCall::StreamsWrite {
+                    let write = StreamsWriteMultiInput {
                         run_id: run_id.clone(),
                         name: name.clone(),
                         chunks: chunks.into_iter().map(Payload).collect(),
                     };
-                    match world.call(call).await {
+                    match world.streams().write_multi(write).await {
                         Ok(_) => (ack("write_ack", request), false),
                         Err(error) => (refusal(request, &error), false),
                     }
                 }
                 "close" => {
-                    let call = ClientCall::StreamsClose(StreamRef {
+                    let close = StreamRef {
                         run_id: run_id.clone(),
                         name: name.clone(),
-                    });
-                    match world.client_call(call).await {
+                    };
+                    match world.streams().close(close).await {
                         Ok(_) => (ack("close_ack", request), true),
                         Err(error) => (refusal(request, &error), false),
                     }

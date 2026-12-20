@@ -2,6 +2,7 @@
 //! message round-trips through JSON and CBOR.
 
 use std::fmt::Debug;
+use workflow_native_protocol::world::EventsGetInput;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -232,10 +233,10 @@ fn world_calls_name_their_rpc_method() {
         }})
     );
     round_trip(&batch);
-    let get = WorldCall::EventsGet {
+    let get = WorldCall::EventsGet(EventsGetInput {
         run_id: RunId::from("wrun_01J"),
         event_id: EventId::from("evnt_01J"),
-    };
+    });
     assert_eq!(
         serde_json::to_value(&get).unwrap(),
         json!({"method": "events.get", "input": {"runId": "wrun_01J", "eventId": "evnt_01J"}})
@@ -828,7 +829,7 @@ fn client_messages_round_trip() {
             ],
             allow_reserved_attributes: true,
         }),
-        ClientCall::RunsDeleteDataMany(RunsDeleteDataInput {
+        ClientCall::RunsDeleteDataMany(RunsDeleteDataManyInput {
             run_ids: vec![run.clone()],
         }),
         ClientCall::StepsGet(StepsGetInput {
@@ -914,7 +915,7 @@ fn client_messages_round_trip() {
             correlation_id: Some("step_1".into()),
             pagination: Pagination::default(),
         }),
-        ClientCall::AnalyticsEventsListByCorrelationId(AnalyticsEventsByCorrelationInput {
+        ClientCall::AnalyticsEventsListByCorrelationId(AnalyticsEventsListByCorrelationIdInput {
             run_id: run.clone(),
             correlation_id: "hook_1".into(),
             pagination: Pagination::default(),

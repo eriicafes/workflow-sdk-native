@@ -18,9 +18,9 @@ use workflow::remote::{self, Config, RemoteWorld};
 use workflow::server::{Middleware, Options, handler};
 use workflow::testing::TestWorld;
 use workflow::world::{
-    BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime, World,
+    BoxFuture, Executor, HooksGetByTokenInput, QueueHandlerResult, QueueMeta, QueuePayload,
+    Runtime, StreamRef, StreamsGetChunksInput, World,
 };
-use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
 
@@ -215,14 +215,15 @@ async fn streams_read_through_the_stream_route() {
         tokio::spawn(async move {
             // The read waits for chunks written after it started.
             world
-                .client_call(ClientCall::StreamsGetChunks(StreamsGetChunksInput {
+                .streams()
+                .get_chunks(StreamsGetChunksInput {
                     run_id: RunId(run),
                     name: "out".into(),
                     cursor: None,
                     start_index: Some(1),
                     limit: None,
                     wait: Some(Millis(5000)),
-                }))
+                })
                 .await
         })
     };
@@ -245,10 +246,7 @@ async fn streams_read_through_the_stream_route() {
         ),
     ]);
     rpc(&base, Some(TOKEN), &write).await;
-    let page = match read.await.unwrap().unwrap() {
-        ClientResult::StreamChunks(page) => page,
-        other => panic!("read {other:?}"),
-    };
+    let page = read.await.unwrap().unwrap();
     let chunks: Vec<_> = page
         .data
         .iter()
@@ -260,29 +258,25 @@ async fn streams_read_through_the_stream_route() {
 
     // A closed stream reads to its end.
     world
-        .client_call(ClientCall::StreamsClose(
-            workflow_native_core::protocol::client::StreamRef {
-                run_id: RunId(run.clone()),
-                name: "out".into(),
-            },
-        ))
+        .streams()
+        .close(StreamRef {
+            run_id: RunId(run.clone()),
+            name: "out".into(),
+        })
         .await
         .unwrap();
-    let page = match world
-        .client_call(ClientCall::StreamsGetChunks(StreamsGetChunksInput {
+    let page = world
+        .streams()
+        .get_chunks(StreamsGetChunksInput {
             run_id: RunId(run),
             name: "out".into(),
             cursor: Some(cursor),
             start_index: None,
             limit: None,
             wait: Some(Millis(5000)),
-        }))
+        })
         .await
-        .unwrap()
-    {
-        ClientResult::StreamChunks(page) => page,
-        other => panic!("read {other:?}"),
-    };
+        .unwrap();
     assert!(page.data.is_empty());
     assert!(page.done);
 }
@@ -433,7 +427,11 @@ async fn the_client_handshakes_and_calls() {
     assert_eq!(world.deployment_id(), local.deployment_id());
     assert!(world.features().create_batch);
     let missing = world
-        .hook_by_token("tok_missing")
+        .hooks()
+        .get_by_token(HooksGetByTokenInput {
+            token: "tok_missing".into(),
+            ..HooksGetByTokenInput::default()
+        })
         .await
         .expect_err("no hook holds the token");
     assert_eq!(missing.sentinel, "hook_not_found");

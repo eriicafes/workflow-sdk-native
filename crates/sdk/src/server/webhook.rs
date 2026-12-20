@@ -11,12 +11,12 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use workflow_native_core::envelope::{self, Encryption, RunKeys};
-use workflow_native_core::protocol::client::{ClientCall, StreamRef, StreamsGetChunksInput};
+use workflow_native_core::protocol::client::{StreamRef, StreamsGetChunksInput};
 use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::world::{WorldCall, WorldError};
+use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldError};
 
 use super::rpc::Server;
 use super::streams::get_chunks;
@@ -94,18 +94,22 @@ async fn respond(server: &Server, token: &str, request: Request) -> Result<Respo
         let name = stream_name();
         let mut chunk = (body.len() as u32).to_be_bytes().to_vec();
         chunk.extend_from_slice(&body);
-        let write = WorldCall::StreamsWrite {
+        let write = StreamsWriteMultiInput {
             run_id: hook.run_id.clone(),
             name: name.clone(),
             chunks: vec![Payload(chunk)],
         };
-        world.call(write).await.map_err(|e| internal(&e.message))?;
-        let close = ClientCall::StreamsClose(StreamRef {
+        let streams = world.streams();
+        streams
+            .write_multi(write)
+            .await
+            .map_err(|e| internal(&e.message))?;
+        let close = StreamRef {
             run_id: hook.run_id.clone(),
             name: name.clone(),
-        });
-        world
-            .client_call(close)
+        };
+        streams
+            .close(close)
             .await
             .map_err(|e| internal(&e.message))?;
         Some(name)
@@ -150,15 +154,13 @@ async fn respond(server: &Server, token: &str, request: Request) -> Result<Respo
 async fn refused(server: &Server, hook: &Hook, token: &str, error: WorldError) -> Response {
     match error.sentinel.as_str() {
         "hook_force_claimed" => text(StatusCode::SERVICE_UNAVAILABLE, &error.message),
-        "run_expired" | "hook_not_found" | "hook_not_active" => {
-            match server.world.hook_by_token(token).await {
-                Ok(owner) if owner.hook_id != hook.hook_id => text(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "the hook's token was claimed by another run",
-                ),
-                _ => text(StatusCode::NOT_FOUND, "Hook not found"),
-            }
-        }
+        "run_expired" | "hook_not_found" | "hook_not_active" => match server.hook(token).await {
+            Ok(owner) if owner.hook_id != hook.hook_id => text(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the hook's token was claimed by another run",
+            ),
+            _ => text(StatusCode::NOT_FOUND, "Hook not found"),
+        },
         _ => internal(&error.message),
     }
 }

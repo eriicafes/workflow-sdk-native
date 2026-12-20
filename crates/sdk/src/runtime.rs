@@ -4,6 +4,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
+use workflow_native_core::protocol::world::StreamsWriteMultiInput;
 
 use futures_util::future::join_all;
 use tokio::sync::mpsc;
@@ -22,7 +23,7 @@ use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCod
 
 use crate::error::timestamp;
 use crate::registry::Runners;
-use crate::world::{BoxFuture, World};
+use crate::world::{BoxFuture, StreamRef, World};
 use crate::{Client, Error, executor, step};
 
 /// Executes each message a World's queue delivers, as a queue handler.
@@ -293,7 +294,7 @@ impl Runtime {
         {
             return Ok(WorldResult::Queued(QueueResult::default()));
         }
-        let result = self.world.call(call).await;
+        let result = crate::world::call(&*self.world, call).await;
         if let (Some(key), Err(_)) = (&key, &result) {
             lock(&self.sent_timers).remove(key);
         }
@@ -352,19 +353,15 @@ impl Runtime {
         let run_id = RunId(check.stream_run_id());
         let name = check.stream_name();
         let result = health_check_answer(check);
-        self.world
-            .call(WorldCall::StreamsWrite {
+        let streams = self.world.streams();
+        streams
+            .write_multi(StreamsWriteMultiInput {
                 run_id: run_id.clone(),
                 name: name.clone(),
                 chunks: vec![Payload(result.into_bytes())],
             })
             .await?;
-        self.world
-            .client_call(crate::world::ClientCall::StreamsClose(
-                workflow_native_core::protocol::client::StreamRef { run_id, name },
-            ))
-            .await
-            .map(|_| ())
+        streams.close(StreamRef { run_id, name }).await
     }
 }
 

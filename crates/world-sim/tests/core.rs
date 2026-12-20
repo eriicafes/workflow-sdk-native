@@ -7,6 +7,7 @@ use workflow_native_protocol::queue::QueueResult;
 use workflow_native_protocol::worker::{
     Command, DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Next, WorkflowYield,
 };
+use workflow_native_protocol::world::RunsEncryptionKeyInput;
 use workflow_native_protocol::world::{
     EventsCreateRunInput, EventsListInput, WorldCall, WorldResult,
 };
@@ -51,7 +52,9 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
             Next::Effects { effects } => {
                 for effect in effects {
                     let result = match effect.call {
-                        WorldCall::EncryptionKey { .. } => Ok(WorldResult::EncryptionKey(None)),
+                        WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput { .. }) => {
+                            Ok(WorldResult::EncryptionKey(None))
+                        }
                         WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
                             batch
                                 .items

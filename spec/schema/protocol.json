@@ -358,7 +358,28 @@
       ],
       "type": "object"
     },
-    "AnalyticsEventsByCorrelationInput": {
+    "AnalyticsEventsGetManyInput": {
+      "description": "The arguments of `analytics.events.getMany`.",
+      "properties": {
+        "eventIds": {
+          "description": "The events, at most 100 distinct IDs.",
+          "items": {
+            "$ref": "#/$defs/EventId"
+          },
+          "type": "array"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The events' run."
+        }
+      },
+      "required": [
+        "runId",
+        "eventIds"
+      ],
+      "type": "object"
+    },
+    "AnalyticsEventsListByCorrelationIdInput": {
       "description": "The arguments of `analytics.events.listByCorrelationId`.",
       "properties": {
         "correlationId": {
@@ -378,27 +399,6 @@
       "required": [
         "runId",
         "correlationId"
-      ],
-      "type": "object"
-    },
-    "AnalyticsEventsGetManyInput": {
-      "description": "The arguments of `analytics.events.getMany`.",
-      "properties": {
-        "eventIds": {
-          "description": "The events, at most 100 distinct IDs.",
-          "items": {
-            "$ref": "#/$defs/EventId"
-          },
-          "type": "array"
-        },
-        "runId": {
-          "$ref": "#/$defs/RunId",
-          "description": "The events' run."
-        }
-      },
-      "required": [
-        "runId",
-        "eventIds"
       ],
       "type": "object"
     },
@@ -1338,7 +1338,7 @@
           "description": "Deletes the payloads of finished runs. Feature `deleteData`.",
           "properties": {
             "input": {
-              "$ref": "#/$defs/RunsDeleteDataInput"
+              "$ref": "#/$defs/RunsDeleteDataManyInput"
             },
             "method": {
               "const": "runs.deleteDataMany",
@@ -1644,7 +1644,7 @@
           "description": "Lists the metadata of the events of one step, hook or wait of a run.\nFeature `analytics`.",
           "properties": {
             "input": {
-              "$ref": "#/$defs/AnalyticsEventsByCorrelationInput"
+              "$ref": "#/$defs/AnalyticsEventsListByCorrelationIdInput"
             },
             "method": {
               "const": "analytics.events.listByCorrelationId",
@@ -3916,6 +3916,24 @@
       "required": [
         "runId",
         "workflowName"
+      ],
+      "type": "object"
+    },
+    "EventsGetInput": {
+      "description": "The arguments of `events.get`.",
+      "properties": {
+        "eventId": {
+          "$ref": "#/$defs/EventId",
+          "description": "The event."
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId",
+        "eventId"
       ],
       "type": "object"
     },
@@ -7144,7 +7162,7 @@
       ],
       "type": "object"
     },
-    "RunsDeleteDataInput": {
+    "RunsDeleteDataManyInput": {
       "description": "The arguments of `runs.deleteDataMany`.",
       "properties": {
         "runIds": {
@@ -7157,6 +7175,37 @@
       },
       "required": [
         "runIds"
+      ],
+      "type": "object"
+    },
+    "RunsEncryptionKeyInput": {
+      "description": "The arguments of `runs.encryptionKey`.",
+      "properties": {
+        "deploymentId": {
+          "description": "The run's deployment.",
+          "type": "string"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId",
+        "deploymentId"
+      ],
+      "type": "object"
+    },
+    "RunsGetInput": {
+      "description": "The arguments of `runs.get`.",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId"
       ],
       "type": "object"
     },
@@ -8035,6 +8084,32 @@
       ],
       "type": "object"
     },
+    "StreamsWriteMultiInput": {
+      "description": "The arguments of `streams.writeMulti`.",
+      "properties": {
+        "chunks": {
+          "description": "The chunks, in order.",
+          "items": {
+            "$ref": "#/$defs/Payload"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "The stream's name.",
+          "type": "string"
+        },
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        }
+      },
+      "required": [
+        "runId",
+        "name",
+        "chunks"
+      ],
+      "type": "object"
+    },
     "Timestamp": {
       "description": "Unix milliseconds.",
       "format": "int64",
@@ -8474,16 +8549,7 @@
           "description": "Reads a run.",
           "properties": {
             "input": {
-              "properties": {
-                "runId": {
-                  "$ref": "#/$defs/RunId",
-                  "description": "The run."
-                }
-              },
-              "required": [
-                "runId"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/RunsGetInput"
             },
             "method": {
               "const": "runs.get",
@@ -8517,21 +8583,7 @@
           "description": "Reads one event of a run, with its data.",
           "properties": {
             "input": {
-              "properties": {
-                "eventId": {
-                  "$ref": "#/$defs/EventId",
-                  "description": "The event."
-                },
-                "runId": {
-                  "$ref": "#/$defs/RunId",
-                  "description": "The run."
-                }
-              },
-              "required": [
-                "runId",
-                "eventId"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/EventsGetInput"
             },
             "method": {
               "const": "events.get",
@@ -8650,21 +8702,7 @@
           "description": "Resolves the 32-byte key a run's payloads are encrypted with.",
           "properties": {
             "input": {
-              "properties": {
-                "deploymentId": {
-                  "description": "The run's deployment.",
-                  "type": "string"
-                },
-                "runId": {
-                  "$ref": "#/$defs/RunId",
-                  "description": "The run."
-                }
-              },
-              "required": [
-                "runId",
-                "deploymentId"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/RunsEncryptionKeyInput"
             },
             "method": {
               "const": "runs.encryptionKey",
@@ -8681,29 +8719,7 @@
           "description": "Appends chunks to a run's stream.",
           "properties": {
             "input": {
-              "properties": {
-                "chunks": {
-                  "description": "The chunks, in order.",
-                  "items": {
-                    "$ref": "#/$defs/Payload"
-                  },
-                  "type": "array"
-                },
-                "name": {
-                  "description": "The stream's name.",
-                  "type": "string"
-                },
-                "runId": {
-                  "$ref": "#/$defs/RunId",
-                  "description": "The run."
-                }
-              },
-              "required": [
-                "runId",
-                "name",
-                "chunks"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/StreamsWriteMultiInput"
             },
             "method": {
               "const": "streams.writeMulti",

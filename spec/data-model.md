@@ -165,7 +165,9 @@ an executor and a client written in different languages work together:
   `runs.get`, `events.create`, `hooks.list`, `queue.queue`,
   `queue.queueBatch`, `locks.tick`, `streams.write` and the rest. A group
   that is optional in JavaScript, such as `locks`, is optional in every
-  SDK, and a World without it answers `unimplemented`.
+  SDK, and a World without it answers `unimplemented`. In Rust each
+  namespace is a trait the `World` returns, `world.runs().get(input)`, and
+  an optional one is an `Option`, `world.locks()`.
 - **Inputs.** A method takes one input, named after the method
   (`EventsCreateInput` for `events.create`), whose fields are the
   JavaScript method's parameters under their names. `queue(queueName,

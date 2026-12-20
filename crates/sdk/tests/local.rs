@@ -79,10 +79,8 @@ async fn reopening_queues_runs_that_have_not_ended() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn client_calls_read_the_data_directory() {
-    use workflow::world::{ClientCall, ClientResult, World};
-    use workflow_native_core::protocol::client::{RunsListInput, StreamsGetChunksInput};
+    use workflow::world::{RunsListInput, StreamsGetChunksInput, StreamsWriteMultiInput, World};
     use workflow_native_core::protocol::ids::RunId;
-    use workflow_native_core::protocol::world::WorldCall;
 
     let dir = data_dir("client");
     let world = LocalWorld::open(&dir, Runners::linked()).unwrap();
@@ -91,13 +89,7 @@ async fn client_calls_read_the_data_directory() {
         .await
         .unwrap();
     run.result().await.unwrap();
-    let listed = world
-        .client_call(ClientCall::RunsList(RunsListInput::default()))
-        .await
-        .unwrap();
-    let ClientResult::Runs(page) = listed else {
-        panic!("expected runs, got {listed:?}");
-    };
+    let page = world.runs().list(RunsListInput::default()).await.unwrap();
     assert_eq!(page.data.len(), 1);
     assert_eq!(page.data[0].run_id.as_str(), run.id());
     assert!(world.features().analytics);
@@ -111,20 +103,19 @@ async fn client_calls_read_the_data_directory() {
     };
     let waiting = tokio::spawn({
         let world = world.clone();
-        async move { world.client_call(ClientCall::StreamsGetChunks(read)).await }
+        async move { world.streams().get_chunks(read).await }
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     world
-        .call(WorldCall::StreamsWrite {
+        .streams()
+        .write_multi(StreamsWriteMultiInput {
             run_id: RunId(run.id().to_owned()),
             name: "out".into(),
             chunks: vec![b"hi".to_vec().into()],
         })
         .await
         .unwrap();
-    let ClientResult::StreamChunks(page) = waiting.await.unwrap().unwrap() else {
-        panic!("expected chunks");
-    };
+    let page = waiting.await.unwrap().unwrap();
     assert_eq!(page.data.len(), 1);
     assert_eq!(page.data[0].data.0, b"hi");
     world.close();

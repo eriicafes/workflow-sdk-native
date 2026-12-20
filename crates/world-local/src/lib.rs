@@ -28,6 +28,7 @@ mod store;
 mod ulid;
 
 use std::path::{Path, PathBuf};
+use workflow_native_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 use rusqlite::{Connection, TransactionBehavior};
 use workflow_native_protocol::entities::{Hook, Run};
@@ -249,7 +250,7 @@ impl LocalWorld {
     /// no queue and encrypts nothing.
     pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
-            WorldCall::RunsGet { run_id } => {
+            WorldCall::RunsGet(RunsGetInput { run_id }) => {
                 let row = self
                     .store()
                     .get_run(&run_id.0)
@@ -258,7 +259,7 @@ impl LocalWorld {
                 Ok(WorldResult::Run(Box::new(row.run)))
             }
             WorldCall::EventsList(input) => self.list_events(input).map(WorldResult::Events),
-            WorldCall::EventsGet { run_id, event_id } => {
+            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
                 let store = self.store();
                 let event = match event_id.slot() {
                     Some(seq) => store.get_event_at(&run_id.0, seq).map_err(store_error)?,
@@ -288,11 +289,11 @@ impl LocalWorld {
             WorldCall::EventsCreate(input) => self
                 .create(now, input)
                 .map(|result| WorldResult::Event(Box::new(result))),
-            WorldCall::StreamsWrite {
+            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
                 name,
                 chunks,
-            } => {
+            }) => {
                 if !chunks.is_empty() {
                     self.append_stream(now, &run_id.0, &name, &chunks, false)
                         .map_err(store_error)?;

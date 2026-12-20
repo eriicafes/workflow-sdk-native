@@ -69,6 +69,7 @@ use workflow_native_protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, EventsPage, Features, LockTickParams,
     LockTickRef, LockTickResult, WorldCall, WorldError, WorldResult,
 };
+use workflow_native_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
 pub use client::ClientOperation;
 use errors::{Refusal, refusal};
@@ -435,13 +436,15 @@ impl Operation {
     /// Prepares a World call.
     pub fn new(config: &Config, call: WorldCall) -> Self {
         let call = match call {
-            WorldCall::RunsGet { run_id } => Call::RunsGet(run_id),
+            WorldCall::RunsGet(RunsGetInput { run_id }) => Call::RunsGet(run_id),
             WorldCall::EventsList(input) => Call::List {
                 input,
                 events: Vec::new(),
                 resumes: 0,
             },
-            WorldCall::EventsGet { run_id, event_id } => Call::Get(run_id, event_id.to_string()),
+            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
+                Call::Get(run_id, event_id.to_string())
+            }
             WorldCall::EventsCreate(input) => Call::Create(Box::new(input)),
             WorldCall::EventsCreateRun(input) => {
                 let kind = if input.from_run_started {
@@ -462,11 +465,11 @@ impl Operation {
             }
             WorldCall::EventsCreateBatch(input) => Call::Batch(input),
             WorldCall::LocksTick(tick) => Call::LockTick(tick),
-            WorldCall::StreamsWrite {
+            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
                 name,
                 chunks,
-            } => Call::Stream {
+            }) => Call::Stream {
                 run_id,
                 name,
                 chunks,

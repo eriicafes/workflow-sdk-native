@@ -1,14 +1,13 @@
 //! The RPC.
 
-use std::sync::Arc;
-use std::time::Duration;
-
 use axum::body::Body;
 use axum::extract::State;
 use axum::response::Response;
 use ciborium::value::Value;
 use http::{HeaderMap, StatusCode, header};
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
+use std::time::Duration;
 use workflow_native_core::protocol::SPEC_VERSION;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_native_core::protocol::entities::{self, Hook};
@@ -22,10 +21,7 @@ use workflow_native_core::protocol::queue::{
     workflow_queue_name,
 };
 use workflow_native_core::protocol::status::Status;
-use workflow_native_core::protocol::world::{
-    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
-    EventsCreateRunInput, LockTickParams, Spec, WorldCall, WorldErrorCode, WorldResult,
-};
+use workflow_native_core::protocol::world::{EventsCreateOptions, Spec};
 
 use super::{streams, usage};
 use crate::client::{Client, queue_prefix};
@@ -33,7 +29,12 @@ use crate::wire::{
     self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
     take, text, to_wire,
 };
-use crate::world::{World, unsupported, world_error};
+use crate::world::{
+    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateRunInput, EventsGetInput,
+    EventsListInput, HooksGetByTokenInput, LockTickParams, Pagination, ResolveData,
+    RunsEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput, World, WorldError,
+    WorldErrorCode, unsupported, world_error,
+};
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
 /// `streams.getChunks`.
@@ -116,12 +117,12 @@ impl Server {
             | "streams.list" => self.client_call(method, incoming(input, None)).await,
             "runs.encryptionKey" => {
                 let input = incoming(input, None);
-                let call = WorldCall::EncryptionKey {
+                let key = RunsEncryptionKeyInput {
                     run_id: run_id(&input)?,
                     deployment_id: text(&input, "deploymentId").unwrap_or_default().to_owned(),
                 };
-                match world.call(call).await {
-                    Ok(WorldResult::EncryptionKey(Some(key))) => Ok(Value::Bytes(key.0)),
+                match world.runs().encryption_key(key).await {
+                    Ok(Some(key)) => Ok(Value::Bytes(key.0)),
                     Ok(_) => Ok(Value::Null),
                     Err(error) if error.code == WorldErrorCode::Unimplemented => Ok(Value::Null),
                     Err(error) => Err(error.into()),
@@ -134,7 +135,7 @@ impl Server {
                 }
                 let input: EventsCreateRunInput = decode(input)?;
                 let run_id = input.run_id.clone();
-                let result = world.call(WorldCall::EventsCreateRun(input)).await;
+                let result = world.events().create_run(input).await;
                 self.event_answer(&run_id, result, false).await
             }
             "events.create" => {
@@ -148,35 +149,27 @@ impl Server {
                 }
                 let input: EventsCreateInput = decode(input)?;
                 let run_id = input.run_id.clone();
-                let result = world.call(WorldCall::EventsCreate(input)).await;
+                let result = world.events().create(input).await;
                 self.event_answer(&run_id, result, resolve).await
             }
             "events.createBatch" => self.create_batch(incoming(input, None)).await,
             "events.get" => {
                 let input = incoming(input, None);
-                let call = WorldCall::EventsGet {
+                let get = EventsGetInput {
                     run_id: run_id(&input)?,
                     event_id: text(&input, "eventId").unwrap_or_default().into(),
                 };
-                match world.call(call).await? {
-                    WorldResult::Event(result) => {
-                        let mut event = result.event;
-                        if resolve_none(&input) {
-                            event.strip_data();
-                        }
-                        Ok(to_wire(&event))
-                    }
-                    other => Err(unexpected("events.get", &other)),
+                let mut event = world.events().get(get).await?.event;
+                if resolve_none(&input) {
+                    event.strip_data();
                 }
+                Ok(to_wire(&event))
             }
             "events.list" => {
                 let mut input = incoming(input, None);
                 drop_empty(&mut input, &["runId"]);
                 let input = decode(list_input(input))?;
-                match world.call(WorldCall::EventsList(input)).await? {
-                    WorldResult::Events(page) => Ok(to_wire(&page)),
-                    other => Err(unexpected("events.list", &other)),
-                }
+                Ok(to_wire(&world.events().list(input).await?))
             }
             "events.listByCorrelationId" | "hooks.list" => {
                 let mut input = incoming(input, None);
@@ -194,20 +187,14 @@ impl Server {
             }
             "queue.queue" => {
                 let input: QueueInput = decode(incoming(input, None))?;
-                match world.call(WorldCall::Queue(Box::new(input))).await? {
-                    WorldResult::Queued(result) => {
-                        Ok(map(vec![("messageId", Value::Text(result.message_id))]))
-                    }
-                    other => Err(unexpected("queue.queue", &other)),
-                }
+                let result = world.queue(input).await?;
+                Ok(map(vec![("messageId", Value::Text(result.message_id))]))
             }
             "queue.queueBatch" => self.queue_batch(decode(incoming(input, None))?).await,
             "locks.tick" => {
                 let input: LockTickParams = decode(incoming(input, None))?;
-                match world.call(WorldCall::LocksTick(input)).await? {
-                    WorldResult::LockTick(result) => Ok(to_wire(&result)),
-                    other => Err(unexpected("locks.tick", &other)),
-                }
+                let locks = world.locks().ok_or_else(|| unsupported("locks.tick"))?;
+                Ok(to_wire(&locks.tick(input).await?))
             }
             "streams.write"
             | "streams.writeMulti"
@@ -225,12 +212,12 @@ impl Server {
                         _ => Err(invalid("a chunk is not bytes")),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let call = WorldCall::StreamsWrite {
+                let write = StreamsWriteMultiInput {
                     run_id: run_id(&input)?,
                     name: text(&input, "name").unwrap_or_default().to_owned(),
                     chunks,
                 };
-                world.call(call).await?;
+                world.streams().write_multi(write).await?;
                 Ok(empty())
             }
             "streams.close" | "client.streams.close" => {
@@ -272,7 +259,7 @@ impl Server {
                     event,
                     options: EventsCreateOptions::default(),
                 };
-                world.call(WorldCall::EventsCreate(create)).await?;
+                world.events().create(create).await?;
                 Ok(empty())
             }
             "client.runs.wake" => {
@@ -342,7 +329,7 @@ impl Server {
             ("method", Value::Text(method.to_owned())),
             ("input", input),
         ]))?;
-        let result = match self.world.client_call(call).await {
+        let result = match crate::world::client_call(self.world.as_ref(), call).await {
             Err(error) if error.code == WorldErrorCode::NotFound && method == "hooks.get" => {
                 return Err(Failure {
                     error: Box::new(
@@ -359,19 +346,21 @@ impl Server {
 
     /// Reads a run.
     pub(crate) async fn run(&self, run_id: &RunId) -> Result<entities::Run, Failure> {
-        let call = WorldCall::RunsGet {
+        let input = RunsGetInput {
             run_id: run_id.clone(),
         };
-        match self.world.call(call).await? {
-            WorldResult::Run(run) => Ok(*run),
-            other => Err(unexpected("runs.get", &other)),
-        }
+        Ok(self.world.runs().get(input).await?)
     }
 
     /// Looks a hook up by its token.
     pub(crate) async fn hook(&self, token: &str) -> Result<Hook, Failure> {
+        let input = HooksGetByTokenInput {
+            token: token.to_owned(),
+            ..HooksGetByTokenInput::default()
+        };
         self.world
-            .hook_by_token(token)
+            .hooks()
+            .get_by_token(input)
             .await
             .map_err(|error| match error.code {
                 WorldErrorCode::NotFound => hook_not_found(token, error.message),
@@ -384,18 +373,16 @@ impl Server {
     async fn event_answer(
         &self,
         run_id: &RunId,
-        result: Result<WorldResult, workflow_native_core::protocol::world::WorldError>,
+        result: Result<EventResult, WorldError>,
         resolve_none: bool,
     ) -> Result<Value, Failure> {
         match result {
-            Ok(WorldResult::Event(result)) => {
-                let mut result = *result;
+            Ok(mut result) => {
                 if resolve_none {
                     strip_result(&mut result);
                 }
                 Ok(event_result(&result))
             }
-            Ok(other) => Err(unexpected("events.create", &other)),
             Err(error) if error.sentinel == "run_already_started" => {
                 let run = self.run(run_id).await?;
                 Ok(map(vec![
@@ -409,11 +396,7 @@ impl Server {
     }
 
     /// Adds the details of an error that has some.
-    async fn detailed(
-        &self,
-        run_id: &RunId,
-        error: workflow_native_core::protocol::world::WorldError,
-    ) -> Failure {
+    async fn detailed(&self, run_id: &RunId, error: WorldError) -> Failure {
         let details = match error.sentinel.as_str() {
             "run_expired" => match self.run(run_id).await {
                 Ok(run) => Some(map(vec![
@@ -460,10 +443,7 @@ impl Server {
         }
         let input: EventsCreateBatchInput = decode(input)?;
         if self.world.features().create_batch {
-            let batch = match self.world.call(WorldCall::EventsCreateBatch(input)).await? {
-                WorldResult::EventBatch(batch) => batch,
-                other => return Err(unexpected("events.createBatch", &other)),
-            };
+            let batch = self.world.events().create_batch(input).await?;
             let mut results = Vec::new();
             let mut in_band_count = 0;
             let mut allocated = 0;
@@ -507,13 +487,12 @@ impl Server {
                 event,
                 options,
             };
-            match self.world.call(WorldCall::EventsCreate(create)).await {
-                Ok(WorldResult::Event(result)) => {
+            match self.world.events().create(create).await {
+                Ok(result) => {
                     in_band_count = result.in_band_count;
                     allocated += 1;
                     results.push(batch_item(&result));
                 }
-                Ok(other) => return Err(unexpected("events.create", &other)),
                 Err(error) if error.sentinel == "in_band_superseded" => return Err(error.into()),
                 Err(error) => results.push(batch_failure(Failure::from(error))),
             }
@@ -528,32 +507,7 @@ impl Server {
     /// `queue.queueBatch`: the World's batch, or one message at a time on a
     /// World without one.
     async fn queue_batch(&self, input: QueueBatchInput) -> Result<Value, Failure> {
-        let results = match self.world.call(WorldCall::QueueBatch(input.clone())).await {
-            Ok(WorldResult::QueuedBatch(results)) => results,
-            Ok(other) => return Err(unexpected("queue.queueBatch", &other)),
-            Err(error) if error.code == WorldErrorCode::Unimplemented => {
-                let mut results = Vec::new();
-                for item in input.items {
-                    let message = QueueInput {
-                        queue_name: input.queue_name.clone(),
-                        message: item.message,
-                        opts: item.opts,
-                    };
-                    results.push(
-                        match self.world.call(WorldCall::Queue(Box::new(message))).await {
-                            Ok(WorldResult::Queued(result)) => Ok(result),
-                            Ok(other) => Err(world_error(
-                                WorldErrorCode::Internal,
-                                format!("queue.queue answered {other:?}"),
-                            )),
-                            Err(error) => Err(error),
-                        },
-                    );
-                }
-                results
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let results = self.world.queue_batch(input).await?;
         Ok(Value::Array(
             results
                 .into_iter()
@@ -606,25 +560,15 @@ impl Server {
         let mut completed = Vec::new();
         let mut cursor = None;
         loop {
-            let call =
-                WorldCall::EventsList(workflow_native_core::protocol::world::EventsListInput {
-                    run_id: run_id.clone(),
-                    pagination: workflow_native_core::protocol::client::Pagination {
-                        cursor: cursor.take(),
-                        ..Default::default()
-                    },
-                    resolve_data: workflow_native_core::protocol::client::ResolveData::None,
-                });
-            let page = match self.world.call(call).await? {
-                WorldResult::Events(page) => page,
-                _ => {
-                    return Err(world_error(
-                        WorldErrorCode::Internal,
-                        "events.list answered no events",
-                    )
-                    .into());
-                }
+            let input = EventsListInput {
+                run_id: run_id.clone(),
+                pagination: Pagination {
+                    cursor: cursor.take(),
+                    ..Pagination::default()
+                },
+                resolve_data: ResolveData::None,
             };
+            let page = self.world.events().list(input).await?;
             for event in &page.data {
                 match event.kind.event_type() {
                     EventType::WaitCreated => created.push(event.correlation_id.clone()),
@@ -663,7 +607,7 @@ impl Server {
             })),
             opts,
         };
-        self.world.call(WorldCall::Queue(Box::new(message))).await?;
+        self.world.queue(message).await?;
         Ok(selected.len())
     }
 }
@@ -878,14 +822,6 @@ fn hook_not_found(token: &str, message: String) -> Failure {
         details: Some(map(vec![("token", Value::Text(token.to_owned()))])),
         also: Vec::new(),
     }
-}
-
-fn unexpected(method: &str, result: &WorldResult) -> Failure {
-    world_error(
-        WorldErrorCode::Internal,
-        format!("{method} answered {result:?}"),
-    )
-    .into()
 }
 
 /// Builds World errors with a sentinel.

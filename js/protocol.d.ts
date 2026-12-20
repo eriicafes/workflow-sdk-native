@@ -226,9 +226,23 @@ export type AnalyticsEventRef = {
 };
 
 /**
+ * The arguments of `analytics.events.getMany`.
+ */
+export type AnalyticsEventsGetManyInput = {
+  /**
+   * The events, at most 100 distinct IDs.
+   */
+  eventIds: EventId[];
+  /**
+   * The events' run.
+   */
+  runId: RunId;
+};
+
+/**
  * The arguments of `analytics.events.listByCorrelationId`.
  */
-export type AnalyticsEventsByCorrelationInput = {
+export type AnalyticsEventsListByCorrelationIdInput = {
   /**
    * The step, hook or wait.
    */
@@ -239,20 +253,6 @@ export type AnalyticsEventsByCorrelationInput = {
   pagination?: Pagination;
   /**
    * The run the correlation ID belongs to.
-   */
-  runId: RunId;
-};
-
-/**
- * The arguments of `analytics.events.getMany`.
- */
-export type AnalyticsEventsGetManyInput = {
-  /**
-   * The events, at most 100 distinct IDs.
-   */
-  eventIds: EventId[];
-  /**
-   * The events' run.
    */
   runId: RunId;
 };
@@ -825,7 +825,7 @@ export type ClientCall = {
   input: RunsSetAttributesInput;
   method: "runs.setAttributes";
 } | {
-  input: RunsDeleteDataInput;
+  input: RunsDeleteDataManyInput;
   method: "runs.deleteDataMany";
 } | {
   input: StepsGetInput;
@@ -879,7 +879,7 @@ export type ClientCall = {
   input: AnalyticsEventsListInput;
   method: "analytics.events.list";
 } | {
-  input: AnalyticsEventsByCorrelationInput;
+  input: AnalyticsEventsListByCorrelationIdInput;
   method: "analytics.events.listByCorrelationId";
 } | {
   input: AnalyticsHookRef;
@@ -1717,6 +1717,20 @@ export type EventsCreateRunInput = {
    * The workflow the run executes.
    */
   workflowName: string;
+};
+
+/**
+ * The arguments of `events.get`.
+ */
+export type EventsGetInput = {
+  /**
+   * The event.
+   */
+  eventId: EventId;
+  /**
+   * The run.
+   */
+  runId: RunId;
 };
 
 /**
@@ -3458,11 +3472,35 @@ export type RunRef = {
 /**
  * The arguments of `runs.deleteDataMany`.
  */
-export type RunsDeleteDataInput = {
+export type RunsDeleteDataManyInput = {
   /**
    * The runs, from 1 to 100 distinct IDs.
    */
   runIds: RunId[];
+};
+
+/**
+ * The arguments of `runs.encryptionKey`.
+ */
+export type RunsEncryptionKeyInput = {
+  /**
+   * The run's deployment.
+   */
+  deploymentId: string;
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * The arguments of `runs.get`.
+ */
+export type RunsGetInput = {
+  /**
+   * The run.
+   */
+  runId: RunId;
 };
 
 /**
@@ -4011,6 +4049,24 @@ export type StreamsGetChunksInput = {
 };
 
 /**
+ * The arguments of `streams.writeMulti`.
+ */
+export type StreamsWriteMultiInput = {
+  /**
+   * The chunks, in order.
+   */
+  chunks: Payload[];
+  /**
+   * The stream's name.
+   */
+  name: string;
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
  * Unix milliseconds.
  */
 export type Timestamp = number;
@@ -4227,27 +4283,13 @@ export type WorkflowYield = {
  * A World call.
  */
 export type WorldCall = {
-  input: {
-    /**
-     * The run.
-     */
-    runId: RunId;
-  };
+  input: RunsGetInput;
   method: "runs.get";
 } | {
   input: EventsListInput;
   method: "events.list";
 } | {
-  input: {
-    /**
-     * The event.
-     */
-    eventId: EventId;
-    /**
-     * The run.
-     */
-    runId: RunId;
-  };
+  input: EventsGetInput;
   method: "events.get";
 } | {
   input: EventsCreateRunInput;
@@ -4268,32 +4310,10 @@ export type WorldCall = {
   input: LockTickParams;
   method: "locks.tick";
 } | {
-  input: {
-    /**
-     * The run's deployment.
-     */
-    deploymentId: string;
-    /**
-     * The run.
-     */
-    runId: RunId;
-  };
+  input: RunsEncryptionKeyInput;
   method: "runs.encryptionKey";
 } | {
-  input: {
-    /**
-     * The chunks, in order.
-     */
-    chunks: Payload[];
-    /**
-     * The stream's name.
-     */
-    name: string;
-    /**
-     * The run.
-     */
-    runId: RunId;
-  };
+  input: StreamsWriteMultiInput;
   method: "streams.writeMulti";
 };
 

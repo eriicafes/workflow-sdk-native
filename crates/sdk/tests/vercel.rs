@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use workflow_native_core::protocol::world::{EventsGetInput, RunsGetInput};
 
 use bytes::Bytes;
 use ciborium::value::Value;
@@ -282,9 +283,9 @@ impl Fake {
     }
 
     fn run(&self, id: &str) -> workflow::world::Run {
-        let call = WorldCall::RunsGet {
+        let call = WorldCall::RunsGet(RunsGetInput {
             run_id: RunId(id.to_owned()),
-        };
+        });
         match lock(&self.state.store).call(now(), call) {
             Ok(WorldResult::Run(run)) => *run,
             other => panic!("{other:?}"),
@@ -757,10 +758,10 @@ fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
 }
 
 fn get_event(state: &State, run: &str, event: &str) -> HttpResponse {
-    let call = WorldCall::EventsGet {
+    let call = WorldCall::EventsGet(EventsGetInput {
         run_id: RunId(run.to_owned()),
         event_id: serde_json::from_value(serde_json::Value::String(event.to_owned())).unwrap(),
-    };
+    });
     match lock(&state.store).call(now(), call) {
         Ok(WorldResult::Event(result)) => {
             let mut body = Vec::new();
@@ -773,9 +774,9 @@ fn get_event(state: &State, run: &str, event: &str) -> HttpResponse {
 }
 
 fn get_run(state: &State, run: &str) -> HttpResponse {
-    let call = WorldCall::RunsGet {
+    let call = WorldCall::RunsGet(RunsGetInput {
         run_id: RunId(run.to_owned()),
-    };
+    });
     match lock(&state.store).call(now(), call) {
         Ok(WorldResult::Run(run)) => HttpResponse::cbor(&Value::serialized(&run).unwrap()),
         Ok(other) => panic!("{other:?}"),

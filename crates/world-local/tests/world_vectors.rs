@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use workflow_native_protocol::world::StreamsWriteMultiInput;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -73,11 +74,11 @@ fn stream_chunks_number_from_one() {
     let run_id = RunId("wrun_1".into());
     let name = "wrun_1-out".to_owned();
     for chunks in [vec![b"a".to_vec(), b"b".to_vec()], vec![b"c".to_vec()]] {
-        let call = WorldCall::StreamsWrite {
+        let call = WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
             run_id: run_id.clone(),
             name: name.clone(),
             chunks: chunks.into_iter().map(Into::into).collect(),
-        };
+        });
         world.call(Timestamp(0), call).unwrap();
     }
     let stream = StreamRef {

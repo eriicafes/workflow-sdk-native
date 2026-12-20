@@ -32,6 +32,7 @@ use crate::protocol::worker::{
 use crate::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
 };
+use crate::protocol::world::{EventsGetInput, RunsEncryptionKeyInput, RunsGetInput};
 
 /// Retries after a step's first attempt when its registration names none.
 pub const DEFAULT_MAX_RETRIES: u32 = 3;
@@ -198,9 +199,9 @@ impl StepDelivery {
             let action = machine.run_known(now);
             return Ok((machine, action));
         }
-        let call = WorldCall::RunsGet {
+        let call = WorldCall::RunsGet(RunsGetInput {
             run_id: machine.message.run_id.clone(),
-        };
+        });
         Ok((machine, Action::Effects(vec![call])))
     }
 
@@ -570,10 +571,10 @@ impl StepDelivery {
                     attempt,
                     first_started_at,
                 };
-                let call = WorldCall::EventsGet {
+                let call = WorldCall::EventsGet(EventsGetInput {
                     run_id: self.message.run_id.clone(),
                     event_id,
-                };
+                });
                 self.effects_with_key(vec![call])
             }
             None if !self.log_read => self.read_log(AfterLog::Input {
@@ -687,10 +688,10 @@ impl StepDelivery {
     fn effects_with_key(&mut self, mut calls: Vec<WorldCall>) -> Action {
         if !self.key_requested {
             let run = self.run.as_ref().expect("the run is known");
-            calls.push(WorldCall::EncryptionKey {
+            calls.push(WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
                 run_id: run.run_id.clone(),
                 deployment_id: run.deployment_id.clone(),
-            });
+            }));
             self.key_requested = true;
             self.key_in_flight = true;
         }
