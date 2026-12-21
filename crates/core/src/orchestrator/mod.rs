@@ -65,7 +65,7 @@ pub const FENCE_REFUSAL_REDELIVERY: Millis = Millis(1000);
 /// How long a delivery may spend on everything but inline steps before it
 /// gives up, unless the host sets a time between [`MIN_REPLAY_TIMEOUT`] and
 /// [`MAX_REPLAY_TIMEOUT`].
-pub const DEFAULT_REPLAY_TIMEOUT: Millis = Millis(240_000);
+pub const REPLAY_TIMEOUT: Millis = Millis(240_000);
 /// The shortest replay budget a host may set.
 pub const MIN_REPLAY_TIMEOUT: Millis = Millis(30_000);
 /// The longest replay budget a host may set.
@@ -1403,7 +1403,7 @@ impl OrchestratorDelivery {
         self.start
             .limits
             .replay_timeout
-            .map_or(DEFAULT_REPLAY_TIMEOUT.0, |limit| {
+            .map_or(REPLAY_TIMEOUT.0, |limit| {
                 limit.0.clamp(MIN_REPLAY_TIMEOUT.0, MAX_REPLAY_TIMEOUT.0)
             }) as i64
     }
