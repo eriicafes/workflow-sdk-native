@@ -958,8 +958,7 @@ fn event_of(meta: Value, body: Vec<u8>) -> (NewEvent, EventsCreateOptions) {
             "executorSpecVersion"
             | "remoteRefBehavior"
             | "eventsRemoteRefBehavior"
-            | "skipPreload"
-            | "inBand" => {}
+            | "skipPreload" => {}
             "hookToken" => data.push(("token".to_owned(), value)),
             "hookTokenRetentionUntil" => data.push(("tokenRetentionUntil".to_owned(), value)),
             "hookIsWebhook" => data.push(("isWebhook".to_owned(), value)),
