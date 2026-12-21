@@ -295,7 +295,7 @@ of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
 | `events.create` | `{runId, event: EventWrite, options: EventOptions}` | `EventResult` |
 | `events.createBatch` | `{runId, inBandCount?, eventCount?, events: [EventWrite]}` | `EventBatchResult` |
 | `events.get` | `{runId, eventId, resolveData}` | `Event` |
-| `events.list` | `{runId, pagination, resolveData}` | `Page<Event>` and `snapshot: {eventCount, inBandCount}` |
+| `events.list` | `{runId, pagination, resolveData}` | `Page<Event>`, `snapshot: {eventCount, inBandCount}` and `maxEvents?` |
 | `events.listByCorrelationId` | `{runId, correlationId, pagination, resolveData}` | `Page<Event>` |
 
 `events.createRun` with an empty `runId` creates the run under a new ID.
@@ -471,8 +471,8 @@ EventOptions = {
 
 EventResult = {
   event?: Event, run?: Run, step?: Step, hook?: Hook, wait?: Wait,
-  stepCreated, allocated, inBandCount, events?: [Event], hasMore?,
-  lockHandoffs?: [LockHandoff], lockTick?: LockTickRef,
+  stepCreated, allocated, inBandCount, maxEvents?, events?: [Event],
+  hasMore?, lockHandoffs?: [LockHandoff], lockTick?: LockTickRef,
 }
 
 LockHandoff = {runId, correlationId, fencingToken, workflowName?, deploymentId?}
