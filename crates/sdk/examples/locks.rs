@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use workflow::{LockOptions, RateLimitOptions, Runners, step, workflow};
+use workflow::{Runners, step, workflow};
 
 /// Calls the API; the fencing token lets it refuse an older holder.
 #[step]
@@ -19,13 +19,13 @@ async fn sync(account: String, fencing_token: u64) -> String {
 #[workflow]
 async fn sync_account(account: String) -> Result<String, workflow::Error> {
     // Every run shares the API's 5 calls per second, 2 at once.
-    let mut rate = RateLimitOptions::new("api", 5, Duration::from_secs(1));
+    let mut rate = workflow::RateLimitOptions::new("api", 5, Duration::from_secs(1));
     rate.burst = Some(2);
     workflow::rate_limit(rate).await?;
     // One run syncs an account at a time; the slot is released when the
     // closure returns.
     let key = format!("account:{account}");
-    workflow::with_lock(key, LockOptions::default(), async |slot| {
+    workflow::with_lock(key, workflow::LockOptions::default(), async |slot| {
         sync(account, slot.fencing_token()).await
     })
     .await
