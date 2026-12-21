@@ -15,7 +15,7 @@ use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::WorldErrorCode;
 
 use super::delivery::{has_bearer, outcome_response, read_delivery};
-use super::{self as wire, from_wire, incoming};
+use super::{from_wire, incoming};
 use crate::remote::{End, StreamRead};
 
 #[test]
@@ -23,13 +23,13 @@ fn wire_vectors() {
     let mut count = 0;
     for vector in vectors("remoteWire") {
         let bytes = hex::decode(vector["cbor"].as_str().unwrap()).unwrap();
-        let decoded = wire::decode(&bytes).unwrap();
+        let decoded = super::decode(&bytes).unwrap();
         let name = vector["name"].as_str().unwrap();
         assert!(
             same(&vector["value"], &decoded),
             "{name}: decodes to {decoded:?}"
         );
-        let written = wire::decode(&wire::encode(&value(&vector["value"]))).unwrap();
+        let written = super::decode(&super::encode(&value(&vector["value"]))).unwrap();
         assert!(
             same(&vector["value"], &written),
             "{name}: encodes to {written:?}"
@@ -44,12 +44,12 @@ fn wire_records_read_as_rust_values() {
     let output = |name: &str| {
         let vector = vector(name);
         let bytes = hex::decode(vector["cbor"].as_str().unwrap()).unwrap();
-        let mut decoded = wire::decode(&bytes).unwrap();
-        incoming(wire::take(&mut decoded, "output").unwrap(), None)
+        let mut decoded = super::decode(&bytes).unwrap();
+        incoming(super::take(&mut decoded, "output").unwrap(), None)
     };
     let mut run = output("wire-response.json");
     for (key, zero) in [("updatedAt", 0), ("inBandCount", 0), ("specVersion", 0)] {
-        wire::fill(&mut run, key, wire::int(zero));
+        super::fill(&mut run, key, super::int(zero));
     }
     let run: Run = from_wire(run).unwrap();
     assert_eq!(run.status, Status::Completed);
@@ -57,7 +57,7 @@ fn wire_records_read_as_rust_values() {
     assert_eq!(run.attributes["Order_ID"], "42");
     assert_eq!(
         run.created_at.0,
-        wire::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
+        super::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
     );
     assert_eq!(run.started_at, None);
     assert_eq!(run.in_band_count, 3);
@@ -72,7 +72,7 @@ fn wire_records_read_as_rust_values() {
     }
     assert_eq!(
         event.created_at.0,
-        wire::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
+        super::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
     );
 }
 
@@ -82,22 +82,22 @@ fn error_vectors() {
     for vector in vectors("remoteError") {
         let name = vector["name"].as_str().unwrap();
         let bytes = hex::decode(vector["cbor"].as_str().unwrap()).unwrap();
-        let decoded = wire::decode(&bytes).unwrap();
+        let decoded = super::decode(&bytes).unwrap();
         assert!(
             same(&serde_json::json!({ "error": vector["error"] }), &decoded),
             "{name}"
         );
-        let error = wire::world_error_from(wire::get(&decoded, "error").unwrap());
+        let error = super::world_error_from(super::get(&decoded, "error").unwrap());
         let expect = &vector["expect"];
         assert_eq!(
-            u64::from(wire::status(&error)),
+            u64::from(super::status(&error)),
             expect["status"].as_u64().unwrap(),
             "{name}"
         );
         match expect["code"].as_str().unwrap() {
             "USAGE_READ_FAILED" => assert_eq!(error.sentinel, "usage_read_failed", "{name}"),
             "USAGE_UNAVAILABLE" => assert_eq!(error.sentinel, "usage_unavailable", "{name}"),
-            code => assert_eq!(wire::code_name(error.code), code, "{name}"),
+            code => assert_eq!(super::code_name(error.code), code, "{name}"),
         }
         if let Some(expected) = expect["name"].as_str() {
             assert_eq!(error.name.as_deref(), Some(expected), "{name}");
@@ -172,11 +172,11 @@ fn stream_read_vectors() {
                 let error = error.expect("the read failed");
                 let expected = &expect["error"];
                 assert_eq!(
-                    wire::code_name(error.code),
+                    super::code_name(error.code),
                     expected["code"].as_str().unwrap()
                 );
                 assert_eq!(
-                    wire::rpc_sentinel(&error.sentinel),
+                    super::rpc_sentinel(&error.sentinel),
                     expected["sentinel"].as_str().unwrap()
                 );
             }
@@ -285,11 +285,11 @@ fn read_authorized(
 #[test]
 fn times_round_trip() {
     for text in ["2025-03-26T10:15:05.076Z", "1969-12-31T23:59:59.999Z"] {
-        assert_eq!(wire::format_iso(wire::parse_iso(text).unwrap()), text);
+        assert_eq!(super::format_iso(super::parse_iso(text).unwrap()), text);
     }
     assert_eq!(
-        wire::parse_iso("2025-03-26T12:15:05.0761234+02:00"),
-        wire::parse_iso("2025-03-26T10:15:05.076Z")
+        super::parse_iso("2025-03-26T12:15:05.0761234+02:00"),
+        super::parse_iso("2025-03-26T10:15:05.076Z")
     );
 }
 
@@ -297,15 +297,15 @@ fn times_round_trip() {
 fn errors_name_their_sentinels_in_table_order() {
     let mut error = crate::world::world_error(WorldErrorCode::Internal, "failed");
     error.sentinel = "usage_read_failed".into();
-    let failure = wire::Failure {
+    let failure = super::Failure {
         error: Box::new(error),
         details: None,
         also: vec!["deadline_exceeded"],
     };
-    let value = wire::rpc_error(&failure);
-    assert_eq!(wire::text(&value, "sentinel"), Some("usage_read_failed"));
-    assert_eq!(wire::text(&value, "code"), Some("internal"));
-    let read = wire::world_error_from(&value);
+    let value = super::rpc_error(&failure);
+    assert_eq!(super::text(&value, "sentinel"), Some("usage_read_failed"));
+    assert_eq!(super::text(&value, "code"), Some("internal"));
+    let read = super::world_error_from(&value);
     assert_eq!(read.sentinel, "usage_read_failed");
 }
 
@@ -328,18 +328,21 @@ fn lock_claim_refusals_carry_their_wake_ups_in_details() {
         fencing_token: 3,
         ..LockHandoff::default()
     }];
-    let failure = wire::Failure {
+    let failure = super::Failure {
         error: Box::new(error.clone()),
         details: None,
         also: Vec::new(),
     };
-    let value = wire::rpc_error(&failure);
-    let details = wire::get(&value, "details").expect("the refusal has details");
+    let value = super::rpc_error(&failure);
+    let details = super::get(&value, "details").expect("the refusal has details");
     for key in ["retryAt", "lockTick", "lockHandoffs"] {
-        assert!(wire::get(details, key).is_some(), "details lack {key}");
-        assert!(wire::get(&value, key).is_none(), "{key} is outside details");
+        assert!(super::get(details, key).is_some(), "details lack {key}");
+        assert!(
+            super::get(&value, key).is_none(),
+            "{key} is outside details"
+        );
     }
-    let read = wire::world_error_from(&value);
+    let read = super::world_error_from(&value);
     assert_eq!(read.retry_at, error.retry_at);
     assert_eq!(read.lock_tick, error.lock_tick);
     assert_eq!(read.lock_handoffs, error.lock_handoffs);
@@ -367,8 +370,8 @@ fn same(expected: &Json, actual: &Value) -> bool {
         Json::Object(entries) if entries.len() == 1 && entries.contains_key("$time") => {
             match actual {
                 Value::Tag(0, inner) => {
-                    inner.as_text().and_then(wire::parse_iso)
-                        == entries["$time"].as_str().and_then(wire::parse_iso)
+                    inner.as_text().and_then(super::parse_iso)
+                        == entries["$time"].as_str().and_then(super::parse_iso)
                 }
                 _ => false,
             }
@@ -429,7 +432,7 @@ fn value(json: &Json) -> Value {
         Json::Bool(b) => Value::Bool(*b),
         Json::String(text) => Value::Text(text.clone()),
         Json::Number(n) => match n.as_i64() {
-            Some(i) => wire::int(i),
+            Some(i) => super::int(i),
             None => Value::Float(n.as_f64().unwrap()),
         },
     }

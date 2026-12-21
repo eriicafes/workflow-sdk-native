@@ -9,7 +9,7 @@ use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta, Queue
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_world_vercel::queue::Envelope;
 
-use super::{self as wire, get, int, map, same};
+use super::{get, int, map, same};
 use crate::Error;
 use crate::world::BoundExecutor;
 
@@ -30,7 +30,7 @@ pub(crate) fn decode_message(
         && let Some((_, until)) = hook
             .iter_mut()
             .find(|(k, _)| k.as_text() == Some("tokenRetentionUntil"))
-        && let Some(millis) = until.as_text().and_then(wire::parse_iso)
+        && let Some(millis) = until.as_text().and_then(super::parse_iso)
     {
         *until = int(millis);
     }
@@ -38,7 +38,7 @@ pub(crate) fn decode_message(
         ("payload", payload),
         ("queueName", Value::Text(queue_name.to_owned())),
     ]);
-    Envelope::decode(&wire::encode(&body)).map(|envelope| envelope.payload)
+    Envelope::decode(&super::encode(&body)).map(|envelope| envelope.payload)
 }
 
 /// Returns the JSON a flow route receives for a message.
@@ -48,7 +48,7 @@ pub(crate) fn encode_message(message: &QueuePayload, queue_name: &str) -> serde_
         queue_name: queue_name.to_owned(),
         deployment_id: None,
     };
-    let value = wire::decode(&envelope.encode()).unwrap_or(Value::Null);
+    let value = super::decode(&envelope.encode()).unwrap_or(Value::Null);
     get(&value, "payload")
         .cloned()
         .map_or(serde_json::Value::Null, message_json)
@@ -106,7 +106,7 @@ fn message_json(value: Value) -> serde_json::Value {
                 Value::Float(seconds) => (seconds * 1000.0).round() as i64,
                 _ => 0,
             };
-            serde_json::Value::String(wire::format_iso(millis))
+            serde_json::Value::String(super::format_iso(millis))
         }
         // A whole number, as `JSON.stringify` writes one.
         Value::Float(f) if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 => {
@@ -122,7 +122,7 @@ fn message_json(value: Value) -> serde_json::Value {
                 .filter_map(|(name, item)| Some((name.into_text().ok()?, message_json(item))))
                 .collect(),
         ),
-        other => wire::to_json(other, None),
+        other => super::to_json(other, None),
     }
 }
 
@@ -193,7 +193,7 @@ pub(crate) fn read_delivery(
             .and_then(|value| value.parse().ok())
             .unwrap_or(attempt),
         created_at: header("x-vqs-message-created-at")
-            .and_then(wire::parse_iso)
+            .and_then(super::parse_iso)
             .map(Timestamp),
     })
 }
@@ -238,6 +238,6 @@ pub(crate) fn respond(status: u16, body: &serde_json::Value) -> http::Response<B
     http::Response::builder()
         .status(status)
         .header(http::header::CONTENT_TYPE, "application/json")
-        .body(Bytes::from(wire::json_text(body)))
+        .body(Bytes::from(super::json_text(body)))
         .expect("a valid response")
 }
