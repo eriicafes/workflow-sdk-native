@@ -1575,10 +1575,13 @@ type Event struct {
 type EventBatchResult struct {
 	// One result per event, in order.
 	Results []ResultEventResultOrWorldError `cbor:"results"`
+	// The slots the batch allocated, as one block. When absent, the writer
+	// infers it.
+	Allocated *uint64 `cbor:"allocated,omitempty"`
 	// The events in the slots an in-band batch skipped.
 	Events []Event `cbor:"events,omitempty"`
 	// Reports that `events` is incomplete.
-	MoreEvents bool `cbor:"moreEvents,omitempty"`
+	HasMore bool `cbor:"hasMore,omitempty"`
 }
 
 // EventID is identifies an event by its slot in the run's log: `evnt_` and the
@@ -1600,20 +1603,25 @@ type EventList struct {
 
 // EventLogSnapshot is a run's log counts as of a read.
 type EventLogSnapshot struct {
-	// The slots the log holds.
-	EventCount uint64 `cbor:"eventCount"`
-	// The slots in-band writers have allocated.
-	InBandCount uint64 `cbor:"inBandCount"`
+	// The highest slot allocated to any write.
+	Seq uint64 `cbor:"seq"`
+	// The slots allocated to in-band writes.
+	SeqInBand uint64 `cbor:"seqInBand"`
 }
 
 // EventResult is the result of appending one event.
 type EventResult struct {
 	// The appended event, or the one already admitted for the same write.
 	Event Event `cbor:"event"`
-	// The run's in-band count after the call.
-	InBandCount uint64 `cbor:"inBandCount"`
+	// The slots the write allocated: 1 for an appended event, 0 for one
+	// that converged on an event the log held. When absent, the writer
+	// infers it.
+	Allocated *uint64 `cbor:"allocated,omitempty"`
 	// The events the options selected.
 	Events []Event `cbor:"events,omitempty"`
+	// Reports that an in-band write's report of skipped slots is
+	// incomplete; the writer reads the log before relying on it.
+	HasMore bool `cbor:"hasMore,omitempty"`
 	// The hook a hook event created or changed.
 	Hook *Hook `cbor:"hook,omitempty"`
 	// The waiting lock calls a lock write handed a slot to. The writer
@@ -1626,9 +1634,6 @@ type EventResult struct {
 	// The most events the World lets the run record, on a write of the
 	// run's lifecycle such as `run_started`.
 	MaxEvents *uint32 `cbor:"maxEvents,omitempty"`
-	// Reports that an in-band write's report of skipped slots is
-	// incomplete; the writer reads the log before relying on it.
-	MoreEvents bool `cbor:"moreEvents,omitempty"`
 	// The run after the write, when the World answers with it.
 	Run *Run `cbor:"run,omitempty"`
 	// The step a step event created or changed.
@@ -1708,8 +1713,10 @@ type EventsCreateBatchInput struct {
 	Events []NewEvent `cbor:"events"`
 	// The number of events the writer holds.
 	EventCount *uint64 `cbor:"eventCount,omitempty"`
-	// Fences the whole batch as one in-band write.
-	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
+	// Fences the in-band batch, as `EventsCreateOptions` does.
+	ExpectedSeqInBand *uint64 `cbor:"expectedSeqInBand,omitempty"`
+	// Makes the whole batch one in-band write.
+	InBand bool `cbor:"inBand,omitempty"`
 }
 
 // EventsCreateInput is the arguments of `events.create`.
@@ -1731,10 +1738,14 @@ type EventsCreateOptions struct {
 	// event after it, so the writer catches up without another read; for an
 	// in-band write, the events in the slots it skipped.
 	EventCount *uint64 `cbor:"eventCount,omitempty"`
-	// Makes the write in-band: the World appends only while the run's in-band
-	// count equals it, so of two overlapping orchestrators only one writes.
-	// `None` makes it out-of-band, which is never refused.
-	InBandCount *uint64 `cbor:"inBandCount,omitempty"`
+	// The orchestrator's count of in-band positions, required with
+	// `in_band`: the World appends only while the run's count equals it, so
+	// of two overlapping orchestrators only one writes.
+	ExpectedSeqInBand *uint64 `cbor:"expectedSeqInBand,omitempty"`
+	// Makes the write in-band: one the run's orchestrator makes, which the
+	// World fences with `expected_seq_in_band`. An out-of-band write is
+	// never refused.
+	InBand bool `cbor:"inBand,omitempty"`
 	// Names one logical resume of a hook, for deduplication.
 	ResumeID *string `cbor:"resumeId,omitempty"`
 	// The hex SHA-256 of the resume's payload.
@@ -2906,9 +2917,6 @@ type Run struct {
 	WorkflowName string `cbor:"workflowName"`
 	// The run's status.
 	Status Status `cbor:"status"`
-	// The count that fences in-band writes: the slots the run's
-	// orchestrators have allocated.
-	InBandCount uint64 `cbor:"inBandCount"`
 	// The spec version the run was created with.
 	SpecVersion uint32 `cbor:"specVersion"`
 	// When the run was created.

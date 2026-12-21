@@ -44,8 +44,7 @@
               "specVersion": 9,
               "data": null,
               "eventType": "run_started"
-            },
-            "inBandCount": 1
+            }
           }
         }
       }

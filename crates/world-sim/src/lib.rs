@@ -106,7 +106,7 @@ impl SimWorld {
                     .runs
                     .get(&run_id)
                     .ok_or_else(|| errors::run_not_found(&run_id))?;
-                Ok(WorldResult::Run(Box::new(self.counted(run.clone()))))
+                Ok(WorldResult::Run(Box::new(run.clone())))
             }
             WorldCall::EventsList(input) => Ok(WorldResult::Events(self.list(input))),
             WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
@@ -119,7 +119,6 @@ impl SimWorld {
                     })?;
                 Ok(WorldResult::Event(Box::new(EventResult {
                     event: event.clone(),
-                    in_band_count: self.read_seq_in_band(&run_id),
                     ..result()
                 })))
             }
@@ -149,33 +148,36 @@ impl SimWorld {
             event,
             options,
         } = input;
-        let fence = options.in_band_count;
-        if let Some(expected) = fence {
+        let in_band = options.in_band && !run_id.0.is_empty();
+        if in_band {
+            let Some(expected) = options.expected_seq_in_band else {
+                return Err(errors::expected_seq_in_band_missing(&run_id));
+            };
             let current = self.read_seq_in_band(&run_id);
             if expected != current {
                 return Err(errors::in_band_superseded(&run_id, expected, current));
             }
         }
-        let written = self.append_event(now, &run_id, event, fence.is_some())?;
+        let written = self.append_event(now, &run_id, event, in_band)?;
         let Some(event) = written.event else {
             return Err(errors::run_already_started(&run_id));
         };
-        if let Some(expected) = fence {
-            self.seq_in_band.insert(run_id.clone(), expected + 1);
-        }
-        let in_band_count = self.read_seq_in_band(&run_id);
+        let allocated = if in_band {
+            let current = self.read_seq_in_band(&run_id);
+            self.seq_in_band.insert(run_id.clone(), current + 1);
+            Some(1)
+        } else {
+            None
+        };
         Ok(EventResult {
             event,
-            run: written.run.map(|run| Run {
-                in_band_count,
-                ..run
-            }),
+            run: written.run,
             step: written.step,
             hook: written.hook,
             wait: written.wait,
             step_created: written.step_created,
             max_events: written.max_events,
-            in_band_count,
+            allocated,
             ..result()
         })
     }
@@ -531,7 +533,6 @@ impl SimWorld {
                     attributes: data.attributes.clone(),
                     deployment_id: data.deployment_id.clone(),
                     encryption_public_key: data.encryption_public_key.clone(),
-                    in_band_count: 0,
                     spec_version: event.spec_version,
                     created_at: at,
                     updated_at: at,
@@ -752,8 +753,8 @@ impl SimWorld {
         // Read before the page, so a load that follows its cursor to the end
         // covers every in-band write this count stands for.
         let snapshot = EventLogSnapshot {
-            event_count: self.events_for(&input.run_id).count() as u64,
-            in_band_count: self.read_seq_in_band(&input.run_id),
+            seq: self.events_for(&input.run_id).count() as u64,
+            seq_in_band: self.read_seq_in_band(&input.run_id),
         };
         let events = self.events_for(&input.run_id).cloned().collect();
         let mut page = client::paginate(
@@ -819,13 +820,6 @@ impl SimWorld {
             .get(run_id)
             .copied()
             .unwrap_or(IN_BAND_SEQ_AT_RUN_CREATION)
-    }
-
-    fn counted(&self, run: Run) -> Run {
-        Run {
-            in_band_count: self.read_seq_in_band(&run.run_id),
-            ..run
-        }
     }
 }
 
@@ -900,13 +894,13 @@ fn result() -> EventResult {
     EventResult {
         event: event(&RunId::default(), (EventId::default(), Timestamp(0)), 0),
         events: Vec::new(),
-        more_events: false,
+        has_more: false,
         run: None,
         step: None,
         hook: None,
         wait: None,
         step_created: false,
-        in_band_count: 0,
+        allocated: None,
         max_events: None,
         lock_handoffs: Vec::new(),
         lock_tick: None,

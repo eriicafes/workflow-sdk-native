@@ -246,8 +246,8 @@ impl LocalWorld {
             .get_run_any_tag(&input.run_id.0)
             .map_err(store_error)?;
         let snapshot = EventLogSnapshot {
-            event_count: row.as_ref().map_or(0, |row| row.seq),
-            in_band_count: row
+            seq: row.as_ref().map_or(0, |row| row.seq),
+            seq_in_band: row
                 .as_ref()
                 .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
         };

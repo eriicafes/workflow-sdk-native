@@ -684,7 +684,9 @@ fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpResponse
     let mut store = lock(&state.store);
     for (index, (meta, body)) in frames(&request.body).into_iter().enumerate() {
         let (event, mut options) = event_of(meta, body);
-        options.in_band_count = options.in_band_count.map(|count| count + index as u64);
+        options.expected_seq_in_band = options
+            .expected_seq_in_band
+            .map(|count| count + index as u64);
         let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: RunId(run.to_owned()),
             event,
@@ -745,8 +747,8 @@ fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
         (
             "snapshot",
             map(vec![
-                ("seq", Value::Integer(snapshot.event_count.into())),
-                ("seqInBand", Value::Integer(snapshot.in_band_count.into())),
+                ("seq", Value::Integer(snapshot.seq.into())),
+                ("seqInBand", Value::Integer(snapshot.seq_in_band.into())),
             ]),
         ),
     ];
@@ -943,8 +945,9 @@ fn event_of(meta: Value, body: Vec<u8>) -> (NewEvent, EventsCreateOptions) {
             }
             "specVersion" | "correlationId" | "occurredAt" => event.push((key, value)),
             "maxSlot" => options.event_count = value.as_integer().map(|n| n.try_into().unwrap()),
+            "inBand" => options.in_band = value.as_bool() == Some(true),
             "expectedSeqInBand" => {
-                options.in_band_count = value.as_integer().map(|n| n.try_into().unwrap())
+                options.expected_seq_in_band = value.as_integer().map(|n| n.try_into().unwrap())
             }
             "resumeId" => options.resume_id = value.into_text().ok(),
             "resumePayloadDigest" => options.resume_payload_digest = value.into_text().ok(),

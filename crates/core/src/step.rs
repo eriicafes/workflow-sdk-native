@@ -895,7 +895,6 @@ fn context_run(
         .into(),
         deployment_id: context.deployment_id.clone(),
         encryption_public_key: String::new(),
-        in_band_count: 0,
         spec_version: context.spec_version,
         created_at: Timestamp(0),
         updated_at: Timestamp(0),

@@ -66,7 +66,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "running",
-                "inBandCount": 2,
                 "specVersion": 9,
                 "createdAt": 1742984105076,
                 "updatedAt": 1742984105076
@@ -134,8 +133,8 @@
                 "cursor": "p1",
                 "hasMore": true,
                 "snapshot": {
-                  "eventCount": 2,
-                  "inBandCount": 2
+                  "seq": 2,
+                  "seqInBand": 2
                 },
                 "maxEvents": 2
               }
@@ -179,7 +178,8 @@
                 },
                 "options": {
                   "eventCount": 2,
-                  "inBandCount": 2
+                  "inBand": true,
+                  "expectedSeqInBand": 2
                 }
               }
             }
@@ -207,7 +207,7 @@
                   "createdAt": 1742984115076,
                   "specVersion": 9
                 },
-                "inBandCount": 3
+                "allocated": 1
               }
             }
           }

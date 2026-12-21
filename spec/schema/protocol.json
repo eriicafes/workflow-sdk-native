@@ -3415,6 +3415,15 @@
     "EventBatchResult": {
       "description": "The result of appending a batch of events.",
       "properties": {
+        "allocated": {
+          "description": "The slots the batch allocated, as one block. When absent, the writer\ninfers it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "events": {
           "description": "The events in the slots an in-band batch skipped.",
           "items": {
@@ -3422,7 +3431,7 @@
           },
           "type": "array"
         },
-        "moreEvents": {
+        "hasMore": {
           "description": "Reports that `events` is incomplete.",
           "type": "boolean"
         },
@@ -3485,28 +3494,37 @@
     "EventLogSnapshot": {
       "description": "A run's log counts as of a read.",
       "properties": {
-        "eventCount": {
-          "description": "The slots the log holds.",
+        "seq": {
+          "description": "The highest slot allocated to any write.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "inBandCount": {
-          "description": "The slots in-band writers have allocated.",
+        "seqInBand": {
+          "description": "The slots allocated to in-band writes.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "eventCount",
-        "inBandCount"
+        "seq",
+        "seqInBand"
       ],
       "type": "object"
     },
     "EventResult": {
       "description": "The result of appending one event.",
       "properties": {
+        "allocated": {
+          "description": "The slots the write allocated: 1 for an appended event, 0 for one\nthat converged on an event the log held. When absent, the writer\ninfers it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "event": {
           "$ref": "#/$defs/Event",
           "description": "The appended event, or the one already admitted for the same write."
@@ -3518,6 +3536,10 @@
           },
           "type": "array"
         },
+        "hasMore": {
+          "description": "Reports that an in-band write's report of skipped slots is\nincomplete; the writer reads the log before relying on it.",
+          "type": "boolean"
+        },
         "hook": {
           "anyOf": [
             {
@@ -3528,12 +3550,6 @@
             }
           ],
           "description": "The hook a hook event created or changed."
-        },
-        "inBandCount": {
-          "description": "The run's in-band count after the call.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
         },
         "lockHandoffs": {
           "description": "The waiting lock calls a lock write handed a slot to. The writer\nwakes each one's run so it claims the slot; the World never stores\nthese.",
@@ -3561,10 +3577,6 @@
             "integer",
             "null"
           ]
-        },
-        "moreEvents": {
-          "description": "Reports that an in-band write's report of skipped slots is\nincomplete; the writer reads the log before relying on it.",
-          "type": "boolean"
         },
         "run": {
           "anyOf": [
@@ -3605,8 +3617,7 @@
         }
       },
       "required": [
-        "event",
-        "inBandCount"
+        "event"
       ],
       "type": "object"
     },
@@ -3759,14 +3770,18 @@
           },
           "type": "array"
         },
-        "inBandCount": {
-          "description": "Fences the whole batch as one in-band write.",
+        "expectedSeqInBand": {
+          "description": "Fences the in-band batch, as `EventsCreateOptions` does.",
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
             "null"
           ]
+        },
+        "inBand": {
+          "description": "Makes the whole batch one in-band write.",
+          "type": "boolean"
         },
         "runId": {
           "$ref": "#/$defs/RunId",
@@ -3818,14 +3833,18 @@
             "null"
           ]
         },
-        "inBandCount": {
-          "description": "Makes the write in-band: the World appends only while the run's in-band\ncount equals it, so of two overlapping orchestrators only one writes.\n`None` makes it out-of-band, which is never refused.",
+        "expectedSeqInBand": {
+          "description": "The orchestrator's count of in-band positions, required with\n`in_band`: the World appends only while the run's count equals it, so\nof two overlapping orchestrators only one writes.",
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
             "null"
           ]
+        },
+        "inBand": {
+          "description": "Makes the write in-band: one the run's orchestrator makes, which the\nWorld fences with `expected_seq_in_band`. An out-of-band write is\nnever refused.",
+          "type": "boolean"
         },
         "resumeId": {
           "description": "Names one logical resume of a hook, for deduplication.",
@@ -6728,12 +6747,6 @@
           ],
           "description": "When the run's data was deleted."
         },
-        "inBandCount": {
-          "description": "The count that fences in-band writes: the slots the run's\norchestrators have allocated.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
         "input": {
           "anyOf": [
             {
@@ -6805,7 +6818,6 @@
         "runId",
         "workflowName",
         "status",
-        "inBandCount",
         "specVersion",
         "createdAt",
         "updatedAt"

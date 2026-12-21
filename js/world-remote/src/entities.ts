@@ -1,5 +1,4 @@
 import type { Hook, Step, Wait, WorkflowRun } from "@workflow/world";
-import { HOOK_RESUME_DEDUP_VERSION } from "@workflow/world";
 import type { RPC } from "./rpc.js";
 
 // toRun exposes a run as the Workflow SDK reads one. It reports the spec
@@ -50,11 +49,9 @@ export function toStep(step: RPC.Step): Step {
 // toHook exposes a hook as the Workflow SDK reads one: without the fields it
 // does not have, and with the owner, project and environment its schema
 // requires, which the World does not send and are empty as in
-// world-postgres. A hook the World says it deduplicates resumes of, on a read
-// by token, carries the SDK's attestation of that, so resumeHook sends the
-// resume with its ID and digest.
+// world-postgres.
 export function toHook(hook: RPC.Hook): Hook {
-	const { metadata, tokenRetentionUntil, claimedFrom, resumeContext, resumeDedup, ...rest } = hook;
+	const { metadata, tokenRetentionUntil, claimedFrom, resumeContext, resumeCapabilities, ...rest } = hook;
 	return {
 		...rest,
 		ownerId: "",
@@ -66,7 +63,7 @@ export function toHook(hook: RPC.Hook): Hook {
 		...(payload(metadata) ? { metadata } : {}),
 		...(tokenRetentionUntil ? { tokenRetentionUntil } : {}),
 		...(claimedFrom ? { claimedFrom: present(claimedFrom) } : {}),
-		...(resumeDedup ? { resumeCapabilities: { hookResumeDedupVersion: HOOK_RESUME_DEDUP_VERSION } } : {}),
+		...(resumeCapabilities ? { resumeCapabilities } : {}),
 	} as Hook;
 }
 

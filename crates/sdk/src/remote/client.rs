@@ -166,13 +166,13 @@ impl RemoteWorld {
                 Ok(WorldResult::Event(Box::new(EventResult {
                     event,
                     events: Vec::new(),
-                    more_events: false,
+                    has_more: false,
                     run: None,
                     step: None,
                     hook: None,
                     wait: None,
                     step_created: false,
-                    in_band_count: 0,
+                    allocated: None,
                     max_events: None,
                     lock_handoffs: Vec::new(),
                     lock_tick: None,
@@ -590,23 +590,17 @@ fn client_result(call: &ClientCall, output: Value) -> Result<ClientResult, World
 /// Reads an event write's result. A `run_started` of a running run, which
 /// the server answers with the run alone, is `run_already_started`.
 fn event_result(output: Value) -> Result<EventResult, WorldError> {
-    let mut output = output;
     if get(&output, "event").is_none() {
         let mut error = world_error(WorldErrorCode::Conflict, "the run has already started");
         error.sentinel = "run_already_started".into();
         error.name = Some("EntityConflictError".into());
         return Err(error);
     }
-    take(&mut output, "allocated");
-    if let Some(more) = take(&mut output, "hasMore") {
-        set(&mut output, "moreEvents", more);
-    }
     read(fill_result(output))
 }
 
 /// Reads `events.createBatch`'s result.
 fn batch_result(output: Value) -> Result<EventBatchResult, WorldError> {
-    let in_band_count = integer(&output, "inBandCount").unwrap_or(0) as i64;
     let items = match get(&output, "results") {
         Some(Value::Array(items)) => items.clone(),
         _ => Vec::new(),
@@ -617,7 +611,6 @@ fn batch_result(output: Value) -> Result<EventBatchResult, WorldError> {
         if status == 200 {
             let mut item = item;
             take(&mut item, "status");
-            fill(&mut item, "inBandCount", int(in_band_count));
             results.push(event_result(item));
         } else if let Some(failure) = get(&item, "failure") {
             results.push(Err(wire::world_error_from(failure)));
@@ -638,7 +631,8 @@ fn batch_result(output: Value) -> Result<EventBatchResult, WorldError> {
     Ok(EventBatchResult {
         results,
         events: read(Value::Array(events))?,
-        more_events: flag(&output, "hasMore"),
+        has_more: flag(&output, "hasMore"),
+        allocated: integer(&output, "allocated").map(|n| n as u64),
     })
 }
 
@@ -661,7 +655,6 @@ fn fill_result(mut value: Value) -> Value {
             Value::Array(events.into_iter().map(fill_event).collect()),
         );
     }
-    fill(&mut value, "inBandCount", int(0));
     value
 }
 
@@ -695,7 +688,7 @@ fn fill_run(mut run: Value) -> Value {
     zero(
         &mut run,
         &["runId", "workflowName"],
-        &["inBandCount", "specVersion", "createdAt", "updatedAt"],
+        &["specVersion", "createdAt", "updatedAt"],
     );
     fill(&mut run, "status", Value::Text("pending".into()));
     drop_empty(&mut run, &["input", "output", "error"]);

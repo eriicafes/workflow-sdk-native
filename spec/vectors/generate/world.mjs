@@ -71,7 +71,7 @@ scenario('fence', 'in-band writes are fenced by the run\'s in-band count', 'fenc
   await w.create(RUN, 'step_completed', { result: bytes('devl[8]') }, { correlationId: 'step_1', inBand: false });
   await w.call('events.list', { runId: RUN });
   // A stale count is refused and allocates nothing.
-  await w.create(RUN, 'run_completed', { output: bytes('devl[8]') }, { inBandCount: 2 });
+  await w.create(RUN, 'run_completed', { output: bytes('devl[8]') }, { expectedSeqInBand: 2 });
   await w.create(RUN, 'run_completed', { output: bytes('devl[8]') });
   await w.call('runs.get', { runId: RUN });
 });
@@ -251,17 +251,20 @@ async function play(body) {
     },
     // Appends an event; in-band, with the run's count, unless told otherwise.
     async create(runId, eventType, data, options = {}) {
-      const { correlationId, occurredAt, specVersion = SPEC, inBand = true, inBandCount, ...rest } = options;
+      const { correlationId, occurredAt, specVersion = SPEC, inBand = true, expectedSeqInBand, ...rest } = options;
       const event = { eventType, specVersion };
       if (eventType !== 'noop') event.data = data;
       if (correlationId) event.correlationId = correlationId;
       if (occurredAt !== undefined) event.occurredAt = occurredAt;
       else if (inBand) event.occurredAt = w.now;
       const opts = { ...rest };
-      if (inBand) opts.inBandCount = inBandCount ?? fences.get(runId) ?? worldPkg.IN_BAND_SEQ_AT_RUN_CREATION;
+      if (inBand) {
+        opts.inBand = true;
+        opts.expectedSeqInBand = expectedSeqInBand ?? fences.get(runId) ?? worldPkg.IN_BAND_SEQ_AT_RUN_CREATION;
+      }
       const input = { runId, event, options: opts };
       const result = await w.call('events.create', input);
-      if (result.ok) fences.set(runId, result.ok.event.inBandCount);
+      if (result.ok && inBand) fences.set(runId, opts.expectedSeqInBand + (result.ok.event.allocated ?? 1));
       return result;
     },
   };

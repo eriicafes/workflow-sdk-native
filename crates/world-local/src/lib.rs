@@ -278,14 +278,7 @@ impl LocalWorld {
                         format!("Event {event_id} in run {run_id} not found"),
                     )
                 })?;
-                let in_band_count = store
-                    .get_run(&run_id.0)
-                    .map_err(store_error)?
-                    .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band);
-                Ok(WorldResult::Event(Box::new(EventResult {
-                    in_band_count,
-                    ..event_result(event)
-                })))
+                Ok(WorldResult::Event(Box::new(event_result(event))))
             }
             WorldCall::EventsCreate(input) => self
                 .create(now, *input)
@@ -423,8 +416,8 @@ impl LocalWorld {
             options,
         } = input;
         let params = Params {
-            in_band: options.in_band_count.is_some(),
-            expected_seq_in_band: options.in_band_count,
+            in_band: options.in_band,
+            expected_seq_in_band: options.expected_seq_in_band,
             occurred_at: event.occurred_at,
             event_count: options.event_count,
             resume_id: options.resume_id,
@@ -443,14 +436,6 @@ impl LocalWorld {
             limits: &self.limits,
         };
         let outcome = events::create(&ctx, &run_id.0, event, &params);
-        let in_band_count = match &outcome {
-            Ok(_) => ctx
-                .store
-                .get_run(&run_id.0)
-                .map_err(store_error)?
-                .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
-            Err(_) => 0,
-        };
         let created = match outcome {
             Ok(created) => created,
             Err(Fail::Recorded(error)) => {
@@ -471,7 +456,8 @@ impl LocalWorld {
             max_events,
             lock_handoffs,
             events,
-            more_events,
+            has_more,
+            allocated,
         } = created;
         let Some(event) = event else {
             return Err(errors::run_already_started(&run_id.0));
@@ -479,16 +465,13 @@ impl LocalWorld {
         Ok(EventResult {
             event,
             events,
-            more_events,
-            run: run.map(|run| Run {
-                in_band_count,
-                ..run
-            }),
+            has_more,
+            run,
             step,
             hook,
             wait,
             step_created,
-            in_band_count,
+            allocated,
             max_events,
             lock_handoffs,
             lock_tick: None,
@@ -672,13 +655,13 @@ fn event_result(event: Event) -> EventResult {
     EventResult {
         event,
         events: Vec::new(),
-        more_events: false,
+        has_more: false,
         run: None,
         step: None,
         hook: None,
         wait: None,
         step_created: false,
-        in_band_count: 0,
+        allocated: None,
         max_events: None,
         lock_handoffs: Vec::new(),
         lock_tick: None,

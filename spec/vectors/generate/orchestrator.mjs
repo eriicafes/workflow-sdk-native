@@ -41,7 +41,7 @@ const generator = () => {
 };
 const ids = (() => { const g = generator(); return Array.from({ length: 4 }, () => g.stepId()); })();
 
-const run = (fields = {}) => ({ runId: RUN_ID, workflowName: WORKFLOW, status: 'running', inBandCount: 2, specVersion: 9, createdAt: T0, updatedAt: T0, ...fields });
+const run = (fields = {}) => ({ runId: RUN_ID, workflowName: WORKFLOW, status: 'running', specVersion: 9, createdAt: T0, updatedAt: T0, ...fields });
 let eventSeq = 0;
 const event = (eventType, data, createdAt, correlationId) => ({
   runId: RUN_ID, eventId: `evnt_01JQ8Z5K3M00000000000000${String(++eventSeq).padStart(2, '0')}`,
@@ -107,13 +107,13 @@ const GW = 'go-workflow worlds/core';
 const ok = (value) => ({ ok: value });
 const err = (sentinel, message) => ({ err: { code: 'conflict', sentinel, message } });
 
-// An `events.list` page: more follows while it has a cursor, and the log's
-// counts are its in-band count.
-const eventsPage = ({ data, cursor, inBandCount, maxEvents }) => ({
+// An `events.list` page: more follows while it has a cursor, and its
+// snapshot holds as many slots as in-band ones.
+const eventsPage = ({ data, cursor, seqInBand, maxEvents }) => ({
   data,
   ...(cursor ? { cursor } : {}),
   hasMore: Boolean(cursor),
-  ...(inBandCount !== undefined ? { snapshot: { eventCount: inBandCount, inBandCount } } : {}),
+  ...(seqInBand !== undefined ? { snapshot: { seq: seqInBand, seqInBand } } : {}),
   ...(maxEvents !== undefined ? { maxEvents } : {}),
 });
 
@@ -121,15 +121,15 @@ const call = {
   runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID } }),
   list: () => ({ method: 'events.list', input: { runId: RUN_ID } }),
   key: (deploymentId = '') => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId } }),
-  create: (newEvent, eventCount, inBandCount) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBandCount } } }),
-  batch: (events, eventCount, inBandCount) => ({ method: 'events.createBatch', input: { runId: RUN_ID, inBandCount, eventCount, events } }),
+  create: (newEvent, eventCount, seqInBand) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand } } }),
+  batch: (events, eventCount, seqInBand) => ({ method: 'events.createBatch', input: { runId: RUN_ID, inBand: true, expectedSeqInBand: seqInBand, eventCount, events } }),
   queueBatch: (items) => ({ method: 'queue.queueBatch', input: { queueName: QUEUE, items } }),
 };
 const newEvent = (eventType, data, correlationId, occurredAt = NOW) => ({
   eventType, ...(data === undefined ? {} : { data }), ...(correlationId ? { correlationId } : {}), occurredAt, specVersion: 9,
 });
-const eventResult = (e, inBandCount) => ok({ event: { event: e, inBandCount } });
-const batchResult = (events, inBandCount) => ok({ eventBatch: { results: events.map((e, i) => ({ ok: { event: e, inBandCount: inBandCount + i } })) } });
+const eventResult = (e) => ok({ event: { event: e, allocated: 1 } });
+const batchResult = (events) => ok({ eventBatch: { results: events.map((e) => ({ ok: { event: e, allocated: 1 } })) } });
 // A step's message, as the SDK's stepDispatchMessage builds it.
 const stepMessage = (id, { resent = false, createdAt = NOW, maxRetries = 2, runFields = {}, created = createdEvents[id] } = {}) => ({
   message: {
@@ -162,22 +162,22 @@ const schedule = (name = STEP) => ({ type: 'scheduleStep', name, input: b64(STEP
 const scheduled = (stepId) => ({ type: 'stepScheduled', stepId });
 
 // Reads the run and its log in one page.
-const read = (v, runFields, events, inBandCount = 2, key = true) => {
+const read = (v, runFields, events, seqInBand = 2, key = true) => {
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run(runFields) }));
   if (key) {
     const [list, k] = v.effects(call.list(), call.key(runFields.deploymentId));
-    v.reply(list, ok({ events: eventsPage({ data: events, inBandCount }) })).reply(k, ok({ encryptionKey: null }));
+    v.reply(list, ok({ events: eventsPage({ data: events, seqInBand }) })).reply(k, ok({ encryptionKey: null }));
   } else {
     const [list] = v.effects(call.list());
-    v.reply(list, ok({ events: eventsPage({ data: events, inBandCount }) }));
+    v.reply(list, ok({ events: eventsPage({ data: events, seqInBand }) }));
   }
 };
 // Declares new steps, then queues their messages.
-const declare = (v, steps, eventCount, inBandCount) => {
+const declare = (v, steps, eventCount, seqInBand) => {
   const events = steps.map((id) => newEvent('step_created', stepCreatedData(STEP, true), id));
-  const [b] = v.effects(call.batch(events, eventCount, inBandCount));
-  v.reply(b, batchResult(steps.map((id) => stepCreated(id, NOW, STEP, true)), inBandCount + 1));
+  const [b] = v.effects(call.batch(events, eventCount, seqInBand));
+  v.reply(b, batchResult(steps.map((id) => stepCreated(id, NOW, STEP, true))));
   return steps;
 };
 const queue = (v, messages) => {
@@ -188,10 +188,10 @@ const queue = (v, messages) => {
 // 1. The first orchestrator starts the run and schedules its first step.
 {
   const v = new Vector('orchestrator-first-step', "a run's first orchestrator starts it and queues its first step", deliveryStart());
-  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  read(v, { status: 'pending' }, [runCreated()], 1);
   const started = runStarted();
   const [s] = v.effects(call.create(newEvent('run_started'), 1, 1));
-  v.reply(s, eventResult(started, 2));
+  v.reply(s, eventResult(started));
   v.expect(activation());
   v.command(schedule(), scheduled(ids[0]));
   v.yield({ type: 'blocked' });
@@ -222,9 +222,9 @@ const queue = (v, messages) => {
   v.command(schedule(), scheduled(ids[1]));
   v.yield({ type: 'blocked' });
   const [a] = v.effects(call.create(newEvent('step_created', stepCreatedData(STEP, true), ids[0]), 2, 2));
-  v.reply(a, eventResult(stepCreated(ids[0], NOW, STEP, true), 3));
+  v.reply(a, eventResult(stepCreated(ids[0], NOW, STEP, true)));
   const [b] = v.effects(call.create(newEvent('step_created', stepCreatedData(STEP, true), ids[1]), 3, 3));
-  v.reply(b, eventResult(stepCreated(ids[1], NOW, STEP, true), 4));
+  v.reply(b, eventResult(stepCreated(ids[1], NOW, STEP, true)));
   queue(v, [stepMessage(ids[0]), stepMessage(ids[1])]);
   v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/in-band-writer.js > InBandWriter (supportsBatch)`);
 }
@@ -248,7 +248,7 @@ const queue = (v, messages) => {
   v.yield({ type: 'completed', output: b64('[{"total":1},42]') });
   const end = newEvent('run_completed', { output: b64('devl[{"total":1},42]') });
   const [c] = v.effects(call.create(end, 5, 4));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 5));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery`);
 }
 
@@ -264,7 +264,7 @@ const queue = (v, messages) => {
   v.yield({ type: 'failed', error: b64(thrown) });
   const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' });
   const [c] = v.effects(call.create(end, 5, 4));
-  v.reply(c, eventResult(event('run_failed', end.data, NOW), 5));
+  v.reply(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > failRun; ${GW} errors_test.go TestEncodeRunFailedSetsTheSDKErrorCode`);
 }
 
@@ -277,10 +277,10 @@ const queue = (v, messages) => {
   v.yield({ type: 'completed', output: b64('[1]') });
   const created = newEvent('step_created', { stepName: STEP, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT) }, ids[0]);
   const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('step_created', created.data, NOW, ids[0])], 3));
+  v.reply(b, batchResult([event('step_created', created.data, NOW, ids[0])]));
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 3, 3));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 4));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > runWorkflowDelivery; ${GW} runtime_test.go TestRunRecordsTheStepsAndTimersItNeverWaitedForAsItEnds`);
 }
 
@@ -354,7 +354,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const error = new errs.CorruptedEventLogError(`Workflow replay diverged 4 times after 3 recovery replays; latest divergent event was ${bad.eventId}; divergent event ids: ${ids4.join(', ')}. Last divergence: ${noStack(cause).message}`, { cause });
   const end = newEvent('run_failed', { error: await runError(error), errorCode: 'CORRUPTED_EVENT_LOG' });
   const [c] = v.effects(call.create(end, 3, 3));
-  v.reply(c, eventResult(event('run_failed', end.data, NOW), 4));
+  v.reply(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > replay recovery (CorruptedEventLogError); ${GW} runtime_test.go TestReplayDivergenceFailsRunWithoutReachingRunnerCode`);
 }
 
@@ -371,7 +371,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 2, 3));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 4));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > Replay finished without consuming event; ${GW} runtime_test.go TestReplayDivergenceCatchesUnreachedOperations, TestReplayDivergenceCatchesAnOperationASuspendedReplayNeverDeclared`);
 }
 
@@ -381,7 +381,7 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   read(v, {}, [runCreated(), runStarted()]);
   const end = newEvent('run_failed', { error: await runError(new errs.WorkflowNotRegisteredError(WORKFLOW)), errorCode: 'WORKFLOW_NOT_REGISTERED' }, undefined, NOW);
   const [c] = v.effects(call.create(end, 2, 2));
-  v.reply(c, eventResult(event('run_failed', end.data, NOW), 3));
+  v.reply(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > WorkflowNotRegisteredError; ${GW} runtime_test.go TestRuntimeMarksRunsWithUnknownWorkflowsAsFailed`);
 }
 
@@ -414,10 +414,10 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   v.yield({ type: 'completed', output: b64('[1]') });
   const created = newEvent('step_created', { stepName: STEP, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT) }, step);
   const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('step_created', created.data, NOW, step)], 3));
+  v.reply(b, batchResult([event('step_created', created.data, NOW, step)]));
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 3, 3));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 4));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > createContext (seedrandom, monotonicFactory); ${GW} seed_test.go`);
 }
 
@@ -456,11 +456,11 @@ const timer = (id, resumeAt, { hopAt = resumeAt, attempt = 0, key, notBefore = h
 );
 const queued = (v, ids) => { for (const id of ids) v.reply(id, ok({ queued: {} })); };
 const WAIT_SOURCE = '@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js';
-const completeRun = (v, eventCount, inBandCount) => {
+const completeRun = (v, eventCount, seqInBand) => {
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
-  const [c] = v.effects(call.create(end, eventCount, inBandCount));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), inBandCount + 1));
+  const [c] = v.effects(call.create(end, eventCount, seqInBand));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' });
 };
 
@@ -476,7 +476,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   queued(v, v.effects(timer(w, resumeAt)));
   const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
   const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)], 3));
+  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
   v.done({ type: 'ack' }).write(`${WAIT_SOURCE}; ${GW} timers_test.go TestDeliveryArmsTheWaitItCreatesBeforeItCommitsWhenItIsItsChainsEarliest`);
 }
 
@@ -493,7 +493,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   queued(v, v.effects(timer(w, resumeAt)));
   const events = [newEvent('step_created', stepCreatedData(STEP, true), s1), newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w)];
   const [b] = v.effects(call.batch(events, 2, 2));
-  v.reply(b, batchResult([stepCreated(s1, NOW, STEP, true), event('wait_created', events[1].data, NOW, w)], 3));
+  v.reply(b, batchResult([stepCreated(s1, NOW, STEP, true), event('wait_created', events[1].data, NOW, w)]));
   queue(v, [stepMessage(s1)]);
   v.done({ type: 'ack' }).write(`${WAIT_SOURCE}; runtime/spec9/step-wait-creation.js > planStepsAndWaits`);
 }
@@ -507,7 +507,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   read(v, {}, [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG)], 3);
   const done = newEvent('wait_completed', { resumeAt }, w);
   const [c] = v.effects(call.create(done, 3, 3));
-  v.reply(c, eventResult(waitCompleted(w, resumeAt, NOW), 4));
+  v.reply(c, eventResult(waitCompleted(w, resumeAt, NOW)));
   v.expect(activation({ type: 'fireWait', at: NOW, waitId: w }));
   v.command(sleep(NOW + 5), waitScheduled(w));
   completeRun(v, 4, 4);
@@ -523,7 +523,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   queued(v, v.effects(timer(w2, r2)));
   const done = newEvent('wait_completed', { resumeAt: r1 }, w1);
   const [c] = v.effects(call.create(done, 4, 4));
-  v.reply(c, eventResult(waitCompleted(w1, r1, NOW), 5));
+  v.reply(c, eventResult(waitCompleted(w1, r1, NOW)));
   v.expect(activation({ type: 'fireWait', at: NOW, waitId: w1 }));
   v.command(sleep(r1), waitScheduled(w1));
   v.command(sleep(r2), waitScheduled(w2));
@@ -558,7 +558,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   queued(v, v.effects(timer(w, resumeAt, { hopAt: resumeAt - 2 * HOUR })));
   const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
   const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)], 3));
+  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
   v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > waitTimerHopAtMs; ${GW} timers_test.go TestHopDeadlineAnchorsHopsOnTheWaitsDeadline`);
 }
 {
@@ -581,7 +581,7 @@ const completeRun = (v, eventCount, inBandCount) => {
   queued(v, v.effects(timer(w1, r1)));
   const done = newEvent('wait_completed', { resumeAt: r2 }, w2);
   const [c] = v.effects(call.create(done, 4, 4));
-  v.reply(c, eventResult(waitCompleted(w2, r2, NOW), 5));
+  v.reply(c, eventResult(waitCompleted(w2, r2, NOW)));
   v.expect(activation({ type: 'fireWait', at: NOW, waitId: w2 }));
   v.command(sleep(r1), waitScheduled(w1));
   v.command(sleep(r2), waitScheduled(w2));
@@ -599,10 +599,10 @@ const completeRun = (v, eventCount, inBandCount) => {
   v.yield({ type: 'blocked' });
   const created = newEvent('wait_created', { resumeAt: NOW, creatorMessageId: MSG }, w);
   const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)], 3));
+  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
   const done = newEvent('wait_completed', { resumeAt: NOW }, w);
   const [c] = v.effects(call.create(done, 3, 3));
-  v.reply(c, eventResult(waitCompleted(w, NOW, NOW + 1), 4));
+  v.reply(c, eventResult(waitCompleted(w, NOW, NOW + 1)));
   v.expect(activation({ type: 'fireWait', at: NOW + 1, waitId: w }));
   v.command(sleep(NOW), waitScheduled(w));
   completeRun(v, 4, 4);
@@ -655,10 +655,10 @@ const completeRun = (v, eventCount, inBandCount) => {
   v.yield({ type: 'completed', output: b64('[1]') });
   const created = newEvent('wait_created', { resumeAt: NOW + HOUR }, w);
   const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)], 3));
+  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 3, 3));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 4));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} (terminal drain); ${GW} runtime_test.go TestRunRecordsTheStepsAndTimersItNeverWaitedForAsItEnds`);
 }
 
@@ -684,9 +684,9 @@ const hookCreatedEvent = (id, data, at = T0 + 60) => event('hook_created', { isW
 const createdJob = (hookId, at = T0 + 60) => ({ type: 'hookCreated', at, hookId });
 const hookReceived = (id, token, payload, at, resumeId) => ({ ...event('hook_received', { payload: b64('devl' + payload), token }, at, id), ...(resumeId ? { resumeId } : {}) });
 // Writes one hook event, answered with `answer` (the event the World appended).
-const writeHook = (v, e, eventCount, inBandCount, answer) => {
-  const [c] = v.effects(call.create(e, eventCount, inBandCount));
-  v.reply(c, eventResult(answer ?? event(e.eventType, e.data, NOW, e.correlationId), inBandCount + 1));
+const writeHook = (v, e, eventCount, seqInBand, answer) => {
+  const [c] = v.effects(call.create(e, eventCount, seqInBand));
+  v.reply(c, eventResult(answer ?? event(e.eventType, e.data, NOW, e.correlationId)));
 };
 
 // New hooks are recorded one event at a time.
@@ -826,7 +826,7 @@ const writeHook = (v, e, eventCount, inBandCount, answer) => {
   writeHook(v, newEvent('hook_disposed', { token: 'order-2' }, h2), 4, 4);
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 5, 5));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 6));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${HOOK_SOURCE} (terminalDrain); ${GW} durable_hook_test.go TestDurableHookRetentionKeepsAndThenReleasesTheToken`);
 }
 
@@ -875,16 +875,16 @@ const stepOutcome = (v, outcome) => {
   v.script.push({ send: { now: v.now, input: { type: 'stepsCompleted', completed: [{ stepId: awaitedStep, outcome }] } } });
 };
 // Writes the inline batch of `steps`: inline ones started, the rest created.
-const declareInline = (v, steps, eventCount, inBandCount) => {
+const declareInline = (v, steps, eventCount, seqInBand) => {
   const events = steps.map(([id, inline]) => inline
     ? newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, id)
     : newEvent('step_created', stepCreatedData(STEP, true), id));
-  const [b] = v.effects(call.batch(events, eventCount, inBandCount));
-  v.reply(b, batchResult(steps.map(([id, inline]) => inline ? inlineStarted(id) : stepCreated(id, NOW, STEP, true)), inBandCount + 1));
+  const [b] = v.effects(call.batch(events, eventCount, seqInBand));
+  v.reply(b, batchResult(steps.map(([id, inline]) => inline ? inlineStarted(id) : stepCreated(id, NOW, STEP, true))));
 };
-const writeOutcome = (v, e, eventCount, inBandCount, options = {}) => {
-  const [c] = v.effects({ method: 'events.create', input: { runId: RUN_ID, event: e, options: { eventCount, inBandCount, ...options } } });
-  v.reply(c, eventResult(event(e.eventType, e.data, NOW, e.correlationId), inBandCount + 1));
+const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
+  const [c] = v.effects({ method: 'events.create', input: { runId: RUN_ID, event: e, options: { eventCount, inBand: true, expectedSeqInBand: seqInBand, ...options } } });
+  v.reply(c, eventResult(event(e.eventType, e.data, NOW, e.correlationId)));
 };
 
 // A new step runs inline, and the workflow takes its result in the same delivery.
@@ -978,7 +978,7 @@ const writeOutcome = (v, e, eventCount, inBandCount, options = {}) => {
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 5, 5));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 6));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.expect({ type: 'awaitSteps', start: [] });
   awaitedStep = s2;
   stepOutcome(v, { type: 'completed', output: b64('[2]') });
@@ -1003,18 +1003,18 @@ const writeOutcome = (v, e, eventCount, inBandCount, options = {}) => {
     newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w),
   ];
   const [b] = v.effects(call.batch(events, 2, 2));
-  v.reply(b, batchResult([inlineStarted(s), event('wait_created', events[1].data, NOW, w)], 3));
+  v.reply(b, batchResult([inlineStarted(s), event('wait_created', events[1].data, NOW, w)]));
   v.expect({ ...runStep(s, 1, NOW), until: resumeAt });
   v.woke(resumeAt);
   const [c] = v.effects(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
-  v.reply(c, eventResult(waitCompleted(w, resumeAt, resumeAt), 5));
+  v.reply(c, eventResult(waitCompleted(w, resumeAt, resumeAt)));
   v.expect(activation({ type: 'fireWait', at: resumeAt, waitId: w }));
   v.command(schedule(), scheduled(s));
   v.command(sleep(resumeAt), waitScheduled(w));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, resumeAt);
   const [e] = v.effects(call.create(end, 5, 5));
-  v.reply(e, eventResult(event('run_completed', end.data, resumeAt), 6));
+  v.reply(e, eventResult(event('run_completed', end.data, resumeAt)));
   v.expect({ type: 'awaitSteps', start: [] });
   stepOutcome(v, { type: 'completed', output: b64('[2]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, resumeAt), 6, 6);
@@ -1042,7 +1042,7 @@ const writeOutcome = (v, e, eventCount, inBandCount, options = {}) => {
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
   const [e] = v.effects(call.create(end, 5, 5));
-  v.reply(e, eventResult(event('run_completed', end.data, NOW + 10), 6));
+  v.reply(e, eventResult(event('run_completed', end.data, NOW + 10)));
   v.expect({ type: 'awaitSteps', start: [] });
   stepOutcome(v, { type: 'completed', output: b64('[2]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, NOW + 10), 6, 6);
@@ -1162,7 +1162,7 @@ const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentM
   read(v, { deploymentId: 'dpl_a' }, [runCreated(), runStarted()]);
   const end = newEvent('run_failed', { error: await mismatchError(3), errorCode: 'DEPLOYMENT_MISMATCH' }, undefined, NOW);
   const [c] = v.effects(call.create(end, 2, 2));
-  v.reply(c, eventResult(event('run_failed', end.data, NOW), 3));
+  v.reply(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${GUARD}; ${GW} runtime_test.go TestDeploymentAffinityFailsRunAfterRerouteBudget`);
 }
 
@@ -1174,7 +1174,7 @@ const mismatchError = (attempts, cause) => runError(new errs.WorkflowDeploymentM
   v.reply(q, { err: { code: 'not_found', message: 'deployment dpl_a not found', sentinel: 'deployment_unavailable' } });
   const end = newEvent('run_failed', { error: await mismatchError(0, noStack(new Error('deployment dpl_a not found'))), errorCode: 'DEPLOYMENT_MISMATCH' }, undefined, NOW);
   const [c] = v.effects(call.create(end, 2, 2));
-  v.reply(c, eventResult(event('run_failed', end.data, NOW), 3));
+  v.reply(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${GUARD} (isDeploymentUnavailableError); ${GW} runtime_test.go TestDeploymentAffinityFailsRunWhenDeploymentIsUnavailable`);
 }
 
@@ -1198,34 +1198,34 @@ const maxEventsFailure = async (v, count, limit, lowerBound, eventCount) => {
   const error = await runError(new errs.MaxEventsExceededError(count, limit, { eventCountIsLowerBound: lowerBound }));
   const end = newEvent('run_failed', { error, errorCode: 'MAX_EVENTS_EXCEEDED' }, undefined, NOW);
   const [c] = v.effects(call.create(end, eventCount, 2));
-  v.reply(c, eventResult(event('run_failed', end.data, NOW), 3));
+  v.reply(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' });
 };
 {
   const v = new Vector('orchestrator-max-events', "a run whose log holds as many events as its ceiling fails before it replays; the host's ceiling lowers the World's", deliveryStart({ limits: { maxInlineSteps: 0, maxEvents: 2 } }));
-  readPages(v, {}, [{ data: [runCreated(), runStarted()], inBandCount: 2, maxEvents: 100 }]);
+  readPages(v, {}, [{ data: [runCreated(), runStarted()], seqInBand: 2, maxEvents: 100 }]);
   await maxEventsFailure(v, 2, 2, false, 2);
   v.write(`${MAX_SOURCE}; ${GW} sdk_budget_test.go TestSDKMaxEventsExceededNamesTheLimit, budget_test.go TestMaxEventsForTakesTheWorldsLimitTheEnvironmentAndTheOverride`);
 }
 {
   const v = new Vector('orchestrator-max-events-noop', 'the ceiling does not count noop events', deliveryStart());
-  readPages(v, {}, [{ data: [runCreated(), runStarted(), event('noop', undefined, T0 + 60)], inBandCount: 3, maxEvents: 3 }]);
+  readPages(v, {}, [{ data: [runCreated(), runStarted(), event('noop', undefined, T0 + 60)], seqInBand: 3, maxEvents: 3 }]);
   v.expect(activation());
   completeRun(v, 3, 3);
   v.write(`${MAX_SOURCE} (countWorkflowEvents)`);
 }
 {
   const v = new Vector('orchestrator-max-events-stopped', 'a log read stops at the ceiling, and the run fails on what it holds', deliveryStart());
-  readPages(v, {}, [{ data: [runCreated(), runStarted()], cursor: 'p1', inBandCount: 2, maxEvents: 2 }]);
+  readPages(v, {}, [{ data: [runCreated(), runStarted()], cursor: 'p1', seqInBand: 2, maxEvents: 2 }]);
   await maxEventsFailure(v, 2, 2, true, 2);
   v.write(`${MAX_SOURCE}; ${GW} sdk_budget_test.go TestSDKMaxEventsExceededSaysTheCountIsALowerBound`);
 }
 {
   const v = new Vector('orchestrator-max-events-started', 'the ceiling a run_started write reports applies to the replay that follows', deliveryStart());
-  readPages(v, { status: 'pending' }, [{ data: [runCreated()], inBandCount: 1 }]);
+  readPages(v, { status: 'pending' }, [{ data: [runCreated()], seqInBand: 1 }]);
   const started = newEvent('run_started', undefined, undefined, NOW);
   const [c] = v.effects(call.create(started, 1, 1));
-  v.reply(c, ok({ event: { event: event('run_started', undefined, NOW), inBandCount: 2, maxEvents: 2 } }));
+  v.reply(c, ok({ event: { event: event('run_started', undefined, NOW), allocated: 1, maxEvents: 2 } }));
   await maxEventsFailure(v, 2, 2, false, 2);
   v.write(`${MAX_SOURCE}; world events.d.ts > EventResult.maxEvents`);
 }
@@ -1238,7 +1238,7 @@ const readLate = (v, at, events) => {
   v.reply(get, ok({ run: run() }));
   const [list, k] = v.effects(call.list(), call.key());
   v.now = at;
-  v.reply(list, ok({ events: eventsPage({ data: events, inBandCount: 2 }) })).reply(k, ok({ encryptionKey: null }));
+  v.reply(list, ok({ events: eventsPage({ data: events, seqInBand: 2 }) })).reply(k, ok({ encryptionKey: null }));
 };
 {
   const v = new Vector('orchestrator-replay-timeout-retry', 'a delivery that spends its replay budget is delivered again while retries remain', deliveryStart({ meta: { messageId: MSG, attempt: 3, deliveryCount: 3 } }));
@@ -1252,7 +1252,7 @@ const readLate = (v, at, events) => {
   const error = await runError(new errs.FatalError(errs.formatErrorMessageWithDetails('Workflow replay exceeded maximum duration (240s) after 4 attempts', { hint: `Replay time grows with the size of the event log. ${errs.QUICKJS_SNAPSHOT_REMEDIATION}`, slug: 'replay-timeout' })));
   const end = newEvent('run_failed', { error, errorCode: 'REPLAY_TIMEOUT' }, undefined, v.now);
   const [c] = v.effects(call.create(end, 2, 2));
-  v.reply(c, eventResult(event('run_failed', end.data, v.now), 3));
+  v.reply(c, eventResult(event('run_failed', end.data, v.now)));
   v.done({ type: 'ack' }).write(`${BUDGET_SOURCE}; ${GW} runtime_test.go TestFlowThatReplaysPastItsBudgetIsRetriedAndThenFailsItsRun`);
 }
 {
@@ -1264,19 +1264,19 @@ const readLate = (v, at, events) => {
   v.yield({ type: 'blocked' });
   const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s, v.now);
   const [b] = v.effects(call.batch([started], 2, 2));
-  v.reply(b, batchResult([inlineStarted(s, v.now)], 3));
+  v.reply(b, batchResult([inlineStarted(s, v.now)]));
   v.expect(runStep(s, 1, v.now));
   v.now = NOW + 320_000;
   stepOutcome(v, { type: 'completed', output: b64('[9]') });
   const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s, v.now);
-  const [c] = v.effects({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBandCount: 3 } } });
-  v.reply(c, eventResult(event('step_completed', done.data, v.now, s), 4));
+  const [c] = v.effects({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
+  v.reply(c, eventResult(event('step_completed', done.data, v.now, s)));
   v.expect(activation({ type: 'resolveStep', at: v.now, stepId: s, result: { ok: b64('[9]') } }));
   v.command(schedule(), scheduled(s));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
   const [e] = v.effects(call.create(end, 4, 4));
-  v.reply(e, eventResult(event('run_completed', end.data, v.now), 5));
+  v.reply(e, eventResult(event('run_completed', end.data, v.now)));
   v.done({ type: 'ack' }).write(`${BUDGET_SOURCE} (pause, resume); runtime/constants.js > getReplayTimeoutMs; ${GW} budget_test.go TestReplayBudgetLeavesOutTheTimeItIsPaused`);
 }
 
@@ -1307,7 +1307,7 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   v.command(setAttrs(changes), { type: 'attributesScheduled', attributesId: a });
   v.yield({ type: 'blocked' });
   const [b] = v.effects(call.batch([newEvent('attr_set', attrData(changes), a)], 2, 2));
-  v.reply(b, batchResult([event('attr_set', attrData(changes), NOW, a)], 3));
+  v.reply(b, batchResult([event('attr_set', attrData(changes), NOW, a)]));
   v.expect(activation({ type: 'attributesSet', attributesId: a }));
   v.command(setAttrs(changes), { type: 'attributesScheduled', attributesId: a });
   completeRun(v, 3, 3);
@@ -1367,10 +1367,10 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   v.command(setAttrs(changes), { type: 'attributesScheduled', attributesId: a });
   v.yield({ type: 'completed', output: b64('[1]') });
   const [b] = v.effects(call.batch([newEvent('attr_set', attrData(changes), a)], 2, 2));
-  v.reply(b, batchResult([event('attr_set', attrData(changes), NOW, a)], 3));
+  v.reply(b, batchResult([event('attr_set', attrData(changes), NOW, a)]));
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 3, 3));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 4));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${ATTR_SOURCE}; runtime/spec9/suspension-handler.js (terminal drain)`);
 }
 
@@ -1404,10 +1404,10 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
 console.log('step ids', ids.slice(0, 2), 'key', stepDispatchIdempotencyKey(ids[0], STEP));
 
 // Fails the run with `error`, as the SDK's failRun writes it.
-async function failWith(v, error, eventCount, inBandCount, errorCode = 'USER_ERROR') {
+async function failWith(v, error, eventCount, seqInBand, errorCode = 'USER_ERROR') {
   const end = newEvent('run_failed', { error: await runError(error), errorCode });
-  const [c] = v.effects(call.create(end, eventCount, inBandCount));
-  v.reply(c, eventResult(event('run_failed', end.data, NOW), inBandCount + 1));
+  const [c] = v.effects(call.create(end, eventCount, seqInBand));
+  v.reply(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' });
 }
 const worldErr = (code, message, sentinel) => ({ err: { code, message, ...(sentinel ? { sentinel } : {}) } });
@@ -1492,13 +1492,13 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   });
   const inBand = 2 + 2 * STEPS;
   const v = new Vector('orchestrator-replay', `an orchestrator that replays ${log.length} events and completes its run`, deliveryStart());
-  read(v, { inBandCount: inBand }, log, inBand);
+  read(v, {}, log, inBand);
   v.expect(activation(...jobs));
   for (const id of stepIds) v.command(schedule(), scheduled(id));
   v.yield({ type: 'completed', output: b64(`[${STEPS}]`) });
   const end = newEvent('run_completed', { output: b64(`devl[${STEPS}]`) });
   const [c] = v.effects(call.create(end, log.length, inBand));
-  v.reply(c, eventResult({ ...ev('run_completed', end.data, NOW) }, inBand + 1));
+  v.reply(c, eventResult({ ...ev('run_completed', end.data, NOW) }));
   v.done({ type: 'ack' });
   writeFileSync(`${OUT}/../bench/orchestrator-replay.json`, JSON.stringify({ name: v.name, source: `${SPEC9} > runWorkflowDelivery`, kind: 'delivery', start: v.start, script: v.script }) + '\n');
 }
@@ -1543,20 +1543,20 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
 // A refused run_started.
 {
   const v = new Vector('orchestrator-start-ended', 'a run_started refused because the run ended is acknowledged', deliveryStart());
-  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.effects(call.create(newEvent('run_started'), 1, 1));
   v.reply(s, err('run_expired', 'run expired'));
   v.done({ type: 'ack' }).write(`${SPEC9} > run_started (RunExpiredError)`);
 }
 {
   const v = new Vector('orchestrator-start-already-started', 'a run_started refused because another delivery started the run reads the run again', deliveryStart());
-  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.effects(call.create(newEvent('run_started'), 1, 1));
   v.reply(s, err('run_already_started', 'run already started'));
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run() }));
   const [list] = v.effects(call.list());
-  v.reply(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], inBandCount: 2 }) }));
+  v.reply(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], seqInBand: 2 }) }));
   v.expect(activation());
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${SPEC9} > run_started (isRunAlreadyStartedError, restartInPlace); errors isRunAlreadyStartedError`);
@@ -1655,8 +1655,8 @@ const HOOK_INPUT_SOURCE = `${SPEC9} > orchestrate (legacy lazy hook resume); @wo
 const RESUME_ID = '01JQ8Z5K9M4N5P6Q7R8S9T0RES';
 const resumeInput = (h, t) => ({ resumeId: RESUME_ID, hookId: h, token: t, payload: b64('devl[5]'), payloadDigest: 'd5' });
 const resumeEvent = (h, t) => newEvent('hook_received', { payload: b64('devl[5]'), token: t }, h, decodeTime(RESUME_ID));
-const resumeCall = (h, t, eventCount, inBandCount) => {
-  const c = call.create(resumeEvent(h, t), eventCount, inBandCount);
+const resumeCall = (h, t, eventCount, seqInBand) => {
+  const c = call.create(resumeEvent(h, t), eventCount, seqInBand);
   Object.assign(c.input.options, { resumeId: RESUME_ID, resumePayloadDigest: 'd5' });
   return c;
 };
@@ -1665,7 +1665,7 @@ const resumeCall = (h, t, eventCount, inBandCount) => {
   const v = new Vector('orchestrator-hook-input', "a resume carried on the message is recorded before the replay, at its resume ID's time", deliveryStart({ message: { hookInput: resumeInput(h, t) } }));
   read(v, {}, [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })], 3);
   const [c] = v.effects(resumeCall(h, t, 3, 3));
-  v.reply(c, eventResult({ ...hookReceived(h, t, '[5]', NOW), resumeId: RESUME_ID }, 4));
+  v.reply(c, eventResult({ ...hookReceived(h, t, '[5]', NOW), resumeId: RESUME_ID }));
   v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW, hookId: h, payload: b64('[5]') }));
   v.command(createHook(), hookCreated(h, t));
   completeRun(v, 4, 4);
@@ -1683,9 +1683,9 @@ const resumeCall = (h, t, eventCount, inBandCount) => {
 {
   const [[h, t]] = drawsOf('hook');
   const v = new Vector('orchestrator-hook-input-gone', 'a resume carried on the message is recorded once the run starts, and a refusal with hook_not_found ends the delivery', deliveryStart({ message: { hookInput: resumeInput(h, t) } }));
-  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.effects(call.create(newEvent('run_started'), 1, 1));
-  v.reply(s, eventResult(runStarted(), 2));
+  v.reply(s, eventResult(runStarted()));
   const [c] = v.effects(resumeCall(h, t, 2, 2));
   v.reply(c, worldErr('not_found', 'hook not found', 'hook_not_found'));
   v.done({ type: 'ack' }).write(`${HOOK_INPUT_SOURCE} (HookNotFoundError)`);
@@ -1751,9 +1751,9 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   const [s] = idsOf('step');
   const attributes = { $rootRunId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0ROOT' };
   const v = new Vector('orchestrator-step-run-context', "a step message carries its run's identity, as the run's start returned it", deliveryStart());
-  read(v, { status: 'pending', inBandCount: 1, attributes }, [runCreated()], 1);
+  read(v, { status: 'pending', attributes }, [runCreated()], 1);
   const [c] = v.effects(call.create(newEvent('run_started'), 1, 1));
-  v.reply(c, ok({ event: { event: runStarted(), inBandCount: 2, run: run({ attributes, startedAt: NOW }) } }));
+  v.reply(c, ok({ event: { event: runStarted(), allocated: 1, run: run({ attributes, startedAt: NOW }) } }));
   runStartedAt = NOW;
   rootRunId = attributes.$rootRunId;
   v.expect(activation());
@@ -1794,7 +1794,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     v.yield({ type: 'completed', output: b64('[1]') });
     const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [c] = v.effects(call.create(end, 2, 2));
-    v.reply(c, eventResult(event('run_completed', end.data, NOW), 3));
+    v.reply(c, eventResult(event('run_completed', end.data, NOW)));
     v.expect({ type: 'done', outcome: { type: 'ack' }, notifyParent: notice('completed') }).write(SOURCE);
   }
   {
@@ -1805,7 +1805,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     v.yield({ type: 'failed', error: b64(thrown) });
     const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' });
     const [c] = v.effects(call.create(end, 2, 2));
-    v.reply(c, eventResult(event('run_failed', end.data, NOW), 3));
+    v.reply(c, eventResult(event('run_failed', end.data, NOW)));
     v.expect({ type: 'done', outcome: { type: 'ack' }, notifyParent: notice('failed') }).write(SOURCE);
   }
   {
@@ -1825,7 +1825,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     v.yield({ type: 'completed', output: b64('[1]') });
     const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [c] = v.effects(call.create(end, 2, 2));
-    v.reply(c, eventResult(event('run_completed', end.data, NOW), 3));
+    v.reply(c, eventResult(event('run_completed', end.data, NOW)));
     v.done({ type: 'ack' }).write('runtime/child-run-completion-notify.js > completionParentRunId');
   }
 }
@@ -1848,7 +1848,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   v.yield({ type: 'completed', output: b64('[3]') });
   const end = newEvent('run_completed', { output: b64('devl[3]') });
   const [c] = v.effects(call.create(end, 6, 6));
-  v.reply(c, eventResult({ ...event('run_completed', end.data, NOW), eventId: slotId(7) }, 7));
+  v.reply(c, eventResult({ ...event('run_completed', end.data, NOW), eventId: slotId(7) }));
   v.done({ type: 'ack' }).write('runtime/spec9/consumption-order.js > consumptionOrder');
 }
 
@@ -1865,7 +1865,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   v.yield({ type: 'completed', output: b64('[42]') });
   const end = newEvent('run_completed', { output: b64('devl[42]') });
   const [c] = v.effects(call.create(end, 6, 5));
-  v.reply(c, eventResult(event('run_completed', end.data, NOW), 6));
+  v.reply(c, eventResult(event('run_completed', end.data, NOW)));
   v.done({ type: 'ack' }).write('workflow.js (attr_set of a step writer is consumed); runtime/quickjs-runtime.js > checkReplayClaim');
 }
 
@@ -1890,7 +1890,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
-  v.reply(c, eventResult(event('rate_acquired', { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR }, NOW, r), 3));
+  v.reply(c, eventResult(event('rate_acquired', { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR }, NOW, r)));
   v.expect(activation11({ type: 'rateAcquired', at: NOW, rateId: r }));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   completeRun(v, 3, 3);
@@ -1907,7 +1907,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
-  v.reply(c, eventResult(event('rate_created', { ...rateData, acquireAt }, NOW, r), 3));
+  v.reply(c, eventResult(event('rate_created', { ...rateData, acquireAt }, NOW, r)));
   queued(v, v.effects(timer(r, acquireAt, { notBefore: acquireAt - 5_000 })));
   v.done({ type: 'ack' }).write(`${LOCK_SOURCE}; runtime/spec9/wait-timer.js > waitTimerDelaySeconds`);
 }
@@ -1921,7 +1921,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
     deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: r, attempt: 0 } } }));
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
   const [c] = v.effects(call.create(callEvent('rate_acquired', { createdSlot: 3 }, r, 10), 3, 3));
-  v.reply(c, eventResult(event('rate_acquired', { createdSlot: 3 }, NOW, r), 4));
+  v.reply(c, eventResult(event('rate_acquired', { createdSlot: 3 }, NOW, r)));
   v.expect(activation11({ type: 'rateAcquired', at: NOW, rateId: r }));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   completeRun(v, 4, 4);
@@ -1938,7 +1938,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
   const acquireAt = NOW + 2 * HOUR;
-  v.reply(c, eventResult(event('rate_failed', { key: 'api', limit: 5, periodMs: 60_000, reason: 'max_wait', acquireAt }, NOW, r), 3));
+  v.reply(c, eventResult(event('rate_failed', { key: 'api', limit: 5, periodMs: 60_000, reason: 'max_wait', acquireAt }, NOW, r)));
   v.expect(activation11({ type: 'rateFailed', at: NOW, rateId: r, acquireAt }));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   completeRun(v, 3, 3);
@@ -1956,13 +1956,13 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('lock_created', lockData, l, 11), 2, 2));
-  v.reply(c, eventResult({ ...event('lock_acquired', { key: 'db', fencingToken: 7, leaseExpiresAt: lease }, NOW, l), eventId: slotOf(3) }, 3));
+  v.reply(c, eventResult({ ...event('lock_acquired', { key: 'db', fencingToken: 7, leaseExpiresAt: lease }, NOW, l), eventId: slotOf(3) }));
   v.expect(activation11({ type: 'lockAcquired', at: NOW, lockId: l, fencingToken: 7, leaseExpiresAt: lease }));
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.command({ type: 'releaseLock', lockId: l }, { type: 'ok' });
   v.yield({ type: 'blocked' });
   const [d] = v.effects(call.create(callEvent('lock_released', { fencingToken: 7, acquiredSlot: 3 }, l, 11), 3, 3));
-  v.reply(d, ok({ event: { event: event('lock_released', { fencingToken: 7, acquiredSlot: 3, released: true, leaseExpired: false }, NOW, l), inBandCount: 4,
+  v.reply(d, ok({ event: { event: event('lock_released', { fencingToken: 7, acquiredSlot: 3, released: true, leaseExpired: false }, NOW, l), allocated: 1,
     lockHandoffs: [{ runId: other, correlationId: 'lock_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ', fencingToken: 8, workflowName: WORKFLOW }] } }));
   v.expect(activation11(
     { type: 'lockAcquired', at: NOW, lockId: l, fencingToken: 7, leaseExpiresAt: lease },
@@ -1973,7 +1973,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.effects(call.create(end, 4, 4));
-  v.reply(e, eventResult(event('run_completed', end.data, NOW), 5));
+  v.reply(e, eventResult(event('run_completed', end.data, NOW)));
   const [w] = v.effects(queueCall({ runId: other, runSpecVersion: 11 }, { specVersion: 11 }));
   v.reply(w, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${LOCK_SOURCE} > lockHandoffs`);
@@ -2078,7 +2078,7 @@ for (const [file, name, armResult, outcome] of [
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('lock_created', { ...lockData, lockTicks: true }, l, 11), 2, 2));
-  v.reply(c, ok({ event: { event: event('lock_created', { ...lockData, lockTicks: true }, NOW, l), inBandCount: 3, lockTick: tick } }));
+  v.reply(c, ok({ event: { event: event('lock_created', { ...lockData, lockTicks: true }, NOW, l), allocated: 1, lockTick: tick } }));
   const [a] = v.effects(tickArm(tick.id, tick.at));
   v.reply(a, armResult);
   v.done(outcome).write(TICK_SOURCE);
@@ -2138,16 +2138,16 @@ const tickDelivery = (fields = {}) => ({
 
 // In-delivery waits for rate limit slots.
 const RATE_WAIT_SOURCE = `${SPEC9} > waitForNearRateSlot; runtime/spec9/live-feed.js (DEFAULT_ORCHESTRATOR_RATE_WAIT_MS, RATE_SLOT_MARGIN_MS)`;
-const endRun = (v, eventCount, inBandCount, at) => {
+const endRun = (v, eventCount, seqInBand, at) => {
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, at);
-  const [c] = v.effects(call.create(end, eventCount, inBandCount));
-  v.reply(c, eventResult(event('run_completed', end.data, at), inBandCount + 1));
+  const [c] = v.effects(call.create(end, eventCount, seqInBand));
+  v.reply(c, eventResult(event('run_completed', end.data, at)));
   v.done({ type: 'ack' });
 };
 const claimed = (v, r, at, eventCount) => {
   const [c] = v.effects(call.create(callEvent('rate_acquired', { createdSlot: 3 }, r, 10, at), eventCount, eventCount));
-  v.reply(c, eventResult({ ...event('rate_acquired', { createdSlot: 3 }, at, r), eventId: slotOf(eventCount + 1) }, eventCount + 1));
+  v.reply(c, eventResult({ ...event('rate_acquired', { createdSlot: 3 }, at, r), eventId: slotOf(eventCount + 1) }));
   v.expect(activation11({ type: 'rateAcquired', at, rateId: r }));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   endRun(v, eventCount + 1, eventCount + 1, at);
@@ -2161,7 +2161,7 @@ const claimed = (v, r, at, eventCount) => {
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
-  v.reply(c, eventResult({ ...event('rate_created', { ...rateData, acquireAt }, NOW, r), eventId: slotOf(3) }, 3));
+  v.reply(c, eventResult({ ...event('rate_created', { ...rateData, acquireAt }, NOW, r), eventId: slotOf(3) }));
   queued(v, v.effects(timer(r, acquireAt)));
   v.wait(acquireAt + 15);
   v.woke(acquireAt + 15);
@@ -2208,7 +2208,7 @@ const claimed = (v, r, at, eventCount) => {
   v.wait(resumeAt);
   v.woke(resumeAt);
   const [c] = v.effects(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
-  v.reply(c, eventResult({ ...waitCompleted(w, resumeAt, resumeAt), eventId: slotOf(5) }, 5));
+  v.reply(c, eventResult({ ...waitCompleted(w, resumeAt, resumeAt), eventId: slotOf(5) }));
   v.expect(activation11({ type: 'fireWait', at: resumeAt, waitId: w }));
   v.command(sleep(resumeAt), waitScheduled(w));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
@@ -2265,7 +2265,7 @@ const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', m
   const [get] = v.effects(call.runsGet());
   v.reply(get, notFound());
   const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 0, 1));
-  v.reply(s, eventResult(runStarted(), 2));
+  v.reply(s, eventResult(runStarted()));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
   v.yield({ type: 'blocked' });
@@ -2274,9 +2274,9 @@ const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', m
 {
   const input = runInput();
   const v = new Vector('orchestrator-resilient-start-run-data', "a pending run's run_started carries the creation data of the run's first message", deliveryStart({ message: { runInput: input } }));
-  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1));
-  v.reply(s, eventResult(runStarted(), 2));
+  v.reply(s, eventResult(runStarted()));
   v.expect(activation());
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${SPEC9} > runStartedRequest`);
@@ -2315,9 +2315,9 @@ for (const [file, name, environment, creator] of [
 ]) {
   const input = runInput({ environment: creator });
   const v = new Vector(file, name, deliveryStart({ ...(environment ? { environment } : {}), message: { runInput: input } }));
-  read(v, { status: 'pending', inBandCount: 1 }, [runCreated()], 1);
+  read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1));
-  v.reply(s, eventResult(runStarted(), 2));
+  v.reply(s, eventResult(runStarted()));
   v.expect(activation());
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
@@ -2346,7 +2346,7 @@ const argumentsError = async () => {
   const created = newEvent('step_created', { stepName: STEP, workflowName: WORKFLOW, input: placeholderInput, inline: true, creatorMessageId: MSG }, s);
   const failed = newEvent('step_failed', { stepName: STEP, attempt: 1, error: b64('devl' + error) }, s);
   const [b] = v.effects(call.batch([created, failed], 2, 2));
-  v.reply(b, batchResult([event('step_created', created.data, NOW, s), event('step_failed', failed.data, NOW, s)], 3));
+  v.reply(b, batchResult([event('step_created', created.data, NOW, s), event('step_failed', failed.data, NOW, s)]));
   v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(error) } }));
   v.command(schedule(), scheduled(s));
   completeRun(v, 4, 4);

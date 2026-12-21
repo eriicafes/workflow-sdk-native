@@ -51,7 +51,7 @@ test("shapes hooks, runs and steps so the SDK's schemas accept them", async () =
 			case "hooks.get":
 				// A hook as a server may encode one: no owner, and null or empty
 				// for what it does not have.
-				return { runId: "wrun_01", resumeContext: { deploymentId: "dpl_1", workflowName: "app.Report", encryptionPublicKey: "", runSpecVersion: 9 }, hookId: "hook_01", token: "tok", metadata: null, isWebhook: false, tokenRetentionUntil: null, claimedFrom: null, specVersion: 9, resumeDedup: false, createdAt: now };
+				return { runId: "wrun_01", resumeContext: { deploymentId: "dpl_1", workflowName: "app.Report", encryptionPublicKey: "", runSpecVersion: 9 }, hookId: "hook_01", token: "tok", metadata: null, isWebhook: false, tokenRetentionUntil: null, claimedFrom: null, specVersion: 9, createdAt: now };
 			case "runs.get":
 				return { runId: "wrun_01", workflowName: "app.Report", status: "running", input: null, output: null, error: null, errorCode: "", attributes: {}, deploymentId: "dpl_1", specVersion: 9, createdAt: now, updatedAt: now, startedAt: now, completedAt: null };
 			default:

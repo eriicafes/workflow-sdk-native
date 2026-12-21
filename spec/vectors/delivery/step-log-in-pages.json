@@ -59,7 +59,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "running",
-                "inBandCount": 3,
                 "specVersion": 9,
                 "createdAt": 1742984105076,
                 "updatedAt": 1742984105076
@@ -229,8 +228,7 @@
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "createdAt": 1742984105176,
                   "specVersion": 9
-                },
-                "inBandCount": 3
+                }
               }
             }
           }
@@ -285,8 +283,7 @@
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "createdAt": 1742984115081,
                   "specVersion": 9
-                },
-                "inBandCount": 3
+                }
               }
             }
           }
@@ -380,8 +377,7 @@
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "createdAt": 1742984115082,
                   "specVersion": 9
-                },
-                "inBandCount": 3
+                }
               }
             }
           }

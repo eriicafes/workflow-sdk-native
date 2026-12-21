@@ -36,13 +36,11 @@
               },
               "eventType": "run_created"
             },
-            "inBandCount": 1,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 1,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -67,13 +65,15 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 1
+            "inBand": true,
+            "expectedSeqInBand": 1
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "createdAt": 1742984105076,
               "eventId": "evnt_00000000000000000000000002",
@@ -82,13 +82,11 @@
               "data": null,
               "eventType": "run_started"
             },
-            "inBandCount": 2,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 2,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -117,13 +115,15 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "correlationId": "wait_1",
               "createdAt": 1742984105076,
@@ -135,7 +135,6 @@
               },
               "eventType": "wait_created"
             },
-            "inBandCount": 3,
             "wait": {
               "createdAt": 1742984105076,
               "resumeAt": 1742984106076,
@@ -165,7 +164,8 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 3
+            "inBand": true,
+            "expectedSeqInBand": 3
           }
         }
       },
@@ -216,13 +216,15 @@
             "occurredAt": 1742984106076
           },
           "options": {
-            "inBandCount": 3
+            "inBand": true,
+            "expectedSeqInBand": 3
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "correlationId": "wait_1",
               "createdAt": 1742984106076,
@@ -232,7 +234,6 @@
               "data": null,
               "eventType": "wait_completed"
             },
-            "inBandCount": 4,
             "wait": {
               "completedAt": 1742984106076,
               "createdAt": 1742984105076,
@@ -261,7 +262,8 @@
             "occurredAt": 1742984106076
           },
           "options": {
-            "inBandCount": 4
+            "inBand": true,
+            "expectedSeqInBand": 4
           }
         }
       },
@@ -288,7 +290,8 @@
             "occurredAt": 1742984106076
           },
           "options": {
-            "inBandCount": 4
+            "inBand": true,
+            "expectedSeqInBand": 4
           }
         }
       },

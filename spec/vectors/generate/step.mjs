@@ -27,7 +27,7 @@ const CREATED = T0 + 100;
 const NOW = T0 + 10_000;
 const INPUT = '[[1],100]';
 
-const run = (fields = {}) => ({ runId: RUN_ID, workflowName: WORKFLOW, status: 'running', inBandCount: 3, specVersion: 9, createdAt: T0, updatedAt: T0, ...fields });
+const run = (fields = {}) => ({ runId: RUN_ID, workflowName: WORKFLOW, status: 'running', specVersion: 9, createdAt: T0, updatedAt: T0, ...fields });
 let eventSeq = 0;
 const event = (eventType, data, createdAt, correlationId = STEP_ID) => ({
   runId: RUN_ID, eventId: `evnt_01JQ8Z5K3M00000000000000${String(++eventSeq).padStart(2, '0')}`,
@@ -74,11 +74,11 @@ const SDK_SOURCE = '@workflow/core 5.13.0 runtime/spec9/step-handler.js > handle
 
 // An `events.list` page: more follows while it has a cursor, and the log's
 // counts are its in-band count.
-const eventsPage = ({ data, cursor, inBandCount, maxEvents }) => ({
+const eventsPage = ({ data, cursor, seqInBand, maxEvents }) => ({
   data,
   ...(cursor ? { cursor } : {}),
   hasMore: Boolean(cursor),
-  ...(inBandCount !== undefined ? { snapshot: { eventCount: inBandCount, inBandCount } } : {}),
+  ...(seqInBand !== undefined ? { snapshot: { seq: seqInBand, seqInBand } } : {}),
   ...(maxEvents !== undefined ? { maxEvents } : {}),
 });
 
@@ -91,7 +91,7 @@ const call = {
   wake: () => queueCall({ runId: RUN_ID, runSpecVersion: 9 }, { specVersion: 9 }),
 };
 const ok = (value) => ({ ok: value });
-const eventResult = (e) => ok({ event: { event: e, inBandCount: 3 } });
+const eventResult = (e) => ok({ event: { event: e } });
 
 // Reads the run, then its log in one page.
 const readRunAndLog = (v, events) => {

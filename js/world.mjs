@@ -1,8 +1,7 @@
 // Answers the worker protocol's World calls with a Workflow SDK World
 // (`@workflow/world`'s `Storage`), converting between the protocol's types
 // and the World's: times as Unix milliseconds and `Date`s, event data as
-// `data` and `eventData`, the in-band fence as `inBandCount` and
-// `inBand`/`expectedSeqInBand`, and the World's errors as `WorldError`s.
+// `data` and `eventData`, and the World's errors as `WorldError`s.
 import { shapes } from "./shapes.mjs";
 
 /**
@@ -118,7 +117,7 @@ async function answer(world, { method, input }) {
   switch (method) {
     case "runs.get": {
       const run = await world.runs.get(input.runId, { resolveData: "all" });
-      return { run: toProtocol({ ...run, inBandCount: await inBandCount(world, input.runId) }, "Run") };
+      return { run: toProtocol(run, "Run") };
     }
     case "events.list": {
       const pagination = { sortOrder: "asc", ...input.pagination };
@@ -133,13 +132,13 @@ async function answer(world, { method, input }) {
       }
       const events = { data: data.map((event) => toProtocol(event, "Event")), hasMore: page.hasMore === true };
       if (page.cursor) events.cursor = page.cursor;
-      if (page.snapshot) events.snapshot = { eventCount: page.snapshot.seq, inBandCount: page.snapshot.seqInBand };
+      if (page.snapshot) events.snapshot = { seq: page.snapshot.seq, seqInBand: page.snapshot.seqInBand };
       if (typeof page.maxEvents === "number") events.maxEvents = page.maxEvents;
       return { events };
     }
     case "events.get": {
       const event = await world.events.get(input.runId, input.eventId, { resolveData: "all" });
-      return { event: { event: toProtocol(event, "Event"), inBandCount: await inBandCount(world, input.runId) } };
+      return { event: { event: toProtocol(event, "Event") } };
     }
     case "events.create": {
       const { data, ...rest } = toWorld(input.event, "NewEvent");
@@ -147,8 +146,7 @@ async function answer(world, { method, input }) {
       const { occurredAt, ...fields } = event;
       const opts = input.options ?? {};
       const params = { skipPreload: true };
-      const fenced = opts.inBandCount !== undefined && opts.inBandCount !== null;
-      if (fenced) Object.assign(params, { inBand: true, expectedSeqInBand: opts.inBandCount });
+      if (opts.inBand) Object.assign(params, { inBand: true, expectedSeqInBand: opts.expectedSeqInBand });
       if (occurredAt) params.occurredAt = occurredAt;
       if (opts.eventCount !== undefined && opts.eventCount !== null) params.eventCount = opts.eventCount;
       if (opts.resumeId) params.resumeId = opts.resumeId;
@@ -156,7 +154,7 @@ async function answer(world, { method, input }) {
       if (opts.afterStepBody) params.afterStepBody = true;
       if (opts.stepCreatedAt !== undefined && opts.stepCreatedAt !== null) params.stepCreatedAt = opts.stepCreatedAt;
       // An empty run ID asks the World to generate one for a run_created.
-      return { event: await create(world, input.runId || null, fields, params, fenced ? opts.inBandCount : undefined) };
+      return { event: await create(world, input.runId || null, fields, params) };
     }
     case "locks.tick": {
       // Only a World that runs lock ticks has `locks`.
@@ -172,7 +170,7 @@ async function answer(world, { method, input }) {
 }
 
 // Appends one event and answers its EventResult.
-async function create(world, runId, event, params, expected) {
+async function create(world, runId, event, params) {
   const result = await world.events.create(runId, event, params);
   if (!result.event) {
     // The SDK answers a run_started of a run already running with the run
@@ -182,22 +180,12 @@ async function create(world, runId, event, params, expected) {
       sentinel: "run_already_started",
     });
   }
-  const out = {
-    event: result.event,
-    inBandCount: expected !== undefined ? expected + 1 : await inBandCount(world, result.event.runId),
-  };
-  for (const key of ["step", "hook", "wait", "stepCreated", "maxEvents", "events", "lockHandoffs", "lockTick"]) {
+  const out = { event: result.event };
+  for (const key of ["run", "step", "hook", "wait", "stepCreated", "maxEvents", "allocated", "events", "lockHandoffs", "lockTick"]) {
     if (result[key] !== undefined) out[key] = result[key];
   }
-  if (result.run) out.run = { ...result.run, inBandCount: out.inBandCount };
-  if (result.events && result.hasMore) out.moreEvents = true;
+  if (result.events && result.hasMore) out.hasMore = true;
   return toProtocol(out, "EventResult");
-}
-
-// The run's in-band count, from the snapshot of a one-event read.
-async function inBandCount(world, runId) {
-  const page = await world.events.list({ runId, pagination: { sortOrder: "asc", limit: 1 }, resolveData: "none" });
-  return page.snapshot?.seqInBand ?? 0;
 }
 
 function unimplemented(message) {

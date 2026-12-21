@@ -36,13 +36,11 @@
               },
               "eventType": "run_created"
             },
-            "inBandCount": 1,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 1,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -68,7 +66,6 @@
             "attributes": {},
             "createdAt": 1742984105076,
             "deploymentId": "dpl_1",
-            "inBandCount": 1,
             "input": "ZGV2bFtbMV0sMTAwXQ==",
             "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
             "specVersion": 9,
@@ -92,13 +89,15 @@
             "occurredAt": 1742984105081
           },
           "options": {
-            "inBandCount": 1
+            "inBand": true,
+            "expectedSeqInBand": 1
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "createdAt": 1742984105081,
               "eventId": "evnt_00000000000000000000000002",
@@ -107,13 +106,11 @@
               "data": null,
               "eventType": "run_started"
             },
-            "inBandCount": 2,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 2,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -141,13 +138,15 @@
             "occurredAt": 1742984105086
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "createdAt": 1742984105086,
               "eventId": "evnt_00000000000000000000000003",
@@ -158,14 +157,12 @@
               },
               "eventType": "run_completed"
             },
-            "inBandCount": 3,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "completedAt": 1742984105086,
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 3,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "output": "ZGV2bFs3XQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -194,7 +191,6 @@
             "completedAt": 1742984105086,
             "createdAt": 1742984105076,
             "deploymentId": "dpl_1",
-            "inBandCount": 3,
             "input": "ZGV2bFtbMV0sMTAwXQ==",
             "output": "ZGV2bFs3XQ==",
             "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -253,8 +249,8 @@
             "hasMore": false,
             "cursor": "2025-03-26T10:15:05.086Z|evnt_00000000000000000000000003",
             "snapshot": {
-              "eventCount": 3,
-              "inBandCount": 3
+              "seq": 3,
+              "seqInBand": 3
             }
           }
         }

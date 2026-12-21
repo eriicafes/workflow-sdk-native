@@ -66,7 +66,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "running",
-                "inBandCount": 2,
                 "specVersion": 9,
                 "createdAt": 1742984105076,
                 "updatedAt": 1742984105076
@@ -169,8 +168,8 @@
                 ],
                 "hasMore": false,
                 "snapshot": {
-                  "eventCount": 5,
-                  "inBandCount": 5
+                  "seq": 5,
+                  "seqInBand": 5
                 }
               }
             }

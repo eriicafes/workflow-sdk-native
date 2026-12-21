@@ -243,8 +243,8 @@ writer.
    second copy of it. The check is skipped when either environment is
    unknown, as the SDK's runtime skips it (`refuseCrossEnvironmentDelivery`).
 2. Read the whole log and the run's key, the first page and the key
-   together. The first page's `snapshot.inBandCount` fences the
-   orchestrator's writes (the run's when the World gives none). The read
+   together. The first page's `snapshot.seqInBand` fences the
+   orchestrator's writes. The read
    stops early once it holds as many events as the run's ceiling (see Event
    ceiling).
 3. Check the run's deployment (see Deployment affinity), before the
@@ -308,8 +308,11 @@ writer.
    holds it or the run ended is left unrecorded. End with `Ack`, after
    waking the runs the write handed lock slots to.
 
-Every in-band write carries the fence and the log's length, and each event
-its `occurredAt`, the host's `now`. A write the World refuses during the
+Every in-band write carries `inBand`, the fence (`expectedSeqInBand`) and
+the log's length, and each event its `occurredAt`, the host's `now`. An
+accepted write advances the fence by the slots it allocated: the World's
+`allocated`, or, when it reports none, one for each written event the log did
+not hold before the write, as the SDK's in-band writer infers it. A write the World refuses during the
 replay (steps 6 to 9) ends the delivery as the SDK's replay does:
 
 - Another orchestrator wrote first (`in_band_superseded`): `Redeliver{after:

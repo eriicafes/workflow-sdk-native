@@ -370,8 +370,6 @@ pub enum Step<T = WorldResult> {
 pub struct Operation {
     config: Config,
     call: Call,
-    /// The answer waiting on the run's in-band count.
-    pending: Option<Pending>,
     /// Transient retries of a write.
     retries: u32,
     /// Retries of a read after a server failure or a lost connection.
@@ -381,9 +379,6 @@ pub struct Operation {
     /// When the call started.
     started: Timestamp,
 }
-
-/// Builds an answer once the run's in-band count is read.
-type Pending = Box<dyn FnOnce(u64) -> Result<WorldResult, WorldError> + Send>;
 
 enum Call {
     RunsGet(RunId),
@@ -411,8 +406,6 @@ enum Call {
 /// What a response came to.
 enum Handled {
     Done(Result<WorldResult, WorldError>),
-    /// Needs the run's in-band count.
-    Count(Pending),
     /// Send the call again at once.
     Resend,
     /// A failure the call may retry.
@@ -463,7 +456,6 @@ impl Operation {
         Self {
             config: config.clone(),
             call,
-            pending: None,
             retries: 0,
             read_retries: 0,
             throttled: 0,
@@ -488,8 +480,8 @@ impl Operation {
 
     /// Takes the outcome of the request the last step sent.
     pub fn receive(&mut self, now: Timestamp, outcome: impl Into<Outcome>) -> Step {
-        let handled = match (&self.pending, outcome.into()) {
-            (_, Outcome::Failed(failure)) => Handled::Fault(Fault {
+        let handled = match outcome.into() {
+            Outcome::Failed(failure) => Handled::Fault(Fault {
                 error: errors::failure(failure.kind, &failure.message),
                 status: None,
                 code: None,
@@ -497,16 +489,10 @@ impl Operation {
                 transient: failure.kind != FailureKind::Aborted,
                 agent: failure.kind == FailureKind::Transport,
             }),
-            (Some(_), Outcome::Response(response)) => self.count(now, &response),
-            (None, Outcome::Response(response)) => self.handle(now, &response),
+            Outcome::Response(response) => self.handle(now, &response),
         };
         match handled {
             Handled::Done(result) => Step::Done(result),
-            Handled::Count(pending) => {
-                self.pending = Some(pending);
-                self.read_retries = 0;
-                self.send(now)
-            }
             Handled::Resend => self.send(now),
             Handled::Fault(fault) => match self.decide(now, &fault) {
                 Some(wait) => Step::Sleep(Millis(wait)),
@@ -563,7 +549,7 @@ impl Operation {
                     headers.push(("Content-Type".into(), "application/octet-stream".into()))
                 }
                 (Method::Put, _) => headers.push(("X-Stream-Multi".into(), "true".into())),
-                (Method::Get, Call::RunsGet(_)) if self.pending.is_none() => {
+                (Method::Get, Call::RunsGet(_)) => {
                     headers.push(("Accept".into(), "application/cbor".into()))
                 }
                 _ => {}
@@ -576,15 +562,6 @@ impl Operation {
                 body,
             })
         };
-        if self.pending.is_some() {
-            // The run's in-band count, from the snapshot of a one-event read.
-            let run = self.run_id();
-            let url = format!(
-                "{base}/{read}/runs/{}/events?limit=1&sortOrder=asc&remoteRefBehavior=lazy",
-                component(run)
-            );
-            return request(Method::Get, url, Vec::new());
-        }
         match &self.call {
             Call::RunsGet(run) => request(
                 Method::Get,
@@ -659,7 +636,7 @@ impl Operation {
                     remote_ref_behavior: if resolve { "resolve" } else { "lazy" },
                     step_created_at: options.step_created_at,
                     max_slot: options.event_count,
-                    in_band: options.in_band_count,
+                    in_band: options.expected_seq_in_band.filter(|_| options.in_band),
                     resume_id: options.resume_id.clone().filter(|id| !id.is_empty()),
                     resume_payload_digest: options
                         .resume_payload_digest
@@ -699,7 +676,7 @@ impl Operation {
                         occurred_at: event.occurred_at.unwrap_or(now),
                         remote_ref_behavior: "lazy",
                         max_slot: input.event_count,
-                        in_band: input.in_band_count,
+                        in_band: input.expected_seq_in_band.filter(|_| input.in_band),
                         workflow_name: workflow_name.clone(),
                         ..Params::default()
                     };
@@ -754,11 +731,7 @@ impl Operation {
                     Ok(value) => normalize(value),
                     Err(error) => return Handled::Fault(parse_fault(error)),
                 };
-                Handled::Count(Box::new(move |count| {
-                    let mut run = value;
-                    set_field(&mut run, "inBandCount", Value::Integer(count.into()));
-                    entity(run, "run").map(|run| WorldResult::Run(Box::new(run)))
-                }))
+                Handled::Done(entity(value, "run").map(|run| WorldResult::Run(Box::new(run))))
             }
             Call::List {
                 input,
@@ -795,12 +768,9 @@ impl Operation {
                 }
                 let snapshot = field(&end, "snapshot")
                     .and_then(|snapshot| {
-                        let event_count = uint(field(snapshot, "seq"))?;
-                        let in_band_count = uint(field(snapshot, "seqInBand"))?;
-                        (in_band_count <= event_count).then_some(EventLogSnapshot {
-                            event_count,
-                            in_band_count,
-                        })
+                        let seq = uint(field(snapshot, "seq"))?;
+                        let seq_in_band = uint(field(snapshot, "seqInBand"))?;
+                        (seq_in_band <= seq).then_some(EventLogSnapshot { seq, seq_in_band })
                     })
                     .or_else(|| client::snapshot_counts(response));
                 Handled::Done(Ok(WorldResult::Events(EventsPage {
@@ -837,15 +807,12 @@ impl Operation {
                     Err(error) => Err(errors::world_error("PARSE_ERROR", error)),
                 };
                 match event {
-                    Ok(event) => Handled::Count(Box::new(move |count| {
-                        Ok(WorldResult::Event(Box::new(result(event, count))))
-                    })),
+                    Ok(event) => Handled::Done(Ok(WorldResult::Event(Box::new(result(event))))),
                     Err(error) => Handled::Done(Err(error)),
                 }
             }
             Call::Create(input) => {
                 let requested = input.event.kind.event_type();
-                let in_band = input.options.in_band_count;
                 let body = match materialized(response) {
                     Ok(body) => body,
                     Err(error) => return Handled::Fault(parse_fault(error)),
@@ -869,12 +836,9 @@ impl Operation {
                         "run_started answered without its run's startedAt".into(),
                     )));
                 }
-                finish(in_band.map(|expected| expected + 1), move |count| {
-                    answer.build(count).map(|r| WorldResult::Event(Box::new(r)))
-                })
+                Handled::Done(answer.build().map(|r| WorldResult::Event(Box::new(r))))
             }
             Call::Batch(input) => {
-                let in_band = input.in_band_count;
                 let count = input.events.len();
                 let types: Vec<EventType> =
                     input.events.iter().map(|e| e.kind.event_type()).collect();
@@ -920,25 +884,17 @@ impl Operation {
                 };
                 let more = field(&body, "reportIncomplete") == Some(&Value::Bool(true))
                     || field(&body, "hasMore") == Some(&Value::Bool(true));
-                finish(in_band, move |count| {
-                    let mut slot = count;
-                    let results = results
-                        .into_iter()
-                        .map(|item| {
-                            let answer = item?;
-                            // Each event of a fenced batch takes the next slot.
-                            if in_band.is_some() {
-                                slot += 1;
-                            }
-                            answer.build(slot)
-                        })
-                        .collect();
-                    Ok(WorldResult::EventBatch(EventBatchResult {
-                        results,
-                        events: report,
-                        more_events: more,
-                    }))
-                })
+                let allocated = uint(field(&body, "allocated"));
+                let results = results
+                    .into_iter()
+                    .map(|item| item.and_then(Answer::build))
+                    .collect();
+                Handled::Done(Ok(WorldResult::EventBatch(EventBatchResult {
+                    results,
+                    events: report,
+                    has_more: more,
+                    allocated,
+                })))
             }
             Call::LockTick(tick) => {
                 let body = match body_value(response) {
@@ -967,21 +923,6 @@ impl Operation {
         }
     }
 
-    /// Reads the in-band count read.
-    fn count(&mut self, now: Timestamp, response: &Response) -> Handled {
-        if !(200..300).contains(&response.status) {
-            let refused = refusal(response, "v4 listEvents", now);
-            return Handled::Fault(self.refused(refused));
-        }
-        let snapshot = match read_frames(&response.body) {
-            Ok((_, Some(end))) => field(&end, "snapshot").and_then(|s| uint(field(s, "seqInBand"))),
-            _ => None,
-        };
-        let count = snapshot.or_else(|| snapshot_headers(response)).unwrap_or(0);
-        let pending = self.pending.take().expect("a count read is pending");
-        Handled::Done(pending(count))
-    }
-
     /// Maps a refused response, then the call's own remaps.
     fn refused(&self, refused: Refusal) -> Fault {
         let Refusal {
@@ -990,7 +931,7 @@ impl Operation {
             code,
             retry_after,
         } = refused;
-        if self.pending.is_none() {
+        {
             match &self.call {
                 Call::RunsGet(run) if status == 404 => error = errors::run_not_found(run.as_str()),
                 Call::Create(input)
@@ -1031,7 +972,7 @@ impl Operation {
             }
             let full_log =
                 matches!(&self.call, Call::List { input, .. } if input.pagination.limit.is_none());
-            if throttled && full_log && self.pending.is_none() {
+            if throttled && full_log {
                 return self.throttle(now, fault, 30_000);
             }
             return None;
@@ -1090,7 +1031,7 @@ impl Operation {
     fn retry_eligible(&self) -> bool {
         match &self.call {
             Call::Create(input) => {
-                if input.options.in_band_count.is_some() {
+                if input.options.in_band {
                     return false;
                 }
                 use EventType::*;
@@ -1114,7 +1055,7 @@ impl Operation {
                 }
             }
             Call::Batch(input) => {
-                input.in_band_count.is_none()
+                !input.in_band
                     && input.events.iter().all(|event| {
                         !matches!(
                             event.kind.event_type(),
@@ -1127,22 +1068,10 @@ impl Operation {
     }
 
     fn is_read(&self) -> bool {
-        self.pending.is_some()
-            || matches!(
-                self.call,
-                Call::RunsGet(_) | Call::List { .. } | Call::Get(..)
-            )
-    }
-
-    fn run_id(&self) -> &str {
-        match &self.call {
-            Call::RunsGet(run) | Call::Get(run, _) => run.as_str(),
-            Call::List { input, .. } => input.run_id.as_str(),
-            Call::Create(input) => input.run_id.as_str(),
-            Call::Batch(input) => input.run_id.as_str(),
-            Call::Stream { run_id, .. } => run_id.as_str(),
-            Call::LockTick(_) | Call::Unimplemented(_) => "",
-        }
+        matches!(
+            self.call,
+            Call::RunsGet(_) | Call::List { .. } | Call::Get(..)
+        )
     }
 
     fn operation_name(&self) -> &'static str {
@@ -1246,11 +1175,12 @@ fn stream_url(base: &str, run_id: &str, name: &str) -> String {
     )
 }
 
-/// An event write's answer before the run's in-band count is known.
+/// An event write's answer, before its entities are decoded.
 struct Answer {
     event: Event,
     events: Vec<Event>,
-    more_events: bool,
+    has_more: bool,
+    allocated: Option<u64>,
     run: Option<Value>,
     step: Option<Value>,
     hook: Option<Value>,
@@ -1262,39 +1192,21 @@ struct Answer {
 }
 
 impl Answer {
-    fn build(self, count: u64) -> Result<EventResult, WorldError> {
-        let run = match self.run {
-            Some(mut run) => {
-                set_field(&mut run, "inBandCount", Value::Integer(count.into()));
-                Some(entity(run, "run")?)
-            }
-            None => None,
-        };
+    fn build(self) -> Result<EventResult, WorldError> {
         Ok(EventResult {
             event: self.event,
             events: self.events,
-            more_events: self.more_events,
-            run,
+            has_more: self.has_more,
+            run: self.run.map(|run| entity(run, "run")).transpose()?,
             step: self.step.map(|step| entity(step, "step")).transpose()?,
             hook: self.hook.map(|hook| entity(hook, "hook")).transpose()?,
             wait: self.wait.map(|wait| entity(wait, "wait")).transpose()?,
             step_created: self.step_created,
-            in_band_count: count,
+            allocated: self.allocated,
             max_events: self.max_events,
             lock_handoffs: self.lock_handoffs,
             lock_tick: self.lock_tick,
         })
-    }
-}
-
-/// Answers now when the count is known, else after reading it.
-fn finish(
-    count: Option<u64>,
-    build: impl FnOnce(u64) -> Result<WorldResult, WorldError> + Send + 'static,
-) -> Handled {
-    match count {
-        Some(count) => Handled::Done(build(count)),
-        None => Handled::Count(Box::new(build)),
     }
 }
 
@@ -1314,7 +1226,8 @@ fn event_result(mut body: Value, requested: EventType) -> Result<Answer, WorldEr
     let events = events_of(field(&body, "events"))?;
     let has_more = field(&body, "hasMore") == Some(&Value::Bool(true));
     Ok(Answer {
-        more_events: field(&body, "reportIncomplete") == Some(&Value::Bool(true))
+        allocated: uint(field(&body, "allocated")),
+        has_more: field(&body, "reportIncomplete") == Some(&Value::Bool(true))
             || (field(&body, "events").is_some() && has_more),
         event,
         events,
@@ -1470,17 +1383,17 @@ fn entity<T: DeserializeOwned>(mut value: Value, what: &str) -> Result<T, WorldE
         .map_err(|error| schema(format!("invalid {what}: {error}")))
 }
 
-fn result(event: Event, count: u64) -> EventResult {
+fn result(event: Event) -> EventResult {
     EventResult {
         event,
         events: Vec::new(),
-        more_events: false,
+        has_more: false,
         run: None,
         step: None,
         hook: None,
         wait: None,
         step_created: false,
-        in_band_count: count,
+        allocated: None,
         max_events: None,
         lock_handoffs: Vec::new(),
         lock_tick: None,

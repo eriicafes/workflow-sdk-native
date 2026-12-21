@@ -60,7 +60,6 @@ const WIRE = [
         input: bytes('devl[[1]]'),
         output: bytes('devl[7]'),
         attributes: { Order_ID: '42' },
-        inBandCount: 3,
         specVersion: 9,
         createdAt: time('2025-03-26T10:15:05.076Z'),
         completedAt: time('2025-03-26T10:15:05.081Z'),
@@ -191,7 +190,7 @@ const ERRORS = [
   {
     file: 'error-in-band-superseded',
     name: 'an in-band write behind the log carries its counts and status 412',
-    error: { code: 'conflict', message: 'workflow: in-band write superseded', sentinel: 'in_band_superseded', details: { eventCount: 7, inBandCount: 4 } },
+    error: { code: 'conflict', message: 'workflow: in-band write superseded', sentinel: 'in_band_superseded', details: { seq: 7, seqInBand: 4 } },
     expect: { name: 'InBandSupersededError', code: 'conflict', status: 412, fields: { seq: 7, seqInBand: 4 } },
   },
   {

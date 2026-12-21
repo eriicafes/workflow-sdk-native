@@ -90,6 +90,18 @@ pub(crate) fn wait_completion_in_band_only() -> WorldError {
     )
 }
 
+/// The refusal of an in-band write without `expectedSeqInBand`.
+pub(crate) fn expected_seq_in_band_missing(run_id: &RunId) -> WorldError {
+    error(
+        WorldErrorCode::InvalidArgument,
+        "",
+        Some("WorkflowWorldError"),
+        format!(
+            "An in-band write to run {run_id} must carry a nonnegative integer expectedSeqInBand"
+        ),
+    )
+}
+
 /// A run_started of a running run, which the SDK answers with no event.
 pub(crate) fn run_already_started(run_id: &RunId) -> WorldError {
     error(

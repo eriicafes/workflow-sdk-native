@@ -64,7 +64,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "running",
-                "inBandCount": 2,
                 "specVersion": 9,
                 "createdAt": 1742984105076,
                 "updatedAt": 1742984105076
@@ -131,8 +130,8 @@
                 ],
                 "hasMore": false,
                 "snapshot": {
-                  "eventCount": 2,
-                  "inBandCount": 2
+                  "seq": 2,
+                  "seqInBand": 2
                 }
               }
             }
@@ -258,7 +257,8 @@
               "method": "events.createBatch",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "inBandCount": 2,
+                "inBand": true,
+                "expectedSeqInBand": 2,
                 "eventCount": 2,
                 "events": [
                   {
@@ -318,7 +318,7 @@
                         "createdAt": 1742984115076,
                         "specVersion": 9
                       },
-                      "inBandCount": 3
+                      "allocated": 1
                     }
                   },
                   {
@@ -335,7 +335,7 @@
                         "createdAt": 1742984115076,
                         "specVersion": 9
                       },
-                      "inBandCount": 4
+                      "allocated": 1
                     }
                   }
                 ]
@@ -398,7 +398,8 @@
                 },
                 "options": {
                   "eventCount": 4,
-                  "inBandCount": 4
+                  "inBand": true,
+                  "expectedSeqInBand": 4
                 }
               }
             }
@@ -426,7 +427,7 @@
                   "createdAt": 1742984120076,
                   "specVersion": 9
                 },
-                "inBandCount": 5
+                "allocated": 1
               }
             }
           }
@@ -510,7 +511,8 @@
                 },
                 "options": {
                   "eventCount": 5,
-                  "inBandCount": 5
+                  "inBand": true,
+                  "expectedSeqInBand": 5
                 }
               }
             }
@@ -537,7 +539,7 @@
                   "createdAt": 1742984120076,
                   "specVersion": 9
                 },
-                "inBandCount": 6
+                "allocated": 1
               }
             }
           }
@@ -590,7 +592,8 @@
                 },
                 "options": {
                   "eventCount": 6,
-                  "inBandCount": 6
+                  "inBand": true,
+                  "expectedSeqInBand": 6
                 }
               }
             }
@@ -620,7 +623,7 @@
                   "createdAt": 1742984115076,
                   "specVersion": 9
                 },
-                "inBandCount": 7
+                "allocated": 1
               }
             }
           }

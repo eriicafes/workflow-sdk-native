@@ -63,7 +63,7 @@ test("raises a throttled RPC failure as the SDK's ThrottleError", async () => {
 test("reports World failures as the SDK's error classes with their fields", async () => {
 	const failures: Record<string, Record<string, unknown>> = {
 		wrun_claimed: { code: "conflict", message: "taken", sentinel: "hook_force_claimed", details: { token: "tok", runId: "wrun_new", hookId: "hook_new" } },
-		wrun_fenced: { code: "conflict", message: "stale", sentinel: "in_band_superseded", details: { eventCount: 9, inBandCount: 4 } },
+		wrun_fenced: { code: "conflict", message: "stale", sentinel: "in_band_superseded", details: { seq: 9, seqInBand: 4 } },
 		wrun_conflict: { code: "conflict", message: "held", sentinel: "hook_conflict", conflictingRunId: "wrun_owner", details: { token: "tok", runId: "wrun_owner", start: false } },
 		wrun_step: { code: "not_found", message: "no step", sentinel: "step_not_found" },
 		wrun_chain: { code: "conflict", message: "chain", sentinel: "hook_conflict", also: [{ sentinel: "entity_conflict" }] },
@@ -89,7 +89,7 @@ test("reads the lock fields of a lock write's answer and refusal", async () => {
 		if (event.correlationId === "lock_refused") {
 			return rpcFailure({ code: "too_early", message: "waiting", sentinel: "too_early", details: { retryAt: at, lockTick: { id: "lt:1", at }, lockHandoffs: [handoff] } });
 		}
-		return { event: { runId: "wrun_01", eventId: "evnt_01", eventType: "lock_created", correlationId: "lock_02", createdAt: at, specVersion: 11 }, allocated: 1, inBandCount: 1, lockHandoffs: [handoff], lockTick: { id: "lt:1", at } };
+		return { event: { runId: "wrun_01", eventId: "evnt_01", eventType: "lock_created", correlationId: "lock_02", createdAt: at, specVersion: 11 }, allocated: 1, lockHandoffs: [handoff], lockTick: { id: "lt:1", at } };
 	});
 	const write = (correlationId: string) => world.events.create("wrun_01", { eventType: "lock_created", correlationId, eventData: { key: "k", concurrency: 1, leaseTtlMs: 60_000 } } as never);
 	await expect(write("lock_02")).resolves.toMatchObject({ lockHandoffs: [handoff], lockTick: { id: "lt:1", at: at.getTime() } });

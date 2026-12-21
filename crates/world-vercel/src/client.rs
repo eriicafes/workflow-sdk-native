@@ -83,22 +83,10 @@ enum Call {
         body: Option<Value>,
         read: Read,
     },
-    /// `runs.list`: the page, then each run's in-band count.
-    Runs {
-        path: String,
-        strip: bool,
-        listed: Option<ListedRuns>,
-    },
+    /// `runs.list`.
+    Runs { path: String, strip: bool },
     /// `events.list` and `events.listByCorrelationId`.
     Events(Box<EventsRead>),
-}
-
-/// A page of runs whose in-band counts are being read.
-struct ListedRuns {
-    runs: Vec<Value>,
-    cursor: Option<String>,
-    has_more: bool,
-    counted: Vec<Run>,
 }
 
 /// A read of event frames.
@@ -242,25 +230,10 @@ impl ClientOperation {
                 }
                 (*method, format!("{base}{path}"), bytes)
             }
-            Call::Runs { path, listed, .. } => match listed {
-                None => {
-                    headers.push(("Accept".into(), "application/cbor".into()));
-                    (Method::Get, format!("{base}{path}"), Vec::new())
-                }
-                Some(listed) => {
-                    // The next run's in-band count, from the snapshot of a
-                    // one-event read.
-                    let run = field(&listed.runs[listed.counted.len()], "runId")
-                        .and_then(Value::as_text)
-                        .unwrap_or_default();
-                    let url = format!(
-                        "{base}/{}/runs/{}/events?limit=1&sortOrder=asc&remoteRefBehavior=lazy",
-                        Config::route(self.config.spec_version),
-                        component(run)
-                    );
-                    (Method::Get, url, Vec::new())
-                }
-            },
+            Call::Runs { path, .. } => {
+                headers.push(("Accept".into(), "application/cbor".into()));
+                (Method::Get, format!("{base}{path}"), Vec::new())
+            }
             Call::Events(read) => {
                 let cursor = read
                     .resumed
@@ -305,10 +278,7 @@ impl ClientOperation {
                     Err(error) => Handled::Done(Err(error)),
                 }
             }
-            Call::Runs {
-                listed: listed @ None,
-                ..
-            } => {
+            Call::Runs { strip, .. } => {
                 if !ok {
                     return Handled::Fault(fault(response, "GET /v2/runs", now));
                 }
@@ -320,48 +290,21 @@ impl ClientOperation {
                     Ok(parts) => parts,
                     Err(error) => return Handled::Done(Err(error)),
                 };
-                if runs.is_empty() {
-                    return Handled::Done(Ok(ClientResult::Runs(Page {
-                        data: Vec::new(),
-                        cursor,
-                        has_more,
-                        page_info: None,
-                    })));
-                }
-                *listed = Some(ListedRuns {
-                    runs,
-                    cursor,
-                    has_more,
-                    counted: Vec::new(),
-                });
-                Handled::Next
-            }
-            Call::Runs {
-                strip,
-                listed: Some(listed),
-                ..
-            } => {
-                if !ok {
-                    return Handled::Fault(fault(response, "v4 listEvents", now));
-                }
-                let count = in_band_count(response);
-                let mut run = normalize(listed.runs[listed.counted.len()].clone());
-                set_field(&mut run, "inBandCount", Value::Integer(count.into()));
-                let mut run: Run = match entity(run, "run") {
-                    Ok(run) => run,
-                    Err(error) => return Handled::Done(Err(error)),
-                };
-                if *strip {
-                    run.strip_data();
-                }
-                listed.counted.push(run);
-                if listed.counted.len() < listed.runs.len() {
-                    return Handled::Next;
+                let mut data = Vec::with_capacity(runs.len());
+                for run in runs {
+                    let mut run: Run = match entity(normalize(run), "run") {
+                        Ok(run) => run,
+                        Err(error) => return Handled::Done(Err(error)),
+                    };
+                    if *strip {
+                        run.strip_data();
+                    }
+                    data.push(run);
                 }
                 Handled::Done(Ok(ClientResult::Runs(Page {
-                    data: std::mem::take(&mut listed.counted),
-                    cursor: listed.cursor.take(),
-                    has_more: listed.has_more,
+                    data,
+                    cursor,
+                    has_more,
                     page_info: None,
                 })))
             }
@@ -457,7 +400,6 @@ fn prepare(call: ClientCall) -> Result<Call, WorldError> {
             Call::Runs {
                 path: format!("/v2/runs{}", query.string()),
                 strip: input.resolve_data.is_none(),
-                listed: None,
             }
         }
         ClientCall::RunsSetAttributes(input) => {
@@ -924,21 +866,9 @@ fn read_events(read: &mut EventsRead, operation: &str, response: &Response) -> H
 pub(crate) fn snapshot_counts(
     response: &Response,
 ) -> Option<workflow_native_protocol::world::EventLogSnapshot> {
-    let in_band_count = snapshot_headers(response)?;
-    let event_count = response.header("x-wf-snapshot-seq")?.parse().ok()?;
-    Some(workflow_native_protocol::world::EventLogSnapshot {
-        event_count,
-        in_band_count,
-    })
-}
-
-/// A run's in-band count from a one-event read, 0 when it reports none.
-fn in_band_count(response: &Response) -> u64 {
-    let snapshot = match read_frames(&response.body) {
-        Ok((_, Some(end))) => field(&end, "snapshot").and_then(|s| uint(field(s, "seqInBand"))),
-        _ => None,
-    };
-    snapshot.or_else(|| snapshot_headers(response)).unwrap_or(0)
+    let seq_in_band = snapshot_headers(response)?;
+    let seq = response.header("x-wf-snapshot-seq")?.parse().ok()?;
+    Some(workflow_native_protocol::world::EventLogSnapshot { seq, seq_in_band })
 }
 
 /// The answer of `runs.deleteDataMany`, the World's purge outcomes in the

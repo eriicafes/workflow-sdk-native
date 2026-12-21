@@ -104,7 +104,8 @@
                 },
                 "options": {
                   "eventCount": 0,
-                  "inBandCount": 1
+                  "inBand": true,
+                  "expectedSeqInBand": 1
                 }
               }
             }

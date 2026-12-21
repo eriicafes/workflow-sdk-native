@@ -5,9 +5,8 @@
 //!
 //! The protocol's JSON differs from the SDK's types only in those values,
 //! which it holds as milliseconds and base64 text, in an event's data, which
-//! the SDK names `eventData`, and in a run's `inBandCount`, which world-local
-//! keeps in a column. Which fields hold times and payloads is read from their
-//! names, which the protocol's schema pins.
+//! the SDK names `eventData`. Which fields hold times and payloads is read
+//! from their names, which the protocol's schema pins.
 
 use serde_json::{Map, Value};
 
@@ -35,9 +34,6 @@ pub const PAYLOAD_FIELDS: &[&str] = &["input", "output", "error", "metadata", "p
 /// Writes a run, step, hook or wait, given as the protocol's JSON, as
 /// world-local's document.
 pub fn encode_entity(mut value: Value) -> String {
-    if let Value::Object(fields) = &mut value {
-        fields.remove("inBandCount");
-    }
     tag(&mut value);
     value.to_string()
 }

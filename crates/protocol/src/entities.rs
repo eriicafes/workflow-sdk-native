@@ -43,9 +43,6 @@ pub struct Run {
     /// The run's public key in base64, when its payloads are encrypted.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub encryption_public_key: String,
-    /// The count that fences in-band writes: the slots the run's
-    /// orchestrators have allocated.
-    pub in_band_count: u64,
     /// The spec version the run was created with.
     pub spec_version: u32,
     /// When the run was created.

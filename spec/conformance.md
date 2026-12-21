@@ -194,7 +194,7 @@ World. Each entry holds `now`, the World's clock for the call, the `call`
     {
       "now": 1742984105076,
       "call": { "method": "events.create", "input": { "runId": "wrun_...", "event": { "eventType": "run_created", "...": "..." }, "options": {} } },
-      "result": { "ok": { "event": { "event": { "...": "..." }, "inBandCount": 1, "...": "..." } } }
+      "result": { "ok": { "event": { "event": { "...": "..." }, "allocated": 1, "...": "..." } } }
     },
     {
       "now": 1742984105076,

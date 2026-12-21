@@ -167,8 +167,8 @@ fn events_round_trip() {
         cursor: Some("key:evnt_1".into()),
         has_more: true,
         snapshot: Some(EventLogSnapshot {
-            event_count: 4,
-            in_band_count: 3,
+            seq: 4,
+            seq_in_band: 3,
         }),
         max_events: Some(5000),
     }));
@@ -195,14 +195,16 @@ fn world_calls_name_their_rpc_method() {
             spec_version: SPEC_VERSION,
         },
         options: EventsCreateOptions {
-            in_band_count: Some(3),
+            in_band: true,
+            expected_seq_in_band: Some(3),
             ..Default::default()
         },
     }));
     let value = serde_json::to_value(&call).unwrap();
     assert_eq!(value["method"], "events.create");
     assert_eq!(value["input"]["event"]["eventType"], "wait_completed");
-    assert_eq!(value["input"]["options"]["inBandCount"], 3);
+    assert_eq!(value["input"]["options"]["inBand"], true);
+    assert_eq!(value["input"]["options"]["expectedSeqInBand"], 3);
     round_trip(&call);
     round_trip(&workflow_native_protocol::worker::CommandReply::Call {
         call: Box::new(call),
@@ -641,13 +643,13 @@ fn rate_limits_and_locks_round_trip() {
     round_trip(&EventResult {
         event: step_created_event(),
         events: Vec::new(),
-        more_events: false,
+        has_more: false,
         run: None,
         step: None,
         hook: None,
         wait: None,
         step_created: false,
-        in_band_count: 2,
+        allocated: Some(1),
         max_events: None,
         lock_handoffs: vec![handoff.clone()],
         lock_tick: Some(LockTickRef {

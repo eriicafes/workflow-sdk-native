@@ -12,7 +12,7 @@ test("exposes stored event data as eventData", async () => {
 			{ eventId: "evnt_03", eventType: "run_started", correlationId: "", data: null },
 		],
 		hasMore: false,
-		snapshot: { eventCount: 3, inBandCount: 2 },
+		snapshot: { seq: 3, seqInBand: 2 },
 	}));
 
 	const events = await world.events.list({ runId: "wrun_01" } as never);
@@ -55,7 +55,7 @@ test("writes event data as JSON and shapes event results like the Workflow SDK",
 	);
 	const sent = calls.find((call) => call.method === "events.create")?.input;
 	expect(new TextDecoder().decode((sent?.event as Record<string, unknown>).data as Uint8Array)).toBe('{"stepName":"write","input":"AQI="}');
-	expect(sent?.options).toEqual({ inBandCount: 4 });
+	expect(sent?.options).toEqual({ inBand: true, expectedSeqInBand: 4 });
 	expect(result).toMatchObject({
 		event: { eventId: "evnt_02", eventData: { stepName: "write", input: new Uint8Array([1, 2]) } },
 		step: { stepId: "step_01", stepName: "step//example.com/app/flows//write" },
@@ -123,9 +123,9 @@ test("reports a hook's resume deduplication and event times as Dates, and stores
 					expect(input).toEqual({ latest: true });
 					return "dpl_latest";
 				case "hooks.getByToken":
-					return { runId: "wrun_01", hookId: "hook_01", token: "tok", metadata: null, isWebhook: false, specVersion: 9, resumeDedup: true, createdAt: now };
+					return { runId: "wrun_01", hookId: "hook_01", token: "tok", metadata: null, isWebhook: false, specVersion: 9, resumeCapabilities: { hookResumeDedupVersion: 1 }, createdAt: now };
 				case "hooks.get":
-					return { runId: "wrun_01", hookId: "hook_01", token: "tok", metadata: null, isWebhook: false, specVersion: 9, resumeDedup: false, createdAt: now };
+					return { runId: "wrun_01", hookId: "hook_01", token: "tok", metadata: null, isWebhook: false, specVersion: 9, createdAt: now };
 				case "events.create":
 					stored.push((input.event as { data: Uint8Array }).data);
 					return { allocated: 1 };
@@ -137,7 +137,7 @@ test("reports a hook's resume deduplication and event times as Dates, and stores
 							{ runId: "wrun_01", eventId: "evnt_03", eventType: "step_retrying", correlationId: "step_01", data: text('{"error":"","retryAfter":"2026-01-02T03:04:05Z"}'), createdAt: now, specVersion: 9 },
 						],
 						hasMore: false,
-						snapshot: { eventCount: 3, inBandCount: 3 },
+						snapshot: { seq: 3, seqInBand: 3 },
 					};
 			}
 		},

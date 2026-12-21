@@ -63,7 +63,6 @@ export namespace RPC {
 		attributes: Record<string, string>;
 		deploymentId: string;
 		encryptionPublicKey?: string;
-		inBandCount: number;
 		specVersion?: number;
 		createdAt: Date;
 		updatedAt: Date;
@@ -118,8 +117,7 @@ export namespace RPC {
 		hook?: Hook;
 		wait?: Wait;
 		stepCreated?: boolean;
-		allocated: number;
-		inBandCount: number;
+		allocated?: number;
 		events?: Event[];
 		hasMore?: boolean;
 		lockHandoffs?: LockHandoff[];
@@ -138,13 +136,12 @@ export namespace RPC {
 	};
 	export type EventBatchResult = {
 		results: BatchEventResult[];
-		inBandCount: number;
-		allocated: number;
+		allocated?: number;
 		events?: Event[];
 		hasMore?: boolean;
 	};
 	/** A run's position counters, read before an events.list page. */
-	export type EventsSnapshot = { eventCount: number; inBandCount: number };
+	export type EventsSnapshot = { seq: number; seqInBand: number };
 	export type EventsPage = Page<Event> & { snapshot: EventsSnapshot };
 	export type Hook = {
 		runId: string;
@@ -158,8 +155,8 @@ export namespace RPC {
 		createdAt: Date;
 		tokenRetentionUntil: Date | null;
 		claimedFrom: { runId: string; hookId: string; workflowName?: string; deploymentId?: string; runSpecVersion?: number } | null;
-		/** Whether the World deduplicates resumes of the hook, on a read by token. */
-		resumeDedup?: boolean;
+		/** On a read by token, what the World enforces of the hook's resumes. */
+		resumeCapabilities?: { hookResumeDedupVersion: number } | null;
 	};
 	/** One item's outcome in a queue.queueBatch answer. */
 	export type QueueBatchResult = { messageId: string; error?: string; retryable?: boolean };
@@ -348,8 +345,8 @@ export class RemoteWorldError extends Error {
 			}
 			case "in_band_superseded":
 				this.status = 412;
-				this.seq = count("eventCount");
-				this.seqInBand = count("inBandCount");
+				this.seq = count("seq");
+				this.seqInBand = count("seqInBand");
 				break;
 		}
 	}

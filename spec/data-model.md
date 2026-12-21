@@ -252,12 +252,9 @@ on hooks) are dropped. The calls map as follows:
   `consumedThrough` and the options of `events.create` are the SDK's create
   params (`eventCount`,
   `resumeId`, `resumePayloadDigest`, `afterStepBody`, `stepCreatedAt`).
-- `inBandCount` on a write is the SDK's `inBand: true` with
-  `expectedSeqInBand`. A page's `snapshot` is the SDK's, with `seq` as
-  `eventCount` and `seqInBand` as `inBandCount`. The SDK's runs and write
-  results carry no count: an accepted in-band write's is the expected count
-  plus one, and otherwise the adapter reads it from the snapshot of a
-  one-event `events.list`.
+- The in-band fence (`inBand`, `expectedSeqInBand`), a page's `snapshot`
+  (`seq`, `seqInBand`) and a write's `allocated` and `hasMore` are the
+  SDK's, passed as they are.
 - `events.list` reads the log in ascending order unless its pagination asks
   for `desc`. `events.create` asks for no preload (`skipPreload`), so a
   `run_started` answers no events.
@@ -340,7 +337,7 @@ the SDK's World interface above does, and speaks the World's wire:
   frames back to back to `.../events/batch`; an in-band batch's events take
   the slots after the expected count, one each.
 - Reads return frame streams ending in an `_end` frame, whose `snapshot`
-  (or the `x-wf-snapshot-*` headers) gives the page's `inBandCount`.
+  (or the `x-wf-snapshot-*` headers) gives the page's snapshot.
   Writes return a CBOR map with the event and its entities.
 - Errors map by status and body code as `errorForResponse` does, then as
   the table above. A `409 run-already-started` is `run_already_started`, a
@@ -374,6 +371,5 @@ world-vercel's methods use: `/v2/runs`, `/v2/runs/<id>/steps`, `/v2/hooks`,
 `/v2/runs/<id>` and `/v2/analytics`. It checks what world-vercel checks
 before sending (the analytics IDs, limits, windows and attribute filters,
 and a single `status` for `runs.list`), maps purge outcomes to the SDK's
-(`purged` is `deleted`), and reads each listed run's in-band count as
-`runs.get` does. `streams.getChunks` answers at once and reads after a
+(`purged` is `deleted`). `streams.getChunks` answers at once and reads after a
 cursor only: a `startIndex` without a cursor answers `unimplemented`.

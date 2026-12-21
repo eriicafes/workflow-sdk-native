@@ -36,13 +36,11 @@
               },
               "eventType": "run_created"
             },
-            "inBandCount": 1,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_rate",
-              "inBandCount": 1,
               "input": "ZGV2bFtbXV0=",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -66,13 +64,15 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 1
+            "inBand": true,
+            "expectedSeqInBand": 1
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "createdAt": 1742984105076,
               "eventId": "evnt_00000000000000000000000002",
@@ -81,13 +81,11 @@
               "data": null,
               "eventType": "run_started"
             },
-            "inBandCount": 2,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_rate",
-              "inBandCount": 2,
               "input": "ZGV2bFtbXV0=",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -120,7 +118,8 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
@@ -165,13 +164,11 @@
               },
               "eventType": "run_created"
             },
-            "inBandCount": 1,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_rate",
-              "inBandCount": 1,
               "input": "ZGV2bFtbXV0=",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "specVersion": 10,
@@ -195,13 +192,15 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 1
+            "inBand": true,
+            "expectedSeqInBand": 1
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "createdAt": 1742984105076,
               "eventId": "evnt_00000000000000000000000002",
@@ -210,13 +209,11 @@
               "data": null,
               "eventType": "run_started"
             },
-            "inBandCount": 2,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_rate",
-              "inBandCount": 2,
               "input": "ZGV2bFtbXV0=",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "specVersion": 10,
@@ -277,7 +274,8 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
@@ -309,7 +307,8 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
@@ -341,13 +340,15 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "correlationId": "rate_4",
               "createdAt": 1742984105076,
@@ -362,8 +363,7 @@
                 "periodMs": 60000
               },
               "eventType": "rate_acquired"
-            },
-            "inBandCount": 3
+            }
           }
         }
       }

@@ -158,11 +158,16 @@ pub struct EventsCreateOptions {
     /// in-band write, the events in the slots it skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_count: Option<u64>,
-    /// Makes the write in-band: the World appends only while the run's in-band
-    /// count equals it, so of two overlapping orchestrators only one writes.
-    /// `None` makes it out-of-band, which is never refused.
+    /// Makes the write in-band: one the run's orchestrator makes, which the
+    /// World fences with `expected_seq_in_band`. An out-of-band write is
+    /// never refused.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub in_band: bool,
+    /// The orchestrator's count of in-band positions, required with
+    /// `in_band`: the World appends only while the run's count equals it, so
+    /// of two overlapping orchestrators only one writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub in_band_count: Option<u64>,
+    pub expected_seq_in_band: Option<u64>,
     /// Names one logical resume of a hook, for deduplication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_id: Option<String>,
@@ -185,9 +190,12 @@ pub struct EventsCreateOptions {
 pub struct EventsCreateBatchInput {
     /// The run.
     pub run_id: RunId,
-    /// Fences the whole batch as one in-band write.
+    /// Makes the whole batch one in-band write.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub in_band: bool,
+    /// Fences the in-band batch, as `EventsCreateOptions` does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub in_band_count: Option<u64>,
+    pub expected_seq_in_band: Option<u64>,
     /// The number of events the writer holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_count: Option<u64>,
@@ -254,10 +262,10 @@ pub struct EventsPage {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventLogSnapshot {
-    /// The slots the log holds.
-    pub event_count: u64,
-    /// The slots in-band writers have allocated.
-    pub in_band_count: u64,
+    /// The highest slot allocated to any write.
+    pub seq: u64,
+    /// The slots allocated to in-band writes.
+    pub seq_in_band: u64,
 }
 
 /// The result of appending one event.
@@ -273,7 +281,7 @@ pub struct EventResult {
     /// Reports that an in-band write's report of skipped slots is
     /// incomplete; the writer reads the log before relying on it.
     #[serde(default, skip_serializing_if = "is_false")]
-    pub more_events: bool,
+    pub has_more: bool,
     /// The run after the write, when the World answers with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,
@@ -289,8 +297,11 @@ pub struct EventResult {
     /// Reports that this call created the step of a step_created.
     #[serde(default, skip_serializing_if = "is_false")]
     pub step_created: bool,
-    /// The run's in-band count after the call.
-    pub in_band_count: u64,
+    /// The slots the write allocated: 1 for an appended event, 0 for one
+    /// that converged on an event the log held. When absent, the writer
+    /// infers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocated: Option<u64>,
     /// The most events the World lets the run record, on a write of the
     /// run's lifecycle such as `run_started`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -355,7 +366,11 @@ pub struct EventBatchResult {
     pub events: Vec<Event>,
     /// Reports that `events` is incomplete.
     #[serde(default, skip_serializing_if = "is_false")]
-    pub more_events: bool,
+    pub has_more: bool,
+    /// The slots the batch allocated, as one block. When absent, the writer
+    /// infers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocated: Option<u64>,
 }
 
 /// A failed World call, as the World RPC reports one.

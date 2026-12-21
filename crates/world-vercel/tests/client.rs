@@ -25,7 +25,7 @@ fn frame_matches_the_sdk() {
             "occurredAt": 1_700_000_000_000_i64,
             "data": {"stepName": "a", "input": "AQID"},
         },
-        "options": {"eventCount": 5, "inBandCount": 3},
+        "options": {"eventCount": 5, "inBand": true, "expectedSeqInBand": 3},
     }}));
     let mut operation = Operation::new(&config(), call);
     let request = sent(operation.start(NOW));
@@ -94,7 +94,7 @@ fn proxy_headers() {
 }
 
 #[test]
-fn runs_get_reads_the_in_band_count() {
+fn runs_get_reads_the_run() {
     let mut operation = Operation::new(&config(), runs_get());
     operation.start(NOW);
     let run = map(vec![
@@ -112,18 +112,10 @@ fn runs_get_reads_the_in_band_count() {
         ("updatedAt", text("2025-03-26T10:15:05.076Z")),
         ("startedAt", Value::Null),
     ]);
-    let count = sent(operation.receive(NOW, cbor_response(200, &run)));
-    assert_eq!(
-        count.url,
-        format!(
-            "https://api.vercel.com/v1/workflow/v5/runs/{RUN}/events?limit=1&sortOrder=asc&remoteRefBehavior=lazy"
-        )
-    );
-    let page = frames_response(&[], &end(false, None, Some((4, 2))));
-    let Step::Done(Ok(WorldResult::Run(run))) = operation.receive(NOW, page) else {
+    let Step::Done(Ok(WorldResult::Run(run))) = operation.receive(NOW, cbor_response(200, &run))
+    else {
         panic!("expected a run");
     };
-    assert_eq!(run.in_band_count, 2);
     assert_eq!(run.created_at, NOW);
     assert_eq!(run.updated_at, NOW);
     assert_eq!(
@@ -188,7 +180,7 @@ fn list_reads_frames() {
     };
     assert_eq!(page.data.len(), 1);
     assert_eq!(page.cursor.as_deref(), Some("eid:evnt_2"));
-    assert_eq!(page.snapshot.map(|s| s.in_band_count), Some(3));
+    assert_eq!(page.snapshot.map(|s| s.seq_in_band), Some(3));
     assert_eq!(page.max_events, Some(25_000));
     let event = serde_json::to_value(&page.data[0]).unwrap();
     assert_eq!(event["data"]["input"], "ZGV2bA==");
@@ -223,11 +215,11 @@ fn full_log_resumes_a_cut_stream() {
     let ids: Vec<String> = page.data.iter().map(|e| e.event_id.to_string()).collect();
     assert_eq!(ids, ["evnt_1", "evnt_2"]);
     assert_eq!(page.cursor, None);
-    assert_eq!(page.snapshot.map(|s| s.in_band_count), Some(1));
+    assert_eq!(page.snapshot.map(|s| s.seq_in_band), Some(1));
 }
 
 #[test]
-fn in_band_write_counts_its_slot() {
+fn in_band_write_reports_its_allocation() {
     let mut operation = Operation::new(&config(), step_created(Some(3)));
     operation.start(NOW);
     let body = map(vec![
@@ -236,32 +228,31 @@ fn in_band_write_counts_its_slot() {
         ("events", Value::Array(vec![event_entity("evnt_3")])),
         ("cursor", text("eid:evnt_4")),
         ("hasMore", Value::Bool(true)),
+        ("allocated", Value::Integer(1.into())),
     ]);
     let Step::Done(Ok(WorldResult::Event(result))) =
         operation.receive(NOW, cbor_response(200, &body))
     else {
         panic!("expected an event");
     };
-    assert_eq!(result.in_band_count, 4);
+    assert_eq!(result.allocated, Some(1));
     assert!(result.step_created);
-    assert!(result.more_events);
+    assert!(result.has_more);
     assert_eq!(result.events.len(), 1);
     assert_eq!(result.event.event_id.to_string(), "evnt_4");
 }
 
 #[test]
-fn out_of_band_write_reads_the_count() {
+fn write_without_allocation_leaves_it_out() {
     let mut operation = Operation::new(&config(), step_created(None));
     operation.start(NOW);
     let body = map(vec![("event", event_entity("evnt_4"))]);
-    let count = sent(operation.receive(NOW, cbor_response(200, &body)));
-    assert_eq!(count.method, Method::Get);
     let Step::Done(Ok(WorldResult::Event(result))) =
-        operation.receive(NOW, frames_response(&[], &end(false, None, Some((9, 5)))))
+        operation.receive(NOW, cbor_response(200, &body))
     else {
         panic!("expected an event");
     };
-    assert_eq!(result.in_band_count, 5);
+    assert_eq!(result.allocated, None);
 }
 
 #[test]
@@ -393,7 +384,7 @@ fn hook_not_found() {
 #[test]
 fn batch() {
     let batch_call = call(json!({"method": "events.createBatch", "input": {
-        "runId": RUN, "inBandCount": 3, "eventCount": 6,
+        "runId": RUN, "inBand": true, "expectedSeqInBand": 3, "eventCount": 6,
         "events": [
             {"eventType": "step_created", "specVersion": 9, "correlationId": "step_1",
              "data": {"stepName": "a", "workflowName": "wf", "input": "AQID"}},
@@ -429,7 +420,7 @@ fn batch() {
     else {
         panic!("expected a batch");
     };
-    assert_eq!(batch.results[0].as_ref().unwrap().in_band_count, 4);
+    assert!(batch.results[0].is_ok());
     assert_eq!(
         batch.results[1].as_ref().unwrap_err().sentinel,
         "entity_conflict"
@@ -543,7 +534,7 @@ fn other_calls_are_unimplemented() {
 }
 
 #[test]
-fn runs_list_reads_each_runs_in_band_count() {
+fn runs_list_reads_a_page() {
     let call = client(json!({"method": "runs.list", "input": {
         "workflowName": "wf", "status": ["running"],
         "pagination": {"limit": 2, "sortOrder": "asc"}, "resolveData": "none",
@@ -570,16 +561,12 @@ fn runs_list_reads_each_runs_in_band_count() {
         ("cursor", text("next")),
         ("hasMore", Value::Bool(true)),
     ]);
-    let count = sent(operation.receive(NOW, cbor_response(200, &page)));
-    assert!(count.url.ends_with(&format!(
-        "/v5/runs/{RUN}/events?limit=1&sortOrder=asc&remoteRefBehavior=lazy"
-    )));
-    let counted = frames_response(&[], &end(false, None, Some((4, 2))));
-    let Step::Done(Ok(ClientResult::Runs(page))) = operation.receive(NOW, counted) else {
+    let Step::Done(Ok(ClientResult::Runs(page))) =
+        operation.receive(NOW, cbor_response(200, &page))
+    else {
         panic!("expected a page of runs");
     };
     assert_eq!(page.data.len(), 1);
-    assert_eq!(page.data[0].in_band_count, 2);
     assert_eq!(page.data[0].input, None);
     assert_eq!(page.cursor.as_deref(), Some("next"));
     assert!(page.has_more);
@@ -620,7 +607,7 @@ fn events_list_pages_in_its_order_without_data() {
     assert_eq!(page.cursor.as_deref(), Some("eid:evnt_2"));
     assert!(!page.has_more);
     let snapshot = page.snapshot.expect("a snapshot");
-    assert_eq!((snapshot.event_count, snapshot.in_band_count), (7, 3));
+    assert_eq!((snapshot.seq, snapshot.seq_in_band), (7, 3));
     let event = serde_json::to_value(&page.data[0]).unwrap();
     assert_eq!(event["data"], json!({"stepName": "a", "inline": false}));
 }
@@ -881,7 +868,8 @@ fn runs_get() -> WorldCall {
 fn step_created(in_band: Option<u64>) -> WorldCall {
     let mut options = json!({});
     if let Some(count) = in_band {
-        options["inBandCount"] = count.into();
+        options["inBand"] = true.into();
+        options["expectedSeqInBand"] = count.into();
     }
     call(json!({"method": "events.create", "input": {
         "runId": RUN,

@@ -36,13 +36,11 @@
               },
               "eventType": "run_created"
             },
-            "inBandCount": 1,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 1,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 8,
@@ -85,7 +83,6 @@
               },
               "eventType": "wait_created"
             },
-            "inBandCount": 1,
             "wait": {
               "createdAt": 1742984105076,
               "resumeAt": 1742984106076,
@@ -126,7 +123,6 @@
               "data": null,
               "eventType": "wait_completed"
             },
-            "inBandCount": 1,
             "wait": {
               "completedAt": 1742984105076,
               "createdAt": 1742984105076,

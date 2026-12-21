@@ -51,7 +51,7 @@ impl SimWorld {
                             .as_ref()
                             .is_none_or(|statuses| statuses.contains(&run.status))
                     })
-                    .map(|run| self.counted(run.clone()))
+                    .cloned()
                     .collect();
                 let mut page = paginate(runs, &input.pagination, SortOrder::Desc, |run| {
                     (run.created_at, run.run_id.as_str())

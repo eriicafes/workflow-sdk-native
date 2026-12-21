@@ -386,16 +386,19 @@ async function play(body) {
     },
     // Appends an event; in-band, with the run's count, unless told otherwise.
     async create(runId, eventType, data, options = {}) {
-      const { correlationId, occurredAt, specVersion, inBand = true, inBandCount, ...rest } = options;
+      const { correlationId, occurredAt, specVersion, inBand = true, expectedSeqInBand, ...rest } = options;
       const event = { eventType, specVersion };
       if (data !== null) event.data = data;
       if (correlationId) event.correlationId = correlationId;
       if (occurredAt !== undefined) event.occurredAt = occurredAt;
       else if (inBand) event.occurredAt = w.now;
       const opts = { ...rest };
-      if (inBand) opts.inBandCount = inBandCount ?? fences.get(runId) ?? worldPkg.IN_BAND_SEQ_AT_RUN_CREATION;
+      if (inBand) {
+        opts.inBand = true;
+        opts.expectedSeqInBand = expectedSeqInBand ?? fences.get(runId) ?? worldPkg.IN_BAND_SEQ_AT_RUN_CREATION;
+      }
       const result = await w.call('events.create', { runId, event, options: opts });
-      if (result.ok) fences.set(runId, result.ok.event.inBandCount);
+      if (result.ok && inBand) fences.set(runId, opts.expectedSeqInBand + (result.ok.event.allocated ?? 1));
       return result;
     },
     // Creates and starts a run, as the upstream tests' createRun does.

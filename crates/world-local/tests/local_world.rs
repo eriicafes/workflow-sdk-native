@@ -422,7 +422,7 @@ fn start(world: &mut LocalWorld, n: u8) -> String {
 
 fn create(run: &str, event: Value, in_band: Option<u64>) -> WorldCall {
     let options = match in_band {
-        Some(count) => json!({"inBandCount": count}),
+        Some(count) => json!({"inBand": true, "expectedSeqInBand": count}),
         None => json!({}),
     };
     serde_json::from_value(json!({"method": "events.create", "input": {

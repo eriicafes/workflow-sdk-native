@@ -1475,13 +1475,18 @@ export type Event = {
  */
 export type EventBatchResult = {
   /**
+   * The slots the batch allocated, as one block. When absent, the writer
+   * infers it.
+   */
+  allocated?: number | null;
+  /**
    * The events in the slots an in-band batch skipped.
    */
   events?: Event[];
   /**
    * Reports that `events` is incomplete.
    */
-  moreEvents?: boolean;
+  hasMore?: boolean;
   /**
    * One result per event, in order.
    */
@@ -1522,19 +1527,25 @@ export type EventList = {
  */
 export type EventLogSnapshot = {
   /**
-   * The slots the log holds.
+   * The highest slot allocated to any write.
    */
-  eventCount: number;
+  seq: number;
   /**
-   * The slots in-band writers have allocated.
+   * The slots allocated to in-band writes.
    */
-  inBandCount: number;
+  seqInBand: number;
 };
 
 /**
  * The result of appending one event.
  */
 export type EventResult = {
+  /**
+   * The slots the write allocated: 1 for an appended event, 0 for one
+   * that converged on an event the log held. When absent, the writer
+   * infers it.
+   */
+  allocated?: number | null;
   /**
    * The appended event, or the one already admitted for the same write.
    */
@@ -1544,13 +1555,14 @@ export type EventResult = {
    */
   events?: Event[];
   /**
+   * Reports that an in-band write's report of skipped slots is
+   * incomplete; the writer reads the log before relying on it.
+   */
+  hasMore?: boolean;
+  /**
    * The hook a hook event created or changed.
    */
   hook?: Hook | null;
-  /**
-   * The run's in-band count after the call.
-   */
-  inBandCount: number;
   /**
    * The waiting lock calls a lock write handed a slot to. The writer
    * wakes each one's run so it claims the slot; the World never stores
@@ -1567,11 +1579,6 @@ export type EventResult = {
    * run's lifecycle such as `run_started`.
    */
   maxEvents?: number | null;
-  /**
-   * Reports that an in-band write's report of skipped slots is
-   * incomplete; the writer reads the log before relying on it.
-   */
-  moreEvents?: boolean;
   /**
    * The run after the write, when the World answers with it.
    */
@@ -1608,9 +1615,13 @@ export type EventsCreateBatchInput = {
    */
   events: NewEvent[];
   /**
-   * Fences the whole batch as one in-band write.
+   * Fences the in-band batch, as `EventsCreateOptions` does.
    */
-  inBandCount?: number | null;
+  expectedSeqInBand?: number | null;
+  /**
+   * Makes the whole batch one in-band write.
+   */
+  inBand?: boolean;
   /**
    * The run.
    */
@@ -1651,11 +1662,17 @@ export type EventsCreateOptions = {
    */
   eventCount?: number | null;
   /**
-   * Makes the write in-band: the World appends only while the run's in-band
-   * count equals it, so of two overlapping orchestrators only one writes.
-   * `None` makes it out-of-band, which is never refused.
+   * The orchestrator's count of in-band positions, required with
+   * `in_band`: the World appends only while the run's count equals it, so
+   * of two overlapping orchestrators only one writes.
    */
-  inBandCount?: number | null;
+  expectedSeqInBand?: number | null;
+  /**
+   * Makes the write in-band: one the run's orchestrator makes, which the
+   * World fences with `expected_seq_in_band`. An out-of-band write is
+   * never refused.
+   */
+  inBand?: boolean;
   /**
    * Names one logical resume of a hook, for deduplication.
    */
@@ -3173,11 +3190,6 @@ export type Run = {
    * When the run's data was deleted.
    */
   expiredAt?: Timestamp | null;
-  /**
-   * The count that fences in-band writes: the slots the run's
-   * orchestrators have allocated.
-   */
-  inBandCount: number;
   /**
    * The run's argument list, from run_created, unless data was not
    * resolved.

@@ -101,7 +101,7 @@ client reports as such. A request with another content type is refused with
 ### Encoding
 
 - **Names.** Maps that stand for records have lower camel case keys:
-  `runId`, `createdAt`, `inBandCount`. An acronym is one word: `runId`,
+  `runId`, `createdAt`, `seqInBand`. An acronym is one word: `runId`,
   `deploymentId`, `baseUrl`. Maps that hold data keep their
   keys as they are: `attributes`, `executionContext`, `traceCarrier`, a
   webhook response's `header`, the manifest's `workflows` and `steps`.
@@ -170,7 +170,7 @@ keys.
 | `start_hook_disabled` | `invalid_argument` | | |
 | `hook_not_active` | `conflict` | | |
 | `hook_force_claimed` | `conflict` | `HookForceClaimedError` | `token`, `runId`, `hookId` |
-| `in_band_superseded` | `conflict` | `InBandSupersededError`, status 412 | `eventCount`, `inBandCount` |
+| `in_band_superseded` | `conflict` | `InBandSupersededError`, status 412 | `seq`, `seqInBand` |
 | `run_cancelled` | `conflict` | | |
 | `resume_not_queued` | `internal` | | |
 | `webhook_request_too_large` | `invalid_argument` | | |
@@ -292,9 +292,9 @@ of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
 | Method | Input | Output |
 | --- | --- | --- |
 | `events.create` | `{runId, event: EventWrite, options: EventOptions}` | `EventResult` |
-| `events.createBatch` | `{runId, inBandCount?, eventCount?, events: [EventWrite]}` | `EventBatchResult` |
+| `events.createBatch` | `{runId, inBand, expectedSeqInBand?, eventCount?, events: [EventWrite]}` | `EventBatchResult` |
 | `events.get` | `{runId, eventId, resolveData}` | `Event` |
-| `events.list` | `{runId, pagination, resolveData}` | `Page<Event>`, `snapshot: {eventCount, inBandCount}` and `maxEvents?` |
+| `events.list` | `{runId, pagination, resolveData}` | `Page<Event>`, `snapshot: {seq, seqInBand}` and `maxEvents?` |
 | `events.listByCorrelationId` | `{runId, correlationId, pagination, resolveData}` | `Page<Event>` |
 
 `events.create` with a `run_created` creates its run, as the Workflow SDK's
@@ -426,7 +426,7 @@ pagination = {cursor, limit, sortOrder}       sortOrder "asc", "desc" or ""
 Run = {
   runId, workflowName, status, input: bytes, output: bytes, error: bytes,
   errorCode, attributes: {text: text}, deploymentId, encryptionPublicKey,
-  inBandCount, specVersion, createdAt: time, updatedAt: time,
+  specVersion, createdAt: time, updatedAt: time,
   startedAt?: time, completedAt?: time, executionContext: {text: any},
   expiredAt?: time, startHook?: StartHook,
 }
@@ -447,7 +447,8 @@ Event = {
 Hook = {
   runId, hookId, token, metadata: bytes, isWebhook, isSystem,
   tokenRetentionUntil?: time, claimedFrom?: {runId, hookId, workflowName?,
-  deploymentId?, runSpecVersion?}, specVersion, resumeDedup, createdAt: time,
+  deploymentId?, runSpecVersion?}, specVersion, createdAt: time,
+  resumeCapabilities?: {hookResumeDedupVersion},
   resumeContext: {deploymentId, workflowName, encryptionPublicKey,
   runSpecVersion, workflowCoreVersion, nodeVersion, traceCarrier},
 }
@@ -469,13 +470,13 @@ EventWrite = {
 }
 
 EventOptions = {
-  eventCount?, sinceCursor, resolveData, inBandCount?, resumeId,
+  eventCount?, sinceCursor, resolveData, inBand, expectedSeqInBand?, resumeId,
   resumePayloadDigest, afterStepBody, stepCreatedAt?: time,
 }
 
 EventResult = {
   event?: Event, run?: Run, step?: Step, hook?: Hook, wait?: Wait,
-  stepCreated, allocated, inBandCount, maxEvents?, events?: [Event],
+  stepCreated, allocated?, maxEvents?, events?: [Event],
   hasMore?, lockHandoffs?: [LockHandoff], lockTick?: LockTickRef,
 }
 
@@ -485,7 +486,7 @@ LockTickRef = {id, at: time}
 
 EventBatchResult = {
   results: [{status, error?, message?, event?, run?, step?, wait?}],
-  inBandCount, allocated, events?: [Event], hasMore?,
+  allocated?, events?: [Event], hasMore?,
 }
 
 QueuePayload = WorkflowInvokePayload | HealthCheckPayload | LockTickPayload
@@ -515,8 +516,10 @@ Manifest = {
 }
 ```
 
-`eventCount` and `inBandCount` on writes are the counts the writer expects
-the run's log to be at, which the World fences on.
+`eventCount` and `expectedSeqInBand` on writes are the counts the writer
+expects the run's log to be at, which the World fences an `inBand` write on.
+`allocated` is the slots a write took, which the writer advances its fence
+by; when it is absent the writer infers it.
 
 The manifest lists an app's workflows and steps as the SDK's build writes
 `.well-known/workflow/v1/manifest.json`, keyed by the file or package that

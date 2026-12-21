@@ -111,7 +111,9 @@ pub(crate) struct Created {
     pub(crate) lock_handoffs: Vec<LockHandoff>,
     /// The events the writer skipped over.
     pub(crate) events: Vec<Event>,
-    pub(crate) more_events: bool,
+    pub(crate) has_more: bool,
+    /// The slots an in-band write allocated.
+    pub(crate) allocated: Option<u64>,
 }
 
 /// One create, fenced when it is an in-band write.
@@ -149,8 +151,12 @@ pub(crate) fn create(
         0
     };
     let mut created = create_in_transaction(ctx, run_id, new, params)?;
-    if fenced && ctx.store.top_seq(run_id)? > seq_before {
-        ctx.store.advance_in_band(run_id)?;
+    if fenced {
+        let allocated = u64::from(ctx.store.top_seq(run_id)? > seq_before);
+        if allocated > 0 {
+            ctx.store.advance_in_band(run_id)?;
+        }
+        created.allocated = Some(allocated);
     }
     report_skipped(ctx, &mut created, params)?;
     Ok(created)
@@ -1125,7 +1131,7 @@ fn report_skipped(ctx: &Ctx<'_>, created: &mut Created, params: &Params) -> Resu
     let events = ctx
         .store
         .events_between(&event.run_id.0, asked_for, committed)?;
-    created.more_events = (events.len() as u64) < committed - asked_for - 1;
+    created.has_more = (events.len() as u64) < committed - asked_for - 1;
     created.events = events;
     Ok(())
 }
@@ -1957,7 +1963,6 @@ fn build_run(run_id: &str, data: &RunCreatedData, spec_version: u32, at: Timesta
         attributes: data.attributes.clone(),
         deployment_id: data.deployment_id.clone(),
         encryption_public_key: data.encryption_public_key.clone(),
-        in_band_count: IN_BAND_SEQ_AT_RUN_CREATION,
         spec_version,
         created_at: at,
         updated_at: at,

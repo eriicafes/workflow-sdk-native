@@ -391,11 +391,7 @@ impl Server {
             }
             Err(error) if error.sentinel == "run_already_started" => {
                 let run = self.run(run_id).await?;
-                Ok(map(vec![
-                    ("run", to_wire(&run)),
-                    ("allocated", int(0)),
-                    ("inBandCount", int(run.in_band_count as i64)),
-                ]))
+                Ok(map(vec![("run", to_wire(&run)), ("allocated", int(0))]))
             }
             Err(error) => Err(self.detailed(run_id, error).await),
         }
@@ -450,39 +446,33 @@ impl Server {
         let input: EventsCreateBatchInput = decode(input)?;
         if self.world.features().create_batch {
             let batch = self.world.events().create_batch(input).await?;
-            let mut results = Vec::new();
-            let mut in_band_count = 0;
-            let mut allocated = 0;
-            for item in batch.results {
-                match item {
-                    Ok(result) => {
-                        in_band_count = result.in_band_count;
-                        allocated += 1;
-                        results.push(batch_item(&result));
-                    }
-                    Err(error) => results.push(batch_failure(Failure::from(error))),
-                }
+            let results = batch
+                .results
+                .into_iter()
+                .map(|item| match item {
+                    Ok(result) => batch_item(&result),
+                    Err(error) => batch_failure(Failure::from(error)),
+                })
+                .collect();
+            let mut value = map(vec![("results", Value::Array(results))]);
+            if let Some(allocated) = batch.allocated {
+                set(&mut value, "allocated", int(allocated as i64));
             }
-            let mut value = map(vec![
-                ("results", Value::Array(results)),
-                ("inBandCount", int(in_band_count as i64)),
-                ("allocated", int(allocated)),
-            ]);
             if !batch.events.is_empty() {
                 set(&mut value, "events", to_wire(&batch.events));
-                set(&mut value, "hasMore", Value::Bool(batch.more_events));
+                set(&mut value, "hasMore", Value::Bool(batch.has_more));
             }
             return Ok(value);
         }
         // One write at a time: the batch's fence goes with its first write.
         let mut results = Vec::new();
-        let mut in_band_count = 0;
         let mut allocated = 0;
         for (index, event) in input.events.into_iter().enumerate() {
             let options = if index == 0 {
                 EventsCreateOptions {
                     event_count: input.event_count,
-                    in_band_count: input.in_band_count,
+                    in_band: input.in_band,
+                    expected_seq_in_band: input.expected_seq_in_band,
                     ..EventsCreateOptions::default()
                 }
             } else {
@@ -495,8 +485,7 @@ impl Server {
             };
             match self.world.events().create(create).await {
                 Ok(result) => {
-                    in_band_count = result.in_band_count;
-                    allocated += 1;
+                    allocated += result.allocated.unwrap_or(1);
                     results.push(batch_item(&result));
                 }
                 Err(error) if error.sentinel == "in_band_superseded" => return Err(error.into()),
@@ -505,8 +494,7 @@ impl Server {
         }
         Ok(map(vec![
             ("results", Value::Array(results)),
-            ("inBandCount", int(in_band_count as i64)),
-            ("allocated", int(allocated)),
+            ("allocated", int(allocated as i64)),
         ]))
     }
 
@@ -703,14 +691,12 @@ fn client_output(result: ClientResult) -> Value {
 }
 
 /// An event write's result as the RPC answers it: what the World returned,
-/// with the positions the write allocated, and `hasMore` for the events
-/// it returns.
+/// with `hasMore` only beside the events it returns.
 fn event_result(result: &EventResult) -> Value {
     let mut value = to_wire(result);
-    take(&mut value, "moreEvents");
-    set(&mut value, "allocated", int(1));
+    take(&mut value, "hasMore");
     if !result.events.is_empty() {
-        set(&mut value, "hasMore", Value::Bool(result.more_events));
+        set(&mut value, "hasMore", Value::Bool(result.has_more));
     }
     value
 }

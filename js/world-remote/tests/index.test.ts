@@ -132,7 +132,7 @@ test("checks deliveries against the token from WORKFLOW_REMOTE_TOKEN", async () 
 
 test("reports a run's event ceiling only when the World has one", async () => {
 	let maxEvents = 0;
-	const { world } = await fakeWorld(() => ({ data: [], hasMore: false, maxEvents, snapshot: { eventCount: 0, inBandCount: 0 } }));
+	const { world } = await fakeWorld(() => ({ data: [], hasMore: false, maxEvents, snapshot: { seq: 0, seqInBand: 0 } }));
 	// The SDK reads a maxEvents of 0 as a ceiling of zero events.
 	expect(await world.events.list({ runId: "wrun_01" } as never)).not.toHaveProperty("maxEvents");
 	maxEvents = 25_000;
@@ -145,7 +145,7 @@ test("reads lists a server sends as null as empty", async () => {
 			if (method === "streams.list" || method === "analytics.events.getMany" || method === "queue.queueBatch") {
 				return null;
 			}
-			return { data: null, hasMore: false, snapshot: { eventCount: 0, inBandCount: 0 } };
+			return { data: null, hasMore: false, snapshot: { seq: 0, seqInBand: 0 } };
 		},
 		{ features: { analytics: true } },
 	);

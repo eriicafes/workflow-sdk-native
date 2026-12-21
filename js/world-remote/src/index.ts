@@ -360,7 +360,7 @@ export class RemoteWorld implements World {
 						...(occurredAt ? { occurredAt } : {}),
 						...(options?.inBand && consumedThrough !== undefined ? { consumedThrough } : {}),
 					})),
-					...(options?.inBand && options.expectedSeqInBand !== undefined ? { inBandCount: options.expectedSeqInBand } : {}),
+					...(options?.inBand ? { inBand: true, expectedSeqInBand: options.expectedSeqInBand } : {}),
 					...(options?.eventCount !== undefined ? { eventCount: options.eventCount } : {}),
 				});
 				return {
@@ -369,7 +369,7 @@ export class RemoteWorld implements World {
 							? { status: 200 as const, event: withEventData(item.event), run: item.run && toRun(item.run), step: item.step && toStep(item.step), ...(item.wait ? { wait: toWait(item.wait) } : {}) }
 							: { status: item.status, error: item.error ?? "internal", message: item.message ?? "" },
 					),
-					allocated: result.allocated,
+					...(result.allocated !== undefined ? { allocated: result.allocated } : {}),
 					...(result.events ? { events: result.events.map(withEventData), hasMore: result.hasMore ?? false } : {}),
 				} as EventBatchResult;
 			},
@@ -381,7 +381,7 @@ export class RemoteWorld implements World {
 				const { snapshot, maxEvents, ...rest } = result as RPC.EventsPage & { maxEvents?: number };
 				// The server reports no limit as 0, which the SDK would read as
 				// a ceiling of zero events.
-				return { ...withEventDataPage(rest), snapshot: { seq: snapshot.eventCount, seqInBand: snapshot.inBandCount }, ...(maxEvents ? { maxEvents } : {}) };
+				return { ...withEventDataPage(rest), snapshot, ...(maxEvents ? { maxEvents } : {}) };
 			},
 			listByCorrelationId: async (input) => withEventDataPage(await client.call<PaginatedResponse<RPC.Event>>("events.listByCorrelationId", input)),
 		};

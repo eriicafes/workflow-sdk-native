@@ -166,17 +166,20 @@ async function play(body) {
     },
     // Appends an event; in-band, with the run's count, unless told otherwise.
     async create(runId, eventType, data, options = {}) {
-      const { correlationId, occurredAt, specVersion = SPEC, inBand = true, inBandCount, ...rest } = options;
+      const { correlationId, occurredAt, specVersion = SPEC, inBand = true, expectedSeqInBand, ...rest } = options;
       const event = { eventType, specVersion };
       if (eventType !== 'noop') event.data = data;
       if (correlationId) event.correlationId = correlationId;
       if (occurredAt !== undefined) event.occurredAt = occurredAt;
       else if (inBand) event.occurredAt = w.now;
       const opts = { ...rest };
-      if (inBand) opts.inBandCount = inBandCount ?? fences.get(runId) ?? worldPkg.IN_BAND_SEQ_AT_RUN_CREATION;
+      if (inBand) {
+        opts.inBand = true;
+        opts.expectedSeqInBand = expectedSeqInBand ?? fences.get(runId) ?? worldPkg.IN_BAND_SEQ_AT_RUN_CREATION;
+      }
       const input = { runId, event, options: opts };
       const result = await w.call('events.create', input);
-      if (result.ok) fences.set(runId, result.ok.event.inBandCount);
+      if (result.ok && inBand) fences.set(runId, opts.expectedSeqInBand + (result.ok.event.allocated ?? 1));
       return result;
     },
   };
@@ -201,9 +204,7 @@ async function answer(store, streamer, { method, input }) {
   switch (method) {
     case 'runs.list': {
       const result = await store.runs.list(input);
-      const data = [];
-      for (const run of result.data) data.push({ ...run, inBandCount: await inBandCount(store, run.runId) });
-      return { runs: page({ ...result, data }, 'Run') };
+      return { runs: page(result, 'Run') };
     }
     case 'steps.get': {
       const step = await store.steps.get(input.runId, input.stepId, { resolveData: input.resolveData });
@@ -252,13 +253,6 @@ function withData(page, full) {
     'eventData' in event || !hasData.has(event.eventId) ? event : { ...event, eventData: {} }
   );
   return { ...page, data };
-}
-
-// The run's in-band count, from the snapshot of a one-event read, as
-// js/world.mjs reads it for `runs.get`.
-async function inBandCount(store, runId) {
-  const page = await store.events.list({ runId, pagination: { sortOrder: 'asc', limit: 1 }, resolveData: 'none' });
-  return page.snapshot?.seqInBand ?? 0;
 }
 
 function replacer(key, value) {

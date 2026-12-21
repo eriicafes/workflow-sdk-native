@@ -459,7 +459,6 @@ impl OrchestratorDelivery {
                     if !self.start.capabilities.in_band_fence {
                         return retry(IN_BAND_FENCE_MISSING);
                     }
-                    self.in_band = run.in_band_count;
                     self.run = Some(*run);
                     self.log = Log::default();
                     let key = !self.keys_read;
@@ -500,7 +499,7 @@ impl OrchestratorDelivery {
                     }
                 }
                 if first && let Some(snapshot) = page.snapshot {
-                    self.in_band = snapshot.in_band_count;
+                    self.in_band = snapshot.seq_in_band;
                 }
                 if first {
                     self.stopped_at_limit = false;
@@ -1689,17 +1688,31 @@ impl OrchestratorDelivery {
                 EventBatchResult {
                     results: vec![Ok(*result)],
                     events: Vec::new(),
-                    more_events: false,
+                    has_more: false,
+                    allocated: None,
                 }
             }
             Some(Err(error)) if !self.start.features.create_batch => EventBatchResult {
                 results: vec![Err(error)],
                 events: Vec::new(),
-                more_events: false,
+                has_more: false,
+                allocated: None,
             },
             Some(Err(error)) => return Err(self.refused(now, call, &error)),
             _ => return Err(retry(format!("{call} returned no results"))),
         };
+        // As the SDK's in-band writer, the batch advances the count by the
+        // slots the World reports it allocated, or else by its events the
+        // log did not hold when the batch was sent.
+        let allocated = batch.allocated.unwrap_or_else(|| {
+            batch
+                .results
+                .iter()
+                .flatten()
+                .map(|result| self.allocated(result))
+                .sum()
+        });
+        self.in_band += allocated;
         for event in batch.events {
             self.log.merge(event);
         }
@@ -1708,7 +1721,7 @@ impl OrchestratorDelivery {
         for (index, result) in batch.results.into_iter().enumerate() {
             let error = match result {
                 Ok(result) => {
-                    self.merge(result);
+                    self.absorb(result);
                     continue;
                 }
                 Err(error) => error,
@@ -1766,11 +1779,27 @@ impl OrchestratorDelivery {
         self.fail_run(Some(now), world_error(error), USER_ERROR)
     }
 
+    /// Takes the answer of one in-band write: advances the in-band count by
+    /// the slots it allocated, then takes what it returned.
     fn merge(&mut self, result: EventResult) {
+        self.in_band += self.allocated(&result);
+        self.absorb(result);
+    }
+
+    /// The slots a write allocated: as the World reports it, or else, as
+    /// the SDK infers it, one unless the log already held its event, which
+    /// makes it an idempotent replay.
+    fn allocated(&self, result: &EventResult) -> u64 {
+        result
+            .allocated
+            .unwrap_or_else(|| u64::from(!self.log.holds(&result.event)))
+    }
+
+    /// Takes what a write's answer returned, without counting its slots.
+    fn absorb(&mut self, result: EventResult) {
         if result.max_events.is_some() {
             self.world_max_events = result.max_events;
         }
-        self.in_band = self.in_band.max(result.in_band_count);
         self.take_handoffs(&result.lock_handoffs);
         self.take_tick(result.lock_tick.as_ref());
         for event in result.events {
@@ -1853,7 +1882,8 @@ impl OrchestratorDelivery {
             event,
             options: EventsCreateOptions {
                 event_count: Some(self.log.events.len() as u64),
-                in_band_count: Some(self.in_band),
+                in_band: true,
+                expected_seq_in_band: Some(self.in_band),
                 ..Default::default()
             },
         }))
@@ -1870,7 +1900,8 @@ impl OrchestratorDelivery {
         }
         WorldCall::EventsCreateBatch(EventsCreateBatchInput {
             run_id: self.message.run_id.clone(),
-            in_band_count: Some(self.in_band),
+            in_band: true,
+            expected_seq_in_band: Some(self.in_band),
             event_count: Some(self.log.events.len() as u64),
             events,
         })
@@ -1906,15 +1937,20 @@ impl Log {
 
     /// Adds an event a write returned, unless the log holds it.
     fn merge(&mut self, event: Event) {
-        let held = match event.event_id.slot() {
+        if !self.holds(&event) {
+            self.push(event);
+        }
+    }
+
+    /// Whether the log holds the event: by its slot when its ID carries
+    /// one, or else by its ID.
+    fn holds(&self, event: &Event) -> bool {
+        match event.event_id.slot() {
             Some(slot) => slot as usize <= self.events.len(),
             None => self
                 .events
                 .iter()
                 .any(|known| known.event_id == event.event_id),
-        };
-        if !held {
-            self.push(event);
         }
     }
 }
@@ -2195,7 +2231,6 @@ mod tests {
             "runId": "wrun_01J",
             "workflowName": "order",
             "status": "running",
-            "inBandCount": 1,
             "specVersion": spec_version,
             "createdAt": 1,
             "updatedAt": 1,

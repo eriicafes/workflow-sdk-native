@@ -48,7 +48,7 @@ fn wire_records_read_as_rust_values() {
         incoming(super::take(&mut decoded, "output").unwrap(), None)
     };
     let mut run = output("wire-response.json");
-    for (key, zero) in [("updatedAt", 0), ("inBandCount", 0), ("specVersion", 0)] {
+    for (key, zero) in [("updatedAt", 0), ("specVersion", 0)] {
         super::fill(&mut run, key, super::int(zero));
     }
     let run: Run = from_wire(run).unwrap();
@@ -60,7 +60,6 @@ fn wire_records_read_as_rust_values() {
         super::parse_iso("2025-03-26T10:15:05.076Z").unwrap()
     );
     assert_eq!(run.started_at, None);
-    assert_eq!(run.in_band_count, 3);
 
     let event: Event = from_wire(output("wire-event.json")).unwrap();
     match event.kind {

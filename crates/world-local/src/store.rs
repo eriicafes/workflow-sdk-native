@@ -700,12 +700,8 @@ fn run_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, i64)> 
 }
 
 pub(crate) fn run_row((doc, seq, seq_in_band): (String, i64, i64)) -> StoreResult<RunRow> {
-    let mut value = decode(&doc)?;
-    if let Value::Object(fields) = &mut value {
-        fields.insert("inBandCount".into(), seq_in_band.into());
-    }
     Ok(RunRow {
-        run: from_value(value)?,
+        run: from_value(decode(&doc)?)?,
         seq: seq as u64,
         seq_in_band: seq_in_band as u64,
     })

@@ -66,7 +66,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "running",
-                "inBandCount": 2,
                 "specVersion": 9,
                 "createdAt": 1742984105076,
                 "updatedAt": 1742984105076
@@ -156,8 +155,8 @@
                 ],
                 "hasMore": false,
                 "snapshot": {
-                  "eventCount": 4,
-                  "inBandCount": 4
+                  "seq": 4,
+                  "seqInBand": 4
                 }
               }
             }
@@ -252,7 +251,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "running",
-                "inBandCount": 2,
                 "specVersion": 9,
                 "createdAt": 1742984105076,
                 "updatedAt": 1742984105076
@@ -332,8 +330,8 @@
                 ],
                 "hasMore": false,
                 "snapshot": {
-                  "eventCount": 4,
-                  "inBandCount": 4
+                  "seq": 4,
+                  "seqInBand": 4
                 }
               }
             }
@@ -407,7 +405,8 @@
                 },
                 "options": {
                   "eventCount": 4,
-                  "inBandCount": 4
+                  "inBand": true,
+                  "expectedSeqInBand": 4
                 }
               }
             }
@@ -434,7 +433,7 @@
                   "createdAt": 1742984115076,
                   "specVersion": 9
                 },
-                "inBandCount": 5
+                "allocated": 1
               }
             }
           }

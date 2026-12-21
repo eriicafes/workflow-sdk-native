@@ -36,13 +36,11 @@
               },
               "eventType": "run_created"
             },
-            "inBandCount": 1,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 1,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -67,13 +65,15 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 1
+            "inBand": true,
+            "expectedSeqInBand": 1
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "createdAt": 1742984105076,
               "eventId": "evnt_00000000000000000000000002",
@@ -82,13 +82,11 @@
               "data": null,
               "eventType": "run_started"
             },
-            "inBandCount": 2,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105076,
               "deploymentId": "dpl_1",
-              "inBandCount": 2,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
@@ -119,13 +117,15 @@
             "occurredAt": 1742984105076
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "correlationId": "hook_1",
               "createdAt": 1742984105076,
@@ -153,8 +153,7 @@
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
               "token": "tok_1"
-            },
-            "inBandCount": 3
+            }
           }
         }
       }
@@ -176,13 +175,15 @@
             "occurredAt": 1742984105086
           },
           "options": {
-            "inBandCount": 3
+            "inBand": true,
+            "expectedSeqInBand": 3
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "correlationId": "hook_2",
               "createdAt": 1742984105086,
@@ -208,8 +209,7 @@
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 9,
               "token": "tok_2"
-            },
-            "inBandCount": 4
+            }
           }
         }
       }
@@ -247,13 +247,11 @@
               },
               "eventType": "run_created"
             },
-            "inBandCount": 1,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105086,
               "deploymentId": "dpl_1",
-              "inBandCount": 1,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "specVersion": 9,
@@ -278,13 +276,15 @@
             "occurredAt": 1742984105086
           },
           "options": {
-            "inBandCount": 1
+            "inBand": true,
+            "expectedSeqInBand": 1
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "createdAt": 1742984105086,
               "eventId": "evnt_00000000000000000000000002",
@@ -293,13 +293,11 @@
               "data": null,
               "eventType": "run_started"
             },
-            "inBandCount": 2,
             "maxEvents": 25000,
             "run": {
               "attributes": {},
               "createdAt": 1742984105086,
               "deploymentId": "dpl_1",
-              "inBandCount": 2,
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "specVersion": 9,
@@ -329,13 +327,15 @@
             "occurredAt": 1742984105086
           },
           "options": {
-            "inBandCount": 2
+            "inBand": true,
+            "expectedSeqInBand": 2
           }
         }
       },
       "result": {
         "ok": {
           "event": {
+            "allocated": 1,
             "event": {
               "correlationId": "hook_3",
               "createdAt": 1742984105086,
@@ -361,8 +361,7 @@
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "specVersion": 9,
               "token": "tok_3"
-            },
-            "inBandCount": 3
+            }
           }
         }
       }
