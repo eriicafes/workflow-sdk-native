@@ -14,7 +14,7 @@
 //! database, since another process may write the stream.
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::linked())?;
+//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::registered())?;
 //! let client = workflow::Client::new(world.clone());
 //! ```
 

@@ -9,7 +9,7 @@
 //!
 //! ```ignore
 //! let world = workflow::remote::RemoteWorld::from_env().await?;
-//! let flow = workflow::remote::queue(world.clone(), workflow::Runners::linked());
+//! let flow = workflow::remote::queue(world.clone(), workflow::Runners::registered());
 //! // POST /.well-known/workflow/v1/flow
 //! let response = flow.handle(request).await;
 //! ```

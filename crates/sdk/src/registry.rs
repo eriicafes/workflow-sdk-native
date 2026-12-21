@@ -1,7 +1,7 @@
 //! The workflows and steps a World executes.
 //!
 //! `#[workflow]` and `#[step]` add each function to link-time lists, so
-//! [`Runners::linked`] holds every workflow and step linked into the
+//! [`Runners::registered`] holds every workflow and step linked into the
 //! binary. A crate the binary links but never names is left out by the
 //! linker; `use my_workflows as _;` keeps it. [`Runners`] lists them by
 //! hand instead.
@@ -109,7 +109,7 @@ impl Runners {
     /// # Panics
     ///
     /// In a client build, or when two workflows or two steps have one name.
-    pub fn linked() -> Self {
+    pub fn registered() -> Self {
         let mut runners = Runners::new();
         for entry in WORKFLOWS.iter() {
             runners.add_workflow(entry);

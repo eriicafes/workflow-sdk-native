@@ -33,7 +33,7 @@ async fn sync_account(account: String) -> Result<String, workflow::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::local::LocalWorld::open_default(Runners::linked())?;
+    let world = workflow::local::LocalWorld::open_default(Runners::registered())?;
 
     let mut runs = Vec::new();
     for account in ["alice", "bob", "alice", "carol"] {

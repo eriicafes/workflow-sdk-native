@@ -133,7 +133,7 @@ async fn guarded(key: String) -> Result<u64, workflow::Error> {
 }
 
 fn worker() -> (TestWorld, Client) {
-    let world = TestWorld::new(Runners::linked());
+    let world = TestWorld::new(Runners::registered());
     let client = Client::new(world.clone());
     (world, client)
 }

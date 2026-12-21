@@ -94,7 +94,7 @@ async fn a_workflow_runs_on_a_remote_world() {
     REMOTE.set(world.clone()).ok().expect("set once");
     let app = axum::Router::new()
         .route("/.well-known/workflow/v1/flow", axum::routing::any(handle))
-        .with_state(remote::queue(world.clone(), Runners::linked()));
+        .with_state(remote::queue(world.clone(), Runners::registered()));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
     let client = Client::new(world.clone());
@@ -175,7 +175,7 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
     let app = axum::Router::new()
         .route("/{deployment}/flow", axum::routing::any(handle_deployment))
         .with_state((
-            remote::queue(world.clone(), Runners::linked()),
+            remote::queue(world.clone(), Runners::registered()),
             reached.clone(),
         ));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });

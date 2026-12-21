@@ -268,7 +268,7 @@ impl Fake {
             deployment_key: Some([7; 32]),
             ..Options::default()
         });
-        let flow = workflow::vercel::queue(world.clone(), Runners::linked());
+        let flow = workflow::vercel::queue(world.clone(), Runners::registered());
         let client = Client::new(world);
         state
             .pusher

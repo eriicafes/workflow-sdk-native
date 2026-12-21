@@ -23,7 +23,7 @@
 //! }
 //!
 //! # async fn main() -> Result<(), workflow::Error> {
-//! let world = workflow::testing::TestWorld::new(workflow::Runners::linked());
+//! let world = workflow::testing::TestWorld::new(workflow::Runners::registered());
 //! let run = place_order.start("order_1".into(), 100).await?;
 //! let charge = run.result().await?;
 //! # Ok(()) }

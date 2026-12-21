@@ -48,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let world = TestWorld::new(RemoteExecutor::new(flow, Some(TOKEN.into())));
     let options = Options {
         token: Some(TOKEN.into()),
-        manifest: Some(Manifest::of(&Runners::linked())),
+        manifest: Some(Manifest::of(&Runners::registered())),
         ..Options::default()
     };
     let routes = axum::Router::new().nest("/v1/workflow", server::handler(world, options));
@@ -68,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/.well-known/workflow/v1/flow",
             axum::routing::post(flow_route),
         )
-        .with_state(remote::queue(remote.clone(), Runners::linked()));
+        .with_state(remote::queue(remote.clone(), Runners::registered()));
     tokio::spawn(async move { axum::serve(app_listener, app).await });
 
     let run = Client::new(remote).start(hello, "ada".into()).await?;

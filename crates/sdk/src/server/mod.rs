@@ -8,10 +8,10 @@
 //! [`RemoteWorld`](crate::remote::RemoteWorld) use it as their own:
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::linked())?;
+//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::registered())?;
 //! let options = workflow::server::Options {
 //!     token: Some(std::env::var("WORKFLOW_REMOTE_TOKEN")?),
-//!     manifest: Some(workflow::server::Manifest::linked()),
+//!     manifest: Some(workflow::server::Manifest::registered()),
 //!     ..Default::default()
 //! };
 //! let app = axum::Router::new()
@@ -136,8 +136,8 @@ impl Manifest {
 
     /// Returns the manifest of every workflow and step linked into the
     /// binary.
-    pub fn linked() -> Self {
-        Self::of(&Runners::linked())
+    pub fn registered() -> Self {
+        Self::of(&Runners::registered())
     }
 
     /// Returns the manifest of the workflows and steps `runners` lists.

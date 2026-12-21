@@ -29,7 +29,7 @@ async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::E
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::local::LocalWorld::open_default(Runners::linked())?;
+    let world = workflow::local::LocalWorld::open_default(Runners::registered())?;
     let run = place_order.start("order_1".into(), 4200).await?;
     println!("{}", run.result().await?);
     Ok(())
@@ -67,7 +67,7 @@ from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
 
 ```rust
 let world = workflow::vercel::VercelWorld::from_env();
-let flow = workflow::vercel::queue(world.clone(), workflow::Runners::linked());
+let flow = workflow::vercel::queue(world.clone(), workflow::Runners::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```
@@ -90,7 +90,7 @@ let flow = "http://localhost:3000/.well-known/workflow/v1/flow";
 let world = workflow::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
 let options = Options {
     token: Some(token),
-    manifest: Some(Manifest::linked()),
+    manifest: Some(Manifest::registered()),
     ..Options::default()
 };
 let app = axum::Router::new().nest("/v1/workflow", server::handler(world, options));
@@ -113,7 +113,7 @@ unless `authorize` decides instead:
 
 ```rust
 let world = workflow::remote::RemoteWorld::from_env().await?;
-let flow = workflow::remote::queue(world.clone(), workflow::Runners::linked());
+let flow = workflow::remote::queue(world.clone(), workflow::Runners::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```

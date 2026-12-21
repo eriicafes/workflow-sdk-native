@@ -6,7 +6,7 @@
 //! process:
 //!
 //! ```ignore
-//! let world = workflow::testing::TestWorld::new(workflow::Runners::linked());
+//! let world = workflow::testing::TestWorld::new(workflow::Runners::registered());
 //! let client = workflow::Client::new(world.clone());
 //! let run = client.start(place_order, ("order_1".into(), 100)).await?;
 //! assert_eq!(run.result().await?, "charged");
