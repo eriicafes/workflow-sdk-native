@@ -145,7 +145,9 @@ impl Runners {
     }
 
     /// Sets the core's execution limits, such as how many steps an
-    /// orchestrator runs inline.
+    /// orchestrator runs inline. A delivery reads each limit left unset from
+    /// the Workflow SDK's environment variables, such as
+    /// `WORKFLOW_MAX_INLINE_STEPS`.
     pub fn limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self

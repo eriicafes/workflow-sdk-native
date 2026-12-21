@@ -168,7 +168,7 @@ impl Runtime {
             capabilities: self.world.capabilities(),
             features: self.world.features(),
             registry: runners.protocol(),
-            limits: runners.limits.clone(),
+            limits: crate::limits::with_env(&runners.limits),
         };
         let delivery = Arc::new(Mutex::new(Machine::start(start)));
         let (completed_tx, mut completed_rx) = mpsc::unbounded_channel();

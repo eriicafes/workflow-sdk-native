@@ -126,6 +126,7 @@ mod api;
 mod client;
 mod error;
 mod executor;
+mod limits;
 mod locks;
 #[cfg(any(feature = "testing", feature = "local"))]
 mod queue;

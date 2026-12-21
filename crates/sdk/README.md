@@ -43,6 +43,19 @@ body. Workflows and steps are found at link time, and named
 SDK's `experimental_rateLimit()` and `experimental_lock()`; a lock slot is
 released when dropped. See [`examples/`](examples/).
 
+## Limits
+
+Each delivery reads its execution limits from the environment, as the
+Workflow SDK does. A limit set with `Runners::limits` takes precedence.
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `WORKFLOW_MAX_INLINE_STEPS` | 3 | How many new steps an orchestrator runs inline at once, up to 16. `0` runs none inline. |
+| `WORKFLOW_V2_TIMEOUT_MS` | 2 minutes | How long an orchestrator runs steps inline. |
+| `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` | 60 seconds | How long before the end of that window it stops starting steps inline. |
+| `WORKFLOW_REPLAY_TIMEOUT_MS` | 240 seconds | How long one replay may run, from 30 seconds to 13 minutes. |
+| `WORKFLOW_MAX_EVENTS_OVERRIDE` | the World's | The most events a run may record. It only lowers the World's limit. |
+
 ## Features
 
 | Feature | What it adds |
