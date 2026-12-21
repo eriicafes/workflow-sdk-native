@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 use workflow_native_core::protocol::world::{
-    EventsGetInput, RunsEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
+    EventsGetInput, RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
 };
 
 use ciborium::value::Value;
@@ -178,10 +178,6 @@ impl RemoteWorld {
                     lock_tick: None,
                 })))
             }
-            WorldCall::EventsCreateRun(input) => {
-                let output = self.rpc("events.createRun", to_wire(&input)).await?;
-                Ok(WorldResult::Event(Box::new(event_result(output)?)))
-            }
             WorldCall::EventsCreate(input) => {
                 let output = self.rpc("events.create", to_wire(&input)).await?;
                 Ok(WorldResult::Event(Box::new(event_result(output)?)))
@@ -223,7 +219,7 @@ impl RemoteWorld {
                         .collect(),
                 ))
             }
-            WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
+            WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
                 run_id,
                 deployment_id,
             }) => {
@@ -232,7 +228,7 @@ impl RemoteWorld {
                     ("deploymentId", Value::Text(deployment_id)),
                 ]);
                 Ok(WorldResult::EncryptionKey(
-                    match self.rpc("runs.encryptionKey", input).await? {
+                    match self.rpc("runs.getEncryptionKey", input).await? {
                         Value::Bytes(key) if !key.is_empty() => Some(Payload(key)),
                         _ => None,
                     },

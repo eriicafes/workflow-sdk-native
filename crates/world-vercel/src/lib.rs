@@ -32,8 +32,8 @@
 //! reads retry server failures and lost connections, event writes wait out
 //! throttling and retry transient failures where the SDK does. It serves
 //! `runs.get`, `events.list`, `events.get`, `events.create`,
-//! `events.createRun`, `events.createBatch`, `locks.tick` and
-//! `streams.writeMulti` over HTTP; other calls answer `unimplemented`.
+//! `events.createBatch`, `locks.tick` and `streams.writeMulti` over HTTP;
+//! other calls answer `unimplemented`.
 //!
 //! A [`ClientOperation`] answers the client calls of
 //! `workflow_native_protocol::client` the same way: the reads of runs,
@@ -60,14 +60,14 @@ use serde::de::DeserializeOwned;
 #[cfg(doc)]
 use workflow_native_protocol::client::ClientResult;
 use workflow_native_protocol::entities::Hook;
-use workflow_native_protocol::event::{Event, EventKind, EventType, NewEvent};
+use workflow_native_protocol::event::{Event, EventType};
 use workflow_native_protocol::ids::RunId;
 use workflow_native_protocol::payload::Payload;
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{
     Active, Capabilities, EventBatchResult, EventLogSnapshot, EventResult, EventsCreateBatchInput,
-    EventsCreateInput, EventsCreateOptions, EventsListInput, EventsPage, Features, LockTickParams,
-    LockTickRef, LockTickResult, WorldCall, WorldError, WorldResult,
+    EventsCreateInput, EventsListInput, EventsPage, Features, LockTickParams, LockTickRef,
+    LockTickResult, WorldCall, WorldError, WorldResult,
 };
 use workflow_native_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
 
@@ -445,25 +445,7 @@ impl Operation {
             WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
                 Call::Get(run_id, event_id.to_string())
             }
-            WorldCall::EventsCreate(input) => Call::Create(Box::new(input)),
-            WorldCall::EventsCreateRun(input) => {
-                let kind = if input.from_run_started {
-                    EventKind::RunStarted(Some(input.data))
-                } else {
-                    EventKind::RunCreated(input.data)
-                };
-                Call::Create(Box::new(EventsCreateInput {
-                    run_id: input.run_id,
-                    event: NewEvent {
-                        kind,
-                        correlation_id: Default::default(),
-                        occurred_at: None,
-                        consumed_through: None,
-                        spec_version: config.spec_version,
-                    },
-                    options: EventsCreateOptions::default(),
-                }))
-            }
+            WorldCall::EventsCreate(input) => Call::Create(input),
             WorldCall::EventsCreateBatch(input) => Call::Batch(input),
             WorldCall::LocksTick(tick) => Call::LockTick(tick),
             WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {

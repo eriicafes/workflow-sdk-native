@@ -398,10 +398,13 @@ fn start(world: &mut LocalWorld, n: u8) -> String {
     world
         .call(
             Timestamp(T0),
-            serde_json::from_value(json!({"method": "events.createRun", "input": {
-                "runId": run, "workflowName": "order", "deploymentId": "dpl_1",
-                "input": "ZGV2bFtbMV0sMTAwXQ=="}}))
-            .unwrap(),
+            create(
+                &run,
+                json!({"eventType": "run_created", "specVersion": 11, "data": {
+                    "workflowName": "order", "deploymentId": "dpl_1",
+                    "input": "ZGV2bFtbMV0sMTAwXQ=="}}),
+                None,
+            ),
         )
         .unwrap();
     world

@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
-use workflow_native_core::protocol::world::{RunsEncryptionKeyInput, RunsGetInput};
+use workflow_native_core::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 
 use bytes::Bytes;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
@@ -834,7 +834,7 @@ impl VercelWorld {
                         self.send_batch(&queue, batch).await,
                     ))
                 }
-                WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
+                WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
                     run_id,
                     deployment_id,
                 }) => {

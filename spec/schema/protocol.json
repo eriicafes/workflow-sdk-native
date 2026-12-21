@@ -1233,7 +1233,7 @@
               "type": "null"
             }
           ],
-          "description": "`events.createRun` creates a run's start hook with the run."
+          "description": "A run_created creates a run's start hook with the run."
         },
         "batchOutcomeBarrier": {
           "description": "`events.createBatch` reports every item's outcome before any later\nwrite of the run is admitted.",
@@ -3793,11 +3793,11 @@
         },
         "runId": {
           "$ref": "#/$defs/RunId",
-          "description": "The run."
+          "default": "",
+          "description": "The run. Empty for a run_created creates the run under a new ID."
         }
       },
       "required": [
-        "runId",
         "event"
       ],
       "type": "object"
@@ -3853,70 +3853,6 @@
           "description": "When the step a first step_started starts was created. Telemetry."
         }
       },
-      "type": "object"
-    },
-    "EventsCreateRunInput": {
-      "description": "The arguments of `events.createRun`.",
-      "properties": {
-        "allowReservedAttributes": {
-          "description": "Permits attribute keys with the reserved `$` prefix.",
-          "type": "boolean"
-        },
-        "attributes": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "The run's initial attributes.",
-          "type": "object"
-        },
-        "deploymentId": {
-          "default": "",
-          "description": "The deployment the run is pinned to; empty leaves it unpinned.",
-          "type": "string"
-        },
-        "encryptionPublicKey": {
-          "description": "The run's public key in base64, when its payloads are encrypted.",
-          "type": "string"
-        },
-        "executionContext": {
-          "additionalProperties": {
-            "$ref": "#/$defs/Value"
-          },
-          "description": "Plain-text metadata about how the run was started, such as\n`workflowCoreVersion`, `features` and `traceCarrier`.",
-          "type": "object"
-        },
-        "fromRunStarted": {
-          "description": "Reports that a first delivery's run_started creates the run, because\nthe start's run_created never landed.",
-          "type": "boolean"
-        },
-        "input": {
-          "$ref": "#/$defs/Payload",
-          "description": "The run's argument list, `[input]`, as a payload; empty when a read\nleft payloads out or the run's data was deleted."
-        },
-        "runId": {
-          "$ref": "#/$defs/RunId",
-          "description": "The run's ID."
-        },
-        "startHook": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/StartHook"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The run's start hook, created with the run."
-        },
-        "workflowName": {
-          "description": "The workflow the run executes.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "runId",
-        "workflowName"
-      ],
       "type": "object"
     },
     "EventsGetInput": {
@@ -7187,8 +7123,8 @@
       ],
       "type": "object"
     },
-    "RunsEncryptionKeyInput": {
-      "description": "The arguments of `runs.encryptionKey`.",
+    "RunsGetEncryptionKeyInput": {
+      "description": "The arguments of `runs.getEncryptionKey`.",
       "properties": {
         "deploymentId": {
           "description": "The run's deployment.",
@@ -8606,24 +8542,7 @@
           "type": "object"
         },
         {
-          "description": "Creates a run and its run_created event.",
-          "properties": {
-            "input": {
-              "$ref": "#/$defs/EventsCreateRunInput"
-            },
-            "method": {
-              "const": "events.createRun",
-              "type": "string"
-            }
-          },
-          "required": [
-            "method",
-            "input"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Appends one event.",
+          "description": "Appends one event. A run_created, or a run_started that carries\nthe run's creation, creates its run.",
           "properties": {
             "input": {
               "$ref": "#/$defs/EventsCreateInput"
@@ -8711,10 +8630,10 @@
           "description": "Resolves the 32-byte key a run's payloads are encrypted with.",
           "properties": {
             "input": {
-              "$ref": "#/$defs/RunsEncryptionKeyInput"
+              "$ref": "#/$defs/RunsGetEncryptionKeyInput"
             },
             "method": {
-              "const": "runs.encryptionKey",
+              "const": "runs.getEncryptionKey",
               "type": "string"
             }
           },
@@ -8915,7 +8834,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The result of `events.create`, `events.createRun` and `events.get`.",
+          "description": "The result of `events.create` and `events.get`.",
           "properties": {
             "event": {
               "$ref": "#/$defs/EventResult"
@@ -8970,7 +8889,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The result of `runs.encryptionKey`: the key, or `None` when the run is\nnot encrypted.",
+          "description": "The result of `runs.getEncryptionKey`: the key, or `None` when the run is\nnot encrypted.",
           "properties": {
             "encryptionKey": {
               "anyOf": [

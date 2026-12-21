@@ -5,14 +5,7 @@ import type { Capabilities, WorldCall, WorldError, WorldResult } from "./protoco
  * `Storage`) and answers it in the protocol's form. Calls the World has no
  * method for answer `unimplemented`.
  */
-export declare function callWorld(
-  world: object,
-  call: WorldCall,
-  options?: {
-    /** The spec version of the runs `events.createRun` creates. */
-    specVersion?: number;
-  },
-): Promise<{ ok: WorldResult } | { err: WorldError }>;
+export declare function callWorld(world: object, call: WorldCall): Promise<{ ok: WorldResult } | { err: WorldError }>;
 
 /**
  * Returns the protocol's `Capabilities` of a Workflow SDK World: the SDK

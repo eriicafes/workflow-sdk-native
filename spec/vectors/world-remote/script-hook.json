@@ -5,10 +5,17 @@
   "script": [
     {
       "call": {
-        "method": "events.createRun",
+        "method": "events.create",
         "input": {
           "runId": "",
-          "workflowName": "review"
+          "event": {
+            "eventType": "run_created",
+            "data": {
+              "$json": {
+                "workflowName": "review"
+              }
+            }
+          }
         }
       },
       "output": {

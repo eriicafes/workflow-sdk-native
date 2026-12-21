@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::entities::{Hook, Run, Step, Wait};
-use crate::event::{Event, NewEvent, RunCreatedData};
+use crate::event::{Event, NewEvent};
 use crate::ids::{EventId, RunId, StepId};
 use crate::queue::{QueueBatchInput, QueueInput, QueueResult};
 use crate::time::Timestamp;
@@ -31,12 +31,10 @@ pub enum WorldCall {
     /// Reads one event of a run, with its data.
     #[serde(rename = "events.get")]
     EventsGet(EventsGetInput),
-    /// Creates a run and its run_created event.
-    #[serde(rename = "events.createRun")]
-    EventsCreateRun(EventsCreateRunInput),
-    /// Appends one event.
+    /// Appends one event. A run_created, or a run_started that carries
+    /// the run's creation, creates its run.
     #[serde(rename = "events.create")]
-    EventsCreate(EventsCreateInput),
+    EventsCreate(Box<EventsCreateInput>),
     /// Appends events in order, as one fenced write when in-band.
     #[serde(rename = "events.createBatch")]
     EventsCreateBatch(EventsCreateBatchInput),
@@ -51,8 +49,8 @@ pub enum WorldCall {
     #[serde(rename = "locks.tick")]
     LocksTick(LockTickParams),
     /// Resolves the 32-byte key a run's payloads are encrypted with.
-    #[serde(rename = "runs.encryptionKey")]
-    RunsEncryptionKey(RunsEncryptionKeyInput),
+    #[serde(rename = "runs.getEncryptionKey")]
+    RunsGetEncryptionKey(RunsGetEncryptionKeyInput),
     /// Appends chunks to a run's stream.
     #[serde(rename = "streams.writeMulti")]
     StreamsWriteMulti(StreamsWriteMultiInput),
@@ -65,13 +63,12 @@ impl WorldCall {
             Self::RunsGet(_) => "runs.get",
             Self::EventsList(_) => "events.list",
             Self::EventsGet(_) => "events.get",
-            Self::EventsCreateRun(_) => "events.createRun",
             Self::EventsCreate(_) => "events.create",
             Self::EventsCreateBatch(_) => "events.createBatch",
             Self::Queue(_) => "queue.queue",
             Self::QueueBatch(_) => "queue.queueBatch",
             Self::LocksTick(_) => "locks.tick",
-            Self::RunsEncryptionKey(_) => "runs.encryptionKey",
+            Self::RunsGetEncryptionKey(_) => "runs.getEncryptionKey",
             Self::StreamsWriteMulti(_) => "streams.writeMulti",
         }
     }
@@ -86,11 +83,11 @@ pub struct RunsGetInput {
     pub run_id: RunId,
 }
 
-/// The arguments of `runs.encryptionKey`.
+/// The arguments of `runs.getEncryptionKey`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct RunsEncryptionKeyInput {
+pub struct RunsGetEncryptionKeyInput {
     /// The run.
     pub run_id: RunId,
     /// The run's deployment.
@@ -136,28 +133,13 @@ pub struct EventsListInput {
     pub resolve_data: crate::client::ResolveData,
 }
 
-/// The arguments of `events.createRun`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct EventsCreateRunInput {
-    /// The run's ID.
-    pub run_id: RunId,
-    /// The run_created data.
-    #[serde(flatten)]
-    pub data: RunCreatedData,
-    /// Reports that a first delivery's run_started creates the run, because
-    /// the start's run_created never landed.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub from_run_started: bool,
-}
-
 /// The arguments of `events.create`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsCreateInput {
-    /// The run.
+    /// The run. Empty for a run_created creates the run under a new ID.
+    #[serde(default)]
     pub run_id: RunId,
     /// The event to append.
     pub event: NewEvent,
@@ -222,7 +204,7 @@ pub enum WorldResult {
     Run(Box<Run>),
     /// The result of `events.list`.
     Events(EventsPage),
-    /// The result of `events.create`, `events.createRun` and `events.get`.
+    /// The result of `events.create` and `events.get`.
     Event(Box<EventResult>),
     /// The result of `events.createBatch`: one result per event.
     EventBatch(EventBatchResult),
@@ -237,7 +219,7 @@ pub enum WorldResult {
         )]
         Vec<Result<QueueResult, WorldError>>,
     ),
-    /// The result of `runs.encryptionKey`: the key, or `None` when the run is
+    /// The result of `runs.getEncryptionKey`: the key, or `None` when the run is
     /// not encrypted.
     EncryptionKey(Option<crate::payload::Payload>),
     /// What `locks.tick` did.
@@ -451,7 +433,7 @@ pub struct Capabilities {
     /// `tokenRetentionUntil`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_retention: Option<Active>,
-    /// `events.createRun` creates a run's start hook with the run.
+    /// A run_created creates a run's start hook with the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atomic_start_hook: Option<Active>,
     /// The World enforces a step's `maxConcurrency`.

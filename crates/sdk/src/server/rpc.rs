@@ -30,10 +30,10 @@ use crate::wire::{
     take, text, to_wire,
 };
 use crate::world::{
-    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateRunInput, EventsGetInput,
-    EventsListInput, HooksGetByTokenInput, LockTickParams, Pagination, ResolveData,
-    RunsEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput, World, WorldError,
-    WorldErrorCode, unsupported, world_error,
+    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput,
+    HooksGetByTokenInput, LockTickParams, Pagination, ResolveData, RunsGetEncryptionKeyInput,
+    RunsGetInput, StreamsWriteMultiInput, World, WorldError, WorldErrorCode, unsupported,
+    world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -70,7 +70,7 @@ impl Server {
         let world = &self.world;
         match method {
             "world.spec" => Ok(self.spec()),
-            "world.deploymentId" => Ok(Value::Text(world.deployment_id())),
+            "world.getDeploymentId" => Ok(Value::Text(world.deployment_id())),
             "runs.get" => {
                 let input = incoming(input, None);
                 let run_id = run_id(&input)?;
@@ -115,28 +115,18 @@ impl Server {
             | "hooks.get"
             | "streams.getInfo"
             | "streams.list" => self.client_call(method, incoming(input, None)).await,
-            "runs.encryptionKey" => {
+            "runs.getEncryptionKey" => {
                 let input = incoming(input, None);
-                let key = RunsEncryptionKeyInput {
+                let key = RunsGetEncryptionKeyInput {
                     run_id: run_id(&input)?,
                     deployment_id: text(&input, "deploymentId").unwrap_or_default().to_owned(),
                 };
-                match world.runs().encryption_key(key).await {
+                match world.runs().get_encryption_key(key).await {
                     Ok(Some(key)) => Ok(Value::Bytes(key.0)),
                     Ok(_) => Ok(Value::Null),
                     Err(error) if error.code == WorldErrorCode::Unimplemented => Ok(Value::Null),
                     Err(error) => Err(error.into()),
                 }
-            }
-            "events.createRun" => {
-                let mut input = incoming(input, None);
-                if text(&input, "runId").is_none_or(str::is_empty) {
-                    set(&mut input, "runId", Value::Text(world.create_run_id()));
-                }
-                let input: EventsCreateRunInput = decode(input)?;
-                let run_id = input.run_id.clone();
-                let result = world.events().create_run(input).await;
-                self.event_answer(&run_id, result, false).await
             }
             "events.create" => {
                 let mut input = incoming(input, None);
@@ -144,7 +134,22 @@ impl Server {
                 if let Some(options) = get(&input, "options").cloned() {
                     set(&mut input, "options", event_options(options));
                 }
-                if let Some(event) = take(&mut input, "event") {
+                if let Some(mut event) = take(&mut input, "event") {
+                    // A run_created creates its run at the World's spec
+                    // version unless it names one, and under a new ID when
+                    // it names none.
+                    if text(&event, "eventType") == Some("run_created") {
+                        if integer(&event, "specVersion").unwrap_or(0) == 0 {
+                            set(
+                                &mut event,
+                                "specVersion",
+                                int(i64::from(world.spec_version())),
+                            );
+                        }
+                        if text(&input, "runId").is_none_or(str::is_empty) {
+                            set(&mut input, "runId", Value::Text(world.create_run_id()));
+                        }
+                    }
                     set(&mut input, "event", event_write(event));
                 }
                 let input: EventsCreateInput = decode(input)?;
@@ -538,7 +543,6 @@ impl Server {
     async fn create_run(&self, mut input: Value) -> Result<Value, Failure> {
         let latest = flag(&input, "latest");
         take(&mut input, "latest");
-        take(&mut input, "fromRunStarted");
         let run_id = match text(&input, "runId") {
             Some(id) if !id.is_empty() => RunId(id.to_owned()),
             _ => RunId(self.world.create_run_id()),

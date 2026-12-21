@@ -185,7 +185,7 @@ fn events_round_trip() {
 
 #[test]
 fn world_calls_name_their_rpc_method() {
-    let call = WorldCall::EventsCreate(EventsCreateInput {
+    let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
         run_id: RunId::from("wrun_01J"),
         event: workflow_native_protocol::event::NewEvent {
             kind: EventKind::WaitCompleted(None),
@@ -198,7 +198,7 @@ fn world_calls_name_their_rpc_method() {
             in_band_count: Some(3),
             ..Default::default()
         },
-    });
+    }));
     let value = serde_json::to_value(&call).unwrap();
     assert_eq!(value["method"], "events.create");
     assert_eq!(value["input"]["event"]["eventType"], "wait_completed");

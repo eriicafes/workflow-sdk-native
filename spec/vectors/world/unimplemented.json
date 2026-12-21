@@ -6,7 +6,7 @@
     {
       "now": 1742984105076,
       "call": {
-        "method": "runs.encryptionKey",
+        "method": "runs.getEncryptionKey",
         "input": {
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
           "deploymentId": "dpl_1"
@@ -15,7 +15,7 @@
       "result": {
         "err": {
           "code": "unimplemented",
-          "message": "runs.encryptionKey is not implemented"
+          "message": "runs.getEncryptionKey is not implemented"
         }
       }
     }

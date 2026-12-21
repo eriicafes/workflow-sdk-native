@@ -70,7 +70,7 @@ test("reads the deployment on every call", async () => {
 	const { world, calls } = await fakeWorld(() => `dpl_${++deployment}`);
 	await expect(world.getDeploymentId()).resolves.toBe("dpl_1");
 	await expect(world.getDeploymentId()).resolves.toBe("dpl_2");
-	expect(calls.map((call) => call.method)).toEqual(["world.deploymentId", "world.deploymentId"]);
+	expect(calls.map((call) => call.method)).toEqual(["world.getDeploymentId", "world.getDeploymentId"]);
 });
 
 test("reports its own deployment from the deploymentId option or WORKFLOW_REMOTE_DEPLOYMENT_ID", async () => {
@@ -171,7 +171,7 @@ test("waits for a terminal run across bounded requests", async () => {
 
 test("reads a run's encryption key", async () => {
 	const { world, calls } = await fakeWorld(({ method, input }) => {
-		expect(method).toBe("runs.encryptionKey");
+		expect(method).toBe("runs.getEncryptionKey");
 		return input.runId === "wrun_plain" ? null : new Uint8Array(32).fill(7);
 	});
 	expect(await world.getEncryptionKeyForRun("wrun_01", { deploymentId: "dpl_1" })).toEqual(new Uint8Array(32).fill(7));

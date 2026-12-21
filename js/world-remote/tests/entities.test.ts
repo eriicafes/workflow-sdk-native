@@ -1,6 +1,6 @@
 import { HookSchema, StepSchema, WorkflowRunSchema } from "@workflow/world";
 import { expect, test } from "vitest";
-import { fakeWorld } from "./helpers.js";
+import { eventData, fakeWorld } from "./helpers.js";
 
 test("passes run and step payloads through in the Workflow SDK's format", async () => {
 	const json = (value: unknown) => new TextEncoder().encode("devl" + JSON.stringify([value]));
@@ -39,7 +39,7 @@ test("passes a run's executionContext through with its keys as written", async (
 		specVersion: 9,
 		eventData: { workflowName: "wf", input: new Uint8Array(), executionContext: { replayed_from: "wrun_00", RunID: "x" } },
 	} as never);
-	expect(calls[0]?.input.executionContext).toEqual({ replayed_from: "wrun_00", RunID: "x" });
+	expect(eventData(calls[0]).executionContext).toEqual({ replayed_from: "wrun_00", RunID: "x" });
 	const run = await world.runs.get("wrun_01");
 	expect(run.executionContext).toEqual({ replayed_from: "wrun_00", RunID: "x" });
 });

@@ -225,7 +225,7 @@ world.spec() -> {
   creates, which the client reports as its World's `specVersion`.
 - `deploymentId` is the World's deployment when it answered. A client
   without a deployment of its own reads the current one with
-  `world.deploymentId`, since the server can be redeployed.
+  `world.getDeploymentId`, since the server can be redeployed.
 - `capabilities` are Workflow SDK World capabilities, in the SDK's names and
   shapes (`WorldCapabilities` in `@workflow/world`): `hookRetention` and
   `atomicStartHook` are `{active: bool}`, the others are booleans. The client
@@ -258,7 +258,7 @@ those of the records under Records.
 | Method | Input | Output |
 | --- | --- | --- |
 | `world.spec` | none | the handshake |
-| `world.deploymentId` | none | text |
+| `world.getDeploymentId` | none | text |
 
 **Runs**
 
@@ -269,7 +269,7 @@ those of the records under Records.
 | `runs.waitForTerminalStatus` | `{runId, timeout: duration, resolveData}` | `Run` |
 | `runs.setAttributes` | `{runId, changes: [{key, value?}], writer?: {type, stepId?, attempt?}, allowReservedAttributes}` | `{}` |
 | `runs.deleteDataMany` | `{runIds: [text]}` | `{summary, results}` |
-| `runs.encryptionKey` | `{runId, deploymentId}` | bytes, or null when the run is not encrypted |
+| `runs.getEncryptionKey` | `{runId, deploymentId}` | bytes, or null when the run is not encrypted |
 
 `runs.waitForTerminalStatus` holds the request until the run ends or
 `timeout` passes, then answers the run as it is. A server caps `timeout` at
@@ -291,14 +291,18 @@ of its `results` is `{runId, outcome, reason?, status?, code?, retryable?}`.
 
 | Method | Input | Output |
 | --- | --- | --- |
-| `events.createRun` | `RunCreation` | `EventResult` |
 | `events.create` | `{runId, event: EventWrite, options: EventOptions}` | `EventResult` |
 | `events.createBatch` | `{runId, inBandCount?, eventCount?, events: [EventWrite]}` | `EventBatchResult` |
 | `events.get` | `{runId, eventId, resolveData}` | `Event` |
 | `events.list` | `{runId, pagination, resolveData}` | `Page<Event>`, `snapshot: {eventCount, inBandCount}` and `maxEvents?` |
 | `events.listByCorrelationId` | `{runId, correlationId, pagination, resolveData}` | `Page<Event>` |
 
-`events.createRun` with an empty `runId` creates the run under a new ID.
+`events.create` with a `run_created` creates its run, as the Workflow SDK's
+`events.create` does: the event's `data` is the run's creation, a
+`RunCreation` without its `runId`, as JSON text. An empty `runId` creates the
+run under a new ID, and a `specVersion` of 0 creates it at the World's. A
+`run_started` whose `data` holds the run's creation creates the run when its
+`run_created` never landed.
 
 **Hooks**
 
@@ -456,7 +460,7 @@ Wait = {
 RunCreation = {
   runId, workflowName, input: bytes, attributes, deploymentId,
   encryptionPublicKey, executionContext, startHook?: StartHook,
-  allowReservedAttributes, fromRunStarted,
+  allowReservedAttributes,
 }
 
 EventWrite = {
@@ -605,7 +609,7 @@ A client can name the deployment it runs, such as its image tag or commit,
 with the `deploymentId` option or `WORKFLOW_REMOTE_DEPLOYMENT_ID`. Its
 World's `getDeploymentId()` then returns it, so the runs it starts record it
 and their messages are addressed to it. Without one, `getDeploymentId()`
-asks the server with `world.deploymentId`.
+asks the server with `world.getDeploymentId`.
 
 A server that posts each delivery to the flow route of the deployment the
 message is addressed to declares `deploymentAffinity` in the handshake. The

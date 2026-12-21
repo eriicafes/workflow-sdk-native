@@ -1,7 +1,7 @@
 import { EventSchema, HOOK_RESUME_DEDUP_VERSION, HookSchema } from "@workflow/world";
 import { expect, test } from "vitest";
 import { RemoteWorldError } from "../src/index.js";
-import { fakeWorld, rpcFailure, text } from "./helpers.js";
+import { eventData, fakeWorld, rpcFailure, text } from "./helpers.js";
 
 test("exposes stored event data as eventData", async () => {
 	const data = text(JSON.stringify({ stepName: "step//example.com/app/flows//writeDraft", input: "ZGV2bA==" }));
@@ -102,7 +102,7 @@ test("creates a start hook with its run and reports a refused one as the SDK's H
 			eventData: { workflowName: "wf", input: new Uint8Array(), startHook: { token: "tok" } },
 		} as never);
 	const created = (await create("wrun_01")) as { run?: { startHook?: { token: string; hookId: string } } };
-	expect(calls[0]?.input.startHook).toEqual({ token: "tok" });
+	expect(eventData(calls[0]).startHook).toEqual({ token: "tok" });
 	expect(created.run?.startHook).toEqual({ token: "tok", hookId: "hook_01" });
 	await expect(create("wrun_02")).rejects.toMatchObject({ name: "HookConflictError", token: "tok", conflictingRunId: "wrun_01" });
 	await expect(create("wrun_03")).rejects.toMatchObject({ name: "WorkflowWorldError", code: "START_HOOK_ADMISSION_REJECTED" });

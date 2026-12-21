@@ -106,7 +106,7 @@ pub(crate) fn step_write(
         return CommandReply::Rejected { message };
     }
     CommandReply::Call {
-        call: Box::new(WorldCall::EventsCreate(EventsCreateInput {
+        call: Box::new(WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: run.run_id.clone(),
             event: NewEvent {
                 kind: EventKind::AttrSet(data),
@@ -116,7 +116,7 @@ pub(crate) fn step_write(
                 spec_version: run_write_spec_version(run),
             },
             options: EventsCreateOptions::default(),
-        })),
+        }))),
     }
 }
 

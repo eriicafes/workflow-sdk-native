@@ -749,7 +749,7 @@ export type AttributeWriter = {
  */
 export type Capabilities = {
   /**
-   * `events.createRun` creates a run's start hook with the run.
+   * A run_created creates a run's start hook with the run.
    */
   atomicStartHook?: Active | null;
   /**
@@ -1630,9 +1630,9 @@ export type EventsCreateInput = {
    */
   options?: EventsCreateOptions;
   /**
-   * The run.
+   * The run. Empty for a run_created creates the run under a new ID.
    */
-  runId: RunId;
+  runId?: RunId;
 };
 
 /**
@@ -1668,55 +1668,6 @@ export type EventsCreateOptions = {
    * When the step a first step_started starts was created. Telemetry.
    */
   stepCreatedAt?: Timestamp | null;
-};
-
-/**
- * The arguments of `events.createRun`.
- */
-export type EventsCreateRunInput = {
-  /**
-   * Permits attribute keys with the reserved `$` prefix.
-   */
-  allowReservedAttributes?: boolean;
-  /**
-   * The run's initial attributes.
-   */
-  attributes?: { [key: string]: string };
-  /**
-   * The deployment the run is pinned to; empty leaves it unpinned.
-   */
-  deploymentId?: string;
-  /**
-   * The run's public key in base64, when its payloads are encrypted.
-   */
-  encryptionPublicKey?: string;
-  /**
-   * Plain-text metadata about how the run was started, such as
-   * `workflowCoreVersion`, `features` and `traceCarrier`.
-   */
-  executionContext?: { [key: string]: Value };
-  /**
-   * Reports that a first delivery's run_started creates the run, because
-   * the start's run_created never landed.
-   */
-  fromRunStarted?: boolean;
-  /**
-   * The run's argument list, `[input]`, as a payload; empty when a read
-   * left payloads out or the run's data was deleted.
-   */
-  input?: Payload;
-  /**
-   * The run's ID.
-   */
-  runId: RunId;
-  /**
-   * The run's start hook, created with the run.
-   */
-  startHook?: StartHook | null;
-  /**
-   * The workflow the run executes.
-   */
-  workflowName: string;
 };
 
 /**
@@ -3487,9 +3438,9 @@ export type RunsDeleteDataManyInput = {
 };
 
 /**
- * The arguments of `runs.encryptionKey`.
+ * The arguments of `runs.getEncryptionKey`.
  */
-export type RunsEncryptionKeyInput = {
+export type RunsGetEncryptionKeyInput = {
   /**
    * The run's deployment.
    */
@@ -4299,9 +4250,6 @@ export type WorldCall = {
   input: EventsGetInput;
   method: "events.get";
 } | {
-  input: EventsCreateRunInput;
-  method: "events.createRun";
-} | {
   input: EventsCreateInput;
   method: "events.create";
 } | {
@@ -4317,8 +4265,8 @@ export type WorldCall = {
   input: LockTickParams;
   method: "locks.tick";
 } | {
-  input: RunsEncryptionKeyInput;
-  method: "runs.encryptionKey";
+  input: RunsGetEncryptionKeyInput;
+  method: "runs.getEncryptionKey";
 } | {
   input: StreamsWriteMultiInput;
   method: "streams.writeMulti";

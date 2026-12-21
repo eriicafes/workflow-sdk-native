@@ -222,7 +222,7 @@ scenario('pagination', 'a log is read a page at a time', 'paginate, events.list,
 });
 
 scenario('unimplemented', 'calls the reference World does not serve', 'Storage', async (w) => {
-  await w.call('runs.encryptionKey', { runId: RUN, deploymentId: 'dpl_1' });
+  await w.call('runs.getEncryptionKey', { runId: RUN, deploymentId: 'dpl_1' });
 });
 
 mkdirSync(OUT, { recursive: true });

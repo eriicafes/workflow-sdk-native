@@ -17,13 +17,11 @@ export type RunCreation = {
 	startHook?: { token: string; tokenRetentionUntil?: Date; metadata?: unknown };
 };
 
-// runCreation returns the World's input for creating the run runId from
-// data. The run_created write and the run's first message both send it, so the
-// message's delivery creates the same run when run_created never landed.
-export function runCreation(runId: string, data: RunCreation): Record<string, unknown> {
+// runCreatedData returns the run_created data the World creates a run from:
+// the fields of data it understands.
+export function runCreatedData(data: RunCreation): Record<string, unknown> {
 	const { startHook } = data;
 	return {
-		runId,
 		workflowName: data.workflowName,
 		input: data.input,
 		...(data.attributes ? { attributes: data.attributes } : {}),

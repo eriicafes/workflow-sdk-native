@@ -11,12 +11,10 @@ import { shapes } from "./shapes.mjs";
  *
  * @param {object} world The World: an object with the SDK's `runs` and `events`.
  * @param {{method: string, input: any}} call The World call.
- * @param {{specVersion?: number}} [options] `specVersion` is the spec version of the
- *   runs `events.createRun` creates.
  */
-export async function callWorld(world, call, options = {}) {
+export async function callWorld(world, call) {
   try {
-    return { ok: await answer(world, call, options) };
+    return { ok: await answer(world, call) };
   } catch (error) {
     return { err: worldError(error) };
   }
@@ -116,7 +114,7 @@ const KNOWN_ERRORS = {
   ThrottleError: { code: "resource_exhausted", sentinel: "throttled" },
 };
 
-async function answer(world, { method, input }, options) {
+async function answer(world, { method, input }) {
   switch (method) {
     case "runs.get": {
       const run = await world.runs.get(input.runId, { resolveData: "all" });
@@ -143,16 +141,6 @@ async function answer(world, { method, input }, options) {
       const event = await world.events.get(input.runId, input.eventId, { resolveData: "all" });
       return { event: { event: toProtocol(event, "Event"), inBandCount: await inBandCount(world, input.runId) } };
     }
-    case "events.createRun": {
-      const { runId, fromRunStarted, ...data } = input;
-      if (options.specVersion === undefined) throw unimplemented("events.createRun needs options.specVersion");
-      const event = {
-        eventType: fromRunStarted ? "run_started" : "run_created",
-        specVersion: options.specVersion,
-        eventData: toWorld(data, "RunCreatedData"),
-      };
-      return { event: await create(world, runId, event, {}, undefined) };
-    }
     case "events.create": {
       const { data, ...rest } = toWorld(input.event, "NewEvent");
       const event = data === undefined || data === null ? rest : { ...rest, eventData: data };
@@ -167,7 +155,8 @@ async function answer(world, { method, input }, options) {
       if (opts.resumePayloadDigest) params.resumePayloadDigest = opts.resumePayloadDigest;
       if (opts.afterStepBody) params.afterStepBody = true;
       if (opts.stepCreatedAt !== undefined && opts.stepCreatedAt !== null) params.stepCreatedAt = opts.stepCreatedAt;
-      return { event: await create(world, input.runId, fields, params, fenced ? opts.inBandCount : undefined) };
+      // An empty run ID asks the World to generate one for a run_created.
+      return { event: await create(world, input.runId || null, fields, params, fenced ? opts.inBandCount : undefined) };
     }
     case "locks.tick": {
       // Only a World that runs lock ticks has `locks`.
@@ -195,7 +184,7 @@ async function create(world, runId, event, params, expected) {
   }
   const out = {
     event: result.event,
-    inBandCount: expected !== undefined ? expected + 1 : await inBandCount(world, runId),
+    inBandCount: expected !== undefined ? expected + 1 : await inBandCount(world, result.event.runId),
   };
   for (const key of ["step", "hook", "wait", "stepCreated", "maxEvents", "events", "lockHandoffs", "lockTick"]) {
     if (result[key] !== undefined) out[key] = result[key];

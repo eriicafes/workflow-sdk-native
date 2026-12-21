@@ -32,7 +32,7 @@ use crate::protocol::worker::{
 use crate::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
 };
-use crate::protocol::world::{EventsGetInput, RunsEncryptionKeyInput, RunsGetInput};
+use crate::protocol::world::{EventsGetInput, RunsGetEncryptionKeyInput, RunsGetInput};
 
 /// Retries after a step's first attempt when its registration names none.
 pub const DEFAULT_MAX_RETRIES: u32 = 3;
@@ -688,7 +688,7 @@ impl StepDelivery {
     fn effects_with_key(&mut self, mut calls: Vec<WorldCall>) -> Action {
         if !self.key_requested {
             let run = self.run.as_ref().expect("the run is known");
-            calls.push(WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
+            calls.push(WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
                 run_id: run.run_id.clone(),
                 deployment_id: run.deployment_id.clone(),
             }));
@@ -698,7 +698,7 @@ impl StepDelivery {
         Action::Effects(calls)
     }
 
-    /// Takes the result of `runs.encryptionKey`.
+    /// Takes the result of `runs.getEncryptionKey`.
     fn take_key(&mut self, result: Option<Result<WorldResult, WorldError>>) -> Result<(), Action> {
         match result {
             Some(Ok(WorldResult::EncryptionKey(None))) => Ok(()),
@@ -714,8 +714,8 @@ impl StepDelivery {
                     ))),
                 }
             }
-            Some(Err(error)) => Err(retry(call_failed("runs.encryptionKey", &error))),
-            _ => Err(retry("runs.encryptionKey returned no key")),
+            Some(Err(error)) => Err(retry(call_failed("runs.getEncryptionKey", &error))),
+            _ => Err(retry("runs.getEncryptionKey returned no key")),
         }
     }
 
@@ -865,11 +865,11 @@ impl StepDelivery {
     }
 
     fn create_event(&self, event: NewEvent, options: EventsCreateOptions) -> WorldCall {
-        WorldCall::EventsCreate(EventsCreateInput {
+        WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: self.message.run_id.clone(),
             event,
             options,
-        })
+        }))
     }
 }
 

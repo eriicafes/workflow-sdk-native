@@ -85,7 +85,7 @@ const eventsPage = ({ data, cursor, inBandCount, maxEvents }) => ({
 const call = {
   runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID } }),
   list: (cursor) => ({ method: 'events.list', input: { runId: RUN_ID, ...(cursor ? { pagination: { cursor } } : {}) } }),
-  key: () => ({ method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId: '' } }),
+  key: () => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId: '' } }),
   get: (eventId) => ({ method: 'events.get', input: { runId: RUN_ID, eventId } }),
   create: (eventType, data, options = {}) => ({ method: 'events.create', input: { runId: RUN_ID, event: { eventType, data, correlationId: STEP_ID, specVersion: 9 }, options } }),
   wake: () => queueCall({ runId: RUN_ID, runSpecVersion: 9 }, { specVersion: 9 }),
@@ -389,7 +389,7 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const v = new Vector('step-deployment-unpinned', 'a World without deployment affinity runs a step on any deployment', deliveryStart({ deploymentId: 'dpl_b', ...redelivery() }));
   const [get] = v.effects(call.runsGet());
   v.reply(get, ok({ run: run({ deploymentId: 'dpl_a' }) }));
-  const [list, key] = v.effects(call.list(), { method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId: 'dpl_a' } });
+  const [list, key] = v.effects(call.list(), { method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId: 'dpl_a' } });
   v.reply(list, ok({ events: eventsPage({ data: [created(), event('run_completed', { output: b64('devl[1]') }, CREATED + 1, '')] }) })).reply(key, ok({ encryptionKey: null }));
   v.done({ type: 'ack' }).write(`${GUARD_SOURCE} (capabilities.deploymentAffinity)`);
 }

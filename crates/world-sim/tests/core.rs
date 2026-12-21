@@ -7,10 +7,8 @@ use workflow_native_protocol::queue::QueueResult;
 use workflow_native_protocol::worker::{
     Command, DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Next, WorkflowYield,
 };
-use workflow_native_protocol::world::RunsEncryptionKeyInput;
-use workflow_native_protocol::world::{
-    EventsCreateRunInput, EventsListInput, WorldCall, WorldResult,
-};
+use workflow_native_protocol::world::RunsGetEncryptionKeyInput;
+use workflow_native_protocol::world::{EventsCreateInput, EventsListInput, WorldCall, WorldResult};
 use workflow_native_world_sim::SimWorld;
 
 #[test]
@@ -35,14 +33,17 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
     start.capabilities = world.capabilities();
     let run_id = start.invoke().unwrap().run_id.clone();
     let now = start.now;
-    let created: EventsCreateRunInput = serde_json::from_value(serde_json::json!({
+    let created: EventsCreateInput = serde_json::from_value(serde_json::json!({
         "runId": run_id,
-        "workflowName": "order",
-        "input": "ZGV2bFtbMV0sMTAwXQ==",
+        "event": {
+            "eventType": "run_created",
+            "specVersion": 9,
+            "data": {"workflowName": "order", "input": "ZGV2bFtbMV0sMTAwXQ=="},
+        },
     }))
     .unwrap();
     world
-        .call(now, WorldCall::EventsCreateRun(created))
+        .call(now, WorldCall::EventsCreate(Box::new(created)))
         .unwrap();
 
     let mut delivery = Delivery::start(start);
@@ -52,7 +53,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
             Next::Effects { effects } => {
                 for effect in effects {
                     let result = match effect.call {
-                        WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput { .. }) => {
+                        WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput { .. }) => {
                             Ok(WorldResult::EncryptionKey(None))
                         }
                         WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(

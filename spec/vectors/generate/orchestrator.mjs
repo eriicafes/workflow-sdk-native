@@ -120,7 +120,7 @@ const eventsPage = ({ data, cursor, inBandCount, maxEvents }) => ({
 const call = {
   runsGet: () => ({ method: 'runs.get', input: { runId: RUN_ID } }),
   list: () => ({ method: 'events.list', input: { runId: RUN_ID } }),
-  key: (deploymentId = '') => ({ method: 'runs.encryptionKey', input: { runId: RUN_ID, deploymentId } }),
+  key: (deploymentId = '') => ({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId } }),
   create: (newEvent, eventCount, inBandCount) => ({ method: 'events.create', input: { runId: RUN_ID, event: newEvent, options: { eventCount, inBandCount } } }),
   batch: (events, eventCount, inBandCount) => ({ method: 'events.createBatch', input: { runId: RUN_ID, inBandCount, eventCount, events } }),
   queueBatch: (items) => ({ method: 'queue.queueBatch', input: { queueName: QUEUE, items } }),

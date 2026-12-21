@@ -5,12 +5,17 @@
   "script": [
     {
       "call": {
-        "method": "events.createRun",
+        "method": "events.create",
         "input": {
           "runId": "",
-          "workflowName": "order",
-          "input": {
-            "$bytes": "ZGV2bFtbMV1d"
+          "event": {
+            "eventType": "run_created",
+            "data": {
+              "$json": {
+                "workflowName": "order",
+                "input": "ZGV2bFtbMV1d"
+              }
+            }
           }
         }
       },

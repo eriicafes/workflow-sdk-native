@@ -32,8 +32,8 @@ use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
 use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
-    Capabilities, EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateRunInput,
-    EventsListInput, EventsPage, WorldCall, WorldError, WorldResult,
+    Capabilities, EventLogSnapshot, EventResult, EventsCreateInput, EventsListInput, EventsPage,
+    WorldCall, WorldError, WorldResult,
 };
 
 use errors::status_name;
@@ -70,26 +70,14 @@ pub struct SimWorld {
     waits: BTreeMap<String, Wait>,
     /// Each run's in-band count, `run_created` counting as the first.
     seq_in_band: BTreeMap<RunId, u64>,
-    /// The spec version of the runs `events.createRun` creates.
-    run_spec_version: u32,
     /// Streams, in the order they were first used.
     streams: Vec<client::SimStream>,
 }
 
 impl SimWorld {
-    /// Returns an empty World whose `events.createRun` creates runs of the
-    /// single-orchestrator spec version.
+    /// Returns an empty World.
     pub fn new() -> Self {
-        Self::with_run_spec_version(SPEC_VERSION_SINGLE_ORCHESTRATOR)
-    }
-
-    /// Returns an empty World whose `events.createRun` creates runs of
-    /// `spec_version`.
-    pub fn with_run_spec_version(spec_version: u32) -> Self {
-        Self {
-            run_spec_version: spec_version,
-            ..Self::default()
-        }
+        Self::default()
     }
 
     /// Returns the live hook that holds `token`, as `hooks.getByToken`
@@ -135,13 +123,8 @@ impl SimWorld {
                     ..result()
                 })))
             }
-            WorldCall::EventsCreateRun(input) => {
-                let input = self.create_run_input(input);
-                self.create(now, input)
-                    .map(|result| WorldResult::Event(Box::new(result)))
-            }
             WorldCall::EventsCreate(input) => self
-                .create(now, input)
+                .create(now, *input)
                 .map(|result| WorldResult::Event(Box::new(result))),
             WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
@@ -788,31 +771,6 @@ impl SimWorld {
             has_more: page.has_more,
             snapshot: Some(snapshot),
             max_events: None,
-        }
-    }
-
-    /// The `events.create` call an `events.createRun` makes.
-    fn create_run_input(&self, input: EventsCreateRunInput) -> EventsCreateInput {
-        let EventsCreateRunInput {
-            run_id,
-            data,
-            from_run_started,
-        } = input;
-        let kind = if from_run_started {
-            EventKind::RunStarted(Some(data))
-        } else {
-            EventKind::RunCreated(data)
-        };
-        EventsCreateInput {
-            run_id,
-            event: NewEvent {
-                kind,
-                correlation_id: String::new(),
-                occurred_at: None,
-                consumed_through: None,
-                spec_version: self.run_spec_version,
-            },
-            options: Default::default(),
         }
     }
 

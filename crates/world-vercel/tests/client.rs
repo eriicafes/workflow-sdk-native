@@ -352,8 +352,9 @@ fn lock_not_granted() {
 
 #[test]
 fn run_already_started() {
-    let call = call(json!({"method": "events.createRun", "input": {
-        "runId": RUN, "workflowName": "wf", "input": "ZGV2bA==", "deploymentId": "dpl_1", "fromRunStarted": true,
+    let call = call(json!({"method": "events.create", "input": {
+        "runId": RUN, "event": {"eventType": "run_started", "specVersion": 9, "data": {
+            "workflowName": "wf", "input": "ZGV2bA==", "deploymentId": "dpl_1"}},
     }}));
     let mut operation = Operation::new(&config(), call);
     let request = sent(operation.start(NOW));
@@ -535,7 +536,7 @@ fn hooks_by_token() {
 #[test]
 fn other_calls_are_unimplemented() {
     let call = call(
-        json!({"method": "runs.encryptionKey", "input": {"runId": RUN, "deploymentId": "dpl_1"}}),
+        json!({"method": "runs.getEncryptionKey", "input": {"runId": RUN, "deploymentId": "dpl_1"}}),
     );
     let error = failed(Operation::new(&config(), call).start(NOW));
     assert_eq!(error.code, WorldErrorCode::Unimplemented);

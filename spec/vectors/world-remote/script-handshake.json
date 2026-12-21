@@ -25,7 +25,7 @@
     },
     {
       "call": {
-        "method": "world.deploymentId"
+        "method": "world.getDeploymentId"
       },
       "output": {
         "$var": "deployment"

@@ -665,11 +665,11 @@ fn create(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
         return HttpResponse::json(400, "{\"message\":\"no frame\"}".into());
     };
     let (event, options) = event_of(meta, body);
-    let call = WorldCall::EventsCreate(EventsCreateInput {
+    let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
         run_id: RunId(run.to_owned()),
         event,
         options,
-    });
+    }));
     match lock(&state.store).call(now(), call) {
         Ok(WorldResult::Event(result)) => HttpResponse::cbor(&Value::serialized(&result).unwrap()),
         Ok(other) => panic!("{other:?}"),
@@ -685,11 +685,11 @@ fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpResponse
     for (index, (meta, body)) in frames(&request.body).into_iter().enumerate() {
         let (event, mut options) = event_of(meta, body);
         options.in_band_count = options.in_band_count.map(|count| count + index as u64);
-        let call = WorldCall::EventsCreate(EventsCreateInput {
+        let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: RunId(run.to_owned()),
             event,
             options,
-        });
+        }));
         let item = match store.call(now(), call) {
             Ok(WorldResult::Event(result)) => {
                 let mut item = Value::serialized(&result).unwrap();

@@ -1,6 +1,6 @@
 import { type Attributes, metrics } from "@opentelemetry/api";
 import { expect, onTestFinished, test } from "vitest";
-import { fakeWorld } from "./helpers.js";
+import { eventData, fakeWorld } from "./helpers.js";
 
 test("queues health checks for the app to answer", async () => {
 	const { world, calls } = await fakeWorld(() => ({ messageId: "msg_probe" }));
@@ -36,7 +36,7 @@ test("reports each message of a batch and forwards a step's telemetry", async ()
 test("forwards reserved attributes", async () => {
 	const { world, calls } = await fakeWorld(
 		({ method }) => {
-			if (method === "events.createRun") {
+			if (method === "events.create") {
 				return { event: { runId: "wrun_01", eventId: "evnt_01", eventType: "run_created", data: null }, allocated: 1 };
 			}
 			return { runId: "wrun_01", attributes: {} };
@@ -49,7 +49,7 @@ test("forwards reserved attributes", async () => {
 	} as never);
 	await world.runs.experimentalSetAttributes?.("wrun_01", [{ key: "$parentRunId", value: "wrun_00" }] as never, { allowReservedAttributes: true });
 
-	expect(calls[0]?.input).toMatchObject({ allowReservedAttributes: true, attributes: { $retention: "0" } });
+	expect(eventData(calls[0])).toMatchObject({ allowReservedAttributes: true, attributes: { $retention: "0" } });
 	expect(calls.find((call) => call.method === "runs.setAttributes")?.input).toMatchObject({ allowReservedAttributes: true });
 });
 

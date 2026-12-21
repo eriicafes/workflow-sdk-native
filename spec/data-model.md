@@ -261,8 +261,9 @@ on hooks) are dropped. The calls map as follows:
 - `events.list` reads the log in ascending order unless its pagination asks
   for `desc`. `events.create` asks for no preload (`skipPreload`), so a
   `run_started` answers no events.
-- `events.createRun` is a `run_created` event, or a `run_started` with the
-  run's data when `fromRunStarted`, at the spec version the caller gives.
+- `events.create` with a `run_created`, or a `run_started` that carries the
+  run's creation, is the SDK's `events.create` of that event, with a null
+  run ID when the call's is empty.
 - The SDK answers a `run_started` of a running run with the run and no
   event; the adapter answers it as `conflict` with the sentinel
   `run_already_started`.
@@ -362,7 +363,7 @@ Payload envelopes pass through as bytes: the core opens their `gzip` and
 `zstd` layers itself. The client sends no preload, so a `run_started`
 answers no events, and it uses only HTTP, where the SDK writes over the
 run's WebSocket when one is open. Fetching a run's encryption key
-(`runs.encryptionKey`) and queues answer `unimplemented`. Its `capabilities()` are the
+(`runs.getEncryptionKey`) and queues answer `unimplemented`. Its `capabilities()` are the
 SDK's Vercel World's that the core reads, with `batch`, and a
 `maxQueueDelay` of 23 hours, the delay world-vercel clamps to.
 

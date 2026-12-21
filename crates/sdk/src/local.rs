@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use workflow_native_core::protocol::world::RunsEncryptionKeyInput;
+use workflow_native_core::protocol::world::RunsGetEncryptionKeyInput;
 
 use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_native_core::protocol::entities::Hook;
@@ -199,7 +199,7 @@ impl LocalWorld {
                     })
                     .collect(),
             )),
-            WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput { .. }) => {
+            WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput { .. }) => {
                 Ok(WorldResult::EncryptionKey(None))
             }
             call => self.store().call(now(), call),

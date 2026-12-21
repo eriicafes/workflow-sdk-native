@@ -30,9 +30,9 @@ pub use workflow_native_core::protocol::queue::{
 };
 pub use workflow_native_core::protocol::world::{
     Capabilities, EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput,
-    EventsCreateRunInput, EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams,
-    LockTickResult, RunsEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput, WorldCall,
-    WorldError, WorldErrorCode, WorldResult,
+    EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams, LockTickResult,
+    RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput, WorldCall, WorldError,
+    WorldErrorCode, WorldResult,
 };
 
 pub use crate::runtime::{BoundExecutor, Executor, Runtime};
@@ -190,9 +190,9 @@ pub trait Runs: Send + Sync {
     fn list(&self, input: RunsListInput) -> BoxFuture<'_, Result<Page<Run>, WorldError>>;
 
     /// Resolves the 32-byte key the run's payloads are encrypted with, or `None` when they are not encrypted.
-    fn encryption_key(
+    fn get_encryption_key(
         &self,
-        input: RunsEncryptionKeyInput,
+        input: RunsGetEncryptionKeyInput,
     ) -> BoxFuture<'_, Result<Option<Payload>, WorldError>> {
         let _ = input;
         Box::pin(std::future::ready(Ok(None)))
@@ -228,13 +228,8 @@ pub trait Steps: Send + Sync {
 
 /// A World's event log.
 pub trait Events: Send + Sync {
-    /// Creates a run and its `run_created` event.
-    fn create_run(
-        &self,
-        input: EventsCreateRunInput,
-    ) -> BoxFuture<'_, Result<EventResult, WorldError>>;
-
-    /// Appends one event.
+    /// Appends one event. A `run_created`, or a `run_started` that carries
+    /// the run's creation, creates its run.
     fn create(&self, input: EventsCreateInput) -> BoxFuture<'_, Result<EventResult, WorldError>>;
 
     /// Appends events in order, as one fenced write when in-band. Feature `createBatch`.
@@ -408,19 +403,14 @@ pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResu
             .get(input)
             .await
             .map(|x| WorldResult::Run(Box::new(x))),
-        WorldCall::RunsEncryptionKey(input) => world
+        WorldCall::RunsGetEncryptionKey(input) => world
             .runs()
-            .encryption_key(input)
+            .get_encryption_key(input)
             .await
             .map(WorldResult::EncryptionKey),
-        WorldCall::EventsCreateRun(input) => world
-            .events()
-            .create_run(input)
-            .await
-            .map(|x| WorldResult::Event(Box::new(x))),
         WorldCall::EventsCreate(input) => world
             .events()
-            .create(input)
+            .create(*input)
             .await
             .map(|x| WorldResult::Event(Box::new(x))),
         WorldCall::EventsCreateBatch(input) => world
@@ -645,20 +635,20 @@ macro_rules! serve_namespaces {
                     }
                 })
             }
-            fn encryption_key(
+            fn get_encryption_key(
                 &self,
-                input: crate::world::RunsEncryptionKeyInput,
+                input: crate::world::RunsGetEncryptionKeyInput,
             ) -> crate::world::BoxFuture<
                 '_,
                 Result<Option<crate::world::Payload>, crate::world::WorldError>,
             > {
                 Box::pin(async move {
                     match self
-                        .dispatch(crate::world::WorldCall::RunsEncryptionKey(input))
+                        .dispatch(crate::world::WorldCall::RunsGetEncryptionKey(input))
                         .await?
                     {
                         crate::world::WorldResult::EncryptionKey(out) => Ok(out),
-                        other => Err(crate::world::unexpected("runs.encryptionKey", &other)),
+                        other => Err(crate::world::unexpected("runs.getEncryptionKey", &other)),
                     }
                 })
             }
@@ -732,23 +722,6 @@ macro_rules! serve_namespaces {
             }
         }
         impl crate::world::Events for $world {
-            fn create_run(
-                &self,
-                input: crate::world::EventsCreateRunInput,
-            ) -> crate::world::BoxFuture<
-                '_,
-                Result<crate::world::EventResult, crate::world::WorldError>,
-            > {
-                Box::pin(async move {
-                    match self
-                        .dispatch(crate::world::WorldCall::EventsCreateRun(input))
-                        .await?
-                    {
-                        crate::world::WorldResult::Event(out) => Ok(*out),
-                        other => Err(crate::world::unexpected("events.createRun", &other)),
-                    }
-                })
-            }
             fn create(
                 &self,
                 input: crate::world::EventsCreateInput,
@@ -758,7 +731,7 @@ macro_rules! serve_namespaces {
             > {
                 Box::pin(async move {
                     match self
-                        .dispatch(crate::world::WorldCall::EventsCreate(input))
+                        .dispatch(crate::world::WorldCall::EventsCreate(Box::new(input)))
                         .await?
                     {
                         crate::world::WorldResult::Event(out) => Ok(*out),

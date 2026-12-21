@@ -423,7 +423,7 @@ type AttributeWriter struct {
 // `WorldCapabilities` names it. Each is unsupported when unset, so a World
 // that declares nothing gets the conservative behavior.
 type Capabilities struct {
-	// `events.createRun` creates a run's start hook with the run.
+	// A run_created creates a run's start hook with the run.
 	AtomicStartHook *Active `cbor:"atomicStartHook,omitempty"`
 	// `events.createBatch` reports every item's outcome before any later
 	// write of the run is admitted.
@@ -1714,12 +1714,12 @@ type EventsCreateBatchInput struct {
 
 // EventsCreateInput is the arguments of `events.create`.
 type EventsCreateInput struct {
-	// The run.
-	RunID RunID `cbor:"runId"`
 	// The event to append.
 	Event NewEvent `cbor:"event"`
 	// How the write is fenced and what it returns.
 	Options *EventsCreateOptions `cbor:"options,omitempty"`
+	// The run. Empty for a run_created creates the run under a new ID.
+	RunID RunID `cbor:"runId,omitempty"`
 }
 
 // EventsCreateOptions is how an append is fenced and which events it returns.
@@ -1741,33 +1741,6 @@ type EventsCreateOptions struct {
 	ResumePayloadDigest *string `cbor:"resumePayloadDigest,omitempty"`
 	// When the step a first step_started starts was created. Telemetry.
 	StepCreatedAt *Timestamp `cbor:"stepCreatedAt,omitempty"`
-}
-
-// EventsCreateRunInput is the arguments of `events.createRun`.
-type EventsCreateRunInput struct {
-	// The run's ID.
-	RunID RunID `cbor:"runId"`
-	// The workflow the run executes.
-	WorkflowName string `cbor:"workflowName"`
-	// Permits attribute keys with the reserved `$` prefix.
-	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
-	// The run's initial attributes.
-	Attributes map[string]string `cbor:"attributes,omitempty"`
-	// The deployment the run is pinned to; empty leaves it unpinned.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
-	// The run's public key in base64, when its payloads are encrypted.
-	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
-	// Plain-text metadata about how the run was started, such as
-	// `workflowCoreVersion`, `features` and `traceCarrier`.
-	ExecutionContext map[string]Value `cbor:"executionContext,omitempty"`
-	// Reports that a first delivery's run_started creates the run, because
-	// the start's run_created never landed.
-	FromRunStarted bool `cbor:"fromRunStarted,omitempty"`
-	// The run's argument list, `[input]`, as a payload; empty when a read
-	// left payloads out or the run's data was deleted.
-	Input Payload `cbor:"input,omitempty"`
-	// The run's start hook, created with the run.
-	StartHook *StartHook `cbor:"startHook,omitempty"`
 }
 
 // EventsGetInput is the arguments of `events.get`.
@@ -3093,8 +3066,8 @@ type RunsDeleteDataManyInput struct {
 	RunIDs []RunID `cbor:"runIds"`
 }
 
-// RunsEncryptionKeyInput is the arguments of `runs.encryptionKey`.
-type RunsEncryptionKeyInput struct {
+// RunsGetEncryptionKeyInput is the arguments of `runs.getEncryptionKey`.
+type RunsGetEncryptionKeyInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The run's deployment.
@@ -3683,9 +3656,8 @@ type WorldCall struct {
 	EventsList *WorldCallEventsList `cbor:"-"`
 	// Reads one event of a run, with its data.
 	EventsGet *WorldCallEventsGet `cbor:"-"`
-	// Creates a run and its run_created event.
-	EventsCreateRun *WorldCallEventsCreateRun `cbor:"-"`
-	// Appends one event.
+	// Appends one event. A run_created, or a run_started that carries
+	// the run's creation, creates its run.
 	EventsCreate *WorldCallEventsCreate `cbor:"-"`
 	// Appends events in order, as one fenced write when in-band.
 	EventsCreateBatch *WorldCallEventsCreateBatch `cbor:"-"`
@@ -3697,7 +3669,7 @@ type WorldCall struct {
 	// to its waiting calls, and names the next tick while calls still wait.
 	LocksTick *WorldCallLocksTick `cbor:"-"`
 	// Resolves the 32-byte key a run's payloads are encrypted with.
-	RunsEncryptionKey *WorldCallRunsEncryptionKey `cbor:"-"`
+	RunsGetEncryptionKey *WorldCallRunsGetEncryptionKey `cbor:"-"`
 	// Appends chunks to a run's stream.
 	StreamsWriteMulti *WorldCallStreamsWriteMulti `cbor:"-"`
 }
@@ -3720,11 +3692,6 @@ func (u WorldCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*WorldCallEventsGet
 		}{"events.get", u.EventsGet})
-	case u.EventsCreateRun != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallEventsCreateRun
-		}{"events.createRun", u.EventsCreateRun})
 	case u.EventsCreate != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
@@ -3750,11 +3717,11 @@ func (u WorldCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*WorldCallLocksTick
 		}{"locks.tick", u.LocksTick})
-	case u.RunsEncryptionKey != nil:
+	case u.RunsGetEncryptionKey != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
-			*WorldCallRunsEncryptionKey
-		}{"runs.encryptionKey", u.RunsEncryptionKey})
+			*WorldCallRunsGetEncryptionKey
+		}{"runs.getEncryptionKey", u.RunsGetEncryptionKey})
 	case u.StreamsWriteMulti != nil:
 		return encoding.Marshal(struct {
 			Tag string `cbor:"method"`
@@ -3781,9 +3748,6 @@ func (u *WorldCall) UnmarshalCBOR(data []byte) error {
 	case "events.get":
 		u.EventsGet = new(WorldCallEventsGet)
 		return decoding.Unmarshal(data, u.EventsGet)
-	case "events.createRun":
-		u.EventsCreateRun = new(WorldCallEventsCreateRun)
-		return decoding.Unmarshal(data, u.EventsCreateRun)
 	case "events.create":
 		u.EventsCreate = new(WorldCallEventsCreate)
 		return decoding.Unmarshal(data, u.EventsCreate)
@@ -3799,9 +3763,9 @@ func (u *WorldCall) UnmarshalCBOR(data []byte) error {
 	case "locks.tick":
 		u.LocksTick = new(WorldCallLocksTick)
 		return decoding.Unmarshal(data, u.LocksTick)
-	case "runs.encryptionKey":
-		u.RunsEncryptionKey = new(WorldCallRunsEncryptionKey)
-		return decoding.Unmarshal(data, u.RunsEncryptionKey)
+	case "runs.getEncryptionKey":
+		u.RunsGetEncryptionKey = new(WorldCallRunsGetEncryptionKey)
+		return decoding.Unmarshal(data, u.RunsGetEncryptionKey)
 	case "streams.writeMulti":
 		u.StreamsWriteMulti = new(WorldCallStreamsWriteMulti)
 		return decoding.Unmarshal(data, u.StreamsWriteMulti)
@@ -3819,10 +3783,6 @@ type WorldCallEventsList struct {
 
 type WorldCallEventsGet struct {
 	Input EventsGetInput `cbor:"input"`
-}
-
-type WorldCallEventsCreateRun struct {
-	Input EventsCreateRunInput `cbor:"input"`
 }
 
 type WorldCallEventsCreate struct {
@@ -3845,8 +3805,8 @@ type WorldCallLocksTick struct {
 	Input LockTickParams `cbor:"input"`
 }
 
-type WorldCallRunsEncryptionKey struct {
-	Input RunsEncryptionKeyInput `cbor:"input"`
+type WorldCallRunsGetEncryptionKey struct {
+	Input RunsGetEncryptionKeyInput `cbor:"input"`
 }
 
 type WorldCallStreamsWriteMulti struct {
@@ -3911,7 +3871,7 @@ type WorldResult struct {
 	Run *Run `cbor:"run,omitempty"`
 	// The result of `events.list`.
 	Events *EventsPage `cbor:"events,omitempty"`
-	// The result of `events.create`, `events.createRun` and `events.get`.
+	// The result of `events.create` and `events.get`.
 	Event *EventResult `cbor:"event,omitempty"`
 	// The result of `events.createBatch`: one result per event.
 	EventBatch *EventBatchResult `cbor:"eventBatch,omitempty"`
@@ -3919,7 +3879,7 @@ type WorldResult struct {
 	Queued *QueueResult `cbor:"queued,omitempty"`
 	// The result of `queue.queueBatch`: one result per message.
 	QueuedBatch *[]ResultQueueResultOrWorldError `cbor:"queuedBatch,omitempty"`
-	// The result of `runs.encryptionKey`: the key, or `None` when the run is
+	// The result of `runs.getEncryptionKey`: the key, or `None` when the run is
 	// not encrypted.
 	EncryptionKey    Payload `cbor:"-"`
 	EncryptionKeySet bool    `cbor:"-"`
@@ -4028,7 +3988,6 @@ var FieldKinds = map[string]map[string]string{
 	"EventsCreateBatchInput":                       {"events": "array:object:NewEvent"},
 	"EventsCreateInput":                            {"event": "object:NewEvent", "options": "object:EventsCreateOptions"},
 	"EventsCreateOptions":                          {"stepCreatedAt": "time"},
-	"EventsCreateRunInput":                         {"input": "bytes", "startHook": "object:StartHook"},
 	"EventsListByCorrelationIDInput":               {"pagination": "object:Pagination"},
 	"EventsListInput":                              {"pagination": "object:Pagination"},
 	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
@@ -4107,14 +4066,13 @@ var FieldKinds = map[string]map[string]string{
 	"WorkflowYieldFailed":                          {"error": "bytes"},
 	"WorldCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
-	"WorldCallEventsCreateRun":                     {"input": "object:EventsCreateRunInput"},
 	"WorldCallEventsGet":                           {"input": "object:EventsGetInput"},
 	"WorldCallEventsList":                          {"input": "object:EventsListInput"},
 	"WorldCallLocksTick":                           {"input": "object:LockTickParams"},
 	"WorldCallQueueQueue":                          {"input": "object:QueueInput"},
 	"WorldCallQueueQueueBatch":                     {"input": "object:QueueBatchInput"},
-	"WorldCallRunsEncryptionKey":                   {"input": "object:RunsEncryptionKeyInput"},
 	"WorldCallRunsGet":                             {"input": "object:RunsGetInput"},
+	"WorldCallRunsGetEncryptionKey":                {"input": "object:RunsGetEncryptionKeyInput"},
 	"WorldCallStreamsWriteMulti":                   {"input": "object:StreamsWriteMultiInput"},
 	"WorldError":                                   {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
 }

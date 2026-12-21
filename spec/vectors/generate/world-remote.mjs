@@ -369,6 +369,7 @@ vector('delivery-refused', {
 // {"$var": name} stands for a captured value in later calls.
 
 const RUN_INPUT = bytes('devl[[1]]');
+const RUN_INPUT_BASE64 = RUN_INPUT.$bytes;
 const any = { $any: true };
 
 vector('script-handshake', {
@@ -386,7 +387,7 @@ vector('script-handshake', {
         features: any,
       },
     },
-    { call: { method: 'world.deploymentId' }, output: { $var: 'deployment' } },
+    { call: { method: 'world.getDeploymentId' }, output: { $var: 'deployment' } },
   ],
 });
 
@@ -407,7 +408,7 @@ vector('script-run', {
   kind: 'remoteScript',
   script: [
     {
-      call: { method: 'events.createRun', input: { runId: '', workflowName: 'order', input: RUN_INPUT } },
+      call: { method: 'events.create', input: { runId: '', event: { eventType: 'run_created', data: json({ workflowName: 'order', input: RUN_INPUT_BASE64 }) } } },
       output: { run: { runId: { $capture: 'run' }, workflowName: 'order', status: 'pending', input: RUN_INPUT, createdAt: any }, event: { eventType: 'run_created' } },
     },
     { call: { method: 'runs.get', input: { runId: { $var: 'run' }, resolveData: 'none' } }, output: { runId: { $var: 'run' }, status: 'pending' } },
@@ -464,7 +465,7 @@ vector('script-hook', {
   name: 'a hook is created, found by its token and resumed',
   kind: 'remoteScript',
   script: [
-    { call: { method: 'events.createRun', input: { runId: '', workflowName: 'review' } }, output: { run: { runId: { $capture: 'run' } } } },
+    { call: { method: 'events.create', input: { runId: '', event: { eventType: 'run_created', data: json({ workflowName: 'review' }) } } }, output: { run: { runId: { $capture: 'run' } } } },
     { call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'run_started' }, options: {} } }, output: { run: { status: 'running' } } },
     {
       call: { method: 'events.create', input: { runId: { $var: 'run' }, event: { eventType: 'hook_created', correlationId: 'hook_a', data: json({ token: 'tok_review' }) }, options: {} } },

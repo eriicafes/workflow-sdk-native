@@ -474,8 +474,22 @@ async fn create_run(base: &str, workflow: &str) -> String {
         base,
         Some(TOKEN),
         &call(
-            "events.createRun",
-            Value::Map(vec![text("runId", ""), text("workflowName", workflow)]),
+            "events.create",
+            Value::Map(vec![
+                text("runId", ""),
+                (
+                    Value::Text("event".into()),
+                    Value::Map(vec![
+                        text("eventType", "run_created"),
+                        (
+                            Value::Text("data".into()),
+                            Value::Bytes(
+                                format!(r#"{{"workflowName":"{workflow}"}}"#).into_bytes(),
+                            ),
+                        ),
+                    ]),
+                ),
+            ]),
         ),
     )
     .await;

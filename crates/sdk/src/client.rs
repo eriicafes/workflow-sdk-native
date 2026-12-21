@@ -17,8 +17,8 @@ use workflow_native_core::protocol::queue::{
 };
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{
-    EventsCreateInput, EventsCreateOptions, EventsCreateRunInput, RunsEncryptionKeyInput,
-    RunsGetInput, WorldError, WorldErrorCode,
+    EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, RunsGetInput, WorldError,
+    WorldErrorCode,
 };
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
@@ -144,15 +144,19 @@ impl Client {
                 ..QueueOptions::default()
             },
         };
-        let create = EventsCreateRunInput {
+        let create = EventsCreateInput {
             run_id,
-            data,
-            from_run_started: false,
+            event: NewEvent {
+                kind: EventKind::RunCreated(data),
+                correlation_id: String::new(),
+                occurred_at: None,
+                consumed_through: None,
+                spec_version,
+            },
+            options: EventsCreateOptions::default(),
         };
-        let (created, queued) = tokio::join!(
-            self.world.events().create_run(create),
-            self.world.queue(queue)
-        );
+        let (created, queued) =
+            tokio::join!(self.world.events().create(create), self.world.queue(queue));
         queued?;
         match created {
             // The queued delivery's run_started creates the run when the
@@ -244,11 +248,11 @@ impl Client {
         run_id: &RunId,
         deployment_id: &str,
     ) -> Result<Option<RunKeys>, Error> {
-        let input = RunsEncryptionKeyInput {
+        let input = RunsGetEncryptionKeyInput {
             run_id: run_id.clone(),
             deployment_id: deployment_id.to_owned(),
         };
-        match self.world.runs().encryption_key(input).await {
+        match self.world.runs().get_encryption_key(input).await {
             Ok(Some(Payload(key))) => {
                 let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| {
                     Error::new(format!("the run's key is {} bytes, not 32", key.len()))

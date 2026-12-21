@@ -8,7 +8,7 @@
 //! writes are in-band, fenced by the run's in-band count, so of two overlapping
 //! orchestrators only one writes.
 
-use crate::protocol::world::{RunsEncryptionKeyInput, RunsGetInput};
+use crate::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(crate) mod attributes;
@@ -466,7 +466,7 @@ impl OrchestratorDelivery {
                     let mut calls = vec![self.list_events(None)];
                     if key {
                         let run = self.run();
-                        calls.push(WorldCall::RunsEncryptionKey(RunsEncryptionKeyInput {
+                        calls.push(WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
                             run_id: run.run_id.clone(),
                             deployment_id: run.deployment_id.clone(),
                         }));
@@ -494,9 +494,9 @@ impl OrchestratorDelivery {
                             }
                         }
                         Some(Err(error)) => {
-                            return retry(call_failed("runs.encryptionKey", &error));
+                            return retry(call_failed("runs.getEncryptionKey", &error));
                         }
-                        _ => return retry("runs.encryptionKey returned no key"),
+                        _ => return retry("runs.getEncryptionKey returned no key"),
                     }
                 }
                 if first && let Some(snapshot) = page.snapshot {
@@ -1848,7 +1848,7 @@ impl OrchestratorDelivery {
     }
 
     fn create_event(&self, event: NewEvent) -> WorldCall {
-        WorldCall::EventsCreate(EventsCreateInput {
+        WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: self.message.run_id.clone(),
             event,
             options: EventsCreateOptions {
@@ -1856,7 +1856,7 @@ impl OrchestratorDelivery {
                 in_band_count: Some(self.in_band),
                 ..Default::default()
             },
-        })
+        }))
     }
 
     fn create_batch(&mut self, events: Vec<NewEvent>) -> WorldCall {

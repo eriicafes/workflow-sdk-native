@@ -41,8 +41,8 @@ use workflow_native_protocol::queue::{
 use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
-    Active, Capabilities, EventResult, EventsCreateInput, EventsCreateRunInput, WorldCall,
-    WorldError, WorldErrorCode, WorldResult,
+    Active, Capabilities, EventResult, EventsCreateInput, WorldCall, WorldError, WorldErrorCode,
+    WorldResult,
 };
 use workflow_native_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
@@ -229,7 +229,7 @@ impl LocalWorld {
         &self.config.data_dir
     }
 
-    /// The spec version of the runs `events.createRun` creates.
+    /// The spec version new runs get.
     pub fn spec_version(&self) -> u32 {
         self.config.spec_version
     }
@@ -252,7 +252,7 @@ impl LocalWorld {
     }
 
     /// Answers a World call made when the World's clock reads `now`. Queue
-    /// calls and `runs.encryptionKey` are the host's: the Local World holds
+    /// calls and `runs.getEncryptionKey` are the host's: the Local World holds
     /// no queue and encrypts nothing.
     pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
         match call {
@@ -287,13 +287,8 @@ impl LocalWorld {
                     ..event_result(event)
                 })))
             }
-            WorldCall::EventsCreateRun(input) => {
-                let input = create_run_input(input, self.config.spec_version);
-                self.create(now, input)
-                    .map(|result| WorldResult::Event(Box::new(result)))
-            }
             WorldCall::EventsCreate(input) => self
-                .create(now, input)
+                .create(now, *input)
                 .map(|result| WorldResult::Event(Box::new(result))),
             WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
@@ -597,32 +592,6 @@ fn migrate(db: &Connection) -> Result<(), Error> {
             let _ = db.execute_batch("ROLLBACK");
             Err(error)
         }
-    }
-}
-
-/// The `events.create` an `events.createRun` makes, stamping the run with
-/// the World's spec version.
-fn create_run_input(input: EventsCreateRunInput, spec_version: u32) -> EventsCreateInput {
-    let EventsCreateRunInput {
-        run_id,
-        data,
-        from_run_started,
-    } = input;
-    let kind = if from_run_started {
-        EventKind::RunStarted(Some(data))
-    } else {
-        EventKind::RunCreated(data)
-    };
-    EventsCreateInput {
-        run_id,
-        event: NewEvent {
-            kind,
-            correlation_id: String::new(),
-            occurred_at: None,
-            consumed_through: None,
-            spec_version,
-        },
-        options: Default::default(),
     }
 }
 

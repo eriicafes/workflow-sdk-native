@@ -844,7 +844,7 @@ knows them without the workflow.
    An event of the run that ended it ends the delivery even while the run's
    status lags. Activity is a `step_created`, `step_started` or
    `step_retrying`, or a `retryAfter` within the hour.
-3. The run's key (`runs.encryptionKey`) is read with the delivery's first
+3. The run's key (`runs.getEncryptionKey`) is read with the delivery's first
    read of the log or of the step's creation, or alone when it needs it
    before then.
 4. Take the step's input from the message's `stepInput`. Without one, read

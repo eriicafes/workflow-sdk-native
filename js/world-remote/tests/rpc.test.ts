@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { RemoteWorldError } from "../src/index.js";
-import { fakeWorld, rpcFailure } from "./helpers.js";
+import { eventData, fakeWorld, rpcFailure } from "./helpers.js";
 
 test("raises structured RPC errors", async () => {
 	const { world } = await fakeWorld(() => rpcFailure({ code: "not_found", message: "workflow: run not found", sentinel: "run_not_found" }));
@@ -47,8 +47,9 @@ test("sends and reads keys as written, without converting them", async () => {
 		eventType: "run_created",
 		eventData: { workflowName: run.workflowName, input: new Uint8Array(), attributes: { "Order_ID": "42" } },
 	} as never);
-	expect(calls.find((call) => call.method === "events.createRun")?.input).toMatchObject({
-		runId: "",
+	const created = calls.find((call) => call.method === "events.create");
+	expect(created?.input).toMatchObject({ runId: "", event: { eventType: "run_created" } });
+	expect(eventData(created)).toMatchObject({
 		workflowName: "workflow//example.com/app/workflows//PublishReport",
 		attributes: { "Order_ID": "42" },
 	});

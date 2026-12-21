@@ -26,7 +26,7 @@ import type {
 } from "@workflow/world";
 import { buildRunUsage, parseWorldCapabilities, USAGE_READ_FAILED, USAGE_UNAVAILABLE } from "@workflow/world";
 import { toHook, toRun, toStep, toWait } from "./entities.js";
-import { createOptions, jsonEncoded, runCreation, startHookConflict, toEventResult, withEventData, withEventDataPage } from "./events.js";
+import { createOptions, jsonEncoded, runCreatedData, startHookConflict, toEventResult, withEventData, withEventDataPage } from "./events.js";
 import { bearerAuthorizer, queueHandler, queueItem } from "./queue.js";
 import { RemoteWorldError, RPCClient, type RPC } from "./rpc.js";
 import { createReadableStream, getStreamChunks, readStream } from "./stream-reader.js";
@@ -192,11 +192,11 @@ export class RemoteWorld implements World {
 		const { deploymentId } = options;
 		this.getDeploymentId = deploymentId
 			? () => Promise.resolve(deploymentId)
-			: () => client.call<string>("world.deploymentId", {});
+			: () => client.call<string>("world.getDeploymentId", {});
 		this.getEncryptionKeyForRun = (async (run: string | WorkflowRun, context?: Record<string, unknown>) => {
 			const runId = typeof run === "string" ? run : run.runId;
 			const deploymentId = typeof run === "string" ? context?.deploymentId : run.deploymentId;
-			const key = await client.call<Uint8Array | null>("runs.encryptionKey", {
+			const key = await client.call<Uint8Array | null>("runs.getEncryptionKey", {
 				runId,
 				deploymentId: typeof deploymentId === "string" ? deploymentId : "",
 			});
@@ -305,7 +305,16 @@ export class RemoteWorld implements World {
 				if (event.eventType === "run_created") {
 					const { startHook } = event.eventData;
 					// An empty run ID asks the server to generate one.
-					return client.call<RPC.EventResult>("events.createRun", runCreation(runId ?? "", event.eventData)).then(
+					const request = {
+						runId: runId ?? "",
+						event: {
+							eventType: "run_created",
+							correlationId: "",
+							data: jsonEncoded(runCreatedData(event.eventData)),
+							...(event.specVersion !== undefined ? { specVersion: event.specVersion } : {}),
+						},
+					};
+					return client.call<RPC.EventResult>("events.create", request).then(
 						(result) => {
 							const created = toEventResult(result);
 							// The run echoes its start hook, as world-vercel's does,
