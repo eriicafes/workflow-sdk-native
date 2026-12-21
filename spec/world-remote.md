@@ -1,19 +1,23 @@
 # World Remote
 
-World Remote serves a World to another process over HTTP. A process plays
-one or more of three roles: the World, which stores runs and queues their
-deliveries; the executor, which runs the deliveries; and the client, which
-starts runs and reads them. In one process all three are in-process calls.
-World Remote splits them, with at least the client in the app:
+World Remote serves a World to another process over HTTP. A workflow app
+has three parts:
 
-- Client only: the server holds the World and executes its deliveries. The
-  Workflow SDK's web UI and CLI are such clients.
-- Client and executor: the server holds only the World and pushes each
+- **Client**: starts runs and reads their results.
+- **World**: stores runs and queues their work.
+- **Executor**: runs the workflow and step code of each queued delivery.
+
+Usually all three run in one process. World Remote splits them, and the app
+keeps at least the client:
+
+- **Client only**: the server holds the World and executes its deliveries.
+  The Workflow SDK's web UI and CLI are such clients.
+- **Client and executor**: the server holds only the World and pushes each
   delivery to the app's flow route (see Deliveries).
 
-An app is a client when it can't hold the World's credentials or libraries,
-or shouldn't reach its storage, and reaches it over HTTP with a token, other
-authentication, or a private network instead.
+An app uses World Remote when it can't hold the World's credentials or
+libraries, or shouldn't reach its storage. It reaches the World over HTTP
+instead, with a token, other authentication, or a private network.
 
 The process that holds the World is the server: a Go app with go-workflow's
 `worlds.HTTPHandler`, a Rust app with the SDK's `server` feature, or any app
