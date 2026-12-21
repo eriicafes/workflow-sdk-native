@@ -15,16 +15,23 @@ read in the SDK's web UI, because every language records it the same way.
 
 ## Three roles
 
-A process plays one or more of three roles:
+A workflow app has three parts:
 
-- **World**: stores runs and queues their deliveries.
-- **Executor**: runs each delivery's workflow or step code.
-- **Client**: starts runs and reads them.
+- **Client**: starts runs and reads their results.
+- **World**: stores runs and queues their work.
+- **Executor**: runs the workflow and step code of each queued delivery.
 
-In one process all three are in-process calls. World Remote
-([`spec/world-remote.md`](spec/world-remote.md)) serves a World over HTTP,
-so the roles can live in different processes and languages, and the SDK's
-web UI and CLI can read any World through `@workflow/world-remote`.
+```text
+client ── starts a run ──▶ World ── queues a delivery ──▶ executor
+                             ▲                               │
+                             └──── records what happened ────┘
+```
+
+Usually all three run in one process. They can also be split: World Remote
+serves a World over HTTP, so a client or executor in another process, or in
+another language, uses it as its own. The SDK's web UI and CLI read any
+World this way, through `@workflow/world-remote`. See
+[`spec/world-remote.md`](spec/world-remote.md).
 
 ## The World interface
 
