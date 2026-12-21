@@ -53,7 +53,10 @@ use crate::seed::{RunSeed, run_created_at};
 use crate::step::step_retention;
 use hooks::{HookOptions, HookWrites, PassHook};
 use inline::InlineRun;
-pub use inline::{DEFAULT_MAX_INLINE_STEPS, DEFAULT_MAX_INLINE_STEPS_DURATION};
+pub use inline::{
+    DEFAULT_INLINE_STEP_DEADLINE_MARGIN, DEFAULT_MAX_INLINE_STEPS,
+    DEFAULT_MAX_INLINE_STEPS_DURATION,
+};
 use timers::OpenWait;
 
 /// How many replays a delivery makes after its replay diverged before it

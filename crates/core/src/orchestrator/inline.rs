@@ -1,8 +1,9 @@
 //! Inline steps: steps an orchestrator runs itself instead of queueing them.
 //!
-//! An orchestrator runs up to `Limits.maxInlineSteps` new steps inline while it
-//! is within `maxInlineStepsDuration` of its start. An inline step's first
-//! `step_started`, with its input, creates it in the declarations' batch. The
+//! An orchestrator runs up to `Limits.maxInlineSteps` new steps inline until
+//! `inlineStepDeadlineMargin` before the end of its `maxInlineStepsDuration`
+//! window. An inline step's first `step_started`, with its input, creates it
+//! in the declarations' batch. The
 //! host runs the orchestrator's inline attempts concurrently; as soon as one
 //! returns, the orchestrator writes its outcome in-band and replays, with the
 //! others still running, so the workflow takes each result in the same
@@ -38,6 +39,10 @@ const MAX_INLINE_STEPS_LIMIT: u32 = 16;
 /// How long after its start an orchestrator starts new steps inline when the
 /// host sets no duration.
 pub const DEFAULT_MAX_INLINE_STEPS_DURATION: Millis = Millis(2 * 60 * 1000);
+/// How long before the end of its inline window an orchestrator stops
+/// starting steps inline when the host sets no margin, as the Workflow SDK's
+/// `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` default.
+pub const DEFAULT_INLINE_STEP_DEADLINE_MARGIN: Millis = Millis(60 * 1000);
 
 /// An attempt of an inline step the orchestrator runs.
 pub(super) struct InlineRun {
@@ -83,10 +88,7 @@ impl OrchestratorDelivery {
             .max_inline_steps
             .unwrap_or(DEFAULT_MAX_INLINE_STEPS)
             .min(MAX_INLINE_STEPS_LIMIT) as usize;
-        let window = limits
-            .max_inline_steps_duration
-            .unwrap_or(DEFAULT_MAX_INLINE_STEPS_DURATION);
-        let in_window = now.0 < self.start.now.0 + window.0 as i64;
+        let in_window = now.0 < self.inline_cutoff();
         let open = log_steps(&self.log.events)
             .iter()
             .filter(|step| runnable(step) && !self.ran_inline.contains(step.id))

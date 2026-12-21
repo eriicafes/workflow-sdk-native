@@ -2367,3 +2367,16 @@ const argumentsError = async () => {
   completeRun(v, 4, 4);
   v.write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/step-executor.js isUnserializableStepInputPlaceholder`);
 }
+
+// A step created within the margin before the end of the inline window is queued.
+{
+  const [s] = idsOf('step');
+  const v = new Vector('orchestrator-inline-margin', 'a step created within inlineStepDeadlineMargin of the end of the inline window is created and queued', inlineStart({ limits: { maxInlineStepsDuration: 60_000 } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s, false]], 2, 2);
+  queue(v, [stepMessage(s)]);
+  v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/spec9/deadline.js (mayStartInlineStep, WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS default 60s)`);
+}

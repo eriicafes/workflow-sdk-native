@@ -169,7 +169,7 @@ impl OrchestratorDelivery {
         if wait.kind == WaitKind::Rate
             && self.rate_wait_window() > 0
             && let Some(&backoff) = RATE_TOO_EARLY_RETRY.get(self.rate_retries)
-            && now.0 + backoff <= self.inline_deadline()
+            && now.0 + backoff <= self.inline_cutoff()
         {
             self.rate_retries += 1;
             self.state = State::RateRetry {
@@ -284,7 +284,7 @@ impl OrchestratorDelivery {
         if window <= 0 {
             return None;
         }
-        let latest = (now.0 + window).min(self.inline_deadline());
+        let latest = (now.0 + window).min(self.inline_cutoff());
         let open = self.open_waits();
         let slot = open
             .iter()
@@ -347,6 +347,17 @@ impl OrchestratorDelivery {
             .max_inline_steps_duration
             .unwrap_or(super::inline::DEFAULT_MAX_INLINE_STEPS_DURATION);
         self.start.now.0 + window.0 as i64
+    }
+
+    /// When the delivery stops starting steps inline and waiting in process:
+    /// `inlineStepDeadlineMargin` before the end of its inline window.
+    pub(super) fn inline_cutoff(&self) -> i64 {
+        let margin = self
+            .start
+            .limits
+            .inline_step_deadline_margin
+            .unwrap_or(super::inline::DEFAULT_INLINE_STEP_DEADLINE_MARGIN);
+        self.inline_deadline() - margin.0 as i64
     }
 
     /// Returns the timer to queue before the delivery records `created`, the

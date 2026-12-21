@@ -392,8 +392,9 @@ An orchestrator runs a new step itself instead of queueing it when the
 step's `inline` policy is `always`, or when it is `auto` and a slot is free:
 the orchestrator has `Limits.maxInlineSteps` slots (3 by default, at most
 16), less the open steps it could run and the steps it queues in the same
-pass, and only until `maxInlineStepsDuration` (2 minutes by default) has
-passed since the delivery began. `never` always queues.
+pass, and only until `inlineStepDeadlineMargin` (60 seconds by default)
+before the end of its inline window, `maxInlineStepsDuration` (2 minutes by
+default) from the delivery's start. `never` always queues.
 
 An inline step's first `step_started{attempt: 1, inline: true}`, with its
 name, workflow and input, creates it, in the batch with the pass's other
@@ -667,8 +668,8 @@ orchestrator claims each one that is due, with `rate_acquired{createdSlot}` or
 - a rate limit call when its `acquireAt` has come. A claim the World finds
   too early (`too_early`), its clock a little behind the host's, is made
   again after waiting 10, 20, 40 and 80 ms (`Wait`) while
-  `Limits.rateWait` isn't 0 and the wait ends within the inline window
-  (`maxInlineStepsDuration` from the delivery's start). After that it
+  `Limits.rateWait` isn't 0 and the wait ends `inlineStepDeadlineMargin`
+  before the end of the inline window. After that it
   re-arms its timer at the later of `acquireAt` and `now` plus
   `retryAfter` (at least a second), and the delivery leaves the call to
   it;
@@ -697,8 +698,8 @@ has no timer: a handoff wakes it.
 
 **Waiting for a slot.** A pass that blocks with a rate limit call whose
 `acquireAt` is after `now` and at most `Limits.rateWait` (5 seconds by
-default; 0 turns it off) away, its 15 ms margin included, and within the
-inline window, waits for it in the delivery instead of ending. It first arms
+default; 0 turns it off) away, its 15 ms margin included, and at least
+`inlineStepDeadlineMargin` before the end of the inline window, waits for it in the delivery instead of ending. It first arms
 the timers it would arm on ending, so the run is woken if the delivery
 stops, then asks the host to `Wait` until 15 ms past the nearest such slot,
 or until another wait falls due first (a sleep's `resumeAt`, a lock call's

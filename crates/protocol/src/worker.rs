@@ -141,6 +141,11 @@ pub struct Limits {
     /// How long an orchestrator keeps running steps inline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inline_steps_duration: Option<Millis>,
+    /// How long before the end of `max_inline_steps_duration` an
+    /// orchestrator stops starting steps inline, so the steps it started can
+    /// finish within it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_step_deadline_margin: Option<Millis>,
     /// How many inline results an orchestrator hands to the workflow ahead of
     /// their writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]

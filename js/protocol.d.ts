@@ -2363,6 +2363,12 @@ export type Limits = {
    */
   deploymentMismatchMaxRetries?: number | null;
   /**
+   * How long before the end of `max_inline_steps_duration` an
+   * orchestrator stops starting steps inline, so the steps it started can
+   * finish within it.
+   */
+  inlineStepDeadlineMargin?: Millis | null;
+  /**
    * The most deliveries of a message before the core gives up on it: 48,
    * and a lower value only lowers it.
    */

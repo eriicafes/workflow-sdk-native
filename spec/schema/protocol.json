@@ -4981,6 +4981,17 @@
             "null"
           ]
         },
+        "inlineStepDeadlineMargin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long before the end of `max_inline_steps_duration` an\norchestrator stops starting steps inline, so the steps it started can\nfinish within it."
+        },
         "maxDeliveries": {
           "description": "The most deliveries of a message before the core gives up on it: 48,\nand a lower value only lowers it.",
           "format": "uint32",
