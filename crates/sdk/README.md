@@ -110,6 +110,11 @@ let app = axum::Router::new().nest("/v1/workflow", server::handler(world, option
 axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
 ```
 
+Webhooks are the app's, at the Workflow SDK's
+`/.well-known/workflow/v1/webhook/{token}`: `workflow::server::webhooks`
+returns that route for a World, to merge at the root of the app, which can
+pass it a `RemoteWorld`.
+
 The flow route can also be a closure of the deployment a delivery is
 addressed to, such as `|deployment: &str| Ok(format!("https://{deployment}.app.example.com/.well-known/workflow/v1/flow"))`,
 with the World declaring deployment affinity, as the Local World does with

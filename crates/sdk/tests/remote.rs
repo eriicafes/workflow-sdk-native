@@ -15,7 +15,7 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use workflow::remote::{self, Config, RemoteWorld};
-use workflow::server::{Middleware, Options, handler};
+use workflow::server::{Middleware, Options, WEBHOOK_PATH, handler, webhooks};
 use workflow::testing::TestWorld;
 use workflow::world::{
     BoxFuture, Executor, HooksGetByTokenInput, QueueHandlerResult, QueueMeta, QueuePayload,
@@ -388,7 +388,7 @@ async fn webhooks_resume_their_hook_without_the_token() {
 
     let http = reqwest::Client::new();
     let response = http
-        .post(format!("{base}/webhooks/tok_web"))
+        .post(webhook_url(&base, "tok_web"))
         .header("content-type", "text/plain")
         .body("hello")
         .send()
@@ -396,7 +396,7 @@ async fn webhooks_resume_their_hook_without_the_token() {
         .unwrap();
     assert_eq!(response.status(), 202);
     let response = http
-        .post(format!("{base}/webhooks/tok_missing"))
+        .post(webhook_url(&base, "tok_missing"))
         .send()
         .await
         .unwrap();
@@ -450,7 +450,10 @@ async fn serve(world: TestWorld, token: Option<&str>) -> String {
 async fn serve_with(world: TestWorld, options: Options) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let app = axum::Router::new().nest("/v1/workflow", handler(world, options));
+    let world = std::sync::Arc::new(world);
+    let app = axum::Router::new()
+        .nest("/v1/workflow", handler(world.clone(), options))
+        .merge(webhooks(world));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     format!("http://{address}/v1/workflow")
 }
@@ -694,4 +697,12 @@ impl Executor for Idle {
     ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
         Box::pin(std::future::pending())
     }
+}
+
+/// The URL of the webhook with `token` on the app that serves `base`.
+fn webhook_url(base: &str, token: &str) -> String {
+    format!(
+        "{}{WEBHOOK_PATH}{token}",
+        base.trim_end_matches("/v1/workflow")
+    )
 }

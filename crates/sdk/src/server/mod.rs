@@ -2,20 +2,24 @@
 //! (`spec/world-remote.md`) describes, and executes its deliveries in
 //! another process.
 //!
-//! [`handler`] turns any [`World`] into the RPC, stream reads, the stream
-//! socket and webhooks, so the Workflow SDK's web UI and CLI, a JavaScript
-//! app with `@workflow/world-remote`, and a
-//! [`RemoteWorld`](crate::remote::RemoteWorld) use it as their own:
+//! [`handler`] turns any [`World`] into the RPC, stream reads and the stream
+//! socket, so the Workflow SDK's web UI and CLI, a JavaScript app with
+//! `@workflow/world-remote`, and a
+//! [`RemoteWorld`](crate::remote::RemoteWorld) use it as their own.
+//! [`webhooks`] serves webhook requests at the Workflow SDK's app route:
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::registered())?;
+//! let world = std::sync::Arc::new(workflow::local::LocalWorld::open_default(
+//!     workflow::Runners::registered(),
+//! )?);
 //! let options = workflow::server::Options {
 //!     token: Some(std::env::var("WORKFLOW_REMOTE_TOKEN")?),
 //!     manifest: Some(workflow::server::Manifest::registered()),
 //!     ..Default::default()
 //! };
 //! let app = axum::Router::new()
-//!     .nest("/v1/workflow", workflow::server::handler(world, options));
+//!     .nest("/v1/workflow", workflow::server::handler(world.clone(), options))
+//!     .merge(workflow::server::webhooks(world));
 //! ```
 //!
 //! A World whose workflows run in an app that uses it through a remote
@@ -59,18 +63,22 @@ pub struct Options {
     /// and an empty token refuses every request.
     pub token: Option<String>,
     /// Wraps the client routes, inside the token check, the first
-    /// outermost. Webhooks stay reachable by their callers.
+    /// outermost.
     pub client_middleware: Vec<Middleware>,
     /// The app's workflows and steps, which `client.manifest` answers.
     /// Without one, `client.manifest` is not served.
     pub manifest: Option<Manifest>,
 }
 
+/// The path, under an app's base URL, that the Workflow SDK makes webhook
+/// URLs with, followed by the hook token.
+pub const WEBHOOK_PATH: &str = "/.well-known/workflow/v1/webhook/";
+
 /// Returns the routes that serve `world` over World Remote: `POST /rpc`,
-/// `GET /runs/{runId}/streams/{name}`,
-/// `GET /websockets/v1/runs/{runId}/streams/{name}` and
-/// `/webhooks/{token}`. Mount them under the prefix clients use as their
-/// base URL, such as `/v1/workflow`. They execute no deliveries.
+/// `GET /runs/{runId}/streams/{name}` and
+/// `GET /websockets/v1/runs/{runId}/streams/{name}`. Mount them under the
+/// prefix clients use as their base URL, such as `/v1/workflow`. They
+/// execute no deliveries.
 ///
 /// The client routes can read and change every run, and are open unless
 /// `options` protect them with a token or middleware.
@@ -104,10 +112,18 @@ pub fn handler(world: impl World, options: Options) -> Router {
             }
         }));
     }
-    let webhooks = Router::new()
-        .route("/webhooks/{token}", any(webhook::serve))
-        .with_state(server);
-    client.merge(webhooks)
+    client
+}
+
+/// Returns the route that serves the requests of `world`'s webhooks at
+/// [`WEBHOOK_PATH`]`{token}`, where the Workflow SDK makes their URLs.
+/// Merge it at the root of the app's base URL. The hook token in the URL
+/// authorizes a request.
+pub fn webhooks(world: impl World) -> Router {
+    let server = Arc::new(Server::new(Arc::new(world), None));
+    Router::new()
+        .route(&format!("{WEBHOOK_PATH}{{token}}"), any(webhook::serve))
+        .with_state(server)
 }
 
 /// The answer to a client request without the token.

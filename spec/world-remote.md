@@ -50,18 +50,16 @@ The conformance vectors are in [`vectors/world-remote/`](vectors/world-remote/).
 | `POST {base}/rpc` | The RPC. |
 | `GET {base}/runs/{runId}/streams/{name}` | A stream read, when the handshake's `features.streamRead` is set. |
 | `GET {base}/websockets/v1/runs/{runId}/streams/{name}` | The stream socket for a writer, which is optional. |
-| `{base}/webhooks/{token}` | Webhook requests, any method. |
 
 The server sends a run's deliveries to the client's app, which serves them at
-its flow route (see Deliveries).
+its flow route (see Deliveries). Webhooks are the app's too (see Webhooks).
 
 ### Authentication
 
-With a token, every route but webhooks needs `Authorization: Bearer {token}`
-and answers 401 with `WWW-Authenticate: Bearer` otherwise. A server must not
-treat an empty token as no token: one configured with an empty token refuses
-every client request. A webhook's token in its URL authorizes the request.
-Deliveries carry the same bearer token, and the client refuses one without
+With a token, every route needs `Authorization: Bearer {token}` and answers
+401 with `WWW-Authenticate: Bearer` otherwise. A server must not treat an
+empty token as no token: one configured with an empty token refuses every
+client request. Deliveries carry the same bearer token, and the client refuses one without
 it with 401.
 
 The token is the default, not the only check. A server can put its own
@@ -626,9 +624,13 @@ one route and leaves runs unpinned.
 
 ## Webhooks
 
-`{base}/webhooks/{token}` serves the requests of a webhook a run created
-with the token. The request resumes the webhook's hook with a Workflow SDK
-`Request` whose body is a byte stream of the run. The server answers as the
+A webhook's URL is the Workflow SDK's: the app's base URL followed by
+`/.well-known/workflow/v1/webhook/{token}`. The app serves that route and
+reaches the hook through the RPC like any other World call, so a server
+serves no webhook route. The hook token in the URL authorizes a request,
+which needs no bearer token. A request resumes the webhook's hook with a
+Workflow SDK `Request` whose body is a byte stream of the run. The app
+answers as the
 webhook's metadata says: 202 Accepted, the static `Response` it names, or,
 with `respondWith: "manual"`, the `Response` a step writes for the request.
 It answers 404 when no active webhook holds the token and 413 when the body

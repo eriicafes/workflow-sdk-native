@@ -1,5 +1,6 @@
-//! Webhooks: `{base}/webhooks/{token}` resumes the webhook that holds the
-//! token with a Workflow SDK `Request`, and answers as its metadata says.
+//! Webhooks: `/.well-known/workflow/v1/webhook/{token}` resumes the webhook
+//! that holds the token with a Workflow SDK `Request`, and answers as its
+//! metadata says.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,7 +44,7 @@ enum Respond {
     Static(Node),
 }
 
-/// `{base}/webhooks/{token}`, any method.
+/// `/.well-known/workflow/v1/webhook/{token}`, any method.
 pub(crate) async fn serve(
     State(server): State<Arc<Server>>,
     Path(token): Path<String>,
