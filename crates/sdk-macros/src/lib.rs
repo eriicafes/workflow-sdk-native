@@ -144,7 +144,7 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
         )
     };
     let doc = format!(
-        "Starts a run of the workflow `{name}` on the default World, which `workflow::set_world` or the first `workflow::Worker` sets."
+        "Starts a run of the workflow `{name}` on the default World, which `workflow::set_world` or the first `workflow::Runtime` sets."
     );
     Ok(quote! {
         #(#attrs)*

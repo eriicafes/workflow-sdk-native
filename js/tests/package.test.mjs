@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { encode, Instance, PROTOCOL_VERSION } from "@workflow/native";
-import { capabilitiesOf, environmentOf } from "@workflow/native/world";
+import { capabilities, environment } from "@workflow/native/world";
 import { play } from "./play.mjs";
 
 const dir = new URL("../../spec/vectors/delivery/", import.meta.url);
@@ -17,9 +17,9 @@ test("the packaged module speaks the package's protocol version", async () => {
 });
 
 test("a World's environment is what its getEnvironment returns", () => {
-  assert.equal(environmentOf({ getEnvironment: () => "preview" }), "preview");
-  assert.equal(environmentOf({ getEnvironment: () => "" }), undefined);
-  assert.equal(environmentOf({}), undefined);
+  assert.equal(environment({ getEnvironment: () => "preview" }), "preview");
+  assert.equal(environment({ getEnvironment: () => "" }), undefined);
+  assert.equal(environment({}), undefined);
 });
 
 test("the delivery vectors play through the package", async () => {
@@ -39,7 +39,7 @@ test("a World's capabilities are read as the SDK reads them", () => {
     capabilities: { inBandFence: true, hookRetention: { active: true }, lockTicks: true, rateLimits: true },
     events: { createBatch() {} },
   };
-  assert.deepEqual(capabilitiesOf(world), {
+  assert.deepEqual(capabilities(world), {
     inBandFence: true,
     batch: true,
     deploymentAffinity: false,
@@ -47,7 +47,7 @@ test("a World's capabilities are read as the SDK reads them", () => {
     hookForceClaim: false,
     lockTicks: true,
   });
-  assert.deepEqual(capabilitiesOf({ events: {} }), {
+  assert.deepEqual(capabilities({ events: {} }), {
     inBandFence: false,
     batch: false,
     deploymentAffinity: false,

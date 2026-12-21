@@ -19,14 +19,14 @@ export declare function callWorld(
  * capabilities the core reads, from `world.capabilities`, and `batch` when
  * the World has `events.createBatch`.
  */
-export declare function capabilitiesOf(world: object): Capabilities;
+export declare function capabilities(world: object): Capabilities;
 
 /**
  * Returns the environment a Workflow SDK World writes in, for
  * `DeliveryStart`'s `environment`: `world.getEnvironment()`, or undefined
  * when the World has none.
  */
-export declare function environmentOf(world: object): string | undefined;
+export declare function environment(world: object): string | undefined;
 
 /** Converts an error a World threw to the protocol's `WorldError`. */
 export declare function worldError(error: unknown): WorldError;

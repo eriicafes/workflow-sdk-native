@@ -955,7 +955,7 @@ reads, and, as there, an unset capability is unsupported:
 | `maxQueueDelay` | Not the SDK's: how far ahead the queue takes a message, so later timers go in hops (see Waits). |
 
 A host declares its World's: the JavaScript package reads a Workflow SDK
-World's with `capabilitiesOf`, `SimWorld::capabilities` gives world-sim's
+World's with `capabilities`, `SimWorld::capabilities` gives world-sim's
 (the in-band fence, no batches), and `workflow_native_world_vercel::capabilities`
 gives Vercel's. The SDK's other capabilities govern what the core doesn't
 do: `start()` with a hook, rate limit and lock admission at `start()`,

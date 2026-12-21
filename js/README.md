@@ -18,7 +18,7 @@ An instance runs one delivery at a time. The protocol is described in
 [spec/worker-protocol.md](https://github.com/eriicafes/workflow-sdk-native/blob/main/spec/worker-protocol.md).
 
 `@workflow/native/world` answers the core's World calls with a Workflow SDK
-World. `capabilitiesOf(world)` and `environmentOf(world)` give the
+World. `capabilities(world)` and `environment(world)` give the
 `capabilities` and `environment` of the `DeliveryStart`, so a run's first
 message from a client in another environment is refused. When the delivery
 ends with a `Done` that carries a `refusal`, log it as an error, as the SDK's

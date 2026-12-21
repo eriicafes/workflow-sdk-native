@@ -29,7 +29,7 @@ export async function callWorld(world, call, options = {}) {
  *
  * @param {any} world
  */
-export function capabilitiesOf(world) {
+export function capabilities(world) {
   const declared = world?.capabilities ?? {};
   return {
     inBandFence: declared.inBandFence === true,
@@ -48,9 +48,9 @@ export function capabilitiesOf(world) {
  *
  * @param {any} world
  */
-export function environmentOf(world) {
-  const environment = world?.getEnvironment?.();
-  return typeof environment === "string" && environment !== "" ? environment : undefined;
+export function environment(world) {
+  const name = world?.getEnvironment?.();
+  return typeof name === "string" && name !== "" ? name : undefined;
 }
 
 /**

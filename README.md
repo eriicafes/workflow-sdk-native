@@ -1,171 +1,72 @@
 # Workflow SDK native
 
-A shared runtime for the [Workflow SDK](https://workflow-sdk.dev): one Rust
-core that executes durable workflow runs, used by the Workflow SDK's
-JavaScript runtime and by native SDKs in Go, Rust, Swift and more.
+One World interface and one execution core for the
+[Workflow SDK](https://workflow-sdk.dev) in every language. A run started
+from Go can be stored by a JavaScript World, executed by a Rust worker and
+read in the SDK's web UI, because every language records it the same way.
 
-Each language keeps its own way of writing workflows and steps. The core gives
-every language the same execution: the same event log, the same replay rules,
-retries, timers and hooks, and the same stored data, so runs of every language
-show up in the Workflow SDK's tooling.
+> Status: pre-1.0. The protocol may still change between releases.
 
-> Status: pre-1.0. The core runs go-workflow and the Rust SDK; the protocol
-> may still change between releases.
+| Language | SDK |
+| --- | --- |
+| JavaScript | The Workflow SDK, with the core as `@workflow/native` ([`js/`](js/)) |
+| Go | [go-workflow](https://github.com/eriicafes/go-workflow) |
+| Rust | [`workflow-sdk-rs`](crates/sdk/) |
 
-## How it fits together
+## Three roles
 
-```text
-  workflow and step code (JS, Go, Rust, Swift, ...)
-        │  commands ▲ activations
-        ▼           │
-  language SDK ── values ⇄ devalue text
-        │
-  host binding ── makes World calls for the core
-        │  effects ▲ results
-        ▼          │
-  core (Rust, sans-IO) ── replay, IDs, retries, timers, hooks, envelopes
-        │
-  World (storage, queue, streams) ── local, Postgres, AWS, Vercel, ...
-```
+A process plays one or more of three roles:
 
-The core ships as a Rust crate, a C library (`crates/ffi`, header in
-`crates/ffi/include/workflow_native.h`) and a WebAssembly module
-(`crates/wasm`).
+- **World**: stores runs and queues their deliveries.
+- **Executor**: runs each delivery's workflow or step code.
+- **Client**: starts runs and reads them.
 
-## World Remote
+In one process all three are in-process calls. World Remote
+([`spec/world-remote.md`](spec/world-remote.md)) serves a World over HTTP,
+so the roles can live in different processes and languages, and the SDK's
+web UI and CLI can read any World through `@workflow/world-remote`.
 
-A World in any language can be served over HTTP with the world-remote
-protocol (`spec/world-remote.md`), and `@workflow/world-remote`
-(`js/world-remote`) is the Workflow SDK World that calls it. The SDK's web
-UI, CLI and JavaScript apps use it to read and run another process's runs:
+## The World interface
 
-```sh
-export WORKFLOW_TARGET_WORLD=@workflow/world-remote
-export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
-export WORKFLOW_REMOTE_TOKEN=... # when the server requires one
-npx workflow web
-```
+Every language's World has the shape of the JavaScript SDK's `World`:
 
-### In Rust
+- the same namespaces and methods (`runs.get`, `events.create`,
+  `queue.queue`, `locks.tick`, `streams.write`, ...), with the same optional
+  groups;
+- one input per method, named after it (`EventsCreateInput`);
+- the same type names (`QueuePayload`, `QueueMeta`, `QueueHandlerResult`,
+  `Capabilities`, `Spec`, ...);
+- the same `Capabilities`, under the SDK's names and meanings.
 
-A process plays one or more of three roles: the World, which stores runs
-and queues their deliveries; the executor, which runs the deliveries; and
-the client, which starts runs and reads them. In one process all three are
-in-process calls. With World Remote, an app keeps the client, and the
-executor if it runs the workflows, and reaches the World over HTTP, such as
-when it can't hold the World's credentials or libraries.
+An executor takes a delivered `QueuePayload` and its `QueueMeta`, and
+answers a `QueueHandlerResult`: acknowledge, or deliver again after a
+timeout. See [`spec/data-model.md`](spec/data-model.md).
 
-The `server` feature serves any Rust World over World Remote.
-`workflow::server::handler` returns an axum `Router` to mount under a
-prefix, protected by a token, by middleware, or both. A World whose
-workflows run in the app executes its deliveries with a `RemoteExecutor`,
-which posts each one to the app's flow route:
+## Shared behavior
 
-```rust
-use workflow::server::{self, Manifest, Options, RemoteExecutor};
+The core is written in Rust and runs without I/O: the host makes the World
+calls it asks for. It ships as a Rust crate, a C library (`crates/ffi`) and
+a WebAssembly module (`crates/wasm`), so every language executes runs with
+the same:
 
-let flow = "http://localhost:3000/.well-known/workflow/v1/flow";
-let world = workflow::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
-let options = Options {
-    token: Some(token),
-    manifest: Some(Manifest::linked()),
-    ..Options::default()
-};
-let app = axum::Router::new().nest("/v1/workflow", server::handler(world, options));
-axum::serve(tokio::net::TcpListener::bind("0.0.0.0:8080").await?, app).await?;
-```
+- event log and replay rules, and divergence detection;
+- step retries, timers, hooks and child runs;
+- rate limits and locks;
+- IDs, payload encoding and encryption.
 
-The flow route can also be a closure of the deployment a delivery is
-addressed to, such as `|deployment: &str| Ok(format!("https://{deployment}.app.example.com/.well-known/workflow/v1/flow"))`,
-with the World declaring deployment affinity, as the Local World does with
-`Config::deployment_affinity`, so each run stays on the deployment that
-started it.
+[`spec/worker-protocol.md`](spec/worker-protocol.md) describes how a
+delivery runs between the core, its host and the SDK.
 
-The `remote` feature is the app's side. `RemoteWorld` is the client:
-`RemoteWorld::connect` takes a `Config` with the server's URL, a token,
-headers, an HTTP client and the app's deployment, and
-`RemoteWorld::from_env()` reads `WORKFLOW_REMOTE_URL`,
-`WORKFLOW_REMOTE_TOKEN` and `WORKFLOW_REMOTE_DEPLOYMENT_ID`. An app that
-also executes serves its flow route with `workflow::remote::queue`, which
-requires the World's token unless `authorize` decides instead:
+## Conformance
 
-```rust
-let world = workflow::remote::RemoteWorld::from_env().await?;
-let flow = workflow::remote::queue(world.clone(), workflow::Runners::linked());
-// In the flow route, with the request as `http::Request<bytes::Bytes>`:
-let response = flow.handle(request).await;
-```
+The test vectors in [`spec/vectors/`](spec/vectors/) pin the core's
+decisions and the Worlds' answers, generated from the Workflow SDK's own
+Worlds and runtime. Every core build, binding and World runs them. See
+[`spec/conformance.md`](spec/conformance.md).
 
-See `crates/sdk/examples/remote.rs`.
+## Contributing
 
-## The Rust SDK
-
-`crates/sdk` is the Workflow SDK for Rust (`workflow-sdk-rs`, used as
-`workflow`):
-
-```sh
-cargo add workflow-sdk-rs --features local
-cargo add tokio --features macros,rt-multi-thread
-```
-
-```rust
-use std::time::Duration;
-use workflow::{step, workflow, Runners};
-
-#[step(max_retries = 5)]
-async fn charge(order_id: String, cents: u64) -> Result<String, workflow::Error> {
-    Ok(format!("{order_id}: charged {cents}"))
-}
-
-#[workflow]
-async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::Error> {
-    let receipt = charge(order_id, cents).await?;
-    workflow::sleep(Duration::from_secs(60)).await;
-    Ok(receipt)
-}
-
-#[tokio::main]
-async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::local::LocalWorld::open_default(Runners::linked())?;
-    let run = place_order.start("order_1".into(), 4200).await?;
-    println!("{}", run.result().await?);
-    Ok(())
-}
-```
-
-Steps stay regular functions: called outside a workflow they run their
-body. Workflows and steps are found at link time, and named
-`workflow//<module>//<function>` and `step//<module>//<function>`. The
-`local` feature is the Workflow SDK's Local World, which stores runs in
-SQLite where the SDK's CLI and web UI read them, and `testing` runs it in a
-temporary directory for tests. `workflow::rate_limit`, `workflow::lock` and
-`workflow::with_lock` are the SDK's `experimental_rateLimit()` and
-`experimental_lock()`; a lock slot is released when dropped. See
-`crates/sdk/examples/`.
-
-### On Vercel
-
-The `vercel` feature runs workflows on Vercel as `@workflow/world-vercel`
-does: runs are stored by Vercel's workflow API and their messages carried by
-Vercel Queues, which pushes each one to the deployment's flow route,
-`/.well-known/workflow/v1/flow`. `VercelWorld::from_env` reads the
-deployment, project, region, OIDC token and deployment key from the
-variables Vercel sets. Serve the route, and add its `queue/v2beta` trigger
-to `vercel.json`, with the handler `workflow::vercel::queue` returns, which
-takes and returns `http` types, from any framework:
-
-```rust
-let world = workflow::vercel::VercelWorld::from_env();
-let flow = workflow::vercel::queue(world.clone(), workflow::Runners::linked());
-// In the flow route, with the request as `http::Request<bytes::Bytes>`:
-let response = flow.handle(request).await;
-```
-
-- `spec/` describes the protocol.
-- `crates/protocol` holds its types.
-- `AGENTS.md` has the commands and conventions.
-
-go-workflow is the reference implementation the core is checked against.
+[`AGENTS.md`](AGENTS.md) has the layout, commands and conventions.
 
 ## License
 
