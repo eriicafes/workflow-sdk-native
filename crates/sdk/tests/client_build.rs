@@ -21,5 +21,5 @@ fn client_builds_keep_names_and_leave_code_out() {
 #[test]
 #[should_panic(expected = "client")]
 fn client_builds_run_no_workflows() {
-    workflow::Runners::registered();
+    workflow::Registry::registered();
 }

@@ -19,7 +19,7 @@ use workflow::remote::{self, Config, QueueHandler, RemoteWorld};
 use workflow::server::{Options, RemoteExecutor, handler};
 use workflow::testing::TestWorld;
 use workflow::world::{Payload, StreamRef, StreamsGetChunksInput, StreamsWriteMultiInput, World};
-use workflow::{Client, Runners, step, workflow};
+use workflow::{Client, Registry, step, workflow};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
 
@@ -94,7 +94,7 @@ async fn a_workflow_runs_on_a_remote_world() {
     REMOTE.set(world.clone()).ok().expect("set once");
     let app = axum::Router::new()
         .route("/.well-known/workflow/v1/flow", axum::routing::any(handle))
-        .with_state(remote::queue(world.clone(), Runners::registered()));
+        .with_state(remote::queue(world.clone(), Registry::registered()));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
     let client = Client::new(world.clone());
@@ -175,7 +175,7 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
     let app = axum::Router::new()
         .route("/{deployment}/flow", axum::routing::any(handle_deployment))
         .with_state((
-            remote::queue(world.clone(), Runners::registered()),
+            remote::queue(world.clone(), Registry::registered()),
             reached.clone(),
         ));
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });

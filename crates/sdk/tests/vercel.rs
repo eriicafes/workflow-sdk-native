@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use workflow::vercel::{Options, QueueHandler, VercelWorld};
-use workflow::{Client, Runners, step, workflow};
+use workflow::{Client, Registry, step, workflow};
 use workflow_native_core::protocol::event::{EventType, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::queue::{HealthCheckPayload, QueuePayload};
@@ -327,7 +327,7 @@ impl Fake {
             deployment_key: Some([7; 32]),
             ..Options::default()
         });
-        let flow = workflow::vercel::queue(world.clone(), Runners::registered());
+        let flow = workflow::vercel::queue(world.clone(), Registry::registered());
         let client = Client::new(world.clone());
         state
             .pusher

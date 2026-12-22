@@ -231,7 +231,7 @@ async fn main() -> Result<(), Error> {
 function flowMain(links) {
   return functionMain(
     "The Vercel Queues consumer that executes the deployment's workflows and steps.",
-    "workflow::vercel::queue(world, workflow::Runners::registered())",
+    "workflow::vercel::queue(world, workflow::Registry::registered())",
     links,
   );
 }

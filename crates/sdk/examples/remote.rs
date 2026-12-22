@@ -19,7 +19,7 @@ use tokio::net::TcpListener;
 use workflow::remote::{self, Config, QueueHandler, RemoteWorld};
 use workflow::server::{self, Manifest, Options, RemoteExecutor};
 use workflow::testing::TestWorld;
-use workflow::{Client, Runners, step, workflow};
+use workflow::{Client, Registry, step, workflow};
 
 const TOKEN: &str = "a secret both sides share";
 
@@ -48,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let world = TestWorld::new(RemoteExecutor::new(flow, Some(TOKEN.into())));
     let options = Options {
         token: Some(TOKEN.into()),
-        manifest: Some(Manifest::of(&Runners::registered())),
+        manifest: Some(Manifest::of(&Registry::registered())),
         ..Options::default()
     };
     let routes = axum::Router::new().nest("/v1/workflow", server::handler(world, options));
@@ -68,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/.well-known/workflow/v1/flow",
             axum::routing::post(flow_route),
         )
-        .with_state(remote::queue(remote.clone(), Runners::registered()));
+        .with_state(remote::queue(remote.clone(), Registry::registered()));
     tokio::spawn(async move { axum::serve(app_listener, app).await });
 
     let run = Client::new(remote).start(hello, "ada".into()).await?;

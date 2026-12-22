@@ -46,7 +46,7 @@ pub fn step(args: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Names a step's registration, for `Runners::step`:
+/// Names a step's registration, for `Registry::step`:
 /// `step_entry!(path::to::charge_card)`.
 #[proc_macro]
 pub fn step_entry(input: TokenStream) -> TokenStream {
@@ -125,11 +125,11 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
     } else {
         quote!(::workflow::__private::workflow_ok(&returned))
     };
-    let (runner, entry_ref) = if cfg!(feature = "client") {
+    let (function, entry_ref) = if cfg!(feature = "client") {
         (quote!(), quote!(::std::option::Option::None))
     } else {
         (
-            workflow_runner(
+            workflow_function(
                 name,
                 &body_ident,
                 &run_ident,
@@ -174,14 +174,14 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
             }
         }
 
-        #runner
+        #function
     })
 }
 
-/// The body, runner and registration of a workflow, which client builds
+/// The body, function and registration of a workflow, which client builds
 /// leave out.
 #[allow(clippy::too_many_arguments)]
-fn workflow_runner(
+fn workflow_function(
     name: &Ident,
     body_ident: &Ident,
     run_ident: &Ident,

@@ -9,7 +9,7 @@
 //! mounts them with the stream socket on an axum router.
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::registered())?;
+//! let world = workflow::local::LocalWorld::open_default(workflow::Registry::registered())?;
 //! let rpc = workflow::local::rpc(world.clone());
 //! // In `POST /v1/workflow/rpc`, with the request as `http::Request<bytes::Bytes>`:
 //! let response = rpc.handle(request).await;
@@ -26,7 +26,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use ciborium::value::Value;
 
-use crate::registry::Runners;
+use crate::registry::Registry;
 use crate::wire;
 use crate::world::World;
 use rpc::Server;
@@ -192,16 +192,16 @@ impl Manifest {
     /// Returns the manifest of every workflow and step linked into the
     /// binary.
     pub fn registered() -> Self {
-        Self::of(&Runners::registered())
+        Self::of(&Registry::registered())
     }
 
-    /// Returns the manifest of the workflows and steps `runners` lists.
-    pub fn of(runners: &Runners) -> Self {
+    /// Returns the manifest of the workflows and steps `registry` lists.
+    pub fn of(registry: &Registry) -> Self {
         let mut manifest = Manifest::new();
-        for name in runners.workflow_names() {
+        for name in registry.workflow_names() {
             manifest = manifest.workflow(name);
         }
-        for name in runners.step_names() {
+        for name in registry.step_names() {
             manifest = manifest.step(name);
         }
         manifest

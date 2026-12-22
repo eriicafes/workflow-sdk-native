@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use workflow::{Runners, step, workflow};
+use workflow::{Registry, step, workflow};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Decision {
@@ -43,7 +43,7 @@ async fn expense(request: String) -> Result<String, workflow::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::testing::TestWorld::new(Runners::registered());
+    let world = workflow::testing::TestWorld::new(Registry::registered());
 
     let run = expense.start("travel-42".into()).await?;
     let decision = Decision {

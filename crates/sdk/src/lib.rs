@@ -23,7 +23,7 @@
 //! }
 //!
 //! # async fn main() -> Result<(), workflow::Error> {
-//! let world = workflow::testing::TestWorld::new(workflow::Runners::registered());
+//! let world = workflow::testing::TestWorld::new(workflow::Registry::registered());
 //! let run = place_order.start("order_1".into(), 100).await?;
 //! let charge = run.result().await?;
 //! # Ok(()) }
@@ -95,7 +95,7 @@
 //! # Worlds and executors
 //!
 //! A World stores runs and queues their deliveries, and an [`Executor`]
-//! runs each delivery: [`Runners`] runs the workflows and steps linked
+//! runs each delivery: [`Registry`] runs the workflows and steps linked
 //! into the binary, or those it lists. A World that delivers in-process
 //! takes its executor when it is created, and one whose queue pushes to an
 //! HTTP route returns the route's handler from its executor.
@@ -168,7 +168,7 @@ pub use error::{Error, fatal, retry_after};
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
 };
-pub use registry::{Runners, StepEntry, Workflow};
+pub use registry::{Registry, StepEntry, Workflow};
 pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use workflow_native_core::protocol::worker::Limits;
 pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

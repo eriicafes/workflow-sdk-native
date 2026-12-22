@@ -29,12 +29,12 @@ use workflow_native_core::protocol::worker::{
 };
 
 use crate::Error;
-use crate::registry::Runners;
+use crate::registry::Registry;
 use crate::world::World;
 
 /// Runs workflow code for an activation and returns where it stopped.
 pub(crate) fn activate(
-    runners: &Runners,
+    registry: &Registry,
     world: &Arc<dyn World>,
     delivery: &Arc<Mutex<Delivery>>,
     activation: Activation,
@@ -50,7 +50,7 @@ pub(crate) fn activate(
     for job in activation.jobs {
         if let Job::StartWorkflow { at, input } = job {
             replay.now.set(at);
-            let Some(entry) = runners.workflow_entry(&replay.run.workflow_name) else {
+            let Some(entry) = registry.workflow_entry(&replay.run.workflow_name) else {
                 let error = Error::new(format!(
                     "workflow {:?} is not registered",
                     replay.run.workflow_name

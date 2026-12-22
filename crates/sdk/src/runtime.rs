@@ -22,12 +22,12 @@ use workflow_native_core::protocol::worker::{
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCode, WorldResult};
 
 use crate::error::timestamp;
-use crate::registry::Runners;
+use crate::registry::Registry;
 use crate::world::{BoxFuture, StreamRef, World};
 use crate::{Client, Error, executor, step};
 
 /// Executes each message a World's queue delivers, as a queue handler.
-/// [`Runners`] executes it with the workflows and steps it lists on a
+/// [`Registry`] executes it with the workflows and steps it lists on a
 /// [`Runtime`], and [`RemoteExecutor`](crate::server::RemoteExecutor) sends
 /// it to an app's flow route instead.
 ///
@@ -44,7 +44,7 @@ pub trait Executor: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>>;
 }
 
-impl Executor for Runners {
+impl Executor for Registry {
     fn execute<'a>(
         &'a self,
         runtime: &'a Runtime,
@@ -92,11 +92,11 @@ impl Runtime {
         }
     }
 
-    /// Executes a message with the workflows and steps `runners` lists,
+    /// Executes a message with the workflows and steps `registry` lists,
     /// and answers a health check.
     pub async fn execute(
         &self,
-        runners: &Runners,
+        registry: &Registry,
         message: QueuePayload,
         meta: QueueMeta,
     ) -> Result<QueueHandlerResult, Error> {
@@ -107,7 +107,7 @@ impl Runtime {
                 .map(|()| QueueHandlerResult::default())
                 .map_err(|error| Error::new(error.message));
         }
-        match self.deliver(runners, message, meta).await {
+        match self.deliver(registry, message, meta).await {
             DeliveryOutcome::Ack => Ok(QueueHandlerResult::default()),
             DeliveryOutcome::Redeliver { after } => Ok(QueueHandlerResult {
                 timeout_seconds: Some(after.0 as f64 / 1000.0),
@@ -147,7 +147,7 @@ impl BoundExecutor {
 impl Runtime {
     async fn deliver(
         &self,
-        runners: &Runners,
+        registry: &Registry,
         message: QueuePayload,
         meta: QueueMeta,
     ) -> DeliveryOutcome {
@@ -167,8 +167,8 @@ impl Runtime {
             environment: self.world.environment(),
             capabilities: self.world.capabilities(),
             features: self.world.features(),
-            registry: runners.protocol(),
-            limits: crate::limits::with_env(&runners.limits),
+            registry: registry.protocol(),
+            limits: crate::limits::with_env(&registry.limits),
         };
         let delivery = Arc::new(Mutex::new(Machine::start(start)));
         let (completed_tx, mut completed_rx) = mpsc::unbounded_channel();
@@ -188,12 +188,12 @@ impl Runtime {
                         .collect()
                 }
                 Next::Activate(activation) => {
-                    let result = executor::activate(runners, &self.world, &delivery, activation);
+                    let result = executor::activate(registry, &self.world, &delivery, activation);
                     vec![HostInput::Yield { result }]
                 }
                 Next::AwaitSteps { start, until } => {
                     for invocation in start {
-                        self.spawn_step(runners, invocation, &delivery, completed_tx.clone());
+                        self.spawn_step(registry, invocation, &delivery, completed_tx.clone());
                     }
                     if held.is_empty() {
                         let first = match until {
@@ -249,13 +249,13 @@ impl Runtime {
 
     fn spawn_step(
         &self,
-        runners: &Runners,
+        registry: &Registry,
         invocation: StepInvocation,
         delivery: &Arc<Mutex<Machine>>,
         completed: mpsc::UnboundedSender<StepCompletion>,
     ) {
         let step_id = invocation.step_id.clone();
-        let Some(entry) = runners.step_entry(&invocation.step_name) else {
+        let Some(entry) = registry.step_entry(&invocation.step_name) else {
             // The core checks the registry first, so this only happens when
             // it changed under the delivery.
             let error =

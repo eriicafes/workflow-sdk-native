@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use workflow::local::LocalWorld;
 use workflow::world::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
-use workflow::{Client, RunStatus, Runners, step, workflow};
+use workflow::{Client, Registry, RunStatus, step, workflow};
 
 #[step]
 async fn shout(text: String) -> String {
@@ -25,14 +25,14 @@ async fn greet(name: String) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_are_stored_in_the_data_directory() {
     let dir = data_dir("stored");
-    let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
+    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(greet, "ada".to_owned()).await.unwrap();
     assert_eq!(run.result().await.unwrap(), "HELLO ADA!");
     world.close();
     drop((client, world));
 
-    let reopened = LocalWorld::open(&dir, Runners::new()).unwrap();
+    let reopened = LocalWorld::open(&dir, Registry::new()).unwrap();
     let run = Client::new(reopened).run::<String>(run.id());
     assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
     assert_eq!(run.result().await.unwrap(), "HELLO ADA!");
@@ -67,7 +67,7 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("latest");
-    let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
+    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let run = Client::new(world.clone())
         .start(greet, "di".to_owned())
         .deployment(DeploymentId::Latest)
@@ -220,7 +220,7 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
     use ciborium::value::Value;
 
     let dir = data_dir("handlers");
-    let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
+    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let rpc = workflow::local::rpc(world.clone());
     let call = Value::Map(vec![
         (
@@ -280,7 +280,7 @@ async fn reopening_queues_runs_that_have_not_ended() {
     world.close();
     drop(world);
 
-    let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
+    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let run = Client::new(world.clone()).run::<String>(run.id());
     assert_eq!(run.result().await.unwrap(), "HELLO BO!");
     world.close();
@@ -292,7 +292,7 @@ async fn client_calls_read_the_data_directory() {
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("client");
-    let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
+    let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let run = Client::new(world.clone())
         .start(greet, "cy".to_owned())
         .await
@@ -387,7 +387,7 @@ async fn limited(calls: u32) -> Result<u32, workflow::Error> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn locks_hand_their_slot_to_one_run_at_a_time() {
-    let world = LocalWorld::open(data_dir("locks"), Runners::registered()).unwrap();
+    let world = LocalWorld::open(data_dir("locks"), Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let (a, b) = workflow::future::join(
         async {
@@ -425,7 +425,7 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn dropped_and_scoped_slots_are_released() {
-    let world = LocalWorld::open(data_dir("relock"), Runners::registered()).unwrap();
+    let world = LocalWorld::open(data_dir("relock"), Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(relock, ()).await.unwrap();
     let tokens = tokio::time::timeout(Duration::from_secs(30), run.result())
@@ -445,7 +445,7 @@ async fn runs_older_than_locks_are_refused_them() {
         spec_version: 10,
         ..workflow::local::Config::new(data_dir("old-spec"))
     };
-    let world = LocalWorld::open_with(config, Runners::registered()).unwrap();
+    let world = LocalWorld::open_with(config, Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(exclusive, "a".to_owned()).await.unwrap();
     let error = tokio::time::timeout(Duration::from_secs(30), run.result())
@@ -463,7 +463,7 @@ async fn runs_older_than_locks_are_refused_them() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rate_limits_refuse_calls_past_their_longest_wait() {
-    let world = LocalWorld::open(data_dir("rates"), Runners::registered()).unwrap();
+    let world = LocalWorld::open(data_dir("rates"), Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(limited, 3).await.unwrap();
     assert_eq!(run.result().await.unwrap(), 1);

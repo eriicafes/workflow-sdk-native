@@ -1,10 +1,10 @@
-//! Worlds run the workflows and steps their runners list.
+//! Worlds run the workflows and steps their registry lists.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
 use workflow::testing::TestWorld;
-use workflow::{Client, Runners, StepEntry, step, step_entry, workflow};
+use workflow::{Client, Registry, StepEntry, step, step_entry, workflow};
 
 mod math {
     use workflow::step;
@@ -27,10 +27,10 @@ async fn double(value: u32) -> u32 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn explicit_runners_run_what_they_list() {
-    let runners = Runners::new()
+    let registry = Registry::new()
         .workflow(double)
         .step(step_entry!(math::times_two));
-    let world = TestWorld::new(runners);
+    let world = TestWorld::new(registry);
     let client = Client::new(world.clone());
     let run = client.start(double, 21).await.unwrap();
     assert_eq!(run.result().await.unwrap(), 42);
@@ -60,11 +60,11 @@ static SECOND: StepEntry = StepEntry {
 
 #[test]
 fn a_step_can_be_added_twice() {
-    Runners::new().step(&FIRST).step(&FIRST);
+    Registry::new().step(&FIRST).step(&FIRST);
 }
 
 #[test]
 #[should_panic(expected = "step//shared//name")]
 fn duplicate_names_are_refused() {
-    Runners::new().step(&FIRST).step(&SECOND);
+    Registry::new().step(&FIRST).step(&SECOND);
 }

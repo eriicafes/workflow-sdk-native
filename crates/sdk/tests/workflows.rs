@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use workflow::testing::TestWorld;
-use workflow::{Client, Runners, StepError, step, workflow};
+use workflow::{Client, Registry, StepError, step, workflow};
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {
@@ -212,7 +212,7 @@ async fn writes_in_workflow() -> Result<(), workflow::Error> {
 }
 
 fn worker() -> (TestWorld, Client) {
-    let world = TestWorld::new(Runners::registered());
+    let world = TestWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     (world, client)
 }

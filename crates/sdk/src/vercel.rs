@@ -8,7 +8,7 @@
 //!
 //! ```ignore
 //! let world = workflow::vercel::VercelWorld::from_env();
-//! let flow = workflow::vercel::queue(world.clone(), workflow::Runners::registered());
+//! let flow = workflow::vercel::queue(world.clone(), workflow::Registry::registered());
 //! // In the flow route's function, with the request as `http::Request<Bytes>`:
 //! let response = flow.handle(request).await;
 //! ```

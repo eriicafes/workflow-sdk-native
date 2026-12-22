@@ -13,7 +13,7 @@ cargo add tokio --features macros,rt-multi-thread
 
 ```rust
 use std::time::Duration;
-use workflow::{step, workflow, Runners};
+use workflow::{step, workflow, Registry};
 
 #[step(max_retries = 5)]
 async fn charge(order_id: String, cents: u64) -> Result<String, workflow::Error> {
@@ -29,7 +29,7 @@ async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::E
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::local::LocalWorld::open_default(Runners::registered())?;
+    let world = workflow::local::LocalWorld::open_default(Registry::registered())?;
     let run = place_order.start("order_1".into(), 4200).await?;
     println!("{}", run.result().await?);
     Ok(())
@@ -89,7 +89,7 @@ released when dropped. See [`examples/`](examples/).
 ## Limits
 
 Each delivery reads its execution limits from the environment, as the
-Workflow SDK does. A limit set with `Runners::limits` takes precedence.
+Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
 
 ```rust
 let world = workflow::vercel::VercelWorld::from_env();
-let flow = workflow::vercel::queue(world.clone(), workflow::Runners::registered());
+let flow = workflow::vercel::queue(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```
@@ -230,7 +230,7 @@ unless `authorize` decides instead:
 
 ```rust
 let world = workflow::remote::RemoteWorld::from_env().await?;
-let flow = workflow::remote::queue(world.clone(), workflow::Runners::registered());
+let flow = workflow::remote::queue(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```

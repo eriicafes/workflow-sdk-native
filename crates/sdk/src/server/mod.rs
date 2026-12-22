@@ -11,7 +11,7 @@
 //! and webhooks are the [`handlers`](crate::handlers) any framework serves.
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Runners::registered())?;
+//! let world = workflow::local::LocalWorld::open_default(workflow::Registry::registered())?;
 //! let options = workflow::server::Options {
 //!     token: Some(std::env::var("WORKFLOW_REMOTE_TOKEN")?),
 //!     manifest: Some(workflow::server::Manifest::registered()),

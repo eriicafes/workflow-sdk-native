@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use workflow::{Runners, step, workflow};
+use workflow::{Registry, step, workflow};
 
 /// Calls the API; the fencing token lets it refuse an older holder.
 #[step]
@@ -33,7 +33,7 @@ async fn sync_account(account: String) -> Result<String, workflow::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::local::LocalWorld::open_default(Runners::registered())?;
+    let world = workflow::local::LocalWorld::open_default(Registry::registered())?;
 
     let mut runs = Vec::new();
     for account in ["alice", "bob", "alice", "carol"] {

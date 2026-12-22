@@ -47,10 +47,10 @@ pub(crate) const PARENT_RUN_ID_ATTRIBUTE: &str = "$parentRunId";
 /// The attribute naming the first run of a child run's lineage.
 pub(crate) const ROOT_RUN_ID_ATTRIBUTE: &str = "$rootRunId";
 
-/// The steps the SDK's own calls schedule, which every [`Runners`]
+/// The steps the SDK's own calls schedule, which every [`Registry`]
 /// runs.
 ///
-/// [`Runners`]: crate::Runners
+/// [`Registry`]: crate::Registry
 pub(crate) static STEPS: [&StepEntry; 4] = [
     &START_CHILD,
     &READ_FINISHED_RUNS,

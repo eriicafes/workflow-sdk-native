@@ -1,9 +1,9 @@
 //! The workflows and steps a World executes.
 //!
 //! `#[workflow]` and `#[step]` add each function to link-time lists, so
-//! [`Runners::registered`] holds every workflow and step linked into the
+//! [`Registry::registered`] holds every workflow and step linked into the
 //! binary. A crate the binary links but never names is left out by the
-//! linker; `use my_workflows as _;` keeps it. [`Runners`] lists them by
+//! linker; `use my_workflows as _;` keeps it. [`Registry`] lists them by
 //! hand instead.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use serde::de::DeserializeOwned;
-use workflow_native_core::protocol::worker::{Limits, RegisteredStep, Registry};
+use workflow_native_core::protocol::worker::{self, Limits, RegisteredStep};
 
 use crate::Error;
 use crate::world::BoxFuture;
@@ -31,7 +31,7 @@ pub trait Workflow: Copy + Send + Sync + 'static {
     #[doc(hidden)]
     fn encode_args(args: &Self::Args) -> Result<String, crate::devalue::Error>;
 
-    /// Returns the workflow's runner, which client builds lack.
+    /// Returns the workflow's registration, which client builds lack.
     #[doc(hidden)]
     fn entry(self) -> Option<&'static WorkflowEntry>;
 }
@@ -82,13 +82,13 @@ pub static STEPS: [StepEntry];
 
 /// The workflows and steps a World executes, an [`Executor`](crate::world::Executor).
 #[derive(Default)]
-pub struct Runners {
+pub struct Registry {
     workflows: BTreeMap<&'static str, &'static WorkflowEntry>,
     steps: BTreeMap<&'static str, &'static StepEntry>,
     pub(crate) limits: Limits,
 }
 
-impl Runners {
+impl Registry {
     /// Returns an empty list.
     ///
     /// # Panics
@@ -98,14 +98,14 @@ impl Runners {
     pub fn new() -> Self {
         if cfg!(feature = "client") {
             panic!(
-                "workflow::Runners needs workflow code, which a build with the `client` feature leaves out"
+                "workflow::Registry needs workflow code, which a build with the `client` feature leaves out"
             );
         }
-        let mut runners = Self::default();
+        let mut registry = Self::default();
         for entry in crate::children::STEPS {
-            runners.add_step(entry);
+            registry.add_step(entry);
         }
-        runners
+        registry
     }
 
     /// Returns every workflow and step linked into the binary.
@@ -114,26 +114,26 @@ impl Runners {
     ///
     /// In a client build, or when two workflows or two steps have one name.
     pub fn registered() -> Self {
-        let mut runners = Runners::new();
+        let mut registry = Registry::new();
         for entry in WORKFLOWS.iter() {
-            runners.add_workflow(entry);
+            registry.add_workflow(entry);
         }
         for entry in STEPS.iter() {
-            runners.add_step(entry);
+            registry.add_step(entry);
         }
-        runners
+        registry
     }
 
     /// Adds a workflow.
     ///
     /// # Panics
     ///
-    /// In a client build, where workflows have no runner, or when another
+    /// In a client build, where workflows have no function, or when another
     /// workflow has its name.
     pub fn workflow(mut self, workflow: impl Workflow) -> Self {
         let entry = workflow
             .entry()
-            .expect("a client build of a workflow has no runner");
+            .expect("a client build of a workflow has no function");
         self.add_workflow(entry);
         self
     }
@@ -178,8 +178,8 @@ impl Runners {
     }
 
     /// The registry the core checks deliveries against.
-    pub(crate) fn protocol(&self) -> Registry {
-        Registry {
+    pub(crate) fn protocol(&self) -> worker::Registry {
+        worker::Registry {
             workflows: self.workflows.keys().map(|name| name.to_string()).collect(),
             steps: self
                 .steps
