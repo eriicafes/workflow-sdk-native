@@ -31,11 +31,10 @@ use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy};
 
 use crate::Error;
-use crate::client::{
-    Client, DeploymentId, Retention, RunOutcome, RunStatus, StartHook, StartOptions,
-};
+use crate::client::{Client, RunOutcome, RunStatus};
 use crate::executor::{Key, Replay, encoded, text, with_replay};
 use crate::registry::{StepEntry, StepReturn};
+use crate::start::{DeploymentId, Retention, StartHook, StartOptions};
 
 /// The prefix of a child-run completion hook's token, which the parent's
 /// run ID follows.

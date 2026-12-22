@@ -133,6 +133,7 @@ mod locks;
 mod queue;
 mod registry;
 mod runtime;
+mod start;
 mod stream;
 #[cfg(any(feature = "vercel", feature = "remote"))]
 mod stream_socket;
@@ -160,15 +161,13 @@ pub use api::{
     Hook, HookOptions, Sleep, WorkflowMetadata, create_hook, create_hook_with, metadata, now,
     random, random_bytes, set_attributes, sleep, sleep_until, uuid,
 };
-pub use client::{
-    Client, DeploymentId, Retention, Run, RunStatus, Start, StartHook, StartOptions, get_run,
-    resume_hook, set_world, start,
-};
+pub use client::{Client, Run, RunStatus, get_run, resume_hook, set_world};
 pub use error::{Error, fatal, retry_after};
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
 };
 pub use registry::{Registry, StepEntry, Workflow};
 pub use runtime::{BoundExecutor, Executor, Runtime};
+pub use start::{DeploymentId, Retention, Start, StartHook, StartOptions, start};
 pub use workflow_native_core::protocol::worker::Limits;
 pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

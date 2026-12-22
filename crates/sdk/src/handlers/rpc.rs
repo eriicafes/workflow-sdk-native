@@ -26,7 +26,8 @@ use workflow_native_core::protocol::world::{EventsCreateOptions, Spec};
 
 use super::usage;
 use crate::DeploymentId;
-use crate::client::{Client, queue_prefix, start_deployment_id};
+use crate::client::{Client, queue_prefix};
+use crate::start::start_deployment_id;
 use crate::wire::{
     self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
     take, text, to_wire,
