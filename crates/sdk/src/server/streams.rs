@@ -12,44 +12,18 @@ use bytes::Bytes;
 use ciborium::value::Value;
 use http::{StatusCode, Uri, header};
 use tokio::sync::mpsc;
-use workflow_native_core::protocol::client::{
-    StreamChunk, StreamChunksPage, StreamRef, StreamsGetChunksInput,
-};
+use workflow_native_core::protocol::client::{StreamChunk, StreamRef, StreamsGetChunksInput};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldError};
 
-use super::rpc::{MAX_WAIT, POLL, Server};
+use crate::handlers::rpc::{Server, get_chunks};
 use crate::wire::{self, Failure, Frame, FrameReader, get, int, join_chunks, map, split_chunks};
 use crate::world::World;
 
 /// How long a stream read waits for a chunk before it sends a ping.
 const PING_INTERVAL: Duration = Duration::from_secs(10);
-
-/// Reads a page of a stream's chunks, holding the call up to its `wait`,
-/// at most 30 seconds, while there is no chunk and the stream is open. A
-/// World that answers at once is read again until the wait passes.
-pub(crate) async fn get_chunks(
-    world: &dyn World,
-    mut input: StreamsGetChunksInput,
-) -> Result<StreamChunksPage, WorldError> {
-    let wait = input
-        .wait
-        .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
-        .min(MAX_WAIT);
-    let deadline = tokio::time::Instant::now() + wait;
-    loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        input.wait = (!left.is_zero()).then_some(Millis(left.as_millis() as u64));
-        let page = world.streams().get_chunks(input.clone()).await?;
-        let now = tokio::time::Instant::now();
-        if !page.data.is_empty() || page.done || now >= deadline {
-            return Ok(page);
-        }
-        tokio::time::sleep_until((now + POLL).min(deadline)).await;
-    }
-}
 
 /// `GET /runs/{runId}/streams/{name}?startIndex=N`: the stream's chunks
 /// from `startIndex` as they arrive, in frames.

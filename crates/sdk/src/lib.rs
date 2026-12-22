@@ -132,9 +132,11 @@ mod locks;
 mod queue;
 mod registry;
 mod runtime;
-#[cfg(any(feature = "server", feature = "remote"))]
+#[cfg(feature = "handlers")]
 mod wire;
 
+#[cfg(feature = "handlers")]
+pub mod handlers;
 #[cfg(feature = "local")]
 pub mod local;
 #[cfg(feature = "remote")]

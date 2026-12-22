@@ -1,15 +1,15 @@
 //! The RPC.
 
-use axum::body::Body;
-use axum::extract::State;
-use axum::response::Response;
+use bytes::Bytes;
 use ciborium::value::Value;
-use http::{HeaderMap, StatusCode, header};
+use http::{StatusCode, header};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
 use workflow_native_core::protocol::SPEC_VERSION;
-use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
+use workflow_native_core::protocol::client::{
+    ClientCall, ClientResult, StreamChunksPage, StreamsGetChunksInput,
+};
 use workflow_native_core::protocol::entities::{self, Hook};
 use workflow_native_core::protocol::event::{
     EventKind, EventType, NewEvent, RunCancelledData, RunCreatedData,
@@ -21,9 +21,10 @@ use workflow_native_core::protocol::queue::{
     workflow_queue_name,
 };
 use workflow_native_core::protocol::status::Status;
+use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{EventsCreateOptions, Spec};
 
-use super::{streams, usage};
+use super::usage;
 use crate::DeploymentId;
 use crate::client::{Client, queue_prefix, start_deployment_id};
 use crate::wire::{
@@ -45,23 +46,34 @@ pub(crate) const MAX_WAIT: Duration = Duration::from_secs(30);
 pub(crate) const POLL: Duration = Duration::from_millis(100);
 
 /// The largest RPC request body.
-const MAX_BODY: usize = 8 << 20;
+pub(crate) const MAX_BODY: usize = 8 << 20;
 
-/// What the routes serve.
+/// What the handlers serve.
 pub(crate) struct Server {
     pub(crate) world: Arc<dyn World>,
     manifest: Option<Value>,
+    /// Whether stream reads and the stream socket are served beside the
+    /// RPC, which `world.spec` announces as `streamRead`.
+    stream_read: bool,
 }
 
 impl Server {
     /// Returns the server of `world`, serving `manifest` at
     /// `client.manifest` when there is one.
-    pub(crate) fn new(world: Arc<dyn World>, manifest: Option<Value>) -> Self {
-        Server { world, manifest }
+    pub(crate) fn new(world: Arc<dyn World>, manifest: Option<Value>, stream_read: bool) -> Self {
+        Server {
+            world,
+            manifest,
+            stream_read,
+        }
     }
 }
 
 impl Server {
+    pub(crate) fn stream_read(&self) -> bool {
+        self.stream_read
+    }
+
     pub(crate) fn client(&self) -> Client {
         Client::from_arc(self.world.clone())
     }
@@ -233,7 +245,7 @@ impl Server {
             }
             "streams.getChunks" => {
                 let input: StreamsGetChunksInput = decode(chunks_input(incoming(input, None)))?;
-                let page = streams::get_chunks(world.as_ref(), input).await?;
+                let page = get_chunks(world.as_ref(), input).await?;
                 Ok(to_wire(&page))
             }
             "analytics.usage.getRun" => {
@@ -319,7 +331,7 @@ impl Server {
         features.create_batch = true;
         features.usage = true;
         features.manifest = self.manifest.is_some();
-        features.stream_read = true;
+        features.stream_read = self.stream_read;
         to_wire(&Spec {
             rpc_version: wire::RPC_VERSION as u32,
             spec_version: self.world.spec_version(),
@@ -609,41 +621,77 @@ impl Server {
     }
 }
 
-/// `POST /rpc`.
-pub(crate) async fn rpc(
-    State(server): State<Arc<Server>>,
-    headers: HeaderMap,
-    body: Body,
-) -> Response {
-    let media_type = headers
+/// Answers `POST /rpc`.
+pub(crate) async fn handle(
+    server: &Server,
+    request: http::Request<Bytes>,
+) -> http::Response<Bytes> {
+    if request.method() != http::Method::POST {
+        return http::Response::builder()
+            .status(StatusCode::METHOD_NOT_ALLOWED)
+            .header(header::ALLOW, "POST")
+            .body(Bytes::new())
+            .expect("a valid response");
+    }
+    if request.body().len() > MAX_BODY {
+        return http::Response::builder()
+            .status(StatusCode::PAYLOAD_TOO_LARGE)
+            .body(Bytes::from_static(
+                b"workflow: RPC request body is too large",
+            ))
+            .expect("a valid response");
+    }
+    let media_type = request
+        .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .map(|value| value.trim().to_ascii_lowercase());
     if media_type.as_deref() != Some(wire::CONTENT_TYPE) {
-        return Response::builder()
+        return http::Response::builder()
             .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
-            .body(Body::from(
-                "workflow: Content-Type must be application/cbor",
+            .body(Bytes::from_static(
+                b"workflow: Content-Type must be application/cbor",
             ))
             .expect("a valid response");
     }
-    let answer = match answer(&server, body).await {
+    let answer = match answer(server, request.body()).await {
         Ok(output) => map(vec![("output", output)]),
         Err(failure) => map(vec![("error", wire::rpc_error(&failure))]),
     };
-    Response::builder()
+    http::Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, wire::CONTENT_TYPE)
-        .body(Body::from(wire::encode(&answer)))
+        .body(Bytes::from(wire::encode(&answer)))
         .expect("a valid response")
 }
 
-async fn answer(server: &Server, body: Body) -> Result<Value, Failure> {
-    let body = axum::body::to_bytes(body, MAX_BODY)
-        .await
-        .map_err(|error| invalid(error.to_string()))?;
-    let mut request = wire::decode(&body).map_err(invalid)?;
+/// Reads a page of a stream's chunks, holding the call up to its `wait`,
+/// at most 30 seconds, while there is no chunk and the stream is open. A
+/// World that answers at once is read again until the wait passes.
+pub(crate) async fn get_chunks(
+    world: &dyn World,
+    mut input: StreamsGetChunksInput,
+) -> Result<StreamChunksPage, WorldError> {
+    let wait = input
+        .wait
+        .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
+        .min(MAX_WAIT);
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        input.wait = (!left.is_zero()).then_some(Millis(left.as_millis() as u64));
+        let page = world.streams().get_chunks(input.clone()).await?;
+        let now = tokio::time::Instant::now();
+        if !page.data.is_empty() || page.done || now >= deadline {
+            return Ok(page);
+        }
+        tokio::time::sleep_until((now + POLL).min(deadline)).await;
+    }
+}
+
+async fn answer(server: &Server, body: &[u8]) -> Result<Value, Failure> {
+    let mut request = wire::decode(body).map_err(invalid)?;
     let method = match take(&mut request, "method") {
         Some(Value::Text(method)) if !method.is_empty() => method,
         _ => return Err(invalid("missing method")),

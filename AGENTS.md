@@ -45,9 +45,10 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `#[workflow]` and `#[step]` functions, the worker that runs them through
   the core, devalue (`workflow::devalue`), and the `local`, `testing`,
   `vercel` (Vercel's World over reqwest, with the flow route's handler),
-  `remote` (a World Remote server for any World over axum, its delivery
-  executor, and `RemoteWorld`, the client over reqwest) and `client`
-  features. Its examples are in `examples/`.
+  `handlers` (the RPC and webhook handlers on `http` types each World
+  exports, in `src/handlers`), `server` (those on axum with the stream
+  routes, and the delivery executor), `remote` (`RemoteWorld`, the client
+  over reqwest) and `client` features. Its examples are in `examples/`.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other

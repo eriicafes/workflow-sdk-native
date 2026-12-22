@@ -16,32 +16,25 @@ default = []
 # A World for tests: the Local World in a temporary data directory.
 testing = ["local"]
 # The Local World: runs stored in world-local's SQLite database.
-local = ["dep:workflow-native-world-local"]
+local = ["dep:workflow-native-world-local", "handlers"]
 # Client builds: #[workflow] keeps only each workflow's name and
 # signature, so a crate that starts workflows compiles no workflow code.
 client = ["workflow-sdk-rs-macros/client"]
 # Vercel's World: runs on Vercel as `@workflow/world-vercel` does.
-vercel = ["dep:workflow-native-world-vercel", "dep:reqwest", "dep:http", "dep:bytes"]
+vercel = ["dep:workflow-native-world-vercel", "dep:reqwest", "handlers"]
+# The RPC and webhook handlers every World serves, on `http` types.
+handlers = [
+    "dep:ciborium",
+    "dep:serde_json",
+    "dep:workflow-native-world-vercel",
+    "dep:http",
+    "dep:bytes",
+]
 # World Remote server: serves a World over HTTP, and executes its
 # deliveries in the app that runs the workflows.
-server = [
-    "dep:axum",
-    "dep:ciborium",
-    "dep:serde_json",
-    "dep:workflow-native-world-vercel",
-    "dep:reqwest",
-    "dep:http",
-    "dep:bytes",
-]
+server = ["dep:axum", "dep:reqwest", "handlers"]
 # World Remote client: a World a server serves, and the app's flow route.
-remote = [
-    "dep:ciborium",
-    "dep:serde_json",
-    "dep:workflow-native-world-vercel",
-    "dep:reqwest",
-    "dep:http",
-    "dep:bytes",
-]
+remote = ["dep:reqwest", "handlers"]
 # Conversions for anyhow's errors.
 anyhow = ["dep:anyhow"]
 

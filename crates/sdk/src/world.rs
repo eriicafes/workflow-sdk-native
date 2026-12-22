@@ -455,7 +455,7 @@ pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResu
 }
 
 /// Makes a client call by its protocol form.
-#[cfg(feature = "server")]
+#[cfg(feature = "handlers")]
 pub(crate) async fn client_call(
     world: &dyn World,
     call: ClientCall,

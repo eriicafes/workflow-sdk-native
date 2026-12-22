@@ -62,6 +62,29 @@ pub fn queue(world: VercelWorld, executor: impl Executor) -> QueueHandler {
     }
 }
 
+/// Returns the routes `world` serves at the root of the app's base URL:
+/// the World Remote client routes under `options.prefix`, `/v1/workflow`
+/// when empty, and its webhooks at
+/// [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH). The client routes can
+/// read and change every run, and are open unless `options` protect them.
+#[cfg(feature = "server")]
+pub fn http(world: VercelWorld, options: crate::server::Options) -> axum::Router {
+    crate::server::routes(world, options)
+}
+
+/// Returns the handler of `world`'s RPC, which answers on `http` types.
+/// Mount it at `<prefix>/rpc` behind the app's own check.
+pub fn rpc(world: VercelWorld) -> crate::handlers::RpcHandler {
+    crate::handlers::RpcHandler::new(world)
+}
+
+/// Returns the handler of `world`'s webhooks, which answers on `http`
+/// types. Mount it at [`WEBHOOK_PATH`](crate::handlers::WEBHOOK_PATH)`{token}`;
+/// the hook token in the URL authorizes a request.
+pub fn webhook(world: VercelWorld) -> crate::handlers::WebhookHandler {
+    crate::handlers::WebhookHandler::new(world)
+}
+
 /// The flow route's handler, which [`queue()`] returns. Clones share it.
 #[derive(Clone)]
 pub struct QueueHandler {

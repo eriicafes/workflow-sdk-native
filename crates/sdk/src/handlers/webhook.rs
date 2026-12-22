@@ -2,14 +2,11 @@
 //! that holds the token with a Workflow SDK `Request`, and answers as its
 //! metadata says.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Body;
-use axum::extract::{Path, Request, State};
-use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use workflow_native_core::envelope::{self, Encryption, RunKeys};
 use workflow_native_core::protocol::client::{StreamRef, StreamsGetChunksInput};
@@ -19,13 +16,12 @@ use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldError};
 
-use super::rpc::Server;
-use super::streams::get_chunks;
+use super::rpc::{Server, get_chunks};
 use crate::devalue::Node;
 use crate::devalue::node;
 
 /// The largest webhook request body.
-const MAX_BODY: usize = 128 << 10;
+pub(crate) const MAX_BODY: usize = 128 << 10;
 
 /// How long one read of a response stream waits.
 const POLL_WAIT: Duration = Duration::from_secs(1);
@@ -44,19 +40,28 @@ enum Respond {
     Static(Node),
 }
 
-/// `/.well-known/workflow/v1/webhook/{token}`, any method.
-pub(crate) async fn serve(
-    State(server): State<Arc<Server>>,
-    Path(token): Path<String>,
-    request: Request,
-) -> Response {
-    match respond(&server, &token, request).await {
+/// The answer of a webhook handler.
+type Response = http::Response<Bytes>;
+
+/// Answers `/.well-known/workflow/v1/webhook/{token}`, any method, with
+/// the token read from the end of the request's path.
+pub(crate) async fn handle(server: &Server, request: http::Request<Bytes>) -> Response {
+    let path = request.uri().path();
+    let token = match path.rfind(super::WEBHOOK_PATH) {
+        Some(at) => decode_component(&path[at + super::WEBHOOK_PATH.len()..]),
+        None => String::new(),
+    };
+    match respond(server, &token, request).await {
         Ok(response) | Err(response) => response,
     }
 }
 
-async fn respond(server: &Server, token: &str, request: Request) -> Result<Response, Response> {
-    if token.is_empty() || token == "." || token == ".." {
+async fn respond(
+    server: &Server,
+    token: &str,
+    request: http::Request<Bytes>,
+) -> Result<Response, Response> {
+    if token.is_empty() || token == "." || token == ".." || token.contains('/') {
         return Err(text(StatusCode::NOT_FOUND, "Hook not found"));
     }
     let hook = match server.hook(token).await {
@@ -85,9 +90,9 @@ async fn respond(server: &Server, token: &str, request: Request) -> Result<Respo
     if too_large {
         return Err(too_large_response());
     }
-    let body = axum::body::to_bytes(body, MAX_BODY)
-        .await
-        .map_err(|_| too_large_response())?;
+    if body.len() > MAX_BODY {
+        return Err(too_large_response());
+    }
     let world = server.world.as_ref();
     let body_stream = if body.is_empty() {
         None
@@ -135,9 +140,9 @@ async fn respond(server: &Server, token: &str, request: Request) -> Result<Respo
         return Err(refused(server, &hook, token, error).await);
     }
     match respond {
-        Respond::Accepted => Ok(Response::builder()
+        Respond::Accepted => Ok(http::Response::builder()
             .status(StatusCode::ACCEPTED)
-            .body(Body::empty())
+            .body(Bytes::new())
             .expect("a valid response")),
         Respond::Static(response) => Ok(write_response(world, &hook.run_id, &response).await),
         Respond::Manual => {
@@ -296,7 +301,7 @@ async fn write_response(
         }
         _ => Vec::new(),
     };
-    let mut answer = Response::builder().status(status);
+    let mut answer = http::Response::builder().status(status);
     for (name, value) in header_pairs(field(response, "headers")) {
         if let (Ok(name), Ok(value)) = (
             HeaderName::try_from(name.as_str()),
@@ -306,7 +311,7 @@ async fn write_response(
         }
     }
     answer
-        .body(Body::from(body))
+        .body(Bytes::from(body))
         .unwrap_or_else(|error| internal(&error.to_string()))
 }
 
@@ -459,9 +464,29 @@ fn internal(message: &str) -> Response {
 }
 
 fn text(status: StatusCode, message: &str) -> Response {
-    Response::builder()
+    http::Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .body(Body::from(message.to_owned()))
+        .body(Bytes::from(message.to_owned()))
         .expect("a valid response")
+}
+
+/// Decodes a path segment's percent escapes.
+fn decode_component(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let hex = |at: usize| (*bytes.get(at)? as char).to_digit(16);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && let (Some(high), Some(low)) = (hex(index + 1), hex(index + 2))
+        {
+            out.push((high * 16 + low) as u8);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

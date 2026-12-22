@@ -63,7 +63,8 @@ Workflow SDK does. A limit set with `Runners::limits` takes precedence.
 | `local` | The Workflow SDK's Local World, which stores runs in SQLite where the SDK's CLI and web UI read them. |
 | `testing` | The Local World in a temporary directory, for tests. |
 | `vercel` | Vercel's World, as `@workflow/world-vercel` runs workflows on Vercel. |
-| `server` | Serves any World over World Remote. |
+| `handlers` | The RPC and webhook handlers on `http` types; `local`, `vercel`, `server` and `remote` turn it on. |
+| `server` | Serves any World over World Remote on axum, and each World's `http` routes. |
 | `remote` | A World a World Remote server serves, and the app's flow route. |
 | `client` | Builds that only start workflows: `#[workflow]` keeps each workflow's name and signature, not its code. |
 | `anyhow` | Conversions for anyhow's errors. |
@@ -85,6 +86,29 @@ let flow = workflow::vercel::queue(world.clone(), workflow::Runners::registered(
 let response = flow.handle(request).await;
 ```
 
+## Serving a World
+
+Each World serves its RPC, which the Workflow SDK's web UI and CLI and
+remote Worlds call, and its webhooks, at the Workflow SDK's
+`/.well-known/workflow/v1/webhook/{token}`. `workflow::local` and
+`workflow::vercel` export them as framework-free handlers on `http` types,
+beside the Vercel World's `queue`:
+
+- **`rpc(world)`**: the RPC, to mount at `<prefix>/rpc` behind the app's
+  own check, since it can read and change every run.
+- **`webhook(world)`**: the webhooks, authorized by the hook token in the
+  URL.
+- **`http(world, options)`**, with the `server` feature: an axum `Router`
+  of the RPC, stream reads and the stream socket under `options.prefix`,
+  `/v1/workflow` by default, protected as `options` says, and the webhooks
+  at the root.
+
+```rust
+let rpc = workflow::vercel::rpc(world.clone());
+// In `POST /v1/workflow/rpc`, with the request as `http::Request<bytes::Bytes>`:
+let response = rpc.handle(request).await;
+```
+
 Runs started with `workflow::start_with` and `DeploymentId::Latest` start
 on the newest ready deployment in the same environment, as the Workflow
 SDK's `deploymentId: 'latest'` does: Vercel's API resolves it from the
@@ -100,7 +124,8 @@ World Remote serves a World to another process over HTTP (see
 
 The `server` feature serves any Rust World. `workflow::server::handler`
 returns an axum `Router` to mount under a prefix, protected by a token, by
-middleware, or both. A World whose workflows run in the app executes its
+middleware, or both, and `workflow::server::routes` adds the webhooks at
+the root, as each World's `http` does. A World whose workflows run in the app executes its
 deliveries with a `RemoteExecutor`, which posts each one to the app's flow
 route:
 

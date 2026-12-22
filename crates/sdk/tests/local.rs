@@ -88,6 +88,61 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
+    use bytes::Bytes;
+    use ciborium::value::Value;
+
+    let dir = data_dir("handlers");
+    let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
+    let rpc = workflow::local::rpc(world.clone());
+    let call = Value::Map(vec![
+        (
+            Value::Text("method".into()),
+            Value::Text("world.getDeploymentId".into()),
+        ),
+        (Value::Text("input".into()), Value::Map(Vec::new())),
+    ]);
+    let mut body = Vec::new();
+    ciborium::into_writer(&call, &mut body).unwrap();
+    let request = http::Request::post("/v1/workflow/rpc")
+        .header("content-type", "application/cbor")
+        .body(Bytes::from(body))
+        .unwrap();
+    let response = rpc.handle(request).await;
+    assert_eq!(response.status(), 200);
+    let answer: Value = ciborium::from_reader(response.body().as_ref()).unwrap();
+    let output = match answer {
+        Value::Map(entries) => entries
+            .into_iter()
+            .find(|(key, _)| key == &Value::Text("output".into()))
+            .map(|(_, value)| value),
+        _ => None,
+    };
+    let deployment = workflow::world::World::deployment_id(&world);
+    assert_eq!(output, Some(Value::Text(deployment)));
+    let get = http::Request::get("/v1/workflow/rpc")
+        .body(Bytes::new())
+        .unwrap();
+    assert_eq!(rpc.handle(get).await.status(), 405);
+    let json = http::Request::post("/v1/workflow/rpc")
+        .header("content-type", "application/json")
+        .body(Bytes::from_static(b"{}"))
+        .unwrap();
+    assert_eq!(rpc.handle(json).await.status(), 415);
+
+    let webhook = workflow::local::webhook(world.clone());
+    let request = http::Request::post("/app/.well-known/workflow/v1/webhook/tok%5Fmissing")
+        .body(Bytes::from_static(b"hello"))
+        .unwrap();
+    assert_eq!(webhook.handle(request).await.status(), 404);
+    let request = http::Request::post("/somewhere/else")
+        .body(Bytes::new())
+        .unwrap();
+    assert_eq!(webhook.handle(request).await.status(), 404);
+    world.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reopening_queues_runs_that_have_not_ended() {
     let dir = data_dir("recovered");
     let world = LocalWorld::open(&dir, Idle).unwrap();

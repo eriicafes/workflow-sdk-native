@@ -15,7 +15,7 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use workflow::remote::{self, Config, RemoteWorld};
-use workflow::server::{Middleware, Options, WEBHOOK_PATH, handler, webhooks};
+use workflow::server::{Middleware, Options, WEBHOOK_PATH};
 use workflow::testing::TestWorld;
 use workflow::world::{
     BoxFuture, Executor, HooksGetByTokenInput, QueueHandlerResult, QueueMeta, QueuePayload,
@@ -450,10 +450,7 @@ async fn serve(world: TestWorld, token: Option<&str>) -> String {
 async fn serve_with(world: TestWorld, options: Options) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let world = std::sync::Arc::new(world);
-    let app = axum::Router::new()
-        .nest("/v1/workflow", handler(world.clone(), options))
-        .merge(webhooks(world));
+    let app = workflow::server::routes(world, options);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     format!("http://{address}/v1/workflow")
 }
