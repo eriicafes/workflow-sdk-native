@@ -60,6 +60,25 @@ wait holds no worker. A run the workflow did not start, from
 `workflow::get_run(id)`, is waited for by a step, and `status()` is read
 in one.
 
+Steps write a run's streams with `workflow::step::writer(name)`, the
+SDK's `getWritable()`: the run's default stream for an empty name, and
+`getWritable({ namespace })` for any other, so a Workflow SDK reader reads
+them. `write` buffers bytes as one `Uint8Array` chunk and `write_value` a
+value; the writer stores buffered chunks in the background and is closed
+when the step returns, before its result is recorded. `close_stream`
+closes the stream for every writer.
+
+```rust
+#[step]
+async fn report(total: u32) -> Result<(), workflow::Error> {
+    let progress = workflow::step::writer("progress").await?;
+    for done in 1..=total {
+        progress.write_value(&done).await?;
+    }
+    Ok(())
+}
+```
+
 Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`.

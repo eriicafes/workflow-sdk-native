@@ -133,6 +133,7 @@ mod locks;
 mod queue;
 mod registry;
 mod runtime;
+mod stream;
 #[cfg(feature = "handlers")]
 mod wire;
 

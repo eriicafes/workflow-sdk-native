@@ -183,6 +183,34 @@ async fn awaits_other_run(value: u32) -> Result<u32, workflow::Error> {
     workflow::get_run::<u32>(id)?.result().await
 }
 
+#[derive(Serialize)]
+struct Progress {
+    done: u32,
+}
+
+#[step]
+async fn report(total: u32) -> Result<(), workflow::Error> {
+    let progress = workflow::step::writer("progress").await?;
+    for done in 1..=total {
+        progress.write_value(&Progress { done }).await?;
+    }
+    let log = workflow::step::writer("").await?;
+    log.write(b"started".to_vec()).await?;
+    log.flush().await?;
+    // The step's return closes `progress` and stores its chunks.
+    log.close_stream().await
+}
+
+#[workflow]
+async fn reports(total: u32) -> Result<(), workflow::Error> {
+    report(total).await
+}
+
+#[workflow]
+async fn writes_in_workflow() -> Result<(), workflow::Error> {
+    workflow::step::writer("").await.map(|_| ())
+}
+
 fn worker() -> (TestWorld, Client) {
     let world = TestWorld::new(Runners::registered());
     let client = Client::new(world.clone());
@@ -321,6 +349,52 @@ async fn workflows_await_runs_they_did_not_start() {
     let run = client.start(awaits_other_run, 4).await.unwrap();
     // sum(4, 0) is 2 * 4 + 3.
     assert_eq!(run.result().await.unwrap(), 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn steps_write_streams_a_workflow_sdk_reader_reads() {
+    use base64::Engine;
+    use workflow_native_core::envelope;
+
+    let (world, client) = worker();
+    let run = client.start(reports, 3).await.unwrap();
+    run.result().await.unwrap();
+    let stored = format!("{}_user", run.id().replacen("wrun_", "strm_", 1));
+    let values = |name: &str| -> Vec<String> {
+        let mut values = Vec::new();
+        for chunk in world.stream(run.id(), name) {
+            let mut rest = chunk.as_slice();
+            while !rest.is_empty() {
+                let length = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+                let opened = envelope::open(&rest[4..4 + length], None).unwrap();
+                values.push(String::from_utf8(opened).unwrap());
+                rest = &rest[4 + length..];
+            }
+        }
+        values
+    };
+    let named = format!(
+        "{stored}_{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("progress")
+    );
+    let progress = values(&named);
+    assert_eq!(progress.len(), 3);
+    assert_eq!(progress[2], r#"[{"done":1},3]"#);
+    let log = values(&stored);
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0], r#"[["Uint8Array",1],"c3RhcnRlZA=="]"#);
+
+    let error = client
+        .start(writes_in_workflow, ())
+        .await
+        .unwrap()
+        .result()
+        .await
+        .unwrap_err();
+    assert!(
+        error.message().contains("write streams from a step"),
+        "{error:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

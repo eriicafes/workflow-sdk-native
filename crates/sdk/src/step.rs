@@ -43,6 +43,8 @@ pub struct StepMetadata {
     pub root_run_id: String,
 }
 
+pub use crate::stream::{StreamWriter, writer};
+
 /// Returns the running step's ID, or an empty string outside a step.
 pub fn id() -> String {
     metadata()
@@ -73,10 +75,17 @@ pub(crate) struct StepScope {
     pub(crate) invocation: StepInvocation,
     pub(crate) world: Arc<dyn World>,
     pub(crate) delivery: Arc<Mutex<Delivery>>,
+    /// The stream writers the attempt opened, closed when it returns.
+    pub(crate) writers: Mutex<Vec<crate::stream::StreamWriter>>,
 }
 
 tokio::task_local! {
     pub(crate) static STEP: Arc<StepScope>;
+}
+
+/// Returns the running step's scope.
+pub(crate) fn scope() -> Option<Arc<StepScope>> {
+    STEP.try_with(Arc::clone).ok()
 }
 
 /// Returns the World of the running step.
@@ -97,11 +106,24 @@ pub(crate) async fn run(
         invocation,
         world,
         delivery,
+        writers: Mutex::default(),
     });
-    let returned = STEP
-        .scope(scope, CatchUnwind((entry.run)(input)))
+    let mut returned = STEP
+        .scope(scope.clone(), CatchUnwind((entry.run)(input)))
         .await
         .unwrap_or_else(|panic| StepReturn::Err(Error::new(panic)));
+    // A completed step's chunks are stored before its result is recorded.
+    let writers = std::mem::take(
+        &mut *scope
+            .writers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    if let Err(error) = crate::stream::close_all(writers).await
+        && matches!(returned, StepReturn::Ok(_))
+    {
+        returned = StepReturn::Err(error);
+    }
     match returned {
         StepReturn::Ok(output) => StepOutcome::Completed {
             output: encoded(output),

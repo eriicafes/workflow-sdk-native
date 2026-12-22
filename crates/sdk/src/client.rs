@@ -1095,7 +1095,11 @@ pub(crate) fn wrap_with(text: &str, encryption: Encryption<'_>) -> Payload {
 
 /// Wraps devalue text in the payload envelope with a compression and an
 /// encryption.
-fn wrap_compressed(text: &str, compression: Compression, encryption: Encryption<'_>) -> Payload {
+pub(crate) fn wrap_compressed(
+    text: &str,
+    compression: Compression,
+    encryption: Encryption<'_>,
+) -> Payload {
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).expect("the system has no randomness");
     Payload(envelope::wrap(
@@ -1148,7 +1152,7 @@ fn invalid_start_options(message: String) -> Error {
     Error::new(format!("workflow: invalid start options: {message}"))
 }
 
-fn world_failure(error: WorldError) -> Error {
+pub(crate) fn world_failure(error: WorldError) -> Error {
     match (&error.name, error.sentinel.as_str()) {
         (Some(name), _) => Error::named(name.clone(), error.message),
         (None, "hook_conflict") => Error::named("HookConflictError", error.message),
