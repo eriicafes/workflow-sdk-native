@@ -433,6 +433,43 @@ impl World for RemoteWorld {
 }
 
 impl RemoteWorld {
+    /// Returns a writer that sends a stream's writes over the server's
+    /// stream socket, when the server serves it (`streamRead`), writing
+    /// through the RPC while the socket opens and when it is declined or
+    /// fails.
+    fn write_session(
+        &self,
+        input: crate::world::StreamsCreateWriteSessionInput,
+    ) -> Option<Box<dyn crate::world::StreamWriteSession>> {
+        if !self.inner.spec.features.stream_read {
+            return None;
+        }
+        let transport = &self.inner.transport;
+        let url = crate::stream_socket::socket_url(
+            &transport.base,
+            &input.run_id,
+            &input.name,
+            &input.writer_id,
+        )?;
+        let mut headers: Vec<(String, String)> = transport
+            .headers
+            .iter()
+            .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
+            .collect();
+        if let Some(token) = &transport.token {
+            headers.push(("authorization".to_owned(), format!("Bearer {token}")));
+        }
+        let fallback = crate::world::direct_write_session(Arc::new(self.clone()), input);
+        Some(crate::stream_socket::open(
+            crate::stream_socket::SocketOptions {
+                url,
+                headers,
+                fallback,
+                on_decline: None,
+            },
+        ))
+    }
+
     pub(crate) fn dispatch(
         &self,
         call: WorldCall,
@@ -458,7 +495,7 @@ impl RemoteWorld {
     }
 }
 
-crate::world::serve_namespaces!(RemoteWorld);
+crate::world::serve_namespaces!(RemoteWorld, write_session = write_session);
 
 /// The cursor of a read through the stream read route: the index of the
 /// next chunk.

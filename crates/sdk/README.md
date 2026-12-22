@@ -119,7 +119,10 @@ The `vercel` feature stores runs with Vercel's workflow API and carries
 their messages on Vercel Queues, which pushes each one to the deployment's
 flow route, `/.well-known/workflow/v1/flow`. `VercelWorld::from_env` reads
 the deployment, project, region, OIDC token and deployment key from the
-variables Vercel sets. Serve the route with the handler
+variables Vercel sets. Stream writes go over the backend's stream socket
+with the OIDC token, and through HTTP while it opens, when it fails, through
+Vercel's API proxy, or with `WORKFLOW_STREAMS_TRANSPORT=http`. Serve the
+route with the handler
 `workflow::vercel::queue` returns, which takes and returns `http` types,
 from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
 
@@ -170,6 +173,9 @@ Worlds without deployments start them on the current deployment.
 
 World Remote serves a World to another process over HTTP (see
 [`spec/world-remote.md`](https://github.com/eriicafes/workflow-sdk-native/blob/main/spec/world-remote.md)).
+
+A `RemoteWorld` writes streams over the server's stream socket when the
+server serves it, and through the RPC while it opens or when it fails.
 
 The `server` feature serves any Rust World. `workflow::server::handler`
 returns an axum `Router` to mount under a prefix, protected by a token, by

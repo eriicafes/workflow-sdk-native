@@ -21,7 +21,12 @@ local = ["dep:workflow-native-world-local", "handlers"]
 # signature, so a crate that starts workflows compiles no workflow code.
 client = ["workflow-sdk-rs-macros/client"]
 # Vercel's World: runs on Vercel as `@workflow/world-vercel` does.
-vercel = ["dep:workflow-native-world-vercel", "dep:reqwest", "handlers"]
+vercel = [
+    "dep:workflow-native-world-vercel",
+    "dep:reqwest",
+    "dep:tokio-tungstenite",
+    "handlers",
+]
 # The RPC and webhook handlers every World serves, on `http` types.
 handlers = [
     "dep:ciborium",
@@ -34,7 +39,7 @@ handlers = [
 # deliveries in the app that runs the workflows.
 server = ["dep:axum", "dep:reqwest", "handlers"]
 # World Remote client: a World a server serves, and the app's flow route.
-remote = ["dep:reqwest", "handlers"]
+remote = ["dep:reqwest", "dep:tokio-tungstenite", "handlers"]
 # Conversions for anyhow's errors.
 anyhow = ["dep:anyhow"]
 # Records the current OpenTelemetry context on the runs a process starts,
@@ -61,6 +66,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"], optional = true }
 tracing = "0.1"
 
 [dev-dependencies]

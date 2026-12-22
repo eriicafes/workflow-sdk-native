@@ -379,14 +379,23 @@ pub async fn create_write_session(
     if let Some(session) = world.streams().create_write_session(input.clone()).await? {
         return Ok(session);
     }
-    Ok(Box::new(DirectWriteSession {
+    Ok(direct_write_session(world, input))
+}
+
+/// Returns a writer that writes through `world`'s
+/// [`Streams::write_multi`] and [`Streams::close`].
+pub(crate) fn direct_write_session(
+    world: Arc<dyn World>,
+    input: StreamsCreateWriteSessionInput,
+) -> Box<dyn StreamWriteSession> {
+    Box::new(DirectWriteSession {
         world,
         stream: StreamRef {
             run_id: input.run_id,
             name: input.name,
         },
         done: false,
-    }))
+    })
 }
 
 /// A writer through a World's stateless stream calls.
@@ -752,7 +761,7 @@ pub(crate) async fn client_call(
     feature = "remote"
 ))]
 macro_rules! serve_namespaces {
-    ($world:ty) => {
+    ($world:ty $(, write_session = $write_session:ident)?) => {
         impl crate::world::Runs for $world {
             fn get(
                 &self,
@@ -1087,6 +1096,20 @@ macro_rules! serve_namespaces {
                     }
                 })
             }
+            $(
+                fn create_write_session(
+                    &self,
+                    input: crate::world::StreamsCreateWriteSessionInput,
+                ) -> crate::world::BoxFuture<
+                    '_,
+                    Result<
+                        Option<Box<dyn crate::world::StreamWriteSession>>,
+                        crate::world::WorldError,
+                    >,
+                > {
+                    Box::pin(std::future::ready(Ok(self.$write_session(input))))
+                }
+            )?
         }
         impl crate::world::Locks for $world {
             fn tick(

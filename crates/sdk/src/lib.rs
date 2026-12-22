@@ -134,6 +134,8 @@ mod queue;
 mod registry;
 mod runtime;
 mod stream;
+#[cfg(any(feature = "vercel", feature = "remote"))]
+mod stream_socket;
 #[cfg(feature = "handlers")]
 mod wire;
 

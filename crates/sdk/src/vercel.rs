@@ -155,6 +155,10 @@ pub struct Options {
     /// The longest delay a message is sent with, in seconds, 23 hours when
     /// zero. `from_env` reads `VERCEL_QUEUE_MAX_DELAY_SECONDS`.
     pub max_delay: u64,
+    /// Whether stream writes stay on HTTP rather than the backend's stream
+    /// socket. `from_env` sets it when `WORKFLOW_STREAMS_TRANSPORT` is
+    /// `http`.
+    pub streams_over_http: bool,
     /// Whether this process runs in a Vercel deployment, which derives the
     /// keys of its own runs from its deployment key. `from_env` sets it
     /// when `VERCEL` is `1`.
@@ -187,6 +191,7 @@ impl Options {
             max_delay: var("VERCEL_QUEUE_MAX_DELAY_SECONDS")
                 .parse()
                 .unwrap_or_default(),
+            streams_over_http: var("WORKFLOW_STREAMS_TRANSPORT") == "http",
             inside_vercel: var("VERCEL") == "1",
             deployment_key: some("VERCEL_DEPLOYMENT_KEY").and_then(|key| {
                 use base64::Engine;
@@ -211,6 +216,8 @@ struct Inner {
     oidc_token: RwLock<Option<String>>,
     /// Run keys fetched from Vercel's API, by deployment and run.
     keys: Mutex<RunKeys>,
+    /// When the backend last declined a stream socket.
+    declined: Declined,
 }
 
 impl VercelWorld {
@@ -234,6 +241,7 @@ impl VercelWorld {
                 http,
                 run_ids: Mutex::new(RunIds::new()),
                 keys: Mutex::default(),
+                declined: Default::default(),
             }),
         }
     }
@@ -887,6 +895,43 @@ impl VercelWorld {
     }
 }
 
+impl VercelWorld {
+    /// Returns a writer that sends a stream's writes over the backend's
+    /// stream socket, writing through HTTP while the socket opens and when
+    /// it is declined or fails. The socket is reachable with a deployment's
+    /// OIDC token only, so through the API proxy, with
+    /// `streams_over_http`, or for five minutes after the backend declined
+    /// one, writes go through HTTP.
+    fn write_session(
+        &self,
+        input: crate::world::StreamsCreateWriteSessionInput,
+    ) -> Option<Box<dyn crate::world::StreamWriteSession>> {
+        if self.proxy().is_some()
+            || self.inner.options.streams_over_http
+            || self.inner.declined.active()
+        {
+            return None;
+        }
+        let config = self.config();
+        let url = crate::stream_socket::socket_url(
+            &config.base_url,
+            &input.run_id,
+            &input.name,
+            &input.writer_id,
+        )?;
+        let world = self.clone();
+        let fallback = crate::world::direct_write_session(Arc::new(self.clone()), input);
+        Some(crate::stream_socket::open(
+            crate::stream_socket::SocketOptions {
+                url,
+                headers: config.headers,
+                fallback,
+                on_decline: Some(Box::new(move || world.inner.declined.note())),
+            },
+        ))
+    }
+}
+
 impl World for VercelWorld {
     fn capabilities(&self) -> Capabilities {
         workflow_native_world_vercel::capabilities()
@@ -995,7 +1040,7 @@ impl VercelWorld {
     }
 }
 
-crate::world::serve_namespaces!(VercelWorld);
+crate::world::serve_namespaces!(VercelWorld, write_session = write_session);
 
 /// How long one request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -1080,9 +1125,59 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// When the World may try a declined stream socket again.
+#[derive(Default)]
+struct Declined(Mutex<Option<std::time::Instant>>);
+
+impl Declined {
+    /// How long the World writes without a socket after a server declines
+    /// one.
+    const PAUSE: Duration = Duration::from_secs(5 * 60);
+
+    /// Reports whether a socket was declined less than five minutes ago.
+    fn active(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some_and(|until| std::time::Instant::now() < until)
+    }
+
+    /// Notes that a server declined a socket.
+    fn note(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(std::time::Instant::now() + Self::PAUSE);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stream_writes_use_the_socket_unless_told_otherwise() {
+        let input = crate::world::StreamsCreateWriteSessionInput {
+            run_id: workflow_native_core::protocol::ids::RunId("wrun_1".into()),
+            name: "out".into(),
+            writer_id: "wrtr_1".into(),
+        };
+        let options = Options {
+            server_url: "http://127.0.0.1:9".into(),
+            oidc_token: Some("t".into()),
+            ..Options::default()
+        };
+        let world = VercelWorld::new(options.clone());
+        assert!(world.write_session(input.clone()).is_some());
+        world.inner.declined.note();
+        assert!(world.write_session(input.clone()).is_none());
+        let over_http = VercelWorld::new(Options {
+            streams_over_http: true,
+            ..options
+        });
+        assert!(over_http.write_session(input).is_none());
+    }
 
     #[test]
     fn json_strings_escape_quotes_and_controls() {

@@ -353,6 +353,55 @@ async fn stream_reads_answer_on_http_types() {
 }
 
 #[tokio::test]
+async fn remote_worlds_write_streams_over_the_socket() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let world = TestWorld::new(Idle);
+    let upgrades = Arc::new(AtomicUsize::new(0));
+    let counted = upgrades.clone();
+    let count: Middleware = Arc::new(move |request, next| {
+        if request.uri().path().contains("/websockets/") {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }
+        Box::pin(async move { next.run(request).await })
+    });
+    let options = Options {
+        token: Some(TOKEN.into()),
+        client_middleware: vec![count],
+        ..Options::default()
+    };
+    let base = serve_with(world.clone(), options).await;
+    let remote: Arc<dyn World> = Arc::new(connect(&base, Some(TOKEN.into())).await.unwrap());
+    let run = create_run(&base, "streams").await;
+    let input = StreamsCreateWriteSessionInput {
+        run_id: RunId(run.clone()),
+        name: "out".into(),
+        writer_id: "wrtr_1".into(),
+    };
+    let mut session = create_write_session(remote, input).await.unwrap();
+    // The socket opens in the background; writes before it go through the
+    // RPC.
+    session.write(vec![Payload(b"a".to_vec())]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    session
+        .write(vec![Payload(b"b".to_vec()), Payload(b"c".to_vec())])
+        .await
+        .unwrap();
+    session.close().await.unwrap();
+    assert_eq!(upgrades.load(Ordering::SeqCst), 1);
+    assert_eq!(world.stream(&run, "out"), [b"a", b"b", b"c"]);
+    let info = world
+        .streams()
+        .get_info(StreamRef {
+            run_id: RunId(run),
+            name: "out".into(),
+        })
+        .await
+        .unwrap();
+    assert!(info.done);
+}
+
+#[tokio::test]
 async fn the_stream_socket_writes_and_closes() {
     let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
     let run = create_run(&base, "socket").await;

@@ -242,7 +242,7 @@ world.spec() -> {
   - `createBatch`: the client writes a run's events with
     `events.createBatch`. A server sets it.
   - `manifest`: `client.manifest`.
-  - `streamRead`: the stream read route.
+  - `streamRead`: the stream read route and the stream socket.
   - `maxQueueDelayMs`: the furthest ahead the World's queue accepts a
     message; absent or 0 for no limit.
 
@@ -572,6 +572,13 @@ encoding:
   date, and through the RPC once it has waited 30 seconds in all.
 - A writer sends at most 1000 chunks and 1 MiB of chunk bytes in one write;
   a larger chunk goes alone.
+- A client opens the socket when the handshake's `features.streamRead` is
+  set, in the background, and writes through the `streams.*` methods until
+  it is open, after the server declines or drains it, and after it fails.
+  A write the socket loses before its acknowledgment is written again
+  through the RPC, so a chunk may be stored twice but is never lost, and a
+  close it loses is sent again through the RPC, which is harmless since a
+  close can be repeated.
 
 ## Deliveries
 
