@@ -1,0 +1,77 @@
+//! The backend runs are recorded in.
+//!
+//! A [`World`] holds runs, their steps, event logs, hooks and streams, and a
+//! queue, each a namespace as in `@workflow/world`: `world.runs().get(..)`,
+//! `world.events().list(..)`. Its queue hands each delivery to an
+//! [`Executor`], bound to a [`Runtime`] of the World.
+//!
+//! The SDK's Worlds are its submodules, each behind its feature:
+//! [`local`] (the Workflow SDK's Local World), [`vercel`] (Vercel's World)
+//! and [`remote`] (a World a World Remote server serves).
+
+#[cfg(feature = "local")]
+pub mod local;
+#[cfg(feature = "remote")]
+pub mod remote;
+#[cfg(feature = "vercel")]
+pub mod vercel;
+
+mod analytics;
+mod dispatch;
+mod errors;
+mod locks;
+mod streams;
+mod world;
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+pub use workflow_native_core::protocol::client::{
+    AnalyticsAttributeKey, AnalyticsAttributesListInput, AnalyticsEvent, AnalyticsEventRef,
+    AnalyticsEventsGetManyInput, AnalyticsEventsListByCorrelationIdInput, AnalyticsEventsListInput,
+    AnalyticsHook, AnalyticsHookRef, AnalyticsRun, AnalyticsRunScopedInput, AnalyticsRunsListInput,
+    AnalyticsStep, AnalyticsStepRef, AnalyticsWait, AnalyticsWaitRef, AnalyticsWaitsListInput,
+    ClientCall, ClientResult, DeleteDataResult, EventsListByCorrelationIdInput,
+    HooksGetByTokenInput, HooksGetInput, HooksListInput, Page, Pagination, ResolveData, RunRef,
+    RunsDeleteDataManyInput, RunsListInput, RunsSetAttributesInput, SortOrder, StepsGetInput,
+    StepsListInput, StreamChunksPage, StreamInfo, StreamRef, StreamsGetChunksInput,
+};
+pub use workflow_native_core::protocol::entities::{Hook, Run, Step};
+pub use workflow_native_core::protocol::event::Event;
+pub use workflow_native_core::protocol::payload::Payload;
+pub use workflow_native_core::protocol::queue::{
+    HealthCheckPayload, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueHandlerResult,
+    QueueInput, QueueMeta, QueueOptions, QueuePayload, QueueResult, WorkflowInvokePayload,
+};
+pub use workflow_native_core::protocol::world::{
+    Capabilities, EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput,
+    EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams, LockTickResult,
+    RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput, WorldCall, WorldError,
+    WorldErrorCode, WorldResult,
+};
+
+pub use self::analytics::{
+    Analytics, AnalyticsAttributes, AnalyticsEvents, AnalyticsHooks, AnalyticsRuns, AnalyticsSteps,
+    AnalyticsWaits,
+};
+pub(crate) use self::dispatch::{call, client_call, queue_each};
+#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+pub(crate) use self::dispatch::{namespace_accessors, serve_namespaces};
+#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+pub(crate) use self::errors::unexpected;
+pub use self::errors::{unsupported, world_error};
+pub use self::locks::Locks;
+pub(crate) use self::streams::direct_write_session;
+pub use self::streams::{
+    StreamWriteSession, Streams, StreamsCreateWriteSessionInput, create_write_session,
+};
+pub use self::world::{Events, Hooks, Runs, Steps, World};
+pub use crate::runtime::{BoundExecutor, Executor, Runtime};
+
+/// A boxed future a [`World`] returns.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The results of a queued batch, one per message in order.
+pub type QueueBatchResult = Vec<Result<QueueResult, WorldError>>;

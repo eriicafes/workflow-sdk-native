@@ -24,20 +24,19 @@ run of the Workflow SDK's e2e suite check the core from Go.
   code: the host makes World calls for it and the SDK runs user code.
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
-  the core, devalue (`workflow::devalue`), and its Worlds' features:
-  `local` (`src/local`: `@workflow/world-local`'s storage on SQLite, in its
-  schema and documents so the SDK's web UI reads its runs, each write one
-  transaction deciding it as world-local does), `testing`, `vercel`
-  (`src/vercel`: `@workflow/world-vercel`'s HTTP wire over reqwest, Vercel
-  Queues, run keys and region-tagged run IDs, with the flow route's
-  handler),
-  `handlers` (the RPC and webhook handlers on `http` types each World
-  exports, in `src/handlers`), `server` (those on axum with the stream
-  routes, and the delivery executor), `remote` (`RemoteWorld`, the client
-  over reqwest) and `client` features. Its tests keep a port of
-  `@workflow/world-sim`'s store (`tests/sim_world`), the reference World
-  the World and World client vectors pin. Its examples are in
-  `examples/`.
+  the core, devalue (`workflow::devalue`), and the World trait with the
+  SDK's Worlds in `workflow::worlds` (`src/worlds`), each behind its
+  feature: `local` (`worlds/local`: `@workflow/world-local`'s storage on
+  SQLite, in its schema and documents so the SDK's web UI reads its runs,
+  each write one transaction deciding it as world-local does, and in a
+  temporary directory for tests), `vercel` (`worlds/vercel`:
+  `@workflow/world-vercel`'s HTTP wire over reqwest, Vercel Queues, run
+  keys and region-tagged run IDs, with the flow route's handler) and
+  `remote` (`worlds/remote`: `RemoteWorld`, the client over reqwest). Its
+  other features are `handlers` (the RPC and webhook handlers on `http`
+  types each World exports, in `src/handlers`), `server` (those on axum
+  with the stream routes, and the delivery executor) and `client`. Its
+  examples are in `examples/`.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
@@ -87,7 +86,7 @@ cargo test -p workflow-sdk-rs --features client --test client_build
 cargo test -p workflow-sdk-rs --features server,remote
 UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,server,remote
+RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features local,vercel,server,remote
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo test -p workflow-native-ffi --features json
 cargo build -p workflow-native-ffi --release

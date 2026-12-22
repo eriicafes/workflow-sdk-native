@@ -30,7 +30,7 @@ jobs:
       - name: Docs
         run: |
           cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-          cargo doc -p workflow-sdk-rs --no-deps --features testing,local,vercel,server,remote
+          cargo doc -p workflow-sdk-rs --no-deps --features local,vercel,server,remote
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Schema is current

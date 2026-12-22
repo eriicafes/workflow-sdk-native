@@ -34,7 +34,7 @@ use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::wire::{self, Frame, FrameReader, int, join_chunks, map};
-use crate::world::{BoxFuture, StreamWriteSession, world_error};
+use crate::worlds::{BoxFuture, StreamWriteSession, world_error};
 
 /// How long opening a socket may take. Writes go through the fallback
 /// meanwhile.

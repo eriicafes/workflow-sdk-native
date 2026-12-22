@@ -6,7 +6,7 @@ use workflow_native_core::protocol::event::{Event, EventKind};
 use workflow_native_core::protocol::ids::RunId;
 
 use crate::wire::{Failure, int, map, rpc_sentinel, to_wire};
-use crate::world::{
+use crate::worlds::{
     EventsListInput, Pagination, ResolveData, RunRef, RunsGetInput, StreamsGetChunksInput, World,
     WorldError, WorldErrorCode, world_error,
 };

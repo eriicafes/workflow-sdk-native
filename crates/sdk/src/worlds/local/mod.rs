@@ -14,13 +14,14 @@
 //! database, since another process may write the stream.
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Registry::registered())?;
+//! let world = workflow::worlds::local::LocalWorld::open_default(workflow::Registry::registered())?;
 //! let client = workflow::Client::new(world.clone());
 //! ```
 
 mod storage;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use workflow_native_core::protocol::world::RunsGetEncryptionKeyInput;
@@ -36,7 +37,7 @@ use self::storage::Storage;
 use crate::Error;
 use crate::queue::MemoryQueue;
 use crate::runtime::now;
-use crate::world::{BoundExecutor, BoxFuture, Executor, QueueInput, Runtime, World, world_error};
+use crate::worlds::{BoundExecutor, BoxFuture, Executor, QueueInput, Runtime, World, world_error};
 
 /// The longest a read of a stream's chunks waits for one.
 const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
@@ -80,6 +81,9 @@ pub fn stream_read(world: LocalWorld) -> crate::handlers::StreamReadHandler {
 pub struct LocalWorld {
     inner: Arc<Inner>,
     queue: MemoryQueue,
+    /// The data directory of a temporary World, removed once every clone
+    /// the World's user holds is dropped.
+    temporary: Option<Arc<TempDir>>,
 }
 
 struct Inner {
@@ -106,6 +110,35 @@ impl LocalWorld {
         Self::open_with(config, executor)
     }
 
+    /// Opens an empty World in a new temporary directory, removed once
+    /// every clone is dropped, with the rest of its configuration read from
+    /// the environment as [`open`](Self::open) reads it, as the Workflow
+    /// SDK's `@workflow/vitest` runs tests on world-local:
+    ///
+    /// ```ignore
+    /// let world = workflow::worlds::local::LocalWorld::open_temp(workflow::Registry::registered());
+    /// let client = workflow::Client::new(world.clone());
+    /// let run = client.start(place_order, ("order_1".into(), 100)).await?;
+    /// assert_eq!(run.result().await?, "charged");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the directory can't be created.
+    pub fn open_temp(executor: impl Executor) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "workflow-local-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut world = Self::open(&dir, executor)
+            .unwrap_or_else(|error| panic!("opening a World in {dir:?}: {error}"));
+        world.temporary = Some(Arc::new(TempDir(dir)));
+        world
+    }
+
     /// Opens a data directory as `config` sets it up, and queues the runs a
     /// restart left behind. The World executes its deliveries with
     /// `executor`, on tasks of the Tokio runtime it is opened or first
@@ -125,6 +158,7 @@ impl LocalWorld {
                 store: Mutex::new(store),
             }),
             queue,
+            temporary: None,
         };
         let runtime = Runtime::new(world.clone());
         world.queue.serve(BoundExecutor::new(executor, runtime));
@@ -146,21 +180,6 @@ impl LocalWorld {
             .store
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// Reads a page of a stream's chunks without waiting.
-    #[cfg(feature = "testing")]
-    pub(crate) fn read_chunks(
-        &self,
-        input: StreamsGetChunksInput,
-    ) -> Result<workflow_native_core::protocol::client::StreamChunksPage, WorldError> {
-        match self
-            .store()
-            .client_call(now(), ClientCall::StreamsGetChunks(input))?
-        {
-            ClientResult::StreamChunks(page) => Ok(page),
-            _ => unreachable!("streams.getChunks answers a page of chunks"),
-        }
     }
 
     /// Reads a page of a stream's chunks, reading again until the call's
@@ -208,7 +227,7 @@ impl World for LocalWorld {
         }
     }
 
-    crate::world::namespace_accessors!();
+    crate::worlds::namespace_accessors!();
 }
 
 impl LocalWorld {
@@ -253,7 +272,7 @@ impl LocalWorld {
 
     pub(crate) fn hook_by_token(
         &self,
-        input: crate::world::HooksGetByTokenInput,
+        input: crate::worlds::HooksGetByTokenInput,
     ) -> BoxFuture<'_, Result<Hook, WorldError>> {
         let token = input.token;
         let hook = match self.store().hook_by_token(&token) {
@@ -268,8 +287,17 @@ impl LocalWorld {
     }
 }
 
-crate::world::serve_namespaces!(LocalWorld);
+crate::worlds::serve_namespaces!(LocalWorld);
 
 fn local_error(error: storage::Error) -> Error {
     Error::new(error.to_string())
+}
+
+/// A directory removed when dropped.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

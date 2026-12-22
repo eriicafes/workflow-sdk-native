@@ -22,7 +22,7 @@ use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
 use crate::registry::Workflow;
 use crate::start::Start;
-use crate::world::{HooksGetByTokenInput, World, world_error};
+use crate::worlds::{HooksGetByTokenInput, World, world_error};
 use crate::{Error, executor};
 
 /// A client of a World: starts runs and resumes hooks.

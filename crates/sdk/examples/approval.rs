@@ -43,7 +43,7 @@ async fn expense(request: String) -> Result<String, workflow::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::testing::TestWorld::new(Registry::registered());
+    let world = workflow::worlds::local::LocalWorld::open_temp(Registry::registered());
 
     let run = expense.start("travel-42".into()).await?;
     let decision = Decision {

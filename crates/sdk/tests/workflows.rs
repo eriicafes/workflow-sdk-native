@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use workflow::testing::TestWorld;
+use workflow::worlds::local::LocalWorld;
 use workflow::{Client, Registry, StepError, step, workflow};
 
 #[step]
@@ -241,8 +241,8 @@ async fn writes_in_workflow() -> Result<(), workflow::Error> {
     workflow::step::writer("").await.map(|_| ())
 }
 
-fn worker() -> (TestWorld, Client) {
-    let world = TestWorld::new(Registry::registered());
+fn worker() -> (LocalWorld, Client) {
+    let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
     (world, client)
 }
@@ -325,7 +325,7 @@ async fn hooks_resume_workflows() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workflows_start_and_await_child_runs() {
-    use workflow::world::{RunsGetInput, World};
+    use workflow::worlds::{RunsGetInput, World};
     use workflow_native_core::protocol::event::JsonValue;
     use workflow_native_core::protocol::ids::RunId;
 
@@ -390,9 +390,9 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
     let run = client.start(reports, 3).await.unwrap();
     run.result().await.unwrap();
     let stored = format!("{}_user", run.id().replacen("wrun_", "strm_", 1));
-    let values = |name: &str| -> Vec<String> {
+    let values = |chunks: Vec<Vec<u8>>| -> Vec<String> {
         let mut values = Vec::new();
-        for chunk in world.stream(run.id(), name) {
+        for chunk in chunks {
             let mut rest = chunk.as_slice();
             while !rest.is_empty() {
                 let length = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
@@ -407,10 +407,10 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
         "{stored}_{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("progress")
     );
-    let progress = values(&named);
+    let progress = values(stream_chunks(&world, run.id(), &named).await);
     assert_eq!(progress.len(), 3);
     assert_eq!(progress[2], r#"[{"done":1},3]"#);
-    let log = values(&stored);
+    let log = values(stream_chunks(&world, run.id(), &stored).await);
     assert_eq!(log.len(), 1);
     assert_eq!(log[0], r#"[["Uint8Array",1],"c3RhcnRlZA=="]"#);
 
@@ -475,4 +475,33 @@ async fn steps_run_their_body_outside_workflows() {
 fn workflows_are_named_after_their_module() {
     use workflow::Workflow;
     assert_eq!(<sum as Workflow>::NAME, "workflow//workflows//sum");
+}
+
+/// The chunks written to a run's stream.
+async fn stream_chunks(
+    world: &impl workflow::worlds::World,
+    run_id: &str,
+    name: &str,
+) -> Vec<Vec<u8>> {
+    let mut chunks = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = world
+            .streams()
+            .get_chunks(
+                workflow_native_core::protocol::client::StreamsGetChunksInput {
+                    run_id: workflow_native_core::protocol::ids::RunId(run_id.to_owned()),
+                    name: name.to_owned(),
+                    cursor: cursor.take(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0));
+        match page.cursor {
+            Some(next) if page.has_more => cursor = Some(next),
+            _ => return chunks,
+        }
+    }
 }

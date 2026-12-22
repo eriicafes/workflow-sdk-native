@@ -8,7 +8,7 @@ use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta, Queue
 use crate::Error;
 use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, encode_message};
 use crate::wire::{self};
-use crate::world::{BoxFuture, Executor, Runtime};
+use crate::worlds::{BoxFuture, Executor, Runtime};
 
 /// The flow route of the app that runs a deployment.
 ///
@@ -46,7 +46,7 @@ where
 /// Workflow SDK's local queue does, and settles it with the route's
 /// answer. It lets a World back an app whose World is a remote World, such
 /// as a JavaScript app with `@workflow/world-remote` or a
-/// [`RemoteWorld`](crate::remote::RemoteWorld).
+/// [`RemoteWorld`](crate::worlds::remote::RemoteWorld).
 ///
 /// Each delivery goes to the flow route its [`FlowUrl`] returns for the
 /// deployment the delivery is addressed to. A World whose `FlowUrl` routes

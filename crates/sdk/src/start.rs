@@ -23,7 +23,7 @@ use crate::children::{Lineage, PARENT_RUN_ID_ATTRIBUTE, ROOT_RUN_ID_ATTRIBUTE};
 use crate::client::{Client, Run, default_client, queue_prefix, world_failure, wrap_compressed};
 use crate::registry::Workflow;
 use crate::runtime::now;
-use crate::world::{BoxFuture, World, world_error};
+use crate::worlds::{BoxFuture, World, world_error};
 use crate::{Error, executor};
 
 /// Starts a run of a workflow on the default World: the World of the
@@ -777,7 +777,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-#[cfg(all(test, feature = "testing"))]
+#[cfg(all(test, feature = "local"))]
 mod tests {
     use std::sync::{Arc, Mutex};
 
@@ -788,8 +788,8 @@ mod tests {
 
     use super::*;
     use crate::runtime::{Executor, Runtime};
-    use crate::testing::TestWorld;
-    use crate::world::{Capabilities, Features, HooksGetByTokenInput};
+    use crate::worlds::local::LocalWorld;
+    use crate::worlds::{Capabilities, Features, HooksGetByTokenInput};
 
     /// Executes nothing, so the runs stay as the start left them.
     struct Idle;
@@ -809,7 +809,7 @@ mod tests {
     /// told to with a retryable error, and counts them.
     #[derive(Clone)]
     struct Flaky {
-        world: TestWorld,
+        world: LocalWorld,
         failures: Arc<Mutex<Failures>>,
     }
 
@@ -823,7 +823,7 @@ mod tests {
     impl Flaky {
         fn new(queues: u32, creates: u32) -> Self {
             Flaky {
-                world: TestWorld::new(Idle),
+                world: LocalWorld::open_temp(Idle),
                 failures: Arc::new(Mutex::new(Failures {
                     queues,
                     creates,
@@ -884,10 +884,10 @@ mod tests {
             self.world.features()
         }
 
-        crate::world::namespace_accessors!();
+        crate::worlds::namespace_accessors!();
     }
 
-    crate::world::serve_namespaces!(Flaky);
+    crate::worlds::serve_namespaces!(Flaky);
 
     fn options(token: &str) -> StartOptions {
         StartOptions {
@@ -906,7 +906,7 @@ mod tests {
             .unwrap();
         let run = world
             .runs()
-            .get(crate::world::RunsGetInput { run_id })
+            .get(crate::worlds::RunsGetInput { run_id })
             .await
             .unwrap();
         assert_eq!(

@@ -250,7 +250,7 @@ fn request_node(
 /// Waits for the first `Response` written to a manual webhook request's
 /// response stream.
 async fn read_response(
-    world: &dyn crate::world::World,
+    world: &dyn crate::worlds::World,
     run_id: &RunId,
     name: &str,
     keys: Option<&RunKeys>,
@@ -284,7 +284,7 @@ async fn read_response(
 
 /// Answers with a `Response` value: its status, headers and body.
 async fn write_response(
-    world: &dyn crate::world::World,
+    world: &dyn crate::worlds::World,
     run_id: &RunId,
     response: &Node,
 ) -> Response {
@@ -318,7 +318,7 @@ async fn write_response(
 /// Reads a `ReadableStream`'s bytes: its `bodyInit`, or the whole of the run's
 /// byte stream it names, once closed.
 async fn read_body(
-    world: &dyn crate::world::World,
+    world: &dyn crate::worlds::World,
     run_id: &RunId,
     stream: &Node,
 ) -> Result<Vec<u8>, String> {

@@ -20,7 +20,7 @@ use crate::Error;
 use crate::api::system_time;
 use crate::executor::{encoded, panic_message, text};
 use crate::registry::{StepEntry, StepReturn};
-use crate::world::World;
+use crate::worlds::World;
 
 /// What step code reads about its attempt.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,7 +163,7 @@ pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
         })
         .map_err(|error| Error::new(error.to_string()))?;
     match reply {
-        CommandReply::Call { call } => crate::world::call(&*world, *call)
+        CommandReply::Call { call } => crate::worlds::call(&*world, *call)
             .await
             .map(|_| ())
             .map_err(|error| Error::new(error.message)),

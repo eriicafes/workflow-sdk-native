@@ -945,7 +945,7 @@ reads, and, as there, an unset capability is unsupported:
 
 A host declares its World's: the JavaScript package reads a Workflow SDK
 World's with `capabilities`, and the Rust SDK's Worlds declare their own
-(Vercel's through `workflow::vercel::VercelWorld`). The SDK's other capabilities govern what the core doesn't
+(Vercel's through `workflow::worlds::vercel::VercelWorld`). The SDK's other capabilities govern what the core doesn't
 do: `start()` with a hook, rate limit and lock admission at `start()`,
 run-ahead (`batchOutcomeBarrier`, `consumedThrough`), rate events in
 batches, and the queue's concurrency.

@@ -13,7 +13,7 @@ use crate::executor::{self, encoded, text, with_replay};
 
 pub use crate::devalue::{Arguments, Error as DevalueError, from_str};
 pub use crate::registry::{STEPS, StepEntry, StepReturn, WORKFLOWS, WorkflowEntry, WorkflowFuture};
-pub use crate::world::BoxFuture;
+pub use crate::worlds::BoxFuture;
 pub use linkme;
 
 /// Reports whether the current thread runs workflow code.

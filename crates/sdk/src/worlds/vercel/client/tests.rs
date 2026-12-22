@@ -7,8 +7,8 @@ use workflow_native_protocol::client::{ClientResult, DeleteDataOutcome};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::WorldErrorCode;
 
-use crate::vercel::fetch::Method;
-use crate::vercel::testing::{
+use crate::worlds::vercel::fetch::Method;
+use crate::worlds::vercel::testing::{
     Api, RUN, cbor_response, date, end, frames_response, json_response, map, step_created_meta,
     text,
 };

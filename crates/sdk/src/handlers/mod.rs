@@ -2,15 +2,15 @@
 //! serves them: [`RpcHandler`] answers the World Remote RPC
 //! (`spec/world-remote.md`), which the Workflow SDK's web UI and CLI, a
 //! JavaScript app with `@workflow/world-remote` and a
-//! [`RemoteWorld`](crate::remote::RemoteWorld) call, and [`WebhookHandler`]
+//! [`RemoteWorld`](crate::worlds::remote::RemoteWorld) call, and [`WebhookHandler`]
 //! answers webhook requests at the Workflow SDK's app route, and
 //! [`StreamReadHandler`] answers stream reads. Each World returns them from
 //! its `rpc`, `webhook` and `stream_read` functions; the `server` feature
 //! mounts them with the stream socket on an axum router.
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Registry::registered())?;
-//! let rpc = workflow::local::rpc(world.clone());
+//! let world = workflow::worlds::local::LocalWorld::open_default(workflow::Registry::registered())?;
+//! let rpc = workflow::worlds::local::rpc(world.clone());
 //! // In `POST /v1/workflow/rpc`, with the request as `http::Request<bytes::Bytes>`:
 //! let response = rpc.handle(request).await;
 //! ```
@@ -28,7 +28,7 @@ use ciborium::value::Value;
 
 use crate::registry::Registry;
 use crate::wire;
-use crate::world::World;
+use crate::worlds::World;
 use rpc::Server;
 
 /// The path, under an app's base URL, that the Workflow SDK makes webhook

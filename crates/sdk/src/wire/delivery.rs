@@ -14,7 +14,7 @@ use workflow_native_core::protocol::time::Timestamp;
 use super::cbor_x::{self, field, normalize, set_field, take_field};
 use super::{get, int, map, same};
 use crate::Error;
-use crate::world::BoundExecutor;
+use crate::worlds::BoundExecutor;
 
 /// The longest a delivery is put off for.
 pub(crate) const MAX_REDELIVERY_SECONDS: u64 = 15 * 60;

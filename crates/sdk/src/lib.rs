@@ -23,7 +23,7 @@
 //! }
 //!
 //! # async fn main() -> Result<(), workflow::Error> {
-//! let world = workflow::testing::TestWorld::new(workflow::Registry::registered());
+//! let world = workflow::worlds::local::LocalWorld::open_temp(workflow::Registry::registered());
 //! let run = place_order.start("order_1".into(), 100).await?;
 //! let charge = run.result().await?;
 //! # Ok(()) }
@@ -102,12 +102,12 @@
 //! A crate of workflows that the binary never names is dropped by the
 //! linker; `use my_workflows as _;` keeps it.
 //!
-//! The `local` feature adds [`local::LocalWorld`], which stores runs in the
-//! database the Workflow SDK's Local World keeps, and the `testing` feature
-//! [`testing::TestWorld`], a Local World in a temporary directory. The `vercel` feature adds
-//! [`vercel::VercelWorld`], which runs workflows on Vercel. The `server`
+//! The `local` feature adds [`worlds::local::LocalWorld`], which stores runs in the
+//! database the Workflow SDK's Local World keeps; tests run on one in a
+//! temporary directory ([`worlds::local::LocalWorld::open_temp`]). The `vercel` feature adds
+//! [`worlds::vercel::VercelWorld`], which runs workflows on Vercel. The `server`
 //! feature adds [`server`], which serves any World over World Remote, and
-//! the `remote` feature [`remote::RemoteWorld`], a World such a server
+//! the `remote` feature [`worlds::remote::RemoteWorld`], a World such a server
 //! serves.
 //!
 //! # Client builds
@@ -120,7 +120,7 @@
 pub mod devalue;
 pub mod future;
 pub mod step;
-pub mod world;
+pub mod worlds;
 
 mod api;
 mod children;
@@ -129,7 +129,7 @@ mod error;
 mod executor;
 mod limits;
 mod locks;
-#[cfg(any(feature = "testing", feature = "local"))]
+#[cfg(feature = "local")]
 mod queue;
 mod registry;
 mod runtime;
@@ -142,16 +142,8 @@ mod wire;
 
 #[cfg(feature = "handlers")]
 pub mod handlers;
-#[cfg(feature = "local")]
-pub mod local;
-#[cfg(feature = "remote")]
-pub mod remote;
 #[cfg(feature = "server")]
 pub mod server;
-#[cfg(feature = "testing")]
-pub mod testing;
-#[cfg(feature = "vercel")]
-pub mod vercel;
 
 #[doc(hidden)]
 #[path = "private.rs"]

@@ -211,7 +211,7 @@ use vercel_runtime::{Error, Request, ResponseBody, service_fn};
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    let world = workflow::vercel::VercelWorld::from_env();
+    let world = workflow::worlds::vercel::VercelWorld::from_env();
     let handler = ${handler};
     vercel_runtime::run(service_fn(move |request: Request| {
         let handler = handler.clone();
@@ -231,9 +231,9 @@ async fn main() -> Result<(), Error> {
 function flowMain(links) {
   return functionMain(
     "The Vercel Queues consumer that executes the deployment's workflows and steps.",
-    "workflow::vercel::queue(world, workflow::Registry::registered())",
+    "workflow::worlds::vercel::queue(world, workflow::Registry::registered())",
     links,
   );
 }
 
-const WEBHOOK_MAIN = functionMain("Resumes the deployment's webhooks.", "workflow::vercel::webhook(world)");
+const WEBHOOK_MAIN = functionMain("Resumes the deployment's webhooks.", "workflow::worlds::vercel::webhook(world)");

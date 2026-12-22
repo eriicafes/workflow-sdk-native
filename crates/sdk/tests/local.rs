@@ -6,8 +6,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use workflow::local::LocalWorld;
-use workflow::world::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
+use workflow::worlds::local::LocalWorld;
+use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
 use workflow::{Client, Registry, RunStatus, step, workflow};
 
 #[step]
@@ -63,7 +63,7 @@ async fn runs_are_stored_in_the_data_directory() {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
     use workflow::DeploymentId;
-    use workflow::world::{RunsGetInput, World};
+    use workflow::worlds::{RunsGetInput, World};
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("latest");
@@ -87,7 +87,7 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn start_options_are_set_on_the_created_run() {
-    use workflow::world::{HooksGetByTokenInput, RunsGetInput, World};
+    use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, World};
     use workflow::{Retention, StartHook, StartOptions};
     use workflow_native_core::protocol::ids::RunId;
 
@@ -221,7 +221,7 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
 
     let dir = data_dir("handlers");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let rpc = workflow::local::rpc(world.clone());
+    let rpc = workflow::worlds::local::rpc(world.clone());
     let call = Value::Map(vec![
         (
             Value::Text("method".into()),
@@ -245,7 +245,7 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
             .map(|(_, value)| value),
         _ => None,
     };
-    let deployment = workflow::world::World::deployment_id(&world);
+    let deployment = workflow::worlds::World::deployment_id(&world);
     assert_eq!(output, Some(Value::Text(deployment)));
     let get = http::Request::get("/v1/workflow/rpc")
         .body(Bytes::new())
@@ -257,7 +257,7 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
         .unwrap();
     assert_eq!(rpc.handle(json).await.status(), 415);
 
-    let webhook = workflow::local::webhook(world.clone());
+    let webhook = workflow::worlds::local::webhook(world.clone());
     let request = http::Request::post("/app/.well-known/workflow/v1/webhook/tok%5Fmissing")
         .body(Bytes::from_static(b"hello"))
         .unwrap();
@@ -288,7 +288,7 @@ async fn reopening_queues_runs_that_have_not_ended() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn client_calls_read_the_data_directory() {
-    use workflow::world::{RunsListInput, StreamsGetChunksInput, StreamsWriteMultiInput, World};
+    use workflow::worlds::{RunsListInput, StreamsGetChunksInput, StreamsWriteMultiInput, World};
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("client");
@@ -441,9 +441,9 @@ async fn dropped_and_scoped_slots_are_released() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_older_than_locks_are_refused_them() {
-    let config = workflow::local::Config {
+    let config = workflow::worlds::local::Config {
         spec_version: 10,
-        ..workflow::local::Config::new(data_dir("old-spec"))
+        ..workflow::worlds::local::Config::new(data_dir("old-spec"))
     };
     let world = LocalWorld::open_with(config, Registry::registered()).unwrap();
     let client = Client::new(world.clone());

@@ -14,7 +14,7 @@ use workflow_native_core::protocol::world::WorldError;
 
 use crate::Error;
 use crate::client::{Client, wrap_compressed};
-use crate::world::{StreamWriteSession, StreamsCreateWriteSessionInput, create_write_session};
+use crate::worlds::{StreamWriteSession, StreamsCreateWriteSessionInput, create_write_session};
 
 /// How many bytes a writer buffers before a write waits.
 const BUFFER_BYTES: usize = 1 << 20;
@@ -261,7 +261,7 @@ async fn timed(
     tokio::time::timeout(STORE_TIMEOUT, call)
         .await
         .unwrap_or_else(|_| {
-            Err(crate::world::world_error(
+            Err(crate::worlds::world_error(
                 workflow_native_core::protocol::world::WorldErrorCode::DeadlineExceeded,
                 "workflow: storing stream chunks timed out",
             ))

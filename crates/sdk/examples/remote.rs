@@ -16,9 +16,9 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::response::Response;
 use tokio::net::TcpListener;
-use workflow::remote::{self, Config, QueueHandler, RemoteWorld};
 use workflow::server::{self, Manifest, Options, RemoteExecutor};
-use workflow::testing::TestWorld;
+use workflow::worlds::local::LocalWorld;
+use workflow::worlds::remote::{self, Config, QueueHandler, RemoteWorld};
 use workflow::{Client, Registry, step, workflow};
 
 const TOKEN: &str = "a secret both sides share";
@@ -45,7 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The server: the World, executing its deliveries by posting them to
     // the app's flow route.
-    let world = TestWorld::new(RemoteExecutor::new(flow, Some(TOKEN.into())));
+    let world = LocalWorld::open_temp(RemoteExecutor::new(flow, Some(TOKEN.into())));
     let options = Options {
         token: Some(TOKEN.into()),
         manifest: Some(Manifest::of(&Registry::registered())),

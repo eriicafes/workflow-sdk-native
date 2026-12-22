@@ -3,7 +3,7 @@
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
-use workflow::testing::TestWorld;
+use workflow::worlds::local::LocalWorld;
 use workflow::{Client, Registry, StepEntry, step, step_entry, workflow};
 
 mod math {
@@ -30,7 +30,7 @@ async fn explicit_runners_run_what_they_list() {
     let registry = Registry::new()
         .workflow(double)
         .step(step_entry!(math::times_two));
-    let world = TestWorld::new(registry);
+    let world = LocalWorld::open_temp(registry);
     let client = Client::new(world.clone());
     let run = client.start(double, 21).await.unwrap();
     assert_eq!(run.result().await.unwrap(), 42);

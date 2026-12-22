@@ -30,7 +30,7 @@ use workflow_native_core::protocol::worker::{
 
 use crate::Error;
 use crate::registry::Registry;
-use crate::world::World;
+use crate::worlds::World;
 
 /// Runs workflow code for an activation and returns where it stopped.
 pub(crate) fn activate(

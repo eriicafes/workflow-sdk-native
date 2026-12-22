@@ -23,7 +23,7 @@ use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCod
 
 use crate::error::timestamp;
 use crate::registry::Registry;
-use crate::world::{BoxFuture, StreamRef, World};
+use crate::worlds::{BoxFuture, StreamRef, World};
 use crate::{Client, Error, executor, step};
 
 /// Executes each message a World's queue delivers, as a queue handler.
@@ -294,7 +294,7 @@ impl Runtime {
         {
             return Ok(WorldResult::Queued(QueueResult::default()));
         }
-        let result = crate::world::call(&*self.world, call).await;
+        let result = crate::worlds::call(&*self.world, call).await;
         if let (Some(key), Err(_)) = (&key, &result) {
             lock(&self.sent_timers).remove(key);
         }

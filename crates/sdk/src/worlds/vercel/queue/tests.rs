@@ -4,8 +4,8 @@
 //! objects.
 
 use super::*;
-use crate::vercel::fetch::{Method, Response};
 use crate::wire::delivery::Envelope;
+use crate::worlds::vercel::fetch::{Method, Response};
 use workflow_native_protocol::entities::StartHook;
 use workflow_native_protocol::ids::{RunId, StepId};
 use workflow_native_protocol::payload::Payload as Bytes;

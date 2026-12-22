@@ -14,7 +14,6 @@ name = "workflow"
 [features]
 default = []
 # A World for tests: the Local World in a temporary data directory.
-testing = ["local"]
 # The Local World: runs stored in world-local's SQLite database.
 local = ["dep:rusqlite", "handlers"]
 # Client builds: #[workflow] keeps only each workflow's name and
@@ -71,7 +70,7 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["c
 tracing = "0.1"
 
 [dev-dependencies]
-workflow-sdk-rs = { path = ".", features = ["testing", "local", "vercel", "server", "remote"] }
+workflow-sdk-rs = { path = ".", features = ["local", "vercel", "server", "remote"] }
 ciborium.workspace = true
 serde_bytes = "0.11"
 hex.workspace = true
@@ -91,14 +90,14 @@ required-features = ["local"]
 
 [[example]]
 name = "approval"
-required-features = ["testing"]
+required-features = ["local"]
 
 [[example]]
 name = "remote"
-required-features = ["server", "remote", "testing"]
+required-features = ["server", "remote", "local"]
 
 [package.metadata.docs.rs]
-features = ["testing", "local", "vercel", "remote"]
+features = ["local", "vercel", "remote"]
 
 [lints]
 workspace = true

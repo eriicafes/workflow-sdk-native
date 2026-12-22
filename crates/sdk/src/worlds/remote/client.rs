@@ -23,7 +23,7 @@ use crate::wire::{
     self, FrameReader, drop_empty, fill, flag, from_wire, get, incoming, int, integer, map, set,
     take, text, to_wire,
 };
-use crate::world::{BoxFuture, World, unsupported, world_error};
+use crate::worlds::{BoxFuture, World, unsupported, world_error};
 
 /// How [`RemoteWorld::connect`] reaches the server.
 #[derive(Clone, Debug, Default)]
@@ -429,7 +429,7 @@ impl World for RemoteWorld {
         }))
     }
 
-    crate::world::namespace_accessors!();
+    crate::worlds::namespace_accessors!();
 }
 
 impl RemoteWorld {
@@ -439,8 +439,8 @@ impl RemoteWorld {
     /// fails.
     fn write_session(
         &self,
-        input: crate::world::StreamsCreateWriteSessionInput,
-    ) -> Option<Box<dyn crate::world::StreamWriteSession>> {
+        input: crate::worlds::StreamsCreateWriteSessionInput,
+    ) -> Option<Box<dyn crate::worlds::StreamWriteSession>> {
         if !self.inner.spec.features.stream_read {
             return None;
         }
@@ -459,7 +459,7 @@ impl RemoteWorld {
         if let Some(token) = &transport.token {
             headers.push(("authorization".to_owned(), format!("Bearer {token}")));
         }
-        let fallback = crate::world::direct_write_session(Arc::new(self.clone()), input);
+        let fallback = crate::worlds::direct_write_session(Arc::new(self.clone()), input);
         Some(crate::stream_socket::open(
             crate::stream_socket::SocketOptions {
                 url,
@@ -486,7 +486,7 @@ impl RemoteWorld {
 
     pub(crate) fn hook_by_token(
         &self,
-        input: crate::world::HooksGetByTokenInput,
+        input: crate::worlds::HooksGetByTokenInput,
     ) -> BoxFuture<'_, Result<Hook, WorldError>> {
         Box::pin(async move {
             let output = self.rpc("hooks.getByToken", to_wire(&input)).await?;
@@ -495,7 +495,7 @@ impl RemoteWorld {
     }
 }
 
-crate::world::serve_namespaces!(RemoteWorld, write_session = write_session);
+crate::worlds::serve_namespaces!(RemoteWorld, write_session = write_session);
 
 /// The cursor of a read through the stream read route: the index of the
 /// next chunk.

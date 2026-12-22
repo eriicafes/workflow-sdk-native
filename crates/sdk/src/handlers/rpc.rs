@@ -32,7 +32,7 @@ use crate::wire::{
     self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
     take, text, to_wire,
 };
-use crate::world::{
+use crate::worlds::{
     EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput,
     HooksGetByTokenInput, LockTickParams, Pagination, ResolveData, RunsGetEncryptionKeyInput,
     RunsGetInput, StreamsWriteMultiInput, World, WorldError, WorldErrorCode, unsupported,
@@ -357,7 +357,7 @@ impl Server {
             ("method", Value::Text(method.to_owned())),
             ("input", input),
         ]))?;
-        let result = match crate::world::client_call(self.world.as_ref(), call).await {
+        let result = match crate::worlds::client_call(self.world.as_ref(), call).await {
             Err(error) if error.code == WorldErrorCode::NotFound && method == "hooks.get" => {
                 return Err(Failure {
                     error: Box::new(

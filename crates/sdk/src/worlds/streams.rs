@@ -1,0 +1,151 @@
+//! A World's streams and their write sessions.
+
+use super::*;
+
+/// A World's streams.
+pub trait Streams: Send + Sync {
+    /// Appends chunks to a run's stream.
+    fn write_multi(&self, input: StreamsWriteMultiInput) -> BoxFuture<'_, Result<(), WorldError>>;
+
+    /// Closes a run's stream: readers see it done once they have its chunks.
+    fn close(&self, input: StreamRef) -> BoxFuture<'_, Result<(), WorldError>>;
+
+    /// Reads a page of a stream's chunks.
+    fn get_chunks(
+        &self,
+        input: StreamsGetChunksInput,
+    ) -> BoxFuture<'_, Result<StreamChunksPage, WorldError>>;
+
+    /// Reads a stream's last index and whether it is closed.
+    fn get_info(&self, input: StreamRef) -> BoxFuture<'_, Result<StreamInfo, WorldError>>;
+
+    /// Lists the names of a run's streams.
+    fn list(&self, input: RunRef) -> BoxFuture<'_, Result<Vec<String>, WorldError>>;
+
+    /// Returns a writer of one stream with a transport of the World's own,
+    /// such as a socket held for the writer's lifetime, for a writer that
+    /// writes the stream many times. It gives the writer no exclusive hold
+    /// on the stream. `None`, the default, means the World has none, and
+    /// [`create_write_session`] writes through
+    /// [`write_multi`](Streams::write_multi) and [`close`](Streams::close).
+    fn create_write_session(
+        &self,
+        input: StreamsCreateWriteSessionInput,
+    ) -> BoxFuture<'_, Result<Option<Box<dyn StreamWriteSession>>, WorldError>> {
+        let _ = input;
+        Box::pin(std::future::ready(Ok(None)))
+    }
+}
+
+/// The stream a write session writes, and its writer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamsCreateWriteSessionInput {
+    /// The run.
+    pub run_id: workflow_native_core::protocol::ids::RunId,
+    /// The stream's name.
+    pub name: String,
+    /// The writer, for observability only, such as `wrtr_` and a ULID.
+    pub writer_id: String,
+}
+
+/// Appends to one stream on behalf of one writer, which other writers of
+/// the stream do not wait for, as the Workflow SDK's `StreamWriteSession`
+/// does. After [`release`](StreamWriteSession::release),
+/// [`dispose`](StreamWriteSession::dispose) or
+/// [`close`](StreamWriteSession::close) it accepts no more writes.
+pub trait StreamWriteSession: Send {
+    /// Appends chunks in order. A closed stream drops them, or refuses
+    /// them with a conflict, as [`Streams::write_multi`] does.
+    fn write(&mut self, chunks: Vec<Payload>) -> BoxFuture<'_, Result<(), WorldError>>;
+
+    /// Gives up the writer and its transport once its writes are stored,
+    /// leaving the stream open for other writers.
+    fn release(&mut self) -> BoxFuture<'_, Result<(), WorldError>>;
+
+    /// Gives up the writer and its transport after a failed write, without
+    /// closing the stream.
+    fn dispose(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        self.release()
+    }
+
+    /// Closes the stream for every writer and gives up the writer.
+    fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>>;
+}
+
+/// Returns a writer of a stream of `world`: the World's own when its
+/// [`Streams::create_write_session`] has one, and otherwise one that writes
+/// through [`Streams::write_multi`] and [`Streams::close`].
+pub async fn create_write_session(
+    world: Arc<dyn World>,
+    input: StreamsCreateWriteSessionInput,
+) -> Result<Box<dyn StreamWriteSession>, WorldError> {
+    if let Some(session) = world.streams().create_write_session(input.clone()).await? {
+        return Ok(session);
+    }
+    Ok(direct_write_session(world, input))
+}
+
+/// Returns a writer that writes through `world`'s
+/// [`Streams::write_multi`] and [`Streams::close`].
+pub(crate) fn direct_write_session(
+    world: Arc<dyn World>,
+    input: StreamsCreateWriteSessionInput,
+) -> Box<dyn StreamWriteSession> {
+    Box::new(DirectWriteSession {
+        world,
+        stream: StreamRef {
+            run_id: input.run_id,
+            name: input.name,
+        },
+        done: false,
+    })
+}
+
+/// A writer through a World's stateless stream calls.
+struct DirectWriteSession {
+    world: Arc<dyn World>,
+    stream: StreamRef,
+    done: bool,
+}
+
+impl StreamWriteSession for DirectWriteSession {
+    fn write(&mut self, chunks: Vec<Payload>) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            if self.done {
+                return Err(writer_done());
+            }
+            if chunks.is_empty() {
+                return Ok(());
+            }
+            let input = StreamsWriteMultiInput {
+                run_id: self.stream.run_id.clone(),
+                name: self.stream.name.clone(),
+                chunks,
+            };
+            self.world.streams().write_multi(input).await
+        })
+    }
+
+    fn release(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        self.done = true;
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn close(&mut self) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            if self.done {
+                return Err(writer_done());
+            }
+            self.world.streams().close(self.stream.clone()).await?;
+            self.done = true;
+            Ok(())
+        })
+    }
+}
+
+fn writer_done() -> WorldError {
+    world_error(
+        WorldErrorCode::Internal,
+        "workflow: stream writer is released",
+    )
+}

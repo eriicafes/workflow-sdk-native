@@ -8,8 +8,8 @@
 //! posts them to the app's flow route, which [`queue()`] serves:
 //!
 //! ```ignore
-//! let world = workflow::remote::RemoteWorld::from_env().await?;
-//! let flow = workflow::remote::queue(world.clone(), workflow::Registry::registered());
+//! let world = workflow::worlds::remote::RemoteWorld::from_env().await?;
+//! let flow = workflow::worlds::remote::queue(world.clone(), workflow::Registry::registered());
 //! // POST /.well-known/workflow/v1/flow
 //! let response = flow.handle(request).await;
 //! ```
@@ -26,7 +26,7 @@ pub(crate) use client::{End, StreamRead};
 
 use crate::client::queue_prefix;
 use crate::wire::delivery::{self, has_bearer};
-use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime};
+use crate::worlds::{BoundExecutor, BoxFuture, Executor, Runtime};
 
 /// Decides whether a request to the flow route comes from the server.
 pub type Authorize =

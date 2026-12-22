@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use workflow_native_core::protocol::worker::{self, Limits, RegisteredStep};
 
 use crate::Error;
-use crate::world::BoxFuture;
+use crate::worlds::BoxFuture;
 
 /// A workflow function: `#[workflow]` turns one into a unit value that
 /// implements this trait.
@@ -80,7 +80,7 @@ pub static WORKFLOWS: [WorkflowEntry];
 #[linkme::distributed_slice]
 pub static STEPS: [StepEntry];
 
-/// The workflows and steps a World executes, an [`Executor`](crate::world::Executor).
+/// The workflows and steps a World executes, an [`Executor`](crate::worlds::Executor).
 #[derive(Default)]
 pub struct Registry {
     workflows: BTreeMap<&'static str, &'static WorkflowEntry>,

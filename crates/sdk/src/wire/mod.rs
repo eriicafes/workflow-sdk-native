@@ -18,7 +18,7 @@ use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
 
-use crate::world::world_error;
+use crate::worlds::world_error;
 
 pub(crate) mod cbor_x;
 pub(crate) mod delivery;

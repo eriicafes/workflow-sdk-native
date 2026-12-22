@@ -15,7 +15,7 @@ use workflow_native_core::protocol::world::WorldError;
 use crate::handlers::rpc::Server;
 use crate::handlers::stream_read::query;
 use crate::wire::{self, Frame, FrameReader, get, int, map, split_chunks};
-use crate::world::{
+use crate::worlds::{
     StreamWriteSession, StreamsCreateWriteSessionInput, World, create_write_session,
 };
 

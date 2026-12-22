@@ -7,8 +7,8 @@
 //! framework, while the rest of the app uses the same World as its client:
 //!
 //! ```ignore
-//! let world = workflow::vercel::VercelWorld::from_env();
-//! let flow = workflow::vercel::queue(world.clone(), workflow::Registry::registered());
+//! let world = workflow::worlds::vercel::VercelWorld::from_env();
+//! let flow = workflow::worlds::vercel::queue(world.clone(), workflow::Registry::registered());
 //! // In the flow route's function, with the request as `http::Request<Bytes>`:
 //! let response = flow.handle(request).await;
 //! ```
@@ -46,7 +46,7 @@ use self::run_id::RunIds;
 use self::storage::Config;
 use crate::runtime::now;
 use crate::wire::delivery::Envelope;
-use crate::world::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
+use crate::worlds::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
 use bytes::Bytes;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
 use workflow_native_core::protocol::entities::Hook;
@@ -831,8 +831,8 @@ impl VercelWorld {
     /// one, writes go through HTTP.
     fn write_session(
         &self,
-        input: crate::world::StreamsCreateWriteSessionInput,
-    ) -> Option<Box<dyn crate::world::StreamWriteSession>> {
+        input: crate::worlds::StreamsCreateWriteSessionInput,
+    ) -> Option<Box<dyn crate::worlds::StreamWriteSession>> {
         if self.proxy().is_some()
             || self.inner.options.streams_over_http
             || self.inner.declined.active()
@@ -847,7 +847,7 @@ impl VercelWorld {
             &input.writer_id,
         )?;
         let world = self.clone();
-        let fallback = crate::world::direct_write_session(Arc::new(self.clone()), input);
+        let fallback = crate::worlds::direct_write_session(Arc::new(self.clone()), input);
         Some(crate::stream_socket::open(
             crate::stream_socket::SocketOptions {
                 url,
@@ -902,7 +902,7 @@ impl World for VercelWorld {
             .map_or(id.clone(), |tagged| format!("wrun_{tagged}"))
     }
 
-    crate::world::namespace_accessors!();
+    crate::worlds::namespace_accessors!();
 }
 
 impl VercelWorld {
@@ -945,7 +945,7 @@ impl VercelWorld {
 
     pub(crate) fn hook_by_token(
         &self,
-        input: crate::world::HooksGetByTokenInput,
+        input: crate::worlds::HooksGetByTokenInput,
     ) -> BoxFuture<'_, Result<Hook, WorldError>> {
         let token = input.token;
         Box::pin(async move {
@@ -965,7 +965,7 @@ impl VercelWorld {
     }
 }
 
-crate::world::serve_namespaces!(VercelWorld, write_session = write_session);
+crate::worlds::serve_namespaces!(VercelWorld, write_session = write_session);
 
 /// How long one request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -1083,7 +1083,7 @@ mod tests {
 
     #[tokio::test]
     async fn stream_writes_use_the_socket_unless_told_otherwise() {
-        let input = crate::world::StreamsCreateWriteSessionInput {
+        let input = crate::worlds::StreamsCreateWriteSessionInput {
             run_id: workflow_native_core::protocol::ids::RunId("wrun_1".into()),
             name: "out".into(),
             writer_id: "wrtr_1".into(),

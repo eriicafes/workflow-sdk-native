@@ -29,7 +29,7 @@ async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::E
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::local::LocalWorld::open_default(Registry::registered())?;
+    let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
     let run = place_order.start("order_1".into(), 4200).await?;
     println!("{}", run.result().await?);
     Ok(())
@@ -103,8 +103,7 @@ Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 
 | Feature | What it adds |
 | --- | --- |
-| `local` | The Workflow SDK's Local World, which stores runs in SQLite where the SDK's CLI and web UI read them. |
-| `testing` | The Local World in a temporary directory, for tests. |
+| `local` | The Workflow SDK's Local World, which stores runs in SQLite where the SDK's CLI and web UI read them; `LocalWorld::open_temp` opens one in a temporary directory for tests. |
 | `vercel` | Vercel's World, as `@workflow/world-vercel` runs workflows on Vercel. |
 | `handlers` | The RPC and webhook handlers on `http` types; `local`, `vercel`, `server` and `remote` turn it on. |
 | `server` | Serves any World over World Remote on axum, and each World's `http` routes. |
@@ -123,12 +122,12 @@ variables Vercel sets. Stream writes go over the backend's stream socket
 with the OIDC token, and through HTTP while it opens, when it fails, through
 Vercel's API proxy, or with `WORKFLOW_STREAMS_TRANSPORT=http`. Serve the
 route with the handler
-`workflow::vercel::queue` returns, which takes and returns `http` types,
+`workflow::worlds::vercel::queue` returns, which takes and returns `http` types,
 from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
 
 ```rust
-let world = workflow::vercel::VercelWorld::from_env();
-let flow = workflow::vercel::queue(world.clone(), workflow::Registry::registered());
+let world = workflow::worlds::vercel::VercelWorld::from_env();
+let flow = workflow::worlds::vercel::queue(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```
@@ -148,8 +147,8 @@ export const config = withWorkflow({}, { packages: ["orders"] });
 
 Each World serves its RPC, which the Workflow SDK's web UI and CLI and
 remote Worlds call, and its webhooks, at the Workflow SDK's
-`/.well-known/workflow/v1/webhook/{token}`. `workflow::local` and
-`workflow::vercel` export them as framework-free handlers on `http` types,
+`/.well-known/workflow/v1/webhook/{token}`. `workflow::worlds::local` and
+`workflow::worlds::vercel` export them as framework-free handlers on `http` types,
 beside the Vercel World's `queue`:
 
 - **`rpc(world)`**: the RPC, to mount at `<prefix>/rpc` behind the app's
@@ -166,7 +165,7 @@ beside the Vercel World's `queue`:
   at the root.
 
 ```rust
-let rpc = workflow::vercel::rpc(world.clone());
+let rpc = workflow::worlds::vercel::rpc(world.clone());
 // In `POST /v1/workflow/rpc`, with the request as `http::Request<bytes::Bytes>`:
 let response = rpc.handle(request).await;
 ```
@@ -199,7 +198,7 @@ route:
 use workflow::server::{self, Manifest, Options, RemoteExecutor};
 
 let flow = "http://localhost:3000/.well-known/workflow/v1/flow";
-let world = workflow::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
+let world = workflow::worlds::local::LocalWorld::open_default(RemoteExecutor::new(flow, Some(token.clone())))?;
 let options = Options {
     token: Some(token),
     manifest: Some(Manifest::registered()),
@@ -225,12 +224,12 @@ The `remote` feature is the app's side. `RemoteWorld::connect` takes a
 app's deployment, and `RemoteWorld::from_env()` reads
 `WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN` and
 `WORKFLOW_REMOTE_DEPLOYMENT_ID`. An app that also executes serves its flow
-route with `workflow::remote::queue`, which requires the World's token
+route with `workflow::worlds::remote::queue`, which requires the World's token
 unless `authorize` decides instead:
 
 ```rust
-let world = workflow::remote::RemoteWorld::from_env().await?;
-let flow = workflow::remote::queue(world.clone(), workflow::Registry::registered());
+let world = workflow::worlds::remote::RemoteWorld::from_env().await?;
+let flow = workflow::worlds::remote::queue(world.clone(), workflow::Registry::registered());
 // In the flow route, with the request as `http::Request<bytes::Bytes>`:
 let response = flow.handle(request).await;
 ```

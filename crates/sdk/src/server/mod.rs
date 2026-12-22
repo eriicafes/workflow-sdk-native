@@ -5,19 +5,19 @@
 //! [`handler`] turns any [`World`] into the RPC, stream reads and the stream
 //! socket, so the Workflow SDK's web UI and CLI, a JavaScript app with
 //! `@workflow/world-remote`, and a
-//! [`RemoteWorld`](crate::remote::RemoteWorld) use it as their own.
+//! [`RemoteWorld`](crate::worlds::remote::RemoteWorld) use it as their own.
 //! [`webhooks`] serves webhook requests at the Workflow SDK's app route, and
 //! [`routes`] serves both, as each World's `http` function does. The RPC
 //! and webhooks are the [`handlers`](crate::handlers) any framework serves.
 //!
 //! ```ignore
-//! let world = workflow::local::LocalWorld::open_default(workflow::Registry::registered())?;
+//! let world = workflow::worlds::local::LocalWorld::open_default(workflow::Registry::registered())?;
 //! let options = workflow::server::Options {
 //!     token: Some(std::env::var("WORKFLOW_REMOTE_TOKEN")?),
 //!     manifest: Some(workflow::server::Manifest::registered()),
 //!     ..Default::default()
 //! };
-//! let app = workflow::local::http(world, options);
+//! let app = workflow::worlds::local::http(world, options);
 //! ```
 //!
 //! A World whose workflows run in an app that uses it through a remote
@@ -41,7 +41,7 @@ pub use executor::{FlowUrl, RemoteExecutor};
 
 use crate::handlers::{MAX_RPC_BODY, MAX_WEBHOOK_BODY, RpcHandler, WebhookHandler};
 use crate::wire::delivery::has_bearer;
-use crate::world::{BoxFuture, World};
+use crate::worlds::{BoxFuture, World};
 
 /// Middleware around the client routes: takes a request and the rest of
 /// the routes, and answers it or passes it on, such as a session or address

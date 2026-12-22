@@ -16,7 +16,7 @@ use workflow_native_core::protocol::world::WorldErrorCode;
 
 use super::delivery::{has_bearer, outcome_response, read_delivery};
 use super::{from_wire, incoming};
-use crate::remote::{End, StreamRead};
+use crate::worlds::remote::{End, StreamRead};
 
 #[test]
 fn wire_vectors() {
@@ -294,7 +294,7 @@ fn times_round_trip() {
 
 #[test]
 fn errors_name_their_sentinels_in_table_order() {
-    let mut error = crate::world::world_error(WorldErrorCode::Internal, "failed");
+    let mut error = crate::worlds::world_error(WorldErrorCode::Internal, "failed");
     error.sentinel = "usage_read_failed".into();
     let failure = super::Failure {
         error: Box::new(error),
@@ -314,7 +314,7 @@ fn lock_claim_refusals_carry_their_wake_ups_in_details() {
     use workflow_native_core::protocol::time::Timestamp;
     use workflow_native_core::protocol::world::{LockHandoff, LockTickRef};
 
-    let mut error = crate::world::world_error(WorldErrorCode::TooEarly, "waiting");
+    let mut error = crate::worlds::world_error(WorldErrorCode::TooEarly, "waiting");
     error.sentinel = "too_early".into();
     error.retry_at = Some(Timestamp(1_700_000_000_000));
     error.lock_tick = Some(LockTickRef {

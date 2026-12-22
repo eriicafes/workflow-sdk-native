@@ -16,7 +16,7 @@ use workflow_native_core::protocol::time::Millis;
 
 use crate::handlers::rpc::get_chunks;
 use crate::wire::{self, Failure, Frame, int, join_chunks, map};
-use crate::world::World;
+use crate::worlds::World;
 
 /// How long a stream read waits for a chunk before it sends a ping.
 const PING_INTERVAL: Duration = Duration::from_secs(10);

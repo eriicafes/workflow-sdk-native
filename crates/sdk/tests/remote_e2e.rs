@@ -1,6 +1,6 @@
 //! A workflow with steps, a hook and a stream runs on a [`RemoteWorld`]
 //! whose server serves the testing World: the server's executor pushes
-//! each delivery to the app's flow route, which [`remote::queue`] serves.
+//! each delivery to the app's flow route, which [`worlds::remote::queue`] serves.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
@@ -14,11 +14,10 @@ use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
-use workflow::local::{Config as LocalConfig, LocalWorld};
-use workflow::remote::{self, Config, QueueHandler, RemoteWorld};
 use workflow::server::{Options, RemoteExecutor, handler};
-use workflow::testing::TestWorld;
-use workflow::world::{Payload, StreamRef, StreamsGetChunksInput, StreamsWriteMultiInput, World};
+use workflow::worlds::local::{Config as LocalConfig, LocalWorld};
+use workflow::worlds::remote::{self, Config, QueueHandler, RemoteWorld};
+use workflow::worlds::{Payload, StreamRef, StreamsGetChunksInput, StreamsWriteMultiInput, World};
 use workflow::{Client, Registry, step, workflow};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
@@ -86,7 +85,7 @@ async fn a_workflow_runs_on_a_remote_world() {
 
     // The server: the testing World over World Remote, pushing its
     // deliveries to the app's flow route.
-    let served = TestWorld::new(RemoteExecutor::new(flow_url, Some(TOKEN.into())));
+    let served = LocalWorld::open_temp(RemoteExecutor::new(flow_url, Some(TOKEN.into())));
     serve(server, served.clone());
 
     // The app: the client, and the executor behind its flow route.
@@ -140,7 +139,7 @@ async fn a_workflow_runs_on_a_remote_world() {
     assert_eq!(chunks, vec![b"4 for 12, approved by ada".to_vec()]);
     // The served World holds what the app wrote.
     assert_eq!(
-        served.stream(run.id(), "receipt"),
+        stream_chunks(&served, run.id(), "receipt").await,
         vec![b"4 for 12, approved by ada".to_vec()]
     );
 }
@@ -243,4 +242,33 @@ fn data_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("workflow-remote-e2e-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
+}
+
+/// The chunks written to a run's stream.
+async fn stream_chunks(
+    world: &impl workflow::worlds::World,
+    run_id: &str,
+    name: &str,
+) -> Vec<Vec<u8>> {
+    let mut chunks = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = world
+            .streams()
+            .get_chunks(
+                workflow_native_core::protocol::client::StreamsGetChunksInput {
+                    run_id: workflow_native_core::protocol::ids::RunId(run_id.to_owned()),
+                    name: name.to_owned(),
+                    cursor: cursor.take(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0));
+        match page.cursor {
+            Some(next) if page.has_more => cursor = Some(next),
+            _ => return chunks,
+        }
+    }
 }

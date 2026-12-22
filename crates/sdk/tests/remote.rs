@@ -14,10 +14,10 @@ use serde_json::Value as Json;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use workflow::remote::{self, Config, RemoteWorld};
 use workflow::server::{Middleware, Options, WEBHOOK_PATH};
-use workflow::testing::TestWorld;
-use workflow::world::{
+use workflow::worlds::local::LocalWorld;
+use workflow::worlds::remote::{self, Config, RemoteWorld};
+use workflow::worlds::{
     BoxFuture, Executor, HooksGetByTokenInput, Payload, QueueHandlerResult, QueueMeta,
     QueuePayload, Runtime, StreamRef, StreamsCreateWriteSessionInput, StreamsGetChunksInput, World,
     create_write_session,
@@ -32,7 +32,7 @@ async fn script_vectors() {
     let mut count = 0;
     for vector in vectors("remoteScript") {
         let name = vector["name"].as_str().unwrap();
-        let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+        let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
         let mut vars = HashMap::new();
         for (step, item) in vector["script"].as_array().unwrap().iter().enumerate() {
             let call = &item["call"];
@@ -68,7 +68,7 @@ async fn script_vectors() {
 
 #[tokio::test]
 async fn requests_without_the_token_are_refused() {
-    let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let http = reqwest::Client::new();
     let body = cbor(&Value::Map(vec![text("method", "world.spec")]));
     for token in [None, Some("wrong")] {
@@ -91,7 +91,7 @@ async fn requests_without_the_token_are_refused() {
     assert_eq!(response.status(), 401);
 
     // An empty token refuses everything, even an empty bearer.
-    let base = serve(TestWorld::new(Idle), Some("")).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some("")).await;
     let response = http
         .post(format!("{base}/rpc"))
         .header("content-type", "application/cbor")
@@ -103,7 +103,7 @@ async fn requests_without_the_token_are_refused() {
     assert_eq!(response.status(), 401);
 
     // Without a token, the server serves every request.
-    let base = serve(TestWorld::new(Idle), None).await;
+    let base = serve(LocalWorld::open_temp(Idle), None).await;
     let answer = rpc(&base, None, &Value::Map(vec![text("method", "world.spec")])).await;
     assert!(field(&answer, "output").is_some(), "{answer:?}");
 }
@@ -130,7 +130,7 @@ async fn client_middleware_decides_who_is_served() {
         client_middleware: vec![session],
         ..Options::default()
     };
-    let base = serve_with(TestWorld::new(Idle), options).await;
+    let base = serve_with(LocalWorld::open_temp(Idle), options).await;
     let body = cbor(&Value::Map(vec![text("method", "world.spec")]));
     let post = |session: Option<&str>| {
         let mut request = reqwest::Client::new()
@@ -161,7 +161,7 @@ async fn client_middleware_decides_who_is_served() {
 
 #[tokio::test]
 async fn the_flow_route_serves_only_the_server() {
-    let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let world = connect(&base, Some(TOKEN.into())).await.unwrap();
     let post = |authorization: Option<&str>| {
         let mut request = http::Request::post("/.well-known/workflow/v1/flow");
@@ -193,7 +193,7 @@ async fn the_flow_route_serves_only_the_server() {
 
 #[tokio::test]
 async fn bodies_that_are_not_cbor_are_refused() {
-    let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let response = reqwest::Client::new()
         .post(format!("{base}/rpc"))
         .header("content-type", "application/json")
@@ -207,7 +207,7 @@ async fn bodies_that_are_not_cbor_are_refused() {
 
 #[tokio::test]
 async fn streams_read_through_the_stream_route() {
-    let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let world = connect(&base, Some(TOKEN.into())).await.unwrap();
     let run = create_run(&base, "streams").await;
     let read = {
@@ -284,7 +284,7 @@ async fn streams_read_through_the_stream_route() {
 
 #[tokio::test]
 async fn stream_reads_answer_on_http_types() {
-    let world = TestWorld::new(Idle);
+    let world = LocalWorld::open_temp(Idle);
     let base = serve(world.clone(), Some(TOKEN)).await;
     let run = create_run(&base, "streams").await;
     let reads = workflow::handlers::StreamReadHandler::new(world.clone());
@@ -356,7 +356,7 @@ async fn stream_reads_answer_on_http_types() {
 async fn remote_worlds_write_streams_over_the_socket() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let world = TestWorld::new(Idle);
+    let world = LocalWorld::open_temp(Idle);
     let upgrades = Arc::new(AtomicUsize::new(0));
     let counted = upgrades.clone();
     let count: Middleware = Arc::new(move |request, next| {
@@ -389,7 +389,7 @@ async fn remote_worlds_write_streams_over_the_socket() {
         .unwrap();
     session.close().await.unwrap();
     assert_eq!(upgrades.load(Ordering::SeqCst), 1);
-    assert_eq!(world.stream(&run, "out"), [b"a", b"b", b"c"]);
+    assert_eq!(stream_chunks(&world, &run, "out").await, [b"a", b"b", b"c"]);
     let info = world
         .streams()
         .get_info(StreamRef {
@@ -403,7 +403,7 @@ async fn remote_worlds_write_streams_over_the_socket() {
 
 #[tokio::test]
 async fn the_stream_socket_writes_and_closes() {
-    let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = create_run(&base, "socket").await;
     let url = format!(
         "{}/websockets/v1/runs/{run}/streams/out?writerId=w1",
@@ -479,7 +479,7 @@ async fn the_stream_socket_writes_and_closes() {
 
 #[tokio::test]
 async fn webhooks_resume_their_hook_without_the_token() {
-    let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = create_run(&base, "webhook").await;
     let created = rpc(
         &base,
@@ -540,10 +540,10 @@ async fn webhooks_resume_their_hook_without_the_token() {
 
 #[tokio::test]
 async fn the_client_handshakes_and_calls() {
-    let base = serve(TestWorld::new(Idle), Some(TOKEN)).await;
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     assert!(connect(&base, Some("wrong".into())).await.is_err());
     let world = connect(&base, Some(TOKEN.into())).await.unwrap();
-    let local = TestWorld::new(Idle);
+    let local = LocalWorld::open_temp(Idle);
     assert_eq!(world.deployment_id(), local.deployment_id());
     assert!(world.features().create_batch);
     let missing = world
@@ -558,7 +558,7 @@ async fn the_client_handshakes_and_calls() {
 }
 
 /// Serves `world` on a local port and returns its base URL.
-async fn serve(world: TestWorld, token: Option<&str>) -> String {
+async fn serve(world: LocalWorld, token: Option<&str>) -> String {
     let options = Options {
         token: token.map(str::to_owned),
         ..Options::default()
@@ -567,7 +567,7 @@ async fn serve(world: TestWorld, token: Option<&str>) -> String {
 }
 
 /// Serves `world` with `options` on a local port and returns its base URL.
-async fn serve_with(world: TestWorld, options: Options) -> String {
+async fn serve_with(world: LocalWorld, options: Options) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = workflow::server::routes(world, options);
@@ -579,7 +579,7 @@ async fn serve_with(world: TestWorld, options: Options) -> String {
 async fn connect(
     base: &str,
     token: Option<String>,
-) -> Result<RemoteWorld, workflow::world::WorldError> {
+) -> Result<RemoteWorld, workflow::worlds::WorldError> {
     RemoteWorld::connect(Config {
         url: base.to_owned(),
         token,
@@ -831,4 +831,33 @@ fn webhook_url(base: &str, token: &str) -> String {
         "{}{WEBHOOK_PATH}{token}",
         base.trim_end_matches("/v1/workflow")
     )
+}
+
+/// The chunks written to a run's stream.
+async fn stream_chunks(
+    world: &impl workflow::worlds::World,
+    run_id: &str,
+    name: &str,
+) -> Vec<Vec<u8>> {
+    let mut chunks = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = world
+            .streams()
+            .get_chunks(
+                workflow_native_core::protocol::client::StreamsGetChunksInput {
+                    run_id: workflow_native_core::protocol::ids::RunId(run_id.to_owned()),
+                    name: name.to_owned(),
+                    cursor: cursor.take(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0));
+        match page.cursor {
+            Some(next) if page.has_more => cursor = Some(next),
+            _ => return chunks,
+        }
+    }
 }

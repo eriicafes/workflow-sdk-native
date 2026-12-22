@@ -1,34 +1,32 @@
 //! Workflows run end to end on Vercel's World against an in-process fake
-//! of Vercel's workflow API and of Vercel Queues: the fake stores runs in
-//! world-sim's store, reading the frames the World writes and answering as
+//! of Vercel's workflow API and of Vercel Queues: the fake stores runs in a
+//! Local World, reading the frames the World writes and answering as
 //! the workflow server does, and pushes each queued message to
 //! `VercelWorld::handle` as Vercel Queues pushes it to the flow route.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
-mod sim_world;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use workflow_native_core::protocol::world::{EventsGetInput, RunsGetInput};
 
 use bytes::Bytes;
 use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
-use sim_world::SimWorld;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use workflow::vercel::{Options, QueueHandler, VercelWorld};
+use workflow::worlds::local::LocalWorld;
+use workflow::worlds::vercel::{Options, QueueHandler, VercelWorld};
+use workflow::worlds::{HooksGetByTokenInput, World};
 use workflow::{Client, Registry, step, workflow};
 use workflow_native_core::protocol::event::{EventType, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::queue::HealthCheckPayload;
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::{
-    EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldErrorCode,
-    WorldResult,
+    EventsCreateInput, EventsCreateOptions, EventsListInput, WorldError, WorldErrorCode,
 };
 
 #[step]
@@ -105,7 +103,7 @@ async fn steps_run_and_join() {
     // Its region is in its ID, as the Workflow SDK mints run IDs on Vercel.
     assert_eq!(region_of(&id), Some("cdg1"));
     // Its payloads are encrypted with the run's key.
-    let stored = fake.run(&id);
+    let stored = fake.run(&id).await;
     assert!(!stored.encryption_public_key.is_empty());
     fake.settle().await;
     fake.check();
@@ -113,7 +111,7 @@ async fn steps_run_and_join() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_latest_deployment_is_resolved_by_vercels_api() {
-    use workflow::world::World;
+    use workflow::worlds::World;
     let fake = Fake::start().await;
     let resolve = fake
         .world
@@ -143,15 +141,15 @@ async fn runs_started_in_a_region_are_tagged_with_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_worlds_ask_their_server_for_regional_run_ids() {
-    use workflow::world::World;
+    use workflow::worlds::World;
     let fake = Fake::start().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = workflow::server::routes(fake.world.clone(), workflow::server::Options::default());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let remote = workflow::remote::RemoteWorld::connect(workflow::remote::Config {
+    let remote = workflow::worlds::remote::RemoteWorld::connect(workflow::worlds::remote::Config {
         url: format!("http://{address}/v1/workflow"),
-        ..workflow::remote::Config::default()
+        ..workflow::worlds::remote::Config::default()
     })
     .await
     .unwrap();
@@ -309,7 +307,7 @@ struct Fake {
 
 impl Fake {
     async fn start() -> Fake {
-        let state = Arc::new(State::default());
+        let state = Arc::new(State::new());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(serve(listener, state.clone()));
@@ -326,7 +324,7 @@ impl Fake {
             deployment_key: Some([7; 32]),
             ..Options::default()
         });
-        let flow = workflow::vercel::queue(world.clone(), Registry::registered());
+        let flow = workflow::worlds::vercel::queue(world.clone(), Registry::registered());
         let client = Client::new(world.clone());
         state
             .pusher
@@ -341,14 +339,11 @@ impl Fake {
         }
     }
 
-    fn run(&self, id: &str) -> workflow::world::Run {
-        let call = WorldCall::RunsGet(RunsGetInput {
+    async fn run(&self, id: &str) -> workflow::worlds::Run {
+        let input = RunsGetInput {
             run_id: RunId(id.to_owned()),
-        });
-        match lock(&self.state.store).call(now(), call) {
-            Ok(WorldResult::Run(run)) => *run,
-            other => panic!("{other:?}"),
-        }
+        };
+        self.state.store.runs().get(input).await.unwrap()
     }
 
     fn stream(&self, run_id: &str, name: &str) -> Option<Stream> {
@@ -375,14 +370,26 @@ impl Fake {
     }
 }
 
-#[derive(Default)]
 struct State {
-    store: Mutex<SimWorld>,
+    store: LocalWorld,
     streams: Mutex<BTreeMap<(String, String), Stream>>,
     queue: Mutex<Vqs>,
     problems: Mutex<Vec<String>>,
     stats: Mutex<Stats>,
     pusher: OnceLock<QueueHandler>,
+}
+
+impl State {
+    fn new() -> State {
+        State {
+            store: LocalWorld::open_temp(Registry::registered()),
+            streams: Mutex::default(),
+            queue: Mutex::default(),
+            problems: Mutex::default(),
+            stats: Mutex::default(),
+            pusher: OnceLock::new(),
+        }
+    }
 }
 
 /// What the fake's queue did.
@@ -658,7 +665,7 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
                     headers,
                     body,
                 };
-                let response = route(&state, request);
+                let response = route(&state, request).await;
                 let mut head = format!("HTTP/1.1 {} X\r\n", response.status);
                 for (name, value) in &response.headers {
                     head.push_str(&format!("{name}: {value}\r\n"));
@@ -671,7 +678,7 @@ async fn serve(listener: TcpListener, state: Arc<State>) {
     }
 }
 
-fn route(state: &State, request: HttpRequest) -> HttpResponse {
+async fn route(state: &State, request: HttpRequest) -> HttpResponse {
     let segments: Vec<String> = request.path.split('/').skip(1).map(decode).collect();
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let answer = match (request.method.as_str(), segments.as_slice()) {
@@ -685,20 +692,22 @@ fn route(state: &State, request: HttpRequest) -> HttpResponse {
             ))
         }
         ("POST", ["api", "v4" | "v5", "runs", run, "events", "batch"]) => {
-            Some(create_batch(state, run, &request))
+            Some(create_batch(state, run, &request).await)
         }
         ("POST", ["api", "v4" | "v5", "runs", run, "events", _]) => {
-            Some(create(state, run, &request))
+            Some(create(state, run, &request).await)
         }
-        ("GET", ["api", "v4" | "v5", "runs", run, "events"]) => Some(list(state, run, &request)),
+        ("GET", ["api", "v4" | "v5", "runs", run, "events"]) => {
+            Some(list(state, run, &request).await)
+        }
         ("GET", ["api", "v4" | "v5", "runs", run, "events", event]) => {
-            Some(get_event(state, run, event))
+            Some(get_event(state, run, event).await)
         }
-        ("GET", ["api", "v2", "runs", run]) => Some(get_run(state, run)),
+        ("GET", ["api", "v2", "runs", run]) => Some(get_run(state, run).await),
         ("PUT", ["api", "v2", "runs", run, "stream", name]) => {
             Some(write_stream(state, run, name, &request))
         }
-        ("GET", ["api", "v2", "hooks", "by-token"]) => Some(hook(state, &request)),
+        ("GET", ["api", "v2", "hooks", "by-token"]) => Some(hook(state, &request).await),
         ("GET", ["v1", "workflow", "resolve-latest-deployment", "dpl_test"])
             if request.header("authorization") == Some("Bearer oidc-1") =>
         {
@@ -723,48 +732,45 @@ fn route(state: &State, request: HttpRequest) -> HttpResponse {
 }
 
 /// An event write: its frame read back into the event the World sent.
-fn create(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
+async fn create(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     let frames = frames(&request.body);
     let Some((meta, body)) = frames.into_iter().next() else {
         return HttpResponse::json(400, "{\"message\":\"no frame\"}".into());
     };
     let (event, options) = event_of(meta, body);
-    let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
+    let input = EventsCreateInput {
         run_id: RunId(run.to_owned()),
         event,
         options,
-    }));
-    match lock(&state.store).call(now(), call) {
-        Ok(WorldResult::Event(result)) => HttpResponse::cbor(&Value::serialized(&result).unwrap()),
-        Ok(other) => panic!("{other:?}"),
+    };
+    match state.store.events().create(input).await {
+        Ok(result) => HttpResponse::cbor(&Value::serialized(&result).unwrap()),
         Err(error) => refusal(&error),
     }
 }
 
 /// A batch of event writes, each written as the World writes it, a fenced
 /// batch's events taking consecutive slots.
-fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
+async fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     let mut results = Vec::new();
-    let mut store = lock(&state.store);
     for (index, (meta, body)) in frames(&request.body).into_iter().enumerate() {
         let (event, mut options) = event_of(meta, body);
         options.expected_seq_in_band = options
             .expected_seq_in_band
             .map(|count| count + index as u64);
-        let call = WorldCall::EventsCreate(Box::new(EventsCreateInput {
+        let input = EventsCreateInput {
             run_id: RunId(run.to_owned()),
             event,
             options,
-        }));
-        let item = match store.call(now(), call) {
-            Ok(WorldResult::Event(result)) => {
+        };
+        let item = match state.store.events().create(input).await {
+            Ok(result) => {
                 let mut item = Value::serialized(&result).unwrap();
                 if let Value::Map(entries) = &mut item {
                     entries.push((Value::Text("status".into()), Value::Integer(200.into())));
                 }
                 item
             }
-            Ok(other) => panic!("{other:?}"),
             Err(error) => {
                 let (status, code) = status_of(&error);
                 if status == 412 {
@@ -782,7 +788,7 @@ fn create_batch(state: &State, run: &str, request: &HttpRequest) -> HttpResponse
     HttpResponse::cbor(&map(vec![("results", Value::Array(results))]))
 }
 
-fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
+async fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     let input = EventsListInput {
         run_id: RunId(run.to_owned()),
         pagination: workflow_native_core::protocol::client::Pagination {
@@ -795,9 +801,8 @@ fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
         },
         ..Default::default()
     };
-    let page = match lock(&state.store).call(now(), WorldCall::EventsList(input)) {
-        Ok(WorldResult::Events(page)) => page,
-        Ok(other) => panic!("{other:?}"),
+    let page = match state.store.events().list(input).await {
+        Ok(page) => page,
         Err(error) => return refusal(&error),
     };
     let mut body = Vec::new();
@@ -823,38 +828,44 @@ fn list(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
     HttpResponse::new(200, "application/vnd.workflow.v4-frames", body)
 }
 
-fn get_event(state: &State, run: &str, event: &str) -> HttpResponse {
-    let call = WorldCall::EventsGet(EventsGetInput {
+async fn get_event(state: &State, run: &str, event: &str) -> HttpResponse {
+    let input = EventsGetInput {
         run_id: RunId(run.to_owned()),
         event_id: serde_json::from_value(serde_json::Value::String(event.to_owned())).unwrap(),
-    });
-    match lock(&state.store).call(now(), call) {
-        Ok(WorldResult::Event(result)) => {
+    };
+    match state.store.events().get(input).await {
+        Ok(result) => {
             let mut body = Vec::new();
             frame(&Value::serialized(&result.event).unwrap(), &[], &mut body);
             HttpResponse::new(200, "application/vnd.workflow.v4-frames", body)
         }
-        Ok(other) => panic!("{other:?}"),
         Err(error) => refusal(&error),
     }
 }
 
-fn get_run(state: &State, run: &str) -> HttpResponse {
-    let call = WorldCall::RunsGet(RunsGetInput {
+async fn get_run(state: &State, run: &str) -> HttpResponse {
+    let input = RunsGetInput {
         run_id: RunId(run.to_owned()),
-    });
-    match lock(&state.store).call(now(), call) {
-        Ok(WorldResult::Run(run)) => HttpResponse::cbor(&Value::serialized(&run).unwrap()),
-        Ok(other) => panic!("{other:?}"),
+    };
+    match state.store.runs().get(input).await {
+        Ok(run) => HttpResponse::cbor(&Value::serialized(&run).unwrap()),
         Err(error) => refusal(&error),
     }
 }
 
-fn hook(state: &State, request: &HttpRequest) -> HttpResponse {
+async fn hook(state: &State, request: &HttpRequest) -> HttpResponse {
     let token = request.query.get("token").cloned().unwrap_or_default();
-    match lock(&state.store).hook_by_token(&token) {
-        Some(hook) => HttpResponse::cbor(&Value::serialized(hook).unwrap()),
-        None => HttpResponse::json(404, "{\"code\":\"not_found\"}".into()),
+    match state
+        .store
+        .hooks()
+        .get_by_token(HooksGetByTokenInput {
+            token,
+            ..Default::default()
+        })
+        .await
+    {
+        Ok(hook) => HttpResponse::cbor(&Value::serialized(&hook).unwrap()),
+        Err(_) => HttpResponse::json(404, "{\"code\":\"not_found\"}".into()),
     }
 }
 
@@ -1186,15 +1197,6 @@ fn decode(text: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap()
-}
-
-fn now() -> Timestamp {
-    Timestamp(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64,
-    )
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
