@@ -93,8 +93,7 @@ jobs:
             exit 0
           fi
           # Each after the crates it depends on.
-          for crate in workflow-native-protocol workflow-native-core workflow-native-world-sim \
-            workflow-native-world-vercel workflow-native-world-local workflow-sdk-rs-macros workflow-sdk-rs; do
+          for crate in workflow-native-protocol workflow-native-core workflow-sdk-rs-macros workflow-sdk-rs; do
             cargo publish -p "$crate" --locked
           done
       - name: Publish the release

@@ -1,0 +1,478 @@
+//! What world-local decides beyond the World vectors: locks, rate limits,
+//! forced hook claims, run retention, tags and recovery after a restart.
+
+use std::path::{Path, PathBuf};
+
+use super::{Config, DATABASE_FILE_NAME, Storage};
+use serde_json::{Value, json};
+use workflow_native_protocol::time::Timestamp;
+use workflow_native_protocol::world::{WorldCall, WorldError, WorldResult};
+
+mod world_vectors;
+
+const T0: i64 = 1_742_984_105_076;
+
+#[test]
+fn a_full_lock_queues_and_a_release_hands_its_slot_on() {
+    let dir = data_dir("locks");
+    let mut world = open(&dir, None);
+    let a = start(&mut world, 1);
+    let b = start(&mut world, 2);
+    let lock = |run: &str, in_band: u64| {
+        create(
+            run,
+            json!({"eventType": "lock_created", "correlationId": "lock_1", "specVersion": 11,
+                   "data": {"key": "db", "concurrency": 1, "leaseTtlMs": 60000}}),
+            Some(in_band),
+        )
+    };
+    let held = ok(world.call(Timestamp(T0), lock(&a, 2)));
+    assert_eq!(held["event"]["eventType"], "lock_acquired");
+    assert_eq!(held["event"]["data"]["fencingToken"], 1);
+    let queued = ok(world.call(Timestamp(T0), lock(&b, 2)));
+    assert_eq!(queued["event"]["eventType"], "lock_created");
+    assert!(queued["event"]["data"]["retryAt"].is_i64());
+
+    let released = ok(world.call(
+        Timestamp(T0 + 10),
+        create(
+            &a,
+            json!({"eventType": "lock_released", "correlationId": "lock_1", "specVersion": 11,
+                   "data": {"fencingToken": 1}}),
+            Some(3),
+        ),
+    ));
+    assert_eq!(released["event"]["data"]["released"], true);
+    let handoffs = released["lockHandoffs"].as_array().unwrap();
+    assert_eq!(handoffs.len(), 1);
+    assert_eq!(handoffs[0]["runId"], b.as_str());
+    assert_eq!(handoffs[0]["workflowName"], "order");
+
+    let acquired = ok(world.call(
+        Timestamp(T0 + 20),
+        create(
+            &b,
+            json!({"eventType": "lock_acquired", "correlationId": "lock_1", "specVersion": 11,
+                   "data": {"createdSlot": 3}}),
+            Some(3),
+        ),
+    ));
+    assert_eq!(acquired["event"]["eventType"], "lock_acquired");
+    assert_eq!(acquired["event"]["data"]["fencingToken"], 2);
+}
+
+#[test]
+fn a_run_that_ends_gives_its_locks_back() {
+    let dir = data_dir("reclaim");
+    let mut world = open(&dir, None);
+    let a = start(&mut world, 1);
+    let b = start(&mut world, 2);
+    for run in [&a, &b] {
+        world
+            .call(
+                Timestamp(T0),
+                create(
+                    run,
+                    json!({"eventType": "lock_created", "correlationId": "lock_1", "specVersion": 11,
+                           "data": {"key": "db", "concurrency": 1, "leaseTtlMs": 60000}}),
+                    Some(2),
+                ),
+            )
+            .unwrap();
+    }
+    let completed = ok(world.call(
+        Timestamp(T0 + 10),
+        create(
+            &a,
+            json!({"eventType": "run_completed", "specVersion": 11, "data": {"output": "ZGV2bFs3XQ=="}}),
+            Some(3),
+        ),
+    ));
+    assert_eq!(completed["lockHandoffs"][0]["runId"], b.as_str());
+}
+
+#[test]
+fn lock_writes_are_in_band_on_spec_11_runs() {
+    let dir = data_dir("lock-in-band");
+    let mut world = open(&dir, None);
+    let run = start(&mut world, 1);
+    let refused = err(world.call(
+        Timestamp(T0),
+        create(
+            &run,
+            json!({"eventType": "lock_created", "correlationId": "lock_1", "specVersion": 11,
+                   "data": {"key": "db", "concurrency": 1, "leaseTtlMs": 60000}}),
+            None,
+        ),
+    ));
+    assert_eq!(
+        refused.code,
+        workflow_native_protocol::world::WorldErrorCode::InvalidArgument
+    );
+}
+
+#[test]
+fn a_rate_limit_reserves_slots_a_period_apart() {
+    let dir = data_dir("rates");
+    let mut world = open(&dir, None);
+    let a = start(&mut world, 1);
+    let b = start(&mut world, 2);
+    let rate = |run: &str| {
+        create(
+            run,
+            json!({"eventType": "rate_created", "correlationId": "rate_1", "specVersion": 11,
+                   "data": {"key": "api", "limit": 1, "periodMs": 1000, "expiresAt": T0 + 60_000}}),
+            Some(2),
+        )
+    };
+    let now = ok(world.call(Timestamp(T0), rate(&a)));
+    assert_eq!(now["event"]["eventType"], "rate_acquired");
+    let later = ok(world.call(Timestamp(T0), rate(&b)));
+    assert_eq!(later["event"]["eventType"], "rate_created");
+    assert_eq!(later["event"]["data"]["acquireAt"], T0 + 1000);
+
+    let early = err(world.call(
+        Timestamp(T0 + 500),
+        create(
+            &b,
+            json!({"eventType": "rate_acquired", "correlationId": "rate_1", "specVersion": 11,
+                   "data": {"createdSlot": 3}}),
+            Some(3),
+        ),
+    ));
+    assert_eq!(
+        early.code,
+        workflow_native_protocol::world::WorldErrorCode::TooEarly
+    );
+    let acquired = ok(world.call(
+        Timestamp(T0 + 1000),
+        create(
+            &b,
+            json!({"eventType": "rate_acquired", "correlationId": "rate_1", "specVersion": 11,
+                   "data": {"createdSlot": 3}}),
+            Some(3),
+        ),
+    ));
+    assert_eq!(acquired["event"]["data"]["acquireAt"], T0 + 1000);
+}
+
+#[test]
+fn a_forced_hook_takes_the_token_from_its_holder() {
+    let dir = data_dir("force");
+    let mut world = open(&dir, None);
+    let a = start(&mut world, 1);
+    let b = start(&mut world, 2);
+    let hook = |run: &str, hook_id: &str, force: bool| {
+        create(
+            run,
+            json!({"eventType": "hook_created", "correlationId": hook_id, "specVersion": 11,
+                   "data": {"token": "tok_1", "force": force}}),
+            Some(2),
+        )
+    };
+    world
+        .call(Timestamp(T0), hook(&a, "hook_a", false))
+        .unwrap();
+    let claimed = ok(world.call(Timestamp(T0 + 5), hook(&b, "hook_b", true)));
+    assert_eq!(claimed["hook"]["claimedFrom"]["runId"], a.as_str());
+    assert_eq!(claimed["hook"]["claimedFrom"]["hookId"], "hook_a");
+
+    let log = ok(world.call(
+        Timestamp(T0 + 5),
+        serde_json::from_value(json!({"method": "events.list", "input": {"runId": a}})).unwrap(),
+    ));
+    let last = log["data"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["eventType"], "hook_disposed");
+    assert_eq!(last["data"]["forceClaimedBy"]["runId"], b.as_str());
+
+    // A resume of the disposed hook is sent to the token's new holder.
+    let redirected = err(world.call(
+        Timestamp(T0 + 6),
+        create(
+            &a,
+            json!({"eventType": "hook_received", "correlationId": "hook_a", "specVersion": 11,
+                   "data": {"token": "tok_1", "payload": "ZGV2bFszXQ=="}}),
+            None,
+        ),
+    ));
+    assert_eq!(redirected.sentinel, "hook_force_claimed");
+    let holder = world.hook_by_token("tok_1").unwrap().unwrap();
+    assert_eq!(holder.hook_id.0, "hook_b");
+    assert_eq!(holder.resume_context.workflow_name, "order");
+}
+
+#[test]
+fn a_run_retained_for_zero_loses_its_data_when_it_ends() {
+    let dir = data_dir("retention");
+    let mut world = open(&dir, None);
+    let run = start(&mut world, 1);
+    world
+        .call(
+            Timestamp(T0),
+            create(
+                &run,
+                json!({"eventType": "attr_set", "specVersion": 11, "data": {
+                    "changes": [{"key": "$retention", "value": "0"}],
+                    "writer": {"type": "workflow"}, "allowReservedAttributes": true}}),
+                Some(2),
+            ),
+        )
+        .unwrap();
+    let completed = ok(world.call(
+        Timestamp(T0 + 10),
+        create(
+            &run,
+            json!({"eventType": "run_completed", "specVersion": 11, "data": {"output": "ZGV2bFs3XQ=="}}),
+            Some(3),
+        ),
+    ));
+    assert!(completed["run"]["expiredAt"].is_i64(), "{completed}");
+    assert!(completed["run"].get("output").is_none_or(Value::is_null));
+    world
+        .call(
+            Timestamp(T0 + 20),
+            serde_json::from_value(json!({"method": "streams.writeMulti", "input": {
+                "runId": run, "name": format!("{run}-out"), "chunks": ["YQ=="]}}))
+            .unwrap(),
+        )
+        .unwrap();
+    let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
+    // The purge saved what the run wrote, its 13 bytes of input and 7 of
+    // output, as world-local's usage reads it.
+    let saved: (i64, i64, i64, i64) = db
+        .query_row(
+            "SELECT run_bytes, step_bytes, hook_bytes, stream_bytes FROM run_usage_purged WHERE run_id = ?",
+            [&run],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(saved, (20, 0, 0, 0));
+    let eof: bool = db
+        .query_row(
+            "SELECT eof FROM stream_chunks WHERE run_id = ?",
+            [&run],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(eof);
+}
+
+#[test]
+fn tagged_worlds_keep_to_their_runs() {
+    let dir = data_dir("tags");
+    let mut tagged = open(&dir, Some("test"));
+    let run = start(&mut tagged, 1);
+    let mut untagged = open(&dir, None);
+    let missing = err(untagged.call(
+        Timestamp(T0),
+        serde_json::from_value(json!({"method": "runs.get", "input": {"runId": run}})).unwrap(),
+    ));
+    assert_eq!(missing.sentinel, "run_not_found");
+    assert!(untagged.recovery(Timestamp(T0)).unwrap().is_empty());
+    let recovered = open(&dir, Some("test")).recovery(Timestamp(T0)).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].message.invoke().unwrap().run_id.0, run);
+}
+
+#[test]
+fn reopening_wakes_runs_and_their_open_waits() {
+    let dir = data_dir("recovery");
+    let mut world = open(&dir, None);
+    let run = start(&mut world, 1);
+    world
+        .call(
+            Timestamp(T0),
+            create(
+                &run,
+                json!({"eventType": "step_started", "correlationId": "step_1", "specVersion": 11,
+                       "data": {"stepName": "charge", "attempt": 1, "inline": true, "input": "ZGV2bFtbN11d"}}),
+                Some(2),
+            ),
+        )
+        .unwrap();
+    world
+        .call(
+            Timestamp(T0),
+            create(
+                &run,
+                json!({"eventType": "wait_created", "correlationId": "wait_1", "specVersion": 11,
+                       "data": {"resumeAt": T0 + 5_000}}),
+                Some(3),
+            ),
+        )
+        .unwrap();
+    drop(world);
+
+    let mut world = open_at(&dir, None, T0 + 1_000);
+    let messages = world.recovery(Timestamp(T0 + 1_000)).unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].queue_name, "__wkf_workflow_order");
+    assert!(messages[0].message.invoke().unwrap().recovery);
+    assert_eq!(messages[1].opts.delay_seconds, Some(4.0));
+    assert_eq!(
+        messages[1].opts.idempotency_key,
+        format!("recovery-wait:{run}:{run}-wait_1:{}", T0 + 5_000)
+    );
+    // A single-orchestrator run's inline start carries no owner: its
+    // recovered orchestrator starts the step again itself.
+    let log = ok(world.call(
+        Timestamp(T0 + 1_000),
+        serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
+    ));
+    let last = log["data"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["eventType"], "wait_created");
+}
+
+#[test]
+fn reopening_releases_steps_an_earlier_process_owned() {
+    let dir = data_dir("owned");
+    let config = |now| {
+        Storage::open(
+            Config {
+                spec_version: 8,
+                ..Config::new(&dir)
+            },
+            Timestamp(now),
+        )
+        .unwrap()
+    };
+    let mut world = config(T0);
+    let run = start(&mut world, 1);
+    for event in [
+        (json!({"eventType": "step_created", "correlationId": "step_1", "specVersion": 8,
+                "data": {"stepName": "charge", "input": "ZGV2bFtbN11d"}})),
+        (json!({"eventType": "step_started", "correlationId": "step_1", "specVersion": 8,
+                "data": {"attempt": 1}})),
+    ] {
+        world
+            .call(Timestamp(T0), create(&run, event, None))
+            .unwrap();
+    }
+    drop(world);
+    // The JavaScript SDK stamps a spec 8 inline start with its queue
+    // message; the protocol's events don't carry the stamp.
+    let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
+    db.execute(
+        "UPDATE events SET doc = json_set(doc, '$.eventData.ownerMessageId', 'msg_1')
+         WHERE run_id = ? AND event_type = 'step_started' AND correlation_id = 'step_1'",
+        [&run],
+    )
+    .unwrap();
+    drop(db);
+
+    let mut world = config(T0 + 1_000);
+    world.recovery(Timestamp(T0 + 1_000)).unwrap();
+    let log = ok(world.call(
+        Timestamp(T0 + 1_000),
+        serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
+    ));
+    let last = log["data"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["eventType"], "step_retrying");
+    assert_eq!(last["correlationId"], "step_1");
+    assert_eq!(last["data"]["stepName"], "charge");
+
+    // Released once: a second restart leaves it queue-owned.
+    let mut world = config(T0 + 2_000);
+    world.recovery(Timestamp(T0 + 2_000)).unwrap();
+    let log = ok(world.call(
+        Timestamp(T0 + 2_000),
+        serde_json::from_value(json!({"method": "events.list", "input": {"runId": run}})).unwrap(),
+    ));
+    assert_eq!(log["data"].as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn a_database_from_a_newer_release_is_refused() {
+    let dir = data_dir("newer");
+    drop(open(&dir, None));
+    let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
+    db.execute_batch("PRAGMA user_version = 999").unwrap();
+    drop(db);
+    let refused = Storage::open(Config::new(&dir), Timestamp(T0))
+        .err()
+        .unwrap();
+    assert!(refused.to_string().contains("newer version"), "{refused}");
+}
+
+/// Creates and starts a run, `wrun_` and a ULID of `T0` ending in `n`.
+fn start(world: &mut Storage, n: u8) -> String {
+    let run = format!("wrun_{}{:0>16}", ulid_time(T0), n);
+    world
+        .call(
+            Timestamp(T0),
+            create(
+                &run,
+                json!({"eventType": "run_created", "specVersion": 11, "data": {
+                    "workflowName": "order", "deploymentId": "dpl_1",
+                    "input": "ZGV2bFtbMV0sMTAwXQ=="}}),
+                None,
+            ),
+        )
+        .unwrap();
+    world
+        .call(
+            Timestamp(T0),
+            create(
+                &run,
+                json!({"eventType": "run_started", "specVersion": 11, "data": null}),
+                Some(1),
+            ),
+        )
+        .unwrap();
+    run
+}
+
+fn create(run: &str, event: Value, in_band: Option<u64>) -> WorldCall {
+    let options = match in_band {
+        Some(count) => json!({"inBand": true, "expectedSeqInBand": count}),
+        None => json!({}),
+    };
+    serde_json::from_value(json!({"method": "events.create", "input": {
+        "runId": run, "event": event, "options": options}}))
+    .unwrap()
+}
+
+fn ok(result: Result<WorldResult, WorldError>) -> Value {
+    let value = serde_json::to_value(result.unwrap()).unwrap();
+    let Value::Object(mut fields) = value else {
+        panic!("{value}");
+    };
+    // A result is `{ "<kind>": ... }`.
+    fields.values_mut().next().unwrap().take()
+}
+
+fn err(result: Result<WorldResult, WorldError>) -> WorldError {
+    match result {
+        Ok(result) => panic!("expected a refusal, got {result:?}"),
+        Err(error) => error,
+    }
+}
+
+fn open(dir: &Path, tag: Option<&str>) -> Storage {
+    open_at(dir, tag, T0)
+}
+
+fn open_at(dir: &Path, tag: Option<&str>, now: i64) -> Storage {
+    let config = Config {
+        tag: tag.map(Into::into),
+        ..Config::new(dir)
+    };
+    Storage::open(config, Timestamp(now)).unwrap()
+}
+
+fn data_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("world-local-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// The first ten characters of a ULID of the time `millis`.
+fn ulid_time(mut millis: i64) -> String {
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut out = [b'0'; 10];
+    for slot in out.iter_mut().rev() {
+        *slot = ALPHABET[(millis % 32) as usize];
+        millis /= 32;
+    }
+    String::from_utf8(out.to_vec()).unwrap()
+}

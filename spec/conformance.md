@@ -275,14 +275,16 @@ base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
 - **The Rust core**: a test in `crates/core` runs every vector.
 - **The protocol**: a test in `crates/protocol` decodes every World, World
   Local and World client vector and encodes it back.
-- **World implementations**: `crates/world-sim` answers every World and
-  World client vector as world-sim does. It keeps no rate limits or locks,
-  so it doesn't run the World Local vectors. Its `tests/core.rs` runs an
-  orchestrator delivery of the core against it, with its capabilities, so
-  the core writes one event at a time. `crates/world-local` answers each
-  World vector up to the first call where world-local answers otherwise
-  than world-sim (its test names each with its reason), and every World
-  Local vector exactly.
+- **World implementations**: other languages' Worlds run the vectors
+  against their own code. In this repository, the Rust SDK's tests keep a
+  port of world-sim's store (`crates/sdk/tests/sim_world`) that answers
+  every World and World client vector as world-sim does. It keeps no rate
+  limits or locks, so it doesn't run the World Local vectors.
+  `crates/sdk/tests/sim.rs` also runs an orchestrator delivery of the core
+  against it, with its capabilities, so the core writes one event at a
+  time. The SDK's Local World answers each World vector up to the first
+  call where world-local answers otherwise than world-sim (its test names
+  each with its reason), and every World Local vector exactly.
 - **Bindings**: each runs the wire, seed, payload and error vectors against
   its own code, and the delivery vectors through its C ABI or wasm build.
 - **World Remote**: `@workflow/world-remote` runs the wire, error, stream

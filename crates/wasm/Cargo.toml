@@ -15,7 +15,6 @@ crate-type = ["cdylib", "rlib"]
 # The JSON format, for debugging hosts; the module is a third smaller without
 # it.
 json = ["workflow-native-ffi/json"]
-world-sim = ["workflow-native-ffi/world-sim"]
 
 [dependencies]
 workflow-native-ffi.workspace = true

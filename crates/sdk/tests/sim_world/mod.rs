@@ -1,0 +1,954 @@
+//! The Workflow SDK's reference World for the tests: a port of
+//! `@workflow/world-sim`'s in-memory store, answering the protocol's World
+//! calls as `@workflow/native`'s World adapter answers them over that
+//! store. The fake of Vercel's workflow API stores its runs in it.
+//!
+//! It keeps every refusal of the World contract: the in-band fence,
+//! terminal-run guards, step ordering, hook tokens and waits. It records
+//! rate limit and lock calls as it records other events, without deciding
+//! them, as world-sim does, and has no lock ticks, batches, queues or
+//! encryption keys: those calls answer `unimplemented`. Streams are kept in memory, as
+//! world-sim's streamer keeps them. It is sans-IO: every call takes the
+//! World's clock.
+//!
+//! [`SimWorld::client_call`] answers the calls tools make: listing runs,
+//! steps, events and hooks, and reading streams. world-sim has no attribute
+//! writes, data deletion or analytics, so those answer `unimplemented`.
+//!
+//! The World vectors in `spec/vectors/world` and `spec/vectors/world-client`
+//! pin its answers.
+// Each test crate uses part of it.
+#![allow(dead_code)]
+
+mod client;
+mod cursor;
+mod errors;
+
+use std::collections::{BTreeMap, BTreeSet};
+use workflow_native_protocol::world::{EventsGetInput, RunsGetInput, StreamsWriteMultiInput};
+
+use workflow_native_protocol::entities::{Hook, HookResumeContext, Run, Step, Wait};
+use workflow_native_protocol::event::{
+    Event, EventKind, HookConflictData, JsonValue, NewEvent, RunCreatedData, StepCreatedData,
+};
+use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId};
+use workflow_native_protocol::status::{Status, WaitStatus};
+use workflow_native_protocol::time::Timestamp;
+use workflow_native_protocol::world::{
+    Capabilities, EventLogSnapshot, EventResult, EventsCreateInput, EventsListInput, EventsPage,
+    WorldCall, WorldError, WorldResult,
+};
+
+use errors::status_name;
+
+/// The most events a run may record.
+pub const MAX_EVENTS_PER_RUN: u32 = 25_000;
+
+/// The page size of `events.list` when the call names none.
+pub const DEFAULT_PAGE_LIMIT: u32 = 20;
+
+/// The first spec version whose runs have a single orchestrator, which
+/// alone completes their waits and records an inline step's creation on its
+/// `step_started`.
+pub const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
+
+/// A run's in-band count once its `run_created` is written.
+pub const IN_BAND_SEQ_AT_RUN_CREATION: u64 = 1;
+
+/// An in-memory World holding any number of runs.
+#[derive(Clone, Debug, Default)]
+pub struct SimWorld {
+    /// Every event, in the order it was committed.
+    events: Vec<Event>,
+    runs: BTreeMap<RunId, Run>,
+    steps: BTreeMap<(RunId, StepId), Step>,
+    /// Live hooks by ID. A disposed hook, or a hook of a run that ended, is
+    /// removed.
+    hooks: BTreeMap<HookId, Hook>,
+    /// The live hook holding each token.
+    token_owners: BTreeMap<String, HookId>,
+    /// Hooks disposed explicitly; disposal is permanent.
+    disposed_hooks: BTreeSet<HookId>,
+    /// Waits by `<runId>:<correlationId>`.
+    waits: BTreeMap<String, Wait>,
+    /// Each run's in-band count, `run_created` counting as the first.
+    seq_in_band: BTreeMap<RunId, u64>,
+    /// Streams, in the order they were first used.
+    streams: Vec<client::SimStream>,
+}
+
+impl SimWorld {
+    /// Returns an empty World.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the live hook that holds `token`, as `hooks.getByToken`
+    /// reads it.
+    pub fn hook_by_token(&self, token: &str) -> Option<&Hook> {
+        self.token_owners
+            .get(token)
+            .and_then(|hook| self.hooks.get(hook))
+    }
+
+    /// The capabilities the World declares, as `@workflow/world-sim` does:
+    /// it fences in-band writes.
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            in_band_fence: true,
+            consumed_through: true,
+            ..Capabilities::default()
+        }
+    }
+
+    /// Answers a World call made when the World's clock reads `now`.
+    pub fn call(&mut self, now: Timestamp, call: WorldCall) -> Result<WorldResult, WorldError> {
+        match call {
+            WorldCall::RunsGet(RunsGetInput { run_id }) => {
+                let run = self
+                    .runs
+                    .get(&run_id)
+                    .ok_or_else(|| errors::run_not_found(&run_id))?;
+                Ok(WorldResult::Run(Box::new(run.clone())))
+            }
+            WorldCall::EventsList(input) => Ok(WorldResult::Events(self.list(input))),
+            WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
+                let event = self
+                    .events
+                    .iter()
+                    .find(|event| event.run_id == run_id && event.event_id == event_id)
+                    .ok_or_else(|| {
+                        errors::internal(format!("Event {event_id} in run {run_id} not found"))
+                    })?;
+                Ok(WorldResult::Event(Box::new(EventResult {
+                    event: event.clone(),
+                    ..result()
+                })))
+            }
+            WorldCall::EventsCreate(input) => self
+                .create(now, *input)
+                .map(|result| WorldResult::Event(Box::new(result))),
+            WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
+                run_id,
+                name,
+                chunks,
+            }) => {
+                self.write_stream(&run_id, &name, chunks);
+                Ok(WorldResult::Done)
+            }
+            other => Err(errors::unimplemented(other.method())),
+        }
+    }
+
+    /// Appends one event, fenced when the write is in-band.
+    fn create(
+        &mut self,
+        now: Timestamp,
+        input: EventsCreateInput,
+    ) -> Result<EventResult, WorldError> {
+        let EventsCreateInput {
+            run_id,
+            event,
+            options,
+        } = input;
+        let in_band = options.in_band && !run_id.0.is_empty();
+        if in_band {
+            let Some(expected) = options.expected_seq_in_band else {
+                return Err(errors::expected_seq_in_band_missing(&run_id));
+            };
+            let current = self.read_seq_in_band(&run_id);
+            if expected != current {
+                return Err(errors::in_band_superseded(&run_id, expected, current));
+            }
+        }
+        let written = self.append_event(now, &run_id, event, in_band)?;
+        let Some(event) = written.event else {
+            return Err(errors::run_already_started(&run_id));
+        };
+        let allocated = if in_band {
+            let current = self.read_seq_in_band(&run_id);
+            self.seq_in_band.insert(run_id.clone(), current + 1);
+            Some(1)
+        } else {
+            None
+        };
+        Ok(EventResult {
+            event,
+            run: written.run,
+            step: written.step,
+            hook: written.hook,
+            wait: written.wait,
+            step_created: written.step_created,
+            max_events: written.max_events,
+            allocated,
+            ..result()
+        })
+    }
+
+    /// world-sim's `create`: validates one event, appends it and folds it into
+    /// the entities.
+    fn append_event(
+        &mut self,
+        now: Timestamp,
+        run_id: &RunId,
+        new: NewEvent,
+        in_band: bool,
+    ) -> Result<Written, WorldError> {
+        let NewEvent {
+            kind,
+            correlation_id,
+            occurred_at,
+            consumed_through,
+            spec_version,
+        } = new;
+
+        // A single-orchestrator run's waits are completed only by its
+        // orchestrator.
+        if matches!(kind, EventKind::WaitCompleted(_))
+            && !in_band
+            && self.runs.get(run_id).map_or(0, |run| run.spec_version)
+                >= SPEC_VERSION_SINGLE_ORCHESTRATOR
+        {
+            return Err(errors::wait_completion_in_band_only());
+        }
+        let in_band_at = if in_band { occurred_at } else { None };
+        let mut position = self.position(run_id, in_band_at, now);
+        let mut current_run = self.runs.get(run_id).cloned();
+
+        // Resilient start: a run_started carrying the run's data creates a run
+        // whose run_created never landed.
+        if let (EventKind::RunStarted(Some(seed)), None) = (&kind, &current_run)
+            && !seed.deployment_id.is_empty()
+            && !seed.workflow_name.is_empty()
+        {
+            let synthetic = Event {
+                kind: EventKind::RunCreated(RunCreatedData {
+                    deployment_id: seed.deployment_id.clone(),
+                    workflow_name: seed.workflow_name.clone(),
+                    input: seed.input.clone(),
+                    execution_context: seed.execution_context.clone(),
+                    attributes: seed.attributes.clone(),
+                    encryption_public_key: seed.encryption_public_key.clone(),
+                    ..RunCreatedData::default()
+                }),
+                ..event(run_id, position.clone(), spec_version)
+            };
+            current_run = self.apply(&synthetic, now).run;
+            self.events.push(synthetic);
+            position = self.position(run_id, in_band_at, now);
+        }
+
+        if matches!(kind, EventKind::RunFailed(_) | EventKind::AttrSet(_)) && current_run.is_none()
+        {
+            return Err(errors::run_not_found(run_id));
+        }
+
+        let creates_child = match &kind {
+            EventKind::StepCreated(_)
+            | EventKind::HookCreated(_)
+            | EventKind::WaitCreated(_)
+            | EventKind::RateCreated(_)
+            | EventKind::LockCreated(_) => true,
+            EventKind::StepStarted(data) => data.input.is_some(),
+            _ => false,
+        };
+        let lazy_step_start = creates_child && matches!(kind, EventKind::StepStarted(_));
+
+        // Terminal-run guards.
+        if let Some(run) = current_run.as_ref().filter(|run| run.status.is_terminal()) {
+            let status = status_name(run.status);
+            if matches!(kind, EventKind::RunCancelled(_)) && run.status == Status::Cancelled {
+                // Cancelling a cancelled run is idempotent.
+                let appended = Event {
+                    kind,
+                    correlation_id,
+                    ..event(run_id, position, spec_version)
+                };
+                self.events.push(appended.clone());
+                return Ok(Written {
+                    event: Some(appended),
+                    run: current_run,
+                    max_events: Some(MAX_EVENTS_PER_RUN),
+                    ..Written::default()
+                });
+            }
+            if matches!(kind, EventKind::RunStarted(_)) {
+                return Err(errors::run_expired(format!(
+                    "Workflow run \"{run_id}\" is already in terminal state \"{status}\""
+                )));
+            }
+            if matches!(
+                kind,
+                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
+            ) {
+                return Err(errors::entity_conflict(format!(
+                    "Cannot transition run from terminal state \"{status}\""
+                )));
+            }
+            if creates_child {
+                return Err(errors::entity_conflict(format!(
+                    "Cannot create new entities on run in terminal state \"{status}\""
+                )));
+            }
+            if matches!(kind, EventKind::AttrSet(_)) {
+                return Err(errors::entity_conflict(format!(
+                    "Cannot set attributes on run in terminal state \"{status}\""
+                )));
+            }
+        }
+
+        // Step ordering guards.
+        let step_key = (run_id.clone(), StepId(correlation_id.clone()));
+        let mut validated_step = None;
+        if matches!(
+            kind,
+            EventKind::StepStarted(_)
+                | EventKind::StepCompleted(_)
+                | EventKind::StepFailed(_)
+                | EventKind::StepRetrying(_)
+        ) && !correlation_id.is_empty()
+        {
+            validated_step = self.steps.get(&step_key).cloned();
+            match &validated_step {
+                None if !lazy_step_start => {
+                    return Err(errors::world_error(format!(
+                        "Step \"{correlation_id}\" not found"
+                    )));
+                }
+                Some(_) if lazy_step_start => {
+                    // A lazy step_started is the exactly-once claim of its step.
+                    return Err(errors::entity_conflict(format!(
+                        "Step \"{correlation_id}\" already created"
+                    )));
+                }
+                Some(step) => {
+                    if matches!(
+                        step.status,
+                        Status::Completed | Status::Failed | Status::Cancelled
+                    ) {
+                        return Err(errors::entity_conflict(format!(
+                            "Cannot modify step in terminal state \"{}\"",
+                            status_name(step.status)
+                        )));
+                    }
+                    if let (EventKind::StepStarted(_), Some(retry_after)) =
+                        (&kind, step.retry_after)
+                        && retry_after > now
+                    {
+                        let seconds = (retry_after.0 - now.0 + 999) / 1000;
+                        return Err(errors::too_early(
+                            format!(
+                                "Cannot start step \"{correlation_id}\": retryAfter timestamp has not been reached yet"
+                            ),
+                            u64::try_from(seconds).unwrap_or(0),
+                        ));
+                    }
+                    if let Some(run) = current_run.as_ref().filter(|run| run.status.is_terminal()) {
+                        // A step running when its run ended may still report back.
+                        if step.status != Status::Running {
+                            return Err(errors::run_expired(format!(
+                                "Cannot modify non-running step on run in terminal state \"{}\"",
+                                status_name(run.status)
+                            )));
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+
+        // Hook existence guards.
+        let hook_id = HookId(correlation_id.clone());
+        if matches!(
+            kind,
+            EventKind::HookReceived(_) | EventKind::HookDisposed(_)
+        ) && !correlation_id.is_empty()
+            && (self.disposed_hooks.contains(&hook_id) || !self.hooks.contains_key(&hook_id))
+        {
+            return Err(errors::hook_not_found());
+        }
+
+        // A run_started's data only bootstraps the resilient start; the log
+        // keeps it on run_created.
+        let kind = match kind {
+            EventKind::RunStarted(_) => EventKind::RunStarted(None),
+            kind => kind,
+        };
+        let mut appended = Event {
+            kind,
+            correlation_id: correlation_id.clone(),
+            // How far the workflow had consumed the log when it consumed
+            // this event ahead of its commit.
+            consumed_through: consumed_through.filter(|_| in_band),
+            ..event(run_id, position, spec_version)
+        };
+
+        // Per-event-type validation.
+        let wait_key = wait_key(run_id, &correlation_id);
+        match &appended.kind {
+            EventKind::RunCreated(_) if self.runs.contains_key(run_id) => {
+                return Err(errors::entity_conflict(format!(
+                    "Workflow run \"{run_id}\" already exists"
+                )));
+            }
+            EventKind::RunStarted(_) => {
+                if let Some(run) = current_run
+                    .clone()
+                    .filter(|run| run.status == Status::Running)
+                {
+                    // A concurrent invocation started it: nothing is appended.
+                    return Ok(Written {
+                        run: Some(run),
+                        max_events: Some(MAX_EVENTS_PER_RUN),
+                        ..Written::default()
+                    });
+                }
+            }
+            EventKind::StepCreated(_) if self.steps.contains_key(&step_key) => {
+                return Err(errors::entity_conflict(format!(
+                    "Step \"{correlation_id}\" already created"
+                )));
+            }
+            EventKind::HookCreated(data) => {
+                let owner = self
+                    .token_owners
+                    .get(&data.token)
+                    .filter(|owner| **owner != hook_id);
+                if let Some(owner) = owner {
+                    // Another hook holds the token: the run records the
+                    // conflict instead of the hook.
+                    let conflict = Event {
+                        kind: EventKind::HookConflict(HookConflictData {
+                            token: data.token.clone(),
+                            conflicting_run_id: self.hooks[owner].run_id.clone(),
+                        }),
+                        created_at: now,
+                        ..appended
+                    };
+                    self.events.push(conflict.clone());
+                    return Ok(Written {
+                        event: Some(conflict),
+                        run: current_run,
+                        ..Written::default()
+                    });
+                }
+                if self.hooks.contains_key(&hook_id) {
+                    return Err(errors::entity_conflict(format!(
+                        "Hook \"{correlation_id}\" already created"
+                    )));
+                }
+                if !self.runs.contains_key(run_id) {
+                    return Err(errors::run_not_found(run_id));
+                }
+            }
+            EventKind::HookDisposed(_) if self.disposed_hooks.contains(&hook_id) => {
+                return Err(errors::entity_conflict(format!(
+                    "Hook \"{correlation_id}\" already disposed"
+                )));
+            }
+            EventKind::WaitCreated(_) if self.waits.contains_key(&wait_key) => {
+                return Err(errors::entity_conflict(format!(
+                    "Wait \"{correlation_id}\" already exists"
+                )));
+            }
+            EventKind::WaitCompleted(_) => match self.waits.get(&wait_key) {
+                None => {
+                    return Err(errors::world_error(format!(
+                        "Wait \"{correlation_id}\" not found"
+                    )));
+                }
+                Some(wait) if wait.status == WaitStatus::Completed => {
+                    return Err(errors::entity_conflict(format!(
+                        "Wait \"{correlation_id}\" already completed"
+                    )));
+                }
+                Some(_) => {}
+            },
+            _ => {}
+        }
+
+        // Lazy step creation: a step_started with its input creates its step.
+        let mut step_created = false;
+        if let EventKind::StepStarted(data) = &mut appended.kind
+            && lazy_step_start
+            && validated_step.is_none()
+            && let Some(input) = data.input.clone()
+        {
+            let created = Event {
+                kind: EventKind::StepCreated(StepCreatedData {
+                    step_name: data.step_name.clone(),
+                    input,
+                    ..StepCreatedData::default()
+                }),
+                correlation_id: correlation_id.clone(),
+                ..event(
+                    run_id,
+                    (appended.event_id.clone(), appended.created_at),
+                    spec_version,
+                )
+            };
+            step_created = true;
+            // Before single orchestrators the log records the
+            // creation too, and keeps the input there.
+            let legacy = current_run.as_ref().map_or(0, |run| run.spec_version)
+                < SPEC_VERSION_SINGLE_ORCHESTRATOR;
+            if legacy {
+                data.input = None;
+            }
+            self.apply(&created, now);
+            if legacy {
+                self.events.push(created);
+                let (event_id, created_at) = self.position(run_id, in_band_at, now);
+                appended.event_id = event_id;
+                appended.created_at = created_at;
+            }
+        }
+
+        let applied = self.apply(&appended, now);
+        self.events.push(appended.clone());
+        let max_events = applied.run.is_some().then_some(MAX_EVENTS_PER_RUN);
+        Ok(Written {
+            event: Some(appended),
+            run: applied.run,
+            step: applied.step,
+            hook: applied.hook,
+            wait: applied.wait,
+            step_created,
+            max_events,
+        })
+    }
+
+    /// Folds one event into the entities and reports what it touched. An
+    /// event whose subject is missing changes nothing.
+    fn apply(&mut self, event: &Event, at: Timestamp) -> Applied {
+        let run_id = &event.run_id;
+        let correlation_id = &event.correlation_id;
+        match &event.kind {
+            EventKind::RunCreated(data) => {
+                let run = Run {
+                    run_id: run_id.clone(),
+                    workflow_name: data.workflow_name.clone(),
+                    status: Status::Pending,
+                    input: Some(data.input.clone()),
+                    output: None,
+                    error: None,
+                    error_code: String::new(),
+                    attributes: data.attributes.clone(),
+                    deployment_id: data.deployment_id.clone(),
+                    encryption_public_key: data.encryption_public_key.clone(),
+                    spec_version: event.spec_version,
+                    created_at: at,
+                    updated_at: at,
+                    started_at: None,
+                    completed_at: None,
+                    execution_context: data.execution_context.clone(),
+                    expired_at: None,
+                    start_hook: None,
+                };
+                self.runs.insert(run_id.clone(), run.clone());
+                Applied::run(run)
+            }
+            EventKind::RunStarted(_) => {
+                let Some(existing) = self.runs.get(run_id) else {
+                    return Applied::default();
+                };
+                let run = Run {
+                    status: Status::Running,
+                    output: None,
+                    error: None,
+                    completed_at: None,
+                    started_at: Some(existing.started_at.unwrap_or(at)),
+                    updated_at: at,
+                    ..existing.clone()
+                };
+                self.runs.insert(run_id.clone(), run.clone());
+                Applied::run(run)
+            }
+            EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_) => {
+                let Some(existing) = self.runs.get(run_id) else {
+                    return Applied::default();
+                };
+                let (status, output, error, error_code) = match &event.kind {
+                    EventKind::RunCompleted(data) => {
+                        (Status::Completed, data.output.clone(), None, String::new())
+                    }
+                    EventKind::RunFailed(data) => (
+                        Status::Failed,
+                        None,
+                        data.error.clone(),
+                        data.error_code.clone(),
+                    ),
+                    _ => (Status::Cancelled, None, None, String::new()),
+                };
+                let run = Run {
+                    status,
+                    output,
+                    error,
+                    error_code,
+                    completed_at: Some(at),
+                    updated_at: at,
+                    ..existing.clone()
+                };
+                self.runs.insert(run_id.clone(), run.clone());
+                self.release_run_resources(run_id);
+                Applied::run(run)
+            }
+            EventKind::AttrSet(data) => {
+                let Some(existing) = self.runs.get(run_id) else {
+                    return Applied::default();
+                };
+                let mut attributes = existing.attributes.clone();
+                for change in &data.changes {
+                    match &change.value {
+                        Some(value) => attributes.insert(change.key.clone(), value.clone()),
+                        None => attributes.remove(&change.key),
+                    };
+                }
+                let run = Run {
+                    attributes,
+                    updated_at: at,
+                    ..existing.clone()
+                };
+                self.runs.insert(run_id.clone(), run.clone());
+                Applied::run(run)
+            }
+            EventKind::StepCreated(data) => {
+                if correlation_id.is_empty() {
+                    return Applied::default();
+                }
+                let step = new_step(event, &data.step_name, Some(data.input.clone()), at);
+                self.steps
+                    .insert((run_id.clone(), step.step_id.clone()), step.clone());
+                Applied::step(step)
+            }
+            EventKind::StepStarted(_)
+            | EventKind::StepCompleted(_)
+            | EventKind::StepFailed(_)
+            | EventKind::StepRetrying(_) => {
+                if correlation_id.is_empty() {
+                    return Applied::default();
+                }
+                let key = (run_id.clone(), StepId(correlation_id.clone()));
+                let existing = match (self.steps.get(&key), &event.kind) {
+                    (Some(step), _) => step.clone(),
+                    (None, EventKind::StepStarted(data)) if data.input.is_some() => {
+                        new_step(event, &data.step_name, data.input.clone(), at)
+                    }
+                    _ => return Applied::default(),
+                };
+                let step = match &event.kind {
+                    EventKind::StepStarted(_) => Step {
+                        status: Status::Running,
+                        started_at: Some(existing.started_at.unwrap_or(at)),
+                        attempt: existing.attempt + 1,
+                        retry_after: None,
+                        updated_at: at,
+                        ..existing
+                    },
+                    EventKind::StepCompleted(data) => Step {
+                        status: Status::Completed,
+                        output: data.result.clone(),
+                        completed_at: Some(at),
+                        updated_at: at,
+                        ..existing
+                    },
+                    EventKind::StepFailed(data) => Step {
+                        status: Status::Failed,
+                        error: data.error.clone(),
+                        completed_at: Some(at),
+                        updated_at: at,
+                        ..existing
+                    },
+                    EventKind::StepRetrying(data) => Step {
+                        status: Status::Pending,
+                        error: data.error.clone(),
+                        retry_after: data.retry_after,
+                        updated_at: at,
+                        ..existing
+                    },
+                    _ => unreachable!(),
+                };
+                self.steps.insert(key, step.clone());
+                Applied::step(step)
+            }
+            EventKind::HookCreated(data) => {
+                if correlation_id.is_empty() {
+                    return Applied::default();
+                }
+                let hook_id = HookId(correlation_id.clone());
+                let hook = Hook {
+                    run_id: run_id.clone(),
+                    hook_id: hook_id.clone(),
+                    token: data.token.clone(),
+                    resume_context: self
+                        .runs
+                        .get(run_id)
+                        .map(resume_context)
+                        .unwrap_or_default(),
+                    metadata: data.metadata.clone(),
+                    is_webhook: data.is_webhook,
+                    is_system: data.is_system,
+                    token_retention_until: None,
+                    claimed_from: None,
+                    spec_version: event.spec_version,
+                    created_at: at,
+                };
+                self.hooks.insert(hook_id.clone(), hook.clone());
+                self.token_owners.insert(data.token.clone(), hook_id);
+                Applied::hook(hook)
+            }
+            EventKind::HookReceived(_) => match self.hooks.get(&HookId(correlation_id.clone())) {
+                Some(hook) if !correlation_id.is_empty() => Applied::hook(hook.clone()),
+                _ => Applied::default(),
+            },
+            EventKind::HookDisposed(_) => {
+                if correlation_id.is_empty() {
+                    return Applied::default();
+                }
+                let hook_id = HookId(correlation_id.clone());
+                self.disposed_hooks.insert(hook_id.clone());
+                if let Some(hook) = self.hooks.remove(&hook_id)
+                    && self.token_owners.get(&hook.token) == Some(&hook_id)
+                {
+                    self.token_owners.remove(&hook.token);
+                }
+                Applied::default()
+            }
+            EventKind::WaitCreated(data) => {
+                if correlation_id.is_empty() {
+                    return Applied::default();
+                }
+                let key = wait_key(run_id, correlation_id);
+                let wait = Wait {
+                    wait_id: key.clone(),
+                    run_id: run_id.clone(),
+                    status: WaitStatus::Waiting,
+                    resume_at: Some(data.resume_at),
+                    completed_at: None,
+                    created_at: at,
+                    updated_at: at,
+                    spec_version: event.spec_version,
+                };
+                self.waits.insert(key, wait.clone());
+                Applied::wait(wait)
+            }
+            EventKind::WaitCompleted(_) => {
+                let key = wait_key(run_id, correlation_id);
+                let Some(existing) = self.waits.get(&key).filter(|_| !correlation_id.is_empty())
+                else {
+                    return Applied::default();
+                };
+                let wait = Wait {
+                    status: WaitStatus::Completed,
+                    completed_at: Some(at),
+                    updated_at: at,
+                    ..existing.clone()
+                };
+                self.waits.insert(key, wait.clone());
+                Applied::wait(wait)
+            }
+            _ => Applied::default(),
+        }
+    }
+
+    /// Reads a page of a run's events, with the log's counts as of the read.
+    fn list(&self, input: EventsListInput) -> EventsPage {
+        // Read before the page, so a load that follows its cursor to the end
+        // covers every in-band write this count stands for.
+        let snapshot = EventLogSnapshot {
+            seq: self.events_for(&input.run_id).count() as u64,
+            seq_in_band: self.read_seq_in_band(&input.run_id),
+        };
+        let events = self.events_for(&input.run_id).cloned().collect();
+        let mut page = client::paginate(
+            events,
+            &input.pagination,
+            workflow_native_protocol::client::SortOrder::Asc,
+            client::event_key,
+        );
+        if input.resolve_data.is_none() {
+            page.data.iter_mut().for_each(Event::strip_data);
+        }
+        EventsPage {
+            data: page.data,
+            cursor: page.cursor,
+            has_more: page.has_more,
+            snapshot: Some(snapshot),
+            max_events: None,
+        }
+    }
+
+    /// Releases the hooks and waits of a run that ended, freeing its tokens.
+    fn release_run_resources(&mut self, run_id: &RunId) {
+        let released: Vec<HookId> = self
+            .hooks
+            .iter()
+            .filter(|(_, hook)| hook.run_id == *run_id)
+            .map(|(hook_id, _)| hook_id.clone())
+            .collect();
+        for hook_id in released {
+            if let Some(hook) = self.hooks.remove(&hook_id)
+                && self.token_owners.get(&hook.token) == Some(&hook_id)
+            {
+                self.token_owners.remove(&hook.token);
+            }
+        }
+        self.waits.retain(|_, wait| wait.run_id != *run_id);
+    }
+
+    /// The next event's ID and time: an in-band write's `occurredAt`, or
+    /// the clock.
+    fn position(
+        &self,
+        run_id: &RunId,
+        at: Option<Timestamp>,
+        now: Timestamp,
+    ) -> (EventId, Timestamp) {
+        let committed = self
+            .events_for(run_id)
+            .filter_map(|event| event.event_id.slot())
+            .max()
+            .unwrap_or(0);
+        (EventId::for_slot(committed + 1), at.unwrap_or(now))
+    }
+
+    fn events_for<'a>(&'a self, run_id: &'a RunId) -> impl Iterator<Item = &'a Event> + 'a {
+        self.events
+            .iter()
+            .filter(move |event| event.run_id == *run_id)
+    }
+
+    fn read_seq_in_band(&self, run_id: &RunId) -> u64 {
+        self.seq_in_band
+            .get(run_id)
+            .copied()
+            .unwrap_or(IN_BAND_SEQ_AT_RUN_CREATION)
+    }
+}
+
+/// What a write appended and touched.
+#[derive(Default)]
+struct Written {
+    /// The appended event, or `None` for a run_started of a running run.
+    event: Option<Event>,
+    run: Option<Run>,
+    step: Option<Step>,
+    hook: Option<Hook>,
+    wait: Option<Wait>,
+    step_created: bool,
+    max_events: Option<u32>,
+}
+
+/// The entities one event changed.
+#[derive(Default)]
+struct Applied {
+    run: Option<Run>,
+    step: Option<Step>,
+    hook: Option<Hook>,
+    wait: Option<Wait>,
+}
+
+impl Applied {
+    fn run(run: Run) -> Self {
+        Self {
+            run: Some(run),
+            ..Self::default()
+        }
+    }
+
+    fn step(step: Step) -> Self {
+        Self {
+            step: Some(step),
+            ..Self::default()
+        }
+    }
+
+    fn hook(hook: Hook) -> Self {
+        Self {
+            hook: Some(hook),
+            ..Self::default()
+        }
+    }
+
+    fn wait(wait: Wait) -> Self {
+        Self {
+            wait: Some(wait),
+            ..Self::default()
+        }
+    }
+}
+
+/// An event of a run at a position, of no type yet.
+fn event(run_id: &RunId, (event_id, created_at): (EventId, Timestamp), spec_version: u32) -> Event {
+    Event {
+        run_id: run_id.clone(),
+        event_id,
+        kind: EventKind::Noop,
+        correlation_id: String::new(),
+        created_at,
+        occurred_at: None,
+        resume_id: None,
+        spec_version,
+        consumed_through: None,
+    }
+}
+
+fn result() -> EventResult {
+    EventResult {
+        event: event(&RunId::default(), (EventId::default(), Timestamp(0)), 0),
+        events: Vec::new(),
+        has_more: false,
+        run: None,
+        step: None,
+        hook: None,
+        wait: None,
+        step_created: false,
+        allocated: None,
+        max_events: None,
+        lock_handoffs: Vec::new(),
+        lock_tick: None,
+    }
+}
+
+fn new_step(
+    event: &Event,
+    step_name: &str,
+    input: Option<workflow_native_protocol::payload::Payload>,
+    at: Timestamp,
+) -> Step {
+    Step {
+        run_id: event.run_id.clone(),
+        step_id: StepId(event.correlation_id.clone()),
+        step_name: step_name.into(),
+        status: Status::Pending,
+        input,
+        output: None,
+        error: None,
+        attempt: 0,
+        spec_version: event.spec_version,
+        created_at: at,
+        updated_at: at,
+        started_at: None,
+        completed_at: None,
+        retry_after: None,
+    }
+}
+
+/// The resume context a hook copies off its run.
+fn resume_context(run: &Run) -> HookResumeContext {
+    let workflow_core_version = match run.execution_context.get("workflowCoreVersion") {
+        Some(JsonValue::String(version)) => version.clone(),
+        _ => String::new(),
+    };
+    HookResumeContext {
+        deployment_id: run.deployment_id.clone(),
+        workflow_name: run.workflow_name.clone(),
+        encryption_public_key: run.encryption_public_key.clone(),
+        run_spec_version: run.spec_version,
+        workflow_core_version,
+    }
+}
+
+fn wait_key(run_id: &RunId, correlation_id: &str) -> String {
+    format!("{run_id}:{correlation_id}")
+}

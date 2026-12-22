@@ -5,10 +5,13 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use ciborium::value::Value;
-use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta, QueuePayload};
+use workflow_native_core::protocol::queue::{
+    HealthCheckPayload, LockTickPayload, QueueHandlerResult, QueueMeta, QueuePayload,
+    WorkflowInvokePayload, queue_workflow_name,
+};
 use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_world_vercel::queue::Envelope;
 
+use super::cbor_x::{self, field, normalize, set_field, take_field};
 use super::{get, int, map, same};
 use crate::Error;
 use crate::world::BoundExecutor;
@@ -52,6 +55,139 @@ pub(crate) fn encode_message(message: &QueuePayload, queue_name: &str) -> serde_
     get(&value, "payload")
         .cloned()
         .map_or(serde_json::Value::Null, message_json)
+}
+
+/// A message body: its payload, the queue it was sent to, and the
+/// deployment it was addressed to when the sender named one.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Envelope {
+    /// The payload.
+    pub(crate) payload: QueuePayload,
+    /// The queue the message was sent to.
+    pub(crate) queue_name: String,
+    /// The deployment the sender addressed it to.
+    pub(crate) deployment_id: Option<String>,
+}
+
+impl Envelope {
+    /// Encodes the envelope as the SDK's CBOR transport does.
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let payload = payload_value(&self.payload);
+        let mut entries = vec![
+            ("payload", payload),
+            ("queueName", Value::Text(self.queue_name.clone())),
+        ];
+        if let Some(deployment) = &self.deployment_id {
+            entries.push(("deploymentId", Value::Text(deployment.clone())));
+        }
+        let mut out = Vec::new();
+        cbor_x::encode(&map(entries), &mut out);
+        out
+    }
+
+    /// Decodes a message body: CBOR, else JSON.
+    pub(crate) fn decode(body: &[u8]) -> Result<Envelope, String> {
+        let value = match cbor_x::decode(body) {
+            Ok(value) if value.is_map() => value,
+            _ => serde_json::from_slice(body)
+                .map(cbor_x::from_json)
+                .map_err(|error| format!("message body is neither CBOR nor JSON: {error}"))?,
+        };
+        let mut value = value;
+        let queue_name = take_field(&mut value, "queueName")
+            .and_then(|name| name.into_text().ok())
+            .ok_or("message has no queueName")?;
+        let deployment_id = take_field(&mut value, "deploymentId")
+            .and_then(|deployment| deployment.into_text().ok())
+            .filter(|deployment| !deployment.is_empty());
+        let payload = normalize(take_field(&mut value, "payload").ok_or("message has no payload")?);
+        let payload = if field(&payload, "__healthCheck") == Some(&Value::Bool(true)) {
+            let text = |name| {
+                field(&payload, name)
+                    .and_then(Value::as_text)
+                    .map(str::to_owned)
+            };
+            QueuePayload::HealthCheck(HealthCheckPayload {
+                correlation_id: text("correlationId").ok_or("health check has no correlationId")?,
+                probe_run_id: text("probeRunId").or_else(|| text("runId")),
+                ..HealthCheckPayload::default()
+            })
+        } else if field(&payload, "__lockTick") == Some(&Value::Bool(true)) {
+            let tick: LockTickPayload = payload
+                .deserialized()
+                .map_err(|error| format!("invalid lock tick: {error}"))?;
+            QueuePayload::LockTick(tick)
+        } else {
+            if queue_workflow_name(&queue_name).is_none() {
+                return Err(format!("{queue_name} is not a workflow's queue"));
+            }
+            QueuePayload::Invoke(Box::new(invoke_message(payload)?))
+        };
+        Ok(Envelope {
+            payload,
+            queue_name,
+            deployment_id,
+        })
+    }
+}
+
+/// The payload of a message, as the SDK's CBOR transport writes it.
+fn payload_value(payload: &QueuePayload) -> Value {
+    let mut value = Value::serialized(payload).unwrap_or(Value::Map(Vec::new()));
+    if let Some(hook) = value
+        .as_map_mut()
+        .and_then(|entries| {
+            entries
+                .iter_mut()
+                .find(|(key, _)| key.as_text() == Some("runInput"))
+        })
+        .and_then(|(_, input)| input.as_map_mut())
+        .and_then(|entries| {
+            entries
+                .iter_mut()
+                .find(|(key, _)| key.as_text() == Some("startHook"))
+        })
+        .map(|(_, hook)| hook)
+        && let Some(until) = field(hook, "tokenRetentionUntil")
+            .and_then(Value::as_integer)
+            .and_then(|until| i64::try_from(until).ok())
+    {
+        set_field(hook, "tokenRetentionUntil", cbor_x::date(until));
+    }
+    tag_bytes(&mut value);
+    value
+}
+
+/// Reads a run's message.
+fn invoke_message(mut payload: Value) -> Result<WorkflowInvokePayload, String> {
+    let run_id = field(&payload, "runId")
+        .and_then(Value::as_text)
+        .map(str::to_owned)
+        .ok_or("message has no runId")?;
+    if let Some(mut context) = take_field(&mut payload, "runContext") {
+        if field(&context, "rootRunId").is_none() {
+            set_field(&mut context, "rootRunId", Value::Text(run_id));
+        }
+        set_field(&mut payload, "runContext", context);
+    }
+    if field(&payload, "recovery") != Some(&Value::Bool(true)) {
+        take_field(&mut payload, "recovery");
+    }
+    payload
+        .deserialized()
+        .map_err(|error| format!("invalid workflow message: {error}"))
+}
+
+/// Tags byte strings as `cbor-x` writes a `Uint8Array`: tag 64.
+fn tag_bytes(value: &mut Value) {
+    match value {
+        Value::Bytes(bytes) => {
+            *value = Value::Tag(64, Box::new(Value::Bytes(std::mem::take(bytes))));
+        }
+        Value::Array(items) => items.iter_mut().for_each(tag_bytes),
+        Value::Map(entries) => entries.iter_mut().for_each(|(_, item)| tag_bytes(item)),
+        _ => {}
+    }
 }
 
 /// The value of a map's field.

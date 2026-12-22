@@ -319,10 +319,10 @@ with `unimplemented`.
 
 ### Vercel's World
 
-`crates/world-vercel` answers World calls against Vercel's World over HTTP,
-without the SDK: it is a sans-IO port of `@workflow/world-vercel`'s client.
-An `Operation` builds each request and reads each response, and the host
-sends them, sleeping when the operation asks. It maps calls and errors as
+The Rust SDK's `vercel` feature answers World calls against Vercel's World
+over HTTP, without the SDK: it ports `@workflow/world-vercel`'s client,
+sending each request and waiting out its retries as the client does. It
+maps calls and errors as
 the SDK's World interface above does, and speaks the World's wire:
 
 - `runs.get` is `GET /v2/runs/<id>` in CBOR. Event calls go through

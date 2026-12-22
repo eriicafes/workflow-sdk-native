@@ -20,6 +20,7 @@ use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::world::world_error;
 
+pub(crate) mod cbor_x;
 pub(crate) mod delivery;
 
 #[cfg(all(test, feature = "server", feature = "remote"))]
@@ -769,6 +770,29 @@ pub(crate) fn parse_iso(text: &str) -> Option<i64> {
     let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
         - offset * 60;
     Some(seconds * 1000 + millis)
+}
+
+/// Parses an HTTP date such as `Sun, 06 Nov 1994 08:49:37 GMT` to Unix
+/// milliseconds.
+#[cfg(feature = "vercel")]
+pub(crate) fn parse_http_date(text: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (_, rest) = text.split_once(", ")?;
+    let mut parts = rest.split(' ');
+    let day = number(parts.next()?)?;
+    let month_name = parts.next()?;
+    let month = MONTHS.iter().position(|m| *m == month_name)? as i64 + 1;
+    let year = number(parts.next()?)?;
+    let mut clock = parts.next()?.split(':');
+    let hour = number(clock.next()?)?;
+    let minute = number(clock.next()?)?;
+    let second = number(clock.next()?)?;
+    if parts.next()? != "GMT" || parts.next().is_some() {
+        return None;
+    }
+    Some((days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second) * 1000)
 }
 
 /// Formats Unix milliseconds as `Date.prototype.toISOString` does:

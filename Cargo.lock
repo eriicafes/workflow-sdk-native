@@ -1965,7 +1965,6 @@ dependencies = [
  "serde_json",
  "workflow-native-core",
  "workflow-native-protocol",
- "workflow-native-world-sim",
 ]
 
 [[package]]
@@ -1987,40 +1986,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "workflow-native-world-local"
-version = "0.0.0"
-dependencies = [
- "base64 0.22.1",
- "rusqlite",
- "serde",
- "serde_json",
- "workflow-native-protocol",
-]
-
-[[package]]
-name = "workflow-native-world-sim"
-version = "0.0.0"
-dependencies = [
- "serde",
- "serde_json",
- "workflow-native-core",
- "workflow-native-protocol",
-]
-
-[[package]]
-name = "workflow-native-world-vercel"
-version = "0.0.0"
-dependencies = [
- "ciborium",
- "hex",
- "hkdf",
- "serde",
- "serde_json",
- "sha2",
- "workflow-native-protocol",
-]
-
-[[package]]
 name = "workflow-sdk-rs"
 version = "0.0.0"
 dependencies = [
@@ -2032,6 +1997,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "hex",
+ "hkdf",
  "http",
  "linkme",
  "opentelemetry",
@@ -2040,14 +2006,12 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "workflow-native-core",
  "workflow-native-protocol",
- "workflow-native-world-local",
- "workflow-native-world-sim",
- "workflow-native-world-vercel",
  "workflow-sdk-rs",
  "workflow-sdk-rs-macros",
 ]

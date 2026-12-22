@@ -7,6 +7,8 @@
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
 
+mod sim_world;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,20 +17,19 @@ use workflow_native_core::protocol::world::{EventsGetInput, RunsGetInput};
 use bytes::Bytes;
 use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
+use sim_world::SimWorld;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use workflow::vercel::{Options, QueueHandler, VercelWorld};
 use workflow::{Client, Registry, step, workflow};
 use workflow_native_core::protocol::event::{EventType, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::{HealthCheckPayload, QueuePayload};
+use workflow_native_core::protocol::queue::HealthCheckPayload;
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldErrorCode,
     WorldResult,
 };
-use workflow_native_world_sim::SimWorld;
-use workflow_native_world_vercel::queue::Envelope;
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {
@@ -102,10 +103,7 @@ async fn steps_run_and_join() {
     let id = run.id().to_owned();
     assert!(id.starts_with("wrun_"), "{id}");
     // Its region is in its ID, as the Workflow SDK mints run IDs on Vercel.
-    assert_eq!(
-        workflow_native_world_vercel::run_id::region_of(&id),
-        Some("cdg1")
-    );
+    assert_eq!(region_of(&id), Some("cdg1"));
     // Its payloads are encrypted with the run's key.
     let stored = fake.run(&id);
     assert!(!stored.encryption_public_key.is_empty());
@@ -129,20 +127,14 @@ async fn the_latest_deployment_is_resolved_by_vercels_api() {
 async fn runs_started_in_a_region_are_tagged_with_it() {
     let fake = Fake::start().await;
     let run = fake.client.start(sum, (1, 1)).region("iad1").await.unwrap();
-    assert_eq!(
-        workflow_native_world_vercel::run_id::region_of(run.id()),
-        Some("iad1")
-    );
+    assert_eq!(region_of(run.id()), Some("iad1"));
     let unknown = fake
         .client
         .start(sum, (1, 1))
         .region("nowhere")
         .await
         .unwrap();
-    assert_eq!(
-        workflow_native_world_vercel::run_id::region_of(unknown.id()),
-        Some("cdg1")
-    );
+    assert_eq!(region_of(unknown.id()), Some("cdg1"));
     timeout(run.result()).await.unwrap();
     timeout(unknown.result()).await.unwrap();
     fake.settle().await;
@@ -164,10 +156,7 @@ async fn remote_worlds_ask_their_server_for_regional_run_ids() {
     .await
     .unwrap();
     let id = remote.create_run_id("iad1").await.unwrap();
-    assert_eq!(
-        workflow_native_world_vercel::run_id::region_of(&id),
-        Some("iad1")
-    );
+    assert_eq!(region_of(&id), Some("iad1"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -248,13 +237,23 @@ async fn health_checks_answer_on_their_stream() {
         correlation_id: "hc_1".into(),
         ..HealthCheckPayload::default()
     };
-    let envelope = Envelope {
-        payload: QueuePayload::HealthCheck(check.clone()),
-        queue_name: "__wkf_workflow_health".into(),
-        deployment_id: None,
-    };
+    let mut body = Vec::new();
+    ciborium::ser::into_writer(
+        &map(vec![
+            (
+                "payload",
+                map(vec![
+                    ("__healthCheck", Value::Bool(true)),
+                    ("correlationId", Value::Text(check.correlation_id.clone())),
+                ]),
+            ),
+            ("queueName", Value::Text("__wkf_workflow_health".into())),
+        ]),
+        &mut body,
+    )
+    .unwrap();
     fake.state
-        .enqueue("__wkf_workflow_health", envelope.encode(), None, None, 0);
+        .enqueue("__wkf_workflow_health", body, None, None, 0);
     let stream = timeout(async {
         loop {
             if let Some(stream) = fake.stream(&check.stream_run_id(), &check.stream_name())
@@ -885,7 +884,12 @@ fn send(state: &State, topic: &str, request: &HttpRequest) -> HttpResponse {
     {
         state.problem(format!("a send to {topic} is not authorized"));
     }
-    if Envelope::decode(&request.body).is_err() {
+    let message = ciborium::de::from_reader::<Value, _>(request.body.as_slice());
+    let sent = message.is_ok_and(|message| {
+        field(&message, "queueName").is_some_and(Value::is_text)
+            && field(&message, "payload").is_some_and(Value::is_map)
+    });
+    if !sent {
         state.problem(format!("a send to {topic} does not decode"));
     }
     let id = state.enqueue(
@@ -1152,6 +1156,15 @@ fn map(entries: Vec<(&str, Value)>) -> Value {
     )
 }
 
+/// Reads a field of a map.
+fn field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
+    value
+        .as_map()?
+        .iter()
+        .find(|(key, _)| key.as_text() == Some(name))
+        .map(|(_, item)| item)
+}
+
 fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
@@ -1188,4 +1201,26 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The region a run ID is tagged with, as Vercel's World tags it: the
+/// region ID in the bits after the ULID's time, of a ULID whose top bit is
+/// set.
+fn region_of(run_id: &str) -> Option<&'static str> {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let ulid = run_id.strip_prefix("wrun_")?;
+    let mut value: u128 = 0;
+    for byte in ulid.bytes() {
+        let digit = ALPHABET.iter().position(|known| *known == byte)? as u128;
+        value = (value << 5) | digit;
+    }
+    let bytes = value.to_be_bytes();
+    if bytes[0] & 0x80 == 0 {
+        return None;
+    }
+    match (bytes[6] & 0xfc) >> 2 {
+        1 => Some("iad1"),
+        9 => Some("cdg1"),
+        _ => None,
+    }
 }

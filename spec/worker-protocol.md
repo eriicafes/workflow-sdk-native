@@ -92,21 +92,6 @@ functions from a module with no imports. One session holds one delivery:
   encoding the next, not the crossing, which takes nanoseconds, so batching
   them would save nothing.
 
-Built with the `world-sim` feature, both also serve the reference World,
-world-sim (`crates/world-sim`), so a host can run deliveries end to end
-without a World of its own. The header declares these under
-`WFN_WORLD_SIM`; production builds leave them out.
-
-| Call | Does |
-|---|---|
-| `wfn_world_sim_new(format)` | Creates an empty World, in a format as for `wfn_delivery_new`. |
-| `wfn_world_sim_call(world, now, input, len)` | Answers a `WorldCall` made at `now` (Unix milliseconds) with `{"ok": WorldResult}` or `{"err": WorldError}`. |
-| `wfn_world_sim_output(world)`, `wfn_world_sim_output_len(world)` | The output of the last call. |
-| `wfn_world_sim_free(world)` | Frees the World. |
-
-Their statuses are the session's. A panic in world-sim returns 4 and empties
-the World.
-
 ## Activations and commands
 
 An activation holds jobs in event-log order. The SDK applies them one at a
@@ -959,9 +944,8 @@ reads, and, as there, an unset capability is unsupported:
 | `maxQueueDelay` | Not the SDK's: how far ahead the queue takes a message, so later timers go in hops (see Waits). |
 
 A host declares its World's: the JavaScript package reads a Workflow SDK
-World's with `capabilities`, `SimWorld::capabilities` gives world-sim's
-(the in-band fence, no batches), and `workflow_native_world_vercel::capabilities`
-gives Vercel's. The SDK's other capabilities govern what the core doesn't
+World's with `capabilities`, and the Rust SDK's Worlds declare their own
+(Vercel's through `workflow::vercel::VercelWorld`). The SDK's other capabilities govern what the core doesn't
 do: `start()` with a hook, rate limit and lock admission at `start()`,
 run-ahead (`batchOutcomeBarrier`, `consumedThrough`), rate events in
 batches, and the queue's concurrency.
@@ -1014,7 +998,7 @@ tools read their absence as not measured.
 
 ## Open questions
 
-- **Vercel's World against the live service.** `crates/world-vercel` is
-  checked against the SDK's client code and its encoding, not against
+- **Vercel's World against the live service.** The Rust SDK's Vercel World
+  is checked against the SDK's client code and its encoding, not against
   Vercel's servers. Its WebSocket writes, preloads and the run key fetch
   are not ported.

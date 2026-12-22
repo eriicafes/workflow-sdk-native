@@ -13,18 +13,12 @@
 //!    `done`.
 //! 4. `wfn_delivery_free` frees the session.
 //!
-//! With the `world-sim` feature, `wfn_world_sim_*` also serve the reference
-//! World, world-sim, for hosts testing deliveries without a World of their
-//! own. Production builds leave it out.
-//!
 //! Every call returns a status: 0 when it succeeded, and otherwise the
 //! output holds the error as UTF-8 text. Input buffers stay the caller's; the
 //! output belongs to the session and stays valid until its next call. Every
 //! exported symbol starts with `wfn_`.
 
 pub mod session;
-#[cfg(feature = "world-sim")]
-pub mod world_sim;
 
 use std::slice;
 
@@ -183,92 +177,6 @@ pub unsafe extern "C" fn wfn_delivery_free(session: *mut Session) {
         // SAFETY: the session came from `Box::into_raw` in
         // `wfn_delivery_new` and the caller does not use it again.
         drop(unsafe { Box::from_raw(session) });
-    }
-}
-
-/// Creates a world-sim World whose messages are encoded in `format`, as for
-/// `wfn_delivery_new`. Returns null for another format. Free it with
-/// `wfn_world_sim_free`.
-#[cfg(feature = "world-sim")]
-#[unsafe(no_mangle)]
-pub extern "C" fn wfn_world_sim_new(format: u32) -> *mut world_sim::WorldSim {
-    match Format::from_code(format) {
-        Some(format) => Box::into_raw(Box::new(world_sim::WorldSim::new(format))),
-        None => std::ptr::null_mut(),
-    }
-}
-
-/// Answers the encoded `WorldCall` at `input`, `len` bytes long, made when
-/// the World's clock reads `now`, in Unix milliseconds, and writes
-/// `{"ok": WorldResult}` or `{"err": WorldError}` to the output.
-///
-/// # Safety
-///
-/// `world` is null or a live World from `wfn_world_sim_new`, used by one
-/// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-#[cfg(feature = "world-sim")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_world_sim_call(
-    world: *mut world_sim::WorldSim,
-    now: i64,
-    input: *const u8,
-    len: usize,
-) -> WfnStatus {
-    // SAFETY: the caller passes a live World or null.
-    let Some(world) = (unsafe { world.as_mut() }) else {
-        return Status::Misuse as WfnStatus;
-    };
-    // SAFETY: the caller passes `len` readable bytes at `input`.
-    match unsafe { bytes(input, len) } {
-        Some(bytes) => world.call(now, bytes) as WfnStatus,
-        None => Status::Misuse as WfnStatus,
-    }
-}
-
-/// Returns the start of the output of the World's last call. It stays valid
-/// until the World's next call or `wfn_world_sim_free`.
-///
-/// # Safety
-///
-/// `world` is null or a live World from `wfn_world_sim_new`.
-#[cfg(feature = "world-sim")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_world_sim_output(world: *const world_sim::WorldSim) -> *const u8 {
-    // SAFETY: the caller passes a live World or null.
-    match unsafe { world.as_ref() } {
-        Some(world) => world.output().as_ptr(),
-        None => std::ptr::null(),
-    }
-}
-
-/// Returns the length in bytes of the output of the World's last call.
-///
-/// # Safety
-///
-/// `world` is null or a live World from `wfn_world_sim_new`.
-#[cfg(feature = "world-sim")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_world_sim_output_len(world: *const world_sim::WorldSim) -> usize {
-    // SAFETY: the caller passes a live World or null.
-    match unsafe { world.as_ref() } {
-        Some(world) => world.output().len(),
-        None => 0,
-    }
-}
-
-/// Frees a world-sim World. Null is ignored.
-///
-/// # Safety
-///
-/// `world` is null or a live World from `wfn_world_sim_new`, not used again
-/// after this call.
-#[cfg(feature = "world-sim")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_world_sim_free(world: *mut world_sim::WorldSim) {
-    if !world.is_null() {
-        // SAFETY: the World came from `Box::into_raw` in `wfn_world_sim_new`
-        // and the caller does not use it again.
-        drop(unsafe { Box::from_raw(world) });
     }
 }
 
