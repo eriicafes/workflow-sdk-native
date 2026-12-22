@@ -151,13 +151,43 @@ async fn parent(values: Vec<u32>) -> Result<(u32, Vec<String>), workflow::Error>
 
 #[workflow]
 async fn hooked_children() -> Result<String, workflow::Error> {
-    let first = workflow::start(sum, (1, 1)).hook("child:1").await?;
-    // The token is held, so the second start is refused without a retry.
+    let first = workflow::start(held, ()).hook("child:1").await?;
+    // The running child holds the token, so the second start is refused
+    // without a retry.
     match workflow::start(sum, (2, 2)).hook("child:1").await {
         Ok(_) => Err(workflow::Error::new("the token was claimed twice")),
         Err(error) => {
+            release("release:child:1".to_owned()).await?;
             first.result().await?;
             Ok(error.name().to_owned())
+        }
+    }
+}
+
+/// Runs until its release hook is resumed, so it holds its start hook's
+/// token until then.
+#[workflow]
+async fn held() -> Result<(), workflow::Error> {
+    workflow::create_hook_with::<bool>(workflow::HookOptions {
+        token: Some("release:child:1".to_owned()),
+        ..Default::default()
+    })
+    .await?;
+    Ok(())
+}
+
+/// Resumes the hook `token`, waiting for its workflow to create it.
+#[step]
+async fn release(token: String) -> Result<(), workflow::Error> {
+    let mut attempts = 0;
+    loop {
+        match workflow::resume_hook(&token, &true).await {
+            Ok(()) => return Ok(()),
+            Err(error) if attempts == 250 => return Err(error),
+            Err(_) => {
+                attempts += 1;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         }
     }
 }
