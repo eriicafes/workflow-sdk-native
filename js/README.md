@@ -27,10 +27,9 @@ running.
 
 ## Vercel build steps
 
-`@workflow/native/vercel/go` builds a [go-workflow](https://github.com/eriicafes/go-workflow)
-app's Vercel functions. `withWorkflow` appends go-workflow's `workflow vercel`
-build to the build command of a `vercel.ts` config, keeping the rest of the
-config:
+`@workflow/native/vercel/go` and `@workflow/native/vercel/rust` build a
+native SDK app's Vercel functions. `withWorkflow` appends the build to the
+build command of a `vercel.ts` config, keeping the rest of the config:
 
 ```ts
 // vercel.ts
@@ -42,24 +41,28 @@ export const config = withWorkflow(
 );
 ```
 
-The build command becomes `pnpm build && <the step>`, which runs
-go-workflow's `workflow vercel` command with `go tool` when the module's
-`go.mod` lists it as a tool, and otherwise with `go run`, at the version
-`go.mod` requires or from the module it replaces go-workflow with, so the
-project installs nothing else. Without a `buildCommand`, the step follows the project's `build` script,
-run with the package manager its lockfile names, or runs on its own when there
-is none.
+The build command becomes `pnpm build && <the step>`. Without a
+`buildCommand`, the step follows the project's `build` script, run with the
+package manager its lockfile names, or runs on its own when there is none.
 
 After the app's build, the step writes two functions into the deployment's
 Build Output API directory, `.next/output` when the Next.js adapter wrote one
 and `.vercel/output` otherwise: `/.well-known/workflow/v1/flow`, the Vercel
-Queues consumer that executes the workflows and steps marked with
-`//workflow:` directives, and `/.well-known/workflow/v1/webhook/[token]`,
-which resumes webhooks. `withWorkflow` also adds the rewrite of
-`/.well-known/workflow/v1/webhook/:token` to the webhook function
-(`WEBHOOK_REWRITE`) before the config's own rewrites, which Vercel applies
-whatever the framework; a config with legacy `routes` gets the same route
-first instead.
+Queues consumer that executes the app's workflows and steps, and
+`/.well-known/workflow/v1/webhook/[token]`, which resumes webhooks. It writes
+`config.json` there when the app's build wrote none. `withWorkflow` also adds
+the rewrite of `/.well-known/workflow/v1/webhook/:token` to the webhook
+function (`WEBHOOK_REWRITE`) before the config's own rewrites, which Vercel
+applies whatever the framework; a config with legacy `routes` gets the same
+route first instead.
+
+### Go
+
+The Go step runs go-workflow's `workflow vercel` command with `go tool` when
+the module's `go.mod` lists it as a tool, and otherwise with `go run`, at the
+version `go.mod` requires or from the module it replaces go-workflow with, so
+the project installs nothing else. The flow function executes the functions
+marked with `//workflow:` directives.
 
 | Option | Meaning |
 | --- | --- |
@@ -68,3 +71,39 @@ first instead.
 | `output` | The Build Output API directory, relative to the project. |
 | `maxDuration` | The flow function's `maxDuration`, in seconds or `"max"`, the default. |
 | `tags` | The build tags of the functions. |
+
+### Rust
+
+```ts
+// vercel.ts
+import { withWorkflow } from "@workflow/native/vercel/rust";
+
+export const config = withWorkflow({}, { packages: ["orders", "shipping"] });
+```
+
+The Rust step runs `build` from this package with Node. The flow function
+executes the `#[workflow]` and `#[step]` functions that are linked into it:
+those of the library crates of `packages`, the root package by default, and
+those of every crate their code uses. Rust links a dependency only when code
+names it, so a crate that is only listed in `Cargo.toml` is left out with its
+workflows; list it in `packages`. Workflows in a binary, such as
+`src/main.rs`, are never linked. The functions are the binaries of a crate
+the step writes in the Cargo target directory, which depends on the packages,
+on the Rust SDK at the version and source the
+project's lockfile resolves, and on `vercel_runtime`, which serves them on
+Vercel's `executable` runtime, so the project's own files stay as they are.
+The crate builds with a copy of the project's `Cargo.lock` and the release
+profile; the workspace's `[patch]` and `[profile]` tables don't apply to it.
+
+The functions run on `x86_64-unknown-linux-gnu`, as Vercel's builds do. On
+another host the step builds with `cargo zigbuild` when cargo-zigbuild is
+installed, and fails otherwise. When the build machine has no cargo, the step
+installs Rust with rustup, as Vercel's own Rust builder does.
+
+| Option | Meaning |
+| --- | --- |
+| `packages` | The packages whose libraries hold the workflows and steps: workspace members, or packages the project depends on. Default: the workspace's root package. |
+| `features` | The features to build the packages with: a feature of every package, or `package/feature` for one. |
+| `dir` | The directory of the Cargo project, relative to the project. Default `.`. |
+| `output` | The Build Output API directory, relative to the project. |
+| `maxDuration` | The flow function's `maxDuration`, in seconds or `"max"`, the default. |

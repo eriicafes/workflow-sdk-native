@@ -1,14 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join, posix } from "node:path";
+import { posix } from "node:path";
+import { shellQuote, withBuildStep } from "../shared.mjs";
+
+export { defaultBuildCommand, WEBHOOK_REWRITE } from "../shared.mjs";
 
 /** The go-workflow module, whose `cmd/workflow` command the build step runs. */
 export const MODULE = "github.com/eriicafes/go-workflow";
-
-/** The rewrite of the Workflow SDK's webhook route to the webhook function. */
-export const WEBHOOK_REWRITE = {
-  source: "/.well-known/workflow/v1/webhook/:token",
-  destination: "/.well-known/workflow/v1/webhook/[token]",
-};
 
 /**
  * Returns config with the go-workflow build step appended to its build
@@ -22,12 +18,7 @@ export const WEBHOOK_REWRITE = {
  * @param {import("./index.d.ts").WorkflowOptions} [options]
  */
 export function withWorkflow(config = {}, options = {}) {
-  const step = buildStep(options);
-  const build = config.buildCommand ?? defaultBuildCommand(process.cwd());
-  const routing = config.routes
-    ? { routes: [{ src: "^/\\.well-known/workflow/v1/webhook/([^/]+)$", dest: WEBHOOK_REWRITE.destination }, ...config.routes] }
-    : { rewrites: [WEBHOOK_REWRITE, ...(config.rewrites ?? [])] };
-  return { ...config, ...routing, buildCommand: build ? `${build} && ${step}` : step };
+  return withBuildStep(config, buildStep(options));
 }
 
 /**
@@ -54,26 +45,4 @@ export function buildStep(options = {}) {
     `if ${sh(...go, "tool", "-n", command)} >/dev/null 2>&1; then ${sh(...go, "tool", command)} ${vercel}; ` +
     `else workflow=$(${sh(...go, "list", "-m", "-f", version, MODULE)}) && ${sh(...go, "run")} "$workflow" ${vercel}; fi`
   );
-}
-
-/**
- * Returns the command that runs the build script of the project in dir, or
- * undefined when it has none.
- *
- * @param {string} dir
- */
-export function defaultBuildCommand(dir) {
-  const path = join(dir, "package.json");
-  if (!existsSync(path)) return undefined;
-  const scripts = JSON.parse(readFileSync(path, "utf8")).scripts ?? {};
-  if (typeof scripts.build !== "string") return undefined;
-  const has = (name) => existsSync(join(dir, name));
-  if (has("pnpm-lock.yaml")) return "pnpm run build";
-  if (has("yarn.lock")) return "yarn run build";
-  if (has("bun.lock") || has("bun.lockb")) return "bun run build";
-  return "npm run build";
-}
-
-function shellQuote(arg) {
-  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
 }

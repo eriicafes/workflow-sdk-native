@@ -74,8 +74,11 @@ run of the Workflow SDK's e2e suite check the core from Go.
 - `js/vercel/`: the Vercel build steps of the native SDKs, exported from
   `@workflow/native` by language: `./vercel/go` holds `withWorkflow` for
   `vercel.ts`, which appends go-workflow's `workflow vercel` build to the
-  build command and adds the webhook's rewrite.
-  Their tests are `js/tests/vercel-*.test.mjs`.
+  build command and adds the webhook's rewrite, and `./vercel/rust` the
+  same for the Rust SDK, whose build itself is in JavaScript
+  (`vercel/rust/index.mjs`): it builds the functions as binaries of a crate
+  it writes under the Cargo target directory. `vercel/shared.mjs` holds what
+  both share. Their tests are `js/tests/vercel-*.test.mjs`.
 - `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/` and
   `js/`, where git ignores it; releases add it. JavaScript packages use
   pnpm.
