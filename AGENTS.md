@@ -68,6 +68,13 @@ run of the Workflow SDK's e2e suite check the core from Go.
   and the World adapter (`world.mjs`), which answers World calls with a
   Workflow SDK World, walking the shapes `js/scripts/shapes.mjs` generates.
   Its tests are in `js/tests/`.
+- `js/world-remote/`: `@workflow/world-remote`, the Workflow SDK World that
+  calls a World Remote server.
+- `js/vercel/`: the Vercel build steps of the native SDKs, exported from
+  `@workflow/native` by language: `./vercel/go` holds `withWorkflow` for
+  `vercel.ts`, which appends go-workflow's `workflow vercel` build to the
+  build command and adds the webhook's rewrite.
+  Their tests are `js/tests/vercel-*.test.mjs`.
 - `scripts/build-wasm.sh` builds the wasm module into `go/core/wasm/` and
   `js/`, where git ignores it; releases add it. JavaScript packages use
   pnpm.

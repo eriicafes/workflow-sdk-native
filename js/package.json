@@ -1,7 +1,7 @@
 {
   "name": "@workflow/native",
   "version": "0.0.0",
-  "description": "The Workflow SDK native core's WebAssembly module, its loader and the worker protocol's types.",
+  "description": "The Workflow SDK native core's WebAssembly module, its loader, the worker protocol's types, and the native SDKs' Vercel build steps.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -17,6 +17,10 @@
     "./world": {
       "types": "./world.d.ts",
       "default": "./world.mjs"
+    },
+    "./vercel/go": {
+      "types": "./vercel/go/index.d.ts",
+      "default": "./vercel/go/index.mjs"
     },
     "./core.wasm": "./core.wasm"
   },
@@ -37,13 +41,14 @@
     "world.mjs",
     "world.d.ts",
     "shapes.mjs",
+    "vercel/",
     "module/",
     "core.wasm",
     "README.md"
   ],
   "scripts": {
     "generate": "node scripts/typegen.mjs ../spec/schema/protocol.json protocol.d.ts && node scripts/shapes.mjs ../spec/schema/protocol.json shapes.mjs",
-    "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts world.d.ts",
+    "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts world.d.ts vercel/go/index.d.ts",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
