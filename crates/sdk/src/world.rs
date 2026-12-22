@@ -93,6 +93,16 @@ pub trait World: Send + Sync + 'static {
         ))))
     }
 
+    /// Returns `id`, a run ID a run's creator derived, tagged with
+    /// `region` as the World tags the IDs it mints, or with its own region
+    /// when `region` is empty or not one. Tagging is deterministic, so a
+    /// child run's ID derived from its start step stays the same across
+    /// attempts. Worlds whose IDs carry no region return `id`.
+    fn tag_run_id(&self, id: String, region: &str) -> String {
+        let _ = region;
+        id
+    }
+
     /// The World's runs.
     fn runs(&self) -> &dyn Runs;
 
@@ -158,6 +168,10 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn create_run_id<'a>(&'a self, region: &'a str) -> BoxFuture<'a, Result<String, WorldError>> {
         (**self).create_run_id(region)
+    }
+
+    fn tag_run_id(&self, id: String, region: &str) -> String {
+        (**self).tag_run_id(id, region)
     }
 
     fn runs(&self) -> &dyn Runs {

@@ -101,7 +101,11 @@ impl Runners {
                 "workflow::Runners needs workflow code, which a build with the `client` feature leaves out"
             );
         }
-        Self::default()
+        let mut runners = Self::default();
+        for entry in crate::children::STEPS {
+            runners.add_step(entry);
+        }
+        runners
     }
 
     /// Returns every workflow and step linked into the binary.

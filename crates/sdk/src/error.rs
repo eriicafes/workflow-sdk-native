@@ -67,6 +67,12 @@ impl Error {
         }
     }
 
+    /// Marks the error as one that fails its step without a retry.
+    pub(crate) fn into_fatal(mut self) -> Self {
+        self.fatal = true;
+        self
+    }
+
     /// Sets the error's cause.
     pub fn with_cause(mut self, cause: Error) -> Self {
         self.cause = Some(Box::new(cause));

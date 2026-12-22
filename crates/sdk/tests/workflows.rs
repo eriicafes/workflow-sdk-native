@@ -132,6 +132,57 @@ async fn guarded(key: String) -> Result<u64, workflow::Error> {
     .await
 }
 
+#[workflow]
+async fn parent(values: Vec<u32>) -> Result<(u32, Vec<String>), workflow::Error> {
+    let mut runs = Vec::new();
+    for value in values {
+        runs.push(workflow::start(sum, (value, value)).await?);
+    }
+    let ids = runs.iter().map(|run| run.id().to_owned()).collect();
+    runs[0].status().await?;
+    // Children awaited together are read together.
+    let totals = workflow::future::join_all(runs.iter().map(|run| run.result())).await;
+    let mut total = 0;
+    for result in totals {
+        total += result?;
+    }
+    Ok((total, ids))
+}
+
+#[workflow]
+async fn hooked_children() -> Result<String, workflow::Error> {
+    let first = workflow::start(sum, (1, 1)).hook("child:1").await?;
+    // The token is held, so the second start is refused without a retry.
+    match workflow::start(sum, (2, 2)).hook("child:1").await {
+        Ok(_) => Err(workflow::Error::new("the token was claimed twice")),
+        Err(error) => {
+            first.result().await?;
+            Ok(error.name().to_owned())
+        }
+    }
+}
+
+#[workflow]
+async fn failing_parent() -> Result<(), workflow::Error> {
+    let run = workflow::start(fails, ()).await?;
+    match run.result().await {
+        Ok(()) => Err(workflow::Error::new("the child did not fail")),
+        Err(error) => Err(workflow::Error::new(format!("child: {}", error.message()))),
+    }
+}
+
+#[step]
+async fn start_sum(value: u32) -> Result<String, workflow::Error> {
+    Ok(workflow::start(sum, (value, 0)).await?.id().to_owned())
+}
+
+#[workflow]
+async fn awaits_other_run(value: u32) -> Result<u32, workflow::Error> {
+    // A run started in a step is not this run's child: a step waits for it.
+    let id = start_sum(value).await?;
+    workflow::get_run::<u32>(id)?.result().await
+}
+
 fn worker() -> (TestWorld, Client) {
     let world = TestWorld::new(Runners::registered());
     let client = Client::new(world.clone());
@@ -212,6 +263,64 @@ async fn hooks_resume_workflows() {
         }
     }
     assert_eq!(run.result().await.unwrap(), "r1 approved=true by ada");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflows_start_and_await_child_runs() {
+    use workflow::world::{RunsGetInput, World};
+    use workflow_native_core::protocol::event::JsonValue;
+    use workflow_native_core::protocol::ids::RunId;
+
+    let (world, client) = worker();
+    let run = client.start(parent, vec![1, 2, 3]).await.unwrap();
+    let (total, ids) = run.result().await.unwrap();
+    // sum(v, v) is 4v + 3 for each child.
+    assert_eq!(total, 4 * 6 + 9);
+    for id in ids {
+        let child = world
+            .runs()
+            .get(RunsGetInput { run_id: RunId(id) })
+            .await
+            .unwrap();
+        assert_eq!(child.attributes["$parentRunId"], run.id());
+        assert_eq!(child.attributes["$rootRunId"], run.id());
+        assert_eq!(
+            child.execution_context.get("completionParentRunId"),
+            Some(&JsonValue::String(run.id().to_owned()))
+        );
+    }
+
+    // The parent replays to the same children.
+    let again = client.start(parent, vec![5]).await.unwrap();
+    assert_eq!(again.result().await.unwrap().0, 23);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn child_start_hooks_are_refused_once_taken() {
+    let (_world, client) = worker();
+    let run = client.start(hooked_children, ()).await.unwrap();
+    assert_eq!(run.result().await.unwrap(), "HookConflictError");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_child_fails_its_wait() {
+    let (_world, client) = worker();
+    let error = client
+        .start(failing_parent, ())
+        .await
+        .unwrap()
+        .result()
+        .await
+        .unwrap_err();
+    assert_eq!(error.message(), "child: the workflow failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflows_await_runs_they_did_not_start() {
+    let (_world, client) = worker();
+    let run = client.start(awaits_other_run, 4).await.unwrap();
+    // sum(4, 0) is 2 * 4 + 3.
+    assert_eq!(run.result().await.unwrap(), 11);
 }
 
 #[tokio::test(flavor = "multi_thread")]

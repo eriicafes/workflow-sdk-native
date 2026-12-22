@@ -30,14 +30,16 @@ use workflow_native_core::protocol::worker::{
 
 use crate::Error;
 use crate::registry::Runners;
+use crate::world::World;
 
 /// Runs workflow code for an activation and returns where it stopped.
 pub(crate) fn activate(
     runners: &Runners,
+    world: &Arc<dyn World>,
     delivery: &Arc<Mutex<Delivery>>,
     activation: Activation,
 ) -> WorkflowYield {
-    let replay = Rc::new(Replay::new(delivery.clone(), activation.run));
+    let replay = Rc::new(Replay::new(world.clone(), delivery.clone(), activation.run));
     let _current = Current::enter(replay.clone());
     let woken = Arc::new(Flag(AtomicBool::new(false)));
     let waker = Waker::from(woken.clone());
@@ -62,6 +64,7 @@ pub(crate) fn activate(
             woken.0.store(true, Ordering::SeqCst);
         } else {
             replay.apply(job);
+            replay.children_progress();
         }
         let Some(future) = root.as_mut() else {
             continue;
@@ -87,7 +90,7 @@ pub(crate) fn activate(
                         error: encoded(error),
                     };
                 }
-                Ok(Poll::Pending) => {}
+                Ok(Poll::Pending) => replay.children_before_wait(),
                 Err(panic) => {
                     let error = Error::new(panic_message(panic.as_ref()));
                     return WorkflowYield::Failed {
@@ -102,6 +105,9 @@ pub(crate) fn activate(
 
 /// The replay workflow code runs in.
 pub(crate) struct Replay {
+    /// The World the run belongs to, which the runs it starts are created
+    /// in.
+    pub(crate) world: Arc<dyn World>,
     delivery: Arc<Mutex<Delivery>>,
     pub(crate) run: RunInfo,
     /// The replay clock: the `at` of the last job applied.
@@ -113,9 +119,11 @@ pub(crate) struct Replay {
     /// The error that fails the run, set where workflow code cannot return
     /// one.
     failure: RefCell<Option<EncodedValue>>,
-    steps: RefCell<HashMap<StepId, Result<EncodedValue, EncodedValue>>>,
-    waits: RefCell<HashMap<WaitId, ()>>,
-    hooks: RefCell<HashMap<HookId, HookState>>,
+    pub(crate) steps: RefCell<HashMap<StepId, Result<EncodedValue, EncodedValue>>>,
+    pub(crate) waits: RefCell<HashMap<WaitId, ()>>,
+    pub(crate) hooks: RefCell<HashMap<HookId, HookState>>,
+    /// The run's waits for the children it started.
+    pub(crate) children: RefCell<crate::children::ChildRuns>,
     attributes: RefCell<HashMap<String, ()>>,
     rates: RefCell<HashMap<String, RateOutcome>>,
     locks: RefCell<HashMap<String, LockState>>,
@@ -167,11 +175,14 @@ pub(crate) enum Key {
     Attributes(String),
     Rate(String),
     Lock(String),
+    /// A wait for a child run.
+    Child(RunId),
 }
 
 impl Replay {
-    fn new(delivery: Arc<Mutex<Delivery>>, run: RunInfo) -> Self {
+    fn new(world: Arc<dyn World>, delivery: Arc<Mutex<Delivery>>, run: RunInfo) -> Self {
         Replay {
+            world,
             delivery,
             now: Cell::new(run.started_at),
             run,
@@ -181,6 +192,7 @@ impl Replay {
             steps: RefCell::default(),
             waits: RefCell::default(),
             hooks: RefCell::default(),
+            children: RefCell::default(),
             attributes: RefCell::default(),
             rates: RefCell::default(),
             locks: RefCell::default(),
@@ -330,8 +342,16 @@ impl Replay {
         result
     }
 
-    fn register(&self, key: Key, cx: &Context<'_>) {
+    pub(crate) fn register(&self, key: Key, cx: &Context<'_>) {
         self.wakers.borrow_mut().insert(key, cx.waker().clone());
+    }
+
+    /// Wakes the future that waits on `key`.
+    pub(crate) fn wake(&self, key: &Key) {
+        let waker = self.wakers.borrow_mut().remove(key);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     fn apply(&self, job: Job) {

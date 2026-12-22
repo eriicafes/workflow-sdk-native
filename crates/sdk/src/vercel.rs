@@ -913,6 +913,15 @@ impl World for VercelWorld {
         Box::pin(std::future::ready(Ok(id)))
     }
 
+    fn tag_run_id(&self, id: String, region: &str) -> String {
+        let region = run_id::region_id(region)
+            .or_else(|| run_id::region_id(&self.inner.options.region))
+            .unwrap_or(1);
+        id.strip_prefix("wrun_")
+            .and_then(|ulid| run_id::encode(ulid, region, run_id::CURRENT_VERSION))
+            .map_or(id.clone(), |tagged| format!("wrun_{tagged}"))
+    }
+
     crate::world::namespace_accessors!();
 }
 

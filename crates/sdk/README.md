@@ -52,6 +52,14 @@ let run = place_order
     .await?;
 ```
 
+In workflow code, `start` starts a child run in a step, so a replay gets
+the same run, and the child records `$parentRunId` and `$rootRunId`.
+Awaiting a child's `result()` suspends the run on one completion hook its
+children resume when they finish, as the Workflow SDK's parent does, so the
+wait holds no worker. A run the workflow did not start, from
+`workflow::get_run(id)`, is waited for by a step, and `status()` is read
+in one.
+
 Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`.

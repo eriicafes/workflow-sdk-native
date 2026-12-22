@@ -26,6 +26,7 @@ use workflow_native_core::protocol::world::{
 };
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
+use crate::children::{Lineage, PARENT_RUN_ID_ATTRIBUTE, ROOT_RUN_ID_ATTRIBUTE};
 use crate::registry::Workflow;
 use crate::runtime::now;
 use crate::world::{BoxFuture, HooksGetByTokenInput, World, world_error};
@@ -59,7 +60,21 @@ impl Client {
         Run {
             id: RunId(run_id.into()),
             world: self.world.clone(),
+            parent: None,
             _output: PhantomData,
+        }
+    }
+
+    /// Reports whether a run has finished. A run that cannot be found is
+    /// reported as finished.
+    pub(crate) async fn run_finished(&self, run_id: &str) -> Result<bool, Error> {
+        let input = RunsGetInput {
+            run_id: RunId(run_id.to_owned()),
+        };
+        match self.world.runs().get(input).await {
+            Ok(run) => Ok(!matches!(run.status, Status::Pending | Status::Running)),
+            Err(error) if error.code == WorldErrorCode::NotFound => Ok(true),
+            Err(error) => Err(world_failure(error)),
         }
     }
 
@@ -86,11 +101,28 @@ impl Client {
         text: String,
         options: StartOptions,
     ) -> Result<RunId, Error> {
-        if executor::in_workflow() {
-            return Err(Error::new(
-                "workflow::start is called in workflow code; start runs from a step",
-            ));
-        }
+        self.start_text_with(name, text, options, None).await
+    }
+
+    /// Starts a child run of the workflow `name` for the step of `lineage`.
+    pub(crate) async fn start_child_text(
+        &self,
+        name: &str,
+        text: String,
+        options: StartOptions,
+        lineage: Lineage,
+    ) -> Result<RunId, Error> {
+        self.start_text_with(name, text, options, Some(lineage))
+            .await
+    }
+
+    async fn start_text_with(
+        &self,
+        name: &str,
+        text: String,
+        options: StartOptions,
+        lineage: Option<Lineage>,
+    ) -> Result<RunId, Error> {
         let hook = options.hook.map(StartHook::settle).transpose()?;
         if hook.is_some() && self.world.capabilities().atomic_start_hook.is_none() {
             return Err(Error::new(
@@ -124,14 +156,20 @@ impl Client {
         if options.retention == Retention::None {
             attributes.insert(RETENTION_ATTRIBUTE.to_owned(), "0".to_owned());
         }
+        if let Some(lineage) = &lineage {
+            attributes.insert(PARENT_RUN_ID_ATTRIBUTE.to_owned(), lineage.parent.clone());
+            attributes.insert(ROOT_RUN_ID_ATTRIBUTE.to_owned(), lineage.root.clone());
+        }
         if !attributes.is_empty() && spec_version < SPEC_VERSION_ATTRIBUTES {
             return Err(invalid_start_options(format!(
                 "attributes and retention need spec version {SPEC_VERSION_ATTRIBUTES} or later, but the run would be stamped {spec_version}"
             )));
         }
-        // The retention is a reserved attribute the SDK sets.
-        let allow_reserved_attributes =
-            options.allow_reserved_attributes || options.retention == Retention::None;
+        // The retention and the lineage are reserved attributes the SDK
+        // sets.
+        let allow_reserved_attributes = options.allow_reserved_attributes
+            || options.retention == Retention::None
+            || lineage.is_some();
         let changes: Vec<_> = attributes
             .iter()
             .map(|(key, value)| AttributeChange {
@@ -141,12 +179,18 @@ impl Client {
             .collect();
         check_attribute_changes(&changes, allow_reserved_attributes)
             .map_err(|message| Error::named("AttributeValidationError", message))?;
-        let run_id = RunId(
-            self.world
-                .create_run_id(options.region.as_deref().unwrap_or(""))
-                .await
-                .map_err(world_failure)?,
-        );
+        let region = options.region.as_deref().unwrap_or("");
+        let run_id = match &lineage {
+            // Tagging is deterministic, so every attempt of the start step
+            // creates the same run.
+            Some(lineage) => RunId(self.world.tag_run_id(lineage.run_id.0.clone(), region)),
+            None => RunId(
+                self.world
+                    .create_run_id(region)
+                    .await
+                    .map_err(world_failure)?,
+            ),
+        };
         let deployment_id = start_deployment_id(&*self.world, options.deployment)
             .await
             .map_err(world_failure)?;
@@ -193,6 +237,12 @@ impl Client {
         if let Some(id) = options.replayed_from_run_id {
             execution_context.insert("replayedFromRunId".to_owned(), JsonValue::String(id));
         }
+        if let Some(lineage) = &lineage {
+            execution_context.insert(
+                "completionParentRunId".to_owned(),
+                JsonValue::String(lineage.parent.clone()),
+            );
+        }
         let data = RunCreatedData {
             workflow_name: name.to_owned(),
             input: wrap_compressed(&text, compression, encryption),
@@ -208,7 +258,16 @@ impl Client {
         };
         self.create_run(run_id.clone(), data, Some(spec_version))
             .await
-            .map_err(world_failure)?;
+            .map_err(|error| {
+                // A start hook's refusal is decided, and a retry of the
+                // start step cannot change it.
+                let decided = matches!(
+                    error.sentinel.as_str(),
+                    "hook_conflict" | "start_hook_rejected"
+                );
+                let error = world_failure(error);
+                if decided { error.into_fatal() } else { error }
+            })?;
         Ok(run_id)
     }
 
@@ -463,6 +522,8 @@ impl Client {
 pub struct Run<T> {
     id: RunId,
     world: Arc<dyn World>,
+    /// The run that started this one in workflow code.
+    parent: Option<RunId>,
     _output: PhantomData<fn() -> T>,
 }
 
@@ -471,9 +532,17 @@ impl<T> Clone for Run<T> {
         Run {
             id: self.id.clone(),
             world: self.world.clone(),
+            parent: self.parent.clone(),
             _output: PhantomData,
         }
     }
+}
+
+/// How a finished run ended: its output as devalue text, or the error it
+/// failed or was cancelled with.
+pub(crate) enum RunOutcome {
+    Completed(String),
+    Failed(Error),
 }
 
 /// Where a run is.
@@ -497,31 +566,69 @@ impl<T: DeserializeOwned> Run<T> {
         &self.id.0
     }
 
-    /// Reads the run's status.
+    /// Reads the run's status; in workflow code, in a step.
     pub async fn status(&self) -> Result<RunStatus, Error> {
-        Ok(status(&self.read().await?))
+        if executor::in_workflow() {
+            return crate::children::status(&self.id).await;
+        }
+        self.read_status().await
     }
 
     /// Waits for the run to end and returns its result: what the workflow
     /// returned, or the error it failed with.
+    ///
+    /// In workflow code, a run this run started is waited for on the run's
+    /// child-run completion hook, which every child resumes when it
+    /// finishes, so waiting holds no worker; a step then reads its outcome.
+    /// Any other run is waited for by a step.
     pub async fn result(&self) -> Result<T, Error> {
+        if executor::in_workflow() {
+            let current = executor::with_replay(|replay| replay.run.run_id.clone());
+            let child = self.parent.is_some() && self.parent == current;
+            let text = crate::children::wait(&self.id, child).await?;
+            return Ok(crate::devalue::from_str(&text)?);
+        }
+        match self.outcome().await? {
+            RunOutcome::Completed(text) => Ok(crate::devalue::from_str(&text)?),
+            RunOutcome::Failed(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn with_parent(mut self, parent: RunId) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+}
+
+impl<T> Run<T> {
+    pub(crate) async fn read_status(&self) -> Result<RunStatus, Error> {
+        Ok(status(&self.read().await?))
+    }
+
+    /// Waits for the run to end and returns how it ended.
+    pub(crate) async fn outcome(&self) -> Result<RunOutcome, Error> {
         let mut delay = Duration::from_millis(50);
         loop {
             match self.read().await {
                 Ok(run) => match status(&run) {
-                    RunStatus::Completed => return self.output(&run).await,
+                    RunStatus::Completed => {
+                        let text = self.open(run.output.as_ref(), &run).await?;
+                        return Ok(RunOutcome::Completed(
+                            text.unwrap_or_else(|| "-1".to_owned()),
+                        ));
+                    }
                     RunStatus::Failed => {
                         let text = self.open(run.error.as_ref(), &run).await?;
-                        return Err(match text {
+                        return Ok(RunOutcome::Failed(match text {
                             Some(text) => Error::from_devalue(&text),
                             None => Error::new(format!("run {} failed", self.id)),
-                        });
+                        }));
                     }
                     RunStatus::Cancelled => {
-                        return Err(Error::named(
+                        return Ok(RunOutcome::Failed(Error::named(
                             "WorkflowRunCancelledError",
                             format!("run {} was cancelled", self.id),
-                        ));
+                        )));
                     }
                     RunStatus::Pending | RunStatus::Running => {}
                 },
@@ -546,11 +653,6 @@ impl<T: DeserializeOwned> Run<T> {
             )),
             Err(error) => Err(world_failure(error)),
         }
-    }
-
-    async fn output(&self, run: &entities::Run) -> Result<T, Error> {
-        let text = self.open(run.output.as_ref(), run).await?;
-        Ok(crate::devalue::from_str(text.as_deref().unwrap_or("-1"))?)
     }
 
     async fn open(
@@ -587,6 +689,16 @@ impl<T: DeserializeOwned> Run<T> {
 /// ```
 pub fn start<W: Workflow>(workflow: W, args: W::Args) -> Start<W> {
     Start::new(default_client(), workflow, args)
+}
+
+/// Returns a handle to the run `run_id`, as the Workflow SDK's `getRun`
+/// does: in workflow code a run of the World the workflow runs in, and
+/// elsewhere one of the default World, as [`start`] picks it.
+pub fn get_run<T>(run_id: impl Into<String>) -> Result<Run<T>, Error> {
+    if let Some(world) = executor::with_replay(|replay| replay.world.clone()) {
+        return Ok(Client::from_arc(world).run(run_id));
+    }
+    Ok(default_client()?.run(run_id))
 }
 
 /// A run to start, as [`start`] and [`Client::start`] return it. Awaiting
@@ -684,6 +796,22 @@ impl<W: Workflow> Start<W> {
     }
 
     async fn run(self) -> Result<Run<W::Output>, Error> {
+        // In workflow code, the run is a child created in the run's World.
+        if let Some((parent, world)) =
+            executor::with_replay(|replay| (replay.run.run_id.clone(), replay.world.clone()))
+        {
+            let client = Client::from_arc(world);
+            let text = W::encode_args(&self.args)?;
+            if self.options.hook.is_some()
+                && client.world.capabilities().atomic_start_hook.is_none()
+            {
+                return Err(Error::new(
+                    "workflow: StartOptions::hook: the World does not create start hooks",
+                ));
+            }
+            let run_id = crate::children::start(W::NAME, text, self.options).await?;
+            return Ok(client.run(run_id.0).with_parent(parent));
+        }
         let client = self.client?;
         let text = W::encode_args(&self.args)?;
         let run_id = client.start_text(W::NAME, text, self.options).await?;
@@ -790,8 +918,14 @@ impl StartHook {
         self
     }
 
+    /// Sets the hook's metadata as devalue text.
+    pub(crate) fn with_metadata_text(mut self, metadata: Option<String>) -> Self {
+        self.metadata = metadata.map(Ok);
+        self
+    }
+
     /// Checks the hook and returns it with its metadata encoded.
-    fn settle(self) -> Result<SettledHook, Error> {
+    pub(crate) fn settle(self) -> Result<SettledHook, Error> {
         if self.token.is_empty() {
             return Err(Error::new(
                 "workflow: invalid start options: the hook needs a token",
@@ -822,10 +956,10 @@ impl From<String> for StartHook {
 }
 
 /// A checked [`StartHook`], its metadata as devalue text.
-struct SettledHook {
-    token: String,
-    min_retention: Option<Duration>,
-    metadata: Option<String>,
+pub(crate) struct SettledHook {
+    pub(crate) token: String,
+    pub(crate) min_retention: Option<Duration>,
+    pub(crate) metadata: Option<String>,
 }
 
 /// How long a start with a hook waits before asking the World again, as

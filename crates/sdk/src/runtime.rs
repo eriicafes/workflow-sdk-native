@@ -188,7 +188,7 @@ impl Runtime {
                         .collect()
                 }
                 Next::Activate(activation) => {
-                    let result = executor::activate(runners, &delivery, activation);
+                    let result = executor::activate(runners, &self.world, &delivery, activation);
                     vec![HostInput::Yield { result }]
                 }
                 Next::AwaitSteps { start, until } => {

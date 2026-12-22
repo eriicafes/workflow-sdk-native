@@ -123,6 +123,7 @@ pub mod step;
 pub mod world;
 
 mod api;
+mod children;
 mod client;
 mod error;
 mod executor;
@@ -157,8 +158,8 @@ pub use api::{
     random, random_bytes, set_attributes, sleep, sleep_until, uuid,
 };
 pub use client::{
-    Client, DeploymentId, Retention, Run, RunStatus, Start, StartHook, StartOptions, resume_hook,
-    set_world, start,
+    Client, DeploymentId, Retention, Run, RunStatus, Start, StartHook, StartOptions, get_run,
+    resume_hook, set_world, start,
 };
 pub use error::{Error, fatal, retry_after};
 pub use locks::{
