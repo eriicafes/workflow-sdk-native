@@ -114,6 +114,18 @@ async fn steps_run_and_join() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_latest_deployment_is_resolved_by_vercels_api() {
+    use workflow::world::World;
+    let fake = Fake::start().await;
+    let resolve = fake
+        .world
+        .resolve_latest_deployment_id()
+        .expect("Vercel resolves it");
+    assert_eq!(resolve.await.unwrap(), "dpl_latest");
+    fake.check();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn failed_steps_retry_through_the_queue() {
     let fake = Fake::start().await;
     let run = fake.client.start(retries, 1).await.unwrap();
@@ -248,6 +260,7 @@ struct Fake {
     state: Arc<State>,
     flow: QueueHandler,
     client: Client,
+    world: VercelWorld,
 }
 
 impl Fake {
@@ -258,6 +271,7 @@ impl Fake {
         tokio::spawn(serve(listener, state.clone()));
         let world = VercelWorld::new(Options {
             server_url: base.clone(),
+            api_url: base.clone(),
             queue_url: format!("{base}/queue"),
             oidc_token: Some("oidc-1".into()),
             project_id: "prj_test".into(),
@@ -269,7 +283,7 @@ impl Fake {
             ..Options::default()
         });
         let flow = workflow::vercel::queue(world.clone(), Runners::registered());
-        let client = Client::new(world);
+        let client = Client::new(world.clone());
         state
             .pusher
             .set(flow.clone())
@@ -279,6 +293,7 @@ impl Fake {
             state,
             flow,
             client,
+            world,
         }
     }
 
@@ -640,6 +655,11 @@ fn route(state: &State, request: HttpRequest) -> HttpResponse {
             Some(write_stream(state, run, name, &request))
         }
         ("GET", ["api", "v2", "hooks", "by-token"]) => Some(hook(state, &request)),
+        ("GET", ["v1", "workflow", "resolve-latest-deployment", "dpl_test"])
+            if request.header("authorization") == Some("Bearer oidc-1") =>
+        {
+            Some(HttpResponse::json(200, "{\"id\":\"dpl_latest\"}".into()))
+        }
         ("POST", ["queue", "topic", topic]) => Some(send(state, topic, &request)),
         ("POST", ["queue", "topic", _, "consumer", "default", "id", id]) => {
             Some(receive(state, id))

@@ -72,6 +72,14 @@ pub trait World: Send + Sync + 'static {
         String::new()
     }
 
+    /// Resolves the newest deployment in the same environment as the
+    /// current one, which [`DeploymentId::Latest`](crate::DeploymentId::Latest)
+    /// starts runs on. `None` on a World without atomic deployments, where
+    /// such runs start on the current deployment.
+    fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
+        None
+    }
+
     /// Returns the ID of a new run: `wrun_` and a ULID, unless the World
     /// mints its own.
     fn create_run_id(&self) -> String {
@@ -135,6 +143,10 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn environment(&self) -> String {
         (**self).environment()
+    }
+
+    fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
+        (**self).resolve_latest_deployment_id()
     }
 
     fn create_run_id(&self) -> String {

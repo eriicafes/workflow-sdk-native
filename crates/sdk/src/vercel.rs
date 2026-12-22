@@ -37,6 +37,7 @@ use workflow_native_core::protocol::time::{Millis, Timestamp};
 use workflow_native_core::protocol::world::{
     Capabilities, Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
+use workflow_native_world_vercel::deployments;
 use workflow_native_world_vercel::queue::{
     self, Ack, Delivery, Envelope, Outgoing, Queue, Route, SendFailure,
 };
@@ -109,6 +110,10 @@ pub struct Options {
     /// The deployment this process runs. `from_env` reads
     /// `VERCEL_DEPLOYMENT_ID`.
     pub deployment_id: String,
+    /// The git branch whose newest ready preview deployment the latest
+    /// deployment is resolved from outside a deployment, when the
+    /// project's environment is `preview`.
+    pub git_branch: String,
     /// The environment it runs in. `from_env` reads `VERCEL_TARGET_ENV` or
     /// `VERCEL_ENV`.
     pub environment: String,
@@ -144,6 +149,7 @@ impl Options {
             project: None,
             project_id: var("VERCEL_PROJECT_ID"),
             deployment_id: var("VERCEL_DEPLOYMENT_ID"),
+            git_branch: String::new(),
             environment,
             region: var("VERCEL_REGION"),
             max_delay: var("VERCEL_QUEUE_MAX_DELAY_SECONDS")
@@ -731,6 +737,67 @@ impl VercelWorld {
         Ok(key)
     }
 
+    /// Resolves the latest deployment as the Workflow SDK's Vercel World
+    /// does: Vercel's API answers for the current deployment, or, outside a
+    /// deployment, for the newest ready deployment of the project in its
+    /// environment, on `git_branch` for a preview. In a deployment the OIDC
+    /// token, which names the deployment's own team, is preferred to a
+    /// Vercel token, which may name another.
+    async fn latest_deployment_id(&self) -> Result<String, WorldError> {
+        let options = &self.inner.options;
+        let project = options.project.as_ref();
+        let project_id = project
+            .map(|project| project.project_id.clone())
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| options.project_id.clone());
+        let team_id = project
+            .map(|project| project.team_id.as_str())
+            .filter(|id| !id.is_empty());
+        if options.deployment_id.is_empty() && project_id.is_empty() {
+            return Err(world_error(
+                WorldErrorCode::InvalidArgument,
+                "resolving the latest deployment needs the current deployment \
+                 (VERCEL_DEPLOYMENT_ID) or a project ID",
+            ));
+        }
+        let token = if options.inside_vercel {
+            self.oidc_token().or_else(|| options.token.clone())
+        } else {
+            options.token.clone().or_else(|| self.oidc_token())
+        };
+        if token.is_none() {
+            return Err(world_error(
+                WorldErrorCode::InvalidArgument,
+                "Cannot resolve latest deployment: no OIDC token or VERCEL_TOKEN available",
+            ));
+        }
+        let mut current = options.deployment_id.clone();
+        if current.is_empty() {
+            let environment = project
+                .map(|project| project.environment.as_str())
+                .filter(|environment| !environment.is_empty())
+                .unwrap_or(&options.environment);
+            let request = deployments::source_deployment_request(
+                &options.api_url,
+                token.as_deref(),
+                &project_id,
+                environment,
+                Some(&options.git_branch),
+                team_id,
+            )?;
+            let response = self.respond(&request).await?;
+            current = deployments::read_source_deployment(&response, &project_id)?;
+        }
+        let request = deployments::latest_deployment_request(
+            &options.api_url,
+            token.as_deref(),
+            &current,
+            team_id,
+        );
+        let response = self.respond(&request).await?;
+        deployments::read_latest_deployment(&response, &current)
+    }
+
     /// Sends a request and answers its response, or a World error when none
     /// came.
     async fn respond(&self, request: &Request) -> Result<Response, WorldError> {
@@ -806,6 +873,10 @@ impl World for VercelWorld {
 
     fn environment(&self) -> String {
         self.inner.options.environment.clone()
+    }
+
+    fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
+        Some(Box::pin(self.latest_deployment_id()))
     }
 
     fn create_run_id(&self) -> String {

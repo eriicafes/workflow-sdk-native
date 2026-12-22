@@ -154,7 +154,9 @@ pub use api::{
     Hook, HookOptions, Sleep, WorkflowMetadata, create_hook, create_hook_with, metadata, now,
     random, random_bytes, set_attributes, sleep, sleep_until, uuid,
 };
-pub use client::{Client, Run, RunStatus, resume_hook, set_world, start};
+pub use client::{
+    Client, DeploymentId, Run, RunStatus, StartOptions, resume_hook, set_world, start, start_with,
+};
 pub use error::{Error, fatal, retry_after};
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,

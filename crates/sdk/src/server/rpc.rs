@@ -24,7 +24,8 @@ use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{EventsCreateOptions, Spec};
 
 use super::{streams, usage};
-use crate::client::{Client, queue_prefix};
+use crate::DeploymentId;
+use crate::client::{Client, queue_prefix, start_deployment_id};
 use crate::wire::{
     self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
     take, text, to_wire,
@@ -281,12 +282,12 @@ impl Server {
             "client.runs.newId" => Ok(Value::Text(world.create_run_id())),
             "client.runs.startDeployment" => {
                 let input = incoming(input, None);
-                let named = text(&input, "deploymentId").unwrap_or_default();
-                let deployment = if world.capabilities().deployment_affinity && !named.is_empty() {
-                    named.to_owned()
+                let deployment = if flag(&input, "latest") {
+                    DeploymentId::Latest
                 } else {
-                    world.deployment_id()
+                    DeploymentId::Id(text(&input, "deploymentId").unwrap_or_default().to_owned())
                 };
+                let deployment = start_deployment_id(&**world, deployment).await?;
                 Ok(Value::Text(deployment))
             }
             "client.hooks.resume" => {
@@ -537,10 +538,13 @@ impl Server {
         };
         take(&mut input, "runId");
         let mut data: RunCreatedData = decode(input)?;
-        if data.deployment_id.is_empty()
-            || (latest && !self.world.capabilities().deployment_affinity)
-        {
-            data.deployment_id = self.world.deployment_id();
+        if data.deployment_id.is_empty() || latest {
+            let deployment = if latest {
+                DeploymentId::Latest
+            } else {
+                DeploymentId::Current
+            };
+            data.deployment_id = start_deployment_id(&*self.world, deployment).await?;
         }
         self.client().create_run(run_id.clone(), data).await?;
         Ok(Value::Text(run_id.0))

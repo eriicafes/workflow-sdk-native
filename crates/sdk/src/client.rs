@@ -42,15 +42,27 @@ impl Client {
         Client { world }
     }
 
-    /// Starts a run of a workflow.
+    /// Starts a run of a workflow on the current deployment.
     pub async fn start<W: Workflow>(
         &self,
         workflow: W,
         args: W::Args,
     ) -> Result<Run<W::Output>, Error> {
+        self.start_with(workflow, args, StartOptions::default())
+            .await
+    }
+
+    /// Starts a run of a workflow with options, such as the deployment it
+    /// runs on.
+    pub async fn start_with<W: Workflow>(
+        &self,
+        workflow: W,
+        args: W::Args,
+        options: StartOptions,
+    ) -> Result<Run<W::Output>, Error> {
         let _ = workflow;
         let text = W::encode_args(&args)?;
-        let run_id = self.start_text(W::NAME, text).await?;
+        let run_id = self.start_text(W::NAME, text, options).await?;
         Ok(self.run(run_id.0))
     }
 
@@ -80,14 +92,21 @@ impl Client {
     /// text, as the Workflow SDK's `start` does: it creates the run and
     /// queues its first delivery, which creates the run itself when the
     /// creation does not land.
-    async fn start_text(&self, name: &str, text: String) -> Result<RunId, Error> {
+    async fn start_text(
+        &self,
+        name: &str,
+        text: String,
+        options: StartOptions,
+    ) -> Result<RunId, Error> {
         if executor::in_workflow() {
             return Err(Error::new(
                 "workflow::start is called in workflow code; start runs from a step",
             ));
         }
         let run_id = RunId(self.world.create_run_id());
-        let deployment_id = self.world.deployment_id();
+        let deployment_id = start_deployment_id(&*self.world, options.deployment_id)
+            .await
+            .map_err(world_failure)?;
         let keys = self.run_keys(&run_id, &deployment_id).await?;
         let data = RunCreatedData {
             workflow_name: name.to_owned(),
@@ -386,6 +405,82 @@ impl<T: DeserializeOwned> Run<T> {
 /// its executor.
 pub async fn start<W: Workflow>(workflow: W, args: W::Args) -> Result<Run<W::Output>, Error> {
     default_client()?.start(workflow, args).await
+}
+
+/// Starts a run of a workflow on the default World with options, as
+/// [`start`] does.
+pub async fn start_with<W: Workflow>(
+    workflow: W,
+    args: W::Args,
+    options: StartOptions,
+) -> Result<Run<W::Output>, Error> {
+    default_client()?.start_with(workflow, args, options).await
+}
+
+/// Options of a run [`start_with`] starts, as the Workflow SDK's `start`
+/// takes them.
+#[derive(Clone, Debug, Default)]
+pub struct StartOptions {
+    /// The deployment the run is pinned to.
+    pub deployment_id: DeploymentId,
+}
+
+/// The deployment a run starts on, as the Workflow SDK's `deploymentId`
+/// names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DeploymentId {
+    /// The deployment of the process that starts the run.
+    #[default]
+    Current,
+    /// The newest deployment in the same environment as the current one,
+    /// `'latest'`, on a World that resolves it, such as Vercel's. Other
+    /// Worlds start the run on the current deployment, and warn once.
+    Latest,
+    /// The deployment with this ID.
+    Id(String),
+}
+
+/// Whether a start on the latest deployment of a World that cannot resolve
+/// it has been warned about.
+static LATEST_NO_OP_WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The deployment a new run is pinned to, as the Workflow SDK's `start`
+/// picks it. On a World with deployment affinity, a named deployment or the
+/// latest one the World resolves; otherwise, and for
+/// [`DeploymentId::Current`], the current one. A start on the latest
+/// deployment of a World that cannot resolve it warns once.
+pub(crate) async fn start_deployment_id(
+    world: &dyn World,
+    deployment_id: DeploymentId,
+) -> Result<String, WorldError> {
+    if world.capabilities().deployment_affinity {
+        match deployment_id {
+            DeploymentId::Current => {}
+            DeploymentId::Id(id) if !id.is_empty() => return Ok(id),
+            DeploymentId::Id(_) => {}
+            DeploymentId::Latest => {
+                if let Some(resolve) = world.resolve_latest_deployment_id() {
+                    return resolve.await;
+                }
+                warn_latest_ignored(world);
+            }
+        }
+    } else if deployment_id == DeploymentId::Latest {
+        warn_latest_ignored(world);
+    }
+    Ok(world.deployment_id())
+}
+
+fn warn_latest_ignored(world: &dyn World) {
+    if !LATEST_NO_OP_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::warn!(
+            current_deployment_id = world.deployment_id(),
+            "DeploymentId::Latest has no effect in this world and was ignored. It is only \
+             supported by worlds with atomic deployments, such as Vercel. The run will target \
+             the current deployment."
+        );
+    }
 }
 
 /// Sends a payload to a hook on the default World.

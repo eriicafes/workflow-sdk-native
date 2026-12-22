@@ -394,6 +394,23 @@ impl World for RemoteWorld {
         self.inner.spec.features.clone()
     }
 
+    /// Asks the server for the latest deployment its World resolves.
+    fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
+        Some(Box::pin(async move {
+            let input = map(vec![
+                ("deploymentId", Value::Text(String::new())),
+                ("latest", Value::Bool(true)),
+            ]);
+            match self.rpc("client.runs.startDeployment", input).await? {
+                Value::Text(id) => Ok(id),
+                _ => Err(world_error(
+                    WorldErrorCode::Internal,
+                    "client.runs.startDeployment answered no deployment",
+                )),
+            }
+        }))
+    }
+
     crate::world::namespace_accessors!();
 }
 

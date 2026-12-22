@@ -85,6 +85,14 @@ let flow = workflow::vercel::queue(world.clone(), workflow::Runners::registered(
 let response = flow.handle(request).await;
 ```
 
+Runs started with `workflow::start_with` and `DeploymentId::Latest` start
+on the newest ready deployment in the same environment, as the Workflow
+SDK's `deploymentId: 'latest'` does: Vercel's API resolves it from the
+current deployment with the OIDC token, or, outside a deployment, from the
+project's newest ready deployment in its environment, on
+`Options::git_branch` for a preview. Worlds without deployments start them
+on the current deployment.
+
 ## World Remote
 
 World Remote serves a World to another process over HTTP (see

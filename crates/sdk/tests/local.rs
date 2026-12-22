@@ -61,6 +61,33 @@ async fn runs_are_stored_in_the_data_directory() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
+    use workflow::world::{RunsGetInput, World};
+    use workflow::{DeploymentId, StartOptions};
+    use workflow_native_core::protocol::ids::RunId;
+
+    let dir = data_dir("latest");
+    let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
+    let options = StartOptions {
+        deployment_id: DeploymentId::Latest,
+    };
+    let run = Client::new(world.clone())
+        .start_with(greet, "di".to_owned(), options)
+        .await
+        .unwrap();
+    assert_eq!(run.result().await.unwrap(), "HELLO DI!");
+    let stored = world
+        .runs()
+        .get(RunsGetInput {
+            run_id: RunId(run.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored.deployment_id, world.deployment_id());
+    world.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reopening_queues_runs_that_have_not_ended() {
     let dir = data_dir("recovered");
     let world = LocalWorld::open(&dir, Idle).unwrap();

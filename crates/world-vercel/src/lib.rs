@@ -42,11 +42,13 @@
 //!
 //! The rest of the World is in its modules: [`queue`] builds and reads the
 //! requests of Vercel Queues, which carries the World's messages, and its
-//! push deliveries; [`keys`] resolves a run's encryption key; [`run_id`]
+//! push deliveries; [`keys`] resolves a run's encryption key;
+//! [`deployments`] resolves the latest deployment; [`run_id`]
 //! mints run IDs tagged with their region. [`hook_request`] and
 //! [`stream_close_request`] build the World's other requests.
 
 mod client;
+pub mod deployments;
 mod errors;
 pub mod keys;
 mod meta;
