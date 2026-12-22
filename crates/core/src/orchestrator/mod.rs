@@ -12,6 +12,7 @@ use crate::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(crate) mod attributes;
+pub use attributes::check_changes as check_attribute_changes;
 mod hooks;
 mod inline;
 pub(crate) mod locks;

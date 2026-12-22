@@ -37,6 +37,9 @@ server = ["dep:axum", "dep:reqwest", "handlers"]
 remote = ["dep:reqwest", "handlers"]
 # Conversions for anyhow's errors.
 anyhow = ["dep:anyhow"]
+# Records the current OpenTelemetry context on the runs a process starts,
+# as the global propagator writes it.
+opentelemetry = ["dep:opentelemetry"]
 
 [dependencies]
 workflow-native-core.workspace = true
@@ -51,6 +54,7 @@ bytes = { version = "1", optional = true }
 ciborium = { workspace = true, optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = "0.3"
+opentelemetry = { version = "0.31", default-features = false, features = ["trace"], optional = true }
 http = { version = "1", optional = true }
 linkme = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }

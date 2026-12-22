@@ -126,6 +126,15 @@ async fn start_options_are_set_on_the_created_run() {
             source.into()
         ))
     );
+    use workflow_native_core::protocol::event::JsonValue;
+    assert_eq!(
+        stored.execution_context.get("workflowCoreVersion"),
+        Some(&JsonValue::String(env!("CARGO_PKG_VERSION").into()))
+    );
+    assert!(matches!(
+        stored.execution_context.get("traceCarrier"),
+        Some(JsonValue::Object(_))
+    ));
     let hook = world
         .hooks()
         .get_by_token(HooksGetByTokenInput {
@@ -150,6 +159,34 @@ async fn start_options_are_set_on_the_created_run() {
     let taken = taken.err().expect("the token is taken").to_string();
     assert!(taken.contains(run.id()), "{taken}");
 
+    // A run takes the spec version it names, which gates its options.
+    let stamped = client
+        .start(greet, "gu".to_owned())
+        .spec_version(4)
+        .attributes([("customer", "c_2")])
+        .await
+        .unwrap();
+    let stored = world
+        .runs()
+        .get(RunsGetInput {
+            run_id: RunId(stamped.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored.spec_version, 4);
+
+    let reserved = client
+        .start(greet, "x".to_owned())
+        .attributes([("$own", "x")])
+        .await;
+    assert_eq!(
+        reserved
+            .err()
+            .map(|error| error.name().to_owned())
+            .as_deref(),
+        Some("AttributeValidationError")
+    );
+
     for invalid in [
         client.start(greet, "x".to_owned()).hook("").await,
         client
@@ -157,6 +194,16 @@ async fn start_options_are_set_on_the_created_run() {
             .replayed_from("run_1")
             .await,
         client.start(greet, "x".to_owned()).spec_version(0).await,
+        client
+            .start(greet, "x".to_owned())
+            .spec_version(2)
+            .hook("t")
+            .await,
+        client
+            .start(greet, "x".to_owned())
+            .spec_version(3)
+            .retention(Retention::None)
+            .await,
     ] {
         let error = invalid.err().expect("refused");
         assert!(

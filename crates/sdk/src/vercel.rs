@@ -134,8 +134,9 @@ pub struct Options {
     /// `VERCEL_DEPLOYMENT_ID`.
     pub deployment_id: String,
     /// The git branch whose newest ready preview deployment the latest
-    /// deployment is resolved from outside a deployment, when the
-    /// project's environment is `preview`.
+    /// deployment is resolved from when the project's environment is
+    /// `preview`. It is only read outside a deployment, such as from a
+    /// script: a deployment resolves from itself.
     pub git_branch: String,
     /// The environment it runs in. `from_env` reads `VERCEL_TARGET_ENV` or
     /// `VERCEL_ENV`.
@@ -902,13 +903,14 @@ impl World for VercelWorld {
         Some(Box::pin(self.latest_deployment_id()))
     }
 
-    fn create_run_id(&self, region: &str) -> String {
+    fn create_run_id<'a>(&'a self, region: &'a str) -> BoxFuture<'a, Result<String, WorldError>> {
         let region = if run_id::region_id(region).is_some() {
             region
         } else {
             &self.inner.options.region
         };
-        lock(&self.inner.run_ids).next(region, now().0, random_bytes())
+        let id = lock(&self.inner.run_ids).next(region, now().0, random_bytes());
+        Box::pin(std::future::ready(Ok(id)))
     }
 
     crate::world::namespace_accessors!();

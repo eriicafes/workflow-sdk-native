@@ -134,10 +134,7 @@ pub(super) fn attributes_job(event: &Event) -> Job {
 }
 
 /// Checks changes as the Workflow SDK's `validateAttributeChanges` does.
-pub(crate) fn check_changes(
-    changes: &[AttributeChange],
-    allow_reserved: bool,
-) -> Result<(), String> {
+pub fn check_changes(changes: &[AttributeChange], allow_reserved: bool) -> Result<(), String> {
     for change in changes {
         let units: Vec<u16> = change.key.encode_utf16().collect();
         if units.is_empty() {

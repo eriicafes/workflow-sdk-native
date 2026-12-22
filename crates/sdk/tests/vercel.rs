@@ -150,6 +150,27 @@ async fn runs_started_in_a_region_are_tagged_with_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn remote_worlds_ask_their_server_for_regional_run_ids() {
+    use workflow::world::World;
+    let fake = Fake::start().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = workflow::server::routes(fake.world.clone(), workflow::server::Options::default());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let remote = workflow::remote::RemoteWorld::connect(workflow::remote::Config {
+        url: format!("http://{address}/v1/workflow"),
+        ..workflow::remote::Config::default()
+    })
+    .await
+    .unwrap();
+    let id = remote.create_run_id("iad1").await.unwrap();
+    assert_eq!(
+        workflow_native_world_vercel::run_id::region_of(&id),
+        Some("iad1")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn failed_steps_retry_through_the_queue() {
     let fake = Fake::start().await;
     let run = fake.client.start(retries, 1).await.unwrap();

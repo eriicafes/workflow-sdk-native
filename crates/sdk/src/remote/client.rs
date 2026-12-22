@@ -394,6 +394,24 @@ impl World for RemoteWorld {
         self.inner.spec.features.clone()
     }
 
+    /// Asks the server for a run ID in `region` when its World tags run IDs
+    /// with regions.
+    fn create_run_id<'a>(&'a self, region: &'a str) -> BoxFuture<'a, Result<String, WorldError>> {
+        Box::pin(async move {
+            if !self.inner.spec.features.regional_run_ids {
+                return Ok(format!("wrun_{}", crate::client::ulid()));
+            }
+            let input = map(vec![("region", Value::Text(region.to_owned()))]);
+            match self.rpc("client.runs.newId", input).await? {
+                Value::Text(id) => Ok(id),
+                _ => Err(world_error(
+                    WorldErrorCode::Internal,
+                    "client.runs.newId answered no run ID",
+                )),
+            }
+        })
+    }
+
     /// Asks the server for the latest deployment its World resolves.
     fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
         Some(Box::pin(async move {

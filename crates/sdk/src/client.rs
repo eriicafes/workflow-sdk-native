@@ -8,6 +8,8 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use workflow_native_core::orchestrator::check_attribute_changes;
+use workflow_native_core::protocol::entities::AttributeChange;
 use workflow_native_core::protocol::event::{
     EventKind, HookReceivedData, JsonValue, NewEvent, RunCreatedData,
 };
@@ -110,20 +112,52 @@ impl Client {
                 "workflow: invalid start options: spec_version {version} is outside 1 to {SPEC_VERSION}"
             )));
         }
+        let spec_version = options
+            .spec_version
+            .unwrap_or_else(|| self.world.spec_version());
+        if hook.is_some() && spec_version < SPEC_VERSION_START_HOOKS {
+            return Err(invalid_start_options(format!(
+                "hook needs spec version {SPEC_VERSION_START_HOOKS} or later, but the run would be stamped {spec_version}"
+            )));
+        }
+        let mut attributes = options.attributes;
+        if options.retention == Retention::None {
+            attributes.insert(RETENTION_ATTRIBUTE.to_owned(), "0".to_owned());
+        }
+        if !attributes.is_empty() && spec_version < SPEC_VERSION_ATTRIBUTES {
+            return Err(invalid_start_options(format!(
+                "attributes and retention need spec version {SPEC_VERSION_ATTRIBUTES} or later, but the run would be stamped {spec_version}"
+            )));
+        }
+        // The retention is a reserved attribute the SDK sets.
+        let allow_reserved_attributes =
+            options.allow_reserved_attributes || options.retention == Retention::None;
+        let changes: Vec<_> = attributes
+            .iter()
+            .map(|(key, value)| AttributeChange {
+                key: key.clone(),
+                value: Some(value.clone()),
+            })
+            .collect();
+        check_attribute_changes(&changes, allow_reserved_attributes)
+            .map_err(|message| Error::named("AttributeValidationError", message))?;
         let run_id = RunId(
             self.world
-                .create_run_id(options.region.as_deref().unwrap_or("")),
+                .create_run_id(options.region.as_deref().unwrap_or(""))
+                .await
+                .map_err(world_failure)?,
         );
         let deployment_id = start_deployment_id(&*self.world, options.deployment)
             .await
             .map_err(world_failure)?;
         let keys = self.run_keys(&run_id, &deployment_id).await?;
         let encryption = keys.as_ref().map_or(Encryption::None, Encryption::Run);
-        let compression = if options.no_argument_compression {
-            Compression::None
-        } else {
-            Compression::Zstd
-        };
+        let compression =
+            if options.no_argument_compression || spec_version < SPEC_VERSION_COMPRESSION {
+                Compression::None
+            } else {
+                Compression::Zstd
+            };
         let start_hook = hook.map(|hook| entities::StartHook {
             token: hook.token,
             hook_id: None,
@@ -135,11 +169,20 @@ impl Client {
                 .metadata
                 .map(|text| wrap_compressed(&text, Compression::Zstd, encryption)),
         });
-        let mut attributes = options.attributes;
-        if options.retention == Retention::None {
-            attributes.insert(RETENTION_ATTRIBUTE.to_owned(), "0".to_owned());
-        }
         let mut execution_context = BTreeMap::new();
+        execution_context.insert(
+            "traceCarrier".to_owned(),
+            JsonValue::Object(
+                trace_carrier()
+                    .into_iter()
+                    .map(|(key, value)| (key, JsonValue::String(value)))
+                    .collect(),
+            ),
+        );
+        execution_context.insert(
+            "workflowCoreVersion".to_owned(),
+            JsonValue::String(env!("CARGO_PKG_VERSION").to_owned()),
+        );
         execution_context.insert(
             "features".to_owned(),
             JsonValue::Object(BTreeMap::from([(
@@ -161,11 +204,9 @@ impl Client {
                 .unwrap_or_default(),
             execution_context,
             start_hook,
-            // The retention is a reserved attribute the SDK sets.
-            allow_reserved_attributes: options.allow_reserved_attributes
-                || options.retention == Retention::None,
+            allow_reserved_attributes,
         };
-        self.create_run(run_id.clone(), data, options.spec_version)
+        self.create_run(run_id.clone(), data, Some(spec_version))
             .await
             .map_err(world_failure)?;
         Ok(run_id)
@@ -184,8 +225,21 @@ impl Client {
         let prefix = queue_prefix();
         let spec_version = spec_version.unwrap_or_else(|| self.world.spec_version());
         let hooked = data.start_hook.is_some();
+        let trace_carrier = match data.execution_context.get("traceCarrier") {
+            Some(JsonValue::Object(carrier)) if !carrier.is_empty() => Some(
+                carrier
+                    .iter()
+                    .filter_map(|(key, value)| match value {
+                        JsonValue::String(value) => Some((key.clone(), value.clone())),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
         let message = WorkflowInvokePayload {
             run_id: run_id.clone(),
+            trace_carrier,
             run_input: Some(RunInput {
                 input: data.input.clone(),
                 deployment_id: data.deployment_id.clone(),
@@ -237,34 +291,74 @@ impl Client {
     }
 
     /// Creates a run with a start hook as the Workflow SDK does: queues its
-    /// first delivery, then creates it, retrying while the World fails for
-    /// now, so a token another run holds fails the start with the World's
-    /// `hook_conflict` error. A run that already exists was created by its
-    /// delivery.
+    /// first delivery, then asks the World to admit the run, which decides
+    /// who holds the token. A token another run holds fails with the
+    /// World's `hook_conflict` error. A failure that may pass is asked
+    /// again after each of [`START_HOOK_CONFIRM_DELAYS`], as is an admission
+    /// the World switched off, which recorded nothing; an admitted run whose
+    /// first queueing failed is queued again. A start whose outcome stays
+    /// unknown fails with a `WorkflowStartError` naming the stage.
     async fn create_hooked_run(
         &self,
         create: EventsCreateInput,
         queue: QueueInput,
     ) -> Result<(), WorldError> {
-        if let Err(error) = self.world.queue(queue).await
-            && !retryable(&error)
-        {
-            return Err(error);
-        }
-        let mut backoff = Duration::from_millis(100);
-        for attempt in 1.. {
+        let run_id = create.run_id.clone();
+        let token = match &create.event.kind {
+            EventKind::RunCreated(data) => data.start_hook.as_ref().map(|hook| hook.token.clone()),
+            _ => None,
+        };
+        let mut queue_failure = match self.world.queue(queue.clone()).await {
+            Ok(_) => None,
+            Err(error) if retryable(&error) => Some(error),
+            Err(error) => return Err(error),
+        };
+        let mut attempt = 0;
+        let created = loop {
             match self.world.events().create(create.clone()).await {
-                Ok(_) => return Ok(()),
+                Ok(created) => break created,
                 Err(error) if error.sentinel == "hook_conflict" => return Err(error),
-                Err(error) if error.code == WorldErrorCode::Conflict => return Ok(()),
-                Err(error) if retryable(&error) && attempt < HOOKED_CREATE_ATTEMPTS => {
-                    tokio::time::sleep(backoff).await;
-                    backoff *= 2;
+                Err(error) if !retryable(&error) && error.sentinel != "start_hook_disabled" => {
+                    return Err(error);
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if let Some(delay) = START_HOOK_CONFIRM_DELAYS.get(attempt) {
+                        tokio::time::sleep(*delay).await;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(match queue_failure {
+                        Some(queued) => start_error(&run_id, "queue", queued),
+                        None => start_error(&run_id, "admission", error),
+                    });
+                }
+            }
+        };
+        if let Some(run) = &created.run
+            && run.start_hook.as_ref().map(|hook| &hook.token) != token.as_ref()
+        {
+            return Err(world_error(
+                WorldErrorCode::Internal,
+                format!(
+                    "workflow run {:?} was created, but the World did not confirm reserving its start hook token, so the start was not idempotent; the run is queued and may execute",
+                    run_id.0
+                ),
+            ));
+        }
+        let mut attempt = 0;
+        while queue_failure.is_some() {
+            match self.world.queue(queue.clone()).await {
+                Ok(_) => queue_failure = None,
+                Err(error) => match START_HOOK_CONFIRM_DELAYS.get(attempt) {
+                    Some(delay) if retryable(&error) => {
+                        tokio::time::sleep(*delay).await;
+                        attempt += 1;
+                    }
+                    _ => return Err(start_error(&run_id, "queue", error)),
+                },
             }
         }
-        unreachable!("the loop returns")
+        Ok(())
     }
 
     /// Resumes a hook with a payload as devalue text, as the Workflow SDK's
@@ -734,9 +828,21 @@ struct SettledHook {
     metadata: Option<String>,
 }
 
-/// How many times a run with a start hook is created before its start
-/// fails.
-const HOOKED_CREATE_ATTEMPTS: u32 = 5;
+/// How long a start with a hook waits before asking the World again, as
+/// the Workflow SDK's `START_HOOK_CONFIRM_DELAYS_MS`.
+const START_HOOK_CONFIRM_DELAYS: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(300),
+    Duration::from_millis(900),
+];
+
+/// The spec version a start hook needs: it rides the queue's CBOR
+/// transport.
+const SPEC_VERSION_START_HOOKS: u32 = 3;
+/// The spec version initial attributes and retention need.
+const SPEC_VERSION_ATTRIBUTES: u32 = 4;
+/// The spec version from which a run's input is stored compressed.
+const SPEC_VERSION_COMPRESSION: u32 = 5;
 
 /// The attribute that records a run's retention.
 const RETENTION_ATTRIBUTE: &str = "$retention";
@@ -888,8 +994,51 @@ fn retryable(error: &WorldError) -> bool {
     )
 }
 
+/// The trace context of the calling code, as OpenTelemetry's global
+/// propagator writes it, and empty outside a trace or without the
+/// `opentelemetry` feature.
+fn trace_carrier() -> BTreeMap<String, String> {
+    #[cfg(feature = "opentelemetry")]
+    {
+        let mut carrier = std::collections::HashMap::new();
+        opentelemetry::global::get_text_map_propagator(|propagator| {
+            propagator.inject_context(&opentelemetry::Context::current(), &mut carrier)
+        });
+        carrier.into_iter().collect()
+    }
+    #[cfg(not(feature = "opentelemetry"))]
+    BTreeMap::new()
+}
+
+fn invalid_start_options(message: String) -> Error {
+    Error::new(format!("workflow: invalid start options: {message}"))
+}
+
 fn world_failure(error: WorldError) -> Error {
-    Error::new(format!("{:?}: {}", error.code, error.message))
+    match (&error.name, error.sentinel.as_str()) {
+        (Some(name), _) => Error::named(name.clone(), error.message),
+        (None, "hook_conflict") => Error::named("HookConflictError", error.message),
+        _ => Error::new(format!("{:?}: {}", error.code, error.message)),
+    }
+}
+
+/// The `WorkflowStartError` of a start with a hook that could not confirm
+/// whether its run was queued or admitted, at `stage`.
+fn start_error(run_id: &RunId, stage: &str, cause: WorldError) -> WorldError {
+    let outcome = if stage == "queue" {
+        "queued"
+    } else {
+        "admitted"
+    };
+    let mut error = world_error(
+        cause.code,
+        format!(
+            "workflow: could not confirm whether run {} was {outcome}: {}. Retrying with the same hook token is safe while the token is held",
+            run_id.0, cause.message
+        ),
+    );
+    error.name = Some("WorkflowStartError".to_owned());
+    error
 }
 
 fn base64_encode(bytes: &[u8]) -> String {
@@ -925,6 +1074,170 @@ pub(crate) fn queue_prefix() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "testing")]
+    mod hooked {
+        use std::sync::Mutex;
+
+        use workflow_native_core::protocol::client::{ClientCall, ClientResult};
+        use workflow_native_core::protocol::entities::Hook;
+        use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta};
+        use workflow_native_core::protocol::world::{WorldCall, WorldResult};
+
+        use super::*;
+        use crate::runtime::{Executor, Runtime};
+        use crate::testing::TestWorld;
+        use crate::world::{Capabilities, Features};
+
+        /// Executes nothing, so the runs stay as the start left them.
+        struct Idle;
+
+        impl Executor for Idle {
+            fn execute<'a>(
+                &'a self,
+                _: &'a Runtime,
+                _: QueuePayload,
+                _: QueueMeta,
+            ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
+                Box::pin(std::future::pending())
+            }
+        }
+
+        /// A World that fails the first queueings and run creations it is
+        /// told to with a retryable error, and counts them.
+        #[derive(Clone)]
+        struct Flaky {
+            world: TestWorld,
+            failures: Arc<Mutex<Failures>>,
+        }
+
+        #[derive(Default)]
+        struct Failures {
+            queues: u32,
+            creates: u32,
+            queued: u32,
+        }
+
+        impl Flaky {
+            fn new(queues: u32, creates: u32) -> Self {
+                Flaky {
+                    world: TestWorld::new(Idle),
+                    failures: Arc::new(Mutex::new(Failures {
+                        queues,
+                        creates,
+                        queued: 0,
+                    })),
+                }
+            }
+
+            fn dispatch(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+                let failing = {
+                    let mut failures = self.failures.lock().unwrap();
+                    let left = match &call {
+                        WorldCall::Queue(_) => {
+                            failures.queued += 1;
+                            &mut failures.queues
+                        }
+                        WorldCall::EventsCreate(_) => &mut failures.creates,
+                        _ => &mut 0,
+                    };
+                    let failing = *left > 0;
+                    *left = left.saturating_sub(1);
+                    failing
+                };
+                if failing {
+                    return Box::pin(std::future::ready(Err(world_error(
+                        WorldErrorCode::Internal,
+                        "unavailable",
+                    ))));
+                }
+                self.world.dispatch(call)
+            }
+
+            fn dispatch_client(
+                &self,
+                call: ClientCall,
+            ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+                self.world.dispatch_client(call)
+            }
+
+            fn hook_by_token(
+                &self,
+                input: HooksGetByTokenInput,
+            ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+                self.world.hook_by_token(input)
+            }
+        }
+
+        impl World for Flaky {
+            fn capabilities(&self) -> Capabilities {
+                self.world.capabilities()
+            }
+
+            fn spec_version(&self) -> u32 {
+                self.world.spec_version()
+            }
+
+            fn features(&self) -> Features {
+                self.world.features()
+            }
+
+            crate::world::namespace_accessors!();
+        }
+
+        crate::world::serve_namespaces!(Flaky);
+
+        fn options(token: &str) -> StartOptions {
+            StartOptions {
+                hook: Some(token.into()),
+                ..StartOptions::default()
+            }
+        }
+
+        #[tokio::test]
+        async fn an_admitted_run_whose_queueing_failed_is_queued_again() {
+            let world = Flaky::new(2, 1);
+            let client = Client::new(world.clone());
+            let run_id = client
+                .start_text("workflow//t//f", "[]".into(), options("tok_a"))
+                .await
+                .unwrap();
+            let run = world
+                .runs()
+                .get(crate::world::RunsGetInput { run_id })
+                .await
+                .unwrap();
+            assert_eq!(
+                run.start_hook.map(|hook| hook.token).as_deref(),
+                Some("tok_a")
+            );
+            assert_eq!(world.failures.lock().unwrap().queued, 3);
+        }
+
+        #[tokio::test]
+        async fn a_start_that_cannot_confirm_admission_names_the_stage() {
+            let error = Client::new(Flaky::new(0, 10))
+                .start_text("workflow//t//f", "[]".into(), options("tok_b"))
+                .await
+                .unwrap_err();
+            assert_eq!(error.name(), "WorkflowStartError");
+            assert!(
+                error.message().contains("was admitted"),
+                "{}",
+                error.message()
+            );
+
+            let error = Client::new(Flaky::new(1, 10))
+                .start_text("workflow//t//f", "[]".into(), options("tok_c"))
+                .await
+                .unwrap_err();
+            assert!(
+                error.message().contains("was queued"),
+                "{}",
+                error.message()
+            );
+        }
+    }
 
     #[test]
     fn ulids_hold_their_time() {

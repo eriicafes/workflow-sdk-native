@@ -84,6 +84,7 @@ Workflow SDK does. A limit set with `Runners::limits` takes precedence.
 | `remote` | A World a World Remote server serves, and the app's flow route. |
 | `client` | Builds that only start workflows: `#[workflow]` keeps each workflow's name and signature, not its code. |
 | `anyhow` | Conversions for anyhow's errors. |
+| `opentelemetry` | Records the current OpenTelemetry context on the runs a process starts, as the global propagator writes it. |
 
 ## On Vercel
 
@@ -130,8 +131,9 @@ ready deployment in the same environment, as the Workflow
 SDK's `deploymentId: 'latest'` does: Vercel's API resolves it from the
 current deployment with the OIDC token, or, outside a deployment, from the
 project's newest ready deployment in its environment, on
-`Options::git_branch` for a preview. Worlds without deployments start them
-on the current deployment.
+`Options::git_branch` for a preview. Code running in a deployment sets
+none of these, so the same code starts runs in production and in previews.
+Worlds without deployments start them on the current deployment.
 
 ## World Remote
 
