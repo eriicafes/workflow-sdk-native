@@ -51,7 +51,7 @@ pub(crate) const MAX_BODY: usize = 8 << 20;
 /// What the handlers serve.
 pub(crate) struct Server {
     pub(crate) world: Arc<dyn World>,
-    manifest: Option<Value>,
+    pub(crate) manifest: Option<Value>,
     /// Whether stream reads and the stream socket are served beside the
     /// RPC, which `world.spec` announces as `streamRead`.
     stream_read: bool,

@@ -123,6 +123,10 @@ beside the Vercel World's `queue`:
   own check, since it can read and change every run.
 - **`webhook(world)`**: the webhooks, authorized by the hook token in the
   URL.
+- **`stream_read(world)`**: stream reads, to mount at
+  `<prefix>/runs/{runId}/streams/{name}` behind the RPC's check. Its body
+  is a stream of byte chunks that ends with the stream; `rpc(world)
+  .stream_read()` tells clients it is served.
 - **`http(world, options)`**, with the `server` feature: an axum `Router`
   of the RPC, stream reads and the stream socket under `options.prefix`,
   `/v1/workflow` by default, protected as `options` says, and the webhooks

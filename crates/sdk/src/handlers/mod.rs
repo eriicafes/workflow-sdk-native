@@ -3,9 +3,10 @@
 //! (`spec/world-remote.md`), which the Workflow SDK's web UI and CLI, a
 //! JavaScript app with `@workflow/world-remote` and a
 //! [`RemoteWorld`](crate::remote::RemoteWorld) call, and [`WebhookHandler`]
-//! answers webhook requests at the Workflow SDK's app route. Each World
-//! returns them from its `rpc` and `webhook` functions; the `server`
-//! feature mounts them with the stream routes on an axum router.
+//! answers webhook requests at the Workflow SDK's app route, and
+//! [`StreamReadHandler`] answers stream reads. Each World returns them from
+//! its `rpc`, `webhook` and `stream_read` functions; the `server` feature
+//! mounts them with the stream socket on an axum router.
 //!
 //! ```ignore
 //! let world = workflow::local::LocalWorld::open_default(workflow::Runners::registered())?;
@@ -15,6 +16,7 @@
 //! ```
 
 pub(crate) mod rpc;
+pub(crate) mod stream_read;
 pub(crate) mod usage;
 pub(crate) mod webhook;
 
@@ -78,6 +80,19 @@ impl RpcHandler {
         }
     }
 
+    /// Tells clients the World's stream reads are served, by a
+    /// [`StreamReadHandler`] under the same prefix, so they read streams
+    /// as they are written rather than polling the RPC.
+    pub fn stream_read(self) -> Self {
+        RpcHandler {
+            server: Arc::new(Server::new(
+                self.server.world.clone(),
+                self.server.manifest.clone(),
+                true,
+            )),
+        }
+    }
+
     #[cfg(feature = "server")]
     pub(crate) fn server(&self) -> &Arc<Server> {
         &self.server
@@ -87,6 +102,44 @@ impl RpcHandler {
     /// a body over [`MAX_RPC_BODY`], and the call's CBOR answer otherwise.
     pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
         rpc::handle(&self.server, request).await
+    }
+}
+
+/// Answers a World's stream reads,
+/// `GET <prefix>/runs/{runId}/streams/{name}?startIndex=N`, with the
+/// stream's chunks in frames as they arrive (`spec/world-remote.md`). It
+/// does no path routing and no authorization: mount it behind the same
+/// check as the RPC, and pass the run ID and stream name from the path.
+/// The RPC of [`RpcHandler::stream_read`] tells clients it is served.
+/// Clones share it.
+#[derive(Clone)]
+pub struct StreamReadHandler {
+    world: Arc<dyn World>,
+}
+
+pub use stream_read::StreamReadBody;
+
+impl StreamReadHandler {
+    /// Returns the stream reads of `world`.
+    pub fn new(world: impl World) -> Self {
+        StreamReadHandler {
+            world: Arc::new(world),
+        }
+    }
+
+    /// Answers a stream read of the stream `name` of run `run_id`, from the
+    /// request's `startIndex`: 400 when it is not an integer, and otherwise
+    /// a body of the stream's frames, which ends when the stream does or
+    /// the read fails. Dropping the body stops the read. The body is a
+    /// stream of byte chunks, which a framework sends as they come, such as
+    /// with axum's `Body::from_stream`.
+    pub fn handle<B>(
+        &self,
+        request: &http::Request<B>,
+        run_id: &str,
+        name: &str,
+    ) -> http::Response<StreamReadBody> {
+        stream_read::read(self.world.clone(), run_id, name, request.uri())
     }
 }
 

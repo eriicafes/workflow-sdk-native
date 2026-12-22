@@ -66,6 +66,14 @@ pub fn webhook(world: LocalWorld) -> crate::handlers::WebhookHandler {
     crate::handlers::WebhookHandler::new(world)
 }
 
+/// Returns the handler of `world`'s stream reads, which answers on `http`
+/// types. Mount it at `<prefix>/runs/{runId}/streams/{name}` behind the
+/// same check as the RPC, and have the RPC tell clients with
+/// [`RpcHandler::stream_read`](crate::handlers::RpcHandler::stream_read).
+pub fn stream_read(world: LocalWorld) -> crate::handlers::StreamReadHandler {
+    crate::handlers::StreamReadHandler::new(world)
+}
+
 /// A World stored in a data directory. Clones share it.
 #[derive(Clone)]
 pub struct LocalWorld {

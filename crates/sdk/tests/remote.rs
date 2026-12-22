@@ -18,8 +18,9 @@ use workflow::remote::{self, Config, RemoteWorld};
 use workflow::server::{Middleware, Options, WEBHOOK_PATH};
 use workflow::testing::TestWorld;
 use workflow::world::{
-    BoxFuture, Executor, HooksGetByTokenInput, QueueHandlerResult, QueueMeta, QueuePayload,
-    Runtime, StreamRef, StreamsGetChunksInput, World,
+    BoxFuture, Executor, HooksGetByTokenInput, Payload, QueueHandlerResult, QueueMeta,
+    QueuePayload, Runtime, StreamRef, StreamsCreateWriteSessionInput, StreamsGetChunksInput, World,
+    create_write_session,
 };
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
@@ -279,6 +280,76 @@ async fn streams_read_through_the_stream_route() {
         .unwrap();
     assert!(page.data.is_empty());
     assert!(page.done);
+}
+
+#[tokio::test]
+async fn stream_reads_answer_on_http_types() {
+    let world = TestWorld::new(Idle);
+    let base = serve(world.clone(), Some(TOKEN)).await;
+    let run = create_run(&base, "streams").await;
+    let reads = workflow::handlers::StreamReadHandler::new(world.clone());
+
+    let bad = http::Request::get("/runs/r/streams/out?startIndex=x")
+        .body(())
+        .unwrap();
+    assert_eq!(reads.handle(&bad, &run, "out").status(), 400);
+
+    // Writers through sessions share the stream; the read sees both and
+    // ends when one closes it.
+    let shared: Arc<dyn World> = Arc::new(world);
+    let mut sessions = Vec::new();
+    for writer in ["wrtr_1", "wrtr_2"] {
+        let input = StreamsCreateWriteSessionInput {
+            run_id: RunId(run.clone()),
+            name: "out".into(),
+            writer_id: writer.into(),
+        };
+        sessions.push(create_write_session(shared.clone(), input).await.unwrap());
+    }
+    sessions[0]
+        .write(vec![Payload(b"a".to_vec())])
+        .await
+        .unwrap();
+    sessions[0].release().await.unwrap();
+    assert!(
+        sessions[0]
+            .write(vec![Payload(b"x".to_vec())])
+            .await
+            .is_err()
+    );
+    sessions[1]
+        .write(vec![Payload(b"b".to_vec())])
+        .await
+        .unwrap();
+    sessions[1].close().await.unwrap();
+
+    let request = http::Request::get("/runs/r/streams/out?startIndex=-1")
+        .body(())
+        .unwrap();
+    let response = reads.handle(&request, &run, "out");
+    assert_eq!(response.status(), 200);
+    let mut body = response.into_body();
+    let mut bytes = Vec::new();
+    while let Some(Ok(frame)) = body.next().await {
+        bytes.extend_from_slice(&frame);
+    }
+    let mut frames = Vec::new();
+    let mut rest = bytes.as_slice();
+    while !rest.is_empty() {
+        let (meta, body, next) = split_frame(rest);
+        frames.push((field(&meta, "type").cloned(), body));
+        rest = next;
+    }
+    assert_eq!(
+        frames,
+        vec![
+            (
+                Some(Value::Text("chunks".into())),
+                [&1u32.to_be_bytes()[..], b"b"].concat()
+            ),
+            (Some(Value::Text("end".into())), Vec::new()),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -641,6 +712,15 @@ fn cbor(value: &Value) -> Vec<u8> {
 }
 
 /// A stream frame: its meta and body, each prefixed with its length.
+/// Splits a frame off `bytes`: its meta, its body and the rest.
+fn split_frame(bytes: &[u8]) -> (Value, Vec<u8>, &[u8]) {
+    let meta_len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+    let meta: Value = ciborium::from_reader(&bytes[4..4 + meta_len]).unwrap();
+    let rest = &bytes[4 + meta_len..];
+    let body_len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+    (meta, rest[4..4 + body_len].to_vec(), &rest[4 + body_len..])
+}
+
 fn frame(meta: &Value, body: &[u8]) -> Vec<u8> {
     let meta = cbor(meta);
     let mut bytes = (meta.len() as u32).to_be_bytes().to_vec();
