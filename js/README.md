@@ -62,7 +62,7 @@ The Go step runs go-workflow's `workflow vercel` command with `go tool` when
 the module's `go.mod` lists it as a tool, and otherwise with `go run`, at the
 version `go.mod` requires or from the module it replaces go-workflow with, so
 the project installs nothing else. The flow function executes the functions
-marked with `//workflow:` directives.
+marked `//use:workflow` and `//use:step`.
 
 | Option | Meaning |
 | --- | --- |

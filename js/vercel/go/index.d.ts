@@ -1,7 +1,7 @@
 /** Options of the go-workflow build step. */
 export interface WorkflowOptions {
   /**
-   * The Go packages whose functions marked with //workflow: directives the
+   * The Go packages whose functions marked //use:workflow and //use:step the
    * deployment executes, with their dependencies. Default `["./..."]`.
    */
   packages?: string[];
