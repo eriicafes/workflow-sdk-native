@@ -1,5 +1,6 @@
 //! Starting runs, reading their results and resuming hooks.
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -8,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use workflow_native_core::protocol::event::{
-    EventKind, HookReceivedData, NewEvent, RunCreatedData,
+    EventKind, HookReceivedData, JsonValue, NewEvent, RunCreatedData,
 };
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
@@ -16,6 +17,7 @@ use workflow_native_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunInput, WorkflowInvokePayload, workflow_queue_name,
 };
 use workflow_native_core::protocol::status::Status;
+use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, RunsGetInput, WorldError,
     WorldErrorCode,
@@ -23,7 +25,8 @@ use workflow_native_core::protocol::world::{
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
 use crate::registry::Workflow;
-use crate::world::{HooksGetByTokenInput, World, world_error};
+use crate::runtime::now;
+use crate::world::{BoxFuture, HooksGetByTokenInput, World, world_error};
 use crate::{Error, executor};
 
 /// A client of a World: starts runs and resumes hooks.
@@ -42,28 +45,11 @@ impl Client {
         Client { world }
     }
 
-    /// Starts a run of a workflow on the current deployment.
-    pub async fn start<W: Workflow>(
-        &self,
-        workflow: W,
-        args: W::Args,
-    ) -> Result<Run<W::Output>, Error> {
-        self.start_with(workflow, args, StartOptions::default())
-            .await
-    }
-
-    /// Starts a run of a workflow with options, such as the deployment it
-    /// runs on.
-    pub async fn start_with<W: Workflow>(
-        &self,
-        workflow: W,
-        args: W::Args,
-        options: StartOptions,
-    ) -> Result<Run<W::Output>, Error> {
-        let _ = workflow;
-        let text = W::encode_args(&args)?;
-        let run_id = self.start_text(W::NAME, text, options).await?;
-        Ok(self.run(run_id.0))
+    /// Starts a run of a workflow: await the [`Start`] to start it as it
+    /// is, or set its options first, such as
+    /// `client.start(workflow, args).deployment(DeploymentId::Latest).await`.
+    pub fn start<W: Workflow>(&self, workflow: W, args: W::Args) -> Start<W> {
+        Start::new(Ok(self.clone()), workflow, args)
     }
 
     /// Returns a run to read.
@@ -103,25 +89,83 @@ impl Client {
                 "workflow::start is called in workflow code; start runs from a step",
             ));
         }
-        let run_id = RunId(self.world.create_run_id());
-        let deployment_id = start_deployment_id(&*self.world, options.deployment_id)
+        let hook = options.hook.map(StartHook::settle).transpose()?;
+        if hook.is_some() && self.world.capabilities().atomic_start_hook.is_none() {
+            return Err(Error::new(
+                "workflow: StartOptions::hook: the World does not create start hooks",
+            ));
+        }
+        if let Some(id) = &options.replayed_from_run_id
+            && !is_run_id(id)
+        {
+            return Err(Error::new(format!(
+                "workflow: invalid start options: replayed_from_run_id {:.64?} is not wrun_ and a ULID",
+                id
+            )));
+        }
+        if let Some(version) = options.spec_version
+            && !(1..=SPEC_VERSION).contains(&version)
+        {
+            return Err(Error::new(format!(
+                "workflow: invalid start options: spec_version {version} is outside 1 to {SPEC_VERSION}"
+            )));
+        }
+        let run_id = RunId(
+            self.world
+                .create_run_id(options.region.as_deref().unwrap_or("")),
+        );
+        let deployment_id = start_deployment_id(&*self.world, options.deployment)
             .await
             .map_err(world_failure)?;
         let keys = self.run_keys(&run_id, &deployment_id).await?;
+        let encryption = keys.as_ref().map_or(Encryption::None, Encryption::Run);
+        let compression = if options.no_argument_compression {
+            Compression::None
+        } else {
+            Compression::Zstd
+        };
+        let start_hook = hook.map(|hook| entities::StartHook {
+            token: hook.token,
+            hook_id: None,
+            token_retention_until: hook
+                .min_retention
+                .filter(|retention| !retention.is_zero())
+                .map(|retention| Timestamp(now().0 + retention.as_millis() as i64)),
+            metadata: hook
+                .metadata
+                .map(|text| wrap_compressed(&text, Compression::Zstd, encryption)),
+        });
+        let mut attributes = options.attributes;
+        if options.retention == Retention::None {
+            attributes.insert(RETENTION_ATTRIBUTE.to_owned(), "0".to_owned());
+        }
+        let mut execution_context = BTreeMap::new();
+        execution_context.insert(
+            "features".to_owned(),
+            JsonValue::Object(BTreeMap::from([(
+                "encryption".to_owned(),
+                JsonValue::Bool(keys.is_some()),
+            )])),
+        );
+        if let Some(id) = options.replayed_from_run_id {
+            execution_context.insert("replayedFromRunId".to_owned(), JsonValue::String(id));
+        }
         let data = RunCreatedData {
             workflow_name: name.to_owned(),
-            input: wrap(&text, keys.as_ref()),
-            attributes: Default::default(),
+            input: wrap_compressed(&text, compression, encryption),
+            attributes,
             deployment_id,
             encryption_public_key: keys
                 .as_ref()
                 .map(|keys| base64_encode(&keys.public_key()))
                 .unwrap_or_default(),
-            execution_context: Default::default(),
-            start_hook: None,
-            allow_reserved_attributes: false,
+            execution_context,
+            start_hook,
+            // The retention is a reserved attribute the SDK sets.
+            allow_reserved_attributes: options.allow_reserved_attributes
+                || options.retention == Retention::None,
         };
-        self.create_run(run_id.clone(), data)
+        self.create_run(run_id.clone(), data, options.spec_version)
             .await
             .map_err(world_failure)?;
         Ok(run_id)
@@ -135,9 +179,11 @@ impl Client {
         &self,
         run_id: RunId,
         data: RunCreatedData,
+        spec_version: Option<u32>,
     ) -> Result<(), WorldError> {
         let prefix = queue_prefix();
-        let spec_version = self.world.spec_version();
+        let spec_version = spec_version.unwrap_or_else(|| self.world.spec_version());
+        let hooked = data.start_hook.is_some();
         let message = WorkflowInvokePayload {
             run_id: run_id.clone(),
             run_input: Some(RunInput {
@@ -174,6 +220,9 @@ impl Client {
             },
             options: EventsCreateOptions::default(),
         };
+        if hooked {
+            return self.create_hooked_run(create, queue).await;
+        }
         let (created, queued) =
             tokio::join!(self.world.events().create(create), self.world.queue(queue));
         queued?;
@@ -185,6 +234,37 @@ impl Client {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Creates a run with a start hook as the Workflow SDK does: queues its
+    /// first delivery, then creates it, retrying while the World fails for
+    /// now, so a token another run holds fails the start with the World's
+    /// `hook_conflict` error. A run that already exists was created by its
+    /// delivery.
+    async fn create_hooked_run(
+        &self,
+        create: EventsCreateInput,
+        queue: QueueInput,
+    ) -> Result<(), WorldError> {
+        if let Err(error) = self.world.queue(queue).await
+            && !retryable(&error)
+        {
+            return Err(error);
+        }
+        let mut backoff = Duration::from_millis(100);
+        for attempt in 1.. {
+            match self.world.events().create(create.clone()).await {
+                Ok(_) => return Ok(()),
+                Err(error) if error.sentinel == "hook_conflict" => return Err(error),
+                Err(error) if error.code == WorldErrorCode::Conflict => return Ok(()),
+                Err(error) if retryable(&error) && attempt < HOOKED_CREATE_ATTEMPTS => {
+                    tokio::time::sleep(backoff).await;
+                    backoff *= 2;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("the loop returns")
     }
 
     /// Resumes a hook with a payload as devalue text, as the Workflow SDK's
@@ -402,28 +482,264 @@ impl<T: DeserializeOwned> Run<T> {
 /// Starts a run of a workflow on the default World: the World of the
 /// running step, or else the one [`set_world`] set or the first a
 /// [`Runtime`](crate::Runtime) was made for, such as a World created with
-/// its executor.
-pub async fn start<W: Workflow>(workflow: W, args: W::Args) -> Result<Run<W::Output>, Error> {
-    default_client()?.start(workflow, args).await
+/// its executor. Await the [`Start`] to start it as it is, or set its
+/// options first:
+///
+/// ```ignore
+/// let run = workflow::start(place_order, order)
+///     .deployment(DeploymentId::Latest)
+///     .attributes([("customer", customer_id)])
+///     .await?;
+/// ```
+pub fn start<W: Workflow>(workflow: W, args: W::Args) -> Start<W> {
+    Start::new(default_client(), workflow, args)
 }
 
-/// Starts a run of a workflow on the default World with options, as
-/// [`start`] does.
-pub async fn start_with<W: Workflow>(
-    workflow: W,
+/// A run to start, as [`start`] and [`Client::start`] return it. Awaiting
+/// it starts the run and returns a handle to it without waiting for it to
+/// finish. Each method sets one of its [`StartOptions`].
+#[must_use = "a run starts only when its Start is awaited"]
+pub struct Start<W: Workflow> {
+    client: Result<Client, Error>,
     args: W::Args,
     options: StartOptions,
-) -> Result<Run<W::Output>, Error> {
-    default_client()?.start_with(workflow, args, options).await
 }
 
-/// Options of a run [`start_with`] starts, as the Workflow SDK's `start`
-/// takes them.
+impl<W: Workflow> Start<W> {
+    fn new(client: Result<Client, Error>, workflow: W, args: W::Args) -> Self {
+        let _ = workflow;
+        Start {
+            client,
+            args,
+            options: StartOptions::default(),
+        }
+    }
+
+    /// Sets every option at once, replacing those set before.
+    pub fn options(mut self, options: StartOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sets the deployment the run starts on and stays pinned to. See
+    /// [`StartOptions::deployment`].
+    pub fn deployment(mut self, deployment: DeploymentId) -> Self {
+        self.options.deployment = deployment;
+        self
+    }
+
+    /// Adds plain-text attributes to set on the run as it is created.
+    pub fn attributes<K, V>(mut self, attributes: impl IntoIterator<Item = (K, V)>) -> Self
+    where
+        K: Into<String>,
+        V: Into<String>,
+    {
+        self.options.attributes.extend(
+            attributes
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.into())),
+        );
+        self
+    }
+
+    /// Permits attribute keys that start with `$`, which are reserved for
+    /// framework and library code.
+    pub fn allow_reserved_attributes(mut self) -> Self {
+        self.options.allow_reserved_attributes = true;
+        self
+    }
+
+    /// Stores the run's arguments uncompressed, for arguments that do not
+    /// compress, such as media or encrypted bytes.
+    pub fn no_argument_compression(mut self) -> Self {
+        self.options.no_argument_compression = true;
+        self
+    }
+
+    /// Sets the region the run's data lives in. See [`StartOptions::region`].
+    pub fn region(mut self, region: impl Into<String>) -> Self {
+        self.options.region = Some(region.into());
+        self
+    }
+
+    /// Creates a hook with the run, claiming its token: a token, or a
+    /// [`StartHook`] with a retention and metadata. See
+    /// [`StartOptions::hook`].
+    pub fn hook(mut self, hook: impl Into<StartHook>) -> Self {
+        self.options.hook = Some(hook.into());
+        self
+    }
+
+    /// Sets how long the run's data is kept after it finishes.
+    pub fn retention(mut self, retention: Retention) -> Self {
+        self.options.retention = retention;
+        self
+    }
+
+    /// Sets the spec version of the run. See [`StartOptions::spec_version`].
+    pub fn spec_version(mut self, version: u32) -> Self {
+        self.options.spec_version = Some(version);
+        self
+    }
+
+    /// Records the run as a replay of the run `run_id`. See
+    /// [`StartOptions::replayed_from_run_id`].
+    pub fn replayed_from(mut self, run_id: impl Into<String>) -> Self {
+        self.options.replayed_from_run_id = Some(run_id.into());
+        self
+    }
+
+    async fn run(self) -> Result<Run<W::Output>, Error> {
+        let client = self.client?;
+        let text = W::encode_args(&self.args)?;
+        let run_id = client.start_text(W::NAME, text, self.options).await?;
+        Ok(client.run(run_id.0))
+    }
+}
+
+impl<W: Workflow> std::future::IntoFuture for Start<W>
+where
+    W::Args: 'static,
+{
+    type Output = Result<Run<W::Output>, Error>;
+    type IntoFuture = BoxFuture<'static, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.run())
+    }
+}
+
+/// The options of a run to start, as [`Start`] sets them one at a time or
+/// [`Start::options`] all at once, as the Workflow SDK's `start` takes
+/// them. The default starts a run as [`start`] without options does.
 #[derive(Clone, Debug, Default)]
 pub struct StartOptions {
-    /// The deployment the run is pinned to.
-    pub deployment_id: DeploymentId,
+    /// The deployment the run starts on and stays pinned to. With
+    /// [`DeploymentId::Latest`], a workflow that starts its next run before
+    /// it finishes, such as a daily chain, moves to new code at that
+    /// boundary. Use it only for runs nothing waits on the output of, since
+    /// a newer deployment may return a different output. On Worlds without
+    /// deployment affinity it changes nothing.
+    pub deployment: DeploymentId,
+    /// How long the run's data is kept after it finishes, recorded as the
+    /// `$retention` attribute, which it wins over in `attributes`.
+    pub retention: Retention,
+    /// Plain-text attributes set on the run as it is created, within the
+    /// World's limits.
+    pub attributes: BTreeMap<String, String>,
+    /// Permits keys in `attributes` that start with `$`, which are reserved
+    /// for framework and library code.
+    pub allow_reserved_attributes: bool,
+    /// Stores the run's arguments uncompressed, for arguments that do not
+    /// compress, such as media or encrypted bytes.
+    pub no_argument_compression: bool,
+    /// The region the run's data lives in and its deliveries are routed
+    /// to, one of the World's regions. Only a World with regional run IDs,
+    /// such as Vercel's, uses it; `None` leaves it to the World.
+    pub region: Option<String>,
+    /// A hook created with the run, claiming its token. When another run
+    /// holds the token, no run is created and the start fails with the
+    /// World's `hook_conflict` error. The workflow opens the hook with the
+    /// same token. It needs a World that creates start hooks.
+    pub hook: Option<StartHook>,
+    /// The spec version of the run, from 1 to the SDK's; `None` uses the
+    /// World's.
+    pub spec_version: Option<u32>,
+    /// The ID of the run this run replays, `wrun_` and a ULID, recorded in
+    /// the run's execution context, so tools such as the Workflow web UI
+    /// link the replay to its source.
+    pub replayed_from_run_id: Option<String>,
 }
+
+/// How long a finished run's data is kept, as the run's `$retention`
+/// attribute records it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Retention {
+    /// The World's retention.
+    #[default]
+    Default,
+    /// The run's data is deleted as soon as the run finishes. Its metadata,
+    /// such as its ID, status and attributes, is kept.
+    None,
+}
+
+/// A hook created with its run. See [`StartOptions::hook`]. A token alone
+/// converts into one.
+#[derive(Clone, Debug)]
+pub struct StartHook {
+    token: String,
+    min_retention: Option<Duration>,
+    metadata: Option<Result<String, String>>,
+}
+
+impl StartHook {
+    /// Returns a hook that claims `token`, which must not be empty.
+    pub fn new(token: impl Into<String>) -> Self {
+        StartHook {
+            token: token.into(),
+            min_retention: None,
+            metadata: None,
+        }
+    }
+
+    /// Keeps the token unavailable for at least `retention` from the start,
+    /// even after the run ends. Disposing the hook releases it at once.
+    pub fn min_retention(mut self, retention: Duration) -> Self {
+        self.min_retention = Some(retention);
+        self
+    }
+
+    /// Stores `metadata` with the hook, as a payload of the run. A value
+    /// that does not encode fails the start.
+    pub fn metadata<T: Serialize + ?Sized>(mut self, metadata: &T) -> Self {
+        self.metadata = Some(crate::api::encode_payload(metadata).map_err(|e| e.to_string()));
+        self
+    }
+
+    /// Checks the hook and returns it with its metadata encoded.
+    fn settle(self) -> Result<SettledHook, Error> {
+        if self.token.is_empty() {
+            return Err(Error::new(
+                "workflow: invalid start options: the hook needs a token",
+            ));
+        }
+        let metadata = self
+            .metadata
+            .transpose()
+            .map_err(|error| Error::new(format!("workflow: encode hook metadata: {error}")))?;
+        Ok(SettledHook {
+            token: self.token,
+            min_retention: self.min_retention,
+            metadata,
+        })
+    }
+}
+
+impl From<&str> for StartHook {
+    fn from(token: &str) -> Self {
+        StartHook::new(token)
+    }
+}
+
+impl From<String> for StartHook {
+    fn from(token: String) -> Self {
+        StartHook::new(token)
+    }
+}
+
+/// A checked [`StartHook`], its metadata as devalue text.
+struct SettledHook {
+    token: String,
+    min_retention: Option<Duration>,
+    metadata: Option<String>,
+}
+
+/// How many times a run with a start hook is created before its start
+/// fails.
+const HOOKED_CREATE_ATTEMPTS: u32 = 5;
+
+/// The attribute that records a run's retention.
+const RETENTION_ATTRIBUTE: &str = "$retention";
 
 /// The deployment a run starts on, as the Workflow SDK's `deploymentId`
 /// names it.
@@ -534,14 +850,32 @@ fn wrap(text: &str, keys: Option<&RunKeys>) -> Payload {
 
 /// Wraps devalue text in the payload envelope with an encryption.
 pub(crate) fn wrap_with(text: &str, encryption: Encryption<'_>) -> Payload {
+    wrap_compressed(text, Compression::Zstd, encryption)
+}
+
+/// Wraps devalue text in the payload envelope with a compression and an
+/// encryption.
+fn wrap_compressed(text: &str, compression: Compression, encryption: Encryption<'_>) -> Payload {
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).expect("the system has no randomness");
     Payload(envelope::wrap(
         text.as_bytes(),
-        Compression::Zstd,
+        compression,
         encryption,
         &mut Entropy::new(seed),
     ))
+}
+
+/// Whether `id` is shaped as a run ID: `wrun_` and a ULID.
+fn is_run_id(id: &str) -> bool {
+    id.strip_prefix("wrun_").is_some_and(|ulid| {
+        ulid.len() == 26
+            && ulid.bytes().all(|byte| {
+                byte.is_ascii_digit()
+                    || (byte.is_ascii_uppercase() && !matches!(byte, b'I' | b'L' | b'O' | b'U'))
+            })
+            && ulid.as_bytes()[0] <= b'7'
+    })
 }
 
 fn retryable(error: &WorldError) -> bool {

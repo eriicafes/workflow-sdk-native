@@ -160,7 +160,7 @@ impl Server {
                             );
                         }
                         if text(&input, "runId").is_none_or(str::is_empty) {
-                            set(&mut input, "runId", Value::Text(world.create_run_id()));
+                            set(&mut input, "runId", Value::Text(world.create_run_id("")));
                         }
                     }
                     set(&mut input, "event", event_write(event));
@@ -291,7 +291,11 @@ impl Server {
                 let woken = self.wake(&run_id, &listed).await?;
                 Ok(int(woken as i64))
             }
-            "client.runs.newId" => Ok(Value::Text(world.create_run_id())),
+            "client.runs.newId" => {
+                let input = incoming(input, None);
+                let region = text(&input, "region").unwrap_or_default();
+                Ok(Value::Text(world.create_run_id(region)))
+            }
             "client.runs.startDeployment" => {
                 let input = incoming(input, None);
                 let deployment = if flag(&input, "latest") {
@@ -546,7 +550,7 @@ impl Server {
         take(&mut input, "latest");
         let run_id = match text(&input, "runId") {
             Some(id) if !id.is_empty() => RunId(id.to_owned()),
-            _ => RunId(self.world.create_run_id()),
+            _ => RunId(self.world.create_run_id("")),
         };
         take(&mut input, "runId");
         let mut data: RunCreatedData = decode(input)?;
@@ -558,7 +562,7 @@ impl Server {
             };
             data.deployment_id = start_deployment_id(&*self.world, deployment).await?;
         }
-        self.client().create_run(run_id.clone(), data).await?;
+        self.client().create_run(run_id.clone(), data, None).await?;
         Ok(Value::Text(run_id.0))
     }
 

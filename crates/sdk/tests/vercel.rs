@@ -126,6 +126,30 @@ async fn the_latest_deployment_is_resolved_by_vercels_api() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn runs_started_in_a_region_are_tagged_with_it() {
+    let fake = Fake::start().await;
+    let run = fake.client.start(sum, (1, 1)).region("iad1").await.unwrap();
+    assert_eq!(
+        workflow_native_world_vercel::run_id::region_of(run.id()),
+        Some("iad1")
+    );
+    let unknown = fake
+        .client
+        .start(sum, (1, 1))
+        .region("nowhere")
+        .await
+        .unwrap();
+    assert_eq!(
+        workflow_native_world_vercel::run_id::region_of(unknown.id()),
+        Some("cdg1")
+    );
+    timeout(run.result()).await.unwrap();
+    timeout(unknown.result()).await.unwrap();
+    fake.settle().await;
+    fake.check();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn failed_steps_retry_through_the_queue() {
     let fake = Fake::start().await;
     let run = fake.client.start(retries, 1).await.unwrap();

@@ -81,8 +81,11 @@ pub trait World: Send + Sync + 'static {
     }
 
     /// Returns the ID of a new run: `wrun_` and a ULID, unless the World
-    /// mints its own.
-    fn create_run_id(&self) -> String {
+    /// mints its own, such as Vercel's, which tags it with `region`, one of
+    /// its regions, or with its own region when `region` is empty or not
+    /// one. Other Worlds ignore `region`.
+    fn create_run_id(&self, region: &str) -> String {
+        let _ = region;
         format!("wrun_{}", crate::client::ulid())
     }
 
@@ -149,8 +152,8 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).resolve_latest_deployment_id()
     }
 
-    fn create_run_id(&self) -> String {
-        (**self).create_run_id()
+    fn create_run_id(&self, region: &str) -> String {
+        (**self).create_run_id(region)
     }
 
     fn runs(&self) -> &dyn Runs {

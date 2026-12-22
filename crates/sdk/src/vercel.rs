@@ -902,8 +902,13 @@ impl World for VercelWorld {
         Some(Box::pin(self.latest_deployment_id()))
     }
 
-    fn create_run_id(&self) -> String {
-        lock(&self.inner.run_ids).next(&self.inner.options.region, now().0, random_bytes())
+    fn create_run_id(&self, region: &str) -> String {
+        let region = if run_id::region_id(region).is_some() {
+            region
+        } else {
+            &self.inner.options.region
+        };
+        lock(&self.inner.run_ids).next(region, now().0, random_bytes())
     }
 
     crate::world::namespace_accessors!();

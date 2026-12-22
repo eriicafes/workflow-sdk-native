@@ -36,6 +36,22 @@ async fn main() -> Result<(), workflow::Error> {
 }
 ```
 
+`place_order.start(...)` and `workflow::start(place_order, args)` return a
+`Start`: await it to start the run, or set the options of the Workflow
+SDK's `start` first, one method each, or all at once with
+`.options(StartOptions)`:
+
+```rust
+let run = place_order
+    .start("order_2".into(), 990)
+    .deployment(workflow::DeploymentId::Latest)
+    .attributes([("customer", "c_1")])
+    .hook("approval:order_2")
+    .region("iad1")
+    .retention(workflow::Retention::None)
+    .await?;
+```
+
 Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`.
@@ -109,8 +125,8 @@ let rpc = workflow::vercel::rpc(world.clone());
 let response = rpc.handle(request).await;
 ```
 
-Runs started with `workflow::start_with` and `DeploymentId::Latest` start
-on the newest ready deployment in the same environment, as the Workflow
+Runs started with `.deployment(DeploymentId::Latest)` start on the newest
+ready deployment in the same environment, as the Workflow
 SDK's `deploymentId: 'latest'` does: Vercel's API resolves it from the
 current deployment with the OIDC token, or, outside a deployment, from the
 project's newest ready deployment in its environment, on

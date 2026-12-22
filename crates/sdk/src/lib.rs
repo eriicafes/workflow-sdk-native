@@ -157,7 +157,8 @@ pub use api::{
     random, random_bytes, set_attributes, sleep, sleep_until, uuid,
 };
 pub use client::{
-    Client, DeploymentId, Run, RunStatus, StartOptions, resume_hook, set_world, start, start_with,
+    Client, DeploymentId, Retention, Run, RunStatus, Start, StartHook, StartOptions, resume_hook,
+    set_world, start,
 };
 pub use error::{Error, fatal, retry_after};
 pub use locks::{

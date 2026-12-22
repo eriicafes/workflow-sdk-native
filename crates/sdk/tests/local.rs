@@ -62,17 +62,15 @@ async fn runs_are_stored_in_the_data_directory() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
+    use workflow::DeploymentId;
     use workflow::world::{RunsGetInput, World};
-    use workflow::{DeploymentId, StartOptions};
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("latest");
     let world = LocalWorld::open(&dir, Runners::registered()).unwrap();
-    let options = StartOptions {
-        deployment_id: DeploymentId::Latest,
-    };
     let run = Client::new(world.clone())
-        .start_with(greet, "di".to_owned(), options)
+        .start(greet, "di".to_owned())
+        .deployment(DeploymentId::Latest)
         .await
         .unwrap();
     assert_eq!(run.result().await.unwrap(), "HELLO DI!");
@@ -84,6 +82,88 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
         .await
         .unwrap();
     assert_eq!(stored.deployment_id, world.deployment_id());
+    world.close();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_options_are_set_on_the_created_run() {
+    use workflow::world::{HooksGetByTokenInput, RunsGetInput, World};
+    use workflow::{Retention, StartHook, StartOptions};
+    use workflow_native_core::protocol::ids::RunId;
+
+    let dir = data_dir("options");
+    let world = LocalWorld::open(&dir, Idle).unwrap();
+    let client = Client::new(world.clone());
+    let source = "wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let run = client
+        .start(greet, "ed".to_owned())
+        .attributes([("customer", "c_1")])
+        .retention(Retention::None)
+        .hook(StartHook::new("approval:ed").metadata(&"note"))
+        .replayed_from(source)
+        .no_argument_compression()
+        .await
+        .unwrap();
+    let stored = world
+        .runs()
+        .get(RunsGetInput {
+            run_id: RunId(run.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        stored.attributes.get("customer").map(String::as_str),
+        Some("c_1")
+    );
+    assert_eq!(
+        stored.attributes.get("$retention").map(String::as_str),
+        Some("0")
+    );
+    let replayed = stored.execution_context.get("replayedFromRunId");
+    assert_eq!(
+        replayed,
+        Some(&workflow_native_core::protocol::event::JsonValue::String(
+            source.into()
+        ))
+    );
+    let hook = world
+        .hooks()
+        .get_by_token(HooksGetByTokenInput {
+            token: "approval:ed".into(),
+            ..HooksGetByTokenInput::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(hook.run_id.0, run.id());
+
+    // Another run cannot claim the token, and options set at once replace
+    // those set before.
+    let options = StartOptions {
+        hook: Some("approval:ed".into()),
+        ..StartOptions::default()
+    };
+    let taken = client
+        .start(greet, "fi".to_owned())
+        .region("ignored")
+        .options(options)
+        .await;
+    let taken = taken.err().expect("the token is taken").to_string();
+    assert!(taken.contains(run.id()), "{taken}");
+
+    for invalid in [
+        client.start(greet, "x".to_owned()).hook("").await,
+        client
+            .start(greet, "x".to_owned())
+            .replayed_from("run_1")
+            .await,
+        client.start(greet, "x".to_owned()).spec_version(0).await,
+    ] {
+        let error = invalid.err().expect("refused");
+        assert!(
+            error.to_string().contains("invalid start options"),
+            "{error}"
+        );
+    }
     world.close();
 }
 

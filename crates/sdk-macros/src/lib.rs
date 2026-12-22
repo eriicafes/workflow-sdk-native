@@ -144,7 +144,7 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
         )
     };
     let doc = format!(
-        "Starts a run of the workflow `{name}` on the default World, which `workflow::set_world` or the first `workflow::Runtime` sets."
+        "Starts a run of the workflow `{name}` on the default World, which `workflow::set_world` or the first `workflow::Runtime` sets. Await the returned `workflow::Start`, or set its options first."
     );
     Ok(quote! {
         #(#attrs)*
@@ -169,8 +169,8 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
 
         impl #name {
             #[doc = #doc]
-            #vis async fn start(self, #(#arg_names: #arg_types),*) -> ::std::result::Result<::workflow::Run<#output_type>, ::workflow::Error> {
-                ::workflow::start(self, (#(#arg_names),*)).await
+            #vis fn start(self, #(#arg_names: #arg_types),*) -> ::workflow::Start<Self> {
+                ::workflow::start(self, (#(#arg_names),*))
             }
         }
 
