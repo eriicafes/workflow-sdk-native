@@ -1,6 +1,7 @@
 //! The World rules: what a World decides when it answers `events.create`,
-//! `events.createBatch` and `locks.tick`, and when it continues the release
-//! of an ended run (`runs.reclaim`).
+//! `events.createBatch` and `locks.tick`, when it continues the release of
+//! an ended run (`runs.reclaim`), and when it deletes a run's data
+//! (`runs.deleteData`) or enforces its retention (`runs.expire`).
 //!
 //! A [`Rules`] machine decides one call. It asks the World for the records
 //! it checks the call against ([`RulesNext::Read`]), and once it has them
@@ -12,14 +13,17 @@
 //! The rules are those of the Workflow SDK's Local World,
 //! `@workflow/world-local`: the in-band fence, `run_created` with its start
 //! hook, terminal-run guards, step ordering, hook tokens and forced claims,
-//! hook resume deduplication, waits, attributes, rate limits, locks, and the
-//! zero retention that purges a run's data when it ends.
+//! hook resume deduplication, waits, attributes, rate limits, locks, the
+//! zero retention that purges a run's data when it ends, and the deletion
+//! of a run's data on demand. A World's own data and metadata retention
+//! follow the Postgres World of go-workflow.
 
 pub mod attributes;
 mod create;
 pub mod errors;
 mod locks;
 mod rates;
+mod retention;
 mod tick;
 mod tx;
 mod ulid;
@@ -32,7 +36,7 @@ use crate::protocol::event::{EventKind, EventType, JsonValue, NewEvent};
 use crate::protocol::ids::{HookId, RunId, StepId};
 use crate::protocol::rules::{
     RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart,
-    RunsReclaimParams,
+    RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::{EventBatchResult, LockTickParams, WorldError, WorldResult};
@@ -146,6 +150,8 @@ impl Rules {
             RulesCall::EventsCreateBatch(input) => self.decide_batch(input),
             RulesCall::LocksTick(input) => self.decide_tick(input),
             RulesCall::RunsReclaim(input) => self.decide_reclaim(input),
+            RulesCall::RunsDeleteData(input) => self.decide_delete_data(input),
+            RulesCall::RunsExpire(input) => self.decide_expire(input),
         };
         if first && let RulesNext::Read { reads } = &mut self.next {
             for read in prefetch(&self.start.call) {
@@ -353,6 +359,43 @@ impl Rules {
             Err(Fail::Recorded(error)) => done(tx.into_overlay(), None, Some(error)),
         }
     }
+
+    /// Decides the deletion of one finished run's data.
+    fn decide_delete_data(&self, input: RunsDeleteDataParams) -> RulesNext {
+        let mut tx = self.tx(Overlay::default());
+        match retention::delete_data(&mut tx, &input.run_id.0) {
+            Ok(result) => done(
+                tx.into_overlay(),
+                Some(WorldResult::RunDataDeleted(result)),
+                None,
+            ),
+            Err(Fail::Need(reads)) => RulesNext::Read { reads },
+            Err(Fail::Refuse(error)) => done(Overlay::default(), None, Some(error)),
+            Err(Fail::Recorded(error)) => done(tx.into_overlay(), None, Some(error)),
+        }
+    }
+
+    /// Decides what retention has made due for one run.
+    fn decide_expire(&self, input: RunsExpireParams) -> RulesNext {
+        let mut tx = self.tx(Overlay::default());
+        match retention::expire(&mut tx, &input.run_id.0) {
+            Ok(expired) => {
+                let mut next = done(
+                    tx.into_overlay(),
+                    Some(WorldResult::RunExpired(expired.result)),
+                    None,
+                );
+                if let RulesNext::Done { decision } = &mut next {
+                    decision.lock_handoffs = expired.handoffs;
+                    decision.reclaim_pending = expired.reclaim_pending.then_some(input.run_id);
+                }
+                next
+            }
+            Err(Fail::Need(reads)) => RulesNext::Read { reads },
+            Err(Fail::Refuse(error)) => done(Overlay::default(), None, Some(error)),
+            Err(Fail::Recorded(error)) => done(tx.into_overlay(), None, Some(error)),
+        }
+    }
 }
 
 /// The machine's decision: the overlay's events and writes, and the
@@ -388,7 +431,8 @@ fn is_batch_outcome(event_type: EventType) -> bool {
 /// The records a call names. For events: their run, and the step, wait,
 /// hook or token each event is about, which the decision of each event
 /// reads unless it is refused first. For a lock tick: the tick. For a
-/// reclaim: the run, its lock calls and its hooks.
+/// reclaim: the run, its lock calls and its hooks. For a data deletion: the
+/// run. For an expiry: the run and its hooks.
 fn prefetch(call: &RulesCall) -> Vec<RulesRead> {
     let (run_id, events): (&RunId, Vec<(&NewEvent, Option<&str>)>) = match call {
         RulesCall::LocksTick(input) => {
@@ -403,6 +447,20 @@ fn prefetch(call: &RulesCall) -> Vec<RulesRead> {
                     run_id: run_id.clone(),
                 },
                 RulesRead::RunLockCalls {
+                    run_id: run_id.clone(),
+                },
+                RulesRead::RunHooks { run_id },
+            ];
+        }
+        RulesCall::RunsDeleteData(input) => {
+            return vec![RulesRead::Run {
+                run_id: input.run_id.clone(),
+            }];
+        }
+        RulesCall::RunsExpire(input) => {
+            let run_id = input.run_id.clone();
+            return vec![
+                RulesRead::Run {
                     run_id: run_id.clone(),
                 },
                 RulesRead::RunHooks { run_id },

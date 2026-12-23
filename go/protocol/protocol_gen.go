@@ -3071,6 +3071,13 @@ type RulesCall struct {
 	// records to release (a decision's `reclaimPending`). Answered with
 	// `done`.
 	RunsReclaim *RulesCallRunsReclaim `cbor:"-"`
+	// `runs.deleteData`: deletes one finished run's data, as one run of
+	// `runs.deleteDataMany`. Answered with `runDataDeleted`.
+	RunsDeleteData *RulesCallRunsDeleteData `cbor:"-"`
+	// `runs.expire`: does what the World's retention has made due for one
+	// run: deletes its data, its hooks whose token retention ran out, or
+	// the run and every record of it. Answered with `runExpired`.
+	RunsExpire *RulesCallRunsExpire `cbor:"-"`
 }
 
 // MarshalCBOR writes the variant that is set, with its method.
@@ -3096,6 +3103,16 @@ func (u RulesCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*RulesCallRunsReclaim
 		}{"runs.reclaim", u.RunsReclaim})
+	case u.RunsDeleteData != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*RulesCallRunsDeleteData
+		}{"runs.deleteData", u.RunsDeleteData})
+	case u.RunsExpire != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*RulesCallRunsExpire
+		}{"runs.expire", u.RunsExpire})
 	}
 	return nil, errNoVariant("RulesCall")
 }
@@ -3120,6 +3137,12 @@ func (u *RulesCall) UnmarshalCBOR(data []byte) error {
 	case "runs.reclaim":
 		u.RunsReclaim = new(RulesCallRunsReclaim)
 		return decoding.Unmarshal(data, u.RunsReclaim)
+	case "runs.deleteData":
+		u.RunsDeleteData = new(RulesCallRunsDeleteData)
+		return decoding.Unmarshal(data, u.RunsDeleteData)
+	case "runs.expire":
+		u.RunsExpire = new(RulesCallRunsExpire)
+		return decoding.Unmarshal(data, u.RunsExpire)
 	}
 	return errUnknownVariant("RulesCall", tag)
 }
@@ -3138,6 +3161,14 @@ type RulesCallLocksTick struct {
 
 type RulesCallRunsReclaim struct {
 	Input RunsReclaimParams `cbor:"input"`
+}
+
+type RulesCallRunsDeleteData struct {
+	Input RunsDeleteDataParams `cbor:"input"`
+}
+
+type RulesCallRunsExpire struct {
+	Input RunsExpireParams `cbor:"input"`
 }
 
 // RulesDecision is what a call decided.
@@ -3171,6 +3202,11 @@ type RulesLimits struct {
 	// The longest a hook's token is kept past its run, in days. Read from
 	// an integer or a float.
 	HookRetentionDays float64 `cbor:"hookRetentionDays"`
+	// How long after a run ends its data is deleted, in milliseconds: the
+	// write that ends a run sets its `expiredAt` that long after its end,
+	// and `runs.expire` deletes its data once that has passed. `None`
+	// keeps a run's data.
+	DataRetentionMs *uint64 `cbor:"dataRetentionMs,omitempty"`
 	// The most concurrency a lock call may ask for. A call asking for more
 	// fails with `lock_failed` reason `concurrency_too_high`, carrying
 	// `maxConcurrency`. `None` for no maximum.
@@ -3185,6 +3221,10 @@ type RulesLimits struct {
 	// and the decision names the run in `reclaimPending`. `None` releases
 	// everything with the run's end.
 	MaxRunEndRecords *uint32 `cbor:"maxRunEndRecords,omitempty"`
+	// How long after a run ends the run and every record of it are
+	// deleted, in milliseconds, by `runs.expire`. A hook's token retention
+	// that ends later holds the deletion until then. `None` keeps runs.
+	MetadataRetentionMs *uint64 `cbor:"metadataRetentionMs,omitempty"`
 }
 
 // RulesNext is what the machine needs next.
@@ -3932,12 +3972,20 @@ type RulesWrite struct {
 	// Replaces a rate limit key's state, in the World's tag.
 	PutRateKey *RulesWritePutRateKey `cbor:"-"`
 	// Deletes a run's payloads under its retention: those of its steps,
-	// events and hooks, and its streams' chunks, which end empty. The run's
-	// own payloads go with the `putRun` before it.
+	// events and hooks, its streams' chunks, which end empty, and its
+	// snapshot. The run's own payloads go with the `putRun` before it,
+	// which also marks its data purged.
 	PurgeRun *RulesWritePurgeRun `cbor:"-"`
 	// Deletes what a step still running when its run's data was deleted
 	// wrote since: its step's output and error and its event's payload.
 	PurgeStepWrite *RulesWritePurgeStepWrite `cbor:"-"`
+	// Deletes a run and every record of it: its run record and log
+	// counts, its events, steps, waits, hooks, the tokens its hooks hold,
+	// its hooks' disposals and resumes, its start hook rejection and its
+	// lock calls, which are all closed, and the World's own records of it,
+	// such as its stream chunks, snapshot and queued messages. Lock and
+	// rate limit keys are not the run's and stay.
+	DeleteRun *RulesWriteDeleteRun `cbor:"-"`
 }
 
 // MarshalCBOR writes the variant that is set, with its type.
@@ -4023,6 +4071,11 @@ func (u RulesWrite) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*RulesWritePurgeStepWrite
 		}{"purgeStepWrite", u.PurgeStepWrite})
+	case u.DeleteRun != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWriteDeleteRun
+		}{"deleteRun", u.DeleteRun})
 	}
 	return nil, errNoVariant("RulesWrite")
 }
@@ -4083,6 +4136,9 @@ func (u *RulesWrite) UnmarshalCBOR(data []byte) error {
 	case "purgeStepWrite":
 		u.PurgeStepWrite = new(RulesWritePurgeStepWrite)
 		return decoding.Unmarshal(data, u.PurgeStepWrite)
+	case "deleteRun":
+		u.DeleteRun = new(RulesWriteDeleteRun)
+		return decoding.Unmarshal(data, u.DeleteRun)
 	}
 	return errUnknownVariant("RulesWrite", tag)
 }
@@ -4178,6 +4234,10 @@ type RulesWritePutRateKey struct {
 type RulesWritePurgeRun struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
+	// Reports that the run's data was deleted before, so what its
+	// records hold now is not what it wrote: world-local saves no
+	// usage sizes from them.
+	PurgedBefore bool `cbor:"purgedBefore,omitempty"`
 }
 
 type RulesWritePurgeStepWrite struct {
@@ -4187,6 +4247,11 @@ type RulesWritePurgeStepWrite struct {
 	StepID StepID `cbor:"stepId"`
 	// The slot of the step's event.
 	Slot uint64 `cbor:"slot"`
+}
+
+type RulesWriteDeleteRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
 }
 
 // Run is the view of a run.
@@ -4277,6 +4342,23 @@ type RunDispatchContext struct {
 	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
 }
 
+// RunExpireResult is what `runs.expire` did to a run, and when it next has something due.
+type RunExpireResult struct {
+	// Reports that the decision deletes the run and every record of it
+	// (`deleteRun`).
+	Deleted bool `cbor:"deleted,omitempty"`
+	// The run's hooks the decision deletes, with their tokens.
+	HooksDeleted uint32 `cbor:"hooksDeleted,omitempty"`
+	// When the run next has something due, once this decision commits:
+	// its data's deletion, a hook's token retention ending, or the
+	// run's deletion. `None` when nothing is left to expire, or the run
+	// hasn't ended. A time at or before now means `runs.expire` is due
+	// again once the release named in `reclaimPending` is done.
+	NextAt *Timestamp `cbor:"nextAt,omitempty"`
+	// Reports that the decision deletes the run's data (`purgeRun`).
+	Purged bool `cbor:"purged,omitempty"`
+}
+
 // RunFailedData is the data of a run_failed event.
 type RunFailedData struct {
 	// The run's error as a payload, in the SDK's error format.
@@ -4350,6 +4432,9 @@ type RunRecord struct {
 	EventCount uint64 `cbor:"eventCount"`
 	// The slots allocated to in-band writes, `run_created` included.
 	SeqInBand uint64 `cbor:"seqInBand"`
+	// Reports that the run's data was deleted (`purgeRun`): what its
+	// `expiredAt` deadline asked for is done.
+	DataPurged bool `cbor:"dataPurged,omitempty"`
 }
 
 // RunRef is a reference to a run.
@@ -4362,6 +4447,18 @@ type RunRef struct {
 type RunsDeleteDataManyInput struct {
 	// The runs, from 1 to 100 distinct IDs.
 	RunIDs []RunID `cbor:"runIds"`
+}
+
+// RunsDeleteDataParams is the input of `runs.deleteData`.
+type RunsDeleteDataParams struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+// RunsExpireParams is the input of `runs.expire`.
+type RunsExpireParams struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
 }
 
 // RunsGetEncryptionKeyInput is the arguments of `runs.getEncryptionKey`.
@@ -5207,6 +5304,10 @@ type WorldResult struct {
 	EncryptionKeySet bool    `cbor:"-"`
 	// What `locks.tick` did.
 	LockTick *LockTickResult `cbor:"lockTick,omitempty"`
+	// What the World rules' `runs.deleteData` did to one run.
+	RunDataDeleted *DeleteRunDataResult `cbor:"runDataDeleted,omitempty"`
+	// What the World rules' `runs.expire` did to one run.
+	RunExpired *RunExpireResult `cbor:"runExpired,omitempty"`
 	// The result of a call with no output.
 	Done bool `cbor:"-"`
 }
@@ -5361,6 +5462,8 @@ var FieldKinds = map[string]map[string]string{
 	"RulesCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"RulesCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"RulesCallLocksTick":                           {"input": "object:LockTickParams"},
+	"RulesCallRunsDeleteData":                      {"input": "object:RunsDeleteDataParams"},
+	"RulesCallRunsExpire":                          {"input": "object:RunsExpireParams"},
 	"RulesCallRunsReclaim":                         {"input": "object:RunsReclaimParams"},
 	"RulesDecision":                                {"error": "object:WorldError", "events": "array:object:Event", "lockHandoffs": "array:object:LockHandoff"},
 	"RulesNextDone":                                {"decision": "object:RulesDecision"},
@@ -5396,6 +5499,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunCompletedData":                             {"output": "bytes"},
 	"RunCreatedData":                               {"input": "bytes", "startHook": "object:StartHook"},
 	"RunDispatchContext":                           {"startedAt": "time"},
+	"RunExpireResult":                              {"nextAt": "time"},
 	"RunFailedData":                                {"error": "bytes"},
 	"RunInfo":                                      {"startedAt": "time"},
 	"RunInput":                                     {"input": "bytes", "startHook": "object:StartHook"},

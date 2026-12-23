@@ -232,6 +232,10 @@ pub enum WorldResult {
     EncryptionKey(Option<crate::payload::Payload>),
     /// What `locks.tick` did.
     LockTick(LockTickResult),
+    /// What the World rules' `runs.deleteData` did to one run.
+    RunDataDeleted(crate::client::DeleteRunDataResult),
+    /// What the World rules' `runs.expire` did to one run.
+    RunExpired(crate::rules::RunExpireResult),
     /// The result of a call with no output.
     Done,
 }

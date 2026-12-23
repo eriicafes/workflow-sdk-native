@@ -739,9 +739,13 @@ fn run_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, i64)> 
     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
 }
 
+/// A run's record. world-local stamps a run's `expiredAt` only in the write
+/// that purges its data, so a run with one has its data purged.
 pub(crate) fn run_row((doc, seq, seq_in_band): (String, i64, i64)) -> StoreResult<RunRecord> {
+    let run: Run = from_value(decode(&doc)?)?;
     Ok(RunRecord {
-        run: from_value(decode(&doc)?)?,
+        data_purged: run.expired_at.is_some(),
+        run,
         event_count: seq as u64,
         seq_in_band: seq_in_band as u64,
     })

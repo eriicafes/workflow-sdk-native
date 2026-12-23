@@ -297,6 +297,7 @@ impl<'a> Tx<'a> {
                 run,
                 event_count,
                 seq_in_band: 1,
+                data_purged: false,
             },
         );
         self.overlay.touch(Dirty::Run(run_id));
@@ -796,10 +797,38 @@ impl<'a> Tx<'a> {
 
     // ---------------------------------------------------------- retention
 
-    /// Deletes a run's or a late step's payloads once the events and writes
-    /// before commit.
+    /// Deletes a late step's payloads once the events and writes before
+    /// commit.
     pub(crate) fn purge(&mut self, purge: RulesWrite) {
         self.overlay.purges.push(purge);
+    }
+
+    /// Deletes a run's payloads once the events and writes before commit,
+    /// and marks its data purged on its record.
+    pub(crate) fn purge_run(&mut self, run_id: &str, purged_before: bool) -> Result<()> {
+        if let Some(mut record) = self.held_run(run_id)?
+            && !record.data_purged
+        {
+            record.data_purged = true;
+            if let Some(count) = self.overlay.counts.get(run_id) {
+                record.event_count = *count;
+            }
+            self.overlay.runs.insert(run_id.into(), record);
+            self.overlay.touch(Dirty::Run(run_id.into()));
+        }
+        self.overlay.purges.push(RulesWrite::PurgeRun {
+            run_id: RunId(run_id.into()),
+            purged_before,
+        });
+        Ok(())
+    }
+
+    /// Deletes a run and every record of it, once the events and writes
+    /// before commit.
+    pub(crate) fn delete_run(&mut self, run_id: &str) {
+        self.overlay.purges.push(RulesWrite::DeleteRun {
+            run_id: RunId(run_id.into()),
+        });
     }
 }
 

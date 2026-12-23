@@ -15,11 +15,14 @@ The rules are those of the Workflow SDK's Local World,
 in-band fence, `run_created` with its start hook, the resilient start,
 terminal-run guards, step ordering, hook tokens, forced claims and
 retention, hook resume deduplication, waits, attributes, rate limits,
-locks and their reclaim when a run ends, and zero retention, which deletes
-a run's payloads when it ends. The machine also decides a lock tick
+locks and their reclaim when a run ends, zero retention, which deletes
+a run's payloads when it ends, and the deletion of a run's data on demand
+(`runs.deleteData`). The machine also decides a lock tick
 (`locks.tick`), which world-local doesn't run, from the Workflow SDK's lock
-rules (`@workflow/world`'s `locks.ts`), and a World's own limits on locks
-and on the release of an ended run.
+rules (`@workflow/world`'s `locks.ts`), a World's own limits on locks
+and on the release of an ended run, and a World's time-based retention
+(`runs.expire`), which world-local lacks, as go-workflow's Postgres World
+keeps it.
 
 ## Parties
 
@@ -44,8 +47,9 @@ loop:
 ```
 
 - `call` is `events.create`, `events.createBatch` or `locks.tick`, with
-  the World call's input, or `runs.reclaim` (see "Releasing an ended
-  run"). Other calls are the World's own.
+  the World call's input, `runs.reclaim` (see "Releasing an ended
+  run"), or `runs.deleteData` or `runs.expire` (see "Retention"). Other
+  calls are the World's own.
 - `now` is the World's clock; the machine has no other. `limits` holds
   `maxEvents`, the most events a run records (reported as a result's
   `maxEvents`), `hookRetentionDays`, the longest a hook token's retention
@@ -54,8 +58,9 @@ loop:
 - A `Read` names records by key. The World answers each, in order, with the
   record or with `none`. Its first `Read` asks for the records the call's
   events name: their run, and the step, wait, hook (with its disposal and
-  resume) or token each is about; a tick's first asks for the tick, and a
-  reclaim's for the run, its lock calls and its hooks. After that it asks
+  resume) or token each is about; a tick's first asks for the tick, a
+  reclaim's for the run, its lock calls and its hooks, a data deletion's
+  for the run, and an expiry's for the run and its hooks. After that it asks
   for one record at a time, or for several it knows it needs together,
   and decides again from the start with every record it has, so it asks
   for a record at most once per call. A step, wait or hook event usually
@@ -94,7 +99,7 @@ hook's holder.
 
 | Read | Key | Record |
 | --- | --- | --- |
-| `run` | `runId` | `run`: a `RunRecord`, the run with its `eventCount` (the highest slot of its log) and `seqInBand` (its in-band count), of a run the World serves |
+| `run` | `runId` | `run`: a `RunRecord`, the run with its `eventCount` (the highest slot of its log), `seqInBand` (its in-band count) and `dataPurged` (its data was deleted by a `purgeRun`), of a run the World serves |
 | `runAnyTag` | `runId` | `run`, of a run stored under any tag, such as a token's owner |
 | `lastSlot` | `runId` | `slot`: the highest slot of a run's log, for a run with no record |
 | `step` | `runId`, `stepId` | `step`: a `Step` |
@@ -131,7 +136,7 @@ when a put's record has none, except after a purge.
 
 | Write | Fields | Does |
 | --- | --- | --- |
-| `putRun` | `record` | Writes a run's record, with its event count and in-band count. A new run takes the World's tag. |
+| `putRun` | `record` | Writes a run's record, with its event count, in-band count and `dataPurged`. A new run takes the World's tag. |
 | `putStep` | `step` | Writes a step. |
 | `putWait` | `correlationId`, `wait` | Writes a wait. |
 | `deleteRunWaits` | `runId` | Deletes a run's waits. |
@@ -145,12 +150,14 @@ when a put's record has none, except after a purge.
 | `putLockKey` | `key`, `tag`, `state` | Writes a lock key's state. A key's state is never deleted: its `lastToken` keeps fencing tokens increasing. |
 | `putLockCall` | `call` | Writes a run's lock call. |
 | `putRateKey` | `key`, `state` | Writes a rate limit key's next free slot. |
-| `purgeRun` | `runId` | Deletes a run's payloads: its steps' input, output and error, its events' payload fields, its hooks' metadata, its stream chunks (each stream ends empty) and its snapshot. |
+| `purgeRun` | `runId`, `purgedBefore` | Deletes a run's payloads: its steps' input, output and error, its events' payload fields, its hooks' metadata, its stream chunks (each stream ends empty) and its snapshot. `purgedBefore` reports that the run's data was deleted before, so its records no longer hold what it wrote (world-local saves no usage sizes from them). |
 | `purgeStepWrite` | `runId`, `stepId`, `slot` | Deletes what a step that was running when its run's data was deleted wrote since: the step's output and error and the payload of the event at `slot`. |
+| `deleteRun` | `runId` | Deletes a run and every record of it (see "Retention"). |
 
-A purge comes after the writes it follows. The call's result already
-leaves out what `purgeStepWrite` deletes; `purgeRun` leaves the result's
-event as it was written.
+A purge or a `deleteRun` comes after the writes it follows. The call's
+result already leaves out what `purgeStepWrite` deletes; `purgeRun` leaves
+the result's event as it was written. A `purgeRun` follows the `putRun`
+that drops the run's own payloads and sets its `dataPurged`.
 
 ## Calls
 
@@ -173,6 +180,8 @@ event as it was written.
 - `locks.tick`: a lock key's housekeeping with no call, for a World that
   declares `lockTicks`. Below.
 - `runs.reclaim`: the next part of an ended run's release. Below.
+- `runs.deleteData` and `runs.expire`: a run's data deletion and its
+  retention. Under "Retention".
 
 ## Lock ticks
 
@@ -222,6 +231,9 @@ machine decides as the Workflow SDK's Local World does.
   for a slot.
 - `maxRunEndRecords`: the most record writes an ended run's release adds
   to one decision. Below.
+- `dataRetentionMs` and `metadataRetentionMs`: how long after a run ends
+  its data, and the run with every record of it, are kept. Under
+  "Retention".
 
 ## Releasing an ended run
 
@@ -250,7 +262,8 @@ World doesn't hold. The waits and the run's purge (`purgeRun`) stay in the
 end's decision, one write each.
 
 `runs.reclaim` decides from its reads like any call: a lock call already
-closed and a hook already deleted are not released again, so it is
+closed and a hook already deleted are not released again (it skips closed
+lock calls even without `maxRunEndRecords`), so it is
 idempotent, and two at once are safe, since the World commits each only
 while the records it read are unchanged, and the one that loses decides
 again. A World may call it for any ended run at any time, such as from a
@@ -272,6 +285,124 @@ and what is guaranteed is:
   ahead of it: it is closed when its run's release reaches it, or when a
   tick finds it handed a slot.
 
+## Retention
+
+A run's data is its payloads: its input, output and error, its steps',
+events' and hooks' payloads, its streams' chunks and its snapshot. Its
+metadata is the rest: the run, step, event and hook records with their
+IDs, names, statuses, times and attributes. A run's `expiredAt` is when its
+data is gone: once it has passed, readers see no payloads of the run, and
+`ranPurge` holds, so a step still running then has what it writes deleted
+(`purgeStepWrite`). Its record's `dataPurged` says that the deletion itself
+(`purgeRun`) has been done.
+
+### `runs.deleteData`
+
+`runs.deleteData {runId}` deletes one finished run's data, as
+world-local's `deleteRunData` does for each run of `runs.deleteDataMany`.
+The World calls it once per run ID, each in a decision of its own, and
+builds the call's `summary` from the outcomes, in the order asked; it
+checks the request (1 to 100 distinct IDs) and answers a run whose
+decision failed to commit `failed` with `internal_error`, retryable. One
+call per run keeps each decision to one run's records, as each
+`deleteRunData` is its own transaction in world-local and Postgres, so a
+run that fails leaves the others deleted.
+
+It answers `runDataDeleted`, a `DeleteRunDataResult` in the SDK's shape:
+
+| Outcome | When | Writes |
+| --- | --- | --- |
+| `not_found` | the ID is no run's: not a safe ID, or no run the World serves has it | none |
+| `skipped`, `reason: run_not_terminal`, `status` | the run hasn't ended | none |
+| `deleted` | the run ended and its `expiredAt` is unset or ahead | `putRun` without the run's payloads, `expiredAt` now and `dataPurged`, then `purgeRun` |
+| `already_deleted` | the run's `expiredAt` has passed (zero retention, an earlier deletion or the World's retention) | `purgeRun` with `purgedBefore`, after a `putRun` setting `dataPurged` if it wasn't set; the first `expiredAt` stays |
+
+An already deleted run is purged again, so anything an earlier pass left
+behind goes too. The rules never answer `not_created`: like world-local,
+they record no run cancelled before it was created.
+
+### Limits
+
+- `dataRetentionMs`: the write that ends a run (`run_completed`,
+  `run_failed`, `run_cancelled`) sets its `expiredAt` to its end
+  (`completedAt`) plus this, unless it has one; a run ending with zero
+  retention is purged in that write instead, its `expiredAt` the World's
+  clock then. Its data
+  is deleted by `runs.expire` once `expiredAt` has passed.
+- `metadataRetentionMs`: a run is deleted, with every record of it, by
+  `runs.expire` once this has passed since its end, or once the token
+  retention of its last retained hook ends, if that is later.
+
+Without them, a run's data and records are kept, except as zero retention
+and `runs.deleteData` delete its data.
+
+### `runs.expire`
+
+`runs.expire {runId}` does what retention has made due for one run at
+`now`, and answers `runExpired`. A World calls it for each run its own
+indexes find due, such as from a sweep: a run whose `expiredAt` has passed
+and isn't `dataPurged`, a run that ended `metadataRetentionMs` ago, or a
+run with a hook whose token retention has ended. Its first read is the run
+and its hooks; it reads the run's lock calls only when the run's deletion
+is due. A run the World doesn't serve, or that hasn't ended, has nothing
+due. Otherwise, in one decision:
+
+1. **The run's deletion**, once its metadata retention has passed and no
+   hook of it still retains its token. First its release ends, as
+   `runs.reclaim` continues it: its open lock calls are closed as
+   `reclaimed`, handing the slots this frees on (`lockHandoffs`), and its
+   hooks are deleted and their tokens released, within
+   `maxRunEndRecords`. When the release doesn't fit, the decision names
+   the run in `reclaimPending`, the World continues it with
+   `runs.reclaim`, and the deletion waits for the next `runs.expire`
+   (`nextAt` is now). Otherwise the decision ends with `deleteRun`, and
+   does nothing else.
+2. **Hook expiry**: each hook of the run whose token retention has ended
+   is deleted, and its token released if the hook still holds it, within
+   `maxRunEndRecords` as above.
+3. **The run's data**, once its `expiredAt` has passed and it isn't
+   `dataPurged`: a `putRun` without the run's own payloads, keeping its
+   `expiredAt` and setting `dataPurged`, then `purgeRun`. This is
+   go-workflow's Postgres `purgeRunData`: it deletes the payloads of the
+   run's events, steps and hooks and its streams' chunks.
+
+The result reports `purged`, `hooksDeleted`, `deleted`, and `nextAt`: when
+the run next has something due once the decision commits (its
+`expiredAt`, a retained hook's retention end, its deletion), or none. A
+World that schedules each run's expiry, such as with a queue, schedules
+the next at `nextAt`.
+
+A `deleteRun` deletes, under the run's ID:
+
+- the run's record and its log counts (event count, in-band count);
+- its events;
+- its steps;
+- its waits;
+- its hooks, and the tokens their owner names it as run of;
+- the disposals of its hooks (`disposal` records whose `runId` is it);
+- its resumes;
+- its start hook rejection;
+- its lock calls, which the decision made sure are all closed, so no lock
+  key's state holds an entry of the run;
+- the World's own records of it: its stream chunks, its snapshot, its
+  queued messages, its saved usage sizes.
+
+Lock keys, rate limit keys and lock ticks belong to no run and stay; a lock
+key's `lastToken` keeps its fencing tokens increasing.
+
+`runs.expire` decides from its reads like any call, so it is safe to call
+for any run at any time, again and at once: what it did is not done again
+(a `dataPurged` run is not purged again, a deleted hook or run is not
+there), and of two decisions at once the World commits the first and
+decides the second again, which then finds nothing due. A hook never
+outlives its run's metadata, since a retained token holds the run's
+deletion until its retention ends, so a World expires hooks through
+`runs.expire` and needs no call per hook.
+
+Between a hook's retention end and its expiry, its token is still
+releasable as before: the next hook that asks for the token takes it, and
+deletes the retained hook.
+
 ## Over the C ABI and wasm
 
 A rules machine is a session like a delivery's: `wfn_rules_new` creates
@@ -285,11 +416,14 @@ JavaScript with `Instance.startRules` and `RulesSession.send`.
 ## Worlds
 
 The Rust SDK's Local World (`crates/sdk/src/worlds/local`) drives the
-machine for `events.create` and `events.createBatch`: each call is one
-SQLite `IMMEDIATE` transaction that answers the machine's reads from the
+machine for `events.create`, `events.createBatch` and each run of
+`runs.deleteDataMany` (`runs.deleteData`): each call is one SQLite
+`IMMEDIATE` transaction that answers the machine's reads from the
 database and commits its decision. Like world-local, it runs no lock ticks
 and sets none of the optional limits, so each run's end releases
-everything in its own transaction. Vercel's World has no rules of its own:
+everything in its own transaction, and it has no time-based retention. It
+stores no `dataPurged`: it stamps a run's `expiredAt` only in the write
+that purges its data, so it answers `dataPurged` for a run with one. Vercel's World has no rules of its own:
 its server decides.
 
 ## Conformance
@@ -302,4 +436,14 @@ vector before a World stores anything. The store answers `runs.get`,
 `vectors/world/` vectors, whose reference is world-sim, play up to the calls
 where world-local answers otherwise. No vector holds a lock tick or a
 limit, since world-local has neither; `crates/core/tests/world_rules_locks.rs`
-plays them with the same store.
+plays them with the same store, and `crates/core/tests/world_rules_retention.rs`
+plays `runs.deleteData` and `runs.expire`, which no vector holds either.
+
+## Open questions
+
+- A run `deleteRun` deleted leaves no record the rules read, so a late
+  write to it is answered as one to a run that doesn't exist, and a
+  `run_created` or resilient `run_started` with its ID within the run ID's
+  24-hour window would create it again. go-workflow's Postgres World
+  records each deleted run's ID and refuses calls to it itself; the rules
+  could read such a record.

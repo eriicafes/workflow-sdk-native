@@ -848,9 +848,7 @@ fn create_in_transaction(
 
     let mut reported = stored;
     if run_purged {
-        tx.purge(RulesWrite::PurgeRun {
-            run_id: RunId(run_id.into()),
-        });
+        tx.purge_run(run_id, false)?;
     } else if let Some(written) = &step
         && matches!(
             reported.kind,
@@ -897,6 +895,8 @@ fn create_in_transaction(
 
 /// A run's lifecycle write: the run as `next` says, with its stored
 /// attributes, and without its payloads when it ends with zero retention.
+/// A run that ends otherwise under `dataRetentionMs` takes its `expiredAt`
+/// that long after its end.
 fn lifecycle(tx: &mut Tx<'_>, run_id: &str, next: Run, run_purged: &mut bool) -> Result<Run> {
     let fresh = tx.get_run(run_id)?.map(|record| record.run);
     let mut updated = next;
@@ -906,6 +906,12 @@ fn lifecycle(tx: &mut Tx<'_>, run_id: &str, next: Run, run_purged: &mut bool) ->
     if updated.status.is_terminal() && attributes::purges_on_finish(&updated.attributes) {
         updated = run_without_payloads(updated, tx.now);
         *run_purged = true;
+    } else if updated.status.is_terminal()
+        && updated.expired_at.is_none()
+        && let Some(retention) = tx.limits.data_retention_ms
+    {
+        let ended_at = updated.completed_at.unwrap_or(updated.updated_at);
+        updated.expired_at = Some(Timestamp(ended_at.0.saturating_add(ms(retention))));
     }
     tx.update_run(updated.clone())?;
     Ok(updated)
@@ -1834,33 +1840,54 @@ fn release_lock(
 /// With `maxRunEndRecords` the release adds at most that many record writes
 /// to the decision: a lock call or hook is released whole or not at all,
 /// and one that doesn't fit is left, with every one after it, to
-/// `runs.reclaim`. `at_least_one` releases the first even when it alone
-/// writes more, so each `runs.reclaim` makes progress. Without the limit,
-/// everything is released, closed lock calls included, whose keys' states
-/// are written again after their housekeeping.
+/// `runs.reclaim`. A `continuing` release (`runs.reclaim`, `runs.expire`)
+/// releases the first even when it alone writes more, so each makes
+/// progress, and skips lock calls already closed. Otherwise, without the
+/// limit, everything is released, closed lock calls included, whose keys'
+/// states are written again after their housekeeping.
 pub(crate) fn release_ended_run(
     tx: &mut Tx<'_>,
     run_id: &str,
     handoffs: &mut Vec<LockHandoff>,
-    at_least_one: bool,
+    continuing: bool,
 ) -> Result<bool> {
-    let limit = tx.limits.max_run_end_records.map(|limit| limit as usize);
+    let limited = tx.limits.max_run_end_records.is_some();
     let calls: Vec<LockCallRecord> = tx
         .list_lock_calls(run_id)?
         .into_iter()
-        .filter(|call| limit.is_none() || call.closed.is_none())
+        .filter(|call| !(limited || continuing) || call.closed.is_none())
         .collect();
+    let hooks = releasable_hooks(tx, run_id)?;
+    release_parts(tx, run_id, &calls, &hooks, handoffs, continuing)
+}
+
+/// An ended run's hooks its release deletes: those whose token isn't
+/// retained, or whose retention has ended.
+pub(crate) fn releasable_hooks(tx: &Tx<'_>, run_id: &str) -> Result<Vec<Hook>> {
     let now = tx.now;
-    let hooks: Vec<Hook> = tx
+    Ok(tx
         .run_hooks(run_id)?
         .into_iter()
         .filter(|hook| hook.token_retention_until.is_none_or(|until| until <= now))
-        .collect();
-    let Some(limit) = limit else {
-        for call in &calls {
+        .collect())
+}
+
+/// Releases an ended run's lock calls, then its hooks, within
+/// `maxRunEndRecords` as [`release_ended_run`] describes. Returns whether
+/// any are left.
+pub(crate) fn release_parts(
+    tx: &mut Tx<'_>,
+    run_id: &str,
+    calls: &[LockCallRecord],
+    hooks: &[Hook],
+    handoffs: &mut Vec<LockHandoff>,
+    at_least_one: bool,
+) -> Result<bool> {
+    let Some(limit) = tx.limits.max_run_end_records.map(|limit| limit as usize) else {
+        for call in calls {
             reclaim_lock_call(tx, run_id, call, handoffs)?;
         }
-        for hook in &hooks {
+        for hook in hooks {
             release_hook(tx, hook)?;
         }
         return Ok(false);
@@ -2117,6 +2144,11 @@ fn check_attributes_changes(
 }
 
 /// Integer division rounding up, for positive and negative numerators.
+/// A duration in milliseconds as a timestamp offset, saturating.
+pub(crate) fn ms(duration: u64) -> i64 {
+    i64::try_from(duration).unwrap_or(i64::MAX)
+}
+
 fn ceil_div(numerator: i64, denominator: i64) -> i64 {
     let quotient = numerator.div_euclid(denominator);
     if numerator.rem_euclid(denominator) == 0 {

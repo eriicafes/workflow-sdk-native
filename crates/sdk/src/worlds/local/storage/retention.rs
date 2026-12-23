@@ -108,6 +108,40 @@ pub(crate) fn purge_run(db: &Connection, run_id: &str, purged_before: bool) -> S
     Ok(())
 }
 
+/// Deletes a run and every row of it: its run row, events, steps, waits,
+/// hooks, the tokens and disposals of its hooks, its resumes, start hook
+/// rejection and lock calls, its stream chunks, its snapshot and its saved
+/// usage sizes. world-local has no metadata retention: this applies the
+/// World rules' `deleteRun`.
+pub(crate) fn delete_run(db: &Connection, run_id: &str) -> StoreResult<()> {
+    for table in [
+        "events",
+        "steps",
+        "waits",
+        "hooks",
+        "hook_tokens",
+        "hook_disposals",
+        "hook_resumes",
+        "start_hook_rejections",
+        "lock_calls",
+        "stream_chunks",
+        "snapshots",
+        "runs",
+    ] {
+        db.execute(
+            &format!("DELETE FROM {table} WHERE run_id = ?"),
+            params![run_id],
+        )?;
+    }
+    if usage_table_exists(db)? {
+        db.execute(
+            &format!("DELETE FROM {USAGE_TABLE} WHERE run_id = ?"),
+            params![run_id],
+        )?;
+    }
+    Ok(())
+}
+
 /// `purgeLateStepWrite`: deletes what a step still running when its run's
 /// data was deleted wrote since: its step's output and error, and its
 /// event's payload, after adding its size to the run's saved sizes.

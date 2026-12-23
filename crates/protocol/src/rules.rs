@@ -1,7 +1,9 @@
 //! The World rules machine's messages: what a World asks the core to decide
 //! when it answers `events.create`, `events.createBatch` and `locks.tick`,
-//! and when it continues the release of an ended run (`runs.reclaim`), the
-//! records the machine reads, and the decision it returns.
+//! when it continues the release of an ended run (`runs.reclaim`), deletes
+//! a run's data (`runs.deleteData`) and enforces its retention
+//! (`runs.expire`), the records the machine reads, and the decision it
+//! returns.
 //!
 //! A World starts a machine per call with [`RulesStart`], answers each
 //! [`RulesNext::Read`] with a [`RulesAnswer`], and commits the
@@ -57,6 +59,15 @@ pub enum RulesCall {
     /// `done`.
     #[serde(rename = "runs.reclaim")]
     RunsReclaim(RunsReclaimParams),
+    /// `runs.deleteData`: deletes one finished run's data, as one run of
+    /// `runs.deleteDataMany`. Answered with `runDataDeleted`.
+    #[serde(rename = "runs.deleteData")]
+    RunsDeleteData(RunsDeleteDataParams),
+    /// `runs.expire`: does what the World's retention has made due for one
+    /// run: deletes its data, its hooks whose token retention ran out, or
+    /// the run and every record of it. Answered with `runExpired`.
+    #[serde(rename = "runs.expire")]
+    RunsExpire(RunsExpireParams),
 }
 
 /// The input of `runs.reclaim`.
@@ -66,6 +77,48 @@ pub enum RulesCall {
 pub struct RunsReclaimParams {
     /// The ended run.
     pub run_id: RunId,
+}
+
+/// The input of `runs.deleteData`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunsDeleteDataParams {
+    /// The run.
+    pub run_id: RunId,
+}
+
+/// The input of `runs.expire`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunsExpireParams {
+    /// The run.
+    pub run_id: RunId,
+}
+
+/// What `runs.expire` did to a run, and when it next has something due.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunExpireResult {
+    /// Reports that the decision deletes the run's data (`purgeRun`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub purged: bool,
+    /// The run's hooks the decision deletes, with their tokens.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hooks_deleted: u32,
+    /// Reports that the decision deletes the run and every record of it
+    /// (`deleteRun`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deleted: bool,
+    /// When the run next has something due, once this decision commits:
+    /// its data's deletion, a hook's token retention ending, or the
+    /// run's deletion. `None` when nothing is left to expire, or the run
+    /// hasn't ended. A time at or before now means `runs.expire` is due
+    /// again once the release named in `reclaimPending` is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<Timestamp>,
 }
 
 /// What a World is configured with.
@@ -96,6 +149,17 @@ pub struct RulesLimits {
     /// everything with the run's end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_run_end_records: Option<u32>,
+    /// How long after a run ends its data is deleted, in milliseconds: the
+    /// write that ends a run sets its `expiredAt` that long after its end,
+    /// and `runs.expire` deletes its data once that has passed. `None`
+    /// keeps a run's data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_retention_ms: Option<u64>,
+    /// How long after a run ends the run and every record of it are
+    /// deleted, in milliseconds, by `runs.expire`. A hook's token retention
+    /// that ends later holds the deletion until then. `None` keeps runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_retention_ms: Option<u64>,
 }
 
 /// What the machine needs next.
@@ -502,11 +566,17 @@ pub enum RulesWrite {
         state: RateKeyState,
     },
     /// Deletes a run's payloads under its retention: those of its steps,
-    /// events and hooks, and its streams' chunks, which end empty. The run's
-    /// own payloads go with the `putRun` before it.
+    /// events and hooks, its streams' chunks, which end empty, and its
+    /// snapshot. The run's own payloads go with the `putRun` before it,
+    /// which also marks its data purged.
     PurgeRun {
         /// The run.
         run_id: RunId,
+        /// Reports that the run's data was deleted before, so what its
+        /// records hold now is not what it wrote: world-local saves no
+        /// usage sizes from them.
+        #[serde(default, skip_serializing_if = "is_false")]
+        purged_before: bool,
     },
     /// Deletes what a step still running when its run's data was deleted
     /// wrote since: its step's output and error and its event's payload.
@@ -517,6 +587,16 @@ pub enum RulesWrite {
         step_id: StepId,
         /// The slot of the step's event.
         slot: u64,
+    },
+    /// Deletes a run and every record of it: its run record and log
+    /// counts, its events, steps, waits, hooks, the tokens its hooks hold,
+    /// its hooks' disposals and resumes, its start hook rejection and its
+    /// lock calls, which are all closed, and the World's own records of it,
+    /// such as its stream chunks, snapshot and queued messages. Lock and
+    /// rate limit keys are not the run's and stay.
+    DeleteRun {
+        /// The run.
+        run_id: RunId,
     },
 }
 
@@ -531,6 +611,10 @@ pub struct RunRecord {
     pub event_count: u64,
     /// The slots allocated to in-band writes, `run_created` included.
     pub seq_in_band: u64,
+    /// Reports that the run's data was deleted (`purgeRun`): what its
+    /// `expiredAt` deadline asked for is done.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub data_purged: bool,
 }
 
 /// The hook holding a token.
@@ -761,6 +845,14 @@ pub struct RateKeyState {
     /// The key's next free slot, its theoretical arrival time, in epoch
     /// microseconds.
     pub tat_us: i64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Reads a number written as an integer or a float, as encoders that write

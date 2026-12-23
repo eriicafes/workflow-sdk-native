@@ -15,14 +15,15 @@ use workflow_native_protocol::client::{
 use workflow_native_protocol::entities::{AttributeChange, Hook, Run, Step};
 use workflow_native_protocol::event::Event;
 use workflow_native_protocol::payload::Payload;
+use workflow_native_protocol::rules::{RulesCall, RunsDeleteDataParams};
 use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{EventLogSnapshot, EventsListInput, EventsPage, WorldError};
+use workflow_native_protocol::world::{
+    EventLogSnapshot, EventsListInput, EventsPage, WorldError, WorldResult,
+};
 
 use super::events;
 use super::store::{self, Store, StoreResult};
-use super::{
-    Storage, analytics, attributes, codec, errors, fail_error, retention, rules, store_error,
-};
+use super::{Storage, analytics, attributes, codec, errors, fail_error, rules, store_error};
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -413,7 +414,7 @@ impl Storage {
     }
 
     /// `deleteDataMany`: deletes the payloads of each finished run, each in
-    /// its own transaction.
+    /// its own transaction, as the World rules' `runs.deleteData` decides.
     fn delete_data_many(
         &mut self,
         now: Timestamp,
@@ -432,13 +433,10 @@ impl Storage {
         let mut results = Vec::with_capacity(run_ids.len());
         for run_id in run_ids {
             let id = workflow_native_protocol::ids::RunId(run_id.clone());
-            if events::check_id("runId", run_id).is_err() {
-                results.push(DeleteRunDataResult::new(id, DeleteDataOutcome::NotFound));
-                continue;
-            }
-            results.push(match self.delete_run_data(now, run_id) {
-                Ok(result) => result,
-                Err(_) => DeleteRunDataResult {
+            let call = RulesCall::RunsDeleteData(RunsDeleteDataParams { run_id: id.clone() });
+            results.push(match self.decide(now, call) {
+                Ok(WorldResult::RunDataDeleted(result)) => result,
+                _ => DeleteRunDataResult {
                     code: Some("internal_error".into()),
                     retryable: Some(true),
                     ..DeleteRunDataResult::new(id, DeleteDataOutcome::Failed)
@@ -457,44 +455,6 @@ impl Storage {
             summary: DeleteDataSummary::of(&results),
             results,
         })
-    }
-
-    /// `deleteRunData`: one run's deletion, in its own transaction.
-    fn delete_run_data(
-        &mut self,
-        now: Timestamp,
-        run_id: &str,
-    ) -> StoreResult<DeleteRunDataResult> {
-        let tag = self.config.tag.as_deref();
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let store = Store { db: &tx, tag };
-        let id = workflow_native_protocol::ids::RunId(run_id.to_owned());
-        let Some(row) = store.get_run(run_id)? else {
-            return Ok(DeleteRunDataResult::new(id, DeleteDataOutcome::NotFound));
-        };
-        if !row.run.status.is_terminal() {
-            return Ok(DeleteRunDataResult {
-                reason: Some("run_not_terminal".into()),
-                status: Some(row.run.status),
-                ..DeleteRunDataResult::new(id, DeleteDataOutcome::Skipped)
-            });
-        }
-        let already_deleted = row.run.expired_at.is_some_and(|at| at <= now);
-        if !already_deleted {
-            store.update_run(&rules::run_without_payloads(row.run, now))?;
-        }
-        retention::purge_run(&tx, run_id, already_deleted)?;
-        tx.commit()?;
-        Ok(DeleteRunDataResult::new(
-            id,
-            if already_deleted {
-                DeleteDataOutcome::AlreadyDeleted
-            } else {
-                DeleteDataOutcome::Deleted
-            },
-        ))
     }
 
     /// `db.checkpoint`: moves the WAL into the database without waiting for

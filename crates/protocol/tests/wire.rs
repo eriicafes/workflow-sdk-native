@@ -1211,6 +1211,25 @@ fn world_rules_round_trip() {
     }))
     .unwrap();
     round_trip(&reclaim);
+    let delete_data: RulesStart = serde_json::from_value(json!({
+        "call": {"method": "runs.deleteData", "input": {"runId": run_id}},
+        "now": 1_760_000_000_000_i64,
+        "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}
+    }))
+    .unwrap();
+    round_trip(&delete_data);
+    let expire: RulesStart = serde_json::from_value(json!({
+        "call": {"method": "runs.expire", "input": {"runId": run_id}},
+        "now": 1_760_000_000_000_i64,
+        "limits": {
+            "maxEvents": 25_000, "hookRetentionDays": 30.0,
+            "dataRetentionMs": 86_400_000, "metadataRetentionMs": 604_800_000_i64
+        }
+    }))
+    .unwrap();
+    assert_eq!(expire.limits.data_retention_ms, Some(86_400_000));
+    assert_eq!(expire.limits.metadata_retention_ms, Some(604_800_000));
+    round_trip(&expire);
     // An encoder may write a whole number of days as an integer.
     let limits: workflow_native_protocol::rules::RulesLimits =
         serde_json::from_value(json!({"maxEvents": 1, "hookRetentionDays": 30})).unwrap();
@@ -1244,6 +1263,7 @@ fn world_rules_round_trip() {
     let answers: Vec<RulesRecord> = serde_json::from_value(json!([
         {"type": "none"},
         {"type": "run", "record": {"run": run, "eventCount": 4, "seqInBand": 2}},
+        {"type": "run", "record": {"run": run, "eventCount": 4, "seqInBand": 2, "dataPurged": true}},
         {"type": "slot", "slot": 4},
         {"type": "step", "step": step},
         {"type": "wait", "wait": wait},
@@ -1282,7 +1302,9 @@ fn world_rules_round_trip() {
         {"type": "putLockCall", "call": lock_call},
         {"type": "putRateKey", "key": "k", "state": {"tatUs": 5}},
         {"type": "purgeRun", "runId": run_id},
-        {"type": "purgeStepWrite", "runId": run_id, "stepId": "step_1", "slot": 6}
+        {"type": "purgeRun", "runId": run_id, "purgedBefore": true},
+        {"type": "purgeStepWrite", "runId": run_id, "stepId": "step_1", "slot": 6},
+        {"type": "deleteRun", "runId": run_id}
     ]))
     .unwrap();
     let decision = RulesDecision {
@@ -1323,5 +1345,41 @@ fn world_rules_round_trip() {
     assert_eq!(reclaimed.lock_handoffs.len(), 1);
     round_trip(&RulesNext::Done {
         decision: Box::new(reclaimed),
+    });
+    let deleted: RulesDecision = serde_json::from_value(json!({
+        "writes": [{"type": "purgeRun", "runId": run_id, "purgedBefore": true}],
+        "result": {"runDataDeleted": {"runId": run_id, "outcome": "already_deleted"}}
+    }))
+    .unwrap();
+    round_trip(&RulesNext::Done {
+        decision: Box::new(deleted),
+    });
+    let skipped: RulesDecision = serde_json::from_value(json!({
+        "result": {"runDataDeleted": {"runId": run_id, "outcome": "skipped",
+            "reason": "run_not_terminal", "status": "running"}}
+    }))
+    .unwrap();
+    round_trip(&RulesNext::Done {
+        decision: Box::new(skipped),
+    });
+    let expired: RulesDecision = serde_json::from_value(json!({
+        "writes": [
+            {"type": "putLockCall", "call": lock_call},
+            {"type": "deleteHook", "hookId": "hook_1"},
+            {"type": "deleteRun", "runId": run_id}
+        ],
+        "result": {"runExpired": {"purged": true, "hooksDeleted": 1, "deleted": true,
+            "nextAt": 1_760_000_065_000_i64}},
+        "lockHandoffs": [{"runId": "wrun_2", "correlationId": "lock_1", "fencingToken": 3}],
+        "reclaimPending": run_id
+    }))
+    .unwrap();
+    round_trip(&RulesNext::Done {
+        decision: Box::new(expired),
+    });
+    let nothing: RulesDecision =
+        serde_json::from_value(json!({"result": {"runExpired": {}}})).unwrap();
+    round_trip(&RulesNext::Done {
+        decision: Box::new(nothing),
     });
 }

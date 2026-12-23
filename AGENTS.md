@@ -24,9 +24,11 @@ run of the Workflow SDK's e2e suite check the core from Go.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
   code: the host makes World calls for it and the SDK runs user code. Its
   `rules` module holds the World rules: a machine that decides what
-  `events.create`, `events.createBatch` and `locks.tick` write, and the
-  release of an ended run (`runs.reclaim`), from the records a World reads
-  for it (`spec/world-rules.md`).
+  `events.create`, `events.createBatch` and `locks.tick` write, the
+  release of an ended run (`runs.reclaim`), the deletion of a run's data
+  (`runs.deleteData`) and what retention makes due for a run
+  (`runs.expire`), from the records a World reads for it
+  (`spec/world-rules.md`).
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
   the core, devalue (`workflow::devalue`), and the World trait with the

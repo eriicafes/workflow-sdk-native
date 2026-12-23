@@ -3393,6 +3393,12 @@ export type RulesCall = {
 } | {
   input: RunsReclaimParams;
   method: "runs.reclaim";
+} | {
+  input: RunsDeleteDataParams;
+  method: "runs.deleteData";
+} | {
+  input: RunsExpireParams;
+  method: "runs.expire";
 };
 
 /**
@@ -3438,6 +3444,13 @@ export type RulesDecision = {
  */
 export type RulesLimits = {
   /**
+   * How long after a run ends its data is deleted, in milliseconds: the
+   * write that ends a run sets its `expiredAt` that long after its end,
+   * and `runs.expire` deletes its data once that has passed. `None`
+   * keeps a run's data.
+   */
+  dataRetentionMs?: number | null;
+  /**
    * The longest a hook's token is kept past its run, in days. Read from
    * an integer or a float.
    */
@@ -3466,6 +3479,12 @@ export type RulesLimits = {
    * everything with the run's end.
    */
   maxRunEndRecords?: number | null;
+  /**
+   * How long after a run ends the run and every record of it are
+   * deleted, in milliseconds, by `runs.expire`. A hook's token retention
+   * that ends later holds the deletion until then. `None` keeps runs.
+   */
+  metadataRetentionMs?: number | null;
 };
 
 /**
@@ -3916,6 +3935,12 @@ export type RulesWrite = {
   type: "putRateKey";
 } | {
   /**
+   * Reports that the run's data was deleted before, so what its
+   * records hold now is not what it wrote: world-local saves no
+   * usage sizes from them.
+   */
+  purgedBefore?: boolean;
+  /**
    * The run.
    */
   runId: RunId;
@@ -3934,6 +3959,12 @@ export type RulesWrite = {
    */
   stepId: StepId;
   type: "purgeStepWrite";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "deleteRun";
 };
 
 /**
@@ -4099,6 +4130,33 @@ export type RunDispatchContext = {
 };
 
 /**
+ * What `runs.expire` did to a run, and when it next has something due.
+ */
+export type RunExpireResult = {
+  /**
+   * Reports that the decision deletes the run and every record of it
+   * (`deleteRun`).
+   */
+  deleted?: boolean;
+  /**
+   * The run's hooks the decision deletes, with their tokens.
+   */
+  hooksDeleted?: number;
+  /**
+   * When the run next has something due, once this decision commits:
+   * its data's deletion, a hook's token retention ending, or the
+   * run's deletion. `None` when nothing is left to expire, or the run
+   * hasn't ended. A time at or before now means `runs.expire` is due
+   * again once the release named in `reclaimPending` is done.
+   */
+  nextAt?: Timestamp | null;
+  /**
+   * Reports that the decision deletes the run's data (`purgeRun`).
+   */
+  purged?: boolean;
+};
+
+/**
  * The data of a run_failed event.
  */
 export type RunFailedData = {
@@ -4220,6 +4278,11 @@ export type RunList = {
  */
 export type RunRecord = {
   /**
+   * Reports that the run's data was deleted (`purgeRun`): what its
+   * `expiredAt` deadline asked for is done.
+   */
+  dataPurged?: boolean;
+  /**
    * The highest slot of the run's log.
    */
   eventCount: number;
@@ -4251,6 +4314,26 @@ export type RunsDeleteDataManyInput = {
    * The runs, from 1 to 100 distinct IDs.
    */
   runIds: RunId[];
+};
+
+/**
+ * The input of `runs.deleteData`.
+ */
+export type RunsDeleteDataParams = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+};
+
+/**
+ * The input of `runs.expire`.
+ */
+export type RunsExpireParams = {
+  /**
+   * The run.
+   */
+  runId: RunId;
 };
 
 /**
@@ -5203,4 +5286,8 @@ export type WorldResult = {
   encryptionKey: Payload | null;
 } | {
   lockTick: LockTickResult;
+} | {
+  runDataDeleted: DeleteRunDataResult;
+} | {
+  runExpired: RunExpireResult;
 } | "done";

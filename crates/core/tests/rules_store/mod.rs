@@ -51,6 +51,8 @@ impl Default for Store {
                 max_lock_waiters: None,
                 max_lock_concurrency: None,
                 max_run_end_records: None,
+                data_retention_ms: None,
+                metadata_retention_ms: None,
             },
             lock_ticks: BTreeMap::new(),
             runs: BTreeMap::new(),
@@ -409,7 +411,7 @@ impl Store {
             RulesWrite::PutRateKey { key, state } => {
                 self.rate_keys.insert(key, state);
             }
-            RulesWrite::PurgeRun { run_id } => {
+            RulesWrite::PurgeRun { run_id, .. } => {
                 for ((run, _), step) in &mut self.steps {
                     if *run == run_id.0 {
                         step.input = None;
@@ -440,6 +442,20 @@ impl Store {
                 if let Some(event) = self.events.get_mut(&(run_id.0, slot)) {
                     scrub(event);
                 }
+            }
+            RulesWrite::DeleteRun { run_id } => {
+                let run = run_id.0.as_str();
+                self.runs.remove(run);
+                self.events.retain(|(of, _), _| of != run);
+                self.steps.retain(|(of, _), _| of != run);
+                self.waits.retain(|(of, _), _| of != run);
+                self.hooks.retain(|_, hook| hook.run_id != run_id);
+                self.tokens.retain(|_, owner| owner.run_id != run_id);
+                self.disposals
+                    .retain(|_, disposal| disposal.run_id != run_id);
+                self.resumes.retain(|(of, _), _| of != run);
+                self.rejections.remove(run);
+                self.lock_calls.retain(|(of, _), _| of != run);
             }
         }
     }

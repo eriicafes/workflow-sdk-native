@@ -390,6 +390,8 @@ impl Storage {
                 max_lock_waiters: None,
                 max_lock_concurrency: None,
                 max_run_end_records: None,
+                data_retention_ms: None,
+                metadata_retention_ms: None,
             },
             tag: self.config.tag.clone(),
         };

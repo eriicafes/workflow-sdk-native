@@ -280,7 +280,9 @@ base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
   vectors up to the same calls the Rust SDK's Local World does, since the
   rules are world-local's. `crates/core/tests/world_rules_locks.rs` plays
   what the vectors don't hold, with the same store: `locks.tick`, the
-  per-World limits and `runs.reclaim`.
+  per-World limits and `runs.reclaim`, and
+  `crates/core/tests/world_rules_retention.rs` plays `runs.deleteData`
+  and `runs.expire`.
 - **The protocol**: a test in `crates/protocol` decodes every World, World
   Local and World client vector and encodes it back.
 - **World implementations**: each SDK's Worlds run the vectors against

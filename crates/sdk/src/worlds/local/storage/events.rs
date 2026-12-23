@@ -203,12 +203,16 @@ fn apply(store: &Store<'_>, write: &RulesWrite) -> StoreResult<()> {
         RulesWrite::PutLockKey { key, tag, state } => store.set_lock_state(key, tag, state),
         RulesWrite::PutLockCall { call } => store.put_lock_call(call),
         RulesWrite::PutRateKey { key, state } => store.set_rate_tat(key, state.tat_us),
-        RulesWrite::PurgeRun { run_id } => retention::purge_run(store.db, &run_id.0, false),
+        RulesWrite::PurgeRun {
+            run_id,
+            purged_before,
+        } => retention::purge_run(store.db, &run_id.0, *purged_before),
         RulesWrite::PurgeStepWrite {
             run_id,
             step_id,
             slot,
         } => retention::purge_late_step_write(store.db, &run_id.0, &step_id.0, *slot),
+        RulesWrite::DeleteRun { run_id } => retention::delete_run(store.db, &run_id.0),
     }
 }
 

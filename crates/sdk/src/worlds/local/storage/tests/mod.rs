@@ -350,6 +350,68 @@ fn a_run_retained_for_zero_loses_its_data_when_it_ends() {
 }
 
 #[test]
+fn delete_data_many_deletes_each_finished_runs_data() {
+    let dir = data_dir("delete-data");
+    let mut world = open(&dir, None);
+    let running = start(&mut world, 1);
+    let ended = start(&mut world, 2);
+    ok(world.call(
+        Timestamp(T0 + 10),
+        create(
+            &ended,
+            json!({"eventType": "run_completed", "specVersion": 11, "data": {"output": "ZGV2bFs3XQ=="}}),
+            Some(2),
+        ),
+    ));
+    let delete = |world: &mut Storage, at: i64| {
+        let call = serde_json::from_value(json!({"method": "runs.deleteDataMany", "input": {
+            "runIds": [running, ended, "wrun_a/b"]}}))
+        .unwrap();
+        serde_json::to_value(world.client_call(Timestamp(at), call).unwrap()).unwrap()
+    };
+    let first = delete(&mut world, T0 + 20);
+    assert_eq!(
+        first["deletedData"],
+        json!({
+            "summary": {"requested": 3, "deleted": 1, "alreadyDeleted": 0, "skipped": 1,
+                "notCreated": 0, "notFound": 1, "failed": 0},
+            "results": [
+                {"runId": running, "outcome": "skipped", "reason": "run_not_terminal",
+                    "status": "running"},
+                {"runId": ended, "outcome": "deleted"},
+                {"runId": "wrun_a/b", "outcome": "not_found"}
+            ]
+        })
+    );
+    let run = ok(world.call(
+        Timestamp(T0 + 30),
+        serde_json::from_value(json!({"method": "runs.get", "input": {"runId": ended}})).unwrap(),
+    ));
+    assert_eq!(run["expiredAt"], json!(T0 + 20));
+    assert!(run.get("output").is_none_or(Value::is_null), "{run}");
+    let db = rusqlite::Connection::open(dir.join(DATABASE_FILE_NAME)).unwrap();
+    let saved: i64 = db
+        .query_row(
+            "SELECT run_bytes FROM run_usage_purged WHERE run_id = ?",
+            [&ended],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, 20);
+
+    let again = delete(&mut world, T0 + 40);
+    assert_eq!(
+        again["deletedData"]["results"][1],
+        json!({"runId": ended, "outcome": "already_deleted"})
+    );
+    let run = ok(world.call(
+        Timestamp(T0 + 50),
+        serde_json::from_value(json!({"method": "runs.get", "input": {"runId": ended}})).unwrap(),
+    ));
+    assert_eq!(run["expiredAt"], json!(T0 + 20));
+}
+
+#[test]
 fn tagged_worlds_keep_to_their_runs() {
     let dir = data_dir("tags");
     let mut tagged = open(&dir, Some("test"));
