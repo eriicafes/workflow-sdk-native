@@ -38,8 +38,6 @@ use super::{
 const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 /// The first spec version a running victim reads a forced hook claim on.
 const SPEC_VERSION_SUPPORTS_HOOK_FORCE_CLAIM: u32 = 8;
-/// How old a start Hook candidate may be.
-const START_HOOK_CANDIDATE_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// How a write is fenced and what it reports.
@@ -191,12 +189,24 @@ fn create_in_transaction(
         };
 
     // Resilient start: a run_started carrying the run's creation data
-    // creates a run whose run_created never landed.
+    // creates a run whose run_created never landed, with an ID run_created
+    // would accept.
     let mut step_created_lazily = false;
     if let (EventKind::RunStarted(Some(seed)), None) = (&kind, &current)
         && !seed.deployment_id.is_empty()
         && !seed.workflow_name.is_empty()
     {
+        // A start hook's admission checks the ID itself.
+        if seed.start_hook.is_none()
+            && let Err(message) = ulid::validate_run_id(run_id, tx.now)
+        {
+            return Err(if too_old(run_id, tx.now) {
+                errors::run_expired(message)
+            } else {
+                errors::plain_world_error(message)
+            }
+            .into());
+        }
         check_attributes(&seed.attributes, None, seed.allow_reserved_attributes)?;
         let created = build_run(run_id, seed, spec_version, at);
         let write = |tx: &mut Tx<'_>| -> Result<Option<Event>> {
@@ -219,7 +229,8 @@ fn create_in_transaction(
     if current.is_none()
         && matches!(
             kind,
-            EventKind::RunFailed(_)
+            EventKind::RunCompleted(_)
+                | EventKind::RunFailed(_)
                 | EventKind::AttrSet(_)
                 | EventKind::RunStarted(_)
                 | EventKind::RunCancelled(_)
@@ -1288,7 +1299,8 @@ enum Admission {
 
 /// Admits a `start({ hook })` candidate: the start hook's token is taken
 /// and the run written, or the refusal is recorded so every later attempt
-/// answers the same.
+/// answers the same. A new candidate whose ID is outside the run ID window
+/// is rejected.
 fn admit_start_hook(
     tx: &mut Tx<'_>,
     run_id: &str,
@@ -1320,12 +1332,12 @@ fn admit_start_hook(
         }
         return Ok(Admission::Existing(existing));
     }
-    if let Some(candidate_time) = run_id.strip_prefix("wrun_").and_then(ulid::time_of)
-        && tx.now.0 - candidate_time > START_HOOK_CANDIDATE_MAX_AGE_MS
-    {
-        return Err(errors::start_hook_rejected(format!(
-            "Workflow run \"{run_id}\" is too old to be admitted with a start Hook"
-        ))
+    if let Err(message) = ulid::validate_run_id(run_id, tx.now) {
+        return Err(errors::start_hook_rejected(if too_old(run_id, tx.now) {
+            format!("Workflow run \"{run_id}\" is too old to be admitted with a start Hook")
+        } else {
+            message
+        })
         .into());
     }
     if let Some(owner) = tx.get_token_owner(&start_hook.token)? {
@@ -1384,6 +1396,12 @@ fn start_hook_id(run_id: &str) -> String {
 
 fn is_start_hook_id(run_id: &str, hook_id: &str) -> bool {
     run_id.len() > "wrun_".len() && run_id.starts_with("wrun_") && hook_id == start_hook_id(run_id)
+}
+
+/// Whether a run ID's time is in the past, so that an ID run creation
+/// refuses is refused because its window has closed.
+fn too_old(run_id: &str, now: Timestamp) -> bool {
+    ulid::run_id_time(run_id).is_some_and(|time| time < now.0)
 }
 
 // ---------------------------------------------------------- rate limits

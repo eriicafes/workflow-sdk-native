@@ -2799,7 +2799,8 @@ export type LockTickResult = {
    */
   lockHandoffs?: LockHandoff[];
   /**
-   * The next tick, while calls still wait.
+   * The next tick, while calls still wait, or at now while calls of
+   * ended runs are left to close.
    */
   next?: LockTickRef | null;
 };
@@ -3475,14 +3476,18 @@ export type RulesLimits = {
    * The most record writes the release of an ended run adds to one
    * decision: its lock calls closed with their keys' states, and its
    * hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
-   * and the decision names the run in `reclaimPending`. `None` releases
-   * everything with the run's end.
+   * and the decision names the run in `reclaimPending`. A lock tick
+   * closes ended runs' calls within it too, at least one, and names its
+   * next tick at now while some are left. `None` releases everything
+   * with the run's end, and a tick closes every ended run's call.
    */
   maxRunEndRecords?: number | null;
   /**
    * How long after a run ends the run and every record of it are
    * deleted, in milliseconds, by `runs.expire`. A hook's token retention
-   * that ends later holds the deletion until then. `None` keeps runs.
+   * that ends later holds the deletion until then, and so does the run
+   * ID's window, until run creation refuses the ID as too old. `None`
+   * keeps runs.
    */
   metadataRetentionMs?: number | null;
 };

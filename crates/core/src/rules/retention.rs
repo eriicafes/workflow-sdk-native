@@ -16,6 +16,7 @@ use super::create::{ms, releasable_hooks, release_parts};
 use super::errors;
 use super::run_without_payloads;
 use super::tx::{Result, Tx};
+use super::ulid;
 
 /// Why `runs.deleteData` skips a run that hasn't finished.
 const RUN_NOT_TERMINAL: &str = "run_not_terminal";
@@ -69,11 +70,13 @@ pub(crate) fn delete_data(tx: &mut Tx<'_>, run_id: &str) -> Result<DeleteRunData
 /// `runs.expire`: what the World's retention has made due for one ended
 /// run at now. A run that isn't held or hasn't ended has nothing due.
 ///
-/// Once `metadataRetentionMs` has passed since the run ended, and no hook
-/// of it still retains its token, the run is deleted with every record of
-/// it (`deleteRun`), after the release of what it still holds: its open
-/// lock calls and its hooks. A release that doesn't fit `maxRunEndRecords`
-/// is left to `runs.reclaim`, and the deletion to the next `runs.expire`.
+/// Once `metadataRetentionMs` has passed since the run ended, no hook of it
+/// still retains its token, and run creation refuses its ID as too old,
+/// the run is deleted with every record of it (`deleteRun`), so no write
+/// can create it again. The deletion follows the release of what it still
+/// holds: its open lock calls and its hooks. A release that doesn't fit
+/// `maxRunEndRecords` is left to `runs.reclaim`, and the deletion to the
+/// next `runs.expire`.
 ///
 /// Otherwise its hooks whose token retention has ended are deleted with
 /// their tokens, and its data is deleted (`purgeRun`) once its `expiredAt`
@@ -103,7 +106,10 @@ pub(crate) fn expire(tx: &mut Tx<'_>, run_id: &str) -> Result<Expired> {
     let retained_until = hooks.iter().filter_map(retained).max();
     let delete_at = tx.limits.metadata_retention_ms.map(|retention| {
         let after_end = Timestamp(ended_at.0.saturating_add(ms(retention)));
-        retained_until.map_or(after_end, |until| after_end.max(until))
+        [retained_until, ulid::refused_from(run_id)]
+            .into_iter()
+            .flatten()
+            .fold(after_end, Timestamp::max)
     });
 
     if delete_at.is_some_and(|at| at <= now) {

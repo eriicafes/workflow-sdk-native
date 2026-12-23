@@ -16,7 +16,7 @@ use workflow_native_core::protocol::rules::{
 };
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{EventResult, WorldCall, WorldResult};
+use workflow_native_core::protocol::world::{EventResult, WorldCall, WorldErrorCode, WorldResult};
 use workflow_native_core::rules;
 
 use rules_store::Store;
@@ -25,6 +25,10 @@ const T0: i64 = 1_742_984_105_076;
 const END: i64 = T0 + 10;
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+/// When run creation starts refusing the IDs `start` gives runs, whose
+/// time is `T0`, as too old.
+const ID_REFUSED_FROM: i64 = T0 + DAY + 1;
 const LEASE_MS: i64 = 60_000;
 
 #[test]
@@ -179,7 +183,7 @@ fn expire_has_nothing_due_for_a_run_that_has_not_ended_or_is_not_held() {
 fn expire_deletes_a_run_once_its_metadata_retention_passed() {
     let mut store = Store::default();
     store.limits.data_retention_ms = Some(HOUR as u64);
-    store.limits.metadata_retention_ms = Some(2 * HOUR as u64);
+    store.limits.metadata_retention_ms = Some(DAY as u64);
     let run = start(&mut store, 1);
     step(&mut store, &run);
     lock(&mut store, &run, "lock_1", "db", T0);
@@ -193,12 +197,12 @@ fn expire_deletes_a_run_once_its_metadata_retention_passed() {
         expired(&purge),
         RunExpireResult {
             purged: true,
-            next_at: Some(Timestamp(END + 2 * HOUR)),
+            next_at: Some(Timestamp(END + DAY)),
             ..RunExpireResult::default()
         }
     );
 
-    let due = store.decide(Timestamp(END + 2 * HOUR), expire_call(&run));
+    let due = store.decide(Timestamp(END + DAY), expire_call(&run));
     assert_eq!(
         expired(&due),
         RunExpireResult {
@@ -222,7 +226,7 @@ fn expire_deletes_a_run_once_its_metadata_retention_passed() {
     assert!(store.runs.contains_key(&other));
 
     // A deleted run has nothing left.
-    let again = store.decide(Timestamp(END + 3 * HOUR), expire_call(&run));
+    let again = store.decide(Timestamp(END + DAY + HOUR), expire_call(&run));
     assert!(again.writes.is_empty());
     assert_eq!(expired(&again), RunExpireResult::default());
 }
@@ -264,7 +268,8 @@ fn a_retained_hook_holds_its_runs_deletion_until_its_retention_ends() {
     let mut store = Store::default();
     store.limits.metadata_retention_ms = Some(MINUTE as u64);
     let run = start(&mut store, 1);
-    let until = T0 + HOUR;
+    // Past the run ID's window, so the hook is what holds the deletion.
+    let until = T0 + 2 * DAY;
     hooks(&mut store, &run, 1, Some(until));
     end(&mut store, &run, END);
 
@@ -291,7 +296,7 @@ fn expire_releases_what_a_run_still_holds_before_deleting_it() {
     // The end releases nothing itself; each later decision releases one
     // part.
     store.limits.max_run_end_records = Some(0);
-    store.limits.metadata_retention_ms = Some(MINUTE as u64);
+    store.limits.metadata_retention_ms = Some(DAY as u64);
     let a = start(&mut store, 1);
     let b = start(&mut store, 2);
     lock(&mut store, &a, "lock_1", "db", T0);
@@ -302,11 +307,11 @@ fn expire_releases_what_a_run_still_holds_before_deleting_it() {
 
     // The first expiry releases a's first call, handing its slot to b, and
     // leaves the rest to a reclaim.
-    let first = store.decide(Timestamp(END + MINUTE), expire_call(&a));
+    let first = store.decide(Timestamp(END + DAY), expire_call(&a));
     assert_eq!(
         expired(&first),
         RunExpireResult {
-            next_at: Some(Timestamp(END + MINUTE)),
+            next_at: Some(Timestamp(END + DAY)),
             ..RunExpireResult::default()
         }
     );
@@ -317,13 +322,13 @@ fn expire_releases_what_a_run_still_holds_before_deleting_it() {
 
     // Once the reclaim releases the rest, the next expiry deletes the run.
     let reclaim = store.decide(
-        Timestamp(END + MINUTE),
+        Timestamp(END + DAY),
         RulesCall::RunsReclaim(RunsReclaimParams {
             run_id: RunId(a.clone()),
         }),
     );
     assert!(reclaim.reclaim_pending.is_none());
-    let delete = store.decide(Timestamp(END + MINUTE), expire_call(&a));
+    let delete = store.decide(Timestamp(END + DAY), expire_call(&a));
     assert_eq!(
         expired(&delete),
         RunExpireResult {
@@ -342,14 +347,14 @@ fn expire_releases_what_a_run_still_holds_before_deleting_it() {
 fn expire_deletes_a_run_whose_release_fits_in_the_same_decision() {
     let mut store = Store::default();
     store.limits.max_run_end_records = Some(0);
-    store.limits.metadata_retention_ms = Some(MINUTE as u64);
+    store.limits.metadata_retention_ms = Some(DAY as u64);
     let a = start(&mut store, 1);
     let b = start(&mut store, 2);
     lock(&mut store, &a, "lock_1", "db", T0);
     lock(&mut store, &b, "lock_1", "db", T0);
     end(&mut store, &a, END);
 
-    let decision = store.decide(Timestamp(END + MINUTE), expire_call(&a));
+    let decision = store.decide(Timestamp(END + DAY), expire_call(&a));
     assert_eq!(
         expired(&decision),
         RunExpireResult {
@@ -366,6 +371,162 @@ fn expire_deletes_a_run_whose_release_fits_in_the_same_decision() {
         })
     );
     assert!(!store.runs.contains_key(&a));
+}
+
+#[test]
+fn a_short_metadata_retention_waits_for_the_run_ids_window() {
+    let mut store = Store::default();
+    store.limits.metadata_retention_ms = Some(MINUTE as u64);
+    let run = start(&mut store, 1);
+    end(&mut store, &run, END);
+
+    for at in [END + MINUTE, ID_REFUSED_FROM - 1] {
+        let held = store.decide(Timestamp(at), expire_call(&run));
+        assert!(held.writes.is_empty());
+        assert_eq!(
+            expired(&held),
+            RunExpireResult {
+                next_at: Some(Timestamp(ID_REFUSED_FROM)),
+                ..RunExpireResult::default()
+            }
+        );
+        // The ID is still one a run can be created with.
+        assert!(store.runs.contains_key(&run));
+    }
+
+    let due = store.decide(Timestamp(ID_REFUSED_FROM), expire_call(&run));
+    assert_eq!(
+        expired(&due),
+        RunExpireResult {
+            deleted: true,
+            ..RunExpireResult::default()
+        }
+    );
+    assert!(!store.runs.contains_key(&run));
+}
+
+#[test]
+fn a_deleted_run_is_not_created_again() {
+    let mut store = Store::default();
+    store.limits.metadata_retention_ms = Some(MINUTE as u64);
+    let run = start(&mut store, 1);
+    end(&mut store, &run, END);
+    store.decide(Timestamp(ID_REFUSED_FROM), expire_call(&run));
+    assert!(!store.runs.contains_key(&run));
+
+    for at in [ID_REFUSED_FROM, ID_REFUSED_FROM + DAY] {
+        let at = Timestamp(at);
+        let created = store.decide(at, events_create(&run, run_created(json!(null)), None));
+        let error = created.error.expect("run_created refused");
+        assert!(error.message.contains("in the past"), "{}", error.message);
+        assert!(created.writes.is_empty());
+
+        let resilient = store.decide(at, events_create(&run, run_started(json!(null)), None));
+        let error = resilient.error.expect("run_started refused");
+        assert_eq!(error.code, WorldErrorCode::Conflict);
+        assert_eq!(error.sentinel, "run_expired");
+        assert!(resilient.writes.is_empty());
+
+        // A start({ hook }) candidate's queued copy is refused for good.
+        let hook = json!({"token": "start-token"});
+        for event in [run_created(hook.clone()), run_started(hook)] {
+            let refused = store.decide(at, events_create(&run, event, None));
+            let error = refused.error.expect("start hook refused");
+            assert_eq!(error.sentinel, "START_HOOK_ADMISSION_REJECTED");
+            assert!(refused.writes.is_empty());
+        }
+    }
+    assert!(!store.runs.contains_key(&run));
+    assert!(store.events.keys().all(|(of, _)| *of != run));
+}
+
+#[test]
+fn a_run_id_without_a_time_is_never_created() {
+    let mut store = Store::default();
+    for run in ["wrun_x", "wrun_00000000000000000000000001", "x"] {
+        for event in [
+            run_created(json!(null)),
+            run_started(json!(null)),
+            run_started(json!({"token": "start-token"})),
+        ] {
+            let decision = store.decide(Timestamp(T0), events_create(run, event, None));
+            let error = decision.error.expect("refused");
+            assert!(
+                error.message.contains("is not a valid ULID"),
+                "{}",
+                error.message
+            );
+        }
+        assert!(store.runs.is_empty() && store.events.is_empty());
+    }
+}
+
+#[test]
+fn late_writes_to_a_deleted_run_are_answered_as_for_a_missing_run() {
+    let mut store = Store::default();
+    store.limits.metadata_retention_ms = Some(MINUTE as u64);
+    let run = start(&mut store, 1);
+    step(&mut store, &run);
+    hooks(&mut store, &run, 1, None);
+    let seq_in_band = store.runs[&run].seq_in_band;
+    end(&mut store, &run, END);
+    store.decide(Timestamp(ID_REFUSED_FROM), expire_call(&run));
+    assert!(!store.runs.contains_key(&run));
+    let missing = format!("wrun_01JQ8Z5K3M{:0>16}", 99);
+
+    let at = Timestamp(ID_REFUSED_FROM);
+    let writes = [
+        json!({"eventType": "step_created", "correlationId": "step_2", "specVersion": 11,
+            "data": {"stepName": "charge", "input": "ZGV2bFtbMV0sMTAwXQ=="}}),
+        json!({"eventType": "step_started", "correlationId": "step_1", "specVersion": 11,
+            "data": {"attempt": 2}}),
+        json!({"eventType": "step_completed", "correlationId": "step_1", "specVersion": 11,
+            "data": {"result": "ZGV2bFs4XQ=="}}),
+        json!({"eventType": "step_failed", "correlationId": "step_1", "specVersion": 11,
+            "data": {"error": "ZGV2bFsxXQ=="}}),
+        json!({"eventType": "step_retrying", "correlationId": "step_1", "specVersion": 11,
+            "data": {"error": "ZGV2bFsxXQ==", "retryAfter": ID_REFUSED_FROM + 1}}),
+        json!({"eventType": "hook_created", "correlationId": "hook_1", "specVersion": 11,
+            "data": {"token": "late-token"}}),
+        json!({"eventType": "hook_received", "correlationId": "hook_0", "specVersion": 11,
+            "data": {"token": token(&run, 0), "payload": "ZGV2bFs4XQ=="}}),
+        json!({"eventType": "hook_disposed", "correlationId": "hook_0", "specVersion": 11,
+            "data": null}),
+        json!({"eventType": "wait_created", "correlationId": "wait_1", "specVersion": 11,
+            "data": {"resumeAt": ID_REFUSED_FROM + 1}}),
+        json!({"eventType": "wait_completed", "correlationId": "wait_1", "specVersion": 11,
+            "data": null}),
+        json!({"eventType": "attr_set", "specVersion": 11, "data": {
+            "writer": {"type": "workflow"}, "changes": [{"key": "region", "value": "eu"}]}}),
+        json!({"eventType": "run_started", "specVersion": 11, "data": null}),
+        json!({"eventType": "run_completed", "specVersion": 11,
+            "data": {"output": "ZGV2bFs3XQ=="}}),
+        json!({"eventType": "run_failed", "specVersion": 11,
+            "data": {"error": "ZGV2bFsxXQ==", "errorCode": "USER_ERROR"}}),
+        json!({"eventType": "run_cancelled", "specVersion": 11, "data": null}),
+        json!({"eventType": "lock_created", "correlationId": "lock_9", "specVersion": 11,
+            "data": {"key": "db", "concurrency": 1, "leaseTtlMs": LEASE_MS}}),
+    ];
+    for event in writes {
+        for in_band in [None, Some(seq_in_band)] {
+            let deleted = store.decide_only(at, events_create(&run, event.clone(), in_band));
+            let never = store.decide_only(at, events_create(&missing, event.clone(), in_band));
+            let answer = |decision: &RulesDecision, id: &str| {
+                serde_json::to_string(&(&decision.error, &decision.result, &decision.writes))
+                    .unwrap()
+                    .replace(id, "RUN")
+            };
+            assert_eq!(answer(&deleted, &run), answer(&never, &missing), "{event}");
+            let run_level = matches!(
+                event["eventType"].as_str(),
+                Some("run_started" | "run_completed" | "run_failed" | "run_cancelled" | "attr_set")
+            );
+            if in_band.is_none() && run_level {
+                let error = deleted.error.expect("refused");
+                assert_eq!(error.sentinel, "run_not_found", "{event}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -496,6 +657,31 @@ fn create(run: &str, event: Value, in_band: Option<u64>) -> WorldCall {
     serde_json::from_value(json!({"method": "events.create", "input": {
         "runId": run, "event": event, "options": options}}))
     .unwrap()
+}
+
+fn run_created(start_hook: Value) -> Value {
+    json!({"eventType": "run_created", "specVersion": 11, "data": run_data(start_hook)})
+}
+
+/// A resilient start's `run_started`, carrying the run's creation data.
+fn run_started(start_hook: Value) -> Value {
+    json!({"eventType": "run_started", "specVersion": 11, "data": run_data(start_hook)})
+}
+
+fn run_data(start_hook: Value) -> Value {
+    let mut data = json!({"workflowName": "order", "deploymentId": "dpl_1",
+        "input": "ZGV2bFtbMV0sMTAwXQ=="});
+    if !start_hook.is_null() {
+        data["startHook"] = start_hook;
+    }
+    data
+}
+
+fn events_create(run: &str, event: Value, in_band: Option<u64>) -> RulesCall {
+    let WorldCall::EventsCreate(input) = create(run, event, in_band) else {
+        unreachable!()
+    };
+    RulesCall::EventsCreate(input)
 }
 
 fn delete_data_call(run: &str) -> RulesCall {

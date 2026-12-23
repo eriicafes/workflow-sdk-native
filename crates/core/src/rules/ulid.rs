@@ -15,8 +15,7 @@ const SLOT_LEADING_ZEROS: usize = 10;
 /// `validateUlidTimestamp(runId, 'wrun_')`: refuses a run ID that is not a
 /// ULID or whose time is too far from `now`, with the SDK's message.
 pub fn validate_run_id(run_id: &str, now: Timestamp) -> Result<(), String> {
-    let raw = run_id.strip_prefix("wrun_").unwrap_or(run_id);
-    let Some(time) = time_of(raw) else {
+    let Some(time) = run_id_time(run_id) else {
         return Err(format!("Invalid runId: \"{run_id}\" is not a valid ULID"));
     };
     let diff = now.0 - time;
@@ -33,6 +32,19 @@ pub fn validate_run_id(run_id: &str, now: Timestamp) -> Result<(), String> {
         round_div(diff.abs(), 1000),
         round_div(threshold, 1000),
     ))
+}
+
+/// The time a run ID holds, with or without its `wrun_` prefix, as
+/// [`validate_run_id`] reads it, or `None` for an ID it refuses as no ULID.
+pub fn run_id_time(run_id: &str) -> Option<i64> {
+    time_of(run_id.strip_prefix("wrun_").unwrap_or(run_id))
+}
+
+/// When [`validate_run_id`] starts refusing a run ID as too far in the
+/// past: its time plus 24 hours, and a millisecond. From then on no run
+/// can be created with the ID. `None` for an ID it refuses at any time.
+pub fn refused_from(run_id: &str) -> Option<Timestamp> {
+    run_id_time(run_id).map(|time| Timestamp(time.saturating_add(PAST_THRESHOLD_MS + 1)))
 }
 
 /// `ulidToDate`: the time a ULID holds, in milliseconds, with the region
@@ -109,5 +121,15 @@ mod tests {
             validate_run_id("wrun_x", Timestamp(at)),
             Err("Invalid runId: \"wrun_x\" is not a valid ULID".into())
         );
+    }
+
+    #[test]
+    fn refuses_a_run_id_from_the_end_of_its_window() {
+        let id = "wrun_01ARYZ6S41TSV4RRFFQ69G5FAV";
+        let from = refused_from(id).expect("a ULID");
+        assert_eq!(validate_run_id(id, Timestamp(from.0 - 1)), Ok(()));
+        assert!(validate_run_id(id, from).is_err());
+        assert_eq!(refused_from("01ARYZ6S41TSV4RRFFQ69G5FAV"), Some(from));
+        assert_eq!(refused_from("wrun_x"), None);
     }
 }

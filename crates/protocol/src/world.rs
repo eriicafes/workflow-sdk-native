@@ -605,7 +605,8 @@ pub struct LockTickResult {
     /// The waiting calls the tick handed slots to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lock_handoffs: Vec<LockHandoff>,
-    /// The next tick, while calls still wait.
+    /// The next tick, while calls still wait, or at now while calls of
+    /// ended runs are left to close.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<LockTickRef>,
 }

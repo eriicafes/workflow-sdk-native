@@ -199,6 +199,10 @@ lock write:
 2. It reads the key's state. While calls are queued on it, it reads the
    runs (`runAnyTag`) of the calls holding or handed a slot, in one
    round, and closes as `reclaimed` each whose run has ended or is gone.
+   With `maxRunEndRecords` it closes, in the key's order, the most of
+   them whose writes (each closed call's `putLockCall`, and the key's
+   `putLockKey`) fit the limit, each whole or not at all, and at least
+   one, so each tick makes progress even when one alone writes more.
 3. It does the key's housekeeping, as every lock write does first:
    closes holders whose lease ran out, sends grants nobody claimed in
    time back to the end of the queue, and hands free slots to the
@@ -210,7 +214,9 @@ lock write:
    tick's deployment still wait on the key (queued, or handed a slot they
    haven't claimed), the next tick: the same ID, at the first lease to run
    out or grant that may move on, and within the near-head backstop (65
-   seconds) of now.
+   seconds) of now. While calls of ended runs are left unclosed, the next
+   tick is at now, so the World runs it straight away and the key drains
+   over as many ticks as the limit takes.
 
 ## Limits
 
@@ -230,7 +236,9 @@ machine decides as the Workflow SDK's Local World does.
   validation (a 400) and the fence and run checks, before the key is asked
   for a slot.
 - `maxRunEndRecords`: the most record writes an ended run's release adds
-  to one decision. Below.
+  to one decision (below), and a lock tick's closing of ended runs' calls
+  (under "Lock ticks"), such as to keep a decision within a store's
+  transaction limit.
 - `dataRetentionMs` and `metadataRetentionMs`: how long after a run ends
   its data, and the run with every record of it, are kept. Under
   "Retention".
@@ -330,8 +338,9 @@ they record no run cancelled before it was created.
   clock then. Its data
   is deleted by `runs.expire` once `expiredAt` has passed.
 - `metadataRetentionMs`: a run is deleted, with every record of it, by
-  `runs.expire` once this has passed since its end, or once the token
-  retention of its last retained hook ends, if that is later.
+  `runs.expire` once this has passed since its end, the token retention
+  of its last retained hook has ended, and the run ID's window has closed
+  (see "Deleted runs"), whichever is latest.
 
 Without them, a run's data and records are kept, except as zero retention
 and `runs.deleteData` delete its data.
@@ -347,8 +356,9 @@ and its hooks; it reads the run's lock calls only when the run's deletion
 is due. A run the World doesn't serve, or that hasn't ended, has nothing
 due. Otherwise, in one decision:
 
-1. **The run's deletion**, once its metadata retention has passed and no
-   hook of it still retains its token. First its release ends, as
+1. **The run's deletion**, once its metadata retention has passed, no
+   hook of it still retains its token, and its ID's window has closed.
+   First its release ends, as
    `runs.reclaim` continues it: its open lock calls are closed as
    `reclaimed`, handing the slots this frees on (`lockHandoffs`), and its
    hooks are deleted and their tokens released, within
@@ -368,7 +378,8 @@ due. Otherwise, in one decision:
 
 The result reports `purged`, `hooksDeleted`, `deleted`, and `nextAt`: when
 the run next has something due once the decision commits (its
-`expiredAt`, a retained hook's retention end, its deletion), or none. A
+`expiredAt`, a retained hook's retention end, its deletion, which is held
+until its ID's window has closed), or none. A
 World that schedules each run's expiry, such as with a queue, schedules
 the next at `nextAt`.
 
@@ -402,6 +413,33 @@ deletion until its retention ends, so a World expires hooks through
 Between a hook's retention end and its expiry, its token is still
 releasable as before: the next hook that asks for the token takes it, and
 deletes the retained hook.
+
+### Deleted runs
+
+A run is created only with an ID whose ULID time is within its window of
+now: at most 24 hours in the past and 5 minutes in the future
+(`validateUlidTimestamp`). Every write that creates a run checks it:
+
+- `run_created`, refused with the SDK's message, and with
+  `START_HOOK_ADMISSION_REJECTED` when it carries a start hook;
+- a resilient `run_started` with the run's creation data, refused with
+  `run_expired` for an ID whose window has passed, which the orchestrator
+  acknowledges, and with the SDK's message otherwise;
+- a start hook's admission, from either, refused with
+  `START_HOOK_ADMISSION_REJECTED`.
+
+Child runs and start hooks are created through these writes, and nothing
+else writes a run. An ID that holds no ULID time is refused at any time.
+
+`runs.expire` deletes a run only from the first millisecond its ID is
+refused as too old (its ULID time plus 24 hours, and a millisecond), so
+no write can create a deleted run again. A late write to a deleted run is
+answered as one to a run that never existed: `run_started`, `run_completed`,
+`run_failed`, `run_cancelled`, `attr_set` and `hook_created` with
+`run_not_found`, a write to a step, hook or wait the run had with that
+entity's not-found refusal, and an in-band write with `in_band_superseded`
+unless it expects the count right after a run's creation (but see "Open
+questions").
 
 ## Over the C ABI and wasm
 
@@ -441,9 +479,9 @@ plays `runs.deleteData` and `runs.expire`, which no vector holds either.
 
 ## Open questions
 
-- A run `deleteRun` deleted leaves no record the rules read, so a late
-  write to it is answered as one to a run that doesn't exist, and a
-  `run_created` or resilient `run_started` with its ID within the run ID's
-  24-hour window would create it again. go-workflow's Postgres World
-  records each deleted run's ID and refuses calls to it itself; the rules
-  could read such a record.
+- As world-local does for any run it has no record of, the rules accept
+  a `step_created` or `wait_created` written out of band to a deleted run,
+  writing its step or wait and its event under the run's ID, which no
+  `runs.expire` then deletes. go-workflow's Postgres World records each
+  deleted run's ID and refuses calls to it itself; the rules could read
+  such a record, or refuse a child entity of a run that doesn't exist.

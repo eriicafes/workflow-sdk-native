@@ -5714,7 +5714,7 @@
               "type": "null"
             }
           ],
-          "description": "The next tick, while calls still wait."
+          "description": "The next tick, while calls still wait, or at now while calls of\nended runs are left to close."
         }
       },
       "type": "object"
@@ -7274,7 +7274,7 @@
           ]
         },
         "maxRunEndRecords": {
-          "description": "The most record writes the release of an ended run adds to one\ndecision: its lock calls closed with their keys' states, and its\nhooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,\nand the decision names the run in `reclaimPending`. `None` releases\neverything with the run's end.",
+          "description": "The most record writes the release of an ended run adds to one\ndecision: its lock calls closed with their keys' states, and its\nhooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,\nand the decision names the run in `reclaimPending`. A lock tick\ncloses ended runs' calls within it too, at least one, and names its\nnext tick at now while some are left. `None` releases everything\nwith the run's end, and a tick closes every ended run's call.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -7283,7 +7283,7 @@
           ]
         },
         "metadataRetentionMs": {
-          "description": "How long after a run ends the run and every record of it are\ndeleted, in milliseconds, by `runs.expire`. A hook's token retention\nthat ends later holds the deletion until then. `None` keeps runs.",
+          "description": "How long after a run ends the run and every record of it are\ndeleted, in milliseconds, by `runs.expire`. A hook's token retention\nthat ends later holds the deletion until then, and so does the run\nID's window, until run creation refuses the ID as too old. `None`\nkeeps runs.",
           "format": "uint64",
           "minimum": 0,
           "type": [

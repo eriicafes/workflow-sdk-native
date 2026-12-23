@@ -140,6 +140,84 @@ fn a_tick_hands_on_the_slot_of_a_run_that_ended() {
 }
 
 #[test]
+fn a_crowded_tick_closes_what_fits_and_drains_over_later_ticks() {
+    let unbounded = drained_tick(None);
+    for limit in [0, 1, 3, 4] {
+        assert_eq!(drained_tick(Some(limit)), unbounded, "limit {limit}");
+    }
+}
+
+/// Fills the key `db` with six holders of runs that end without releasing
+/// their calls and six queued waiters, then ticks it at one time until the
+/// tick names no next tick at now, with `limit` for the ticks. Checks that
+/// each tick writes no more than the limit, and at least closes one call,
+/// and returns the key, the calls, the slots handed on and the last next
+/// tick.
+fn drained_tick(limit: Option<u32>) -> Value {
+    const SLOTS: u8 = 6;
+    let mut store = Store::default();
+    store.limits.max_run_end_records = Some(0);
+    let holders: Vec<String> = (1..=SLOTS).map(|n| start(&mut store, n)).collect();
+    for holder in &holders {
+        lock(&mut store, holder, "db", u64::from(SLOTS), T0);
+    }
+    for n in 1..=SLOTS {
+        let waiter = start(&mut store, 20 + n);
+        lock(&mut store, &waiter, "db", u64::from(SLOTS), T0);
+    }
+    for holder in &holders {
+        let (_, decision) = end(&mut store, holder, T0 + 10);
+        assert_eq!(decision.reclaim_pending, Some(RunId(holder.clone())));
+    }
+    name_tick(&mut store);
+    store.limits.max_run_end_records = limit;
+
+    let now = Timestamp(T0 + 20);
+    let open = |store: &Store| {
+        store
+            .lock_calls
+            .values()
+            .filter(|call| call.closed.is_none() && holders.contains(&call.run_id.0))
+            .count()
+    };
+    let mut handoffs = Vec::new();
+    let mut ticks = 0;
+    let next = loop {
+        let before = open(&store);
+        let decision = store.decide(now, tick("dpl_1"));
+        ticks += 1;
+        if let Some(limit) = limit {
+            assert!(
+                decision.writes.len() <= (limit as usize).max(2),
+                "{} writes over {limit}",
+                decision.writes.len()
+            );
+        }
+        assert!(open(&store) < before, "the tick closed a call");
+        let result = tick_result(&decision);
+        handoffs.extend(result.lock_handoffs);
+        match result.next {
+            Some(next) if next.at == now => {
+                assert!(open(&store) > 0, "a tick at now while calls are left");
+            }
+            next => break next,
+        }
+    };
+    assert_eq!(open(&store), 0);
+    let expected_ticks = match limit {
+        None => 1,
+        Some(limit) => usize::from(SLOTS).div_ceil((limit as usize).saturating_sub(1).max(1)),
+    };
+    assert_eq!(ticks, expected_ticks);
+    json!({
+        "lockKey": serde_json::to_value(&store.lock_keys[&("db".into(), String::new())]).unwrap(),
+        "lockCalls": serde_json::to_value(store.lock_calls.values().collect::<Vec<_>>()).unwrap(),
+        "handoffs": serde_json::to_value(handoffs).unwrap(),
+        "next": serde_json::to_value(next).unwrap(),
+    })
+}
+
+#[test]
 fn a_call_beyond_the_most_waiters_fails() {
     let mut store = Store::default();
     store.limits.max_lock_waiters = Some(1);
