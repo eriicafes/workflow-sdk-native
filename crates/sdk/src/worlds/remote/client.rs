@@ -229,7 +229,7 @@ impl RemoteWorld {
                 ]);
                 Ok(WorldResult::EncryptionKey(
                     match self.rpc("runs.getEncryptionKey", input).await? {
-                        Value::Bytes(key) if !key.is_empty() => Some(Payload(key)),
+                        Value::Bytes(key) if !key.is_empty() => Some(Payload::from(key)),
                         _ => None,
                     },
                 ))
@@ -241,7 +241,7 @@ impl RemoteWorld {
             }) => {
                 let chunks = chunks
                     .into_iter()
-                    .map(|chunk| Value::Bytes(chunk.0))
+                    .map(|chunk| Value::Bytes(chunk.0.to_vec()))
                     .collect();
                 let input = map(vec![
                     ("runId", Value::Text(run_id.0)),
@@ -543,7 +543,7 @@ impl StreamRead {
                     for (offset, chunk) in chunks.into_iter().enumerate() {
                         self.chunks.push(StreamChunk {
                             index: (index + offset as i64) as u64,
-                            data: Payload(chunk),
+                            data: Payload::from(chunk),
                         });
                         self.next = index + offset as i64 + 1;
                     }

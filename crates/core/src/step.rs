@@ -161,7 +161,7 @@ impl StepDelivery {
             .step_id
             .clone()
             .expect("a step delivery's message has a step ID");
-        let seed: [u8; 32] = start.entropy.0.as_slice().try_into().map_err(|_| {
+        let seed: [u8; 32] = start.entropy.as_bytes().try_into().map_err(|_| {
             format!(
                 "the host's entropy is {} bytes, not 32",
                 start.entropy.0.len()
@@ -365,7 +365,7 @@ impl StepDelivery {
             outcome,
         ) {
             AttemptResult::Completed(output) => {
-                let result = self.wrap(&output);
+                let result = self.wrap(output.as_bytes());
                 let run = self.run.as_ref().expect("the run was read");
                 let data = StepResultData {
                     step_name: self.step_name.clone(),
@@ -376,11 +376,11 @@ impl StepDelivery {
                 self.write_outcome(EventKind::StepCompleted(data), false, DeliveryOutcome::Ack)
             }
             AttemptResult::Failed(error) => {
-                let error = self.wrap(&error);
+                let error = self.wrap(error.as_bytes());
                 self.write_failure(attempt, error, true)
             }
             AttemptResult::Retrying { error, retry_at } => {
-                let error = self.wrap(&error);
+                let error = self.wrap(error.as_bytes());
                 let data = StepResultData {
                     step_name: self.step_name.clone(),
                     attempt,
@@ -652,7 +652,7 @@ impl StepDelivery {
                 run,
             } => {
                 let input = match envelope::open(&input.0, self.keys.as_ref()) {
-                    Ok(text) => EncodedValue(text),
+                    Ok(text) => EncodedValue::from(text),
                     Err(error) => {
                         return retry(format!("step {}'s input: {error}", self.step_id.0));
                     }
@@ -703,7 +703,7 @@ impl StepDelivery {
         match result {
             Some(Ok(WorldResult::EncryptionKey(None))) => Ok(()),
             Some(Ok(WorldResult::EncryptionKey(Some(Payload(key))))) => {
-                match <[u8; 32]>::try_from(key.as_slice()) {
+                match <[u8; 32]>::try_from(&key[..]) {
                     Ok(key) => {
                         self.keys = Some(RunKeys::new(&key));
                         Ok(())
@@ -909,12 +909,15 @@ fn context_run(
 /// What an attempt's outcome records.
 pub(crate) enum AttemptResult {
     /// `step_completed` with the step's output.
-    Completed(Vec<u8>),
+    Completed(EncodedValue),
     /// `step_failed` with the error: the step's own when it is fatal, and
     /// otherwise the core's, with the step's error as its cause.
-    Failed(Vec<u8>),
+    Failed(EncodedValue),
     /// `step_retrying` with the step's error, due again at `retry_at`.
-    Retrying { error: Vec<u8>, retry_at: Timestamp },
+    Retrying {
+        error: EncodedValue,
+        retry_at: Timestamp,
+    },
 }
 
 /// Decides what an attempt's outcome records, as the Workflow SDK's step
@@ -930,9 +933,9 @@ pub(crate) fn attempt_result(
     outcome: StepOutcome,
 ) -> AttemptResult {
     let (error, message, retry_after) = match outcome {
-        StepOutcome::Completed { output } => return AttemptResult::Completed(output.0),
+        StepOutcome::Completed { output } => return AttemptResult::Completed(output),
         StepOutcome::Failed { error, fatal, .. } if fatal => {
-            return AttemptResult::Failed(error.0);
+            return AttemptResult::Failed(error);
         }
         StepOutcome::Failed {
             error,
@@ -946,7 +949,7 @@ pub(crate) fn attempt_result(
             "Step \"{step_name}\" failed after {max_retries} {}: {message}",
             retries_word(max_retries)
         );
-        return AttemptResult::Failed(wrapped(message, &error));
+        return AttemptResult::Failed(wrapped(message, &error).into());
     }
     let retry_at = retry_after.unwrap_or(Timestamp(now.0 + DEFAULT_RETRY_DELAY));
     let retention = if max_retries > 0 {
@@ -961,12 +964,9 @@ pub(crate) fn attempt_result(
             "Step \"{step_name}\" could not be retried: its next attempt at {} is past the retention of its queue message: {message}",
             iso_8601(retry_at)
         );
-        return AttemptResult::Failed(wrapped(message, &error));
+        return AttemptResult::Failed(wrapped(message, &error).into());
     }
-    AttemptResult::Retrying {
-        error: error.0,
-        retry_at,
-    }
+    AttemptResult::Retrying { error, retry_at }
 }
 
 /// The error of a step started more times than its retries allow; the last

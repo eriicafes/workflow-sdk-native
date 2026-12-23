@@ -50,7 +50,7 @@ fn step_created_event() -> Event {
         event_id: EventId::for_slot(2),
         kind: EventKind::StepCreated(StepCreatedData {
             step_name: "sendEmail".into(),
-            input: Payload(b"devl[1]".to_vec()),
+            input: Payload::from(b"devl[1]".to_vec()),
             ..Default::default()
         }),
         correlation_id: "step_01JAAAAAAAAAAAAAAAAAAAAAAA".into(),
@@ -82,7 +82,7 @@ fn events_carry_their_type_and_data_side_by_side() {
 #[test]
 fn payloads_are_byte_strings_in_cbor() {
     let mut bytes = Vec::new();
-    ciborium::into_writer(&Payload(vec![1, 2, 3]), &mut bytes).unwrap();
+    ciborium::into_writer(&Payload::from(vec![1, 2, 3]), &mut bytes).unwrap();
     // Major type 2, a byte string, of length 3.
     assert_eq!(bytes, [0x43, 1, 2, 3]);
 }
@@ -120,7 +120,7 @@ fn hook_data_without_is_webhook_reads_as_a_webhook() {
 fn step_telemetry_sits_beside_the_result() {
     let data = StepResultData {
         attempt: 1,
-        result: Some(Payload(vec![0])),
+        result: Some(Payload::from(vec![0])),
         telemetry: StepTelemetry {
             ttfs: Some(0.5),
             optimizations: vec!["inline".into()],
@@ -146,7 +146,7 @@ fn events_round_trip() {
     let mut created = step_created_event();
     created.kind = EventKind::RunCreated(RunCreatedData {
         workflow_name: "onboard".into(),
-        input: Payload(b"devl[]".to_vec()),
+        input: Payload::from(b"devl[]".to_vec()),
         execution_context: [(
             "features".to_owned(),
             workflow_native_protocol::value::Value::Object(
@@ -264,12 +264,12 @@ fn worker_messages_round_trip() {
                 resume_id: "01JQ8Z5K9M4N5P6Q7R8S9T0RES".into(),
                 hook_id: HookId::from("hook_01J"),
                 token: "t".into(),
-                payload: Payload(b"devl[5]".to_vec()),
+                payload: Payload::from(b"devl[5]".to_vec()),
                 payload_digest: "d5".into(),
                 deployment_id: Some("dpl_a".into()),
             }),
             run_input: Some(RunInput {
-                input: Payload(b"devl[[1]]".to_vec()),
+                input: Payload::from(b"devl[[1]]".to_vec()),
                 deployment_id: "dpl_a".into(),
                 workflow_name: "onboard".into(),
                 spec_version: SPEC_VERSION,
@@ -286,7 +286,7 @@ fn worker_messages_round_trip() {
             }),
             step_created_event_id: Some(EventId::from("evnt_01J")),
             step_input: Some(StepDispatchInput {
-                input: Payload(b"devl[[7]]".to_vec()),
+                input: Payload::from(b"devl[[7]]".to_vec()),
             }),
             run_context: Some(RunDispatchContext {
                 deployment_id: "dpl_a".into(),
@@ -305,7 +305,7 @@ fn worker_messages_round_trip() {
             deployment_id: "dpl_a".into(),
         },
         now: Timestamp(20),
-        entropy: Payload(vec![7; 32]),
+        entropy: Payload::from(vec![7; 32]),
         deployment_id: String::new(),
         environment: "production".into(),
         capabilities: Default::default(),
@@ -324,12 +324,12 @@ fn worker_messages_round_trip() {
         jobs: vec![
             Job::StartWorkflow {
                 at: Timestamp(10),
-                input: EncodedValue(b"[]".to_vec()),
+                input: EncodedValue::from(b"[]".to_vec()),
             },
             Job::ResolveStep {
                 at: Timestamp(15),
                 step_id: StepId::from("step_01J"),
-                result: Ok(EncodedValue(b"[1]".to_vec())),
+                result: Ok(EncodedValue::from(b"[1]".to_vec())),
             },
             Job::HookCreated {
                 at: Timestamp(15),
@@ -338,21 +338,21 @@ fn worker_messages_round_trip() {
             Job::HookReceived {
                 at: Timestamp(16),
                 hook_id: HookId::from("hook_01J"),
-                payload: EncodedValue(b"[2]".to_vec()),
+                payload: EncodedValue::from(b"[2]".to_vec()),
             },
         ],
     }));
     round_trip(&Command::ScheduleStep {
         name: "sendEmail".into(),
-        input: EncodedValue(b"[]".to_vec()),
+        input: EncodedValue::from(b"[]".to_vec()),
         inline: InlinePolicy::Never,
         input_error: None,
     });
     round_trip(&Command::ScheduleStep {
         name: "sendEmail".into(),
-        input: EncodedValue(Vec::new()),
+        input: EncodedValue::from(Vec::new()),
         inline: InlinePolicy::Auto,
-        input_error: Some(EncodedValue(b"[1]".to_vec())),
+        input_error: Some(EncodedValue::from(b"[1]".to_vec())),
     });
     round_trip(&CommandReply::HookCreated {
         hook_id: HookId::from("hook_01J"),
@@ -423,7 +423,7 @@ fn worker_messages_round_trip() {
         completed: vec![StepCompletion {
             step_id: StepId::from("step_01J"),
             outcome: StepOutcome::Failed {
-                error: EncodedValue(b"{}".to_vec()),
+                error: EncodedValue::from(b"{}".to_vec()),
                 message: "boom".into(),
                 fatal: false,
                 retry_after: Some(Timestamp(40)),
@@ -457,7 +457,9 @@ fn worker_messages_round_trip() {
         notify_parent: Some(ParentNotice {
             parent_run_id: RunId::from("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"),
             token: "wkf_child_run_completion:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX".into(),
-            payload: EncodedValue(br#"[{"runId":1,"status":2},"wrun_01J","completed"]"#.to_vec()),
+            payload: EncodedValue::from(
+                br#"[{"runId":1,"status":2},"wrun_01J","completed"]"#.to_vec(),
+            ),
         }),
         refusal: None,
     });
@@ -466,7 +468,7 @@ fn worker_messages_round_trip() {
 #[test]
 fn variant_fields_are_camel_case() {
     let outcome = StepOutcome::Failed {
-        error: EncodedValue(b"[1]".to_vec()),
+        error: EncodedValue::from(b"[1]".to_vec()),
         message: "boom".into(),
         fatal: false,
         retry_after: Some(Timestamp(40)),
@@ -573,7 +575,8 @@ fn rate_limits_and_locks_round_trip() {
             lease_expired: Some(false),
         }),
         EventKind::LockFailed(LockFailedData {
-            reason: "max_concurrency".into(),
+            reason: "withdrawn".into(),
+            created_slot: Some(4),
             ..Default::default()
         }),
     ];
@@ -995,7 +998,7 @@ fn client_messages_round_trip() {
         ClientResult::StreamChunks(StreamChunksPage {
             data: vec![StreamChunk {
                 index: 0,
-                data: Payload(b"hi".to_vec()),
+                data: Payload::from(b"hi".to_vec()),
             }],
             cursor: Some("1".into()),
             has_more: false,
@@ -1120,4 +1123,158 @@ fn stripped_events_leave_out_their_payloads() {
         serde_json::to_value(&event).unwrap()["data"],
         json!({"stepName": "sendEmail", "inline": false})
     );
+}
+
+#[test]
+fn world_rules_round_trip() {
+    use workflow_native_protocol::rules::{
+        RulesAnswer, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite,
+    };
+
+    let run_id = "wrun_01JAAAAAAAAAAAAAAAAAAAAAAA";
+    let run = json!({
+        "runId": run_id, "workflowName": "order", "status": "running",
+        "deploymentId": "dpl_1", "specVersion": 9,
+        "createdAt": 1_760_000_000_000_i64, "updatedAt": 1_760_000_000_000_i64,
+        "input": "ZGV2bFsxXQ=="
+    });
+    let step = json!({
+        "runId": run_id, "stepId": "step_1", "stepName": "sendEmail", "status": "pending",
+        "attempt": 0, "specVersion": 9,
+        "createdAt": 1_760_000_000_000_i64, "updatedAt": 1_760_000_000_000_i64
+    });
+    let wait = json!({
+        "waitId": format!("{run_id}-wait_1"), "runId": run_id, "status": "waiting",
+        "resumeAt": 1_760_000_001_000_i64, "specVersion": 9,
+        "createdAt": 1_760_000_000_000_i64, "updatedAt": 1_760_000_000_000_i64
+    });
+    let hook = json!({
+        "runId": run_id, "hookId": "hook_1", "token": "tok", "specVersion": 9,
+        "isWebhook": false, "isSystem": false,
+        "createdAt": 1_760_000_000_000_i64,
+        "resumeContext": {"deploymentId": "dpl_1", "workflowName": "order", "runSpecVersion": 9}
+    });
+    let owner =
+        json!({"hookId": "hook_1", "runId": run_id, "retentionUntil": 1_760_000_100_000_i64});
+    let disposal =
+        json!({"runId": run_id, "forceClaimedBy": {"runId": "wrun_2", "hookId": "hook_2"}});
+    let lock_key = json!({
+        "lastToken": 2, "lastSeq": 3,
+        "entries": [{
+            "runId": run_id, "correlationId": "lock_1", "status": "held", "concurrency": 1,
+            "leaseTtlMs": 60_000, "wake": {"deploymentId": "dpl_1", "workflowName": "order"},
+            "seq": 1, "fencingToken": 2, "grantedAtMs": 1_760_000_000_000_i64,
+            "heldAtMs": 1_760_000_000_000_i64, "leaseExpiresAtMs": 1_760_000_060_000_i64
+        }]
+    });
+    let lock_call = json!({
+        "runId": run_id, "correlationId": "lock_1", "tag": "", "key": "k", "concurrency": 1,
+        "leaseTtlMs": 60_000,
+        "closed": {"reason": "released", "fencingToken": 2, "closedAtMs": 1_760_000_000_000_i64}
+    });
+    let event = serde_json::to_value(step_created_event()).unwrap();
+
+    let start: RulesStart = serde_json::from_value(json!({
+        "call": {"method": "events.create", "input": {"runId": run_id, "event": event}},
+        "now": 1_760_000_000_000_i64,
+        "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0},
+        "tag": "blue"
+    }))
+    .unwrap();
+    round_trip(&start);
+    let batch: RulesStart = serde_json::from_value(json!({
+        "call": {"method": "events.createBatch", "input": {
+            "runId": run_id, "inBand": true, "expectedSeqInBand": 1, "events": [event]
+        }},
+        "now": 1_760_000_000_000_i64,
+        "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}
+    }))
+    .unwrap();
+    round_trip(&batch);
+    // An encoder may write a whole number of days as an integer.
+    let limits: workflow_native_protocol::rules::RulesLimits =
+        serde_json::from_value(json!({"maxEvents": 1, "hookRetentionDays": 30})).unwrap();
+    assert_eq!(limits.hook_retention_days, 30.0);
+
+    let reads: Vec<RulesRead> = serde_json::from_value(json!([
+        {"type": "run", "runId": run_id},
+        {"type": "runAnyTag", "runId": run_id},
+        {"type": "lastSlot", "runId": run_id},
+        {"type": "step", "runId": run_id, "stepId": "step_1"},
+        {"type": "wait", "runId": run_id, "correlationId": "wait_1"},
+        {"type": "hook", "hookId": "hook_1"},
+        {"type": "runHooks", "runId": run_id},
+        {"type": "token", "token": "tok"},
+        {"type": "disposal", "hookId": "hook_1"},
+        {"type": "resume", "runId": run_id, "resumeId": "r1"},
+        {"type": "startHookRejection", "runId": run_id},
+        {"type": "eventAt", "runId": run_id, "slot": 2},
+        {"type": "findEvent", "runId": run_id, "correlationId": "hook_1", "eventType": "hook_created"},
+        {"type": "correlationAfter", "runId": run_id, "correlationId": "rate_1", "after": 3},
+        {"type": "events", "runId": run_id, "after": 1, "before": 5},
+        {"type": "lockKey", "key": "k", "tag": ""},
+        {"type": "lockCall", "runId": run_id, "correlationId": "lock_1"},
+        {"type": "runLockCalls", "runId": run_id},
+        {"type": "rateKey", "key": "k"}
+    ]))
+    .unwrap();
+    round_trip(&RulesNext::Read { reads });
+
+    let answers: Vec<RulesRecord> = serde_json::from_value(json!([
+        {"type": "none"},
+        {"type": "run", "record": {"run": run, "eventCount": 4, "seqInBand": 2}},
+        {"type": "slot", "slot": 4},
+        {"type": "step", "step": step},
+        {"type": "wait", "wait": wait},
+        {"type": "hook", "hook": hook},
+        {"type": "hooks", "hooks": [hook]},
+        {"type": "token", "owner": owner},
+        {"type": "disposal", "disposal": disposal},
+        {"type": "resume", "resume": {"hookId": "hook_1", "slot": 5, "payloadDigest": "abc"}},
+        {"type": "startHookRejection", "rejection": {"token": "tok", "conflictingRunId": "wrun_2"}},
+        {"type": "event", "event": event},
+        {"type": "events", "events": [event]},
+        {"type": "lockKey", "state": lock_key},
+        {"type": "lockCall", "call": lock_call},
+        {"type": "lockCalls", "calls": [lock_call]},
+        {"type": "rateKey", "state": {"tatUs": 1_760_000_000_000_000_i64}}
+    ]))
+    .unwrap();
+    round_trip(&RulesAnswer { answers });
+
+    let writes: Vec<RulesWrite> = serde_json::from_value(json!([
+        {"type": "putRun", "record": {"run": run, "eventCount": 4, "seqInBand": 2}},
+        {"type": "putStep", "step": step},
+        {"type": "putWait", "correlationId": "wait_1", "wait": wait},
+        {"type": "deleteRunWaits", "runId": run_id},
+        {"type": "putHook", "hook": hook},
+        {"type": "deleteHook", "hookId": "hook_1"},
+        {"type": "putToken", "token": "tok", "owner": owner},
+        {"type": "deleteToken", "token": "tok"},
+        {"type": "putDisposal", "hookId": "hook_1", "disposal": disposal},
+        {"type": "putResume", "runId": run_id, "resumeId": "r1",
+            "resume": {"hookId": "hook_1", "slot": 5}},
+        {"type": "putStartHookRejection", "runId": run_id,
+            "rejection": {"token": "tok", "conflictingRunId": "wrun_2"}},
+        {"type": "putLockKey", "key": "k", "tag": "", "state": lock_key},
+        {"type": "putLockCall", "call": lock_call},
+        {"type": "putRateKey", "key": "k", "state": {"tatUs": 5}},
+        {"type": "purgeRun", "runId": run_id},
+        {"type": "purgeStepWrite", "runId": run_id, "stepId": "step_1", "slot": 6}
+    ]))
+    .unwrap();
+    let decision = RulesDecision {
+        events: vec![step_created_event()],
+        writes,
+        result: None,
+        error: Some(
+            serde_json::from_value(json!({
+                "code": "conflict", "sentinel": "entity_conflict", "message": "Step \"step_1\" already created"
+            }))
+            .unwrap(),
+        ),
+    };
+    round_trip(&RulesNext::Done {
+        decision: Box::new(decision),
+    });
 }

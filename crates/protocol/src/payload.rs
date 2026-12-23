@@ -21,8 +21,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 macro_rules! bytes_type {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
+        ///
+        /// The bytes are shared: cloning one is cheap, whatever its size.
         #[derive(Clone, Default, PartialEq, Eq, Hash)]
-        pub struct $name(pub Vec<u8>);
+        pub struct $name(pub std::sync::Arc<[u8]>);
 
         impl $name {
             /// Returns the bytes.
@@ -44,7 +46,13 @@ macro_rules! bytes_type {
 
         impl From<Vec<u8>> for $name {
             fn from(value: Vec<u8>) -> Self {
-                Self(value)
+                Self(value.into())
+            }
+        }
+
+        impl From<&[u8]> for $name {
+            fn from(value: &[u8]) -> Self {
+                Self(value.into())
             }
         }
 
@@ -56,7 +64,7 @@ macro_rules! bytes_type {
 
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                deserialize_bytes(deserializer).map(Self)
+                deserialize_bytes(deserializer).map(Self::from)
             }
         }
 

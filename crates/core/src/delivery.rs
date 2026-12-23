@@ -378,7 +378,7 @@ pub(crate) fn wrap_payload(
         Compression::None
     };
     let encryption = keys.map_or(Encryption::None, Encryption::Run);
-    Payload(envelope::wrap(text, compression, encryption, entropy))
+    Payload::from(envelope::wrap(text, compression, encryption, entropy))
 }
 
 /// Describes a failed World call.
@@ -589,7 +589,7 @@ mod tests {
                 ..Default::default()
             },
             now: Timestamp(0),
-            entropy: crate::protocol::payload::Payload(vec![0; 32]),
+            entropy: crate::protocol::payload::Payload::from(vec![0; 32]),
             deployment_id: String::new(),
             environment: String::new(),
             capabilities: Default::default(),
@@ -618,7 +618,7 @@ mod tests {
                 completed: vec![StepCompletion {
                     step_id: crate::protocol::ids::StepId("step_1".into()),
                     outcome: crate::protocol::worker::StepOutcome::Completed {
-                        output: crate::protocol::payload::EncodedValue(b"[1]".to_vec()),
+                        output: crate::protocol::payload::EncodedValue::from(&b"[1]"[..]),
                     },
                 }],
             },
@@ -634,7 +634,7 @@ mod tests {
         let mut other_protocol = step_start();
         other_protocol.protocol_version += 1;
         let mut short_entropy = step_start();
-        short_entropy.entropy.0.pop();
+        short_entropy.entropy = short_entropy.entropy.0[..31].into();
         for start in [other_protocol, short_entropy] {
             assert!(matches!(
                 Delivery::start(start).next(),

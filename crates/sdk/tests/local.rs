@@ -326,7 +326,7 @@ async fn client_calls_read_the_data_directory() {
         .unwrap();
     let page = waiting.await.unwrap().unwrap();
     assert_eq!(page.data.len(), 1);
-    assert_eq!(page.data[0].data.0, b"hi");
+    assert_eq!(page.data[0].data.as_bytes(), b"hi");
     world.close();
 }
 

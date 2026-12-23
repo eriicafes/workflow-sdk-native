@@ -1936,6 +1936,21 @@ export type HookCreatedData = {
 };
 
 /**
+ * A disposed hook. Disposal is permanent.
+ */
+export type HookDisposal = {
+  /**
+   * The hook that took the token, when a forced claim disposed it. Only
+   * its run and hook IDs are kept.
+   */
+  forceClaimedBy?: HookForceClaim | null;
+  /**
+   * The hook's run.
+   */
+  runId: RunId;
+};
+
+/**
  * The data of a hook_disposed event.
  */
 export type HookDisposedData = {
@@ -2020,6 +2035,24 @@ export type HookReceivedData = {
    * The workflow of the hook's run.
    */
   workflowName?: string;
+};
+
+/**
+ * A committed hook resume.
+ */
+export type HookResume = {
+  /**
+   * The resumed hook.
+   */
+  hookId: HookId;
+  /**
+   * The hex SHA-256 of the resume's payload, when the writer gave one.
+   */
+  payloadDigest?: string | null;
+  /**
+   * The slot of its `hook_received`.
+   */
+  slot: number;
 };
 
 /**
@@ -2446,6 +2479,63 @@ export type LockAcquiredData = {
 };
 
 /**
+ * How a lock call ended.
+ */
+export type LockCallClosed = {
+  /**
+   * When it ended, in epoch milliseconds.
+   */
+  closedAtMs: number;
+  /**
+   * The fencing token it held, if any.
+   */
+  fencingToken?: number | null;
+  /**
+   * Why it ended.
+   */
+  reason: LockClosedReason;
+};
+
+/**
+ * A run's lock call: the key it is on, what it asked for and how it ended.
+ */
+export type LockCallRecord = {
+  /**
+   * How it ended, once it did.
+   */
+  closed?: LockCallClosed | null;
+  /**
+   * The concurrency it asked for.
+   */
+  concurrency: number;
+  /**
+   * The call.
+   */
+  correlationId: string;
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The lease it asked for, in milliseconds.
+   */
+  leaseTtlMs: number;
+  /**
+   * The call's run.
+   */
+  runId: RunId;
+  /**
+   * The tag its key is partitioned by, empty for none.
+   */
+  tag?: string;
+};
+
+/**
+ * Why a lock call ended.
+ */
+export type LockClosedReason = "released" | "expired" | "reclaimed" | "withdrawn";
+
+/**
  * The data of a lock_created event: the call, and on a committed one when
  * it asks again for its slot.
  */
@@ -2482,6 +2572,65 @@ export type LockCreatedData = {
 };
 
 /**
+ * An open call on a lock key.
+ */
+export type LockEntry = {
+  /**
+   * The concurrency it asked for.
+   */
+  concurrency: number;
+  /**
+   * The call.
+   */
+  correlationId: string;
+  /**
+   * Its fencing token, once granted.
+   */
+  fencingToken?: number | null;
+  /**
+   * When it was granted, in epoch milliseconds.
+   */
+  grantedAtMs?: number | null;
+  /**
+   * When it took its slot, in epoch milliseconds.
+   */
+  heldAtMs?: number | null;
+  /**
+   * When its lease runs out, in epoch milliseconds.
+   */
+  leaseExpiresAtMs?: number | null;
+  /**
+   * The lease it asked for, in milliseconds.
+   */
+  leaseTtlMs: number;
+  /**
+   * When it asks again, in epoch milliseconds, while queued.
+   */
+  retryAtMs?: number | null;
+  /**
+   * The call's run.
+   */
+  runId: RunId;
+  /**
+   * Its position in the queue, while queued.
+   */
+  seq?: number | null;
+  /**
+   * Where the call stands.
+   */
+  status: LockEntryStatus;
+  /**
+   * Where to wake its run when it is handed a slot.
+   */
+  wake?: LockWake;
+};
+
+/**
+ * Where an open lock call stands.
+ */
+export type LockEntryStatus = "queued" | "granted" | "held";
+
+/**
  * The data of a lock_failed event.
  */
 export type LockFailedData = {
@@ -2489,6 +2638,10 @@ export type LockFailedData = {
    * How many calls may hold the key at once.
    */
   concurrency?: number | null;
+  /**
+   * The slot of the call's lock_created, when it failed after waiting.
+   */
+  createdSlot?: number | null;
   /**
    * The lock's key.
    */
@@ -2533,6 +2686,24 @@ export type LockHandoff = {
    * without one claims its slot at its backstop.
    */
   workflowName?: string | null;
+};
+
+/**
+ * A lock key's open calls and counters.
+ */
+export type LockKeyState = {
+  /**
+   * The open calls, in the order they were added.
+   */
+  entries?: LockEntry[];
+  /**
+   * The last queue position the key handed out.
+   */
+  lastSeq?: number;
+  /**
+   * The last fencing token the key handed out.
+   */
+  lastToken?: number;
 };
 
 /**
@@ -2616,6 +2787,20 @@ export type LockTickResult = {
    * The next tick, while calls still wait.
    */
   next?: LockTickRef | null;
+};
+
+/**
+ * Where to wake a run handed a lock slot.
+ */
+export type LockWake = {
+  /**
+   * The run's deployment.
+   */
+  deploymentId?: string | null;
+  /**
+   * The run's workflow.
+   */
+  workflowName?: string | null;
 };
 
 export type Marker = true;
@@ -3082,6 +3267,17 @@ export type RateFailedData = {
 };
 
 /**
+ * A rate limit key's state.
+ */
+export type RateKeyState = {
+  /**
+   * The key's next free slot, its theoretical arrival time, in epoch
+   * microseconds.
+   */
+  tatUs: number;
+};
+
+/**
  * A step an SDK has registered.
  */
 export type RegisteredStep = {
@@ -3154,6 +3350,524 @@ export type Result_WorldResult_or_WorldError = {
   ok: WorldResult;
 } | {
   err: WorldError;
+};
+
+/**
+ * The World's answer to a [`RulesNext::Read`].
+ */
+export type RulesAnswer = {
+  /**
+   * One record per read, in the order of the reads; [`RulesRecord::None`]
+   * for a record the World doesn't hold.
+   */
+  answers: RulesRecord[];
+};
+
+/**
+ * A World call the rules decide.
+ */
+export type RulesCall = {
+  input: EventsCreateInput;
+  method: "events.create";
+} | {
+  input: EventsCreateBatchInput;
+  method: "events.createBatch";
+};
+
+/**
+ * What a call decided.
+ */
+export type RulesDecision = {
+  /**
+   * The call's refusal, answered instead of `result`. The events and
+   * writes still commit: they record the refusal.
+   */
+  error?: WorldError | null;
+  /**
+   * The events to append, in order, each with its event ID: the next
+   * slots of its run's log.
+   */
+  events?: Event[];
+  /**
+   * The call's answer: an `event` for `events.create`, an `eventBatch`
+   * for `events.createBatch`. `None` when `error` is set.
+   */
+  result?: WorldResult | null;
+  /**
+   * The record writes, applied in order after the events are appended.
+   */
+  writes?: RulesWrite[];
+};
+
+/**
+ * What a World is configured with.
+ */
+export type RulesLimits = {
+  /**
+   * The longest a hook's token is kept past its run, in days. Read from
+   * an integer or a float.
+   */
+  hookRetentionDays: number;
+  /**
+   * The most events a run records, reported as `maxEvents`.
+   */
+  maxEvents: number;
+};
+
+/**
+ * What the machine needs next.
+ */
+export type RulesNext = {
+  /**
+   * The reads.
+   */
+  reads: RulesRead[];
+  type: "read";
+} | {
+  /**
+   * What to commit and answer.
+   */
+  decision: RulesDecision;
+  type: "done";
+};
+
+/**
+ * A record the machine reads, named by its key.
+ */
+export type RulesRead = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "run";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "runAnyTag";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "lastSlot";
+} | {
+  /**
+   * The step's run.
+   */
+  runId: RunId;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+  type: "step";
+} | {
+  /**
+   * The wait's correlation ID.
+   */
+  correlationId: string;
+  /**
+   * The wait's run.
+   */
+  runId: RunId;
+  type: "wait";
+} | {
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  type: "hook";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "runHooks";
+} | {
+  /**
+   * The token.
+   */
+  token: string;
+  type: "token";
+} | {
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  type: "disposal";
+} | {
+  /**
+   * The resume's ID.
+   */
+  resumeId: string;
+  /**
+   * The resumed hook's run.
+   */
+  runId: RunId;
+  type: "resume";
+} | {
+  /**
+   * The refused run.
+   */
+  runId: RunId;
+  type: "startHookRejection";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The slot.
+   */
+  slot: number;
+  type: "eventAt";
+} | {
+  /**
+   * The correlation ID.
+   */
+  correlationId: string;
+  /**
+   * The event type.
+   */
+  eventType: EventType;
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "findEvent";
+} | {
+  /**
+   * The slot the search starts after.
+   */
+  after: number;
+  /**
+   * The correlation ID.
+   */
+  correlationId: string;
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "correlationAfter";
+} | {
+  /**
+   * The slot before the first.
+   */
+  after: number;
+  /**
+   * The slot after the last.
+   */
+  before: number;
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "events";
+} | {
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The tag the key is partitioned by, empty for none.
+   */
+  tag: string;
+  type: "lockKey";
+} | {
+  /**
+   * The call.
+   */
+  correlationId: string;
+  /**
+   * The call's run.
+   */
+  runId: RunId;
+  type: "lockCall";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "runLockCalls";
+} | {
+  /**
+   * The key.
+   */
+  key: string;
+  type: "rateKey";
+};
+
+/**
+ * A record the World answers a read with.
+ */
+export type RulesRecord = {
+  type: "none";
+} | {
+  /**
+   * The run's record.
+   */
+  record: RunRecord;
+  type: "run";
+} | {
+  /**
+   * The slot.
+   */
+  slot: number;
+  type: "slot";
+} | {
+  /**
+   * The step.
+   */
+  step: Step;
+  type: "step";
+} | {
+  type: "wait";
+  /**
+   * The wait.
+   */
+  wait: Wait;
+} | {
+  /**
+   * The hook.
+   */
+  hook: Hook;
+  type: "hook";
+} | {
+  /**
+   * The hooks.
+   */
+  hooks: Hook[];
+  type: "hooks";
+} | {
+  /**
+   * The owner.
+   */
+  owner: TokenOwner;
+  type: "token";
+} | {
+  /**
+   * The disposal.
+   */
+  disposal: HookDisposal;
+  type: "disposal";
+} | {
+  /**
+   * The resume.
+   */
+  resume: HookResume;
+  type: "resume";
+} | {
+  /**
+   * The refusal.
+   */
+  rejection: StartHookRejection;
+  type: "startHookRejection";
+} | {
+  /**
+   * The event.
+   */
+  event: Event;
+  type: "event";
+} | {
+  /**
+   * The events.
+   */
+  events: Event[];
+  type: "events";
+} | {
+  /**
+   * The state.
+   */
+  state: LockKeyState;
+  type: "lockKey";
+} | {
+  /**
+   * The call.
+   */
+  call: LockCallRecord;
+  type: "lockCall";
+} | {
+  /**
+   * The calls.
+   */
+  calls: LockCallRecord[];
+  type: "lockCalls";
+} | {
+  /**
+   * The state.
+   */
+  state: RateKeyState;
+  type: "rateKey";
+};
+
+/**
+ * Starts a rules machine for one World call.
+ */
+export type RulesStart = {
+  /**
+   * The call to decide.
+   */
+  call: RulesCall;
+  /**
+   * What the World is configured with.
+   */
+  limits: RulesLimits;
+  /**
+   * The World's clock when it takes the call.
+   */
+  now: Timestamp;
+  /**
+   * The World's tag, which partitions its lock keys: lock calls record
+   * it, so a run's end reclaims them under it. `None` for an untagged
+   * World.
+   */
+  tag?: string | null;
+};
+
+/**
+ * A record write. Each replaces or deletes one record, except the purges.
+ */
+export type RulesWrite = {
+  /**
+   * The run's record.
+   */
+  record: RunRecord;
+  type: "putRun";
+} | {
+  /**
+   * The step.
+   */
+  step: Step;
+  type: "putStep";
+} | {
+  /**
+   * The wait's correlation ID.
+   */
+  correlationId: string;
+  type: "putWait";
+  /**
+   * The wait.
+   */
+  wait: Wait;
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "deleteRunWaits";
+} | {
+  /**
+   * The hook.
+   */
+  hook: Hook;
+  type: "putHook";
+} | {
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  type: "deleteHook";
+} | {
+  /**
+   * The owner.
+   */
+  owner: TokenOwner;
+  /**
+   * The token.
+   */
+  token: string;
+  type: "putToken";
+} | {
+  /**
+   * The token.
+   */
+  token: string;
+  type: "deleteToken";
+} | {
+  /**
+   * The disposal.
+   */
+  disposal: HookDisposal;
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  type: "putDisposal";
+} | {
+  /**
+   * The resume.
+   */
+  resume: HookResume;
+  /**
+   * The resume's ID.
+   */
+  resumeId: string;
+  /**
+   * The resumed hook's run.
+   */
+  runId: RunId;
+  type: "putResume";
+} | {
+  /**
+   * The refusal.
+   */
+  rejection: StartHookRejection;
+  /**
+   * The refused run.
+   */
+  runId: RunId;
+  type: "putStartHookRejection";
+} | {
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The state.
+   */
+  state: LockKeyState;
+  /**
+   * The tag the key is partitioned by, empty for none.
+   */
+  tag: string;
+  type: "putLockKey";
+} | {
+  /**
+   * The call.
+   */
+  call: LockCallRecord;
+  type: "putLockCall";
+} | {
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The state.
+   */
+  state: RateKeyState;
+  type: "putRateKey";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  type: "purgeRun";
+} | {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The slot of the step's event.
+   */
+  slot: number;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+  type: "purgeStepWrite";
 };
 
 /**
@@ -3436,6 +4150,24 @@ export type RunList = {
 };
 
 /**
+ * A run with its log counts.
+ */
+export type RunRecord = {
+  /**
+   * The highest slot of the run's log.
+   */
+  eventCount: number;
+  /**
+   * The run.
+   */
+  run: Run;
+  /**
+   * The slots allocated to in-band writes, `run_created` included.
+   */
+  seqInBand: number;
+};
+
+/**
  * A reference to a run.
  */
 export type RunRef = {
@@ -3571,6 +4303,20 @@ export type StartHook = {
    * Reserves the token until this time.
    */
   tokenRetentionUntil?: Timestamp | null;
+};
+
+/**
+ * A refused start hook admission: every later attempt answers the same.
+ */
+export type StartHookRejection = {
+  /**
+   * The run that held the token.
+   */
+  conflictingRunId: RunId;
+  /**
+   * The start hook's token.
+   */
+  token: string;
 };
 
 /**
@@ -4046,6 +4792,24 @@ export type StreamsWriteMultiInput = {
  * Unix milliseconds.
  */
 export type Timestamp = number;
+
+/**
+ * The hook holding a token.
+ */
+export type TokenOwner = {
+  /**
+   * The hook.
+   */
+  hookId: HookId;
+  /**
+   * When the token is released after its run ends, if it is kept.
+   */
+  retentionUntil?: Timestamp | null;
+  /**
+   * The hook's run.
+   */
+  runId: RunId;
+};
 
 /**
  * A JSON-compatible value.

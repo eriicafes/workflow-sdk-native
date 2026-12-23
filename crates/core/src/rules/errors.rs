@@ -1,14 +1,14 @@
-//! The errors world-local throws, as `@workflow/native`'s World adapter
-//! reports them: the SDK's error classes by sentinel, and a
-//! `WorkflowWorldError` by its status and code.
+//! The errors a World answers with, as `@workflow/world-local` throws them
+//! and `@workflow/native`'s World adapter reports them: the SDK's error
+//! classes by sentinel, and a `WorkflowWorldError` by its status and code.
 
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::status::Status;
-use workflow_native_protocol::time::{Millis, Timestamp};
-use workflow_native_protocol::world::{LockHandoff, WorldError, WorldErrorCode};
+use crate::protocol::ids::RunId;
+use crate::protocol::status::Status;
+use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::world::{LockHandoff, WorldError, WorldErrorCode};
 
 /// `WorkflowRunNotFoundError`.
-pub(crate) fn run_not_found(run_id: &str) -> WorldError {
+pub fn run_not_found(run_id: &str) -> WorldError {
     error(
         WorldErrorCode::NotFound,
         "run_not_found",
@@ -18,7 +18,7 @@ pub(crate) fn run_not_found(run_id: &str) -> WorldError {
 }
 
 /// `EntityConflictError`.
-pub(crate) fn entity_conflict(message: String) -> WorldError {
+pub fn entity_conflict(message: String) -> WorldError {
     error(
         WorldErrorCode::Conflict,
         "entity_conflict",
@@ -28,7 +28,7 @@ pub(crate) fn entity_conflict(message: String) -> WorldError {
 }
 
 /// `RunExpiredError`.
-pub(crate) fn run_expired(message: String) -> WorldError {
+pub fn run_expired(message: String) -> WorldError {
     error(
         WorldErrorCode::Conflict,
         "run_expired",
@@ -38,7 +38,7 @@ pub(crate) fn run_expired(message: String) -> WorldError {
 }
 
 /// `HookNotFoundError`.
-pub(crate) fn hook_not_found(hook_id: &str) -> WorldError {
+pub fn hook_not_found(hook_id: &str) -> WorldError {
     error(
         WorldErrorCode::NotFound,
         "hook_not_found",
@@ -48,7 +48,7 @@ pub(crate) fn hook_not_found(hook_id: &str) -> WorldError {
 }
 
 /// `HookConflictError`.
-pub(crate) fn hook_conflict(token: &str, conflicting_run_id: &str) -> WorldError {
+pub fn hook_conflict(token: &str, conflicting_run_id: &str) -> WorldError {
     WorldError {
         conflicting_run_id: Some(RunId(conflicting_run_id.into())),
         ..error(
@@ -63,7 +63,7 @@ pub(crate) fn hook_conflict(token: &str, conflicting_run_id: &str) -> WorldError
 }
 
 /// `HookForceClaimedError`: the hook's token went to another run.
-pub(crate) fn hook_force_claimed(token: &str, run_id: &str, hook_id: &str) -> WorldError {
+pub fn hook_force_claimed(token: &str, run_id: &str, hook_id: &str) -> WorldError {
     WorldError {
         conflicting_run_id: Some(RunId(run_id.into())),
         ..error(
@@ -78,7 +78,7 @@ pub(crate) fn hook_force_claimed(token: &str, run_id: &str, hook_id: &str) -> Wo
 }
 
 /// `InBandSupersededError`.
-pub(crate) fn in_band_superseded(run_id: &str, expected: u64, current: u64) -> WorldError {
+pub fn in_band_superseded(run_id: &str, expected: u64, current: u64) -> WorldError {
     error(
         WorldErrorCode::Conflict,
         "in_band_superseded",
@@ -90,7 +90,7 @@ pub(crate) fn in_band_superseded(run_id: &str, expected: u64, current: u64) -> W
 }
 
 /// `RunNotSupportedError`.
-pub(crate) fn run_not_supported(run_spec_version: u32, world_spec_version: u32) -> WorldError {
+pub fn run_not_supported(run_spec_version: u32, world_spec_version: u32) -> WorldError {
     error(
         WorldErrorCode::Internal,
         "",
@@ -102,7 +102,7 @@ pub(crate) fn run_not_supported(run_spec_version: u32, world_spec_version: u32) 
 }
 
 /// `TooEarlyError`, whose `retryAfter` the SDK gives in whole seconds.
-pub(crate) fn too_early(message: String, seconds: u64) -> WorldError {
+pub fn too_early(message: String, seconds: u64) -> WorldError {
     WorldError {
         retry_after: Some(Millis(seconds * 1000)),
         ..error(
@@ -116,7 +116,7 @@ pub(crate) fn too_early(message: String, seconds: u64) -> WorldError {
 
 /// `TooEarlyError` of a lock call that still waits: when to ask again, and
 /// the slots the write handed to others.
-pub(crate) fn lock_too_early(
+pub fn lock_too_early(
     message: String,
     seconds: u64,
     retry_at: Timestamp,
@@ -130,7 +130,7 @@ pub(crate) fn lock_too_early(
 }
 
 /// A `WorkflowWorldError` with an HTTP status and, optionally, a code.
-pub(crate) fn world_error(status: u16, code: &str, message: String) -> WorldError {
+pub fn world_error(status: u16, code: &str, message: String) -> WorldError {
     let code_of_status = match status {
         400 | 422 => WorldErrorCode::InvalidArgument,
         404 => WorldErrorCode::NotFound,
@@ -143,7 +143,7 @@ pub(crate) fn world_error(status: u16, code: &str, message: String) -> WorldErro
 }
 
 /// An `AttributeValidationError`: a run's attributes that break the limits.
-pub(crate) fn attribute_invalid(message: String) -> WorldError {
+pub fn attribute_invalid(message: String) -> WorldError {
     error(
         WorldErrorCode::Internal,
         "",
@@ -153,17 +153,17 @@ pub(crate) fn attribute_invalid(message: String) -> WorldError {
 }
 
 /// A `WorkflowWorldError` without a status or code.
-pub(crate) fn plain_world_error(message: String) -> WorldError {
+pub fn plain_world_error(message: String) -> WorldError {
     world_error(0, "", message)
 }
 
 /// A start Hook request the World will never admit.
-pub(crate) fn start_hook_rejected(message: String) -> WorldError {
+pub fn start_hook_rejected(message: String) -> WorldError {
     world_error(400, "START_HOOK_ADMISSION_REJECTED", message)
 }
 
 /// A run_started of a running run, which the SDK answers with no event.
-pub(crate) fn run_already_started(run_id: &str) -> WorldError {
+pub fn run_already_started(run_id: &str) -> WorldError {
     error(
         WorldErrorCode::Conflict,
         "run_already_started",
@@ -173,7 +173,7 @@ pub(crate) fn run_already_started(run_id: &str) -> WorldError {
 }
 
 /// An ID world-local refuses to store under.
-pub(crate) fn unsafe_entity_id(kind: &str, value: &str) -> WorldError {
+pub fn unsafe_entity_id(kind: &str, value: &str) -> WorldError {
     error(
         WorldErrorCode::InvalidArgument,
         "",
@@ -184,13 +184,21 @@ pub(crate) fn unsafe_entity_id(kind: &str, value: &str) -> WorldError {
     )
 }
 
+/// `assertSafeEntityId`: refuses an ID a World cannot store under.
+pub fn check_id(kind: &str, value: &str) -> Result<(), WorldError> {
+    if value.is_empty() || value.contains(['.', '/', '\\', '\0']) {
+        return Err(unsafe_entity_id(kind, value));
+    }
+    Ok(())
+}
+
 /// A plain `Error`.
-pub(crate) fn internal(message: String) -> WorldError {
+pub fn internal(message: String) -> WorldError {
     error(WorldErrorCode::Internal, "", None, message)
 }
 
 /// A call the World has no method for.
-pub(crate) fn unimplemented(method: &str) -> WorldError {
+pub fn unimplemented(method: &str) -> WorldError {
     error(
         WorldErrorCode::Unimplemented,
         "",
@@ -200,7 +208,7 @@ pub(crate) fn unimplemented(method: &str) -> WorldError {
 }
 
 /// A status as the SDK's messages quote it.
-pub(crate) fn status_name(status: Status) -> &'static str {
+pub fn status_name(status: Status) -> &'static str {
     match status {
         Status::Pending => "pending",
         Status::Running => "running",

@@ -336,7 +336,8 @@ impl StreamWriteSession for SocketSession {
             if self.done {
                 return Err(writer_done());
             }
-            let mut chunks: Vec<Vec<u8>> = chunks.into_iter().map(|chunk| chunk.0).collect();
+            let mut chunks: Vec<Vec<u8>> =
+                chunks.into_iter().map(|chunk| chunk.0.to_vec()).collect();
             while !chunks.is_empty() {
                 let mut end = 1;
                 let mut size = chunks[0].len();
@@ -422,7 +423,7 @@ impl StreamWriteSession for SocketSession {
 }
 
 fn payloads(chunks: Vec<Vec<u8>>) -> Vec<Payload> {
-    chunks.into_iter().map(Payload).collect()
+    chunks.into_iter().map(Payload::from).collect()
 }
 
 /// The World error of a request the server refused: a closed stream for
@@ -690,7 +691,7 @@ mod tests {
     fn chunks(texts: &[&str]) -> Vec<Payload> {
         texts
             .iter()
-            .map(|text| Payload(text.as_bytes().to_vec()))
+            .map(|text| Payload::from(text.as_bytes().to_vec()))
             .collect()
     }
 

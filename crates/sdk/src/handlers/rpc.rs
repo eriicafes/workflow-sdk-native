@@ -136,7 +136,7 @@ impl Server {
                     deployment_id: text(&input, "deploymentId").unwrap_or_default().to_owned(),
                 };
                 match world.runs().get_encryption_key(key).await {
-                    Ok(Some(key)) => Ok(Value::Bytes(key.0)),
+                    Ok(Some(key)) => Ok(Value::Bytes(key.0.to_vec())),
                     Ok(_) => Ok(Value::Null),
                     Err(error) if error.code == WorldErrorCode::Unimplemented => Ok(Value::Null),
                     Err(error) => Err(error.into()),
@@ -231,7 +231,7 @@ impl Server {
                 let chunks = chunks
                     .into_iter()
                     .map(|chunk| match chunk {
-                        Value::Bytes(bytes) => Ok(Payload(bytes)),
+                        Value::Bytes(bytes) => Ok(Payload::from(bytes)),
                         _ => Err(invalid("a chunk is not bytes")),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -316,7 +316,7 @@ impl Server {
                 let token = text(&input, "token").unwrap_or_default();
                 let hook = self.hook(token).await?;
                 let data = match get(&input, "data") {
-                    Some(Value::Bytes(bytes)) => Payload(bytes.clone()),
+                    Some(Value::Bytes(bytes)) => Payload::from(bytes.as_slice()),
                     _ => return Err(invalid("client.hooks.resume needs data")),
                 };
                 let resume_id = text(&input, "resumeId")

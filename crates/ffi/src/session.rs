@@ -1,18 +1,24 @@
-//! A delivery over bytes: the safe half of the C ABI and the wasm exports.
+//! A delivery, and a World rules decision, over bytes: the safe half of the
+//! C ABI and the wasm exports.
 //!
 //! A [`Session`] holds one [`Delivery`] and an output buffer. Each call
 //! decodes its input in the session's [`Format`], and on success writes the
 //! machine's [`Next`] to the output, so a host reads what to do next without
 //! another call. On failure the output holds the error as UTF-8 text.
+//!
+//! A [`RulesSession`] does the same for one [`Rules`] decision: its output
+//! is the machine's [`RulesNext`].
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_core::delivery::Delivery;
+use workflow_native_core::protocol::rules::{RulesAnswer, RulesNext, RulesStart};
 use workflow_native_core::protocol::worker::{
     Command, DeliveryStart, HostMessage, Next, StepCommand,
 };
+use workflow_native_core::rules::Rules;
 
 /// How messages are encoded across the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +176,86 @@ impl Session {
     }
 }
 
+/// One World rules decision driven over bytes.
+pub struct RulesSession {
+    format: Format,
+    rules: Option<Rules>,
+    output: Vec<u8>,
+}
+
+impl RulesSession {
+    /// Returns a session that has not started a decision.
+    pub fn new(format: Format) -> Self {
+        RulesSession {
+            format,
+            rules: None,
+            output: Vec::new(),
+        }
+    }
+
+    /// Starts the decision from an encoded [`RulesStart`].
+    pub fn start(&mut self, input: &[u8]) -> Status {
+        self.guard(|session| {
+            if session.rules.is_some() {
+                return Err((Status::Misuse, "the decision has already started".into()));
+            }
+            let start: RulesStart =
+                decode(session.format, input).map_err(|error| (Status::Decode, error))?;
+            session.rules = Some(Rules::start(start));
+            session.next()
+        })
+    }
+
+    /// Answers the machine's reads with an encoded [`RulesAnswer`].
+    pub fn send(&mut self, input: &[u8]) -> Status {
+        self.guard(|session| {
+            let answer: RulesAnswer =
+                decode(session.format, input).map_err(|error| (Status::Decode, error))?;
+            let rules = session.rules.as_mut().ok_or_else(rules_not_started)?;
+            rules
+                .send(answer)
+                .map_err(|error| (Status::Protocol, error.to_string()))?;
+            session.next()
+        })
+    }
+
+    /// Returns the output of the last call.
+    pub fn output(&self) -> &[u8] {
+        &self.output
+    }
+
+    /// Runs a call and writes what it returns, or its error, to the output.
+    /// A panic drops the decision.
+    fn guard(
+        &mut self,
+        call: impl FnOnce(&mut Self) -> Result<RulesNext, (Status, String)>,
+    ) -> Status {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let value = call(self)?;
+            self.output.clear();
+            encode(self.format, &value, &mut self.output)
+                .map_err(|error| (Status::Decode, format!("encoding the output: {error}")))
+        }));
+        match result {
+            Ok(Ok(())) => Status::Ok,
+            Ok(Err((status, message))) => {
+                self.output = message.into_bytes();
+                status
+            }
+            Err(_) => {
+                self.rules = None;
+                self.output = b"the core panicked".to_vec();
+                Status::Panic
+            }
+        }
+    }
+
+    fn next(&mut self) -> Result<RulesNext, (Status, String)> {
+        let rules = self.rules.as_ref().ok_or_else(rules_not_started)?;
+        Ok(rules.next())
+    }
+}
+
 pub(crate) fn decode<T: DeserializeOwned>(format: Format, input: &[u8]) -> Result<T, String> {
     match format {
         Format::Cbor => cbor4ii::serde::from_slice(input).map_err(|error| error.to_string()),
@@ -192,4 +278,8 @@ pub(crate) fn encode<T: Serialize>(
 
 fn not_started() -> (Status, String) {
     (Status::Misuse, "the delivery has not started".into())
+}
+
+fn rules_not_started() -> (Status, String) {
+    (Status::Misuse, "the decision has not started".into())
 }

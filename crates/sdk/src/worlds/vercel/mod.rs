@@ -929,7 +929,7 @@ impl VercelWorld {
                     deployment_id,
                 }) => {
                     let key = self.run_key(run_id.as_str(), &deployment_id).await?;
-                    Ok(WorldResult::EncryptionKey(key.map(Chunk)))
+                    Ok(WorldResult::EncryptionKey(key.map(Chunk::from)))
                 }
                 call => self.storage_call(call).await,
             }

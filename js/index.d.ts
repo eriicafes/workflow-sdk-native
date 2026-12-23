@@ -35,6 +35,11 @@ export declare class Instance {
    * the encoded first Next.
    */
   start(start: Uint8Array): [Session, Uint8Array];
+  /**
+   * Starts a World rules decision from an encoded RulesStart; returns its
+   * session and the encoded first RulesNext.
+   */
+  startRules(start: Uint8Array): [RulesSession, Uint8Array];
 }
 
 /** One delivery's session. */
@@ -45,6 +50,14 @@ export declare class Session {
   command(command: Uint8Array): Uint8Array;
   /** Answers a StepCommand a running step sent; returns the encoded CommandReply. */
   stepCommand(command: Uint8Array): Uint8Array;
+  /** Releases the session. */
+  free(): void;
+}
+
+/** One World rules decision's session. */
+export declare class RulesSession {
+  /** Answers the machine's reads with an encoded RulesAnswer; returns the encoded RulesNext. */
+  send(answer: Uint8Array): Uint8Array;
   /** Releases the session. */
   free(): void;
 }

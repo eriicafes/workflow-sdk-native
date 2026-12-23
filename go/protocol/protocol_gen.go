@@ -1892,6 +1892,15 @@ type HookCreatedData struct {
 	TokenRetentionUntil *Timestamp `cbor:"tokenRetentionUntil,omitempty"`
 }
 
+// HookDisposal is a disposed hook. Disposal is permanent.
+type HookDisposal struct {
+	// The hook's run.
+	RunID RunID `cbor:"runId"`
+	// The hook that took the token, when a forced claim disposed it. Only
+	// its run and hook IDs are kept.
+	ForceClaimedBy *HookForceClaim `cbor:"forceClaimedBy,omitempty"`
+}
+
 // HookDisposedData is the data of a hook_disposed event.
 type HookDisposedData struct {
 	// The hook that took the token with a forced claim.
@@ -1939,6 +1948,16 @@ type HookReceivedData struct {
 	Token string `cbor:"token,omitempty"`
 	// The workflow of the hook's run.
 	WorkflowName string `cbor:"workflowName,omitempty"`
+}
+
+// HookResume is a committed hook resume.
+type HookResume struct {
+	// The resumed hook.
+	HookID HookID `cbor:"hookId"`
+	// The slot of its `hook_received`.
+	Slot uint64 `cbor:"slot"`
+	// The hex SHA-256 of the resume's payload, when the writer gave one.
+	PayloadDigest *string `cbor:"payloadDigest,omitempty"`
 }
 
 // HookResumeContext is what a resume needs to address a hook's run without reading it.
@@ -2443,6 +2462,48 @@ type LockAcquiredData struct {
 	LockTicks bool `cbor:"lockTicks,omitempty"`
 }
 
+// LockCallClosed is how a lock call ended.
+type LockCallClosed struct {
+	// Why it ended.
+	Reason LockClosedReason `cbor:"reason"`
+	// When it ended, in epoch milliseconds.
+	ClosedAtMs int64 `cbor:"closedAtMs"`
+	// The fencing token it held, if any.
+	FencingToken *uint64 `cbor:"fencingToken,omitempty"`
+}
+
+// LockCallRecord is a run's lock call: the key it is on, what it asked for and how it ended.
+type LockCallRecord struct {
+	// The call's run.
+	RunID RunID `cbor:"runId"`
+	// The call.
+	CorrelationID string `cbor:"correlationId"`
+	// The key.
+	Key string `cbor:"key"`
+	// The concurrency it asked for.
+	Concurrency uint64 `cbor:"concurrency"`
+	// The lease it asked for, in milliseconds.
+	LeaseTtlMs uint64 `cbor:"leaseTtlMs"`
+	// How it ended, once it did.
+	Closed *LockCallClosed `cbor:"closed,omitempty"`
+	// The tag its key is partitioned by, empty for none.
+	Tag string `cbor:"tag,omitempty"`
+}
+
+// LockClosedReason is why a lock call ended.
+type LockClosedReason string
+
+const (
+	// Its run released it.
+	LockClosedReasonReleased LockClosedReason = "released"
+	// Its lease ran out.
+	LockClosedReasonExpired LockClosedReason = "expired"
+	// Its run ended.
+	LockClosedReasonReclaimed LockClosedReason = "reclaimed"
+	// It was withdrawn.
+	LockClosedReasonWithdrawn LockClosedReason = "withdrawn"
+)
+
 // LockCreatedData is the data of a lock_created event: the call, and on a committed one when
 // it asks again for its slot.
 type LockCreatedData struct {
@@ -2463,6 +2524,46 @@ type LockCreatedData struct {
 	RetryAt *Timestamp `cbor:"retryAt,omitempty"`
 }
 
+// LockEntry is an open call on a lock key.
+type LockEntry struct {
+	// The call's run.
+	RunID RunID `cbor:"runId"`
+	// The call.
+	CorrelationID string `cbor:"correlationId"`
+	// Where the call stands.
+	Status LockEntryStatus `cbor:"status"`
+	// The concurrency it asked for.
+	Concurrency uint64 `cbor:"concurrency"`
+	// The lease it asked for, in milliseconds.
+	LeaseTtlMs uint64 `cbor:"leaseTtlMs"`
+	// Its fencing token, once granted.
+	FencingToken *uint64 `cbor:"fencingToken,omitempty"`
+	// When it was granted, in epoch milliseconds.
+	GrantedAtMs *int64 `cbor:"grantedAtMs,omitempty"`
+	// When it took its slot, in epoch milliseconds.
+	HeldAtMs *int64 `cbor:"heldAtMs,omitempty"`
+	// When its lease runs out, in epoch milliseconds.
+	LeaseExpiresAtMs *int64 `cbor:"leaseExpiresAtMs,omitempty"`
+	// When it asks again, in epoch milliseconds, while queued.
+	RetryAtMs *int64 `cbor:"retryAtMs,omitempty"`
+	// Its position in the queue, while queued.
+	Seq *uint64 `cbor:"seq,omitempty"`
+	// Where to wake its run when it is handed a slot.
+	Wake *LockWake `cbor:"wake,omitempty"`
+}
+
+// LockEntryStatus is where an open lock call stands.
+type LockEntryStatus string
+
+const (
+	// Waiting for a slot.
+	LockEntryStatusQueued LockEntryStatus = "queued"
+	// Handed a slot it has not claimed yet.
+	LockEntryStatusGranted LockEntryStatus = "granted"
+	// Holding a slot.
+	LockEntryStatusHeld LockEntryStatus = "held"
+)
+
 // LockFailedData is the data of a lock_failed event.
 type LockFailedData struct {
 	// Why: `waitlist_full`, `concurrency_too_high`, `expired`,
@@ -2470,6 +2571,8 @@ type LockFailedData struct {
 	Reason string `cbor:"reason"`
 	// How many calls may hold the key at once.
 	Concurrency *uint64 `cbor:"concurrency,omitempty"`
+	// The slot of the call's lock_created, when it failed after waiting.
+	CreatedSlot *uint64 `cbor:"createdSlot,omitempty"`
 	// The lock's key.
 	Key *string `cbor:"key,omitempty"`
 	// How long a held slot lasts, in milliseconds.
@@ -2491,6 +2594,16 @@ type LockHandoff struct {
 	// The run's workflow, which names the queue its wake goes to; a run
 	// without one claims its slot at its backstop.
 	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// LockKeyState is a lock key's open calls and counters.
+type LockKeyState struct {
+	// The open calls, in the order they were added.
+	Entries []LockEntry `cbor:"entries,omitempty"`
+	// The last queue position the key handed out.
+	LastSeq uint64 `cbor:"lastSeq,omitempty"`
+	// The last fencing token the key handed out.
+	LastToken uint64 `cbor:"lastToken,omitempty"`
 }
 
 // LockReleasedData is the data of a lock_released event.
@@ -2538,6 +2651,14 @@ type LockTickResult struct {
 	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
 	// The next tick, while calls still wait.
 	Next *LockTickRef `cbor:"next,omitempty"`
+}
+
+// LockWake is where to wake a run handed a lock slot.
+type LockWake struct {
+	// The run's deployment.
+	DeploymentID *string `cbor:"deploymentId,omitempty"`
+	// The run's workflow.
+	WorkflowName *string `cbor:"workflowName,omitempty"`
 }
 
 // Marker is generated from the protocol's Marker.
@@ -2851,6 +2972,13 @@ type RateFailedData struct {
 	Reason string `cbor:"reason,omitempty"`
 }
 
+// RateKeyState is a rate limit key's state.
+type RateKeyState struct {
+	// The key's next free slot, its theoretical arrival time, in epoch
+	// microseconds.
+	TatUs int64 `cbor:"tatUs"`
+}
+
 // RegisteredStep is a step an SDK has registered.
 type RegisteredStep struct {
 	// The step's name.
@@ -2911,6 +3039,1060 @@ type ResultQueueResultOrWorldError struct {
 type ResultWorldResultOrWorldError struct {
 	Ok  *WorldResult `cbor:"ok,omitempty"`
 	Err *WorldError  `cbor:"err,omitempty"`
+}
+
+// RulesAnswer is the World's answer to a RulesNext::Read.
+type RulesAnswer struct {
+	// One record per read, in the order of the reads; RulesRecord::None
+	// for a record the World doesn't hold.
+	Answers []RulesRecord `cbor:"answers"`
+}
+
+// RulesCall is a World call the rules decide.
+type RulesCall struct {
+	// `events.create`: one event, `run_created` included.
+	EventsCreate *RulesCallEventsCreate `cbor:"-"`
+	// `events.createBatch`: events in order, each decided against the
+	// writes of those before it.
+	EventsCreateBatch *RulesCallEventsCreateBatch `cbor:"-"`
+}
+
+// MarshalCBOR writes the variant that is set, with its method.
+func (u RulesCall) MarshalCBOR() ([]byte, error) {
+	switch {
+	case u.EventsCreate != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*RulesCallEventsCreate
+		}{"events.create", u.EventsCreate})
+	case u.EventsCreateBatch != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*RulesCallEventsCreateBatch
+		}{"events.createBatch", u.EventsCreateBatch})
+	}
+	return nil, errNoVariant("RulesCall")
+}
+
+// UnmarshalCBOR reads the variant its method names.
+func (u *RulesCall) UnmarshalCBOR(data []byte) error {
+	tag, err := unionTag(data, "method")
+	if err != nil {
+		return err
+	}
+	*u = RulesCall{}
+	switch tag {
+	case "events.create":
+		u.EventsCreate = new(RulesCallEventsCreate)
+		return decoding.Unmarshal(data, u.EventsCreate)
+	case "events.createBatch":
+		u.EventsCreateBatch = new(RulesCallEventsCreateBatch)
+		return decoding.Unmarshal(data, u.EventsCreateBatch)
+	}
+	return errUnknownVariant("RulesCall", tag)
+}
+
+type RulesCallEventsCreate struct {
+	Input EventsCreateInput `cbor:"input"`
+}
+
+type RulesCallEventsCreateBatch struct {
+	Input EventsCreateBatchInput `cbor:"input"`
+}
+
+// RulesDecision is what a call decided.
+type RulesDecision struct {
+	// The call's refusal, answered instead of `result`. The events and
+	// writes still commit: they record the refusal.
+	Error *WorldError `cbor:"error,omitempty"`
+	// The events to append, in order, each with its event ID: the next
+	// slots of its run's log.
+	Events []Event `cbor:"events,omitempty"`
+	// The call's answer: an `event` for `events.create`, an `eventBatch`
+	// for `events.createBatch`. `None` when `error` is set.
+	Result *WorldResult `cbor:"result,omitempty"`
+	// The record writes, applied in order after the events are appended.
+	Writes []RulesWrite `cbor:"writes,omitempty"`
+}
+
+// RulesLimits is what a World is configured with.
+type RulesLimits struct {
+	// The most events a run records, reported as `maxEvents`.
+	MaxEvents uint32 `cbor:"maxEvents"`
+	// The longest a hook's token is kept past its run, in days. Read from
+	// an integer or a float.
+	HookRetentionDays float64 `cbor:"hookRetentionDays"`
+}
+
+// RulesNext is what the machine needs next.
+type RulesNext struct {
+	// Records to read. The World answers with a RulesAnswer holding
+	// one record per read, in order.
+	Read *RulesNextRead `cbor:"-"`
+	// The machine decided the call.
+	Done *RulesNextDone `cbor:"-"`
+}
+
+// MarshalCBOR writes the variant that is set, with its type.
+func (u RulesNext) MarshalCBOR() ([]byte, error) {
+	switch {
+	case u.Read != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesNextRead
+		}{"read", u.Read})
+	case u.Done != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesNextDone
+		}{"done", u.Done})
+	}
+	return nil, errNoVariant("RulesNext")
+}
+
+// UnmarshalCBOR reads the variant its type names.
+func (u *RulesNext) UnmarshalCBOR(data []byte) error {
+	tag, err := unionTag(data, "type")
+	if err != nil {
+		return err
+	}
+	*u = RulesNext{}
+	switch tag {
+	case "read":
+		u.Read = new(RulesNextRead)
+		return decoding.Unmarshal(data, u.Read)
+	case "done":
+		u.Done = new(RulesNextDone)
+		return decoding.Unmarshal(data, u.Done)
+	}
+	return errUnknownVariant("RulesNext", tag)
+}
+
+type RulesNextRead struct {
+	// The reads.
+	Reads []RulesRead `cbor:"reads"`
+}
+
+type RulesNextDone struct {
+	// What to commit and answer.
+	Decision RulesDecision `cbor:"decision"`
+}
+
+// RulesRead is a record the machine reads, named by its key.
+type RulesRead struct {
+	// A run the World serves: RulesRecord::Run.
+	Run *RulesReadRun `cbor:"-"`
+	// A run stored under any of the World's tags, such as a hook token's
+	// owner: RulesRecord::Run.
+	RunAnyTag *RulesReadRunAnyTag `cbor:"-"`
+	// The highest slot of a run's log, for a run the World doesn't serve:
+	// RulesRecord::Slot, or none for an empty log.
+	LastSlot *RulesReadLastSlot `cbor:"-"`
+	// A step: RulesRecord::Step.
+	Step *RulesReadStep `cbor:"-"`
+	// A wait: RulesRecord::Wait.
+	Wait *RulesReadWait `cbor:"-"`
+	// A live or retained hook: RulesRecord::Hook.
+	Hook *RulesReadHook `cbor:"-"`
+	// A run's live and retained hooks: RulesRecord::Hooks.
+	RunHooks *RulesReadRunHooks `cbor:"-"`
+	// The owner of a hook token: RulesRecord::Token.
+	Token *RulesReadToken `cbor:"-"`
+	// A hook's disposal: RulesRecord::Disposal.
+	Disposal *RulesReadDisposal `cbor:"-"`
+	// A committed hook resume: RulesRecord::Resume.
+	Resume *RulesReadResume `cbor:"-"`
+	// A refused start hook admission: RulesRecord::StartHookRejection.
+	StartHookRejection *RulesReadStartHookRejection `cbor:"-"`
+	// The event at a slot of a run's log: RulesRecord::Event.
+	EventAt *RulesReadEventAt `cbor:"-"`
+	// An event of a type and correlation ID in a run's log:
+	// RulesRecord::Event.
+	FindEvent *RulesReadFindEvent `cbor:"-"`
+	// The first slot after `after` that holds an event of a correlation
+	// ID: RulesRecord::Slot.
+	CorrelationAfter *RulesReadCorrelationAfter `cbor:"-"`
+	// The events of a run's log strictly between two slots, with their
+	// payloads: RulesRecord::Events.
+	Events *RulesReadEvents `cbor:"-"`
+	// A lock key's state: RulesRecord::LockKey.
+	LockKey *RulesReadLockKey `cbor:"-"`
+	// A run's lock call: RulesRecord::LockCall.
+	LockCall *RulesReadLockCall `cbor:"-"`
+	// Every lock call a run made, by correlation ID:
+	// RulesRecord::LockCalls.
+	RunLockCalls *RulesReadRunLockCalls `cbor:"-"`
+	// A rate limit key's state, in the World's tag:
+	// RulesRecord::RateKey.
+	RateKey *RulesReadRateKey `cbor:"-"`
+}
+
+// MarshalCBOR writes the variant that is set, with its type.
+func (u RulesRead) MarshalCBOR() ([]byte, error) {
+	switch {
+	case u.Run != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadRun
+		}{"run", u.Run})
+	case u.RunAnyTag != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadRunAnyTag
+		}{"runAnyTag", u.RunAnyTag})
+	case u.LastSlot != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadLastSlot
+		}{"lastSlot", u.LastSlot})
+	case u.Step != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadStep
+		}{"step", u.Step})
+	case u.Wait != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadWait
+		}{"wait", u.Wait})
+	case u.Hook != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadHook
+		}{"hook", u.Hook})
+	case u.RunHooks != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadRunHooks
+		}{"runHooks", u.RunHooks})
+	case u.Token != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadToken
+		}{"token", u.Token})
+	case u.Disposal != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadDisposal
+		}{"disposal", u.Disposal})
+	case u.Resume != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadResume
+		}{"resume", u.Resume})
+	case u.StartHookRejection != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadStartHookRejection
+		}{"startHookRejection", u.StartHookRejection})
+	case u.EventAt != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadEventAt
+		}{"eventAt", u.EventAt})
+	case u.FindEvent != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadFindEvent
+		}{"findEvent", u.FindEvent})
+	case u.CorrelationAfter != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadCorrelationAfter
+		}{"correlationAfter", u.CorrelationAfter})
+	case u.Events != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadEvents
+		}{"events", u.Events})
+	case u.LockKey != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadLockKey
+		}{"lockKey", u.LockKey})
+	case u.LockCall != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadLockCall
+		}{"lockCall", u.LockCall})
+	case u.RunLockCalls != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadRunLockCalls
+		}{"runLockCalls", u.RunLockCalls})
+	case u.RateKey != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadRateKey
+		}{"rateKey", u.RateKey})
+	}
+	return nil, errNoVariant("RulesRead")
+}
+
+// UnmarshalCBOR reads the variant its type names.
+func (u *RulesRead) UnmarshalCBOR(data []byte) error {
+	tag, err := unionTag(data, "type")
+	if err != nil {
+		return err
+	}
+	*u = RulesRead{}
+	switch tag {
+	case "run":
+		u.Run = new(RulesReadRun)
+		return decoding.Unmarshal(data, u.Run)
+	case "runAnyTag":
+		u.RunAnyTag = new(RulesReadRunAnyTag)
+		return decoding.Unmarshal(data, u.RunAnyTag)
+	case "lastSlot":
+		u.LastSlot = new(RulesReadLastSlot)
+		return decoding.Unmarshal(data, u.LastSlot)
+	case "step":
+		u.Step = new(RulesReadStep)
+		return decoding.Unmarshal(data, u.Step)
+	case "wait":
+		u.Wait = new(RulesReadWait)
+		return decoding.Unmarshal(data, u.Wait)
+	case "hook":
+		u.Hook = new(RulesReadHook)
+		return decoding.Unmarshal(data, u.Hook)
+	case "runHooks":
+		u.RunHooks = new(RulesReadRunHooks)
+		return decoding.Unmarshal(data, u.RunHooks)
+	case "token":
+		u.Token = new(RulesReadToken)
+		return decoding.Unmarshal(data, u.Token)
+	case "disposal":
+		u.Disposal = new(RulesReadDisposal)
+		return decoding.Unmarshal(data, u.Disposal)
+	case "resume":
+		u.Resume = new(RulesReadResume)
+		return decoding.Unmarshal(data, u.Resume)
+	case "startHookRejection":
+		u.StartHookRejection = new(RulesReadStartHookRejection)
+		return decoding.Unmarshal(data, u.StartHookRejection)
+	case "eventAt":
+		u.EventAt = new(RulesReadEventAt)
+		return decoding.Unmarshal(data, u.EventAt)
+	case "findEvent":
+		u.FindEvent = new(RulesReadFindEvent)
+		return decoding.Unmarshal(data, u.FindEvent)
+	case "correlationAfter":
+		u.CorrelationAfter = new(RulesReadCorrelationAfter)
+		return decoding.Unmarshal(data, u.CorrelationAfter)
+	case "events":
+		u.Events = new(RulesReadEvents)
+		return decoding.Unmarshal(data, u.Events)
+	case "lockKey":
+		u.LockKey = new(RulesReadLockKey)
+		return decoding.Unmarshal(data, u.LockKey)
+	case "lockCall":
+		u.LockCall = new(RulesReadLockCall)
+		return decoding.Unmarshal(data, u.LockCall)
+	case "runLockCalls":
+		u.RunLockCalls = new(RulesReadRunLockCalls)
+		return decoding.Unmarshal(data, u.RunLockCalls)
+	case "rateKey":
+		u.RateKey = new(RulesReadRateKey)
+		return decoding.Unmarshal(data, u.RateKey)
+	}
+	return errUnknownVariant("RulesRead", tag)
+}
+
+type RulesReadRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesReadRunAnyTag struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesReadLastSlot struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesReadStep struct {
+	// The step's run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+}
+
+type RulesReadWait struct {
+	// The wait's run.
+	RunID RunID `cbor:"runId"`
+	// The wait's correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+}
+
+type RulesReadHook struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
+type RulesReadRunHooks struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesReadToken struct {
+	// The token.
+	Token string `cbor:"token"`
+}
+
+type RulesReadDisposal struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
+type RulesReadResume struct {
+	// The resumed hook's run.
+	RunID RunID `cbor:"runId"`
+	// The resume's ID.
+	ResumeID string `cbor:"resumeId"`
+}
+
+type RulesReadStartHookRejection struct {
+	// The refused run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesReadEventAt struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The slot.
+	Slot uint64 `cbor:"slot"`
+}
+
+type RulesReadFindEvent struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The event type.
+	EventType EventType `cbor:"eventType"`
+}
+
+type RulesReadCorrelationAfter struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The slot the search starts after.
+	After uint64 `cbor:"after"`
+}
+
+type RulesReadEvents struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The slot before the first.
+	After uint64 `cbor:"after"`
+	// The slot after the last.
+	Before uint64 `cbor:"before"`
+}
+
+type RulesReadLockKey struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The tag the key is partitioned by, empty for none.
+	Tag string `cbor:"tag"`
+}
+
+type RulesReadLockCall struct {
+	// The call's run.
+	RunID RunID `cbor:"runId"`
+	// The call.
+	CorrelationID string `cbor:"correlationId"`
+}
+
+type RulesReadRunLockCalls struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesReadRateKey struct {
+	// The key.
+	Key string `cbor:"key"`
+}
+
+// RulesRecord is a record the World answers a read with.
+type RulesRecord struct {
+	// The World holds no such record.
+	None *RulesRecordNone `cbor:"-"`
+	// A run.
+	Run *RulesRecordRun `cbor:"-"`
+	// A slot of a run's log.
+	Slot *RulesRecordSlot `cbor:"-"`
+	// A step.
+	Step *RulesRecordStep `cbor:"-"`
+	// A wait.
+	Wait *RulesRecordWait `cbor:"-"`
+	// A hook.
+	Hook *RulesRecordHook `cbor:"-"`
+	// Hooks, in the order the World lists them.
+	Hooks *RulesRecordHooks `cbor:"-"`
+	// A hook token's owner.
+	Token *RulesRecordToken `cbor:"-"`
+	// A hook's disposal.
+	Disposal *RulesRecordDisposal `cbor:"-"`
+	// A committed hook resume.
+	Resume *RulesRecordResume `cbor:"-"`
+	// A refused start hook admission.
+	StartHookRejection *RulesRecordStartHookRejection `cbor:"-"`
+	// An event.
+	Event *RulesRecordEvent `cbor:"-"`
+	// Events, in log order.
+	Events *RulesRecordEvents `cbor:"-"`
+	// A lock key's state.
+	LockKey *RulesRecordLockKey `cbor:"-"`
+	// A lock call.
+	LockCall *RulesRecordLockCall `cbor:"-"`
+	// Lock calls, by correlation ID.
+	LockCalls *RulesRecordLockCalls `cbor:"-"`
+	// A rate limit key's state.
+	RateKey *RulesRecordRateKey `cbor:"-"`
+}
+
+// MarshalCBOR writes the variant that is set, with its type.
+func (u RulesRecord) MarshalCBOR() ([]byte, error) {
+	switch {
+	case u.None != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordNone
+		}{"none", u.None})
+	case u.Run != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordRun
+		}{"run", u.Run})
+	case u.Slot != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordSlot
+		}{"slot", u.Slot})
+	case u.Step != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordStep
+		}{"step", u.Step})
+	case u.Wait != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordWait
+		}{"wait", u.Wait})
+	case u.Hook != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordHook
+		}{"hook", u.Hook})
+	case u.Hooks != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordHooks
+		}{"hooks", u.Hooks})
+	case u.Token != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordToken
+		}{"token", u.Token})
+	case u.Disposal != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordDisposal
+		}{"disposal", u.Disposal})
+	case u.Resume != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordResume
+		}{"resume", u.Resume})
+	case u.StartHookRejection != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordStartHookRejection
+		}{"startHookRejection", u.StartHookRejection})
+	case u.Event != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordEvent
+		}{"event", u.Event})
+	case u.Events != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordEvents
+		}{"events", u.Events})
+	case u.LockKey != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordLockKey
+		}{"lockKey", u.LockKey})
+	case u.LockCall != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordLockCall
+		}{"lockCall", u.LockCall})
+	case u.LockCalls != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordLockCalls
+		}{"lockCalls", u.LockCalls})
+	case u.RateKey != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordRateKey
+		}{"rateKey", u.RateKey})
+	}
+	return nil, errNoVariant("RulesRecord")
+}
+
+// UnmarshalCBOR reads the variant its type names.
+func (u *RulesRecord) UnmarshalCBOR(data []byte) error {
+	tag, err := unionTag(data, "type")
+	if err != nil {
+		return err
+	}
+	*u = RulesRecord{}
+	switch tag {
+	case "none":
+		u.None = new(RulesRecordNone)
+		return decoding.Unmarshal(data, u.None)
+	case "run":
+		u.Run = new(RulesRecordRun)
+		return decoding.Unmarshal(data, u.Run)
+	case "slot":
+		u.Slot = new(RulesRecordSlot)
+		return decoding.Unmarshal(data, u.Slot)
+	case "step":
+		u.Step = new(RulesRecordStep)
+		return decoding.Unmarshal(data, u.Step)
+	case "wait":
+		u.Wait = new(RulesRecordWait)
+		return decoding.Unmarshal(data, u.Wait)
+	case "hook":
+		u.Hook = new(RulesRecordHook)
+		return decoding.Unmarshal(data, u.Hook)
+	case "hooks":
+		u.Hooks = new(RulesRecordHooks)
+		return decoding.Unmarshal(data, u.Hooks)
+	case "token":
+		u.Token = new(RulesRecordToken)
+		return decoding.Unmarshal(data, u.Token)
+	case "disposal":
+		u.Disposal = new(RulesRecordDisposal)
+		return decoding.Unmarshal(data, u.Disposal)
+	case "resume":
+		u.Resume = new(RulesRecordResume)
+		return decoding.Unmarshal(data, u.Resume)
+	case "startHookRejection":
+		u.StartHookRejection = new(RulesRecordStartHookRejection)
+		return decoding.Unmarshal(data, u.StartHookRejection)
+	case "event":
+		u.Event = new(RulesRecordEvent)
+		return decoding.Unmarshal(data, u.Event)
+	case "events":
+		u.Events = new(RulesRecordEvents)
+		return decoding.Unmarshal(data, u.Events)
+	case "lockKey":
+		u.LockKey = new(RulesRecordLockKey)
+		return decoding.Unmarshal(data, u.LockKey)
+	case "lockCall":
+		u.LockCall = new(RulesRecordLockCall)
+		return decoding.Unmarshal(data, u.LockCall)
+	case "lockCalls":
+		u.LockCalls = new(RulesRecordLockCalls)
+		return decoding.Unmarshal(data, u.LockCalls)
+	case "rateKey":
+		u.RateKey = new(RulesRecordRateKey)
+		return decoding.Unmarshal(data, u.RateKey)
+	}
+	return errUnknownVariant("RulesRecord", tag)
+}
+
+type RulesRecordNone struct {
+}
+
+type RulesRecordRun struct {
+	// The run's record.
+	Record RunRecord `cbor:"record"`
+}
+
+type RulesRecordSlot struct {
+	// The slot.
+	Slot uint64 `cbor:"slot"`
+}
+
+type RulesRecordStep struct {
+	// The step.
+	Step Step `cbor:"step"`
+}
+
+type RulesRecordWait struct {
+	// The wait.
+	Wait Wait `cbor:"wait"`
+}
+
+type RulesRecordHook struct {
+	// The hook.
+	Hook Hook `cbor:"hook"`
+}
+
+type RulesRecordHooks struct {
+	// The hooks.
+	Hooks []Hook `cbor:"hooks"`
+}
+
+type RulesRecordToken struct {
+	// The owner.
+	Owner TokenOwner `cbor:"owner"`
+}
+
+type RulesRecordDisposal struct {
+	// The disposal.
+	Disposal HookDisposal `cbor:"disposal"`
+}
+
+type RulesRecordResume struct {
+	// The resume.
+	Resume HookResume `cbor:"resume"`
+}
+
+type RulesRecordStartHookRejection struct {
+	// The refusal.
+	Rejection StartHookRejection `cbor:"rejection"`
+}
+
+type RulesRecordEvent struct {
+	// The event.
+	Event Event `cbor:"event"`
+}
+
+type RulesRecordEvents struct {
+	// The events.
+	Events []Event `cbor:"events"`
+}
+
+type RulesRecordLockKey struct {
+	// The state.
+	State LockKeyState `cbor:"state"`
+}
+
+type RulesRecordLockCall struct {
+	// The call.
+	Call LockCallRecord `cbor:"call"`
+}
+
+type RulesRecordLockCalls struct {
+	// The calls.
+	Calls []LockCallRecord `cbor:"calls"`
+}
+
+type RulesRecordRateKey struct {
+	// The state.
+	State RateKeyState `cbor:"state"`
+}
+
+// RulesStart is starts a rules machine for one World call.
+type RulesStart struct {
+	// The call to decide.
+	Call RulesCall `cbor:"call"`
+	// The World's clock when it takes the call.
+	Now Timestamp `cbor:"now"`
+	// What the World is configured with.
+	Limits RulesLimits `cbor:"limits"`
+	// The World's tag, which partitions its lock keys: lock calls record
+	// it, so a run's end reclaims them under it. `None` for an untagged
+	// World.
+	Tag *string `cbor:"tag,omitempty"`
+}
+
+// RulesWrite is a record write. Each replaces or deletes one record, except the purges.
+type RulesWrite struct {
+	// Creates or replaces a run. A created run takes the World's tag.
+	PutRun *RulesWritePutRun `cbor:"-"`
+	// Creates or replaces a step.
+	PutStep *RulesWritePutStep `cbor:"-"`
+	// Creates or replaces a wait.
+	PutWait *RulesWritePutWait `cbor:"-"`
+	// Deletes every wait of a run.
+	DeleteRunWaits *RulesWriteDeleteRunWaits `cbor:"-"`
+	// Creates or replaces a hook.
+	PutHook *RulesWritePutHook `cbor:"-"`
+	// Deletes a hook.
+	DeleteHook *RulesWriteDeleteHook `cbor:"-"`
+	// Gives a token to an owner.
+	PutToken *RulesWritePutToken `cbor:"-"`
+	// Releases a token.
+	DeleteToken *RulesWriteDeleteToken `cbor:"-"`
+	// Records a hook's disposal.
+	PutDisposal *RulesWritePutDisposal `cbor:"-"`
+	// Records a committed hook resume.
+	PutResume *RulesWritePutResume `cbor:"-"`
+	// Records a refused start hook admission.
+	PutStartHookRejection *RulesWritePutStartHookRejection `cbor:"-"`
+	// Replaces a lock key's state.
+	PutLockKey *RulesWritePutLockKey `cbor:"-"`
+	// Creates or replaces a lock call.
+	PutLockCall *RulesWritePutLockCall `cbor:"-"`
+	// Replaces a rate limit key's state, in the World's tag.
+	PutRateKey *RulesWritePutRateKey `cbor:"-"`
+	// Deletes a run's payloads under its retention: those of its steps,
+	// events and hooks, and its streams' chunks, which end empty. The run's
+	// own payloads go with the `putRun` before it.
+	PurgeRun *RulesWritePurgeRun `cbor:"-"`
+	// Deletes what a step still running when its run's data was deleted
+	// wrote since: its step's output and error and its event's payload.
+	PurgeStepWrite *RulesWritePurgeStepWrite `cbor:"-"`
+}
+
+// MarshalCBOR writes the variant that is set, with its type.
+func (u RulesWrite) MarshalCBOR() ([]byte, error) {
+	switch {
+	case u.PutRun != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutRun
+		}{"putRun", u.PutRun})
+	case u.PutStep != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutStep
+		}{"putStep", u.PutStep})
+	case u.PutWait != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutWait
+		}{"putWait", u.PutWait})
+	case u.DeleteRunWaits != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWriteDeleteRunWaits
+		}{"deleteRunWaits", u.DeleteRunWaits})
+	case u.PutHook != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutHook
+		}{"putHook", u.PutHook})
+	case u.DeleteHook != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWriteDeleteHook
+		}{"deleteHook", u.DeleteHook})
+	case u.PutToken != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutToken
+		}{"putToken", u.PutToken})
+	case u.DeleteToken != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWriteDeleteToken
+		}{"deleteToken", u.DeleteToken})
+	case u.PutDisposal != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutDisposal
+		}{"putDisposal", u.PutDisposal})
+	case u.PutResume != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutResume
+		}{"putResume", u.PutResume})
+	case u.PutStartHookRejection != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutStartHookRejection
+		}{"putStartHookRejection", u.PutStartHookRejection})
+	case u.PutLockKey != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutLockKey
+		}{"putLockKey", u.PutLockKey})
+	case u.PutLockCall != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutLockCall
+		}{"putLockCall", u.PutLockCall})
+	case u.PutRateKey != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePutRateKey
+		}{"putRateKey", u.PutRateKey})
+	case u.PurgeRun != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePurgeRun
+		}{"purgeRun", u.PurgeRun})
+	case u.PurgeStepWrite != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesWritePurgeStepWrite
+		}{"purgeStepWrite", u.PurgeStepWrite})
+	}
+	return nil, errNoVariant("RulesWrite")
+}
+
+// UnmarshalCBOR reads the variant its type names.
+func (u *RulesWrite) UnmarshalCBOR(data []byte) error {
+	tag, err := unionTag(data, "type")
+	if err != nil {
+		return err
+	}
+	*u = RulesWrite{}
+	switch tag {
+	case "putRun":
+		u.PutRun = new(RulesWritePutRun)
+		return decoding.Unmarshal(data, u.PutRun)
+	case "putStep":
+		u.PutStep = new(RulesWritePutStep)
+		return decoding.Unmarshal(data, u.PutStep)
+	case "putWait":
+		u.PutWait = new(RulesWritePutWait)
+		return decoding.Unmarshal(data, u.PutWait)
+	case "deleteRunWaits":
+		u.DeleteRunWaits = new(RulesWriteDeleteRunWaits)
+		return decoding.Unmarshal(data, u.DeleteRunWaits)
+	case "putHook":
+		u.PutHook = new(RulesWritePutHook)
+		return decoding.Unmarshal(data, u.PutHook)
+	case "deleteHook":
+		u.DeleteHook = new(RulesWriteDeleteHook)
+		return decoding.Unmarshal(data, u.DeleteHook)
+	case "putToken":
+		u.PutToken = new(RulesWritePutToken)
+		return decoding.Unmarshal(data, u.PutToken)
+	case "deleteToken":
+		u.DeleteToken = new(RulesWriteDeleteToken)
+		return decoding.Unmarshal(data, u.DeleteToken)
+	case "putDisposal":
+		u.PutDisposal = new(RulesWritePutDisposal)
+		return decoding.Unmarshal(data, u.PutDisposal)
+	case "putResume":
+		u.PutResume = new(RulesWritePutResume)
+		return decoding.Unmarshal(data, u.PutResume)
+	case "putStartHookRejection":
+		u.PutStartHookRejection = new(RulesWritePutStartHookRejection)
+		return decoding.Unmarshal(data, u.PutStartHookRejection)
+	case "putLockKey":
+		u.PutLockKey = new(RulesWritePutLockKey)
+		return decoding.Unmarshal(data, u.PutLockKey)
+	case "putLockCall":
+		u.PutLockCall = new(RulesWritePutLockCall)
+		return decoding.Unmarshal(data, u.PutLockCall)
+	case "putRateKey":
+		u.PutRateKey = new(RulesWritePutRateKey)
+		return decoding.Unmarshal(data, u.PutRateKey)
+	case "purgeRun":
+		u.PurgeRun = new(RulesWritePurgeRun)
+		return decoding.Unmarshal(data, u.PurgeRun)
+	case "purgeStepWrite":
+		u.PurgeStepWrite = new(RulesWritePurgeStepWrite)
+		return decoding.Unmarshal(data, u.PurgeStepWrite)
+	}
+	return errUnknownVariant("RulesWrite", tag)
+}
+
+type RulesWritePutRun struct {
+	// The run's record.
+	Record RunRecord `cbor:"record"`
+}
+
+type RulesWritePutStep struct {
+	// The step.
+	Step Step `cbor:"step"`
+}
+
+type RulesWritePutWait struct {
+	// The wait's correlation ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The wait.
+	Wait Wait `cbor:"wait"`
+}
+
+type RulesWriteDeleteRunWaits struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesWritePutHook struct {
+	// The hook.
+	Hook Hook `cbor:"hook"`
+}
+
+type RulesWriteDeleteHook struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
+type RulesWritePutToken struct {
+	// The token.
+	Token string `cbor:"token"`
+	// The owner.
+	Owner TokenOwner `cbor:"owner"`
+}
+
+type RulesWriteDeleteToken struct {
+	// The token.
+	Token string `cbor:"token"`
+}
+
+type RulesWritePutDisposal struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+	// The disposal.
+	Disposal HookDisposal `cbor:"disposal"`
+}
+
+type RulesWritePutResume struct {
+	// The resumed hook's run.
+	RunID RunID `cbor:"runId"`
+	// The resume's ID.
+	ResumeID string `cbor:"resumeId"`
+	// The resume.
+	Resume HookResume `cbor:"resume"`
+}
+
+type RulesWritePutStartHookRejection struct {
+	// The refused run.
+	RunID RunID `cbor:"runId"`
+	// The refusal.
+	Rejection StartHookRejection `cbor:"rejection"`
+}
+
+type RulesWritePutLockKey struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The tag the key is partitioned by, empty for none.
+	Tag string `cbor:"tag"`
+	// The state.
+	State LockKeyState `cbor:"state"`
+}
+
+type RulesWritePutLockCall struct {
+	// The call.
+	Call LockCallRecord `cbor:"call"`
+}
+
+type RulesWritePutRateKey struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The state.
+	State RateKeyState `cbor:"state"`
+}
+
+type RulesWritePurgeRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesWritePurgeStepWrite struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+	// The slot of the step's event.
+	Slot uint64 `cbor:"slot"`
 }
 
 // Run is the view of a run.
@@ -3066,6 +4248,16 @@ type RunList struct {
 	PageInfo *PageInfo `cbor:"pageInfo,omitempty"`
 }
 
+// RunRecord is a run with its log counts.
+type RunRecord struct {
+	// The run.
+	Run Run `cbor:"run"`
+	// The highest slot of the run's log.
+	EventCount uint64 `cbor:"eventCount"`
+	// The slots allocated to in-band writes, `run_created` included.
+	SeqInBand uint64 `cbor:"seqInBand"`
+}
+
 // RunRef is a reference to a run.
 type RunRef struct {
 	// The run.
@@ -3149,6 +4341,14 @@ type StartHook struct {
 	Metadata Payload `cbor:"metadata,omitempty"`
 	// Reserves the token until this time.
 	TokenRetentionUntil *Timestamp `cbor:"tokenRetentionUntil,omitempty"`
+}
+
+// StartHookRejection is a refused start hook admission: every later attempt answers the same.
+type StartHookRejection struct {
+	// The start hook's token.
+	Token string `cbor:"token"`
+	// The run that held the token.
+	ConflictingRunID RunID `cbor:"conflictingRunId"`
 }
 
 // Status is the lifecycle state of a run or step.
@@ -3467,6 +4667,16 @@ type StreamsWriteMultiInput struct {
 
 // Timestamp is unix milliseconds.
 type Timestamp int64
+
+// TokenOwner is the hook holding a token.
+type TokenOwner struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+	// The hook's run.
+	RunID RunID `cbor:"runId"`
+	// When the token is released after its run ends, if it is kept.
+	RetentionUntil *Timestamp `cbor:"retentionUntil,omitempty"`
+}
 
 // Value is a JSON-compatible value.
 type Value = any
@@ -4005,6 +5215,7 @@ var FieldKinds = map[string]map[string]string{
 	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
 	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
 	"HookCreatedData":                              {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},
+	"HookDisposal":                                 {"forceClaimedBy": "object:HookForceClaim"},
 	"HookDisposedData":                             {"forceClaimedBy": "object:HookForceClaim"},
 	"HookList":                                     {"data": "array:object:Hook", "pageInfo": "object:PageInfo"},
 	"HookReceivedData":                             {"payload": "bytes"},
@@ -4026,7 +5237,10 @@ var FieldKinds = map[string]map[string]string{
 	"JobResolveStep":                               {"at": "time"},
 	"JobStartWorkflow":                             {"at": "time", "input": "bytes"},
 	"LockAcquiredData":                             {"heldAt": "time", "leaseExpiresAt": "time"},
+	"LockCallRecord":                               {"closed": "object:LockCallClosed"},
 	"LockCreatedData":                              {"retryAt": "time"},
+	"LockEntry":                                    {"wake": "object:LockWake"},
+	"LockKeyState":                                 {"entries": "array:object:LockEntry"},
 	"LockTickRef":                                  {"at": "time"},
 	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
 	"NewEvent":                                     {"occurredAt": "time"},
@@ -4044,6 +5258,37 @@ var FieldKinds = map[string]map[string]string{
 	"RateCreatedData":                              {"acquireAt": "time", "expiresAt": "time"},
 	"RateFailedData":                               {"acquireAt": "time", "expiresAt": "time"},
 	"Registry":                                     {"steps": "array:object:RegisteredStep"},
+	"RulesCallEventsCreate":                        {"input": "object:EventsCreateInput"},
+	"RulesCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
+	"RulesDecision":                                {"error": "object:WorldError", "events": "array:object:Event"},
+	"RulesNextDone":                                {"decision": "object:RulesDecision"},
+	"RulesRecordDisposal":                          {"disposal": "object:HookDisposal"},
+	"RulesRecordEvent":                             {"event": "object:Event"},
+	"RulesRecordEvents":                            {"events": "array:object:Event"},
+	"RulesRecordHook":                              {"hook": "object:Hook"},
+	"RulesRecordHooks":                             {"hooks": "array:object:Hook"},
+	"RulesRecordLockCall":                          {"call": "object:LockCallRecord"},
+	"RulesRecordLockCalls":                         {"calls": "array:object:LockCallRecord"},
+	"RulesRecordLockKey":                           {"state": "object:LockKeyState"},
+	"RulesRecordRateKey":                           {"state": "object:RateKeyState"},
+	"RulesRecordResume":                            {"resume": "object:HookResume"},
+	"RulesRecordRun":                               {"record": "object:RunRecord"},
+	"RulesRecordStartHookRejection":                {"rejection": "object:StartHookRejection"},
+	"RulesRecordStep":                              {"step": "object:Step"},
+	"RulesRecordToken":                             {"owner": "object:TokenOwner"},
+	"RulesRecordWait":                              {"wait": "object:Wait"},
+	"RulesStart":                                   {"limits": "object:RulesLimits", "now": "time"},
+	"RulesWritePutDisposal":                        {"disposal": "object:HookDisposal"},
+	"RulesWritePutHook":                            {"hook": "object:Hook"},
+	"RulesWritePutLockCall":                        {"call": "object:LockCallRecord"},
+	"RulesWritePutLockKey":                         {"state": "object:LockKeyState"},
+	"RulesWritePutRateKey":                         {"state": "object:RateKeyState"},
+	"RulesWritePutResume":                          {"resume": "object:HookResume"},
+	"RulesWritePutRun":                             {"record": "object:RunRecord"},
+	"RulesWritePutStartHookRejection":              {"rejection": "object:StartHookRejection"},
+	"RulesWritePutStep":                            {"step": "object:Step"},
+	"RulesWritePutToken":                           {"owner": "object:TokenOwner"},
+	"RulesWritePutWait":                            {"wait": "object:Wait"},
 	"Run":                                          {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
 	"RunCompletedData":                             {"output": "bytes"},
 	"RunCreatedData":                               {"input": "bytes", "startHook": "object:StartHook"},
@@ -4052,6 +5297,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunInfo":                                      {"startedAt": "time"},
 	"RunInput":                                     {"input": "bytes", "startHook": "object:StartHook"},
 	"RunList":                                      {"data": "array:object:Run", "pageInfo": "object:PageInfo"},
+	"RunRecord":                                    {"run": "object:Run"},
 	"RunsListInput":                                {"pagination": "object:Pagination"},
 	"RunsSetAttributesInput":                       {"changes": "array:object:AttributeChange"},
 	"Spec":                                         {"capabilities": "object:Capabilities", "features": "object:Features"},
@@ -4069,6 +5315,7 @@ var FieldKinds = map[string]map[string]string{
 	"StreamChunk":                                  {"data": "bytes"},
 	"StreamChunksPage":                             {"data": "array:object:StreamChunk"},
 	"StreamsWriteMultiInput":                       {"chunks": "array:bytes"},
+	"TokenOwner":                                   {"retentionUntil": "time"},
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"WaitCompletedData":                            {"resumeAt": "time"},
 	"WaitContinuation":                             {"hopAtMs": "time", "resumeAtMs": "time"},

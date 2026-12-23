@@ -170,7 +170,7 @@ impl Client {
         };
         match self.world.runs().get_encryption_key(input).await {
             Ok(Some(Payload(key))) => {
-                let key = <[u8; 32]>::try_from(key.as_slice()).map_err(|_| {
+                let key = <[u8; 32]>::try_from(&key[..]).map_err(|_| {
                     Error::new(format!("the run's key is {} bytes, not 32", key.len()))
                 })?;
                 Ok(Some(RunKeys::new(&key)))
@@ -412,7 +412,7 @@ pub(crate) fn wrap_compressed(
 ) -> Payload {
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).expect("the system has no randomness");
-    Payload(envelope::wrap(
+    Payload::from(envelope::wrap(
         text.as_bytes(),
         compression,
         encryption,

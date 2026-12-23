@@ -3,10 +3,12 @@
 //! SDK's CLI and web UI read the runs it stores.
 //!
 //! [`Storage`] answers the protocol's World calls the way world-local's
-//! storage does: each write is one SQLite transaction that checks it against
-//! the stored run, appends its events and updates the run, step, wait, hook,
-//! rate limit and lock rows that follow. SQLite's write lock serializes
-//! writers, so several processes may share a data directory. It holds no
+//! storage does. Each write is one SQLite transaction in which the core's
+//! World rules ([`workflow_native_core::rules`]) decide the write from the
+//! rows they read: the transaction appends the events they decided and
+//! updates the run, step, wait, hook, rate limit and lock rows they wrote.
+//! SQLite's write lock serializes writers, so several processes may share a
+//! data directory. It holds no
 //! queue: the host delivers its messages, and after a restart re-enqueues
 //! the messages [`Storage::recovery`] lists.
 //!
@@ -15,17 +17,12 @@
 //! analytics.
 
 mod analytics;
-mod attributes;
 mod client;
 pub mod codec;
-mod errors;
 mod events;
-mod locks;
-mod rates;
 mod retention;
 mod schema;
 mod store;
-mod ulid;
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +38,7 @@ use workflow_native_protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WORKFLOW_QUEUE_PREFIX, WorkflowInvokePayload,
     workflow_queue_name,
 };
+use workflow_native_protocol::rules::{RulesCall, RulesLimits, RulesStart};
 use workflow_native_protocol::status::{Status, WaitStatus};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
@@ -51,7 +49,9 @@ use workflow_native_protocol::{SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
 pub use schema::{MIGRATIONS, SCHEMA_VERSION};
 
-use self::events::{Created, Ctx, Fail, Limits, Params};
+use workflow_native_core::rules::{self, attributes, errors};
+
+use self::events::{Fail, Limits};
 use self::store::{Store, StoreError};
 
 /// The data directory world-local uses when none is set.
@@ -240,6 +240,7 @@ impl Storage {
             atomic_start_hook: Some(Active { active: true }),
             in_band_fence: true,
             consumed_through: true,
+            batch_outcome_barrier: true,
             rate_limits: true,
             locks: true,
             hook_resume_dedup: true,
@@ -278,9 +279,10 @@ impl Storage {
                 })?;
                 Ok(WorldResult::Event(Box::new(event_result(event))))
             }
-            WorldCall::EventsCreate(input) => self
-                .create(now, *input)
-                .map(|result| WorldResult::Event(Box::new(result))),
+            WorldCall::EventsCreate(input) => self.decide(now, RulesCall::EventsCreate(input)),
+            WorldCall::EventsCreateBatch(input) => {
+                self.decide(now, RulesCall::EventsCreateBatch(input))
+            }
             WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
                 name,
@@ -367,72 +369,47 @@ impl Storage {
         now: Timestamp,
         input: EventsCreateInput,
     ) -> Result<EventResult, WorldError> {
-        let EventsCreateInput {
-            run_id,
-            event,
-            options,
-        } = input;
-        let params = Params {
-            in_band: options.in_band,
-            expected_seq_in_band: options.expected_seq_in_band,
-            occurred_at: event.occurred_at,
-            event_count: options.event_count,
-            resume_id: options.resume_id,
-            resume_payload_digest: options.resume_payload_digest,
+        match self.decide(now, RulesCall::EventsCreate(Box::new(input)))? {
+            WorldResult::Event(result) => Ok(*result),
+            _ => Err(errors::internal(
+                "world-local: events.create answered without its event".into(),
+            )),
+        }
+    }
+
+    /// Decides a write with the World rules in one transaction, and commits
+    /// what they wrote: a write refused after recording its refusal commits
+    /// the record.
+    fn decide(&mut self, now: Timestamp, call: RulesCall) -> Result<WorldResult, WorldError> {
+        let start = RulesStart {
+            call,
+            now,
+            limits: RulesLimits {
+                max_events: self.limits.max_events,
+                hook_retention_days: self.limits.hook_retention_days,
+            },
+            tag: self.config.tag.clone(),
         };
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| store_error(error.into()))?;
-        let ctx = Ctx {
-            store: Store {
-                db: &tx,
-                tag: self.config.tag.as_deref(),
-            },
-            now,
-            limits: &self.limits,
+        let store = Store {
+            db: &tx,
+            tag: self.config.tag.as_deref(),
         };
-        let outcome = events::create(&ctx, &run_id.0, event, &params);
-        let created = match outcome {
-            Ok(created) => created,
-            Err(Fail::Recorded(error)) => {
-                tx.commit().map_err(|error| store_error(error.into()))?;
-                return Err(error);
-            }
-            Err(Fail::Refuse(error)) => return Err(error),
-            Err(Fail::Store(error)) => return Err(store_error(error)),
-        };
-        tx.commit().map_err(|error| store_error(error.into()))?;
-        let Created {
-            event,
-            run,
-            step,
-            hook,
-            wait,
-            step_created,
-            max_events,
-            lock_handoffs,
-            events,
-            has_more,
-            allocated,
-        } = created;
-        let Some(event) = event else {
-            return Err(errors::run_already_started(&run_id.0));
-        };
-        Ok(EventResult {
-            event,
-            events,
-            has_more,
-            run,
-            step,
-            hook,
-            wait,
-            step_created,
-            allocated,
-            max_events,
-            lock_handoffs,
-            lock_tick: None,
-        })
+        let decision = events::decide(&store, start).map_err(store_error)?;
+        if !decision.events.is_empty() || !decision.writes.is_empty() {
+            events::commit(&store, &decision).map_err(store_error)?;
+            tx.commit().map_err(|error| store_error(error.into()))?;
+        }
+        match (decision.error, decision.result) {
+            (Some(error), _) => Err(error),
+            (None, Some(result)) => Ok(result),
+            (None, None) => Err(errors::internal(
+                "world-local: the World rules answered nothing".into(),
+            )),
+        }
     }
 
     /// Every run of this World's own tag that has not ended, oldest first.
@@ -473,14 +450,14 @@ impl Storage {
         // event stamped above what it supports.
         let spec_version = run
             .spec_version
-            .clamp(SPEC_VERSION_LEGACY, events::SPEC_VERSION_MAX_SUPPORTED);
+            .clamp(SPEC_VERSION_LEGACY, rules::SPEC_VERSION_MAX_SUPPORTED);
         for (step_id, step_name) in orphaned {
             let input = EventsCreateInput {
                 run_id: run.run_id.clone(),
                 event: NewEvent {
                     kind: EventKind::StepRetrying(StepResultData {
                         step_name,
-                        error: Some(Payload(ORPHANED_STEP_ERROR.to_vec())),
+                        error: Some(Payload::from(ORPHANED_STEP_ERROR)),
                         ..StepResultData::default()
                     }),
                     correlation_id: step_id,
@@ -631,7 +608,7 @@ fn store_error(error: StoreError) -> WorldError {
 
 fn fail_error(fail: Fail) -> WorldError {
     match fail {
-        Fail::Refuse(error) | Fail::Recorded(error) => error,
+        Fail::Refuse(error) => error,
         Fail::Store(error) => store_error(error),
     }
 }

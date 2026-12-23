@@ -336,7 +336,7 @@ impl OrchestratorDelivery {
         // A retry is carried by a message sent now.
         match attempt_result(&run.name, run.attempt, max_retries, now, Some(now), outcome) {
             AttemptResult::Completed(output) => {
-                let result = self.wrap(&output);
+                let result = self.wrap(output.as_bytes());
                 let kind = EventKind::StepCompleted(StepResultData {
                     step_name: run.name.clone(),
                     workflow_name: self.run().workflow_name.clone(),
@@ -345,9 +345,11 @@ impl OrchestratorDelivery {
                 });
                 self.write_inline_outcome(now, &run, kind, false, None)
             }
-            AttemptResult::Failed(error) => self.write_inline_failure(now, &run, error, true),
+            AttemptResult::Failed(error) => {
+                self.write_inline_failure(now, &run, error.0.to_vec(), true)
+            }
             AttemptResult::Retrying { error, retry_at } => {
-                let error = self.wrap(&error);
+                let error = self.wrap(error.as_bytes());
                 let kind = EventKind::StepRetrying(StepResultData {
                     step_name: run.name.clone(),
                     attempt: run.attempt,
@@ -483,7 +485,7 @@ impl OrchestratorDelivery {
             return Err(format!("step {id} has no creation event"));
         };
         envelope::open(&input.0, self.keys.as_ref())
-            .map(EncodedValue)
+            .map(EncodedValue::from)
             .map_err(|error| format!("step {id}'s input: {error}"))
     }
 

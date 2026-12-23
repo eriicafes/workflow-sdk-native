@@ -46,7 +46,7 @@ async fn publish(line: String) -> Result<(), workflow::Error> {
         .write_multi(StreamsWriteMultiInput {
             run_id: run_id.clone(),
             name: "receipt".into(),
-            chunks: vec![Payload(line.into_bytes())],
+            chunks: vec![Payload::from(line.into_bytes())],
         })
         .await
         .map_err(|error| workflow::Error::new(error.message))?;
@@ -130,7 +130,7 @@ async fn a_workflow_runs_on_a_remote_world() {
             })
             .await
             .unwrap();
-        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0));
+        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0.to_vec()));
         if page.done {
             break;
         }
@@ -265,7 +265,7 @@ async fn stream_chunks(
             )
             .await
             .unwrap();
-        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0));
+        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0.to_vec()));
         match page.cursor {
             Some(next) if page.has_more => cursor = Some(next),
             _ => return chunks,

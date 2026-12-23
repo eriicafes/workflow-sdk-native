@@ -4,29 +4,27 @@
 //! Each key's [`LockKeyState`] holds its open calls: held, granted a slot
 //! the call has not claimed yet, and queued. A decision reads the state,
 //! changes it and reports the slots it handed to queued calls and the calls
-//! it ended. The state is stored as world-local stores it, as JSON in the
-//! `locks` table.
+//! it ended.
 
-use std::fmt;
-
-use serde::de::{MapAccess, Visitor};
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use workflow_native_protocol::event::EventKind;
-use workflow_native_protocol::event::{LockAcquiredData, LockCreatedData, LockFailedData};
-use workflow_native_protocol::ids::RunId;
-use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::LockHandoff;
+use crate::protocol::event::EventKind;
+use crate::protocol::event::{LockAcquiredData, LockCreatedData, LockFailedData};
+use crate::protocol::ids::RunId;
+use crate::protocol::rules::{
+    LockClosedReason as ClosedReason, LockEntry, LockEntryStatus as EntryStatus, LockKeyState,
+    LockWake,
+};
+use crate::protocol::time::Timestamp;
+use crate::protocol::world::LockHandoff;
 
 /// The longest lock key, in UTF-8 bytes.
-pub(crate) const MAX_LOCK_KEY_BYTES: usize = 512;
+const MAX_LOCK_KEY_BYTES: usize = 512;
 /// Keys with this prefix are reserved for the SDK's own libraries.
-pub(crate) const RESERVED_KEY_PREFIX: &str = "$";
+const RESERVED_KEY_PREFIX: &str = "$";
 /// A lease's bounds.
-pub(crate) const MIN_LOCK_LEASE_MS: u64 = 60_000;
-pub(crate) const MAX_LOCK_LEASE_MS: u64 = 24 * 60 * 60_000;
+const MIN_LOCK_LEASE_MS: u64 = 60_000;
+const MAX_LOCK_LEASE_MS: u64 = 24 * 60 * 60_000;
 /// The most calls a key queues.
-pub(crate) const MAX_LOCK_WAITERS: usize = 100_000;
+const MAX_LOCK_WAITERS: usize = 100_000;
 /// How long a granted call has to claim its slot before it may lose it.
 const LOCK_GRANT_GRACE_MS: i64 = 60_000;
 /// The backstop of a call near the head of its queue.
@@ -41,27 +39,27 @@ const LOCK_MAX_BACKSTOP_MS: i64 = 60 * 60_000;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 /// The refusal codes of lock writes that hold on every replay.
-pub(crate) mod refusal {
+pub mod refusal {
     /// The call was already asked for with another key, concurrency or lease.
-    pub(crate) const REQUEST_MISMATCH: &str = "lock-request-mismatch";
+    pub const REQUEST_MISMATCH: &str = "lock-request-mismatch";
     /// A `lock_acquired` names a slot that holds no `lock_created` of the call.
-    pub(crate) const ACQUIRED_WITHOUT_CREATED: &str = "lock-acquired-without-lock-created";
+    pub const ACQUIRED_WITHOUT_CREATED: &str = "lock-acquired-without-lock-created";
     /// A `lock_released` under a token the call never held.
-    pub(crate) const NOT_HELD: &str = "lock-not-held";
+    pub const NOT_HELD: &str = "lock-not-held";
     /// A lock write for a call the run never created.
-    pub(crate) const CALL_UNKNOWN: &str = "lock-call-unknown";
+    pub const CALL_UNKNOWN: &str = "lock-call-unknown";
 }
 
 /// What a lock call asks for.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LockCall {
-    pub(crate) key: String,
-    pub(crate) concurrency: u64,
-    pub(crate) lease_ttl_ms: u64,
+pub struct LockCall {
+    pub key: String,
+    pub concurrency: u64,
+    pub lease_ttl_ms: u64,
 }
 
 /// Checks a lock call as `validateLockCall` does.
-pub(crate) fn validate_lock_call(call: &LockCall, allow_reserved_key: bool) -> Result<(), String> {
+pub fn validate_lock_call(call: &LockCall, allow_reserved_key: bool) -> Result<(), String> {
     if call.key.is_empty() {
         return Err("lock key must be a non-empty string".into());
     }
@@ -92,100 +90,19 @@ pub(crate) fn validate_lock_call(call: &LockCall, allow_reserved_key: bool) -> R
     Ok(())
 }
 
-/// Where to wake a run handed a slot.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LockWake {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) deployment_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) workflow_name: Option<String>,
-}
-
-/// An open call on a key.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LockEntry {
-    run_id: String,
-    correlation_id: String,
-    status: EntryStatus,
-    concurrency: u64,
-    lease_ttl_ms: u64,
-    wake: LockWake,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    seq: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    fencing_token: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    granted_at_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    held_at_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    lease_expires_at_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    retry_at_ms: Option<i64>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum EntryStatus {
-    Queued,
-    Granted,
-    Held,
-}
-
-/// A key's open calls and counters.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LockKeyState {
-    last_token: u64,
-    last_seq: u64,
-    entries: Entries,
-}
-
-/// How a call ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClosedReason {
-    Released,
-    Expired,
-    Reclaimed,
-    Withdrawn,
-}
-
-impl ClosedReason {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            ClosedReason::Released => "released",
-            ClosedReason::Expired => "expired",
-            ClosedReason::Reclaimed => "reclaimed",
-            ClosedReason::Withdrawn => "withdrawn",
-        }
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "released" => ClosedReason::Released,
-            "expired" => ClosedReason::Expired,
-            "reclaimed" => ClosedReason::Reclaimed,
-            "withdrawn" => ClosedReason::Withdrawn,
-            _ => return None,
-        })
-    }
-}
-
 /// A call that ended, kept with its run.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ClosedCall {
-    pub(crate) run_id: String,
-    pub(crate) correlation_id: String,
-    pub(crate) reason: ClosedReason,
-    pub(crate) fencing_token: Option<u64>,
-    pub(crate) closed_at_ms: i64,
+pub struct ClosedCall {
+    pub run_id: String,
+    pub correlation_id: String,
+    pub reason: ClosedReason,
+    pub fencing_token: Option<u64>,
+    pub closed_at_ms: i64,
 }
 
 /// Where a call stands after a decision.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum CallState {
+pub enum CallState {
     Held {
         fencing_token: u64,
         held_at_ms: i64,
@@ -199,39 +116,39 @@ pub(crate) enum CallState {
 }
 
 /// What a decision on a key did.
-pub(crate) struct Decision<R> {
-    pub(crate) state: LockKeyState,
-    pub(crate) result: R,
-    pub(crate) handoffs: Vec<LockHandoff>,
-    pub(crate) closed: Vec<ClosedCall>,
+pub struct Decision<R> {
+    pub state: LockKeyState,
+    pub result: R,
+    pub handoffs: Vec<LockHandoff>,
+    pub closed: Vec<ClosedCall>,
 }
 
 /// A call asking its key for a slot.
-pub(crate) struct AcquireRequest<'a> {
-    pub(crate) run_id: &'a str,
-    pub(crate) correlation_id: &'a str,
-    pub(crate) concurrency: u64,
-    pub(crate) lease_ttl_ms: u64,
-    pub(crate) wake: LockWake,
-    pub(crate) closed: Option<ClosedCall>,
+pub struct AcquireRequest<'a> {
+    pub run_id: &'a str,
+    pub correlation_id: &'a str,
+    pub concurrency: u64,
+    pub lease_ttl_ms: u64,
+    pub wake: LockWake,
+    pub closed: Option<ClosedCall>,
 }
 
 /// A call's own entry, for releases and closes.
-pub(crate) struct CallRef<'a> {
-    pub(crate) run_id: &'a str,
-    pub(crate) correlation_id: &'a str,
-    pub(crate) closed: Option<ClosedCall>,
+pub struct CallRef<'a> {
+    pub run_id: &'a str,
+    pub correlation_id: &'a str,
+    pub closed: Option<ClosedCall>,
 }
 
 /// What a release did.
-pub(crate) enum ReleaseResult {
+pub enum ReleaseResult {
     Released { released: bool, lease_expired: bool },
     NotHeld,
 }
 
 /// `decideLockAcquire`: a call asks its key for a slot, or claims the slot
 /// it was handed.
-pub(crate) fn decide_acquire(
+pub fn decide_acquire(
     state: &LockKeyState,
     request: AcquireRequest<'_>,
     now_ms: i64,
@@ -257,7 +174,7 @@ pub(crate) fn decide_acquire(
         return draft.decision(CallState::Closed(ended.reason));
     }
     let mut entry = LockEntry {
-        run_id: request.run_id.into(),
+        run_id: RunId(request.run_id.into()),
         correlation_id: request.correlation_id.into(),
         status: EntryStatus::Queued,
         concurrency: request.concurrency,
@@ -288,7 +205,7 @@ pub(crate) fn decide_acquire(
 }
 
 /// `decideLockRelease`: gives a held slot back by its fencing token.
-pub(crate) fn decide_release(
+pub fn decide_release(
     state: &LockKeyState,
     call: CallRef<'_>,
     fencing_token: u64,
@@ -336,7 +253,7 @@ pub(crate) fn decide_release(
 
 /// `decideLockClose`: ends a call whatever it holds, so an acquire that
 /// lands after it takes no slot.
-pub(crate) fn decide_close(
+pub fn decide_close(
     state: &LockKeyState,
     call: CallRef<'_>,
     reason: ClosedReason,
@@ -360,7 +277,7 @@ pub(crate) fn decide_close(
 }
 
 /// `lockStateEventData`: the event a call's state commits.
-pub(crate) fn event_of(call: &LockCall, state: &CallState) -> EventKind {
+pub fn event_of(call: &LockCall, state: &CallState) -> EventKind {
     match state {
         CallState::Held {
             fencing_token,
@@ -393,13 +310,21 @@ fn failed(call: &LockCall, reason: &str) -> EventKind {
         concurrency: Some(call.concurrency),
         lease_ttl_ms: Some(call.lease_ttl_ms),
         reason: reason.into(),
-        max_concurrency: None,
+        ..LockFailedData::default()
     })
+}
+
+/// A key's counters and its entries by ID, as a decision changes them.
+#[derive(Clone)]
+struct KeyState {
+    last_token: u64,
+    last_seq: u64,
+    entries: Entries,
 }
 
 /// A key's state while a decision changes it.
 struct Draft {
-    state: LockKeyState,
+    state: KeyState,
     handoffs: Vec<LockHandoff>,
     closed: Vec<ClosedCall>,
     now_ms: i64,
@@ -408,7 +333,22 @@ struct Draft {
 impl Draft {
     fn new(state: &LockKeyState, now_ms: i64) -> Self {
         Draft {
-            state: state.clone(),
+            state: KeyState {
+                last_token: state.last_token,
+                last_seq: state.last_seq,
+                entries: Entries(
+                    state
+                        .entries
+                        .iter()
+                        .map(|entry| {
+                            (
+                                entry_id(&entry.run_id.0, &entry.correlation_id),
+                                entry.clone(),
+                            )
+                        })
+                        .collect(),
+                ),
+            },
             handoffs: Vec::new(),
             closed: Vec::new(),
             now_ms,
@@ -417,7 +357,17 @@ impl Draft {
 
     fn decision<R>(self, result: R) -> Decision<R> {
         Decision {
-            state: self.state,
+            state: LockKeyState {
+                last_token: self.state.last_token,
+                last_seq: self.state.last_seq,
+                entries: self
+                    .state
+                    .entries
+                    .0
+                    .into_iter()
+                    .map(|(_, entry)| entry)
+                    .collect(),
+            },
             result,
             handoffs: self.handoffs,
             closed: self.closed,
@@ -454,7 +404,7 @@ impl Draft {
     fn close(&mut self, id: &str, reason: ClosedReason) {
         if let Some(entry) = self.state.entries.remove(id) {
             self.closed.push(ClosedCall {
-                run_id: entry.run_id,
+                run_id: entry.run_id.0,
                 correlation_id: entry.correlation_id,
                 reason,
                 fencing_token: entry.fencing_token,
@@ -473,7 +423,7 @@ impl Draft {
         entry.granted_at_ms = Some(now_ms);
         entry.seq = None;
         self.handoffs.push(LockHandoff {
-            run_id: RunId(entry.run_id.clone()),
+            run_id: entry.run_id.clone(),
             correlation_id: entry.correlation_id.clone(),
             fencing_token: token,
             workflow_name: entry.wake.workflow_name.clone(),
@@ -619,8 +569,8 @@ fn entry_id(run_id: &str, correlation_id: &str) -> String {
     format!("{run_id}#{correlation_id}")
 }
 
-/// A key's entries in the order they were added, as a JavaScript object
-/// keeps its keys.
+/// A key's entries by ID in the order they were added, as a JavaScript
+/// object keeps its keys.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Entries(Vec<(String, LockEntry)>);
 
@@ -668,43 +618,9 @@ impl std::ops::Index<&String> for Entries {
     }
 }
 
-impl Serialize for Entries {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (id, entry) in &self.0 {
-            map.serialize_entry(id, entry)?;
-        }
-        map.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for Entries {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct EntriesVisitor;
-
-        impl<'de> Visitor<'de> for EntriesVisitor {
-            type Value = Entries;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a map of lock entries")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Entries, A::Error> {
-                let mut entries = Vec::new();
-                while let Some((id, entry)) = map.next_entry::<String, LockEntry>()? {
-                    entries.push((id, entry));
-                }
-                Ok(Entries(entries))
-            }
-        }
-
-        deserializer.deserialize_map(EntriesVisitor)
-    }
-}
-
 /// The first `units` UTF-16 code units of `text`, as `slice(0, units)`
 /// takes them.
-pub(crate) fn utf16_prefix(text: &str, units: usize) -> String {
+pub fn utf16_prefix(text: &str, units: usize) -> String {
     let mut taken = 0;
     let mut end = 0;
     for ch in text.chars() {
@@ -719,7 +635,7 @@ pub(crate) fn utf16_prefix(text: &str, units: usize) -> String {
 }
 
 /// `JSON.stringify` of a string.
-pub(crate) fn json_string(text: &str) -> String {
+pub fn json_string(text: &str) -> String {
     serde_json::Value::String(text.into()).to_string()
 }
 
@@ -797,12 +713,15 @@ mod tests {
     }
 
     #[test]
-    fn the_state_keeps_its_entry_order_as_json() {
+    fn the_state_keeps_its_entry_order() {
         let first = decide_acquire(&LockKeyState::default(), request("wrun_b", 2), 1_000);
         let second = decide_acquire(&first.state, request("wrun_a", 2), 1_000);
-        let json = serde_json::to_string(&second.state).unwrap();
-        assert!(json.find("wrun_b#").unwrap() < json.find("wrun_a#").unwrap());
-        let read: LockKeyState = serde_json::from_str(&json).unwrap();
-        assert_eq!(read, second.state);
+        let runs: Vec<&str> = second
+            .state
+            .entries
+            .iter()
+            .map(|entry| entry.run_id.0.as_str())
+            .collect();
+        assert_eq!(runs, ["wrun_b", "wrun_a"]);
     }
 }

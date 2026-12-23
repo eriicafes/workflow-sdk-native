@@ -16,23 +16,23 @@ const RATE_GRACE_PERIOD_SHARE: f64 = 0.1;
 const RATE_GRACE_MAX_MS: f64 = 60_000.0;
 const RATE_GRACE_MAX_DOUBLING: f64 = 4.0;
 /// The most times a call is reserved again for waking late.
-pub(crate) const RATE_MAX_LATE_WAKES: u32 = 2;
+pub const RATE_MAX_LATE_WAKES: u32 = 2;
 /// The longest a call waits for its slot: 30 days.
-pub(crate) const MAX_RATE_WAIT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub const MAX_RATE_WAIT_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// JavaScript's largest safe integer.
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// What a rate limit call asks for.
 #[derive(Clone, Debug)]
-pub(crate) struct RateCall {
-    pub(crate) key: String,
-    pub(crate) limit: u64,
-    pub(crate) period_ms: u64,
-    pub(crate) burst: Option<u64>,
+pub struct RateCall {
+    pub key: String,
+    pub limit: u64,
+    pub period_ms: u64,
+    pub burst: Option<u64>,
 }
 
 /// `assertRateLimitKeyAllowed`.
-pub(crate) fn check_key_allowed(key: &str, allow_reserved_key: bool) -> Result<(), String> {
+pub fn check_key_allowed(key: &str, allow_reserved_key: bool) -> Result<(), String> {
     if !allow_reserved_key && key.starts_with(RESERVED_KEY_PREFIX) {
         return Err(format!(
             "rate limit key {} starts with the reserved prefix \"{RESERVED_KEY_PREFIX}\": that namespace is reserved for Workflow SDK libraries. Set {{ allowReservedKey: true }} only if your caller is one.",
@@ -43,7 +43,7 @@ pub(crate) fn check_key_allowed(key: &str, allow_reserved_key: bool) -> Result<(
 }
 
 /// `validateRateLimitCall`.
-pub(crate) fn validate(call: &RateCall) -> Result<(), String> {
+pub fn validate(call: &RateCall) -> Result<(), String> {
     if call.key.is_empty() {
         return Err("rate limit key must be a non-empty string".into());
     }
@@ -90,13 +90,13 @@ pub(crate) fn validate(call: &RateCall) -> Result<(), String> {
 }
 
 /// `rateLimitIntervalUs`: the time one slot takes.
-pub(crate) fn interval_us(call: &RateCall) -> i64 {
+pub fn interval_us(call: &RateCall) -> i64 {
     ((call.period_ms as f64 * 1000.0 / call.limit as f64).ceil() as i64).max(1)
 }
 
 /// `rateLimitToleranceUs`: how far ahead of its tat a key admits, from its
 /// burst.
-pub(crate) fn tolerance_us(call: &RateCall) -> i64 {
+pub fn tolerance_us(call: &RateCall) -> i64 {
     let burst = call.burst.unwrap_or(1) as f64;
     let exact_us = ((burst - 1.0) * call.period_ms as f64 * 1000.0 / call.limit as f64).ceil();
     let by_interval = (burst - 1.0) * interval_us(call) as f64;
@@ -104,14 +104,14 @@ pub(crate) fn tolerance_us(call: &RateCall) -> i64 {
 }
 
 /// What `decideRateLimit` decided.
-pub(crate) enum RateDecision {
+pub enum RateDecision {
     Reserved { acquire_at_us: i64, tat_us: i64 },
     DeadlineExceeded { would_acquire_at_us: i64 },
 }
 
 /// `decideRateLimit`: reserves the key's next slot unless it comes after
 /// the deadline.
-pub(crate) fn decide(
+pub fn decide(
     tat_us: Option<i64>,
     interval_us: i64,
     tolerance_us: i64,
@@ -136,7 +136,7 @@ pub(crate) fn decide(
 
 /// What a woken call does.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Wake {
+pub enum Wake {
     Acquire,
     AcquireLate,
     ReserveAgain,
@@ -145,7 +145,7 @@ pub(crate) enum Wake {
 
 /// `decideRateWake`: whether a call woken at `now_ms` for its slot at
 /// `acquire_at_ms` acquires, is reserved again or fails.
-pub(crate) fn decide_wake(
+pub fn decide_wake(
     acquire_at_ms: i64,
     now_ms: i64,
     period_ms: u64,

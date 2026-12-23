@@ -103,7 +103,7 @@ async fn respond(
         let write = StreamsWriteMultiInput {
             run_id: hook.run_id.clone(),
             name: name.clone(),
-            chunks: vec![Payload(chunk)],
+            chunks: vec![Payload::from(chunk)],
         };
         let streams = world.streams();
         streams

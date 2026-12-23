@@ -238,7 +238,7 @@ async fn store(inner: Arc<Inner>) {
         let bytes: usize = chunks.iter().map(Vec::len).sum();
         let stored = {
             let mut session = inner.session.lock().await;
-            timed(session.write(chunks.into_iter().map(Payload).collect())).await
+            timed(session.write(chunks.into_iter().map(Payload::from).collect())).await
         };
         {
             let mut state = inner.state();

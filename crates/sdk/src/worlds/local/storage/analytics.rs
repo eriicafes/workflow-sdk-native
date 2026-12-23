@@ -1229,7 +1229,7 @@ fn check_attribute_filters(method: &str, attributes: &BTreeMap<String, String>) 
                 "attributes",
                 format!(
                     "key must be 1 to {ATTRIBUTE_KEY_MAX_LENGTH} characters, received {length} in {}",
-                    super::locks::json_string(key)
+                    json_string(key)
                 ),
             ));
         }
@@ -1239,7 +1239,7 @@ fn check_attribute_filters(method: &str, attributes: &BTreeMap<String, String>) 
                 "attributes",
                 format!(
                     "value for {} must be at most {ATTRIBUTE_VALUE_MAX_BYTES} UTF-8 bytes",
-                    super::locks::json_string(key)
+                    json_string(key)
                 ),
             ));
         }
@@ -1306,4 +1306,9 @@ fn to_bool(value: &Value) -> Option<bool> {
         Value::Integer(0) => Some(false),
         _ => None,
     }
+}
+
+/// A string as a JSON string literal.
+fn json_string(text: &str) -> String {
+    serde_json::Value::String(text.into()).to_string()
 }

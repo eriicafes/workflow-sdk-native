@@ -17,19 +17,23 @@ run of the Workflow SDK's e2e suite check the core from Go.
 - `crates/protocol`: wire types. The World data model (IDs, events and their
   data, runs, steps, hooks, waits, queue messages, the World calls a delivery
   makes), the client calls tools and clients make (`client.rs`: lists,
-  stream reads, analytics) and the worker protocol (`worker.rs`) between
-  the core, its host and the language SDK. The `schema` feature derives a
+  stream reads, analytics), the worker protocol (`worker.rs`) between
+  the core, its host and the language SDK, and the World rules' messages
+  (`rules.rs`). The `schema` feature derives a
   JSON Schema of the protocol, written to `spec/schema/protocol.json`.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
-  code: the host makes World calls for it and the SDK runs user code.
+  code: the host makes World calls for it and the SDK runs user code. Its
+  `rules` module holds the World rules: a machine that decides what
+  `events.create` and `events.createBatch` write from the records a World
+  reads for it (`spec/world-rules.md`).
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
   the core, devalue (`workflow::devalue`), and the World trait with the
   SDK's Worlds in `workflow::worlds` (`src/worlds`), each behind its
   feature: `local` (`worlds/local`: `@workflow/world-local`'s storage on
   SQLite, in its schema and documents so the SDK's web UI reads its runs,
-  each write one transaction deciding it as world-local does, and in a
-  temporary directory for tests), `vercel` (`worlds/vercel`:
+  each write one transaction in which the core's World rules decide it
+  from the rows they read, and in a temporary directory for tests), `vercel` (`worlds/vercel`:
   `@workflow/world-vercel`'s HTTP wire over reqwest, Vercel Queues, run
   keys and region-tagged run IDs, with the flow route's handler) and
   `remote` (`worlds/remote`: `RemoteWorld`, the client over reqwest). Its
@@ -40,13 +44,15 @@ run of the Workflow SDK's e2e suite check the core from Go.
 - `crates/sdk-macros`: the SDK's procedural macros
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
-  native hosts, with its cbindgen header in `include/`. Symbols start with
-  `wfn_`.
+  native hosts, with its cbindgen header in `include/`: a delivery session
+  (`wfn_delivery_*`) and a World rules session (`wfn_rules_*`). Symbols
+  start with `wfn_`.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
   through wazero. Exports start with `wfn_`.
 - `go/`: the Go module Go SDKs build on
   (`github.com/eriicafes/workflow-sdk-native/go`). `go/core` runs the wasm
-  module on wazero and embeds it from `go/core/wasm/core.wasm`.
+  module on wazero, deliveries and World rules decisions
+  (`Instance.StartRules`), and embeds it from `go/core/wasm/core.wasm`.
   `go/protocol` holds the protocol types (`protocol_gen.go`), generated
   from the schema by `go/internal/protogen`.
 - `js/`: the JavaScript package JavaScript SDKs build on
@@ -71,7 +77,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `js/`, where git ignores it; releases add it. JavaScript packages use
   pnpm.
 - `spec/`: the written protocol. `data-model.md` (the World data),
-  `worker-protocol.md` (how a delivery executes) and `conformance.md` (the
+  `worker-protocol.md` (how a delivery executes), `world-rules.md` (how a
+  World decides its writes) and `conformance.md` (the
   test vectors every core and binding runs). `spec/vectors/` holds the
   vectors, and `spec/vectors/generate/` the scripts that generate them
   from the Workflow SDK's own code, pinned to the SDK versions they read.

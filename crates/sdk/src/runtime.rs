@@ -162,7 +162,7 @@ impl Runtime {
             message,
             meta,
             now: now(),
-            entropy: Payload(entropy),
+            entropy: Payload::from(entropy),
             deployment_id: self.world.deployment_id(),
             environment: self.world.environment(),
             capabilities: self.world.capabilities(),
@@ -358,7 +358,7 @@ impl Runtime {
             .write_multi(StreamsWriteMultiInput {
                 run_id: run_id.clone(),
                 name: name.clone(),
-                chunks: vec![Payload(result.into_bytes())],
+                chunks: vec![Payload::from(result.into_bytes())],
             })
             .await?;
         streams.close(StreamRef { run_id, name }).await

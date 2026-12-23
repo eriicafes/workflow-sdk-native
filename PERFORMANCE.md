@@ -76,3 +76,25 @@ What they show:
   milliseconds over the network, the core's cost stays small, but it grows
   with the log on every delivery.
 
+
+## World rules
+
+Taken on 2026-12-23 on the same machine. A World decides a step's
+`step_created`, `step_started` and `step_completed` in turn through a rules
+session, answering reads from memory. Times are per call; the Go column
+includes encoding and decoding the protocol messages.
+
+| Step payload | Rounds | Reads | Bytes crossing | Go, wazero | Native |
+|---|---|---|---|---|---|
+| 100 B | 2 | 2 | 1.8 KB | 110–150 µs | 6.2 µs |
+| 1 MB | 2 | 2 | 3.5 MB | 11.5 ms | 6.6 µs |
+
+What they show:
+
+- Each call takes one round of reads: the first read asks for the run and
+  the record the event is about.
+- Payloads are shared inside the core, so a decision costs the same
+  natively whatever their size. Across the boundary a payload crosses
+  once in the call and again in each of the decision's event, write and
+  result that hold it; in Go, copying those bytes is most of a large
+  call's time.

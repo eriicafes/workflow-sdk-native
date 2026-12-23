@@ -15,7 +15,7 @@ use crate::payload::Payload;
 use crate::time::Timestamp;
 
 /// The kind of an event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
@@ -738,6 +738,9 @@ pub struct LockFailedData {
     /// The most concurrency the World accepts, with `concurrency_too_high`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_concurrency: Option<u64>,
+    /// The slot of the call's lock_created, when it failed after waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_slot: Option<u64>,
 }
 
 fn is_false(value: &bool) -> bool {

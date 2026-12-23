@@ -110,7 +110,7 @@ async fn serve_session(session: &mut dyn StreamWriteSession, socket: &mut WebSoc
                         }
                     };
                     match session
-                        .write(chunks.into_iter().map(Payload).collect())
+                        .write(chunks.into_iter().map(Payload::from).collect())
                         .await
                     {
                         Ok(_) => (ack("write_ack", request), false),

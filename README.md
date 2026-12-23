@@ -61,8 +61,16 @@ the same:
 - rate limits and locks;
 - IDs, payload encoding and encryption.
 
+Worlds decide their writes with the core too: its World rules decide what
+`events.create` and `events.createBatch` may write and what they change
+(the in-band fence, step, hook, wait and attribute checks, hook tokens,
+rate limits, locks and run retention), from the records the World reads
+for them. The Rust SDK's Local World stores what they decide.
+
 [`spec/worker-protocol.md`](spec/worker-protocol.md) describes how a
-delivery runs between the core, its host and the SDK.
+delivery runs between the core, its host and the SDK, and
+[`spec/world-rules.md`](spec/world-rules.md) how a World decides its
+writes.
 
 ## Conformance
 

@@ -11,6 +11,11 @@
 //! A host drives a [`delivery::Delivery`], which runs an [`orchestrator`]
 //! delivery or a [`step`] delivery. `spec/worker-protocol.md` describes what
 //! the machine does.
+//!
+//! A World drives a [`rules::Rules`] machine for each `events.create` and
+//! `events.createBatch` it answers: the machine decides which writes the
+//! call makes, from the records the World reads for it.
+//! `spec/world-rules.md` describes it.
 
 pub mod affinity;
 pub mod delivery;
@@ -19,6 +24,7 @@ pub mod envelope;
 pub mod error;
 mod lock_tick;
 pub mod orchestrator;
+pub mod rules;
 pub mod seed;
 pub mod step;
 

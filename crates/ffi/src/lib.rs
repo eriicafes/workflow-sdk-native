@@ -13,6 +13,12 @@
 //!    `done`.
 //! 4. `wfn_delivery_free` frees the session.
 //!
+//! A World drives one World rules decision per `rules` session in the same
+//! way: `wfn_rules_new`, `wfn_rules_start` with an encoded `RulesStart`,
+//! then `wfn_rules_send` with an encoded `RulesAnswer` for each `read` the
+//! output asks for, until it is `done`; `wfn_rules_output`,
+//! `wfn_rules_output_len` and `wfn_rules_free` as for a delivery.
+//!
 //! Every call returns a status: 0 when it succeeded, and otherwise the
 //! output holds the error as UTF-8 text. Input buffers stay the caller's; the
 //! output belongs to the session and stays valid until its next call. Every
@@ -22,7 +28,7 @@ pub mod session;
 
 use std::slice;
 
-use session::{Format, Session, Status};
+use session::{Format, RulesSession, Session, Status};
 
 /// The status of a call: 0 succeeded, 1 the input did not decode, 2 the
 /// machine refused the message, 3 the call was out of order or its
@@ -180,17 +186,106 @@ pub unsafe extern "C" fn wfn_delivery_free(session: *mut Session) {
     }
 }
 
+/// Creates a World rules session whose messages are encoded in `format`, as
+/// `wfn_delivery_new` does. Free it with `wfn_rules_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn wfn_rules_new(format: u32) -> *mut RulesSession {
+    match Format::from_code(format) {
+        Some(format) => Box::into_raw(Box::new(RulesSession::new(format))),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Starts the session's decision from the encoded `RulesStart` at `input`,
+/// `len` bytes long, and writes the first `RulesNext` to the output.
+///
+/// # Safety
+///
+/// `session` is null or a live session from `wfn_rules_new`, used by one
+/// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_rules_start(
+    session: *mut RulesSession,
+    input: *const u8,
+    len: usize,
+) -> WfnStatus {
+    // SAFETY: the caller passes a live session or null, and `len` readable
+    // bytes at `input`.
+    unsafe { call(session, input, len, RulesSession::start) }
+}
+
+/// Answers the session's reads with the encoded `RulesAnswer` at `input`,
+/// `len` bytes long, and writes the next `RulesNext` to the output.
+///
+/// # Safety
+///
+/// As for `wfn_rules_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_rules_send(
+    session: *mut RulesSession,
+    input: *const u8,
+    len: usize,
+) -> WfnStatus {
+    // SAFETY: as in `wfn_rules_start`.
+    unsafe { call(session, input, len, RulesSession::send) }
+}
+
+/// Returns the start of the output of the rules session's last call. It
+/// stays valid until the session's next call or `wfn_rules_free`.
+///
+/// # Safety
+///
+/// `session` is null or a live session from `wfn_rules_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_rules_output(session: *const RulesSession) -> *const u8 {
+    // SAFETY: the caller passes a live session or null.
+    match unsafe { session.as_ref() } {
+        Some(session) => session.output().as_ptr(),
+        None => std::ptr::null(),
+    }
+}
+
+/// Returns the length in bytes of the output of the rules session's last
+/// call.
+///
+/// # Safety
+///
+/// `session` is null or a live session from `wfn_rules_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_rules_output_len(session: *const RulesSession) -> usize {
+    // SAFETY: the caller passes a live session or null.
+    match unsafe { session.as_ref() } {
+        Some(session) => session.output().len(),
+        None => 0,
+    }
+}
+
+/// Frees a rules session. Null is ignored.
+///
+/// # Safety
+///
+/// `session` is null or a live session from `wfn_rules_new`, not used again
+/// after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_rules_free(session: *mut RulesSession) {
+    if !session.is_null() {
+        // SAFETY: the session came from `Box::into_raw` in `wfn_rules_new`
+        // and the caller does not use it again.
+        drop(unsafe { Box::from_raw(session) });
+    }
+}
+
 /// Runs a session call on the bytes at `input`.
 ///
 /// # Safety
 ///
 /// `session` is null or a live session, and `input` points to `len`
 /// readable bytes or `len` is 0.
-unsafe fn call(
-    session: *mut Session,
+unsafe fn call<S>(
+    session: *mut S,
     input: *const u8,
     len: usize,
-    method: fn(&mut Session, &[u8]) -> Status,
+    method: fn(&mut S, &[u8]) -> Status,
 ) -> WfnStatus {
     // SAFETY: the caller passes a live session or null.
     let Some(session) = (unsafe { session.as_mut() }) else {

@@ -9,6 +9,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+// One World rules decision driven over bytes.
+typedef struct RulesSession RulesSession;
+
 // One delivery driven over bytes.
 typedef struct WfnSession WfnSession;
 
@@ -98,6 +101,51 @@ size_t wfn_delivery_output_len(const WfnSession *session);
 // `session` is null or a live session from `wfn_delivery_new`, not used
 // again after this call.
 void wfn_delivery_free(WfnSession *session);
+
+// Creates a World rules session whose messages are encoded in `format`, as
+// `wfn_delivery_new` does. Free it with `wfn_rules_free`.
+RulesSession *wfn_rules_new(uint32_t format);
+
+// Starts the session's decision from the encoded `RulesStart` at `input`,
+// `len` bytes long, and writes the first `RulesNext` to the output.
+//
+// # Safety
+//
+// `session` is null or a live session from `wfn_rules_new`, used by one
+// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
+WfnStatus wfn_rules_start(RulesSession *session, const uint8_t *input, size_t len);
+
+// Answers the session's reads with the encoded `RulesAnswer` at `input`,
+// `len` bytes long, and writes the next `RulesNext` to the output.
+//
+// # Safety
+//
+// As for `wfn_rules_start`.
+WfnStatus wfn_rules_send(RulesSession *session, const uint8_t *input, size_t len);
+
+// Returns the start of the output of the rules session's last call. It
+// stays valid until the session's next call or `wfn_rules_free`.
+//
+// # Safety
+//
+// `session` is null or a live session from `wfn_rules_new`.
+const uint8_t *wfn_rules_output(const RulesSession *session);
+
+// Returns the length in bytes of the output of the rules session's last
+// call.
+//
+// # Safety
+//
+// `session` is null or a live session from `wfn_rules_new`.
+size_t wfn_rules_output_len(const RulesSession *session);
+
+// Frees a rules session. Null is ignored.
+//
+// # Safety
+//
+// `session` is null or a live session from `wfn_rules_new`, not used again
+// after this call.
+void wfn_rules_free(RulesSession *session);
 
 #ifdef __cplusplus
 }  // extern "C"

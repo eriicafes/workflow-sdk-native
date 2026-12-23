@@ -53,7 +53,7 @@ fn wire_records_read_as_rust_values() {
     }
     let run: Run = from_wire(run).unwrap();
     assert_eq!(run.status, Status::Completed);
-    assert_eq!(run.input.unwrap().0, b"devl[[1]]");
+    assert_eq!(run.input.unwrap().as_bytes(), b"devl[[1]]");
     assert_eq!(run.attributes["Order_ID"], "42");
     assert_eq!(
         run.created_at.0,
@@ -65,7 +65,7 @@ fn wire_records_read_as_rust_values() {
     match event.kind {
         EventKind::StepCompleted(data) => {
             assert_eq!(data.step_name, "step//./src/order//charge");
-            assert_eq!(data.result.unwrap().0, b"devl[1]");
+            assert_eq!(data.result.unwrap().as_bytes(), b"devl[1]");
         }
         other => panic!("read {other:?}"),
     }
@@ -161,7 +161,7 @@ fn stream_read_vectors() {
             .collect();
         let got: Vec<(u64, Vec<u8>)> = chunks
             .into_iter()
-            .map(|chunk| (chunk.index, chunk.data.0))
+            .map(|chunk| (chunk.index, chunk.data.0.to_vec()))
             .collect();
         assert_eq!(got, expected, "{name}");
         match expect["end"].as_str().unwrap() {
@@ -499,7 +499,7 @@ fn queue_messages_round_trip() {
             hop_at_ms: None,
         }),
         run_input: Some(RunInput {
-            input: Bytes(b"input".to_vec()),
+            input: Bytes::from(b"input".to_vec()),
             deployment_id: "dpl_1".into(),
             workflow_name: "order".into(),
             spec_version: 9,
@@ -508,7 +508,7 @@ fn queue_messages_round_trip() {
                 token: "token_1".into(),
                 hook_id: Some("hook_1".into()),
                 token_retention_until: Some(Timestamp(1_700_000_002_000)),
-                metadata: Some(Bytes(b"meta".to_vec())),
+                metadata: Some(Bytes::from(b"meta".to_vec())),
             }),
             environment: "production".into(),
             ..Default::default()

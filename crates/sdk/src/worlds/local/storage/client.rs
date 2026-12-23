@@ -20,7 +20,9 @@ use workflow_native_protocol::world::{EventLogSnapshot, EventsListInput, EventsP
 
 use super::events;
 use super::store::{self, Store, StoreResult};
-use super::{Storage, analytics, attributes, codec, errors, fail_error, retention, store_error};
+use super::{
+    Storage, analytics, attributes, codec, errors, fail_error, retention, rules, store_error,
+};
 
 /// The page size of `runs.list` when the call names none.
 const RUNS_PAGE_LIMIT: u32 = 200;
@@ -216,7 +218,7 @@ impl Storage {
         let purged = last.is_none()
             && Store { db: &tx, tag }
                 .get_run_any_tag(run_id)?
-                .is_some_and(|row| retention::ran_purge(&row.run, now));
+                .is_some_and(|row| rules::ran_purge(&row.run, now));
         if purged {
             insert.execute(params![name, 0, run_id, tag, None::<Vec<u8>>, true])?;
         } else {
@@ -246,10 +248,10 @@ impl Storage {
             .get_run_any_tag(&input.run_id.0)
             .map_err(store_error)?;
         let snapshot = EventLogSnapshot {
-            seq: row.as_ref().map_or(0, |row| row.seq),
+            seq: row.as_ref().map_or(0, |row| row.event_count),
             seq_in_band: row
                 .as_ref()
-                .map_or(events::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
+                .map_or(rules::IN_BAND_SEQ_AT_RUN_CREATION, |row| row.seq_in_band),
         };
         let pagination = &input.pagination;
         let (mut data, has_more) = events::page(
@@ -315,7 +317,7 @@ impl Storage {
             }
             data.push(StreamChunk {
                 index: (idx - 1) as u64,
-                data: Payload(bytes.unwrap_or_default()),
+                data: Payload::from(bytes.unwrap_or_default()),
             });
         }
         if !done && !has_more {
@@ -481,7 +483,7 @@ impl Storage {
         }
         let already_deleted = row.run.expired_at.is_some_and(|at| at <= now);
         if !already_deleted {
-            store.update_run(&retention::run_without_payloads(row.run, now))?;
+            store.update_run(&rules::run_without_payloads(row.run, now))?;
         }
         retention::purge_run(&tx, run_id, already_deleted)?;
         tx.commit()?;

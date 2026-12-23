@@ -362,7 +362,7 @@ impl OrchestratorDelivery {
         start: DeliveryStart,
         message: WorkflowInvokePayload,
     ) -> Result<(Self, Action), String> {
-        let seed: [u8; 32] = start.entropy.0.as_slice().try_into().map_err(|_| {
+        let seed: [u8; 32] = start.entropy.as_bytes().try_into().map_err(|_| {
             format!(
                 "the host's entropy is {} bytes, not 32",
                 start.entropy.0.len()
@@ -976,7 +976,7 @@ impl OrchestratorDelivery {
         match envelope::open(&created.input.0, self.keys.as_ref()) {
             Ok(input) => jobs.push(Job::StartWorkflow {
                 at: started,
-                input: EncodedValue(input),
+                input: EncodedValue::from(input),
             }),
             Err(error) => return retry(format!("run {}'s input: {error}", run.run_id.0)),
         }
@@ -989,7 +989,7 @@ impl OrchestratorDelivery {
                     let payload = if completed { &data.result } else { &data.error };
                     let text = match payload {
                         Some(payload) => match envelope::open(&payload.0, self.keys.as_ref()) {
-                            Ok(text) => EncodedValue(text),
+                            Ok(text) => EncodedValue::from(text),
                             Err(error) => {
                                 return retry(format!(
                                     "step {}'s result: {error}",
@@ -997,7 +997,7 @@ impl OrchestratorDelivery {
                                 ));
                             }
                         },
-                        None => EncodedValue(b"[-1]".to_vec()),
+                        None => EncodedValue::from(&b"[-1]"[..]),
                     };
                     Job::ResolveStep {
                         at: event.created_at,
@@ -1644,7 +1644,7 @@ impl OrchestratorDelivery {
     fn take_key(&mut self, key: Option<Payload>) -> Result<(), String> {
         self.keys_read = true;
         if let Some(Payload(key)) = key {
-            let key = <[u8; 32]>::try_from(key.as_slice())
+            let key = <[u8; 32]>::try_from(&key[..])
                 .map_err(|_| format!("the run's key is {} bytes, not 32", key.len()))?;
             self.keys = Some(RunKeys::new(&key));
         }
@@ -2215,8 +2215,8 @@ mod tests {
     #[test]
     fn carries_input_that_fits_on_runs_that_take_it() {
         let run = test_run(SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT);
-        let fits = Payload(vec![0; MAX_STEP_MESSAGE_INPUT_BYTES]);
-        let large = Payload(vec![0; MAX_STEP_MESSAGE_INPUT_BYTES + 1]);
+        let fits = Payload::from(vec![0; MAX_STEP_MESSAGE_INPUT_BYTES]);
+        let large = Payload::from(vec![0; MAX_STEP_MESSAGE_INPUT_BYTES + 1]);
         assert!(carried_input(&run, Some(&fits)).is_some());
         assert!(carried_input(&run, Some(&large)).is_none());
         let older = test_run(SPEC_VERSION_SUPPORTS_CBOR_QUEUE_TRANSPORT - 1);

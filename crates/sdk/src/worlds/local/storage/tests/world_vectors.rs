@@ -131,7 +131,7 @@ fn stream_chunks_number_from_one() {
             ..Default::default()
         },
     );
-    assert_eq!(tail.data[0].data.0, b"c");
+    assert_eq!(tail.data[0].data.as_bytes(), b"c");
     assert_eq!(
         world
             .client_call(Timestamp(0), ClientCall::StreamsGetInfo(stream))

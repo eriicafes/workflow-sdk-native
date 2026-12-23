@@ -545,7 +545,7 @@ impl Wake for Flag {
 }
 
 pub(crate) fn encoded(text: String) -> EncodedValue {
-    EncodedValue(text.into_bytes())
+    EncodedValue::from(text.into_bytes())
 }
 
 pub(crate) fn text(value: &EncodedValue) -> String {

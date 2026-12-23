@@ -13,7 +13,8 @@ use workflow_native_ffi::session::{Format, Session, Status};
 use workflow_native_ffi::{
     wfn_delivery_command, wfn_delivery_free, wfn_delivery_new, wfn_delivery_next,
     wfn_delivery_output, wfn_delivery_output_len, wfn_delivery_send, wfn_delivery_start,
-    wfn_delivery_step_command,
+    wfn_delivery_step_command, wfn_rules_free, wfn_rules_new, wfn_rules_output,
+    wfn_rules_output_len, wfn_rules_send, wfn_rules_start,
 };
 use workflow_native_protocol::worker::{
     Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
@@ -112,6 +113,69 @@ fn vectors_over_the_c_abi() {
             }
             wfn_delivery_free(session);
         }
+    }
+}
+
+/// A run_created decided over the C ABI: the rules read the run, find
+/// none, and decide the run's record and its first event.
+#[test]
+fn a_rules_decision_over_the_c_abi() {
+    use workflow_native_protocol::rules::{
+        RulesAnswer, RulesNext, RulesRecord, RulesStart, RulesWrite,
+    };
+
+    let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
+    let start: RulesStart = serde_json::from_value(serde_json::json!({
+        "call": {"method": "events.create", "input": {"runId": run_id, "event": {
+            "eventType": "run_created", "specVersion": 9,
+            "data": {"deploymentId": "dpl_1", "workflowName": "order", "input": "ZGV2bFsxXQ=="}
+        }}},
+        "now": 1_742_984_105_076_i64,
+        "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}
+    }))
+    .unwrap();
+    // As the core's own encoder writes it: whole floats stay floats.
+    let start = cbor4ii::serde::to_vec(Vec::new(), &start).unwrap();
+    let session = wfn_rules_new(0);
+    assert!(!session.is_null());
+    // SAFETY: the session is live and the buffers are the test's.
+    unsafe {
+        let output = |session| -> RulesNext {
+            let bytes = std::slice::from_raw_parts(
+                wfn_rules_output(session),
+                wfn_rules_output_len(session),
+            );
+            ciborium::from_reader(bytes).unwrap()
+        };
+        let status = wfn_rules_start(session, start.as_ptr(), start.len());
+        let message = String::from_utf8_lossy(std::slice::from_raw_parts(
+            wfn_rules_output(session),
+            wfn_rules_output_len(session),
+        ))
+        .into_owned();
+        assert_eq!(status, 0, "{message}");
+        let decision = loop {
+            match output(session) {
+                RulesNext::Read { reads } => {
+                    let answer = cbor(&RulesAnswer {
+                        answers: reads.iter().map(|_| RulesRecord::None).collect(),
+                    });
+                    assert_eq!(wfn_rules_send(session, answer.as_ptr(), answer.len()), 0);
+                }
+                RulesNext::Done { decision } => break decision,
+            }
+        };
+        wfn_rules_free(session);
+        assert!(decision.error.is_none());
+        assert_eq!(decision.events.len(), 1);
+        assert_eq!(
+            decision.events[0].event_id.to_string(),
+            "evnt_00000000000000000000000001"
+        );
+        assert!(matches!(
+            decision.writes.as_slice(),
+            [RulesWrite::PutRun { record }] if record.event_count == 1 && record.seq_in_band == 1
+        ));
     }
 }
 

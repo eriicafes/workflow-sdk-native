@@ -224,7 +224,7 @@ async fn streams() {
         format!("/v1/workflow/v2/runs/{RUN}/streams/out/chunks?limit=10&cursor=c1")
     );
     assert_eq!(page.data[0].index, 4);
-    assert_eq!(page.data[0].data.0, b"hi");
+    assert_eq!(page.data[0].data.as_bytes(), b"hi");
     assert!(page.done && page.cursor.is_none());
 
     let error = api

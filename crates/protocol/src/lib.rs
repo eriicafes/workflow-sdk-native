@@ -12,7 +12,9 @@
 //!   SDK, which runs workflow and step code.
 //!
 //! Beside them, [`client`] holds the World calls tools and clients make,
-//! such as listing runs and reading streams, which the core never asks for.
+//! such as listing runs and reading streams, which the core never asks for,
+//! and [`rules`] the messages of the World rules machine, which decides
+//! what a World writes for `events.create` and `events.createBatch`.
 //!
 //! Every type serializes with serde in camelCase. Hosts exchange them as CBOR
 //! across the C ABI and WebAssembly boundaries; JSON is supported for
@@ -25,6 +27,7 @@ pub mod ids;
 pub mod payload;
 pub mod queue;
 pub mod result;
+pub mod rules;
 pub mod status;
 pub mod time;
 pub mod value;

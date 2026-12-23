@@ -92,6 +92,22 @@ export class Instance {
     }
   }
 
+  /**
+   * Starts a World rules decision from an encoded RulesStart; returns its
+   * session and the encoded first RulesNext.
+   */
+  startRules(bytes) {
+    const handle = this.exports.wfn_rules_new(0);
+    if (handle === 0) throw new Error("the core refused CBOR");
+    const session = new RulesSession(this, handle);
+    try {
+      return [session, session.call(this.exports.wfn_rules_start, bytes)];
+    } catch (error) {
+      session.free();
+      throw error;
+    }
+  }
+
   // Copies bytes into the module's input buffer, growing it as needed.
   write(bytes) {
     if (bytes.length > this.inputCap) {
@@ -133,16 +149,45 @@ export class Session {
 
   call(fn, bytes) {
     const exports = this.instance.exports;
-    const pointer = this.instance.write(bytes);
-    const status = fn(this.handle, pointer, bytes.length);
-    const output = new Uint8Array(
-      exports.memory.buffer,
-      exports.wfn_delivery_output(this.handle),
-      exports.wfn_delivery_output_len(this.handle),
-    ).slice();
-    if (status !== 0) throw new CoreError(status, new TextDecoder().decode(output));
-    return output;
+    return call(this, fn, exports.wfn_delivery_output, exports.wfn_delivery_output_len, bytes);
   }
+}
+
+/** One World rules decision's session. */
+export class RulesSession {
+  constructor(instance, handle) {
+    this.instance = instance;
+    this.handle = handle;
+  }
+
+  /** Answers the machine's reads with an encoded RulesAnswer; returns the encoded RulesNext. */
+  send(bytes) {
+    return this.call(this.instance.exports.wfn_rules_send, bytes);
+  }
+
+  /** Releases the session. */
+  free() {
+    this.instance.exports.wfn_rules_free(this.handle);
+  }
+
+  call(fn, bytes) {
+    const exports = this.instance.exports;
+    return call(this, fn, exports.wfn_rules_output, exports.wfn_rules_output_len, bytes);
+  }
+}
+
+// Calls a session's fn with bytes as its input, and returns a copy of the
+// session's output.
+function call(session, fn, output, outputLen, bytes) {
+  const pointer = session.instance.write(bytes);
+  const status = fn(session.handle, pointer, bytes.length);
+  const copy = new Uint8Array(
+    session.instance.exports.memory.buffer,
+    output(session.handle),
+    outputLen(session.handle),
+  ).slice();
+  if (status !== 0) throw new CoreError(status, new TextDecoder().decode(copy));
+  return copy;
 }
 
 // Copies plain objects and arrays without their undefined values, sharing

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use workflow_native_protocol::entities::AttributeChange;
+use crate::protocol::entities::AttributeChange;
 
 use super::locks::json_string;
 
@@ -20,7 +20,7 @@ const RETENTION_ATTRIBUTE: &str = "$retention";
 
 /// `validateAttributeChanges`: checks each key and value, then the batch
 /// against the run's keys when `existing` names them.
-pub(crate) fn validate(
+pub fn validate(
     changes: &[AttributeChange],
     existing: Option<&BTreeMap<String, String>>,
     allow_reserved: bool,
@@ -77,7 +77,7 @@ pub(crate) fn validate(
 }
 
 /// `applyAttributeChanges`: a null value removes its key.
-pub(crate) fn apply(attributes: &mut BTreeMap<String, String>, changes: &[AttributeChange]) {
+pub fn apply(attributes: &mut BTreeMap<String, String>, changes: &[AttributeChange]) {
     for change in changes {
         match &change.value {
             Some(value) => {
@@ -92,7 +92,7 @@ pub(crate) fn apply(attributes: &mut BTreeMap<String, String>, changes: &[Attrib
 
 /// `purgesUserDataOnFinish`: whether a run's data is deleted when it ends,
 /// which `$retention: "0"` asks for.
-pub(crate) fn purges_on_finish(attributes: &BTreeMap<String, String>) -> bool {
+pub fn purges_on_finish(attributes: &BTreeMap<String, String>) -> bool {
     attributes.get(RETENTION_ATTRIBUTE).map(String::as_str) == Some("0")
 }
 

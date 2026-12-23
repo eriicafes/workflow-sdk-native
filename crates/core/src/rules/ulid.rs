@@ -1,6 +1,6 @@
 //! Run ID checks: a port of `@workflow/world`'s `ulid.ts`.
 
-use workflow_native_protocol::time::Timestamp;
+use crate::protocol::time::Timestamp;
 
 /// How far in the past a run ID's time may be: 24 hours, for the resilient
 /// start's delayed messages.
@@ -14,7 +14,7 @@ const SLOT_LEADING_ZEROS: usize = 10;
 
 /// `validateUlidTimestamp(runId, 'wrun_')`: refuses a run ID that is not a
 /// ULID or whose time is too far from `now`, with the SDK's message.
-pub(crate) fn validate_run_id(run_id: &str, now: Timestamp) -> Result<(), String> {
+pub fn validate_run_id(run_id: &str, now: Timestamp) -> Result<(), String> {
     let raw = run_id.strip_prefix("wrun_").unwrap_or(run_id);
     let Some(time) = time_of(raw) else {
         return Err(format!("Invalid runId: \"{run_id}\" is not a valid ULID"));
@@ -35,9 +35,10 @@ pub(crate) fn validate_run_id(run_id: &str, now: Timestamp) -> Result<(), String
     ))
 }
 
-/// `ulidToDate`: the time a ULID holds, in milliseconds, or `None` for a
-/// string that is not one or is a slot-numbered body.
-pub(crate) fn time_of(ulid: &str) -> Option<i64> {
+/// `ulidToDate`: the time a ULID holds, in milliseconds, with the region
+/// tag bit cleared, or `None` for a string that is not one or is a
+/// slot-numbered body.
+pub fn time_of(ulid: &str) -> Option<i64> {
     let bytes = ulid.as_bytes();
     if bytes.len() != ULID_LENGTH || is_slot_body(bytes) {
         return None;
@@ -46,10 +47,13 @@ pub(crate) fn time_of(ulid: &str) -> Option<i64> {
     for (digit, &byte) in digits.iter_mut().zip(bytes) {
         *digit = crockford(byte)?;
     }
-    // The first character holds the time's top 3 bits.
+    // The first character holds the time's top 3 bits. The highest is the
+    // region tag bit of `@workflow/world-vercel`'s tagged run IDs, which
+    // `runIdCreatedAt` clears before it reads the time.
     if digits[0] > 7 {
         return None;
     }
+    digits[0] &= 0b011;
     let time = digits[..10]
         .iter()
         .fold(0i64, |time, &digit| time * 32 + i64::from(digit));
@@ -87,6 +91,8 @@ mod tests {
         assert_eq!(time_of("00000000000000000000000001"), None);
         assert_eq!(time_of("8ZZZZZZZZZZZZZZZZZZZZZZZZZ"), None);
         assert_eq!(time_of("01ARYZ6S41TSV4RRFFQ69G5FAU"), None);
+        // A region-tagged ID: the time's top bit set.
+        assert_eq!(time_of("41ARYZ6S41TSV4RRFFQ69G5FAV"), Some(1469918176385));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // Package core runs the Workflow SDK native core's WebAssembly module on
 // wazero. A session is one delivery: the host starts it with a
 // DeliveryStart and answers what it asks for next, in the CBOR of the
-// protocol package.
+// protocol package. A rules session is one World rules decision: a World
+// starts it with a RulesStart and answers the reads it asks for.
 //
 // New loads the embedded module, and Load loads another build.
 package core
@@ -45,6 +46,7 @@ type Instance struct {
 	memory api.Memory
 	fns    struct {
 		version, new, start, send, command, stepCommand, next, output, outputLen, free, alloc, dealloc api.Function
+		rulesNew, rulesStart, rulesSend, rulesOutput, rulesOutputLen, rulesFree                        api.Function
 	}
 	// input is a buffer in the module's memory that inputs are written to,
 	// grown as needed.
@@ -71,6 +73,12 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 		"wfn_delivery_output":       &instance.fns.output,
 		"wfn_delivery_output_len":   &instance.fns.outputLen,
 		"wfn_delivery_free":         &instance.fns.free,
+		"wfn_rules_new":             &instance.fns.rulesNew,
+		"wfn_rules_start":           &instance.fns.rulesStart,
+		"wfn_rules_send":            &instance.fns.rulesSend,
+		"wfn_rules_output":          &instance.fns.rulesOutput,
+		"wfn_rules_output_len":      &instance.fns.rulesOutputLen,
+		"wfn_rules_free":            &instance.fns.rulesFree,
 		"wfn_alloc":                 &instance.fns.alloc,
 		"wfn_free":                  &instance.fns.dealloc,
 	} {
@@ -102,6 +110,26 @@ func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, e
 		return nil, nil, errors.New("the core refused the session's format")
 	}
 	next, err := session.call(ctx, i.fns.start, start)
+	if err != nil {
+		session.Free(ctx)
+		return nil, nil, err
+	}
+	return session, next, nil
+}
+
+// StartRules starts a World rules decision from an encoded RulesStart and
+// returns the encoded first RulesNext. Free the session when the decision
+// is done.
+func (i *Instance) StartRules(ctx context.Context, start []byte) (*RulesSession, []byte, error) {
+	i.stack[0] = 0
+	if err := i.fns.rulesNew.CallWithStack(ctx, i.stack); err != nil {
+		return nil, nil, err
+	}
+	session := &RulesSession{instance: i, handle: uint32(i.stack[0])}
+	if session.handle == 0 {
+		return nil, nil, errors.New("the core refused the session's format")
+	}
+	next, err := session.call(ctx, i.fns.rulesStart, start)
 	if err != nil {
 		session.Free(ctx)
 		return nil, nil, err
@@ -169,18 +197,47 @@ func (s *Session) Free(ctx context.Context) error {
 // session, and returns a copy of the output.
 func (s *Session) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
 	i := s.instance
+	return i.call(ctx, s.handle, fn, i.fns.output, i.fns.outputLen, input)
+}
+
+// RulesSession is one World rules decision in an instance.
+type RulesSession struct {
+	instance *Instance
+	handle   uint32
+}
+
+// Send answers the machine's reads with an encoded RulesAnswer and returns
+// the encoded RulesNext.
+func (s *RulesSession) Send(ctx context.Context, answer []byte) ([]byte, error) {
+	return s.call(ctx, s.instance.fns.rulesSend, answer)
+}
+
+// Free frees the session.
+func (s *RulesSession) Free(ctx context.Context) error {
+	s.instance.stack[0] = uint64(s.handle)
+	return s.instance.fns.rulesFree.CallWithStack(ctx, s.instance.stack)
+}
+
+func (s *RulesSession) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
+	i := s.instance
+	return i.call(ctx, s.handle, fn, i.fns.rulesOutput, i.fns.rulesOutputLen, input)
+}
+
+// call writes input to the instance's input buffer, calls fn with a
+// session's handle, and returns a copy of the session's output.
+func (i *Instance) call(ctx context.Context, handle uint32, fn, outputFn, outputLenFn api.Function, input []byte) ([]byte, error) {
 	if err := i.reserve(ctx, uint32(len(input))); err != nil {
 		return nil, err
 	}
 	if !i.memory.Write(i.input, input) {
 		return nil, errors.New("write input out of range")
 	}
-	i.stack[0], i.stack[1], i.stack[2] = uint64(s.handle), uint64(i.input), uint64(len(input))
+	i.stack[0], i.stack[1], i.stack[2] = uint64(handle), uint64(i.input), uint64(len(input))
 	if err := fn.CallWithStack(ctx, i.stack); err != nil {
 		return nil, err
 	}
 	status := int32(uint32(i.stack[0]))
-	output, err := s.output(ctx)
+	output, err := i.output(ctx, handle, outputFn, outputLenFn)
 	if err != nil {
 		return nil, err
 	}
@@ -190,16 +247,15 @@ func (s *Session) call(ctx context.Context, fn api.Function, input []byte) ([]by
 	return output, nil
 }
 
-// output returns a copy of the session's output.
-func (s *Session) output(ctx context.Context) ([]byte, error) {
-	i := s.instance
-	i.stack[0] = uint64(s.handle)
-	if err := i.fns.output.CallWithStack(ctx, i.stack); err != nil {
+// output returns a copy of a session's output.
+func (i *Instance) output(ctx context.Context, handle uint32, outputFn, outputLenFn api.Function) ([]byte, error) {
+	i.stack[0] = uint64(handle)
+	if err := outputFn.CallWithStack(ctx, i.stack); err != nil {
 		return nil, err
 	}
 	pointer := uint32(i.stack[0])
-	i.stack[0] = uint64(s.handle)
-	if err := i.fns.outputLen.CallWithStack(ctx, i.stack); err != nil {
+	i.stack[0] = uint64(handle)
+	if err := outputLenFn.CallWithStack(ctx, i.stack); err != nil {
 		return nil, err
 	}
 	length := uint32(i.stack[0])

@@ -498,7 +498,7 @@ async fn stream_chunks(
             )
             .await
             .unwrap();
-        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0));
+        chunks.extend(page.data.into_iter().map(|chunk| chunk.data.0.to_vec()));
         match page.cursor {
             Some(next) if page.has_more => cursor = Some(next),
             _ => return chunks,

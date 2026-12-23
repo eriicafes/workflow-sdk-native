@@ -109,10 +109,7 @@ async fn runs_get_reads_the_run() {
     };
     assert_eq!(run.created_at, NOW);
     assert_eq!(run.updated_at, NOW);
-    assert_eq!(
-        run.input.as_ref().map(|p| p.0.as_slice()),
-        Some(&b"devl"[..])
-    );
+    assert_eq!(run.input.as_ref().map(|p| p.as_bytes()), Some(&b"devl"[..]));
     assert_eq!(run.started_at, None);
 }
 

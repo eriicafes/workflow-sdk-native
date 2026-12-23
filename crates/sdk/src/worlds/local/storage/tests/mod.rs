@@ -112,6 +112,98 @@ fn lock_writes_are_in_band_on_spec_11_runs() {
 }
 
 #[test]
+fn a_batch_writes_its_events_in_one_transaction() {
+    let dir = data_dir("batch");
+    let mut world = open(&dir, None);
+    let run = start(&mut world, 1);
+    let step = |id: &str| {
+        json!({"eventType": "step_created", "correlationId": id, "specVersion": 11,
+               "data": {"stepName": "charge", "input": "ZGV2bFtbMV0sMTAwXQ=="}})
+    };
+    let batch = |expected: u64| -> WorldCall {
+        serde_json::from_value(json!({"method": "events.createBatch", "input": {
+            "runId": run, "inBand": true, "expectedSeqInBand": expected,
+            "events": [step("step_1"), step("step_1"), step("step_2")]}}))
+        .unwrap()
+    };
+    let written = ok(world.call(Timestamp(T0), batch(2)));
+    assert_eq!(written["allocated"], 2);
+    let results = written["results"].as_array().unwrap();
+    assert_eq!(
+        results[0]["ok"]["event"]["eventId"],
+        "evnt_00000000000000000000000003"
+    );
+    assert_eq!(results[1]["err"]["sentinel"], "entity_conflict");
+    assert_eq!(
+        results[2]["ok"]["event"]["eventId"],
+        "evnt_00000000000000000000000004"
+    );
+    // The run counts both slots, so the next in-band write expects 4.
+    let superseded = err(world.call(Timestamp(T0), batch(2)));
+    assert_eq!(superseded.sentinel, "in_band_superseded");
+    let next = ok(world.call(
+        Timestamp(T0),
+        create(
+            &run,
+            json!({"eventType": "wait_created", "correlationId": "wait_1", "specVersion": 11,
+                   "data": {"resumeAt": T0 + 1000}}),
+            Some(4),
+        ),
+    ));
+    assert_eq!(next["event"]["eventId"], "evnt_00000000000000000000000005");
+}
+
+#[test]
+fn a_refused_outcome_refuses_the_rest_of_an_in_band_batch() {
+    let dir = data_dir("batch_barrier");
+    let mut world = open(&dir, None);
+    let run = start(&mut world, 1);
+    let event = |event_type: &str, id: &str, data: Value| json!({"eventType": event_type, "correlationId": id, "specVersion": 11, "data": data});
+    let batch = |in_band: bool, events: Vec<Value>| -> WorldCall {
+        let mut input = json!({"runId": run, "inBand": in_band, "events": events});
+        if in_band {
+            input["expectedSeqInBand"] = json!(2);
+        }
+        serde_json::from_value(json!({"method": "events.createBatch", "input": input})).unwrap()
+    };
+    let completed = |id: &str| event("step_completed", id, json!({"result": "ZGV2bFsxXQ=="}));
+    let created = |id: &str| {
+        event(
+            "step_created",
+            id,
+            json!({"stepName": "charge", "input": "ZGV2bFtbMV0sMTAwXQ=="}),
+        )
+    };
+
+    // Out of band, a refused event refuses only the later events of its
+    // correlation ID.
+    let written = ok(world.call(
+        Timestamp(T0),
+        batch(
+            false,
+            vec![completed("step_1"), completed("step_1"), created("step_2")],
+        ),
+    ));
+    let results = written["results"].as_array().unwrap();
+    assert!(results[0]["err"].is_object());
+    assert_eq!(results[1]["err"]["sentinel"], "batch-earlier-item-failed");
+    assert!(results[2]["ok"].is_object());
+
+    // In band, a refused outcome refuses every later event.
+    let written = ok(world.call(
+        Timestamp(T0),
+        batch(true, vec![completed("step_3"), created("step_4")]),
+    ));
+    let results = written["results"].as_array().unwrap();
+    assert!(results[0]["err"].is_object());
+    assert_eq!(
+        results[1]["err"]["sentinel"],
+        "batch-earlier-position-failed"
+    );
+    assert_eq!(written["allocated"], 0);
+}
+
+#[test]
 fn a_rate_limit_reserves_slots_a_period_apart() {
     let dir = data_dir("rates");
     let mut world = open(&dir, None);

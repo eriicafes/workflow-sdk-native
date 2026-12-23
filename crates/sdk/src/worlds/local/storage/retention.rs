@@ -7,13 +7,9 @@
 //! wrote: deleting the data saves on Data Retained, not on Data Written, and
 //! world-local's usage reads the saved sizes of a purged run.
 
+use super::store::{StoreResult, decode_entity, decode_hook, encode_entity, encode_hook};
 use rusqlite::{Connection, params};
 use serde_json::Value;
-use workflow_native_protocol::entities::Run;
-use workflow_native_protocol::time::Timestamp;
-
-use super::attributes::purges_on_finish;
-use super::store::{StoreResult, decode_entity, decode_hook, encode_entity, encode_hook};
 
 /// The fields of an event's data that hold its payloads, by event type.
 pub(crate) fn payload_fields(event_type: &str) -> &'static [&'static str] {
@@ -26,27 +22,6 @@ pub(crate) fn payload_fields(event_type: &str) -> &'static [&'static str] {
         "hook_received" => &["payload"],
         _ => &[],
     }
-}
-
-/// `ranPurge`: whether a run's data was deleted: it ended with zero
-/// retention, or its retention ran out.
-pub(crate) fn ran_purge(run: &Run, now: Timestamp) -> bool {
-    if !run.status.is_terminal() {
-        return false;
-    }
-    purges_on_finish(&run.attributes) || run.expired_at.is_some_and(|at| at <= now)
-}
-
-/// `withRunPayloadsPurged`: a terminal run without its own payloads.
-pub(crate) fn run_without_payloads(mut run: Run, purged_at: Timestamp) -> Run {
-    run.input = None;
-    run.output = None;
-    run.error = None;
-    if let Some(start_hook) = &mut run.start_hook {
-        start_hook.metadata = None;
-    }
-    run.expired_at = Some(purged_at);
-    run
 }
 
 /// `purgeRunData`: saves the sizes of what the run wrote, then deletes the

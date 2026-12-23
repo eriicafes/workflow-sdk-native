@@ -156,7 +156,7 @@ fn chunk_frames(chunks: &[StreamChunk]) -> Vec<Frame> {
                 ("index", int(run[0].index as i64)),
                 ("numChunks", int(run.len() as i64)),
             ]),
-            body: join_chunks(run.iter().map(|chunk| chunk.data.0.as_slice())),
+            body: join_chunks(run.iter().map(|chunk| chunk.data.as_bytes())),
         });
         start = end;
     }

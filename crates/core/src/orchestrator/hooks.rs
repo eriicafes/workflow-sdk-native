@@ -258,12 +258,12 @@ impl OrchestratorDelivery {
                 }
                 let payload = match &data.payload {
                     Some(payload) => match envelope::open(&payload.0, self.keys.as_ref()) {
-                        Ok(text) => EncodedValue(text),
+                        Ok(text) => EncodedValue::from(text),
                         Err(error) => {
                             return Err(retry(format!("hook {}'s payload: {error}", hook_id.0)));
                         }
                     },
-                    None => EncodedValue(b"[-1]".to_vec()),
+                    None => EncodedValue::from(&b"[-1]"[..]),
                 };
                 Some(Job::HookReceived {
                     at: event.created_at,

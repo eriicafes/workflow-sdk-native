@@ -48,7 +48,7 @@ fn step_message_encodes_as_cbor_x() {
         step_id: Some(StepId("step_1".into())),
         step_name: "add".into(),
         step_input: Some(StepDispatchInput {
-            input: Bytes(vec![1, 2, 3]),
+            input: Bytes::from(vec![1, 2, 3]),
         }),
         run_context: Some(RunDispatchContext {
             deployment_id: "dpl_1".into(),
@@ -88,7 +88,7 @@ fn first_message_encodes_as_cbor_x() {
             hop_at_ms: Some(Timestamp(1_742_980_000_000)),
         }),
         run_input: Some(RunInput {
-            input: Bytes(vec![100, 101]),
+            input: Bytes::from(vec![100, 101]),
             deployment_id: "dpl_1".into(),
             workflow_name: "sum".into(),
             spec_version: 9,
@@ -96,7 +96,7 @@ fn first_message_encodes_as_cbor_x() {
                 token: "tok".into(),
                 hook_id: None,
                 token_retention_until: Some(Timestamp(1_742_984_105_000)),
-                metadata: Some(Bytes(vec![9])),
+                metadata: Some(Bytes::from(vec![9])),
             }),
             ..RunInput::default()
         }),
