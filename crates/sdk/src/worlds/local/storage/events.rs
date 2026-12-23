@@ -171,6 +171,8 @@ fn read(store: &Store<'_>, read: &RulesRead) -> StoreResult<RulesRecord> {
         RulesRead::RateKey { key } => store
             .get_rate_key(key)?
             .map(|state| RulesRecord::RateKey { state }),
+        // The Local World runs no lock ticks, so it names none.
+        RulesRead::LockTick { .. } => None,
     };
     Ok(record.unwrap_or(RulesRecord::None))
 }

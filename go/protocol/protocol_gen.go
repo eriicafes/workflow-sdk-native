@@ -2637,6 +2637,15 @@ type LockTickPayload struct {
 	DeploymentID string `cbor:"deploymentId"`
 }
 
+// LockTickRecord is the lock key a lock tick serves, as the World recorded it when it named
+// the tick.
+type LockTickRecord struct {
+	// The key.
+	Key string `cbor:"key"`
+	// The tag the key is partitioned by, empty for none.
+	Tag string `cbor:"tag,omitempty"`
+}
+
 // LockTickRef is a lock tick a World names.
 type LockTickRef struct {
 	// The tick, chosen by the World.
@@ -3055,6 +3064,13 @@ type RulesCall struct {
 	// `events.createBatch`: events in order, each decided against the
 	// writes of those before it.
 	EventsCreateBatch *RulesCallEventsCreateBatch `cbor:"-"`
+	// `locks.tick`: the housekeeping of the tick's lock key, answered with
+	// a `lockTick` result.
+	LocksTick *RulesCallLocksTick `cbor:"-"`
+	// `runs.reclaim`: continues the release of an ended run whose end left
+	// records to release (a decision's `reclaimPending`). Answered with
+	// `done`.
+	RunsReclaim *RulesCallRunsReclaim `cbor:"-"`
 }
 
 // MarshalCBOR writes the variant that is set, with its method.
@@ -3070,6 +3086,16 @@ func (u RulesCall) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"method"`
 			*RulesCallEventsCreateBatch
 		}{"events.createBatch", u.EventsCreateBatch})
+	case u.LocksTick != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*RulesCallLocksTick
+		}{"locks.tick", u.LocksTick})
+	case u.RunsReclaim != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"method"`
+			*RulesCallRunsReclaim
+		}{"runs.reclaim", u.RunsReclaim})
 	}
 	return nil, errNoVariant("RulesCall")
 }
@@ -3088,6 +3114,12 @@ func (u *RulesCall) UnmarshalCBOR(data []byte) error {
 	case "events.createBatch":
 		u.EventsCreateBatch = new(RulesCallEventsCreateBatch)
 		return decoding.Unmarshal(data, u.EventsCreateBatch)
+	case "locks.tick":
+		u.LocksTick = new(RulesCallLocksTick)
+		return decoding.Unmarshal(data, u.LocksTick)
+	case "runs.reclaim":
+		u.RunsReclaim = new(RulesCallRunsReclaim)
+		return decoding.Unmarshal(data, u.RunsReclaim)
 	}
 	return errUnknownVariant("RulesCall", tag)
 }
@@ -3100,6 +3132,14 @@ type RulesCallEventsCreateBatch struct {
 	Input EventsCreateBatchInput `cbor:"input"`
 }
 
+type RulesCallLocksTick struct {
+	Input LockTickParams `cbor:"input"`
+}
+
+type RulesCallRunsReclaim struct {
+	Input RunsReclaimParams `cbor:"input"`
+}
+
 // RulesDecision is what a call decided.
 type RulesDecision struct {
 	// The call's refusal, answered instead of `result`. The events and
@@ -3108,6 +3148,15 @@ type RulesDecision struct {
 	// The events to append, in order, each with its event ID: the next
 	// slots of its run's log.
 	Events []Event `cbor:"events,omitempty"`
+	// With `runs.reclaim`: the waiting lock calls its release handed slots
+	// to. The World wakes their runs, as it would a lock write's handoffs,
+	// for instance by adding them to the answer of the call that ended the
+	// run.
+	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
+	// A run this decision ended, or continued the release of, that still
+	// holds records to release: once the decision commits, the World calls
+	// `runs.reclaim` for it, and again while that call's decision names it.
+	ReclaimPending *RunID `cbor:"reclaimPending,omitempty"`
 	// The call's answer: an `event` for `events.create`, an `eventBatch`
 	// for `events.createBatch`. `None` when `error` is set.
 	Result *WorldResult `cbor:"result,omitempty"`
@@ -3122,6 +3171,20 @@ type RulesLimits struct {
 	// The longest a hook's token is kept past its run, in days. Read from
 	// an integer or a float.
 	HookRetentionDays float64 `cbor:"hookRetentionDays"`
+	// The most concurrency a lock call may ask for. A call asking for more
+	// fails with `lock_failed` reason `concurrency_too_high`, carrying
+	// `maxConcurrency`. `None` for no maximum.
+	MaxLockConcurrency *uint64 `cbor:"maxLockConcurrency,omitempty"`
+	// The most calls that may wait on one lock key. A call that would wait
+	// beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+	// the Workflow SDK's 100,000.
+	MaxLockWaiters *uint64 `cbor:"maxLockWaiters,omitempty"`
+	// The most record writes the release of an ended run adds to one
+	// decision: its lock calls closed with their keys' states, and its
+	// hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
+	// and the decision names the run in `reclaimPending`. `None` releases
+	// everything with the run's end.
+	MaxRunEndRecords *uint32 `cbor:"maxRunEndRecords,omitempty"`
 }
 
 // RulesNext is what the machine needs next.
@@ -3225,6 +3288,9 @@ type RulesRead struct {
 	// A rate limit key's state, in the World's tag:
 	// RulesRecord::RateKey.
 	RateKey *RulesReadRateKey `cbor:"-"`
+	// The lock key a lock tick the World named serves:
+	// RulesRecord::LockTick.
+	LockTick *RulesReadLockTick `cbor:"-"`
 }
 
 // MarshalCBOR writes the variant that is set, with its type.
@@ -3325,6 +3391,11 @@ func (u RulesRead) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*RulesReadRateKey
 		}{"rateKey", u.RateKey})
+	case u.LockTick != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesReadLockTick
+		}{"lockTick", u.LockTick})
 	}
 	return nil, errNoVariant("RulesRead")
 }
@@ -3394,6 +3465,9 @@ func (u *RulesRead) UnmarshalCBOR(data []byte) error {
 	case "rateKey":
 		u.RateKey = new(RulesReadRateKey)
 		return decoding.Unmarshal(data, u.RateKey)
+	case "lockTick":
+		u.LockTick = new(RulesReadLockTick)
+		return decoding.Unmarshal(data, u.LockTick)
 	}
 	return errUnknownVariant("RulesRead", tag)
 }
@@ -3517,6 +3591,11 @@ type RulesReadRateKey struct {
 	Key string `cbor:"key"`
 }
 
+type RulesReadLockTick struct {
+	// The tick's ID.
+	ID string `cbor:"id"`
+}
+
 // RulesRecord is a record the World answers a read with.
 type RulesRecord struct {
 	// The World holds no such record.
@@ -3553,6 +3632,8 @@ type RulesRecord struct {
 	LockCalls *RulesRecordLockCalls `cbor:"-"`
 	// A rate limit key's state.
 	RateKey *RulesRecordRateKey `cbor:"-"`
+	// The lock key a lock tick serves.
+	LockTick *RulesRecordLockTick `cbor:"-"`
 }
 
 // MarshalCBOR writes the variant that is set, with its type.
@@ -3643,6 +3724,11 @@ func (u RulesRecord) MarshalCBOR() ([]byte, error) {
 			Tag string `cbor:"type"`
 			*RulesRecordRateKey
 		}{"rateKey", u.RateKey})
+	case u.LockTick != nil:
+		return encoding.Marshal(struct {
+			Tag string `cbor:"type"`
+			*RulesRecordLockTick
+		}{"lockTick", u.LockTick})
 	}
 	return nil, errNoVariant("RulesRecord")
 }
@@ -3706,6 +3792,9 @@ func (u *RulesRecord) UnmarshalCBOR(data []byte) error {
 	case "rateKey":
 		u.RateKey = new(RulesRecordRateKey)
 		return decoding.Unmarshal(data, u.RateKey)
+	case "lockTick":
+		u.LockTick = new(RulesRecordLockTick)
+		return decoding.Unmarshal(data, u.LockTick)
 	}
 	return errUnknownVariant("RulesRecord", tag)
 }
@@ -3791,6 +3880,11 @@ type RulesRecordLockCalls struct {
 type RulesRecordRateKey struct {
 	// The state.
 	State RateKeyState `cbor:"state"`
+}
+
+type RulesRecordLockTick struct {
+	// The tick.
+	Tick LockTickRecord `cbor:"tick"`
 }
 
 // RulesStart is starts a rules machine for one World call.
@@ -4295,6 +4389,12 @@ type RunsListInput struct {
 	Status []Status `cbor:"status,omitempty"`
 	// Lists only runs of this workflow.
 	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// RunsReclaimParams is the input of `runs.reclaim`.
+type RunsReclaimParams struct {
+	// The ended run.
+	RunID RunID `cbor:"runId"`
 }
 
 // RunsSetAttributesInput is the arguments of `runs.setAttributes`.
@@ -5260,7 +5360,9 @@ var FieldKinds = map[string]map[string]string{
 	"Registry":                                     {"steps": "array:object:RegisteredStep"},
 	"RulesCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"RulesCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
-	"RulesDecision":                                {"error": "object:WorldError", "events": "array:object:Event"},
+	"RulesCallLocksTick":                           {"input": "object:LockTickParams"},
+	"RulesCallRunsReclaim":                         {"input": "object:RunsReclaimParams"},
+	"RulesDecision":                                {"error": "object:WorldError", "events": "array:object:Event", "lockHandoffs": "array:object:LockHandoff"},
 	"RulesNextDone":                                {"decision": "object:RulesDecision"},
 	"RulesRecordDisposal":                          {"disposal": "object:HookDisposal"},
 	"RulesRecordEvent":                             {"event": "object:Event"},
@@ -5270,6 +5372,7 @@ var FieldKinds = map[string]map[string]string{
 	"RulesRecordLockCall":                          {"call": "object:LockCallRecord"},
 	"RulesRecordLockCalls":                         {"calls": "array:object:LockCallRecord"},
 	"RulesRecordLockKey":                           {"state": "object:LockKeyState"},
+	"RulesRecordLockTick":                          {"tick": "object:LockTickRecord"},
 	"RulesRecordRateKey":                           {"state": "object:RateKeyState"},
 	"RulesRecordResume":                            {"resume": "object:HookResume"},
 	"RulesRecordRun":                               {"record": "object:RunRecord"},

@@ -5,7 +5,8 @@
 //! and otherwise from the records the World answered. A record the World
 //! has not answered yet stops the decision with [`Fail::Need`]; the machine
 //! asks for it and decides again from the start, so a decision reads each
-//! record once.
+//! record once. A decision that knows several records it needs asks for
+//! them together ([`Tx::need`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,16 +14,16 @@ use crate::protocol::entities::{Hook, Run, Step, Wait};
 use crate::protocol::event::{Event, EventType};
 use crate::protocol::ids::{EventId, HookId, RunId, StepId};
 use crate::protocol::rules::{
-    HookDisposal, HookResume, LockCallRecord, LockKeyState, RateKeyState, RulesLimits, RulesRead,
-    RulesRecord, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
+    HookDisposal, HookResume, LockCallRecord, LockKeyState, LockTickRecord, RateKeyState,
+    RulesLimits, RulesRead, RulesRecord, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::WorldError;
 
 /// Why a decision stopped.
 pub(crate) enum Fail {
-    /// It needs a record the World has not answered.
-    Need(RulesRead),
+    /// It needs records the World has not answered.
+    Need(Vec<RulesRead>),
     /// The call is refused: nothing it wrote commits.
     Refuse(WorldError),
     /// The call is refused after recording the refusal: what it wrote
@@ -196,7 +197,41 @@ impl<'a> Tx<'a> {
     }
 
     fn read(&self, read: RulesRead) -> Result<&'a RulesRecord> {
-        self.cache.get(&read).ok_or(Fail::Need(read))
+        match self.cache.get(&read) {
+            Some(record) => Ok(record),
+            None => Err(Fail::Need(vec![read])),
+        }
+    }
+
+    /// Asks for every record of `reads` the World has not answered yet, in
+    /// one round.
+    pub(crate) fn need(&self, reads: impl IntoIterator<Item = RulesRead>) -> Result<()> {
+        let mut missing: Vec<RulesRead> = Vec::new();
+        for read in reads {
+            if !self.cache.contains_key(&read) && !missing.contains(&read) {
+                missing.push(read);
+            }
+        }
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(Fail::Need(missing))
+        }
+    }
+
+    /// How many records the decision has written so far.
+    pub(crate) fn written(&self) -> usize {
+        self.overlay.order.len()
+    }
+
+    /// The decision's writes so far, to go back to with [`Tx::restore`].
+    pub(crate) fn snapshot(&self) -> Overlay {
+        self.overlay.clone()
+    }
+
+    /// Drops the writes made since `snapshot`.
+    pub(crate) fn restore(&mut self, snapshot: Overlay) {
+        self.overlay = snapshot;
     }
 
     // ---------------------------------------------------------------- runs
@@ -749,6 +784,14 @@ impl<'a> Tx<'a> {
         let key = (call.run_id.0.clone(), call.correlation_id.clone());
         self.overlay.lock_calls.insert(key.clone(), call);
         self.overlay.touch(Dirty::LockCall(key.0, key.1));
+    }
+
+    /// The lock key a lock tick serves, if the World named the tick.
+    pub(crate) fn get_lock_tick(&self, id: &str) -> Result<Option<LockTickRecord>> {
+        Ok(match self.read(RulesRead::LockTick { id: id.into() })? {
+            RulesRecord::LockTick { tick } => Some(tick.clone()),
+            _ => None,
+        })
     }
 
     // ---------------------------------------------------------- retention

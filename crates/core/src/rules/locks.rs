@@ -4,7 +4,8 @@
 //! Each key's [`LockKeyState`] holds its open calls: held, granted a slot
 //! the call has not claimed yet, and queued. A decision reads the state,
 //! changes it and reports the slots it handed to queued calls and the calls
-//! it ended.
+//! it ended. A lock tick ([`decide_tick`]) is a decision of no call: the
+//! key's housekeeping alone.
 
 use crate::protocol::event::EventKind;
 use crate::protocol::event::{LockAcquiredData, LockCreatedData, LockFailedData};
@@ -23,8 +24,8 @@ const RESERVED_KEY_PREFIX: &str = "$";
 /// A lease's bounds.
 const MIN_LOCK_LEASE_MS: u64 = 60_000;
 const MAX_LOCK_LEASE_MS: u64 = 24 * 60 * 60_000;
-/// The most calls a key queues.
-const MAX_LOCK_WAITERS: usize = 100_000;
+/// The most calls a key queues, unless the World sets another.
+pub const MAX_LOCK_WAITERS: u64 = 100_000;
 /// How long a granted call has to claim its slot before it may lose it.
 const LOCK_GRANT_GRACE_MS: i64 = 60_000;
 /// The backstop of a call near the head of its queue.
@@ -35,6 +36,10 @@ const LOCK_RETRY_SLACK_MS: i64 = 5_000;
 const LOCK_BACKSTOP_MS: i64 = 5 * 60_000;
 const LOCK_BACKSTOP_SPREAD: i64 = 1_000;
 const LOCK_MAX_BACKSTOP_MS: i64 = 60 * 60_000;
+/// The longest a lock tick waits before it runs again while calls wait.
+const LOCK_TICK_HEARTBEAT_MS: i64 = LOCK_NEAR_HEAD_BACKSTOP_MS;
+/// The longest lock tick ID.
+const MAX_LOCK_TICK_ID_LEN: usize = 256;
 /// JavaScript's largest safe integer.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -152,6 +157,7 @@ pub fn decide_acquire(
     state: &LockKeyState,
     request: AcquireRequest<'_>,
     now_ms: i64,
+    max_waiters: u64,
 ) -> Decision<CallState> {
     let mut draft = Draft::new(state, now_ms);
     let id = entry_id(request.run_id, request.correlation_id);
@@ -195,7 +201,7 @@ pub fn decide_acquire(
         let result = draft.state_of(&id);
         return draft.decision(result);
     }
-    if draft.queue().len() >= MAX_LOCK_WAITERS {
+    if draft.queue().len() as u64 >= max_waiters {
         return draft.decision(CallState::WaitlistFull);
     }
     draft.state.entries.insert(id.clone(), entry);
@@ -274,6 +280,74 @@ pub fn decide_close(
     }
     housekeep(&mut draft, None);
     draft.decision(())
+}
+
+/// A lock tick's decision: the key's housekeeping, after closing the calls
+/// in `ended`, whose runs have ended, as reclaimed.
+pub fn decide_tick(state: &LockKeyState, ended: &[(String, String)], now_ms: i64) -> Decision<()> {
+    let mut draft = Draft::new(state, now_ms);
+    for (run_id, correlation_id) in ended {
+        draft.close(&entry_id(run_id, correlation_id), ClosedReason::Reclaimed);
+    }
+    housekeep(&mut draft, None);
+    draft.decision(())
+}
+
+/// Whether calls of a deployment wait on a key: queued, or granted a slot
+/// they have not claimed.
+pub fn has_waiters(state: &LockKeyState, deployment_id: &str) -> bool {
+    state.entries.iter().any(|entry| {
+        entry.status != EntryStatus::Held
+            && entry.wake.deployment_id.as_deref().unwrap_or("") == deployment_id
+    })
+}
+
+/// Whether a key has calls in its queue.
+pub fn has_queue(state: &LockKeyState) -> bool {
+    state
+        .entries
+        .iter()
+        .any(|entry| entry.status == EntryStatus::Queued)
+}
+
+/// When a key's state next changes without a write: the first lease to run
+/// out or grant to lapse, within a near-head backstop of `now_ms`, and
+/// never before it.
+pub fn next_tick_at(state: &LockKeyState, now_ms: i64) -> i64 {
+    let mut next = now_ms + LOCK_TICK_HEARTBEAT_MS;
+    for entry in &state.entries {
+        let due = match entry.status {
+            EntryStatus::Held => entry.lease_expires_at_ms,
+            EntryStatus::Granted => entry
+                .granted_at_ms
+                .map(|granted_at| grant_lapses_at(entry, granted_at)),
+            EntryStatus::Queued => None,
+        };
+        if let Some(due) = due {
+            next = next.min(due);
+        }
+    }
+    next.max(now_ms)
+}
+
+/// Whether a lock tick ID is one the runtime may put in a queue key:
+/// `[A-Za-z0-9:_-]{1,256}`, as `isLockTickId` checks.
+pub fn valid_tick_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_LOCK_TICK_ID_LEN
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'-'))
+}
+
+/// The `lock_failed` of a call asking for more concurrency than the World
+/// accepts.
+pub fn concurrency_too_high(call: &LockCall, max_concurrency: u64) -> EventKind {
+    let mut kind = failed(call, "concurrency_too_high");
+    if let EventKind::LockFailed(data) = &mut kind {
+        data.max_concurrency = Some(max_concurrency);
+    }
+    kind
 }
 
 /// `lockStateEventData`: the event a call's state commits.
@@ -556,6 +630,16 @@ fn grace_ran_out(entry: &LockEntry, now_ms: i64) -> bool {
     comes_by + LOCK_RETRY_SLACK_MS <= now_ms
 }
 
+/// The first instant [`grace_ran_out`] holds for a call granted at
+/// `granted_at`.
+fn grant_lapses_at(entry: &LockEntry, granted_at: i64) -> i64 {
+    let comes_by = entry
+        .retry_at_ms
+        .unwrap_or(i64::MAX)
+        .min(granted_at + LOCK_NEAR_HEAD_BACKSTOP_MS);
+    (comes_by + LOCK_RETRY_SLACK_MS).max(granted_at + LOCK_GRANT_GRACE_MS)
+}
+
 /// `lockBackstopMs`: how long a queued call waits before it asks again.
 fn backstop_ms(position: i64, concurrency: i64) -> i64 {
     if position < 2 * concurrency.max(1) {
@@ -659,7 +743,12 @@ mod tests {
 
     #[test]
     fn a_free_key_holds_at_once_and_a_full_one_queues() {
-        let first = decide_acquire(&LockKeyState::default(), request("wrun_a", 1), 1_000);
+        let first = decide_acquire(
+            &LockKeyState::default(),
+            request("wrun_a", 1),
+            1_000,
+            MAX_LOCK_WAITERS,
+        );
         assert!(matches!(
             first.result,
             CallState::Held {
@@ -667,7 +756,7 @@ mod tests {
                 ..
             }
         ));
-        let second = decide_acquire(&first.state, request("wrun_b", 1), 2_000);
+        let second = decide_acquire(&first.state, request("wrun_b", 1), 2_000, MAX_LOCK_WAITERS);
         assert_eq!(
             second.result,
             // A second after the holder's lease ends, before the backstop.
@@ -679,8 +768,13 @@ mod tests {
 
     #[test]
     fn a_release_hands_the_slot_to_the_queue_head() {
-        let first = decide_acquire(&LockKeyState::default(), request("wrun_a", 1), 1_000);
-        let second = decide_acquire(&first.state, request("wrun_b", 1), 2_000);
+        let first = decide_acquire(
+            &LockKeyState::default(),
+            request("wrun_a", 1),
+            1_000,
+            MAX_LOCK_WAITERS,
+        );
+        let second = decide_acquire(&first.state, request("wrun_b", 1), 2_000, MAX_LOCK_WAITERS);
         let released = decide_release(
             &second.state,
             CallRef {
@@ -701,7 +795,12 @@ mod tests {
         assert_eq!(released.handoffs.len(), 1);
         assert_eq!(released.handoffs[0].run_id.0, "wrun_b");
         assert_eq!(released.handoffs[0].fencing_token, 2);
-        let claimed = decide_acquire(&released.state, request("wrun_b", 1), 4_000);
+        let claimed = decide_acquire(
+            &released.state,
+            request("wrun_b", 1),
+            4_000,
+            MAX_LOCK_WAITERS,
+        );
         assert!(matches!(
             claimed.result,
             CallState::Held {
@@ -714,8 +813,13 @@ mod tests {
 
     #[test]
     fn the_state_keeps_its_entry_order() {
-        let first = decide_acquire(&LockKeyState::default(), request("wrun_b", 2), 1_000);
-        let second = decide_acquire(&first.state, request("wrun_a", 2), 1_000);
+        let first = decide_acquire(
+            &LockKeyState::default(),
+            request("wrun_b", 2),
+            1_000,
+            MAX_LOCK_WAITERS,
+        );
+        let second = decide_acquire(&first.state, request("wrun_a", 2), 1_000, MAX_LOCK_WAITERS);
         let runs: Vec<&str> = second
             .state
             .entries
@@ -723,5 +827,56 @@ mod tests {
             .map(|entry| entry.run_id.0.as_str())
             .collect();
         assert_eq!(runs, ["wrun_b", "wrun_a"]);
+    }
+
+    #[test]
+    fn a_tick_is_next_due_when_a_grant_may_move_on() {
+        let first = decide_acquire(
+            &LockKeyState::default(),
+            request("wrun_a", 1),
+            1_000,
+            MAX_LOCK_WAITERS,
+        );
+        let second = decide_acquire(&first.state, request("wrun_b", 1), 2_000, MAX_LOCK_WAITERS);
+        let lease_end = 1_000 + MIN_LOCK_LEASE_MS as i64;
+        // The holder's lease ends before the heartbeat.
+        assert_eq!(next_tick_at(&second.state, 2_000), lease_end);
+        assert_eq!(
+            next_tick_at(&LockKeyState::default(), 2_000),
+            2_000 + LOCK_TICK_HEARTBEAT_MS
+        );
+        let expired = decide_tick(&second.state, &[], lease_end);
+        assert_eq!(expired.handoffs.len(), 1);
+        // b was told to come back a second after the lease, and its grant
+        // may move on once that and the slack have passed, after the grace.
+        let retry_at = lease_end + 1_000;
+        assert_eq!(
+            next_tick_at(&expired.state, lease_end),
+            (retry_at + LOCK_RETRY_SLACK_MS).max(lease_end + LOCK_GRANT_GRACE_MS)
+        );
+        assert!(has_waiters(&expired.state, ""));
+    }
+
+    #[test]
+    fn a_tick_closes_the_calls_of_ended_runs_first() {
+        let first = decide_acquire(
+            &LockKeyState::default(),
+            request("wrun_a", 1),
+            1_000,
+            MAX_LOCK_WAITERS,
+        );
+        let second = decide_acquire(&first.state, request("wrun_b", 1), 2_000, MAX_LOCK_WAITERS);
+        let ticked = decide_tick(&second.state, &[("wrun_a".into(), "lock_1".into())], 3_000);
+        assert_eq!(ticked.closed.len(), 1);
+        assert_eq!(ticked.closed[0].reason, ClosedReason::Reclaimed);
+        assert_eq!(ticked.handoffs[0].run_id.0, "wrun_b");
+    }
+
+    #[test]
+    fn tick_ids_are_queue_key_safe() {
+        assert!(valid_tick_id("lk:abc_DEF-123"));
+        assert!(!valid_tick_id(""));
+        assert!(!valid_tick_id("lk db"));
+        assert!(!valid_tick_id(&"a".repeat(257)));
     }
 }

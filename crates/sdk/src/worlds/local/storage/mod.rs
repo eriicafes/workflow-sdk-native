@@ -387,6 +387,9 @@ impl Storage {
             limits: RulesLimits {
                 max_events: self.limits.max_events,
                 hook_retention_days: self.limits.hook_retention_days,
+                max_lock_waiters: None,
+                max_lock_concurrency: None,
+                max_run_end_records: None,
             },
             tag: self.config.tag.clone(),
         };

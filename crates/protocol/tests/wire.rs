@@ -1191,6 +1191,26 @@ fn world_rules_round_trip() {
     }))
     .unwrap();
     round_trip(&batch);
+    let tick: RulesStart = serde_json::from_value(json!({
+        "call": {"method": "locks.tick", "input": {"id": "lk:db", "deploymentId": "dpl_1"}},
+        "now": 1_760_000_000_000_i64,
+        "limits": {
+            "maxEvents": 25_000, "hookRetentionDays": 30.0, "maxLockWaiters": 1000,
+            "maxLockConcurrency": 64, "maxRunEndRecords": 90
+        }
+    }))
+    .unwrap();
+    assert_eq!(tick.limits.max_lock_waiters, Some(1000));
+    assert_eq!(tick.limits.max_lock_concurrency, Some(64));
+    assert_eq!(tick.limits.max_run_end_records, Some(90));
+    round_trip(&tick);
+    let reclaim: RulesStart = serde_json::from_value(json!({
+        "call": {"method": "runs.reclaim", "input": {"runId": run_id}},
+        "now": 1_760_000_000_000_i64,
+        "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0, "maxRunEndRecords": 90}
+    }))
+    .unwrap();
+    round_trip(&reclaim);
     // An encoder may write a whole number of days as an integer.
     let limits: workflow_native_protocol::rules::RulesLimits =
         serde_json::from_value(json!({"maxEvents": 1, "hookRetentionDays": 30})).unwrap();
@@ -1215,7 +1235,8 @@ fn world_rules_round_trip() {
         {"type": "lockKey", "key": "k", "tag": ""},
         {"type": "lockCall", "runId": run_id, "correlationId": "lock_1"},
         {"type": "runLockCalls", "runId": run_id},
-        {"type": "rateKey", "key": "k"}
+        {"type": "rateKey", "key": "k"},
+        {"type": "lockTick", "id": "lk:db"}
     ]))
     .unwrap();
     round_trip(&RulesNext::Read { reads });
@@ -1237,7 +1258,8 @@ fn world_rules_round_trip() {
         {"type": "lockKey", "state": lock_key},
         {"type": "lockCall", "call": lock_call},
         {"type": "lockCalls", "calls": [lock_call]},
-        {"type": "rateKey", "state": {"tatUs": 1_760_000_000_000_000_i64}}
+        {"type": "rateKey", "state": {"tatUs": 1_760_000_000_000_000_i64}},
+        {"type": "lockTick", "tick": {"key": "db", "tag": "blue"}}
     ]))
     .unwrap();
     round_trip(&RulesAnswer { answers });
@@ -1273,8 +1295,33 @@ fn world_rules_round_trip() {
             }))
             .unwrap(),
         ),
+        ..RulesDecision::default()
     };
     round_trip(&RulesNext::Done {
         decision: Box::new(decision),
+    });
+    let tick: RulesDecision = serde_json::from_value(json!({
+        "writes": [{"type": "putLockKey", "key": "k", "tag": "", "state": lock_key}],
+        "result": {"lockTick": {
+            "lockHandoffs": [{"runId": "wrun_2", "correlationId": "lock_1", "fencingToken": 3,
+                "workflowName": "order", "deploymentId": "dpl_1"}],
+            "next": {"id": "lk:db", "at": 1_760_000_065_000_i64}
+        }},
+        "reclaimPending": run_id
+    }))
+    .unwrap();
+    round_trip(&RulesNext::Done {
+        decision: Box::new(tick),
+    });
+    let reclaimed: RulesDecision = serde_json::from_value(json!({
+        "writes": [{"type": "putLockCall", "call": lock_call}],
+        "result": "done",
+        "lockHandoffs": [{"runId": "wrun_2", "correlationId": "lock_1", "fencingToken": 3}],
+        "reclaimPending": run_id
+    }))
+    .unwrap();
+    assert_eq!(reclaimed.lock_handoffs.len(), 1);
+    round_trip(&RulesNext::Done {
+        decision: Box::new(reclaimed),
     });
 }

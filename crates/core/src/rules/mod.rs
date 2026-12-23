@@ -1,5 +1,6 @@
-//! The World rules: what a World decides when it answers `events.create`
-//! and `events.createBatch`.
+//! The World rules: what a World decides when it answers `events.create`,
+//! `events.createBatch` and `locks.tick`, and when it continues the release
+//! of an ended run (`runs.reclaim`).
 //!
 //! A [`Rules`] machine decides one call. It asks the World for the records
 //! it checks the call against ([`RulesNext::Read`]), and once it has them
@@ -19,6 +20,7 @@ mod create;
 pub mod errors;
 mod locks;
 mod rates;
+mod tick;
 mod tx;
 mod ulid;
 
@@ -30,9 +32,10 @@ use crate::protocol::event::{EventKind, EventType, JsonValue, NewEvent};
 use crate::protocol::ids::{HookId, RunId, StepId};
 use crate::protocol::rules::{
     RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart,
+    RunsReclaimParams,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::world::{EventBatchResult, WorldError, WorldResult};
+use crate::protocol::world::{EventBatchResult, LockTickParams, WorldError, WorldResult};
 
 use self::create::{Params, create};
 use self::tx::{Fail, Overlay, Tx};
@@ -83,6 +86,8 @@ struct Batch {
     /// Whether an in-band outcome was refused, which refuses every later
     /// event.
     barrier: bool,
+    /// Whether an event ended the run with records left to release.
+    reclaim_pending: bool,
 }
 
 impl Rules {
@@ -139,6 +144,8 @@ impl Rules {
         self.next = match self.start.call.clone() {
             RulesCall::EventsCreate(input) => self.decide_create(*input),
             RulesCall::EventsCreateBatch(input) => self.decide_batch(input),
+            RulesCall::LocksTick(input) => self.decide_tick(input),
+            RulesCall::RunsReclaim(input) => self.decide_reclaim(input),
         };
         if first && let RulesNext::Read { reads } = &mut self.next {
             for read in prefetch(&self.start.call) {
@@ -172,12 +179,17 @@ impl Rules {
         match create(&mut tx, &input.run_id.0, input.event, &params) {
             Ok(created) => {
                 let overlay = tx.into_overlay();
-                match created.into_result(&input.run_id.0) {
+                let pending = created.reclaim_pending.then(|| input.run_id.clone());
+                let mut next = match created.into_result(&input.run_id.0) {
                     Ok(result) => done(overlay, Some(WorldResult::Event(Box::new(result))), None),
                     Err(error) => done(overlay, None, Some(error)),
+                };
+                if let RulesNext::Done { decision } = &mut next {
+                    decision.reclaim_pending = pending;
                 }
+                next
             }
-            Err(Fail::Need(read)) => RulesNext::Read { reads: vec![read] },
+            Err(Fail::Need(reads)) => RulesNext::Read { reads },
             Err(Fail::Refuse(error)) => done(Overlay::default(), None, Some(error)),
             Err(Fail::Recorded(error)) => done(tx.into_overlay(), None, Some(error)),
         }
@@ -192,7 +204,7 @@ impl Rules {
             let mut tx = self.tx(Overlay::default());
             match create::check_fence(&mut tx, run_id, input.expected_seq_in_band) {
                 Ok(()) => {}
-                Err(Fail::Need(read)) => return RulesNext::Read { reads: vec![read] },
+                Err(Fail::Need(reads)) => return RulesNext::Read { reads },
                 Err(Fail::Refuse(error) | Fail::Recorded(error)) => {
                     return done(Overlay::default(), None, Some(error));
                 }
@@ -236,9 +248,10 @@ impl Rules {
             let result = match outcome {
                 Ok(created) => {
                     self.batch.overlay = tx.into_overlay();
+                    self.batch.reclaim_pending |= created.reclaim_pending;
                     created.into_result(run_id)
                 }
-                Err(Fail::Need(read)) => return RulesNext::Read { reads: vec![read] },
+                Err(Fail::Need(reads)) => return RulesNext::Read { reads },
                 Err(Fail::Refuse(error)) => Err(error),
                 Err(Fail::Recorded(error)) => {
                     self.batch.overlay = tx.into_overlay();
@@ -274,7 +287,7 @@ impl Rules {
             (Some(asked_for), Some(first)) if asked_for >= 1 && first > asked_for + 1 => {
                 match tx.events_between(run_id, asked_for, first) {
                     Ok(events) => events,
-                    Err(Fail::Need(read)) => return RulesNext::Read { reads: vec![read] },
+                    Err(Fail::Need(reads)) => return RulesNext::Read { reads },
                     Err(Fail::Refuse(error) | Fail::Recorded(error)) => {
                         return done(Overlay::default(), None, Some(error));
                     }
@@ -288,11 +301,57 @@ impl Rules {
             has_more: false,
             allocated: input.in_band.then_some(self.batch.allocated),
         };
-        done(
+        let mut next = done(
             tx.into_overlay(),
             Some(WorldResult::EventBatch(result)),
             None,
-        )
+        );
+        if let RulesNext::Done { decision } = &mut next
+            && self.batch.reclaim_pending
+        {
+            decision.reclaim_pending = Some(input.run_id.clone());
+        }
+        next
+    }
+
+    /// Decides a lock tick: the housekeeping of the tick's key.
+    fn decide_tick(&self, input: LockTickParams) -> RulesNext {
+        if !locks::valid_tick_id(&input.id) {
+            return done(
+                Overlay::default(),
+                None,
+                Some(errors::world_error(
+                    400,
+                    "",
+                    format!("Lock tick ID {:?} is malformed", input.id),
+                )),
+            );
+        }
+        let mut tx = self.tx(Overlay::default());
+        match tick::decide(&mut tx, &input) {
+            Ok(result) => done(tx.into_overlay(), Some(WorldResult::LockTick(result)), None),
+            Err(Fail::Need(reads)) => RulesNext::Read { reads },
+            Err(Fail::Refuse(error)) => done(Overlay::default(), None, Some(error)),
+            Err(Fail::Recorded(error)) => done(tx.into_overlay(), None, Some(error)),
+        }
+    }
+
+    /// Decides the next part of an ended run's release.
+    fn decide_reclaim(&self, input: RunsReclaimParams) -> RulesNext {
+        let mut tx = self.tx(Overlay::default());
+        match create::reclaim(&mut tx, &input.run_id.0) {
+            Ok((handoffs, pending)) => {
+                let mut next = done(tx.into_overlay(), Some(WorldResult::Done), None);
+                if let RulesNext::Done { decision } = &mut next {
+                    decision.lock_handoffs = handoffs;
+                    decision.reclaim_pending = pending.then_some(input.run_id);
+                }
+                next
+            }
+            Err(Fail::Need(reads)) => RulesNext::Read { reads },
+            Err(Fail::Refuse(error)) => done(Overlay::default(), None, Some(error)),
+            Err(Fail::Recorded(error)) => done(tx.into_overlay(), None, Some(error)),
+        }
     }
 }
 
@@ -306,6 +365,7 @@ fn done(overlay: Overlay, result: Option<WorldResult>, error: Option<WorldError>
             writes,
             result: if error.is_some() { None } else { result },
             error,
+            ..RulesDecision::default()
         }),
     }
 }
@@ -325,11 +385,29 @@ fn is_batch_outcome(event_type: EventType) -> bool {
     )
 }
 
-/// The records a call's events name: their run, and the step, wait, hook
-/// or token each event is about. The decision of each event reads them
-/// unless it is refused first.
+/// The records a call names. For events: their run, and the step, wait,
+/// hook or token each event is about, which the decision of each event
+/// reads unless it is refused first. For a lock tick: the tick. For a
+/// reclaim: the run, its lock calls and its hooks.
 fn prefetch(call: &RulesCall) -> Vec<RulesRead> {
     let (run_id, events): (&RunId, Vec<(&NewEvent, Option<&str>)>) = match call {
+        RulesCall::LocksTick(input) => {
+            return vec![RulesRead::LockTick {
+                id: input.id.clone(),
+            }];
+        }
+        RulesCall::RunsReclaim(input) => {
+            let run_id = input.run_id.clone();
+            return vec![
+                RulesRead::Run {
+                    run_id: run_id.clone(),
+                },
+                RulesRead::RunLockCalls {
+                    run_id: run_id.clone(),
+                },
+                RulesRead::RunHooks { run_id },
+            ];
+        }
         RulesCall::EventsCreate(input) => (
             &input.run_id,
             vec![(&input.event, input.options.resume_id.as_deref())],
@@ -433,6 +511,7 @@ fn answers(read: &RulesRead, record: &RulesRecord) -> bool {
                 RulesRecord::LockCalls { .. }
             )
             | (RulesRead::RateKey { .. }, RulesRecord::RateKey { .. })
+            | (RulesRead::LockTick { .. }, RulesRecord::LockTick { .. })
     )
 }
 

@@ -5659,6 +5659,24 @@
       ],
       "type": "object"
     },
+    "LockTickRecord": {
+      "description": "The lock key a lock tick serves, as the World recorded it when it named\nthe tick.",
+      "properties": {
+        "key": {
+          "description": "The key.",
+          "type": "string"
+        },
+        "tag": {
+          "default": "",
+          "description": "The tag the key is partitioned by, empty for none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
     "LockTickRef": {
       "description": "A lock tick a World names.",
       "properties": {
@@ -7083,6 +7101,40 @@
             "input"
           ],
           "type": "object"
+        },
+        {
+          "description": "`locks.tick`: the housekeeping of the tick's lock key, answered with\na `lockTick` result.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/LockTickParams"
+            },
+            "method": {
+              "const": "locks.tick",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`runs.reclaim`: continues the release of an ended run whose end left\nrecords to release (a decision's `reclaimPending`). Answered with\n`done`.",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/RunsReclaimParams"
+            },
+            "method": {
+              "const": "runs.reclaim",
+              "type": "string"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -7106,6 +7158,24 @@
             "$ref": "#/$defs/Event"
           },
           "type": "array"
+        },
+        "lockHandoffs": {
+          "description": "With `runs.reclaim`: the waiting lock calls its release handed slots\nto. The World wakes their runs, as it would a lock write's handoffs,\nfor instance by adding them to the answer of the call that ended the\nrun.",
+          "items": {
+            "$ref": "#/$defs/LockHandoff"
+          },
+          "type": "array"
+        },
+        "reclaimPending": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A run this decision ended, or continued the release of, that still\nholds records to release: once the decision commits, the World calls\n`runs.reclaim` for it, and again while that call's decision names it."
         },
         "result": {
           "anyOf": [
@@ -7141,6 +7211,33 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "maxLockConcurrency": {
+          "description": "The most concurrency a lock call may ask for. A call asking for more\nfails with `lock_failed` reason `concurrency_too_high`, carrying\n`maxConcurrency`. `None` for no maximum.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxLockWaiters": {
+          "description": "The most calls that may wait on one lock key. A call that would wait\nbeyond it fails with `lock_failed` reason `waitlist_full`. `None` for\nthe Workflow SDK's 100,000.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxRunEndRecords": {
+          "description": "The most record writes the release of an ended run adds to one\ndecision: its lock calls closed with their keys' states, and its\nhooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,\nand the decision names the run in `reclaimPending`. `None` releases\neverything with the run's end.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7605,6 +7702,24 @@
             "key"
           ],
           "type": "object"
+        },
+        {
+          "description": "The lock key a lock tick the World named serves:\n[`RulesRecord::LockTick`].",
+          "properties": {
+            "id": {
+              "description": "The tick's ID.",
+              "type": "string"
+            },
+            "type": {
+              "const": "lockTick",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -7920,6 +8035,24 @@
           "required": [
             "type",
             "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The lock key a lock tick serves.",
+          "properties": {
+            "tick": {
+              "$ref": "#/$defs/LockTickRecord",
+              "description": "The tick."
+            },
+            "type": {
+              "const": "lockTick",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "tick"
           ],
           "type": "object"
         }
@@ -8847,6 +8980,19 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "RunsReclaimParams": {
+      "description": "The input of `runs.reclaim`.",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The ended run."
+        }
+      },
+      "required": [
+        "runId"
+      ],
       "type": "object"
     },
     "RunsSetAttributesInput": {

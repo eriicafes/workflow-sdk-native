@@ -1,6 +1,7 @@
 //! The World rules machine's messages: what a World asks the core to decide
-//! when it answers `events.create` and `events.createBatch`, the records the
-//! machine reads, and the decision it returns.
+//! when it answers `events.create`, `events.createBatch` and `locks.tick`,
+//! and when it continues the release of an ended run (`runs.reclaim`), the
+//! records the machine reads, and the decision it returns.
 //!
 //! A World starts a machine per call with [`RulesStart`], answers each
 //! [`RulesNext::Read`] with a [`RulesAnswer`], and commits the
@@ -13,7 +14,9 @@ use crate::entities::{Hook, HookForceClaim, Run, Step, Wait};
 use crate::event::{Event, EventType};
 use crate::ids::{HookId, RunId, StepId};
 use crate::time::Timestamp;
-use crate::world::{EventsCreateBatchInput, EventsCreateInput, WorldError, WorldResult};
+use crate::world::{
+    EventsCreateBatchInput, EventsCreateInput, LockHandoff, LockTickParams, WorldError, WorldResult,
+};
 
 /// Starts a rules machine for one World call.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +48,24 @@ pub enum RulesCall {
     /// writes of those before it.
     #[serde(rename = "events.createBatch")]
     EventsCreateBatch(EventsCreateBatchInput),
+    /// `locks.tick`: the housekeeping of the tick's lock key, answered with
+    /// a `lockTick` result.
+    #[serde(rename = "locks.tick")]
+    LocksTick(LockTickParams),
+    /// `runs.reclaim`: continues the release of an ended run whose end left
+    /// records to release (a decision's `reclaimPending`). Answered with
+    /// `done`.
+    #[serde(rename = "runs.reclaim")]
+    RunsReclaim(RunsReclaimParams),
+}
+
+/// The input of `runs.reclaim`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RunsReclaimParams {
+    /// The ended run.
+    pub run_id: RunId,
 }
 
 /// What a World is configured with.
@@ -58,6 +79,23 @@ pub struct RulesLimits {
     /// an integer or a float.
     #[serde(deserialize_with = "number")]
     pub hook_retention_days: f64,
+    /// The most calls that may wait on one lock key. A call that would wait
+    /// beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+    /// the Workflow SDK's 100,000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lock_waiters: Option<u64>,
+    /// The most concurrency a lock call may ask for. A call asking for more
+    /// fails with `lock_failed` reason `concurrency_too_high`, carrying
+    /// `maxConcurrency`. `None` for no maximum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_lock_concurrency: Option<u64>,
+    /// The most record writes the release of an ended run adds to one
+    /// decision: its lock calls closed with their keys' states, and its
+    /// hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
+    /// and the decision names the run in `reclaimPending`. `None` releases
+    /// everything with the run's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_run_end_records: Option<u32>,
 }
 
 /// What the machine needs next.
@@ -112,6 +150,17 @@ pub struct RulesDecision {
     /// writes still commit: they record the refusal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<WorldError>,
+    /// A run this decision ended, or continued the release of, that still
+    /// holds records to release: once the decision commits, the World calls
+    /// `runs.reclaim` for it, and again while that call's decision names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reclaim_pending: Option<RunId>,
+    /// With `runs.reclaim`: the waiting lock calls its release handed slots
+    /// to. The World wakes their runs, as it would a lock write's handoffs,
+    /// for instance by adding them to the answer of the call that ended the
+    /// run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lock_handoffs: Vec<LockHandoff>,
 }
 
 /// A record the machine reads, named by its key.
@@ -249,6 +298,12 @@ pub enum RulesRead {
         /// The key.
         key: String,
     },
+    /// The lock key a lock tick the World named serves:
+    /// [`RulesRecord::LockTick`].
+    LockTick {
+        /// The tick's ID.
+        id: String,
+    },
 }
 
 /// A record the World answers a read with.
@@ -341,6 +396,11 @@ pub enum RulesRecord {
     RateKey {
         /// The state.
         state: RateKeyState,
+    },
+    /// The lock key a lock tick serves.
+    LockTick {
+        /// The tick.
+        tick: LockTickRecord,
     },
 }
 
@@ -678,6 +738,19 @@ impl LockClosedReason {
             _ => return None,
         })
     }
+}
+
+/// The lock key a lock tick serves, as the World recorded it when it named
+/// the tick.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LockTickRecord {
+    /// The key.
+    pub key: String,
+    /// The tag the key is partitioned by, empty for none.
+    #[serde(default)]
+    pub tag: String,
 }
 
 /// A rate limit key's state.

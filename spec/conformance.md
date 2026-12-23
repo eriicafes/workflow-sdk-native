@@ -278,7 +278,9 @@ base64}`, `{"$json": value}` for bytes holding JSON text and `{"$time": RFC
   (`world-rules.md`) with an in-memory record store, which answers
   `runs.get`, `events.list` and `events.get` itself. It plays the World
   vectors up to the same calls the Rust SDK's Local World does, since the
-  rules are world-local's.
+  rules are world-local's. `crates/core/tests/world_rules_locks.rs` plays
+  what the vectors don't hold, with the same store: `locks.tick`, the
+  per-World limits and `runs.reclaim`.
 - **The protocol**: a test in `crates/protocol` decodes every World, World
   Local and World client vector and encodes it back.
 - **World implementations**: each SDK's Worlds run the vectors against

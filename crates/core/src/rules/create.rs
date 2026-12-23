@@ -65,6 +65,9 @@ pub(crate) struct Created {
     step_created: bool,
     max_events: Option<u32>,
     lock_handoffs: Vec<LockHandoff>,
+    /// Reports that the run this create ended still holds records to
+    /// release.
+    pub(crate) reclaim_pending: bool,
     /// The events the writer skipped over.
     events: Vec<Event>,
     has_more: bool,
@@ -175,6 +178,7 @@ fn create_in_transaction(
         .into());
     }
     let mut handoffs: Vec<LockHandoff> = Vec::new();
+    let mut reclaim_pending = false;
     let skips_run_validation = matches!(
         kind,
         EventKind::StepCompleted(_) | EventKind::StepRetrying(_)
@@ -610,8 +614,8 @@ fn create_in_transaction(
                 _ => next.status = Status::Cancelled,
             }
             result_run = Some(lifecycle(tx, run_id, next, &mut run_purged)?);
-            release_run_resources(tx, run_id)?;
-            reclaim_run_locks(tx, run_id, &mut handoffs)?;
+            tx.clear_waits(run_id);
+            reclaim_pending = release_ended_run(tx, run_id, &mut handoffs, false)?;
         }
         EventKind::AttrSet(data) => {
             let fresh = tx
@@ -886,6 +890,7 @@ fn create_in_transaction(
         wait,
         step_created: step_created_lazily,
         lock_handoffs: handoffs,
+        reclaim_pending,
         ..Created::default()
     })
 }
@@ -1090,24 +1095,6 @@ fn release_owner(tx: &mut Tx<'_>, token: &str, owner: &TokenOwner) -> Result<()>
     {
         tx.delete_hook(&owner.hook_id.0);
     }
-    Ok(())
-}
-
-/// A terminal run's hooks: each whose token is still retained stays until
-/// its retention ends; every other is deleted and its token released. Its
-/// waits go too.
-fn release_run_resources(tx: &mut Tx<'_>, run_id: &str) -> Result<()> {
-    for hook in tx.run_hooks(run_id)? {
-        if hook
-            .token_retention_until
-            .is_some_and(|until| until > tx.now)
-        {
-            continue;
-        }
-        tx.release_token(&hook.token, &hook.hook_id.0)?;
-        tx.delete_hook(&hook.hook_id.0);
-    }
-    tx.clear_waits(run_id);
     Ok(())
 }
 
@@ -1595,7 +1582,7 @@ fn on_lock_key<R>(
 }
 
 /// Keeps how lock calls ended. A call with no record is left without one.
-fn close_lock_calls(tx: &mut Tx<'_>, closed: &[ClosedCall]) -> Result<()> {
+pub(crate) fn close_lock_calls(tx: &mut Tx<'_>, closed: &[ClosedCall]) -> Result<()> {
     for call in closed {
         if let Some(mut record) = tx.get_lock_call(&call.run_id, &call.correlation_id)? {
             record.closed = Some(LockCallClosed {
@@ -1637,6 +1624,12 @@ fn decide_lock_created(
     };
     locks::validate_lock_call(&call, data.allow_reserved_key)
         .map_err(|message| errors::world_error(400, "", message))?;
+    if let Some(max_concurrency) = tx.limits.max_lock_concurrency
+        && call.concurrency > max_concurrency
+    {
+        // Refused in band, in place of the call, without touching its key.
+        return Ok(locks::concurrency_too_high(&call, max_concurrency));
+    }
     let run_id = run.run_id.0.as_str();
     let recorded = tx.get_lock_call(run_id, correlation_id)?;
     match &recorded {
@@ -1659,6 +1652,7 @@ fn decide_lock_created(
     }
     let closed = recorded.as_ref().and_then(closed_of);
     let now_ms = tx.now.0;
+    let max_waiters = max_lock_waiters(tx);
     let result = on_lock_key(tx, &call.key, None, handoffs, |state| {
         locks::decide_acquire(
             state,
@@ -1671,6 +1665,7 @@ fn decide_lock_created(
                 closed,
             },
             now_ms,
+            max_waiters,
         )
     })?;
     let mut kind = locks::event_of(&call, &result);
@@ -1742,6 +1737,7 @@ fn acquire_lock(
     }
     let now_ms = tx.now.0;
     let closed = closed_of(&recorded);
+    let max_waiters = max_lock_waiters(tx);
     let result = on_lock_key(tx, &recorded.key, Some(&recorded.tag), handoffs, |state| {
         locks::decide_acquire(
             state,
@@ -1754,6 +1750,7 @@ fn acquire_lock(
                 closed,
             },
             now_ms,
+            max_waiters,
         )
     })?;
     if let CallState::Queued { retry_at_ms } = result {
@@ -1829,33 +1826,137 @@ fn release_lock(
     }
 }
 
-/// A run that ended gives back every lock call it made; the slots this
-/// frees are handed on.
-fn reclaim_run_locks(tx: &mut Tx<'_>, run_id: &str, handoffs: &mut Vec<LockHandoff>) -> Result<()> {
-    let now_ms = tx.now.0;
-    let mut freed = Vec::new();
-    for call in tx.list_lock_calls(run_id)? {
-        let closed = closed_of(&call);
-        on_lock_key(tx, &call.key, Some(&call.tag), &mut freed, |state| {
-            locks::decide_close(
-                state,
-                CallRef {
-                    run_id,
-                    correlation_id: &call.correlation_id,
-                    closed,
-                },
-                LockClosedReason::Reclaimed,
-                now_ms,
-            )
-        })?;
+/// Releases what an ended run holds: closes its lock calls, handing the
+/// slots this frees on, then deletes its hooks and releases their tokens,
+/// except a hook whose token is still retained, which stays until its
+/// retention ends. Returns whether records are left to release.
+///
+/// With `maxRunEndRecords` the release adds at most that many record writes
+/// to the decision: a lock call or hook is released whole or not at all,
+/// and one that doesn't fit is left, with every one after it, to
+/// `runs.reclaim`. `at_least_one` releases the first even when it alone
+/// writes more, so each `runs.reclaim` makes progress. Without the limit,
+/// everything is released, closed lock calls included, whose keys' states
+/// are written again after their housekeeping.
+pub(crate) fn release_ended_run(
+    tx: &mut Tx<'_>,
+    run_id: &str,
+    handoffs: &mut Vec<LockHandoff>,
+    at_least_one: bool,
+) -> Result<bool> {
+    let limit = tx.limits.max_run_end_records.map(|limit| limit as usize);
+    let calls: Vec<LockCallRecord> = tx
+        .list_lock_calls(run_id)?
+        .into_iter()
+        .filter(|call| limit.is_none() || call.closed.is_none())
+        .collect();
+    let now = tx.now;
+    let hooks: Vec<Hook> = tx
+        .run_hooks(run_id)?
+        .into_iter()
+        .filter(|hook| hook.token_retention_until.is_none_or(|until| until <= now))
+        .collect();
+    let Some(limit) = limit else {
+        for call in &calls {
+            reclaim_lock_call(tx, run_id, call, handoffs)?;
+        }
+        for hook in &hooks {
+            release_hook(tx, hook)?;
+        }
+        return Ok(false);
+    };
+    let start = tx.written();
+    let parts = calls
+        .iter()
+        .map(Held::LockCall)
+        .chain(hooks.iter().map(Held::Hook));
+    for (released, part) in parts.enumerate() {
+        let before = tx.snapshot();
+        let handed = handoffs.len();
+        match part {
+            Held::LockCall(call) => reclaim_lock_call(tx, run_id, call, handoffs)?,
+            Held::Hook(hook) => release_hook(tx, hook)?,
+        }
+        if tx.written() - start > limit && (released > 0 || !at_least_one) {
+            tx.restore(before);
+            handoffs.truncate(handed);
+            return Ok(true);
+        }
     }
-    // A slot handed to another call of this run was closed with it.
+    Ok(false)
+}
+
+/// `runs.reclaim`: the next part of an ended run's release. Returns the
+/// slots it handed on and whether records are still left. A run the World
+/// doesn't hold has nothing left; one that hasn't ended is refused.
+pub(crate) fn reclaim(tx: &mut Tx<'_>, run_id: &str) -> Result<(Vec<LockHandoff>, bool)> {
+    let Some(record) = tx.get_run(run_id)? else {
+        return Ok((Vec::new(), false));
+    };
+    if !record.run.status.is_terminal() {
+        return Err(errors::world_error(
+            409,
+            "run-not-ended",
+            format!("Workflow run \"{run_id}\" has not ended"),
+        )
+        .into());
+    }
+    let mut handoffs = Vec::new();
+    let pending = release_ended_run(tx, run_id, &mut handoffs, true)?;
+    Ok((handoffs, pending))
+}
+
+/// What an ended run holds that its release lets go of.
+enum Held<'a> {
+    LockCall(&'a LockCallRecord),
+    Hook(&'a Hook),
+}
+
+/// Closes an ended run's lock call as reclaimed; the slot this frees is
+/// handed on, except to another call of the same run.
+fn reclaim_lock_call(
+    tx: &mut Tx<'_>,
+    run_id: &str,
+    call: &LockCallRecord,
+    handoffs: &mut Vec<LockHandoff>,
+) -> Result<()> {
+    let now_ms = tx.now.0;
+    let closed = closed_of(call);
+    let mut freed = Vec::new();
+    on_lock_key(tx, &call.key, Some(&call.tag), &mut freed, |state| {
+        locks::decide_close(
+            state,
+            CallRef {
+                run_id,
+                correlation_id: &call.correlation_id,
+                closed,
+            },
+            LockClosedReason::Reclaimed,
+            now_ms,
+        )
+    })?;
+    // A slot handed to another call of this run was closed with it, or is
+    // closed in turn.
     handoffs.extend(
         freed
             .into_iter()
             .filter(|handoff| handoff.run_id.0 != run_id),
     );
     Ok(())
+}
+
+/// Deletes an ended run's hook and releases its token.
+fn release_hook(tx: &mut Tx<'_>, hook: &Hook) -> Result<()> {
+    tx.release_token(&hook.token, &hook.hook_id.0)?;
+    tx.delete_hook(&hook.hook_id.0);
+    Ok(())
+}
+
+/// The most calls that may wait on a lock key.
+fn max_lock_waiters(tx: &Tx<'_>) -> u64 {
+    tx.limits
+        .max_lock_waiters
+        .unwrap_or(locks::MAX_LOCK_WAITERS)
 }
 
 /// What a recorded lock call asked for.

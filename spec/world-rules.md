@@ -16,7 +16,10 @@ in-band fence, `run_created` with its start hook, the resilient start,
 terminal-run guards, step ordering, hook tokens, forced claims and
 retention, hook resume deduplication, waits, attributes, rate limits,
 locks and their reclaim when a run ends, and zero retention, which deletes
-a run's payloads when it ends.
+a run's payloads when it ends. The machine also decides a lock tick
+(`locks.tick`), which world-local doesn't run, from the Workflow SDK's lock
+rules (`@workflow/world`'s `locks.ts`), and a World's own limits on locks
+and on the release of an ended run.
 
 ## Parties
 
@@ -40,23 +43,29 @@ loop:
                        or with decision.error
 ```
 
-- `call` is `events.create` or `events.createBatch`, with the World call's
-  input. Other calls are the World's own.
+- `call` is `events.create`, `events.createBatch` or `locks.tick`, with
+  the World call's input, or `runs.reclaim` (see "Releasing an ended
+  run"). Other calls are the World's own.
 - `now` is the World's clock; the machine has no other. `limits` holds
   `maxEvents`, the most events a run records (reported as a result's
-  `maxEvents`), and `hookRetentionDays`, the longest a hook token's
-  retention may reach past now. `tag` is the World's tag, or none.
+  `maxEvents`), `hookRetentionDays`, the longest a hook token's retention
+  may reach past now, and the optional limits under "Limits". `tag` is the
+  World's tag, or none.
 - A `Read` names records by key. The World answers each, in order, with the
   record or with `none`. Its first `Read` asks for the records the call's
   events name: their run, and the step, wait, hook (with its disposal and
-  resume) or token each is about. After that it asks for one record at a
-  time and decides again from the start with every record it has, so it
-  asks for a record at most once per call. A step, wait or hook event
-  usually needs no read beyond the first.
+  resume) or token each is about; a tick's first asks for the tick, and a
+  reclaim's for the run, its lock calls and its hooks. After that it asks
+  for one record at a time, or for several it knows it needs together,
+  and decides again from the start with every record it has, so it asks
+  for a record at most once per call. A step, wait or hook event usually
+  needs no read beyond the first.
 - The machine reads its own writes: a batch's later events see the writes
   of the earlier ones.
 - `Done` carries the events to append, the record writes, and what the call
-  answers: `result`, or `error` instead. A refused call carries no events
+  answers: `result`, or `error` instead. It names in `reclaimPending` a
+  run whose end left records to release, and carries in `lockHandoffs`
+  the slots a `runs.reclaim` handed on. A refused call carries no events
   and no writes, unless the refusal is recorded: a start hook admission
   refused for a token another run holds records the refusal
   (`putStartHookRejection`), and a `lock_acquired` whose call still waits
@@ -104,6 +113,7 @@ hook's holder.
 | `lockCall` | `runId`, `correlationId` | `lockCall`: a `LockCallRecord`, what the call asked for, its key's tag, and how it closed |
 | `runLockCalls` | `runId` | `lockCalls`: the run's `LockCallRecord`s |
 | `rateKey` | `key` | `rateKey`: a `RateKeyState`, the key's next free slot (`tatUs`) in the World's tag |
+| `lockTick` | `id` | `lockTick`: a `LockTickRecord`, the `key` and `tag` of the lock key a tick the World named serves |
 
 A tagged World serves untagged runs and its own (`run`); `runAnyTag` reads
 past the tag. Lock keys are partitioned by tag: a call records its key's
@@ -160,6 +170,107 @@ event as it was written.
   refuses every later event of the batch (409
   `batch-earlier-position-failed`), since a later event may have been
   decided from it: a World on the machine meets `batchOutcomeBarrier`.
+- `locks.tick`: a lock key's housekeeping with no call, for a World that
+  declares `lockTicks`. Below.
+- `runs.reclaim`: the next part of an ended run's release. Below.
+
+## Lock ticks
+
+A World that runs lock ticks names, on a lock write's answer, the tick
+that serves the key's queue for the writer's deployment (`lockTick`),
+choosing its ID (`[A-Za-z0-9:_-]{1,256}`) and recording the key and tag
+it serves; the machine doesn't name ticks. The runtime arms the tick and
+later calls `locks.tick` with its ID and deployment. The machine decides
+it as the World's half of the Workflow SDK's lock ticks
+(`@workflow/world`'s `lock-ticks.ts`), on the lock rules of every other
+lock write:
+
+1. It refuses with a 400 an ID that isn't a tick ID, and one the World
+   has no `lockTick` record of. The runtime drops a tick refused so.
+2. It reads the key's state. While calls are queued on it, it reads the
+   runs (`runAnyTag`) of the calls holding or handed a slot, in one
+   round, and closes as `reclaimed` each whose run has ended or is gone.
+3. It does the key's housekeeping, as every lock write does first:
+   closes holders whose lease ran out, sends grants nobody claimed in
+   time back to the end of the queue, and hands free slots to the
+   queue's heads.
+4. It writes the key's state when it changed, and how each closed call
+   ended on its `lockCall`.
+5. It answers a `lockTick` result: the slots it handed on
+   (`lockHandoffs`), whose runs the runtime wakes, and, while calls of the
+   tick's deployment still wait on the key (queued, or handed a slot they
+   haven't claimed), the next tick: the same ID, at the first lease to run
+   out or grant that may move on, and within the near-head backstop (65
+   seconds) of now.
+
+## Limits
+
+`limits` may hold a World's own limits. Each is optional; without it the
+machine decides as the Workflow SDK's Local World does.
+
+- `maxLockWaiters`: the most calls that may wait on a lock key, 100,000
+  (the SDK's `MAX_LOCK_WAITERS`) without it. A new call that would wait
+  beyond it commits `lock_failed` with reason `waitlist_full` in place of
+  its `lock_created`, as the SDK's `decideLockAcquire` decides with
+  `maxWaiters`.
+- `maxLockConcurrency`: the most concurrency a lock call may ask for;
+  the SDK sets none. A `lock_created` asking for more commits, in band and
+  in place of the call, `lock_failed` with reason `concurrency_too_high`
+  and `maxConcurrency`, without touching the key or recording the call.
+  It is checked where the SDK's World contract puts it: after the call's
+  validation (a 400) and the fence and run checks, before the key is asked
+  for a slot.
+- `maxRunEndRecords`: the most record writes an ended run's release adds
+  to one decision. Below.
+
+## Releasing an ended run
+
+A run that ends (`run_completed`, `run_failed`, `run_cancelled`) lets go
+of what it holds: its waits are deleted (`deleteRunWaits`), its lock
+calls are closed as `reclaimed`, handing the slots this frees to waiting
+calls, and its hooks are deleted and their tokens released, except a hook
+whose token is still retained, which stays until its retention ends.
+Without `maxRunEndRecords` all of it is in the end's own decision.
+
+With `maxRunEndRecords`, the release after the waits adds at most that
+many record writes (`putLockKey`, `putLockCall`, `deleteHook`,
+`deleteToken`) to the decision. It releases lock calls first, in
+correlation ID order, then hooks, each whole or not at all, and stops at
+the first that doesn't fit. A decision that leaves anything names the run
+in `reclaimPending`. The World then calls `runs.reclaim` with the run, in
+a decision of its own, after committing, and again while that decision
+names the run; each releases the next part, and at least one lock call or
+hook, so it ends even when one alone writes more than the limit.
+`runs.reclaim` answers `done`; the slots it hands on are in the
+decision's `lockHandoffs`, which the World wakes as it would a lock
+write's handoffs, for instance by adding them to the answer of the call
+that ended the run before it answers. It refuses with a 409
+(`run-not-ended`) a run that hasn't ended, and does nothing for a run the
+World doesn't hold. The waits and the run's purge (`purgeRun`) stay in the
+end's decision, one write each.
+
+`runs.reclaim` decides from its reads like any call: a lock call already
+closed and a hook already deleted are not released again, so it is
+idempotent, and two at once are safe, since the World commits each only
+while the records it read are unchanged, and the one that loses decides
+again. A World may call it for any ended run at any time, such as from a
+sweep after a crash.
+
+Between the end and its last reclaim, the run's remaining records stay,
+and what is guaranteed is:
+
+- No call waits forever on a slot of an ended run. A held slot is handed
+  on when its lease runs out (at most a day), and a slot handed to a call
+  of an ended run moves on when its grant's grace runs out, the call
+  queueing again behind the others. A World that
+  runs lock ticks does better: while calls wait on a key, each tick closes
+  the calls of ended runs holding or handed a slot, and hands their slots
+  on. Both read only the key's state and the runs of the slots in use.
+- A hook token held by an ended run is taken by the next hook that asks
+  for it, as for any token whose run ended and whose retention is over.
+- A call of an ended run still queued on a key takes no slot from anyone
+  ahead of it: it is closed when its run's release reaches it, or when a
+  tick finds it handed a slot.
 
 ## Over the C ABI and wasm
 
@@ -176,7 +287,9 @@ JavaScript with `Instance.startRules` and `RulesSession.send`.
 The Rust SDK's Local World (`crates/sdk/src/worlds/local`) drives the
 machine for `events.create` and `events.createBatch`: each call is one
 SQLite `IMMEDIATE` transaction that answers the machine's reads from the
-database and commits its decision. Vercel's World has no rules of its own:
+database and commits its decision. Like world-local, it runs no lock ticks
+and sets none of the optional limits, so each run's end releases
+everything in its own transaction. Vercel's World has no rules of its own:
 its server decides.
 
 ## Conformance
@@ -187,4 +300,6 @@ the machine with an in-memory record store
 vector before a World stores anything. The store answers `runs.get`,
 `events.list` and `events.get` itself. As with the Local World, the
 `vectors/world/` vectors, whose reference is world-sim, play up to the calls
-where world-local answers otherwise.
+where world-local answers otherwise. No vector holds a lock tick or a
+limit, since world-local has neither; `crates/core/tests/world_rules_locks.rs`
+plays them with the same store.

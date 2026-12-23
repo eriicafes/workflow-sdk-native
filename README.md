@@ -64,7 +64,8 @@ the same:
 Worlds decide their writes with the core too: its World rules decide what
 `events.create` and `events.createBatch` may write and what they change
 (the in-band fence, step, hook, wait and attribute checks, hook tokens,
-rate limits, locks and run retention), from the records the World reads
+rate limits, locks and run retention), what a lock tick (`locks.tick`)
+does, and the release of an ended run, from the records the World reads
 for them. The Rust SDK's Local World stores what they decide.
 
 [`spec/worker-protocol.md`](spec/worker-protocol.md) describes how a

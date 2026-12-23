@@ -2762,6 +2762,21 @@ export type LockTickPayload = {
 };
 
 /**
+ * The lock key a lock tick serves, as the World recorded it when it named
+ * the tick.
+ */
+export type LockTickRecord = {
+  /**
+   * The key.
+   */
+  key: string;
+  /**
+   * The tag the key is partitioned by, empty for none.
+   */
+  tag?: string;
+};
+
+/**
  * A lock tick a World names.
  */
 export type LockTickRef = {
@@ -3372,6 +3387,12 @@ export type RulesCall = {
 } | {
   input: EventsCreateBatchInput;
   method: "events.createBatch";
+} | {
+  input: LockTickParams;
+  method: "locks.tick";
+} | {
+  input: RunsReclaimParams;
+  method: "runs.reclaim";
 };
 
 /**
@@ -3388,6 +3409,19 @@ export type RulesDecision = {
    * slots of its run's log.
    */
   events?: Event[];
+  /**
+   * With `runs.reclaim`: the waiting lock calls its release handed slots
+   * to. The World wakes their runs, as it would a lock write's handoffs,
+   * for instance by adding them to the answer of the call that ended the
+   * run.
+   */
+  lockHandoffs?: LockHandoff[];
+  /**
+   * A run this decision ended, or continued the release of, that still
+   * holds records to release: once the decision commits, the World calls
+   * `runs.reclaim` for it, and again while that call's decision names it.
+   */
+  reclaimPending?: RunId | null;
   /**
    * The call's answer: an `event` for `events.create`, an `eventBatch`
    * for `events.createBatch`. `None` when `error` is set.
@@ -3412,6 +3446,26 @@ export type RulesLimits = {
    * The most events a run records, reported as `maxEvents`.
    */
   maxEvents: number;
+  /**
+   * The most concurrency a lock call may ask for. A call asking for more
+   * fails with `lock_failed` reason `concurrency_too_high`, carrying
+   * `maxConcurrency`. `None` for no maximum.
+   */
+  maxLockConcurrency?: number | null;
+  /**
+   * The most calls that may wait on one lock key. A call that would wait
+   * beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+   * the Workflow SDK's 100,000.
+   */
+  maxLockWaiters?: number | null;
+  /**
+   * The most record writes the release of an ended run adds to one
+   * decision: its lock calls closed with their keys' states, and its
+   * hooks and tokens deleted. What doesn't fit is left to `runs.reclaim`,
+   * and the decision names the run in `reclaimPending`. `None` releases
+   * everything with the run's end.
+   */
+  maxRunEndRecords?: number | null;
 };
 
 /**
@@ -3596,6 +3650,12 @@ export type RulesRead = {
    */
   key: string;
   type: "rateKey";
+} | {
+  /**
+   * The tick's ID.
+   */
+  id: string;
+  type: "lockTick";
 };
 
 /**
@@ -3699,6 +3759,12 @@ export type RulesRecord = {
    */
   state: RateKeyState;
   type: "rateKey";
+} | {
+  /**
+   * The tick.
+   */
+  tick: LockTickRecord;
+  type: "lockTick";
 };
 
 /**
@@ -4232,6 +4298,16 @@ export type RunsListInput = {
    * Lists only runs of this workflow.
    */
   workflowName?: string | null;
+};
+
+/**
+ * The input of `runs.reclaim`.
+ */
+export type RunsReclaimParams = {
+  /**
+   * The ended run.
+   */
+  runId: RunId;
 };
 
 /**
