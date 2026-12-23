@@ -3417,6 +3417,18 @@ export type RulesDecision = {
    */
   events?: Event[];
   /**
+   * With a decision that ends a run (`run_completed`, `run_failed`,
+   * `run_cancelled`): when `runs.expire` first has something to do for
+   * the run once its release has ended, computed as `runs.expire`
+   * computes its `nextAt`: the earliest of its `expiredAt`, unless the
+   * decision purged its data, its deletion under `metadataRetentionMs`,
+   * and the end of the token retention of a hook that still retains its
+   * token. `None` when nothing of the run will ever be due, and on a
+   * decision that ends no run. A World that schedules each run's
+   * expiry, such as with a queue, schedules the first at this time.
+   */
+  expireAt?: Timestamp | null;
+  /**
    * With `runs.reclaim`: the waiting lock calls its release handed slots
    * to. The World wakes their runs, as it would a lock write's handoffs,
    * for instance by adding them to the answer of the call that ended the

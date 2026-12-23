@@ -1377,6 +1377,16 @@ fn world_rules_round_trip() {
     round_trip(&RulesNext::Done {
         decision: Box::new(expired),
     });
+    let ended: RulesDecision = serde_json::from_value(json!({
+        "result": "done",
+        "reclaimPending": run_id,
+        "expireAt": 1_760_003_600_000_i64
+    }))
+    .unwrap();
+    assert_eq!(ended.expire_at, Some(Timestamp(1_760_003_600_000)));
+    round_trip(&RulesNext::Done {
+        decision: Box::new(ended),
+    });
     let nothing: RulesDecision =
         serde_json::from_value(json!({"result": {"runExpired": {}}})).unwrap();
     round_trip(&RulesNext::Done {

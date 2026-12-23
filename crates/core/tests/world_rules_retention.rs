@@ -406,6 +406,181 @@ fn a_short_metadata_retention_waits_for_the_run_ids_window() {
 }
 
 #[test]
+fn a_runs_end_reports_the_first_time_expire_has_something_to_do() {
+    struct Case {
+        name: &'static str,
+        data_retention: Option<i64>,
+        metadata_retention: Option<i64>,
+        attributes: Value,
+        hook_until: Option<i64>,
+        want: Option<i64>,
+    }
+    let cases = [
+        Case {
+            name: "no retention",
+            data_retention: None,
+            metadata_retention: None,
+            attributes: json!({}),
+            hook_until: None,
+            want: None,
+        },
+        Case {
+            name: "data retention",
+            data_retention: Some(HOUR),
+            metadata_retention: None,
+            attributes: json!({}),
+            hook_until: None,
+            want: Some(END + HOUR),
+        },
+        Case {
+            name: "data purged at the end",
+            data_retention: Some(HOUR),
+            metadata_retention: None,
+            attributes: json!({"$retention": "0"}),
+            hook_until: None,
+            want: None,
+        },
+        Case {
+            name: "data purged at the end, then the run deleted",
+            data_retention: Some(HOUR),
+            metadata_retention: Some(DAY),
+            attributes: json!({"$retention": "0"}),
+            hook_until: None,
+            want: Some(END + DAY),
+        },
+        Case {
+            name: "deletion held to the run ID's window",
+            data_retention: None,
+            metadata_retention: Some(MINUTE),
+            attributes: json!({}),
+            hook_until: None,
+            want: Some(ID_REFUSED_FROM),
+        },
+        Case {
+            name: "a retained hook's token retention",
+            data_retention: None,
+            metadata_retention: None,
+            attributes: json!({}),
+            hook_until: Some(T0 + HOUR),
+            want: Some(T0 + HOUR),
+        },
+        Case {
+            name: "deletion held to a retained hook",
+            data_retention: None,
+            metadata_retention: Some(MINUTE),
+            attributes: json!({}),
+            hook_until: Some(T0 + 2 * DAY),
+            want: Some(T0 + 2 * DAY),
+        },
+        Case {
+            name: "the earliest of data, hook and deletion",
+            data_retention: Some(HOUR),
+            metadata_retention: Some(MINUTE),
+            attributes: json!({}),
+            hook_until: Some(T0 + 2 * HOUR),
+            want: Some(END + HOUR),
+        },
+        Case {
+            name: "a hook whose retention ended with the run",
+            data_retention: None,
+            metadata_retention: None,
+            attributes: json!({}),
+            hook_until: Some(END),
+            want: None,
+        },
+    ];
+    for case in cases {
+        let mut store = Store::default();
+        store.limits.data_retention_ms = case.data_retention.map(|ms| ms as u64);
+        store.limits.metadata_retention_ms = case.metadata_retention.map(|ms| ms as u64);
+        let run = start_with(&mut store, 1, case.attributes);
+        if case.hook_until.is_some() {
+            hooks(&mut store, &run, 1, case.hook_until);
+        }
+        let (_, ended) = end(&mut store, &run, END);
+        assert_eq!(ended.expire_at, case.want.map(Timestamp), "{}", case.name);
+
+        let first = store.decide(Timestamp(END), expire_call(&run));
+        assert!(first.writes.is_empty(), "{}: {:?}", case.name, first.writes);
+        assert_eq!(expired(&first).next_at, ended.expire_at, "{}", case.name);
+    }
+}
+
+#[test]
+fn a_runs_end_reports_its_expiry_once_its_release_has_ended() {
+    let mut store = Store::default();
+    store.limits.max_run_end_records = Some(0);
+    store.limits.metadata_retention_ms = Some(DAY as u64);
+    let run = start(&mut store, 1);
+    lock(&mut store, &run, "lock_1", "db", T0);
+    let (_, ended) = end(&mut store, &run, END);
+    assert_eq!(ended.reclaim_pending, Some(RunId(run.clone())));
+    assert_eq!(ended.expire_at, Some(Timestamp(END + DAY)));
+
+    let reclaim = store.decide(
+        Timestamp(END),
+        RulesCall::RunsReclaim(RunsReclaimParams {
+            run_id: RunId(run.clone()),
+        }),
+    );
+    assert!(reclaim.reclaim_pending.is_none());
+    assert!(reclaim.expire_at.is_none());
+    let first = store.decide(Timestamp(END), expire_call(&run));
+    assert!(first.writes.is_empty());
+    assert_eq!(expired(&first).next_at, ended.expire_at);
+}
+
+#[test]
+fn a_batch_that_ends_its_run_reports_its_expiry() {
+    let mut store = Store::default();
+    store.limits.data_retention_ms = Some(HOUR as u64);
+    let run = start(&mut store, 1);
+    let WorldCall::EventsCreateBatch(input) = serde_json::from_value(json!({
+    "method": "events.createBatch", "input": {"runId": run, "events": [
+        {"eventType": "step_created", "correlationId": "step_1", "specVersion": 11,
+            "data": {"stepName": "charge", "input": "ZGV2bFtbMV0sMTAwXQ=="}},
+        {"eventType": "run_completed", "specVersion": 11, "data": {"output": "ZGV2bFs3XQ=="}}
+    ]}}))
+    .unwrap() else {
+        unreachable!()
+    };
+    let decision = store.decide(Timestamp(END), RulesCall::EventsCreateBatch(input));
+    assert!(decision.error.is_none(), "{:?}", decision.error);
+    assert_eq!(store.runs[&run].run.status, Status::Completed);
+    assert_eq!(decision.expire_at, Some(Timestamp(END + HOUR)));
+    let first = store.decide(Timestamp(END), expire_call(&run));
+    assert_eq!(expired(&first).next_at, decision.expire_at);
+}
+
+#[test]
+fn a_decision_that_ends_no_run_reports_no_expiry() {
+    let mut store = Store::default();
+    store.limits.data_retention_ms = Some(HOUR as u64);
+    let run = start(&mut store, 1);
+    let decision = store.decide(
+        Timestamp(T0),
+        events_create(
+            &run,
+            json!({"eventType": "step_created", "correlationId": "step_1", "specVersion": 11,
+                "data": {"stepName": "charge", "input": "ZGV2bFtbMV0sMTAwXQ=="}}),
+            Some(store.runs[&run].seq_in_band),
+        ),
+    );
+    assert!(decision.error.is_none(), "{:?}", decision.error);
+    assert!(decision.expire_at.is_none());
+    end(&mut store, &run, END);
+    let again = store.decide(
+        Timestamp(END + 1),
+        events_create(
+            &run,
+            json!({"eventType": "run_cancelled", "specVersion": 11, "data": null}),
+            None,
+        ),
+    );
+    assert!(again.expire_at.is_none());
+}
+
+#[test]
 fn a_deleted_run_is_not_created_again() {
     let mut store = Store::default();
     store.limits.metadata_retention_ms = Some(MINUTE as u64);

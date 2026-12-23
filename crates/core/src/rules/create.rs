@@ -31,7 +31,7 @@ use super::rates::{self, RateCall, RateDecision, Wake};
 use super::tx::{Fail, Result, Tx};
 use super::{
     IN_BAND_SEQ_AT_RUN_CREATION, SPEC_VERSION_MAX_SUPPORTED, attributes, errors, ran_purge,
-    resume_context, run_without_payloads, ulid,
+    resume_context, retention, run_without_payloads, ulid,
 };
 
 /// The first spec version whose runs have a single orchestrator.
@@ -66,6 +66,9 @@ pub(crate) struct Created {
     /// Reports that the run this create ended still holds records to
     /// release.
     pub(crate) reclaim_pending: bool,
+    /// When `runs.expire` first has something to do for the run this
+    /// create ended ([`retention::next_due`]).
+    pub(crate) expire_at: Option<Timestamp>,
     /// The events the writer skipped over.
     events: Vec<Event>,
     has_more: bool,
@@ -529,6 +532,7 @@ fn create_in_transaction(
     let mut hook: Option<Hook> = None;
     let mut wait: Option<Wait> = None;
     let mut run_purged = false;
+    let mut expire_at: Option<Timestamp> = None;
 
     let correlation_id = event.correlation_id.clone();
     match &mut event.kind {
@@ -624,9 +628,11 @@ fn create_in_transaction(
                 }
                 _ => next.status = Status::Cancelled,
             }
-            result_run = Some(lifecycle(tx, run_id, next, &mut run_purged)?);
+            let ended = lifecycle(tx, run_id, next, &mut run_purged)?;
             tx.clear_waits(run_id);
             reclaim_pending = release_ended_run(tx, run_id, &mut handoffs, false)?;
+            expire_at = retention::next_due(tx, run_id, &ended, run_purged)?;
+            result_run = Some(ended);
         }
         EventKind::AttrSet(data) => {
             let fresh = tx
@@ -900,6 +906,7 @@ fn create_in_transaction(
         step_created: step_created_lazily,
         lock_handoffs: handoffs,
         reclaim_pending,
+        expire_at,
         ..Created::default()
     })
 }

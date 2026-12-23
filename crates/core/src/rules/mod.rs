@@ -92,6 +92,9 @@ struct Batch {
     barrier: bool,
     /// Whether an event ended the run with records left to release.
     reclaim_pending: bool,
+    /// When `runs.expire` first has something to do for the run, once an
+    /// event ended it.
+    expire_at: Option<Timestamp>,
 }
 
 impl Rules {
@@ -186,12 +189,14 @@ impl Rules {
             Ok(created) => {
                 let overlay = tx.into_overlay();
                 let pending = created.reclaim_pending.then(|| input.run_id.clone());
+                let expire_at = created.expire_at;
                 let mut next = match created.into_result(&input.run_id.0) {
                     Ok(result) => done(overlay, Some(WorldResult::Event(Box::new(result))), None),
                     Err(error) => done(overlay, None, Some(error)),
                 };
                 if let RulesNext::Done { decision } = &mut next {
                     decision.reclaim_pending = pending;
+                    decision.expire_at = expire_at;
                 }
                 next
             }
@@ -255,6 +260,7 @@ impl Rules {
                 Ok(created) => {
                     self.batch.overlay = tx.into_overlay();
                     self.batch.reclaim_pending |= created.reclaim_pending;
+                    self.batch.expire_at = self.batch.expire_at.or(created.expire_at);
                     created.into_result(run_id)
                 }
                 Err(Fail::Need(reads)) => return RulesNext::Read { reads },
@@ -312,10 +318,11 @@ impl Rules {
             Some(WorldResult::EventBatch(result)),
             None,
         );
-        if let RulesNext::Done { decision } = &mut next
-            && self.batch.reclaim_pending
-        {
-            decision.reclaim_pending = Some(input.run_id.clone());
+        if let RulesNext::Done { decision } = &mut next {
+            if self.batch.reclaim_pending {
+                decision.reclaim_pending = Some(input.run_id.clone());
+            }
+            decision.expire_at = self.batch.expire_at;
         }
         next
     }

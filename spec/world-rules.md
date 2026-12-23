@@ -69,8 +69,10 @@ loop:
   of the earlier ones.
 - `Done` carries the events to append, the record writes, and what the call
   answers: `result`, or `error` instead. It names in `reclaimPending` a
-  run whose end left records to release, and carries in `lockHandoffs`
-  the slots a `runs.reclaim` handed on. A refused call carries no events
+  run whose end left records to release, carries in `lockHandoffs`
+  the slots a `runs.reclaim` handed on, and, when the call ended a run,
+  carries in `expireAt` when `runs.expire` first has something to do for
+  it (see "`runs.expire`"). A refused call carries no events
   and no writes, unless the refusal is recorded: a start hook admission
   refused for a token another run holds records the refusal
   (`putStartHookRejection`), and a `lock_acquired` whose call still waits
@@ -382,6 +384,14 @@ the run next has something due once the decision commits (its
 until its ID's window has closed), or none. A
 World that schedules each run's expiry, such as with a queue, schedules
 the next at `nextAt`.
+
+The decision that ends a run reports the first such time as `expireAt`,
+computed as `nextAt` is once the run's release has ended: the earliest of
+its `expiredAt`, unless the decision purged its data, its deletion, and
+the end of the token retention of each hook that still retains its token.
+It is absent when nothing of the run will ever be due. A `runs.expire` of
+the run right after that decision commits, with its release done, reports
+the same time as `nextAt`.
 
 A `deleteRun` deletes, under the run's ID:
 

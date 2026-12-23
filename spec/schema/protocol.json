@@ -7193,6 +7193,17 @@
           },
           "type": "array"
         },
+        "expireAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With a decision that ends a run (`run_completed`, `run_failed`,\n`run_cancelled`): when `runs.expire` first has something to do for\nthe run once its release has ended, computed as `runs.expire`\ncomputes its `nextAt`: the earliest of its `expiredAt`, unless the\ndecision purged its data, its deletion under `metadataRetentionMs`,\nand the end of the token retention of a hook that still retains its\ntoken. `None` when nothing of the run will ever be due, and on a\ndecision that ends no run. A World that schedules each run's\nexpiry, such as with a queue, schedules the first at this time."
+        },
         "lockHandoffs": {
           "description": "With `runs.reclaim`: the waiting lock calls its release handed slots\nto. The World wakes their runs, as it would a lock write's handoffs,\nfor instance by adding them to the answer of the call that ended the\nrun.",
           "items": {

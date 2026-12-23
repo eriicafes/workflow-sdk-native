@@ -6,7 +6,7 @@
 //! retention has passed.
 
 use crate::protocol::client::{DeleteDataOutcome, DeleteRunDataResult};
-use crate::protocol::entities::Hook;
+use crate::protocol::entities::{Hook, Run};
 use crate::protocol::ids::RunId;
 use crate::protocol::rules::{LockCallRecord, RulesRead, RunExpireResult};
 use crate::protocol::time::Timestamp;
@@ -100,19 +100,8 @@ pub(crate) fn expire(tx: &mut Tx<'_>, run_id: &str) -> Result<Expired> {
         return Ok(expired);
     }
     let now = tx.now;
-    let ended_at = run.completed_at.unwrap_or(run.updated_at);
     let hooks = tx.run_hooks(run_id)?;
-    let retained = |hook: &Hook| hook.token_retention_until.filter(|until| *until > now);
-    let retained_until = hooks.iter().filter_map(retained).max();
-    let delete_at = tx.limits.metadata_retention_ms.map(|retention| {
-        let after_end = Timestamp(ended_at.0.saturating_add(ms(retention)));
-        [retained_until, ulid::refused_from(run_id)]
-            .into_iter()
-            .flatten()
-            .fold(after_end, Timestamp::max)
-    });
-
-    if delete_at.is_some_and(|at| at <= now) {
+    if deletion_at(tx, run_id, &run, &hooks).is_some_and(|at| at <= now) {
         tx.need([RulesRead::RunLockCalls { run_id: id }])?;
         let calls: Vec<LockCallRecord> = tx
             .list_lock_calls(run_id)?
@@ -142,27 +131,71 @@ pub(crate) fn expire(tx: &mut Tx<'_>, run_id: &str) -> Result<Expired> {
     }
 
     let purge_due = !record.data_purged && run.expired_at.is_some_and(|at| at <= now);
-    let data_at = (!record.data_purged && !purge_due)
-        .then_some(run.expired_at)
-        .flatten();
+    let due = next_due(tx, run_id, &run, record.data_purged || purge_due)?;
     if purge_due {
         let purged_at = run.expired_at.unwrap_or(now);
         tx.update_run(run_without_payloads(run, purged_at))?;
         tx.purge_run(run_id, false)?;
         expired.result.purged = true;
     }
-
-    let next_hook = tx.run_hooks(run_id)?.iter().filter_map(retained).min();
-    expired.result.next_at = [
-        data_at,
-        next_hook,
-        delete_at,
-        expired.reclaim_pending.then_some(now),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
+    expired.result.next_at = [due, expired.reclaim_pending.then_some(now)]
+        .into_iter()
+        .flatten()
+        .min();
     Ok(expired)
+}
+
+/// When `runs.expire` next has something to do for the ended run `run`,
+/// once what is due at `now` is done and its release has ended: the
+/// earliest of its `expiredAt`, unless `data_purged`, the end of the token
+/// retention of each hook of it that still retains its token, and its
+/// deletion ([`deletion_at`]). `None` when nothing of it will ever be due.
+///
+/// `runs.expire` reports it as `nextAt`, and the decision that ends the run
+/// as `expireAt`.
+pub(crate) fn next_due(
+    tx: &Tx<'_>,
+    run_id: &str,
+    run: &Run,
+    data_purged: bool,
+) -> Result<Option<Timestamp>> {
+    let hooks = tx.run_hooks(run_id)?;
+    let data_at = run.expired_at.filter(|_| !data_purged);
+    let next_hook = hooks
+        .iter()
+        .filter_map(|hook| retained_until(hook, tx.now))
+        .min();
+    Ok([data_at, next_hook, deletion_at(tx, run_id, run, &hooks)]
+        .into_iter()
+        .flatten()
+        .min())
+}
+
+/// When `metadataRetentionMs` deletes the ended run `run`: that long after
+/// its end, held until the token retention of each of its `hooks` that
+/// still retains its token has ended and until run creation refuses its ID
+/// as too old, so no write can create it again. `None` without a metadata
+/// retention.
+fn deletion_at(tx: &Tx<'_>, run_id: &str, run: &Run, hooks: &[Hook]) -> Option<Timestamp> {
+    let retention = tx.limits.metadata_retention_ms?;
+    let ended_at = run.completed_at.unwrap_or(run.updated_at);
+    let after_end = Timestamp(ended_at.0.saturating_add(ms(retention)));
+    let last_hook = hooks
+        .iter()
+        .filter_map(|hook| retained_until(hook, tx.now))
+        .max();
+    Some(
+        [last_hook, ulid::refused_from(run_id)]
+            .into_iter()
+            .flatten()
+            .fold(after_end, Timestamp::max),
+    )
+}
+
+/// When `hook`'s token retention ends, while it still retains its token at
+/// `now`.
+fn retained_until(hook: &Hook, now: Timestamp) -> Option<Timestamp> {
+    hook.token_retention_until.filter(|until| *until > now)
 }
 
 /// Asks, in one round, for the records releasing these lock calls and
