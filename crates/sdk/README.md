@@ -366,14 +366,15 @@ workflow.
 
 ## Testing
 
-The `testing` feature adds `workflow::testing`, the Rust counterpart of the
-Workflow SDK's `@workflow/vitest`. A `TestWorld` is a Local World in a
-temporary directory with a `Client` of it, which it dereferences to: every
+The `testing` feature adds `workflow::worlds::testing`, the Rust
+counterpart of the Workflow SDK's `@workflow/vitest`. A `TestWorld` is a
+Local World in a temporary directory with a `Client` of it, which it
+dereferences to: every
 delivery runs in the test's process, and the directory is removed once the
 World is dropped. Start a run and await it as in production:
 
 ```rust
-use workflow::testing::{TestWorld, wait_for_hook, wait_for_sleep};
+use workflow::worlds::testing::{TestWorld, wait_for_hook, wait_for_sleep};
 use workflow::StopSleepOptions;
 
 #[tokio::test]
@@ -442,6 +443,40 @@ recorded at, when a lease runs out) by `Config::clock`, a
 `workflow::worlds::Clock`: the system time unless a test sets another with
 `Clock::from_fn`, as go-workflow's `Config.Now`.
 
+### World conformance
+
+`workflow::worlds::testing` also holds the World conformance suite, as
+go-workflow's `testingworld.WorldVectors`. It plays the World vectors of this
+repository's `spec/vectors` against a new World per vector, made with a
+`Clock` that reads each call's time, and compares each answer with the
+reference World's. A World crate runs it from its own tests:
+
+```rust
+use workflow::worlds::testing::{Divergences, Vectors, world_vectors};
+
+#[tokio::test]
+async fn my_world_conforms() {
+    // `WORLD_VECTORS`, or the `spec/vectors` of a workflow-sdk-native
+    // checkout holding or beside the working directory.
+    let Some(vectors) = Vectors::locate().unwrap() else { return };
+    let divergences = Divergences::new().call(
+        "calls the reference World does not serve",
+        0,
+        "the World answers runs.getEncryptionKey with no key",
+    );
+    world_vectors(&vectors, &divergences, |clock| async move {
+        MyWorld::connect(MyConfig { clock, ..MyConfig::default() }).await
+    })
+    .await
+    .unwrap();
+}
+```
+
+`Divergences` lists the calls a World answers otherwise, with why; a
+listed call that answers as the vector does fails the suite, so the list
+stays current. The Local and Postgres Worlds run the suite in
+`tests/conformance.rs`.
+
 ## Limits
 
 Each delivery reads its execution limits from the environment, as the
@@ -486,8 +521,7 @@ Vercel's reads the backend's events socket. The Remote World has no push.
 | `server` | Serves any World over World Remote on axum, and each World's `http` routes. |
 | `remote` | A World a World Remote server serves, and the app's flow route. |
 | `client` | Builds that only start workflows: `#[workflow]` keeps each workflow's name and signature, not its code. |
-| `testing` | `workflow::testing`, the helpers for testing workflows on a temporary Local World, and the SDK's time following a paused Tokio clock; see [Testing](#testing). |
-| `conformance` | `workflow::worlds::conformance`, the World conformance suite; see [Writing a World](#writing-a-world). |
+| `testing` | `workflow::worlds::testing`, the helpers for testing workflows on a temporary Local World and the World conformance suite, and the SDK's time following a paused Tokio clock; see [Testing](#testing). |
 | `anyhow` | Conversions for anyhow's errors. |
 | `opentelemetry` | OpenTelemetry spans and metrics, as the Workflow SDK records them; see [Telemetry](#telemetry). |
 
@@ -808,38 +842,8 @@ Postgres Worlds do with a gate per run; step messages run beside them. The
 in-band fence refuses a second delivery's writes, but can't stop it from
 running again an inline step the first delivery still runs.
 
-The `conformance` feature adds the World conformance suite,
-`workflow::worlds::conformance`, as go-workflow's
-`workflowtest.WorldVectors`. It plays the World vectors of this
-repository's `spec/vectors` against a new World per vector, made with a
-`Clock` that reads each call's time, and compares each answer with the
-reference World's. A World crate runs it from its own tests:
-
-```rust
-use workflow::worlds::conformance::{Divergences, Vectors, world_vectors};
-
-#[tokio::test]
-async fn my_world_conforms() {
-    // `WORLD_VECTORS`, or the `spec/vectors` of a workflow-sdk-native
-    // checkout holding or beside the working directory.
-    let Some(vectors) = Vectors::locate().unwrap() else { return };
-    let divergences = Divergences::new().call(
-        "calls the reference World does not serve",
-        0,
-        "the World answers runs.getEncryptionKey with no key",
-    );
-    world_vectors(&vectors, &divergences, |clock| async move {
-        MyWorld::connect(MyConfig { clock, ..MyConfig::default() }).await
-    })
-    .await
-    .unwrap();
-}
-```
-
-`Divergences` lists the calls a World answers otherwise, with why; a
-listed call that answers as the vector does fails the suite, so the list
-stays current. The Local and Postgres Worlds run the suite in
-`tests/conformance.rs`.
+A World crate checks itself with the World conformance suite; see
+[World conformance](#world-conformance).
 
 ## World Remote
 

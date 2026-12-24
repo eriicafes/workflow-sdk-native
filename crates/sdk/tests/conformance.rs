@@ -1,14 +1,14 @@
-//! The World conformance suite, `workflow::worlds::conformance`, played
+//! The World conformance suite, `workflow::worlds::testing`, played
 //! against the Local World and, when `DATABASE_URL` names a database, the
 //! Postgres World, as a third-party World's tests play it.
 
-#![cfg(all(feature = "conformance", feature = "local", not(feature = "client")))]
+#![cfg(all(feature = "testing", not(feature = "client")))]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use workflow::worlds::conformance::{Divergences, Vectors, world_vectors};
 use workflow::worlds::local::{Config, LocalWorld};
+use workflow::worlds::testing::{Divergences, Vectors, world_vectors};
 use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
 
 /// Acknowledges every delivery: the vectors' queue calls only queue.

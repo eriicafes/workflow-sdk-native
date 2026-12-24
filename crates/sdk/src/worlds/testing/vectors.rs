@@ -1,43 +1,4 @@
-//! The World conformance suite: the World vectors of `spec/vectors/world`
-//! and `spec/vectors/world-local`, played against a [`World`] through its
-//! namespaces, as go-workflow's `workflowtest.WorldVectors` plays them. A
-//! World crate runs it from its own tests:
-//!
-//! ```ignore
-//! use workflow::worlds::conformance::{Divergences, Vectors, world_vectors};
-//!
-//! #[tokio::test]
-//! async fn my_world_conforms() {
-//!     let Some(vectors) = Vectors::locate().unwrap() else {
-//!         eprintln!("no World vectors: set WORLD_VECTORS to a checkout's spec/vectors");
-//!         return;
-//!     };
-//!     world_vectors(&vectors, &Divergences::new(), |clock| async move {
-//!         MyWorld::open_with_clock(clock).await
-//!     })
-//!     .await
-//!     .unwrap();
-//! }
-//! ```
-//!
-//! Each vector is a script of World calls, each made at the time its entry
-//! names, with the answer the reference World gave. Each vector gets a new
-//! World from the caller's factory, with a [`Clock`] that reads each call's
-//! time, which the World decides its calls by. The World is closed after
-//! its vector.
-//!
-//! A World passes a call when its answer holds what the vector's does,
-//! where a field one leaves out equals the other's default (`null`,
-//! `false`, empty), leaving out what each World writes its own way: error
-//! messages, page cursors, `maxEvents`, `allocated`, a `hook_received`'s
-//! `resumeId` and the `lockTick` a World that runs lock ticks names. Wait
-//! IDs are compared as the reference writes them, `{runId}:{correlationId}`.
-//! A call that pages with a cursor of the vector's pages with the World's
-//! cursor from the same answer.
-//!
-//! A vector stops at its first call that differs, which fails it, or that
-//! [`Divergences`] lists, which fails it only when the World answers that
-//! call as the vector does.
+//! The World conformance suite: the World vectors played against a World.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -218,7 +179,7 @@ impl std::error::Error for Failures {}
 
 /// Plays every vector against a new World from `new_world`, which gets the
 /// clock the World must decide its calls by, and returns how many vectors
-/// it played, or the failures. See the [module](self) for what passes.
+/// it played, or the failures. See the [module](super) for what passes.
 pub async fn world_vectors<W, F, Fut>(
     vectors: &Vectors,
     divergences: &Divergences,
@@ -273,7 +234,7 @@ async fn play(
         millis.store(entry.now, Ordering::SeqCst);
         let call: WorldCall = serde_json::from_value(with_world_cursors(&entry.call, &cursors))
             .map_err(|error| format!("[{index}] reading the call: {error}"))?;
-        let answer = match super::dispatch::call(world, call).await {
+        let answer = match crate::worlds::dispatch::call(world, call).await {
             Ok(result) => serde_json::to_value(result).map(|ok| json_object("ok", ok)),
             Err(error) => serde_json::to_value(error).map(|err| json_object("err", err)),
         }
