@@ -653,3 +653,180 @@ fn describe_run_ids(run_ids: &[RunId]) -> String {
     let noun = if run_ids.len() == 1 { "run" } else { "runs" };
     format!("{noun} {}{more}", shown.join(", "))
 }
+
+#[cfg(all(test, feature = "local"))]
+mod tests {
+    use std::sync::Mutex;
+
+    use workflow_native_core::protocol::client::{ClientCall, ClientResult};
+    use workflow_native_core::protocol::queue::{QueueHandlerResult, QueueMeta};
+    use workflow_native_core::protocol::status::Status;
+    use workflow_native_core::protocol::world::{WorldCall, WorldResult};
+
+    use super::*;
+    use crate::children::Lineage;
+    use crate::runtime::{Executor, Runtime};
+    use crate::start::StartOptions;
+    use crate::worlds::local::LocalWorld;
+    use crate::worlds::{BoxFuture, Capabilities, Features, Hook, HooksGetByTokenInput};
+
+    /// Executes nothing, so the runs stay as their start left them.
+    struct Idle;
+
+    impl Executor for Idle {
+        fn execute<'a>(
+            &'a self,
+            _: &'a Runtime,
+            _: QueuePayload,
+            _: QueueMeta,
+        ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// A World with `runs.cancelMany`, which records the tokens it is
+    /// asked to look hooks up by.
+    #[derive(Clone)]
+    struct Batch {
+        world: LocalWorld,
+        lookups: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Batch {
+        fn dispatch(&self, call: WorldCall) -> BoxFuture<'_, Result<WorldResult, WorldError>> {
+            self.world.dispatch(call)
+        }
+
+        fn dispatch_client(
+            &self,
+            call: ClientCall,
+        ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
+            self.world.dispatch_client(call)
+        }
+
+        fn hook_by_token(
+            &self,
+            input: HooksGetByTokenInput,
+        ) -> BoxFuture<'_, Result<Hook, WorldError>> {
+            self.lookups.lock().unwrap().push(input.token.clone());
+            self.world.hook_by_token(input)
+        }
+
+        fn cancel_many(
+            &self,
+            input: RunsCancelManyInput,
+        ) -> BoxFuture<'_, Result<CancelManyResult, WorldError>> {
+            Box::pin(async move {
+                let mut results = Vec::new();
+                for run_id in input.run_ids {
+                    let event = NewEvent {
+                        kind: EventKind::RunCancelled(None),
+                        correlation_id: String::new(),
+                        occurred_at: None,
+                        consumed_through: None,
+                        spec_version: SPEC_VERSION,
+                    };
+                    let create = EventsCreateInput {
+                        run_id: run_id.clone(),
+                        event,
+                        options: EventsCreateOptions::default(),
+                    };
+                    let outcome = match self.world.events().create(create).await {
+                        Ok(_) => CancelOutcome::Cancelled,
+                        Err(_) => CancelOutcome::NotFound,
+                    };
+                    results.push(CancelRunResult::new(run_id, outcome));
+                }
+                Ok(CancelManyResult {
+                    summary: CancelManySummary::of(&results),
+                    results,
+                })
+            })
+        }
+    }
+
+    impl World for Batch {
+        fn capabilities(&self) -> Capabilities {
+            self.world.capabilities()
+        }
+
+        fn spec_version(&self) -> u32 {
+            self.world.spec_version()
+        }
+
+        fn features(&self) -> Features {
+            self.world.features()
+        }
+
+        crate::worlds::namespace_accessors!();
+    }
+
+    crate::worlds::serve_namespaces!(Batch, cancel_many = cancel_many);
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn bulk_cancels_notify_the_parents_of_runs_they_cancel() {
+        let batch = Batch {
+            world: LocalWorld::open_temp(Idle),
+            lookups: Arc::default(),
+        };
+        let world: Arc<dyn World> = Arc::new(batch.clone());
+        let client = Client::from_arc(world.clone());
+        let lineage = Lineage {
+            run_id: RunId(format!("wrun_{}", crate::client::ulid())),
+            parent: "wrun_parent".to_owned(),
+            root: "wrun_parent".to_owned(),
+        };
+        let child = client
+            .start_child_text(
+                "workflow//child",
+                "[]".to_owned(),
+                StartOptions::default(),
+                lineage,
+            )
+            .await
+            .unwrap();
+        let missing = RunId("wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ".to_owned());
+        let result = cancel_runs(&world, vec![child.clone(), missing], None)
+            .await
+            .unwrap();
+        assert_eq!(result.results[0].outcome, CancelOutcome::Cancelled);
+        assert_eq!(result.results[1].outcome, CancelOutcome::NotFound);
+        let run = world
+            .runs()
+            .get(RunsGetInput { run_id: child })
+            .await
+            .unwrap();
+        assert_eq!(run.status, Status::Cancelled);
+        assert_eq!(
+            *batch.lookups.lock().unwrap(),
+            [format!("{COMPLETION_TOKEN_PREFIX}wrun_parent")]
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_calls_check_their_run_ids() {
+        let world: Arc<dyn World> = Arc::new(LocalWorld::open_temp(Idle));
+        let one = RunId("wrun_a".to_owned());
+        let error = cancel_runs(&world, Vec::new(), None).await.unwrap_err();
+        assert!(error.is_fatal());
+        let error = delete_runs(&world, vec![one.clone(), one.clone()])
+            .await
+            .unwrap_err();
+        assert!(error.message().contains("unique"), "{error:?}");
+        let many = (0..=DELETE_RUNS_MAX_RUN_IDS)
+            .map(|n| RunId(format!("wrun_{n}")))
+            .collect();
+        let error = delete_runs(&world, many).await.unwrap_err();
+        assert!(error.message().contains("at most 100"), "{error:?}");
+    }
+
+    #[test]
+    fn run_ids_are_described_briefly() {
+        let ids: Vec<RunId> = (1..=5).map(|n| RunId(format!("wrun_{n}"))).collect();
+        assert_eq!(describe_run_ids(&ids[..1]), "run wrun_1");
+        assert_eq!(
+            describe_run_ids(&ids),
+            "runs wrun_1, wrun_2, wrun_3 and 2 more"
+        );
+    }
+}
