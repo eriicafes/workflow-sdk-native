@@ -16,7 +16,11 @@ Every event has a `runId`, an `eventId`, an `eventType` with its `data`, a
 `correlationId` (the step, hook or wait it belongs to; empty for run events),
 a `createdAt` and the writer's `specVersion`. `occurredAt` and `resumeId` are
 set when the writer gave them, and `consumedThrough` on a write the SDK's
-orchestrator made running ahead (see the worker protocol's Replay).
+orchestrator made running ahead (see the worker protocol's Replay). An
+in-band write's `createdAt` is its `occurredAt`, and the run's lifecycle
+times follow it, except that a run never starts before its `createdAt`: a
+`run_started` the writer decided before the run existed, as a resilient
+start's can be, starts the run at its creation.
 
 | Event | Correlation | Data | Payload field |
 | --- | --- | --- | --- |
@@ -155,6 +159,14 @@ message, derived from `crates/protocol` and checked against it in CI. Hosts
 generate their protocol types from it, as the Go module's `go/protocol` is.
 The schema also says which fields hold bytes and times, which is what a host
 converting a World's JSON event data needs.
+
+It also tells a host the exact bytes the core writes. A struct's
+properties are in the order the core writes its fields. A field with a
+`default` is always written; any other field that is not required is left
+out when empty. A struct that flattens another, such as `Event`, is written
+as a map of indefinite length; its `x-flatten` names the field the
+flattened entries follow (`""` for first). The core writes floats in eight
+bytes and maps' keys in byte order.
 
 ## The World interface
 

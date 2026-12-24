@@ -77,7 +77,7 @@ impl OrchestratorDelivery {
         }
         let due = self.due_waits(now);
         if due.is_empty() {
-            return self.replay();
+            return self.replay(now);
         }
         // Each completing wait's chain gets its next timer before the
         // completion lands, so the chain stays armed if the delivery stops.
@@ -106,7 +106,7 @@ impl OrchestratorDelivery {
     /// slot of a waiting call, then replays.
     pub(super) fn complete_waits(&mut self, now: Timestamp, mut due: Vec<OpenWait>) -> Action {
         if due.is_empty() {
-            return self.replay();
+            return self.replay(now);
         }
         let wait = due.remove(0);
         self.wake_up.remove(&wait.id);
@@ -209,6 +209,7 @@ impl OrchestratorDelivery {
     /// the SDK's suspend leaves it: its claim was refused as too early.
     pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
         if std::mem::take(&mut self.reload_log) {
+            self.restart = true;
             return self.read_run();
         }
         let due = self

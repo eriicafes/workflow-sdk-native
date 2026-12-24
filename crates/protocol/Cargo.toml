@@ -10,7 +10,7 @@ repository.workspace = true
 [features]
 # JSON Schemas of the wire types (`spec/schema/protocol.json`), from which
 # hosts generate their types.
-schema = ["dep:schemars"]
+schema = ["dep:schemars", "schemars/preserve_order"]
 
 [dependencies]
 base64.workspace = true

@@ -157,7 +157,7 @@ func (w *memoryWorld) commit(decision protocol.RulesDecision) {
 func (w *memoryWorld) startRun() uint64 {
 	w.create(protocol.NewEvent{
 		EventType: "run_created", SpecVersion: 9,
-		Data: protocol.RunCreatedData{WorkflowName: "order", DeploymentID: "dpl_1", Input: protocol.Payload("devl[1]")},
+		Data: rawData(w.tb, protocol.RunCreatedData{WorkflowName: "order", DeploymentID: "dpl_1", Input: protocol.Payload("devl[1]")}),
 	}, nil)
 	expected := uint64(1)
 	w.create(protocol.NewEvent{EventType: "run_started", SpecVersion: 9}, w.inBand(expected))
@@ -174,12 +174,12 @@ func (w *memoryWorld) inBand(expected uint64) *protocol.EventsCreateOptions {
 func (w *memoryWorld) step(expected uint64, id string, payload protocol.Payload) uint64 {
 	w.create(protocol.NewEvent{
 		EventType: "step_started", SpecVersion: 9, CorrelationID: id, OccurredAt: &w.now,
-		Data: protocol.StepStartedData{StepName: "add", Input: payload, Inline: true, WorkflowName: "order", Attempt: 1},
+		Data: rawData(w.tb, protocol.StepStartedData{StepName: "add", Input: payload, Inline: true, WorkflowName: "order", Attempt: 1}),
 	}, w.inBand(expected))
 	expected++
 	w.create(protocol.NewEvent{
 		EventType: "step_completed", SpecVersion: 9, CorrelationID: id, OccurredAt: &w.now,
-		Data: protocol.StepResultData{StepName: "add", Result: payload, Attempt: 1},
+		Data: rawData(w.tb, protocol.StepResultData{StepName: "add", Result: payload, Attempt: 1}),
 	}, w.inBand(expected))
 	return expected + 1
 }
@@ -206,22 +206,22 @@ func TestRulesPayloadReferences(t *testing.T) {
 	result := protocol.Payload("devl[2]")
 	w.create(protocol.NewEvent{
 		EventType: "step_started", SpecVersion: 9, CorrelationID: "step_1",
-		Data: protocol.StepStartedData{StepName: "add", Input: input, Inline: true, WorkflowName: "order", Attempt: 1},
+		Data: rawData(w.tb, protocol.StepStartedData{StepName: "add", Input: input, Inline: true, WorkflowName: "order", Attempt: 1}),
 	}, w.inBand(expected))
 	w.create(protocol.NewEvent{
 		EventType: "step_completed", SpecVersion: 9, CorrelationID: "step_1",
-		Data: protocol.StepResultData{StepName: "add", Result: result, Attempt: 1},
+		Data: rawData(w.tb, protocol.StepResultData{StepName: "add", Result: result, Attempt: 1}),
 	}, w.inBand(expected+1))
-	if got := w.log[0].Data.(map[string]any)["input"]; string(got.([]byte)) != "devl[1]" {
+	if got := eventField(t, w.log[0], "input"); string(got.([]byte)) != "devl[1]" {
 		t.Fatalf("run_created input %q", got)
 	}
-	if got := w.log[2].Data.(map[string]any)["input"]; string(got.([]byte)) != string(input) {
+	if got := eventField(t, w.log[2], "input"); string(got.([]byte)) != string(input) {
 		t.Fatalf("step_started input %q", got)
 	}
 	if w.referenced != 1 {
 		t.Fatalf("%d payloads were sent as references, want the step's input", w.referenced)
 	}
-	if got := w.log[3].Data.(map[string]any)["result"]; string(got.([]byte)) != "devl[2]" {
+	if got := eventField(t, w.log[3], "result"); string(got.([]byte)) != "devl[2]" {
 		t.Fatalf("step_completed result %q", got)
 	}
 }
@@ -261,4 +261,14 @@ func benchmarkRulesStep(b *testing.B, size int, references bool) {
 			b.ReportMetric(float64(w.rounds)/float64(b.N), "rounds/step")
 		}
 	}
+}
+
+// eventField returns a field of an event's data.
+func eventField(tb testing.TB, event protocol.Event, field string) any {
+	tb.Helper()
+	var data map[string]any
+	if err := protocol.Unmarshal(event.Data, &data); err != nil {
+		tb.Fatal(err)
+	}
+	return data[field]
 }

@@ -173,6 +173,9 @@ impl Runtime {
         let delivery = Arc::new(Mutex::new(Machine::start(start)));
         let (completed_tx, mut completed_rx) = mpsc::unbounded_channel();
         let mut held: VecDeque<StepCompletion> = VecDeque::new();
+        // The delivery's workflow, held between its activations and
+        // discarded with the delivery.
+        let mut workflow: Option<executor::Workflow> = None;
         loop {
             let next = lock(&delivery).next();
             let inputs = match next {
@@ -188,7 +191,13 @@ impl Runtime {
                         .collect()
                 }
                 Next::Activate(activation) => {
-                    let result = executor::activate(registry, &self.world, &delivery, activation);
+                    let workflow = workflow
+                        .get_or_insert_with(|| executor::Workflow::new(&self.world, &delivery));
+                    let Some(result) = workflow.activate(registry, activation).await else {
+                        return DeliveryOutcome::Retry {
+                            message: "the workflow's thread ended".to_owned(),
+                        };
+                    };
                     vec![HostInput::Yield { result }]
                 }
                 Next::AwaitSteps { start, until } => {

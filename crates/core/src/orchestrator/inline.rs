@@ -276,7 +276,11 @@ impl OrchestratorDelivery {
             return self.drain_wait();
         }
         self.resume_budget(now);
-        if log_grew || std::mem::take(&mut self.reload_log) {
+        if std::mem::take(&mut self.reload_log) {
+            self.restart = true;
+            return self.read_run();
+        }
+        if log_grew {
             return self.read_run();
         }
         if self.unseen_events || until.is_some_and(|until| now.0 >= until.0) {

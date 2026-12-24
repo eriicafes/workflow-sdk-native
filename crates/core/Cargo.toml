@@ -21,6 +21,7 @@ x25519-dalek.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+cbor4ii.workspace = true
 hex.workspace = true
 serde.workspace = true
 

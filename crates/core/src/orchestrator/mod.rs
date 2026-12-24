@@ -16,6 +16,7 @@ pub use attributes::check_changes as check_attribute_changes;
 mod hooks;
 mod inline;
 pub(crate) mod locks;
+mod replay;
 mod timers;
 
 use crate::affinity::{self, Guard};
@@ -23,14 +24,14 @@ use crate::delivery::{
     Action, call_failed, delivery_prefix, delivery_workflow, iso_8601, retry, run_context,
     run_queue_input, wrap_payload,
 };
-use crate::envelope::{self, Entropy, RunKeys};
+use crate::envelope::{Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
 use crate::protocol::client::Pagination;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{
-    AttrSetData, Event, EventKind, LockAcquiredData, LockCreatedData, LockReleasedData, NewEvent,
-    RateCreatedData, RunCompletedData, RunFailedData, StepCreatedData, StepStartedData,
-    WaitCompletedData, WaitCreatedData,
+    AttrSetData, Event, EventKind, LockCreatedData, LockReleasedData, NewEvent, RateCreatedData,
+    RunCompletedData, RunFailedData, StepCreatedData, StepStartedData, WaitCompletedData,
+    WaitCreatedData,
 };
 use crate::protocol::ids::{EventId, RunId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -43,14 +44,14 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, Job,
-    ParentNotice, RunInfo, StepOutcome, WorkflowYield,
+    Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, ParentNotice, RunInfo,
+    StepOutcome, WorkflowYield,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
     EventsListInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
-use crate::seed::{RunSeed, run_created_at};
+use crate::seed::RunSeed;
 use crate::step::step_retention;
 use hooks::{HookOptions, HookWrites, PassHook};
 use inline::InlineRun;
@@ -144,7 +145,14 @@ pub(crate) struct OrchestratorDelivery {
     /// The run's in-band count as of the last read or write, which fences
     /// the orchestrator's writes.
     in_band: u64,
+    /// The workflow the SDK holds, while it holds one.
     pass: Option<Pass>,
+    /// The next activation replays the workflow from its start, whatever
+    /// the SDK holds: the log was read again after a write the World held
+    /// or reported incompletely.
+    restart: bool,
+    /// The events the delivery wrote.
+    own: HashSet<EventId>,
     /// The divergences of the delivery's replays, oldest first.
     divergences: Vec<Divergence>,
     /// The steps whose messages the delivery queued.
@@ -312,7 +320,9 @@ enum State {
     End,
 }
 
-/// One replay of the workflow.
+/// The workflow the SDK holds, from the replay that started it through the
+/// activations that resumed it: what it reached and what it declared that
+/// the log does not hold yet.
 struct Pass {
     seed: RunSeed,
     /// The ULIDs of the declarations the replay has reached.
@@ -335,6 +345,11 @@ struct Pass {
     /// A hook of the replay opened the run's start hook.
     start_hook_bound: bool,
     divergence: Option<Divergence>,
+    /// The events whose jobs the workflow took, in the order it took them.
+    taken: Vec<EventId>,
+    /// The events of the log the workflow's replies and jobs account for:
+    /// those the log held when it last took jobs.
+    seen: HashSet<EventId>,
 }
 
 struct PendingStep {
@@ -387,6 +402,8 @@ impl OrchestratorDelivery {
             log: Log::default(),
             in_band: 0,
             pass: None,
+            restart: false,
+            own: HashSet::new(),
             divergences: Vec::new(),
             queued: HashSet::new(),
             armed: HashSet::new(),
@@ -923,134 +940,6 @@ impl OrchestratorDelivery {
         })
     }
 
-    /// Replays the workflow from its start against the log.
-    fn replay(&mut self) -> Action {
-        if self
-            .event_limit()
-            .is_some_and(|limit| self.workflow_events() >= limit as usize)
-        {
-            return self.fail_max_events();
-        }
-        let run = self.run();
-        let seed = match RunSeed::new(&run.run_id.0, &run.workflow_name, &run.deployment_id) {
-            Ok(seed) => seed,
-            Err(error) => return retry(format!("run {}: {error}", run.run_id.0)),
-        };
-        // The replay clock starts at the time in the run's ID, as the
-        // Workflow SDK's does, so every replay reads the same times.
-        let started = run_created_at(&run.run_id.0)
-            .map(|time| Timestamp(time as i64))
-            .unwrap_or(run.created_at);
-        let mut jobs = Vec::new();
-        let EventKind::RunCreated(created) = &self.log.events[0].kind else {
-            unreachable!("the log starts with run_created");
-        };
-        match envelope::open(&created.input.0, self.keys.as_ref()) {
-            Ok(input) => jobs.push(Job::StartWorkflow {
-                at: started,
-                input: EncodedValue::from(input),
-            }),
-            Err(error) => return retry(format!("run {}'s input: {error}", run.run_id.0)),
-        }
-        let mut disposed = HashSet::new();
-        let mut resumes = HashSet::new();
-        for event in consumption_order(&self.log.events) {
-            let job = match &event.kind {
-                EventKind::StepCompleted(data) | EventKind::StepFailed(data) => {
-                    let completed = matches!(event.kind, EventKind::StepCompleted(_));
-                    let payload = if completed { &data.result } else { &data.error };
-                    let text = match payload {
-                        Some(payload) => match envelope::open(&payload.0, self.keys.as_ref()) {
-                            Ok(text) => EncodedValue::from(text),
-                            Err(error) => {
-                                return retry(format!(
-                                    "step {}'s result: {error}",
-                                    event.correlation_id
-                                ));
-                            }
-                        },
-                        None => EncodedValue::from(&b"[-1]"[..]),
-                    };
-                    Job::ResolveStep {
-                        at: event.created_at,
-                        step_id: StepId(event.correlation_id.clone()),
-                        result: if completed { Ok(text) } else { Err(text) },
-                    }
-                }
-                EventKind::AttrSet(_) if attributes::workflow_write(event) => {
-                    attributes::attributes_job(event)
-                }
-                EventKind::WaitCompleted(_) => Job::FireWait {
-                    at: event.created_at,
-                    wait_id: WaitId(event.correlation_id.clone()),
-                },
-                EventKind::RateAcquired(_) => Job::RateAcquired {
-                    at: event.created_at,
-                    rate_id: event.correlation_id.clone(),
-                },
-                EventKind::RateFailed(data) => Job::RateFailed {
-                    at: event.created_at,
-                    rate_id: event.correlation_id.clone(),
-                    acquire_at: data.acquire_at,
-                },
-                EventKind::LockAcquired(LockAcquiredData {
-                    fencing_token: Some(fencing_token),
-                    lease_expires_at: Some(lease_expires_at),
-                    ..
-                }) => Job::LockAcquired {
-                    at: event.created_at,
-                    lock_id: event.correlation_id.clone(),
-                    fencing_token: *fencing_token,
-                    lease_expires_at: *lease_expires_at,
-                },
-                EventKind::LockFailed(data) => Job::LockFailed {
-                    at: event.created_at,
-                    lock_id: event.correlation_id.clone(),
-                    reason: data.reason.clone(),
-                    max_concurrency: data.max_concurrency,
-                },
-                EventKind::LockReleased(data) => Job::LockReleased {
-                    at: event.created_at,
-                    lock_id: event.correlation_id.clone(),
-                    released: data.released.unwrap_or(true),
-                    lease_expired: data.lease_expired.unwrap_or(false),
-                },
-                EventKind::HookCreated(_)
-                | EventKind::HookReceived(_)
-                | EventKind::HookConflict(_)
-                | EventKind::HookDisposed(_) => {
-                    match self.hook_job(event, &mut disposed, &mut resumes) {
-                        Ok(Some(job)) => job,
-                        Ok(None) => continue,
-                        Err(action) => return action,
-                    }
-                }
-                _ => continue,
-            };
-            jobs.push(job);
-        }
-        let activation = Activation {
-            run: self.run_info(),
-            jobs,
-        };
-        self.pass = Some(Pass {
-            seed,
-            reached: HashSet::new(),
-            attributes: Vec::new(),
-            rates: Vec::new(),
-            locks: Vec::new(),
-            releases: Vec::new(),
-            steps: Vec::new(),
-            waits: Vec::new(),
-            hooks: Vec::new(),
-            start_hook_bound: false,
-            divergence: None,
-        });
-        self.unseen_events = false;
-        self.state = State::Replaying;
-        Action::Activate(activation)
-    }
-
     /// Records what the workflow declared, as in-band writes: its hooks one
     /// at a time, then its steps and waits.
     fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
@@ -1071,7 +960,7 @@ impl OrchestratorDelivery {
 
     /// Records the steps and waits the workflow declared, then queues the
     /// steps' messages.
-    fn declare_steps(&mut self, now: Timestamp, pass: Pass) -> Action {
+    fn declare_steps(&mut self, now: Timestamp, mut pass: Pass) -> Action {
         let (failed, steps): (Vec<&PendingStep>, Vec<&PendingStep>) = pass
             .steps
             .iter()
@@ -1129,6 +1018,16 @@ impl OrchestratorDelivery {
         for step in failed {
             events.extend(self.failed_step_events(step, now));
         }
+        let created: Vec<(String, Timestamp)> = pass
+            .waits
+            .iter()
+            .map(|(id, resume_at)| (id.0.clone(), *resume_at))
+            .collect();
+        // The workflow stays with the SDK, its declarations written.
+        pass.attributes.clear();
+        pass.steps.clear();
+        pass.waits.clear();
+        self.pass = Some(pass);
         let mut chunks = batch_chunks(events, self.batch_limit());
         if chunks.is_empty() {
             return self.queue_steps(now);
@@ -1136,11 +1035,6 @@ impl OrchestratorDelivery {
         // The earliest new wait of the delivery's chain gets its timer before
         // its creation lands, so a delivery that stops after the write leaves
         // no wait without one.
-        let created: Vec<(String, Timestamp)> = pass
-            .waits
-            .iter()
-            .map(|(id, resume_at)| (id.0.clone(), *resume_at))
-            .collect();
         let timers = self.arm_before_creation(&created, now);
         if !timers.is_empty() {
             self.state = State::ArmBeforeDeclare { chunks };
@@ -1831,6 +1725,7 @@ impl OrchestratorDelivery {
         self.take_tick(result.lock_tick.as_ref());
         let own = result.event.event_id.clone();
         self.merge_reported(result.events, result.has_more, |id| *id == own);
+        self.own.insert(own);
         self.log.merge(result.event);
     }
 
@@ -1977,7 +1872,7 @@ impl Log {
             EventKind::AttrSet(_) => attributes::workflow_write(&event),
             _ => false,
         };
-        if declares && let Some((_, ulid)) = event.correlation_id.split_once('_') {
+        if declares && let Some(ulid) = event_correlation_ulid(&event) {
             self.declarations
                 .entry(ulid.to_owned())
                 .or_insert(self.events.len());
@@ -2156,60 +2051,9 @@ fn parent_notice(run: &Run, end: &EventKind) -> Option<ParentNotice> {
     })
 }
 
-/// Returns the log in the order the workflow consumes it, as the Workflow
-/// SDK's `consumptionOrder` does: slot order, except that an event without
-/// `consumedThrough` whose slot is above the mark of the nearest marked event
-/// after it is consumed after that event. The SDK's orchestrator marks the
-/// writes it made running ahead, and another writer can commit an event
-/// below such a write after the workflow consumed it.
-fn consumption_order(events: &[Event]) -> Vec<&Event> {
-    let Some(last_marked) = events
-        .iter()
-        .rposition(|event| event.consumed_through.is_some())
-    else {
-        return events.iter().collect();
-    };
-    let mut slots = Vec::with_capacity(last_marked + 1);
-    for event in &events[..=last_marked] {
-        match event.event_id.slot() {
-            Some(slot) => slots.push(slot),
-            // Marks only exist on slot-numbered logs.
-            None => return events.iter().collect(),
-        }
-    }
-    let mut deferred = vec![false; last_marked + 1];
-    let mut next_mark = None;
-    for index in (0..=last_marked).rev() {
-        match events[index].consumed_through {
-            Some(mark) => next_mark = Some(mark),
-            None => deferred[index] = next_mark.is_some_and(|mark| mark < slots[index]),
-        }
-    }
-    let mut ordered = Vec::with_capacity(events.len());
-    let mut pending: VecDeque<usize> = VecDeque::new();
-    for index in 0..=last_marked {
-        let event = &events[index];
-        match event.consumed_through {
-            Some(mark) => {
-                while let Some(&held) = pending.front() {
-                    if slots[held] > mark {
-                        break;
-                    }
-                    ordered.push(&events[held]);
-                    pending.pop_front();
-                }
-                ordered.push(event);
-            }
-            None if deferred[index] => pending.push_back(index),
-            None => {
-                ordered.extend(pending.drain(..).map(|held| &events[held]));
-                ordered.push(event);
-            }
-        }
-    }
-    ordered.extend(pending.into_iter().map(|held| &events[held]));
-    ordered.extend(&events[last_marked + 1..]);
-    ordered
+/// The ULID of an event's correlation ID, which the run's seed drew.
+fn event_correlation_ulid(event: &Event) -> Option<&str> {
+    event.correlation_id.split_once('_').map(|(_, ulid)| ulid)
 }
 
 fn event_type_name(kind: &EventKind) -> &'static str {
@@ -2240,13 +2084,13 @@ mod tests {
                 event
             })
             .collect();
-        let order: Vec<u64> = consumption_order(&events)
+        let order: Vec<u64> = replay::consumption_order(&events)
             .iter()
-            .map(|event| event.event_id.slot().unwrap())
+            .map(|&index| events[index].event_id.slot().unwrap())
             .collect();
         assert_eq!(order, [1, 2, 3, 4, 6, 5, 7]);
         let unmarked = &events[..3];
-        assert_eq!(consumption_order(unmarked).len(), 3);
+        assert_eq!(replay::consumption_order(unmarked).len(), 3);
     }
 
     #[test]
