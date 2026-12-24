@@ -445,7 +445,10 @@ fn gate_key(queue_name: &str, message: &QueuePayload) -> Option<String> {
                 .as_ref()
                 .is_some_and(|wait| wait.resume_at_ms.is_some());
             let spec = [
-                invoke.run_input.as_ref().map_or(0, |input| input.spec_version),
+                invoke
+                    .run_input
+                    .as_ref()
+                    .map_or(0, |input| input.spec_version),
                 invoke
                     .run_context
                     .as_ref()
@@ -732,7 +735,9 @@ mod tests {
             },
         );
         for index in 0..6 {
-            queue.enqueue(step("wrun_1", &format!("step_{index}"))).unwrap();
+            queue
+                .enqueue(step("wrun_1", &format!("step_{index}")))
+                .unwrap();
         }
         settled(&queue, &script, 6).await;
         assert_eq!(script.most.load(Ordering::SeqCst), 2);

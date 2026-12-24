@@ -26,9 +26,11 @@ mod errors;
 mod fetch;
 mod frames;
 mod keys;
+mod live_feed;
 mod meta;
 mod queue;
 mod run_id;
+mod runs;
 mod storage;
 #[cfg(test)]
 mod testing;
@@ -174,6 +176,14 @@ pub struct Options {
     /// The deployment's key, which run keys are derived from. `from_env`
     /// decodes it from the base64 in `VERCEL_DEPLOYMENT_KEY`.
     pub deployment_key: Option<[u8; 32]>,
+    /// The app's base URL, which webhook URLs are made under. Empty uses
+    /// `https://$VERCEL_URL` as it is when asked, as world-vercel does,
+    /// else `http://localhost:$PORT`.
+    pub base_url: String,
+    /// Whether the World serves run usage, `analytics.usage.getRun`.
+    /// `from_env` sets it when `WORKFLOW_EXPERIMENTAL_VERCEL_USAGE` is `1`
+    /// or `true`, in any case.
+    pub usage: bool,
 }
 
 impl Options {
@@ -206,6 +216,13 @@ impl Options {
                 let key = base64::engine::general_purpose::STANDARD.decode(key).ok()?;
                 <[u8; 32]>::try_from(key).ok()
             }),
+            base_url: String::new(),
+            usage: matches!(
+                var("WORKFLOW_EXPERIMENTAL_VERCEL_USAGE")
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "1" | "true"
+            ),
         }
     }
 }
@@ -229,8 +246,18 @@ struct Inner {
 }
 
 impl VercelWorld {
-    /// Returns a World with `options`.
+    /// Returns a World with `options`. A base URL that is not an absolute
+    /// `http` or `https` URL is ignored with a warning.
     pub fn new(mut options: Options) -> Self {
+        if !options.base_url.is_empty() {
+            match crate::worlds::normalize_base_url(&options.base_url) {
+                Ok(url) => options.base_url = url,
+                Err(error) => {
+                    tracing::warn!("ignoring the Vercel World's base URL: {error}");
+                    options.base_url.clear();
+                }
+            }
+        }
         if run_id::region_id(&options.region).is_none() {
             options.region = run_id::DEFAULT_REGION.to_owned();
         }
@@ -867,7 +894,17 @@ impl World for VercelWorld {
     fn features(&self) -> Features {
         Features {
             max_queue_delay_ms: Some(self.inner.options.max_delay * 1000),
+            usage: self.inner.options.usage,
             ..storage::features()
+        }
+    }
+
+    /// The configured base URL, else `https://$VERCEL_URL`, else
+    /// `http://localhost:$PORT`.
+    fn base_url(&self) -> String {
+        match self.inner.options.base_url.as_str() {
+            "" => crate::worlds::default_base_url(),
+            url => url.to_owned(),
         }
     }
 
@@ -965,7 +1002,14 @@ impl VercelWorld {
     }
 }
 
-crate::worlds::serve_namespaces!(VercelWorld, write_session = write_session);
+crate::worlds::serve_namespaces!(
+    VercelWorld,
+    write_session = write_session,
+    get_many = get_runs,
+    wait_for_terminal_status = wait_run,
+    cancel_many = cancel_runs,
+    subscribe = subscribe_events
+);
 
 /// How long one request may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);

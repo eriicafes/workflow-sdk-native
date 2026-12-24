@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use workflow::worlds::local::{Config, LocalWorld};
 use workflow::worlds::{
     BoxFuture, EventsListInput, EventsSubscribeInput, Executor, QueueHandlerResult, QueueMeta,
-    QueuePayload, ResolveData, Runtime, RunsWaitForTerminalStatusInput, World,
+    QueuePayload, ResolveData, RunsWaitForTerminalStatusInput, Runtime, World,
 };
 use workflow::{Client, Registry, workflow};
 use workflow_native_core::protocol::event::EventType;

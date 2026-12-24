@@ -60,8 +60,9 @@ use crate::Error;
 use crate::queue::{MemoryQueue, QueueConfig};
 use crate::runtime::now;
 use crate::worlds::{
-    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, QueueInput, Runtime,
-    RunsWaitForTerminalStatusInput, World, default_base_url, normalize_base_url, world_error,
+    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, QueueInput,
+    RunsWaitForTerminalStatusInput, Runtime, World, default_base_url, normalize_base_url,
+    world_error,
 };
 
 /// The environment variable that sets the app's base URL when the
