@@ -24,9 +24,11 @@ use crate::error::timestamp;
 use crate::executor::{self, Replay, with_replay};
 
 /// Returns the current time: in workflow code, the replay clock, which
-/// reads the time of the last event the replay reached.
+/// reads the time of the last event the replay reached, and otherwise the
+/// system time, which follows a paused Tokio clock with the `testing`
+/// feature.
 pub fn now() -> SystemTime {
-    with_replay(|replay| system_time(replay.now.get().0)).unwrap_or_else(SystemTime::now)
+    with_replay(|replay| system_time(replay.now.get().0)).unwrap_or_else(crate::clock::system_now)
 }
 
 /// Returns a random float in [0, 1): in workflow code, drawn from the run's
@@ -93,9 +95,7 @@ pub fn sleep_until(deadline: SystemTime) -> Sleep {
             _ => None,
         }
     }) else {
-        let delay = deadline
-            .duration_since(SystemTime::now())
-            .unwrap_or_default();
+        let delay = deadline.duration_since(now()).unwrap_or_default();
         return Sleep(SleepKind::Timer(Box::pin(tokio::time::sleep(delay))));
     };
     match wait {

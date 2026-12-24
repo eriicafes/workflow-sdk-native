@@ -120,6 +120,8 @@
 pub mod devalue;
 pub mod future;
 pub mod step;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod worlds;
 
 mod api;
@@ -127,6 +129,7 @@ mod builtin_steps;
 mod cancel;
 mod children;
 mod client;
+mod clock;
 mod define_hook;
 mod error;
 mod executor;

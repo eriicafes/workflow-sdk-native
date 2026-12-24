@@ -179,7 +179,7 @@ impl Error {
         let mut record = if self.fatal && self.name == "Error" {
             ErrorRecord::typed("FatalError", &self.message)
         } else if let (Some(delay), "Error") = (self.retry_after, self.name.as_str()) {
-            let due = SystemTime::now() + delay;
+            let due = crate::clock::system_now() + delay;
             ErrorRecord::typed("RetryableError", &self.message)
                 .with_field("retryAfter", FieldValue::Date(timestamp(due)))
         } else if is_sdk_type(&self.name) {

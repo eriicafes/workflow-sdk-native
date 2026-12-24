@@ -4,7 +4,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use workflow_native_core::protocol::world::StreamsWriteMultiInput;
 
 use futures_util::future::join_all;
@@ -514,8 +514,10 @@ impl SentKeys {
     }
 }
 
+/// The system time, which follows a paused Tokio clock with the `testing`
+/// feature.
 pub(crate) fn now() -> Timestamp {
-    timestamp(SystemTime::now())
+    timestamp(crate::clock::system_now())
 }
 
 fn until_duration(until: Timestamp) -> Duration {

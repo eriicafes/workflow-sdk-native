@@ -128,7 +128,6 @@ use self::retention::Retention;
 use self::rules::Db;
 use self::runner::{Runner, RunnerOptions};
 use crate::Error;
-use crate::runtime::now;
 use crate::worlds::{
     BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, RunsGetManyInput,
     RunsWaitForTerminalStatusInput, Runtime, World, world_error,
@@ -666,7 +665,7 @@ impl PostgresWorld {
     pub async fn sweep(&self) -> Result<(), Error> {
         self.inner
             .storage
-            .sweep(now(), Some(&self.inner.jobs))
+            .sweep(self.inner.config.clock.timestamp(), Some(&self.inner.jobs))
             .await
             .map_err(Error::new)
     }
@@ -758,7 +757,10 @@ impl PostgresWorld {
                     }
                     Ok(WorldResult::QueuedBatch(results))
                 }
-                call => self.inner.storage.call(now(), call).await,
+                call => {
+                    let now = self.inner.config.clock.timestamp();
+                    self.inner.storage.call(now, call).await
+                }
             }
         })
     }
@@ -767,7 +769,11 @@ impl PostgresWorld {
         &self,
         call: ClientCall,
     ) -> BoxFuture<'_, Result<ClientResult, WorldError>> {
-        Box::pin(self.inner.storage.client_call(now(), call))
+        Box::pin(
+            self.inner
+                .storage
+                .client_call(self.inner.config.clock.timestamp(), call),
+        )
     }
 
     pub(crate) fn hook_by_token(

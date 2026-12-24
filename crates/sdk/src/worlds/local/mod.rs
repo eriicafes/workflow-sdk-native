@@ -50,6 +50,7 @@ use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGe
 use workflow_native_core::protocol::entities::{Hook, Run};
 use workflow_native_core::protocol::event::Event;
 use workflow_native_core::protocol::ids::RunId;
+use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::{
     Capabilities, Features, RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError,
     WorldErrorCode, WorldResult,
@@ -58,9 +59,8 @@ use workflow_native_core::protocol::world::{
 use self::storage::Storage;
 use crate::Error;
 use crate::queue::{MemoryQueue, QueueConfig};
-use crate::runtime::now;
 use crate::worlds::{
-    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, QueueInput,
+    BoundExecutor, BoxFuture, Clock, EventFeed, EventsSubscribeInput, Executor, QueueInput,
     RunsWaitForTerminalStatusInput, Runtime, World, default_base_url, normalize_base_url,
     world_error,
 };
@@ -125,6 +125,8 @@ struct Inner {
     spec_version: u32,
     analytics: bool,
     base_url: Option<String>,
+    /// The time the World decides its calls by.
+    clock: Clock,
     store: Mutex<Storage>,
     /// Counts the writes this process committed, which waiters watch.
     changes: watch::Sender<u64>,
@@ -201,9 +203,10 @@ impl LocalWorld {
             concurrency: config.queue_concurrency,
             ..QueueConfig::default()
         });
-        let mut store = Storage::open(config, now()).map_err(local_error)?;
+        let clock = config.clock.clone();
+        let mut store = Storage::open(config, clock.timestamp()).map_err(local_error)?;
         if recover {
-            for message in store.recovery(now()).map_err(local_error)? {
+            for message in store.recovery(clock.timestamp()).map_err(local_error)? {
                 queue
                     .enqueue(message)
                     .map_err(|error| Error::new(error.message))?;
@@ -221,6 +224,7 @@ impl LocalWorld {
                 spec_version: store.spec_version(),
                 analytics,
                 base_url,
+                clock,
                 store: Mutex::new(store),
                 changes: watch::channel(0).0,
             }),
@@ -235,6 +239,11 @@ impl LocalWorld {
     /// The data directory.
     pub fn data_dir(&self) -> &Path {
         &self.inner.dir
+    }
+
+    /// The time the World decides a call by.
+    fn now(&self) -> Timestamp {
+        self.inner.clock.timestamp()
     }
 
     fn store(&self) -> std::sync::MutexGuard<'_, Storage> {
@@ -293,7 +302,7 @@ impl LocalWorld {
             let mark = self.mark();
             let result = self
                 .store()
-                .client_call(now(), ClientCall::StreamsGetChunks(input.clone()))?;
+                .client_call(self.now(), ClientCall::StreamsGetChunks(input.clone()))?;
             let ClientResult::StreamChunks(page) = &result else {
                 unreachable!("streams.getChunks answers a page of chunks");
             };
@@ -330,7 +339,7 @@ impl LocalWorld {
         let call = WorldCall::RunsGet(RunsGetInput {
             run_id: run_id.clone(),
         });
-        match self.store().call(now(), call)? {
+        match self.store().call(self.now(), call)? {
             WorldResult::Run(run) => Ok(*run),
             other => Err(crate::worlds::unexpected("runs.get", &other)),
         }
@@ -488,7 +497,7 @@ impl LocalWorld {
                         | WorldCall::StreamsWriteMulti(_)
                 );
                 // A refused write may still commit its refusal's record.
-                let result = self.store().call(now(), call);
+                let result = self.store().call(self.now(), call);
                 if writes {
                     self.signal();
                 }
@@ -513,7 +522,7 @@ impl LocalWorld {
                         | ClientCall::RunsDeleteDataMany(_)
                         | ClientCall::StreamsClose(_)
                 );
-                let result = self.store().client_call(now(), call);
+                let result = self.store().client_call(self.now(), call);
                 if writes {
                     self.signal();
                 }

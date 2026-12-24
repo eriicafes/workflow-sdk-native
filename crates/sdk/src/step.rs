@@ -169,7 +169,7 @@ pub(crate) async fn run(
             fatal: error.is_fatal(),
             retry_after: error
                 .retry_delay()
-                .map(|delay| crate::error::timestamp(SystemTime::now() + delay)),
+                .map(|delay| crate::error::timestamp(crate::clock::system_now() + delay)),
         },
     }
 }

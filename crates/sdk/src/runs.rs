@@ -286,6 +286,66 @@ pub(crate) fn run_queue_prefix(run: &entities::Run, namespace: Option<&str>) -> 
     queue_prefix_for(namespace.filter(|n| !n.is_empty()).or(recorded))
 }
 
+/// The most runs whose woken waits [`pending_wake_ups`] keeps, the oldest
+/// forgotten first.
+const MAX_TRACKED_WAKE_UP_RUNS: usize = 1000;
+
+/// The waits of each run that a [`wake_up_run`] in this process asked its
+/// orchestrator to complete, the runs in the order they were last woken.
+static WAKE_UPS: std::sync::Mutex<Vec<(RunId, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The waits of `run_id` that a [`wake_up_run`] in this process asked its
+/// orchestrator to complete, as the Workflow SDK's `pendingWakeUpWaits`
+/// lists them. On a run of spec version 9 or later the wake returns before
+/// the orchestrator writes their `wait_completed`, so a caller looking for
+/// the run's next pending sleep skips these.
+#[cfg_attr(not(feature = "testing"), allow(dead_code))]
+pub(crate) fn pending_wake_ups(run_id: &RunId) -> Vec<String> {
+    let wake_ups = WAKE_UPS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    wake_ups
+        .iter()
+        .find(|(run, _)| run == run_id)
+        .map(|(_, waits)| waits.clone())
+        .unwrap_or_default()
+}
+
+/// Lists `waits` as being woken, before their wake is queued, and returns
+/// the rollback for a queue call that failed, which forgets the waits this
+/// call added.
+fn remember_wake_up(run_id: &RunId, waits: &[String]) -> impl FnOnce() + use<> {
+    let mut wake_ups = WAKE_UPS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut known = match wake_ups.iter().position(|(run, _)| run == run_id) {
+        Some(at) => wake_ups.remove(at).1,
+        None => Vec::new(),
+    };
+    let added: Vec<String> = waits
+        .iter()
+        .filter(|wait| !known.contains(wait))
+        .cloned()
+        .collect();
+    known.extend(added.iter().cloned());
+    wake_ups.push((run_id.clone(), known));
+    if wake_ups.len() > MAX_TRACKED_WAKE_UP_RUNS {
+        wake_ups.remove(0);
+    }
+    let run_id = run_id.clone();
+    move || {
+        let mut wake_ups = WAKE_UPS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(at) = wake_ups.iter().position(|(run, _)| *run == run_id) {
+            wake_ups[at].1.retain(|wait| !added.contains(wait));
+            if wake_ups[at].1.is_empty() {
+                wake_ups.remove(at);
+            }
+        }
+    }
+}
+
 /// Wakes a run's pending sleeps early, as the Workflow SDK's `wakeUpRun`
 /// does, and returns how many it asked to complete: those of
 /// `correlation_ids`, or every one when it is empty.
@@ -358,7 +418,11 @@ pub(crate) async fn wake_up_run(
         let waits: Vec<String> = pending.into_iter().map(|(wait, _)| wait).collect();
         let count = waits.len();
         if count > 0 {
-            world.queue(wake(waits)).await?;
+            let forget = remember_wake_up(run_id, &waits);
+            if let Err(error) = world.queue(wake(waits)).await {
+                forget();
+                return Err(error);
+            }
         }
         return Ok(count);
     }
