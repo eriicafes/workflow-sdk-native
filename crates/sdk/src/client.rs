@@ -94,6 +94,36 @@ impl Client {
             .map_err(world_failure)
     }
 
+    /// Resumes the webhook that holds `token` with an HTTP request, as the
+    /// Workflow SDK's `resumeWebhook` does, and returns the response the
+    /// webhook answers with: 202 Accepted, its static response, or the one
+    /// a step sends with
+    /// [`WebhookRequest::respond_with`](crate::WebhookRequest::respond_with),
+    /// which it waits for. The request's URL is made absolute from its
+    /// `Host` and `X-Forwarded-Proto` headers when it is a path.
+    ///
+    /// A token no active webhook holds, a hook that is not a webhook
+    /// included, fails as `HookNotFoundError`; a token another run took
+    /// over as `HookForceClaimedError`. A body over
+    /// [`MAX_WEBHOOK_BODY`](crate::handlers::MAX_WEBHOOK_BODY) is refused.
+    /// Workflow code can't call it: call it in a step.
+    #[cfg(feature = "handlers")]
+    pub async fn resume_webhook(
+        &self,
+        token: &str,
+        request: http::Request<bytes::Bytes>,
+    ) -> Result<http::Response<bytes::Bytes>, Error> {
+        if executor::in_workflow() {
+            return Err(Error::new(
+                "resume_webhook can't be called in workflow code: call it in a step",
+            )
+            .into_fatal());
+        }
+        crate::handlers::webhook::resume(self, token, request)
+            .await
+            .map_err(|refusal| refusal.error)
+    }
+
     /// Resumes a hook with a payload as devalue text, as the Workflow SDK's
     /// `resumeHook` does. See [`crate::resume::resume_text`].
     pub(crate) async fn resume_hook_text(
@@ -376,6 +406,16 @@ pub fn get_run<T>(run_id: impl Into<String>) -> Result<Run<T>, Error> {
 /// Sends a payload to a hook on the default World.
 pub async fn resume_hook<T: Serialize + ?Sized>(token: &str, payload: &T) -> Result<(), Error> {
     default_client()?.resume_hook(token, payload).await
+}
+
+/// Resumes a webhook with an HTTP request on the default World, as
+/// [`Client::resume_webhook`] does.
+#[cfg(feature = "handlers")]
+pub async fn resume_webhook(
+    token: &str,
+    request: http::Request<bytes::Bytes>,
+) -> Result<http::Response<bytes::Bytes>, Error> {
+    default_client()?.resume_webhook(token, request).await
 }
 
 /// Sets the World [`start`](crate::start()) and [`resume_hook`] use.

@@ -208,6 +208,54 @@ prefix when `SetAttributesOptions::allow_reserved_attributes` allows it.
 workflow, start time, the app's base URL (`url`, the World's `base_url`)
 and `features.encryption`.
 
+## Webhooks
+
+`workflow::create_webhook()` is the Workflow SDK's `createWebhook()`: a hook
+that HTTP requests to its URL resume. Its `url()` is
+`/.well-known/workflow/v1/webhook/{token}` under the World's `base_url`, and
+the World's webhook handler serves it (see [Serving a World](#serving-a-world)).
+A webhook's token is always drawn from the run's seed. Each request resumes
+it with a `WebhookRequest`: its method, URL and headers read anywhere, and
+its body, a stream of the run, read in a step with `body()`, `text()` or
+`json::<T>()`.
+
+`create_webhook_with(WebhookOptions { respond_with })` says how requests
+are answered, as the SDK's `respondWith` does: `RespondWith::Accepted` (202,
+the default), `RespondWith::Response(response)`, the same
+`workflow::devalue::Response` for every request, with its body from
+`workflow::webhook::body_from_text` or `body_from_bytes`, or
+`RespondWith::Manual`, where a step answers each request with
+`request.respond_with(response)` and the request waits for it. The first
+response sent answers, so a retried attempt's is ignored.
+
+```rust
+#[step]
+async fn handle(request: workflow::WebhookRequest) -> Result<(), workflow::Error> {
+    let event: Event = request.json().await?;
+    let mut response = workflow::devalue::Response::new(200);
+    response.body = Some(workflow::webhook::body_from_text(format!("got {}", event.id)));
+    request.respond_with(response).await
+}
+
+#[workflow]
+async fn listen() -> Result<(), workflow::Error> {
+    let mut webhook = workflow::create_webhook_with(workflow::WebhookOptions {
+        respond_with: workflow::RespondWith::Manual,
+    });
+    register_callback(webhook.url().to_owned()).await?;
+    let request = webhook.next().await?;
+    handle(request).await
+}
+```
+
+`Client::resume_webhook(token, request)`, and `workflow::resume_webhook` on
+the default World, are the SDK's `resumeWebhook`, for an app that serves
+webhooks at a route of its own: it takes an `http::Request<Bytes>` and
+returns the webhook's `http::Response<Bytes>`. A token no active webhook
+holds, a `create_hook` hook's included, fails as `HookNotFoundError`, and a
+token another run took over as `HookForceClaimedError`; the World's
+webhook handler answers those 404 and 503.
+
 ## Cancellation
 
 `workflow::AbortController` and `workflow::AbortSignal` are the Workflow

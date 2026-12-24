@@ -277,7 +277,9 @@ pub struct HookOptions {
     /// `experimental_force` does. It needs an explicit token and a World
     /// that supports it.
     pub force: bool,
-    /// Resumes through HTTP requests to the hook's URL.
+    /// Resumes through HTTP requests to the hook's URL, as the Workflow
+    /// SDK's `isWebhook` does. [`create_webhook`](crate::create_webhook)
+    /// sets it, with the webhook's URL and responses.
     pub webhook: bool,
     /// Keeps the token unavailable for at least this long from the hook's
     /// creation, by the replay clock, even after the run ends, as the

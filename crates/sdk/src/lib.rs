@@ -146,6 +146,7 @@ mod stream;
 mod stream_socket;
 mod telemetry;
 mod warnings;
+pub mod webhook;
 #[cfg(feature = "handlers")]
 mod wire;
 
@@ -164,6 +165,8 @@ pub use api::{
     set_attributes_with, sleep, sleep_until, uuid,
 };
 pub use cancel::{AbortController, AbortSignal, Aborted, abort_scope};
+#[cfg(feature = "handlers")]
+pub use client::resume_webhook;
 pub use client::{Client, Run, RunStatus, get_run, resume_hook, set_world};
 pub use define_hook::{TypedHook, define_hook};
 pub use error::{Error, fatal, retry_after};
@@ -178,5 +181,8 @@ pub use registry::{Registry, StepEntry, Workflow};
 pub use runs_api::{StopSleepOptions, StopSleepResult, cancel_runs, delete_runs, get_hook};
 pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use start::{DeploymentId, Retention, Start, StartHook, StartOptions, start};
+pub use webhook::{
+    RespondWith, Webhook, WebhookOptions, WebhookRequest, create_webhook, create_webhook_with,
+};
 pub use workflow_native_core::protocol::worker::Limits;
 pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

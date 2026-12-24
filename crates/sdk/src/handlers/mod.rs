@@ -31,9 +31,7 @@ use crate::wire;
 use crate::worlds::World;
 use rpc::Server;
 
-/// The path, under an app's base URL, that the Workflow SDK makes webhook
-/// URLs with, followed by the hook token.
-pub const WEBHOOK_PATH: &str = "/.well-known/workflow/v1/webhook/";
+pub use crate::webhook::WEBHOOK_PATH;
 
 /// The path clients reach a World's RPC and stream routes under when no
 /// other is set.

@@ -2,33 +2,27 @@
 //! that holds the token with a Workflow SDK `Request`, and answers as its
 //! metadata says.
 
-use std::time::Duration;
-
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use workflow_native_core::envelope::{self, Encryption, RunKeys};
-use workflow_native_core::protocol::client::{StreamRef, StreamsGetChunksInput};
+use workflow_native_core::protocol::client::StreamRef;
 use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldError};
+use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldError, WorldErrorCode};
 
-use super::rpc::{Server, get_chunks};
+use super::rpc::Server;
+use crate::Error;
+use crate::client::{Client, world_failure};
 use crate::devalue::Node;
 use crate::devalue::node;
+use crate::webhook::{FRAMING, read_byte_stream, read_first_frame};
+use crate::worlds::HooksGetByTokenInput;
 
 /// The largest webhook request body.
 pub(crate) const MAX_BODY: usize = 128 << 10;
-
-/// How long one read of a response stream waits.
-const POLL_WAIT: Duration = Duration::from_secs(1);
-
-/// The framing of a byte stream whose chunks are each prefixed with their
-/// big-endian u32 length.
-const FRAMING: &str = "framed-v1";
 
 /// How a webhook responds.
 enum Respond {
@@ -43,6 +37,37 @@ enum Respond {
 /// The answer of a webhook handler.
 type Response = http::Response<Bytes>;
 
+/// Why a webhook request was not answered by its webhook: the status the
+/// handler answers with and the error [`Client::resume_webhook`] returns.
+pub(crate) struct Refusal {
+    pub(crate) status: StatusCode,
+    pub(crate) error: Error,
+}
+
+impl Refusal {
+    fn new(status: StatusCode, error: Error) -> Self {
+        Refusal { status, error }
+    }
+
+    /// No active webhook holds the token, as the Workflow SDK's
+    /// `HookNotFoundError`, whose message names no token.
+    fn not_found() -> Self {
+        Refusal::new(
+            StatusCode::NOT_FOUND,
+            Error::named("HookNotFoundError", "Hook not found"),
+        )
+    }
+
+    fn internal(message: impl Into<String>) -> Self {
+        Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, Error::new(message))
+    }
+
+    /// The handler's answer: the status and the error's message.
+    fn response(&self) -> Response {
+        text(self.status, self.error.message())
+    }
+}
+
 /// Answers `/.well-known/workflow/v1/webhook/{token}`, any method, with
 /// the token read from the end of the request's path.
 pub(crate) async fn handle(server: &Server, request: http::Request<Bytes>) -> Response {
@@ -51,34 +76,44 @@ pub(crate) async fn handle(server: &Server, request: http::Request<Bytes>) -> Re
         Some(at) => decode_component(&path[at + super::WEBHOOK_PATH.len()..]),
         None => String::new(),
     };
-    match respond(server, &token, request).await {
-        Ok(response) | Err(response) => response,
+    match resume(&server.client(), &token, request).await {
+        Ok(response) => response,
+        Err(refusal) => refusal.response(),
     }
 }
 
-async fn respond(
-    server: &Server,
+/// Resumes the webhook that holds `token` with a request, as the Workflow
+/// SDK's `resumeWebhook` does, and returns the response its metadata says:
+/// 202 Accepted, its static `Response`, or the `Response` a step writes.
+///
+/// It refuses with 404 when no active webhook holds the token, a hook that
+/// is not a webhook included, 413 for a body over [`MAX_BODY`], 503 when
+/// another run took the token over, and 500 otherwise.
+pub(crate) async fn resume(
+    client: &Client,
     token: &str,
     request: http::Request<Bytes>,
-) -> Result<Response, Response> {
+) -> Result<Response, Refusal> {
     if token.is_empty() || token == "." || token == ".." || token.contains('/') {
-        return Err(text(StatusCode::NOT_FOUND, "Hook not found"));
+        return Err(Refusal::not_found());
     }
-    let hook = match server.hook(token).await {
+    let hook = match lookup(client, token).await {
         Ok(hook) if hook.is_webhook => hook,
-        Ok(_) => return Err(text(StatusCode::NOT_FOUND, "Hook not found")),
-        Err(failure) if failure.error.sentinel == "hook_not_found" => {
-            return Err(text(StatusCode::NOT_FOUND, "Hook not found"));
+        Ok(_) => return Err(Refusal::not_found()),
+        Err(error) if gone(&error) => return Err(Refusal::not_found()),
+        Err(error) => {
+            return Err(Refusal::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                world_failure(error),
+            ));
         }
-        Err(failure) => return Err(internal(&failure.error.message)),
     };
-    let client = server.client();
     let keys = client
         .run_keys(&hook.run_id, &hook.resume_context.deployment_id)
         .await
-        .map_err(|error| internal(&error.to_string()))?;
+        .map_err(|error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error))?;
     let respond = match &hook.metadata {
-        Some(metadata) => metadata_of(metadata, keys.as_ref()).map_err(|error| internal(&error))?,
+        Some(metadata) => metadata_of(metadata, keys.as_ref())?,
         None => Respond::Accepted,
     };
     let (parts, body) = request.into_parts();
@@ -87,13 +122,13 @@ async fn respond(
         .get(header::CONTENT_LENGTH)
         .and_then(|length| length.to_str().ok()?.parse::<usize>().ok())
         .is_some_and(|length| length > MAX_BODY);
-    if too_large {
-        return Err(too_large_response());
+    if too_large || body.len() > MAX_BODY {
+        return Err(Refusal::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Error::new("workflow: webhook request body is too large"),
+        ));
     }
-    if body.len() > MAX_BODY {
-        return Err(too_large_response());
-    }
-    let world = server.world.as_ref();
+    let world = client.world.as_ref();
     let body_stream = if body.is_empty() {
         None
     } else {
@@ -109,7 +144,7 @@ async fn respond(
         streams
             .write_multi(write)
             .await
-            .map_err(|e| internal(&e.message))?;
+            .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, world_failure(e)))?;
         let close = StreamRef {
             run_id: hook.run_id.clone(),
             name: name.clone(),
@@ -117,7 +152,7 @@ async fn respond(
         streams
             .close(close)
             .await
-            .map_err(|e| internal(&e.message))?;
+            .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, world_failure(e)))?;
         Some(name)
     };
     let response_stream = matches!(respond, Respond::Manual).then(stream_name);
@@ -137,56 +172,88 @@ async fn respond(
     };
     let payload = crate::client::wrap_with(&text_value, encryption);
     if let Err(error) = client.resume(&hook, payload, None).await {
-        return Err(refused(server, &hook, token, error).await);
+        return Err(refused(client, &hook, token, error).await);
     }
     match respond {
         Respond::Accepted => Ok(http::Response::builder()
             .status(StatusCode::ACCEPTED)
             .body(Bytes::new())
             .expect("a valid response")),
-        Respond::Static(response) => Ok(write_response(world, &hook.run_id, &response).await),
+        Respond::Static(response) => write_response(world, &hook.run_id, &response).await,
         Respond::Manual => {
             let name = response_stream.expect("a manual webhook has a response stream");
-            let response = read_response(world, &hook.run_id, &name, keys.as_ref())
-                .await
-                .map_err(|error| internal(&error))?;
-            Ok(write_response(world, &hook.run_id, &response).await)
+            let response = read_response(world, &hook.run_id, &name, keys.as_ref()).await?;
+            write_response(world, &hook.run_id, &response).await
         }
     }
 }
 
-/// The answer to a resume the World refused: 503 when another run took the
-/// token over, 404 when the webhook is gone, and 500 otherwise.
-async fn refused(server: &Server, hook: &Hook, token: &str, error: WorldError) -> Response {
+/// Looks a hook up by its token.
+async fn lookup(client: &Client, token: &str) -> Result<Hook, WorldError> {
+    let input = HooksGetByTokenInput {
+        token: token.to_owned(),
+        ..HooksGetByTokenInput::default()
+    };
+    client.world.hooks().get_by_token(input).await
+}
+
+/// Reports whether a World refused a lookup or a resume because the hook
+/// is gone.
+fn gone(error: &WorldError) -> bool {
+    error.code == WorldErrorCode::NotFound || error.sentinel == "hook_not_found"
+}
+
+/// The refusal of a resume the World refused: 503 when another run took
+/// the token over, 404 when the webhook is gone, and 500 otherwise.
+async fn refused(client: &Client, hook: &Hook, token: &str, error: WorldError) -> Refusal {
     match error.sentinel.as_str() {
-        "hook_force_claimed" => text(StatusCode::SERVICE_UNAVAILABLE, &error.message),
-        "run_expired" | "hook_not_found" | "hook_not_active" => match server.hook(token).await {
-            Ok(owner) if owner.hook_id != hook.hook_id => text(
+        "hook_force_claimed" => {
+            Refusal::new(StatusCode::SERVICE_UNAVAILABLE, claimed(error.message))
+        }
+        "run_expired" | "hook_not_found" | "hook_not_active" => match lookup(client, token).await {
+            Ok(owner) if owner.hook_id != hook.hook_id => Refusal::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "the hook's token was claimed by another run",
+                claimed(format!(
+                    "Hook token \"{token}\" was claimed by run {}",
+                    owner.run_id
+                )),
             ),
-            _ => text(StatusCode::NOT_FOUND, "Hook not found"),
+            Ok(_) => Refusal::not_found(),
+            Err(error) if gone(&error) => Refusal::not_found(),
+            Err(error) => Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, world_failure(error)),
         },
-        _ => internal(&error.message),
+        _ if error.code == WorldErrorCode::NotFound => Refusal::not_found(),
+        _ => Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, world_failure(error)),
     }
 }
 
+/// The error of a resume whose token another run took over, as the
+/// Workflow SDK's `HookForceClaimedError`.
+fn claimed(message: String) -> Error {
+    Error::named("HookForceClaimedError", message)
+}
+
 /// Reads a webhook's metadata: `{respondWith}`, `"manual"` or a
-/// `Response`.
-fn metadata_of(metadata: &Payload, keys: Option<&RunKeys>) -> Result<Respond, String> {
-    let text = envelope::open(&metadata.0, keys)
-        .map_err(|error| format!("workflow: decode webhook metadata: {error}"))?;
-    let node = node::parse(&String::from_utf8_lossy(&text))
-        .map_err(|error| format!("workflow: decode webhook metadata: {error}"))?;
+/// `Response`. Any other `respondWith` is refused as the Workflow SDK's
+/// `webhook-invalid-respond-with-value`.
+fn metadata_of(metadata: &Payload, keys: Option<&RunKeys>) -> Result<Respond, Refusal> {
+    let decode =
+        |error: String| Refusal::internal(format!("workflow: decode webhook metadata: {error}"));
+    let text = envelope::open(&metadata.0, keys).map_err(|error| decode(error.to_string()))?;
+    let node =
+        node::parse(&String::from_utf8_lossy(&text)).map_err(|error| decode(error.to_string()))?;
     match field(&node, "respondWith") {
         None | Some(Node::Null | Node::Undefined) => Ok(Respond::Accepted),
         Some(Node::String(manual)) if manual == "manual" => Ok(Respond::Manual),
         Some(response @ Node::Typed(name, _)) if name == "Response" => {
             Ok(Respond::Static(response.clone()))
         }
-        Some(other) => Err(format!(
-            "workflow: decode webhook metadata: respondWith is {}",
-            other.kind()
+        Some(other) => Err(Refusal::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Error::named(
+                "WorkflowRuntimeError",
+                format!("Invalid `respondWith` value: {}", other.kind()),
+            ),
         )),
     }
 }
@@ -254,32 +321,23 @@ async fn read_response(
     run_id: &RunId,
     name: &str,
     keys: Option<&RunKeys>,
-) -> Result<Node, String> {
-    let mut cursor = None;
-    loop {
-        let input = StreamsGetChunksInput {
-            run_id: run_id.clone(),
-            name: name.to_owned(),
-            cursor: cursor.take(),
-            wait: Some(Millis(POLL_WAIT.as_millis() as u64)),
-            ..StreamsGetChunksInput::default()
-        };
-        let page = get_chunks(world, input)
-            .await
-            .map_err(|error| error.message)?;
-        for chunk in &page.data {
-            if let Some(payload) = frames(&chunk.data.0)?.into_iter().next() {
-                let text = envelope::open(payload, keys)
-                    .map_err(|error| format!("workflow: decode webhook response: {error}"))?;
-                return node::parse(&String::from_utf8_lossy(&text))
-                    .map_err(|error| format!("workflow: decode webhook response: {error}"));
-            }
-        }
-        if page.done && !page.has_more {
-            return Err("workflow: the run did not send a webhook response".into());
-        }
-        cursor = page.cursor;
-    }
+) -> Result<Node, Refusal> {
+    let decode =
+        |error: String| Refusal::internal(format!("workflow: decode webhook response: {error}"));
+    let Some(payload) = read_first_frame(world, run_id, name)
+        .await
+        .map_err(Refusal::internal)?
+    else {
+        return Err(Refusal::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Error::named(
+                "WorkflowRuntimeError",
+                "Workflow run did not send a response",
+            ),
+        ));
+    };
+    let text = envelope::open(&payload, keys).map_err(|error| decode(error.to_string()))?;
+    node::parse(&String::from_utf8_lossy(&text)).map_err(|error| decode(error.to_string()))
 }
 
 /// Answers with a `Response` value: its status, headers and body.
@@ -287,17 +345,16 @@ async fn write_response(
     world: &dyn crate::worlds::World,
     run_id: &RunId,
     response: &Node,
-) -> Response {
+) -> Result<Response, Refusal> {
     let status = field(response, "status")
         .and_then(Node::float)
         .and_then(|status| StatusCode::from_u16(status as u16).ok())
         .unwrap_or(StatusCode::OK);
     let body = match field(response, "body") {
         Some(Node::Typed(name, value)) if name == "ReadableStream" => {
-            match read_body(world, run_id, value).await {
-                Ok(body) => body,
-                Err(error) => return internal(&error),
-            }
+            read_body(world, run_id, value)
+                .await
+                .map_err(Refusal::internal)?
         }
         _ => Vec::new(),
     };
@@ -312,7 +369,7 @@ async fn write_response(
     }
     answer
         .body(Bytes::from(body))
-        .unwrap_or_else(|error| internal(&error.to_string()))
+        .map_err(|error| Refusal::internal(error.to_string()))
 }
 
 /// Reads a `ReadableStream`'s bytes: its `bodyInit`, or the whole of the run's
@@ -322,62 +379,20 @@ async fn read_body(
     run_id: &RunId,
     stream: &Node,
 ) -> Result<Vec<u8>, String> {
-    let name = match field(stream, "name") {
-        Some(Node::String(name)) if !name.is_empty() => name.clone(),
-        _ => {
-            return Ok(match field(stream, "bodyInit") {
-                Some(Node::String(text)) => text.clone().into_bytes(),
-                Some(Node::Typed(kind, value)) if kind == "Uint8Array" => match value.as_ref() {
-                    Node::String(data) => STANDARD.decode(data).unwrap_or_default(),
-                    _ => Vec::new(),
-                },
+    match field(stream, "name") {
+        Some(Node::String(name)) if !name.is_empty() => {
+            let framed = matches!(field(stream, "framing"), Some(Node::String(f)) if f == FRAMING);
+            read_byte_stream(world, run_id, name, framed).await
+        }
+        _ => Ok(match field(stream, "bodyInit") {
+            Some(Node::String(text)) => text.clone().into_bytes(),
+            Some(Node::Typed(kind, value)) if kind == "Uint8Array" => match value.as_ref() {
+                Node::String(data) => STANDARD.decode(data).unwrap_or_default(),
                 _ => Vec::new(),
-            });
-        }
-    };
-    let framed = matches!(field(stream, "framing"), Some(Node::String(f)) if f == FRAMING);
-    let mut out = Vec::new();
-    let mut cursor = None;
-    loop {
-        let input = StreamsGetChunksInput {
-            run_id: run_id.clone(),
-            name: name.clone(),
-            cursor: cursor.take(),
-            wait: Some(Millis(POLL_WAIT.as_millis() as u64)),
-            ..StreamsGetChunksInput::default()
-        };
-        let page = get_chunks(world, input).await.map_err(|e| e.message)?;
-        for chunk in &page.data {
-            if framed {
-                for frame in frames(&chunk.data.0)? {
-                    out.extend_from_slice(frame);
-                }
-            } else {
-                out.extend_from_slice(&chunk.data.0);
-            }
-        }
-        if page.done && !page.has_more {
-            return Ok(out);
-        }
-        cursor = page.cursor;
+            },
+            _ => Vec::new(),
+        }),
     }
-}
-
-/// Splits a chunk into the frames it holds.
-fn frames(mut chunk: &[u8]) -> Result<Vec<&[u8]>, String> {
-    let mut frames = Vec::new();
-    while !chunk.is_empty() {
-        let length = chunk
-            .get(..4)
-            .map(|bytes| u32::from_be_bytes(bytes.try_into().expect("four bytes")) as usize)
-            .ok_or("a stream frame is cut off")?;
-        let frame = chunk
-            .get(4..4 + length)
-            .ok_or("a stream frame is cut off")?;
-        frames.push(frame);
-        chunk = &chunk[4 + length..];
-    }
-    Ok(frames)
 }
 
 /// The name and value pairs of a `Headers` value, or of an object of them.
@@ -450,17 +465,6 @@ fn decode_public_key(text: &str) -> Option<[u8; 32]> {
 /// A new stream's name: `strm_` and a ULID.
 fn stream_name() -> String {
     format!("strm_{}", crate::client::ulid())
-}
-
-fn too_large_response() -> Response {
-    text(
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "workflow: webhook request body is too large",
-    )
-}
-
-fn internal(message: &str) -> Response {
-    text(StatusCode::INTERNAL_SERVER_ERROR, message)
 }
 
 fn text(status: StatusCode, message: &str) -> Response {

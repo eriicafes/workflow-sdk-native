@@ -29,7 +29,6 @@ vercel = [
 # The RPC and webhook handlers every World serves, on `http` types.
 handlers = [
     "dep:ciborium",
-    "dep:serde_json",
     "dep:http",
     "dep:bytes",
 ]
@@ -77,7 +76,7 @@ http = { version = "1", optional = true }
 linkme = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
 serde.workspace = true
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 sha2.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "time"], optional = true }
 time = { version = "0.3", optional = true }
