@@ -1,0 +1,393 @@
+//! A delivery that waits on a long inline step reads its run's live event
+//! feed, so a hook resume another writer makes reaches the workflow while
+//! the step still runs: through the World's push on the
+//! Local World, through the poll of the log's tail on the Postgres World
+//! (whose push stops at a hook resume, as world-postgres's does) and on a
+//! World whose push is lost or missing. The Postgres tests run on the
+//! database `DATABASE_URL` names, and are skipped when it names none.
+
+#![cfg(all(any(feature = "local", feature = "postgres"), not(feature = "client")))]
+
+use std::future::IntoFuture;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use workflow::future::Either;
+use workflow::{Client, Run, step, workflow};
+
+static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static RELEASED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn contains(list: &Mutex<Vec<String>>, token: &str) -> bool {
+    list.lock().unwrap().iter().any(|item| item == token)
+}
+
+/// Runs until the test releases `token`, at most a minute.
+#[step]
+async fn held_step(token: String) -> String {
+    STARTED.lock().unwrap().push(token.clone());
+    let started = Instant::now();
+    while !contains(&RELEASED, &token) && started.elapsed() < Duration::from_secs(60) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    token
+}
+
+/// Races a held inline step against the hook `token`.
+#[workflow]
+async fn step_or_hook(token: String) -> Result<String, workflow::Error> {
+    let hook = workflow::create_hook_with::<String>(workflow::HookOptions {
+        token: Some(token.clone()),
+        ..Default::default()
+    });
+    match workflow::future::select(held_step(token), hook.into_future()).await {
+        Either::Left(step) => Ok(format!("step {step}")),
+        Either::Right(payload) => Ok(format!("hook {}", payload?)),
+    }
+}
+
+/// Awaits a held inline step, then the hook `token`.
+#[workflow]
+async fn step_then_hook(token: String) -> Result<String, workflow::Error> {
+    let hook = workflow::create_hook_with::<String>(workflow::HookOptions {
+        token: Some(token.clone()),
+        ..Default::default()
+    });
+    let step = held_step(token).await;
+    Ok(format!("step {step}, hook {}", hook.await?))
+}
+
+/// Resumes the hook `token` while its run's step is held, which wakes the
+/// delivery to replay with the step still running, then releases the step
+/// and checks that it ran once.
+async fn resume_before_the_step_returns(client: &Client, run: &Run<String>, token: &str) {
+    step_started(token).await;
+    client.resume_hook(token, &"go".to_owned()).await.unwrap();
+    // Long enough for the poll without a push to bring the resume.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    RELEASED.lock().unwrap().push(token.to_owned());
+    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the run completes")
+        .unwrap();
+    assert_eq!(result, format!("step {token}, hook go"));
+    let runs = STARTED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| *t == token)
+        .count();
+    assert_eq!(runs, 1, "the step ran again");
+}
+
+/// Waits until the run's inline step for `token` runs.
+async fn step_started(token: &str) {
+    let started = Instant::now();
+    while !contains(&STARTED, token) {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the step did not start"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Resumes the hook `token` while its run's step is held, and returns how
+/// long the run took to complete after, with the step still held.
+async fn resume_during_the_step(client: &Client, run: &Run<String>, token: &str) -> Duration {
+    step_started(token).await;
+    let resumed = Instant::now();
+    client.resume_hook(token, &"go".to_owned()).await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the run waited for the step")
+        .unwrap();
+    let took = resumed.elapsed();
+    assert_eq!(result, "hook go");
+    assert!(!contains(&RELEASED, token));
+    RELEASED.lock().unwrap().push(token.to_owned());
+    took
+}
+
+#[cfg(feature = "local")]
+mod local {
+    use std::sync::{Arc, OnceLock};
+
+    use futures_util::StreamExt;
+    use workflow::Registry;
+    use workflow::worlds::local::LocalWorld;
+    use workflow::worlds::{
+        Analytics, BoxFuture, Capabilities, Event, EventBatchResult, EventFeed, EventResult,
+        Events, EventsCreateBatchInput, EventsCreateInput, EventsGetInput,
+        EventsListByCorrelationIdInput, EventsListInput, EventsPage, EventsSubscribeInput,
+        Executor, Features, Hooks, Locks, Page, QueueBatchInput, QueueBatchResult,
+        QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, Runs, Runtime, Steps,
+        Streams, World, WorldError, WorldErrorCode, world_error,
+    };
+
+    use super::*;
+
+    /// The World's push delivers the resume: the run completes well
+    /// before the 10-second poll that backs a live push would.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hook_resumed_during_an_inline_step_is_seen_through_the_push() {
+        let world = LocalWorld::open_temp(Registry::registered());
+        let client = Client::new(world.clone());
+        let token = "feed:local-push".to_owned();
+        let run = client.start(step_or_hook, token.clone()).await.unwrap();
+        let took = resume_during_the_step(&client, &run, &token).await;
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        World::close(&world).await.unwrap();
+    }
+
+    /// A resume that wakes the delivery while it awaits the step replays
+    /// with the step still running, rather than running it again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replay_woken_during_an_inline_step_leaves_it_running() {
+        let world = LocalWorld::open_temp(Registry::registered());
+        let client = Client::new(world.clone());
+        let token = "feed:local-replay".to_owned();
+        let run = client.start(step_then_hook, token.clone()).await.unwrap();
+        resume_before_the_step_returns(&client, &run, &token).await;
+        World::close(&world).await.unwrap();
+    }
+
+    /// Without a push, the poll of the log's tail brings the resume, at
+    /// the interval without a push (2 seconds) or its first backoff.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_world_whose_push_fails_falls_back_to_reads() {
+        let took = through(Push::Fails, "feed:local-fails").await;
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_world_without_a_push_reads_the_log() {
+        let took = through(Push::Missing, "feed:local-missing").await;
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
+    /// Runs [`step_or_hook`] on the Local World seen through [`Pushless`],
+    /// and returns how long the resume took to reach it.
+    async fn through(push: Push, token: &str) -> Duration {
+        let executor = Arc::new(Through::default());
+        let world = LocalWorld::open_temp(executor.clone());
+        let seen = Pushless {
+            inner: Arc::new(world.clone()),
+            push,
+        };
+        let _ = executor.runtime.set(Runtime::new(seen));
+        let client = Client::new(world.clone());
+        let run = client.start(step_or_hook, token.to_owned()).await.unwrap();
+        let took = resume_during_the_step(&client, &run, token).await;
+        World::close(&world).await.unwrap();
+        took
+    }
+
+    /// Executes each delivery on a runtime of its own World.
+    #[derive(Default)]
+    struct Through {
+        runtime: OnceLock<Runtime>,
+    }
+
+    impl Executor for Through {
+        fn execute<'a>(
+            &'a self,
+            _: &'a Runtime,
+            message: QueuePayload,
+            meta: QueueMeta,
+        ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
+            Box::pin(async move {
+                let runtime = self.runtime.get().expect("the runtime is set");
+                runtime
+                    .execute(&Registry::registered(), message, meta)
+                    .await
+            })
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Push {
+        /// The subscription fails at once.
+        Fails,
+        /// The World has none.
+        Missing,
+    }
+
+    /// The Local World without its push.
+    #[derive(Clone)]
+    struct Pushless {
+        inner: Arc<dyn World>,
+        push: Push,
+    }
+
+    impl World for Pushless {
+        fn capabilities(&self) -> Capabilities {
+            self.inner.capabilities()
+        }
+
+        fn features(&self) -> Features {
+            self.inner.features()
+        }
+
+        fn spec_version(&self) -> u32 {
+            self.inner.spec_version()
+        }
+
+        fn runs(&self) -> &dyn Runs {
+            self.inner.runs()
+        }
+
+        fn steps(&self) -> &dyn Steps {
+            self.inner.steps()
+        }
+
+        fn events(&self) -> &dyn Events {
+            self
+        }
+
+        fn hooks(&self) -> &dyn Hooks {
+            self.inner.hooks()
+        }
+
+        fn streams(&self) -> &dyn Streams {
+            self.inner.streams()
+        }
+
+        fn queue(&self, input: QueueInput) -> BoxFuture<'_, Result<QueueResult, WorldError>> {
+            self.inner.queue(input)
+        }
+
+        fn queue_batch(
+            &self,
+            input: QueueBatchInput,
+        ) -> BoxFuture<'_, Result<QueueBatchResult, WorldError>> {
+            self.inner.queue_batch(input)
+        }
+
+        fn locks(&self) -> Option<&dyn Locks> {
+            self.inner.locks()
+        }
+
+        fn analytics(&self) -> Option<&dyn Analytics> {
+            self.inner.analytics()
+        }
+    }
+
+    impl Events for Pushless {
+        fn create(
+            &self,
+            input: EventsCreateInput,
+        ) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+            self.inner.events().create(input)
+        }
+
+        fn create_batch(
+            &self,
+            input: EventsCreateBatchInput,
+        ) -> BoxFuture<'_, Result<EventBatchResult, WorldError>> {
+            self.inner.events().create_batch(input)
+        }
+
+        fn get(&self, input: EventsGetInput) -> BoxFuture<'_, Result<EventResult, WorldError>> {
+            self.inner.events().get(input)
+        }
+
+        fn list(&self, input: EventsListInput) -> BoxFuture<'_, Result<EventsPage, WorldError>> {
+            self.inner.events().list(input)
+        }
+
+        fn list_by_correlation_id(
+            &self,
+            input: EventsListByCorrelationIdInput,
+        ) -> BoxFuture<'_, Result<Page<Event>, WorldError>> {
+            self.inner.events().list_by_correlation_id(input)
+        }
+
+        fn subscribe(
+            &self,
+            _: EventsSubscribeInput,
+        ) -> BoxFuture<'_, Result<Option<EventFeed>, WorldError>> {
+            let feed = match self.push {
+                Push::Missing => None,
+                Push::Fails => Some(
+                    futures_util::stream::iter([Err(world_error(
+                        WorldErrorCode::Internal,
+                        "the push was lost".to_owned(),
+                    ))])
+                    .boxed(),
+                ),
+            };
+            Box::pin(std::future::ready(Ok(feed)))
+        }
+    }
+}
+
+#[cfg(feature = "postgres")]
+mod postgres {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use workflow::Registry;
+    use workflow::worlds::postgres::{Config, PostgresWorld};
+
+    use super::*;
+
+    /// The Postgres World's push stops at a hook resume, which its wake
+    /// delivers; the poll of the log's tail then brings it to the delivery
+    /// that runs the step, within the interval without a push.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hook_resumed_during_an_inline_step_is_seen_before_it_ends() {
+        let Some(config) = config("feed") else {
+            return;
+        };
+        let world = PostgresWorld::open(config, Registry::registered())
+            .await
+            .unwrap();
+        let client = Client::new(world.clone());
+        let token = "feed:postgres".to_owned();
+        let run = client.start(step_or_hook, token.clone()).await.unwrap();
+        let took = resume_during_the_step(&client, &run, &token).await;
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        world.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replay_woken_during_an_inline_step_leaves_it_running() {
+        let Some(config) = config("feed_replay") else {
+            return;
+        };
+        let world = PostgresWorld::open(config, Registry::registered())
+            .await
+            .unwrap();
+        let client = Client::new(world.clone());
+        let token = "feed:postgres-replay".to_owned();
+        let run = client.start(step_then_hook, token.clone()).await.unwrap();
+        resume_before_the_step_returns(&client, &run, &token).await;
+        world.close().await;
+    }
+
+    fn config(name: &str) -> Option<Config> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let url = std::env::var("DATABASE_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty());
+        let Some(url) = url else {
+            eprintln!("DATABASE_URL is not set: skipping the Postgres World's tests");
+            return None;
+        };
+        let id = format!(
+            "{}_{}_{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        Some(Config {
+            connection_string: url,
+            max_pool_size: 10,
+            schema: format!("wt_{id}"),
+            graphile_schema: format!("gw_{id}"),
+            worker_concurrency: 8,
+            poll_interval: Duration::from_millis(100),
+            shutdown_grace: Duration::from_millis(500),
+            ..Config::default()
+        })
+    }
+}

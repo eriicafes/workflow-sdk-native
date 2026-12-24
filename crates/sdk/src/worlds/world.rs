@@ -121,6 +121,15 @@ pub trait World: Send + Sync + 'static {
     fn analytics(&self) -> Option<&dyn Analytics> {
         None
     }
+
+    /// Called just before a step attempt's code starts, in the task of the
+    /// delivery that runs it, as the Workflow SDK's
+    /// `telemetry.recordStepExecution` is, so a World can tie the step to
+    /// the platform invocation running it. It must not block. Nothing by
+    /// default.
+    fn record_step_execution(&self, step_id: &str) {
+        let _ = step_id;
+    }
 }
 
 impl<W: World + ?Sized> World for Arc<W> {
@@ -205,6 +214,10 @@ impl<W: World + ?Sized> World for Arc<W> {
 
     fn analytics(&self) -> Option<&dyn Analytics> {
         (**self).analytics()
+    }
+
+    fn record_step_execution(&self, step_id: &str) {
+        (**self).record_step_execution(step_id)
     }
 }
 
