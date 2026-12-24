@@ -48,7 +48,7 @@ async fn waits(token: String) -> Result<bool, workflow::Error> {
 async fn cancels_child(token: String) -> Result<(String, bool, bool, String), workflow::Error> {
     let child = workflow::start(waits, token.clone()).await?;
     let hook = loop {
-        match workflow::get_hook(&token).await {
+        match workflow::get_hook_by_token(&token).await {
             Ok(hook) => break hook,
             Err(error) if error.name() == "HookNotFoundError" => {
                 workflow::sleep(Duration::from_millis(20)).await;
@@ -59,12 +59,16 @@ async fn cancels_child(token: String) -> Result<(String, bool, bool, String), wo
     let name = child.workflow_name().await?;
     let exists = child.exists().await?;
     let started = child.started_at().await?.is_some();
-    child.cancel_with_reason("no longer needed").await?;
-    let ended = match child.result().await {
+    child
+        .cancel_with(workflow::CancelRunOptions {
+            cancel_reason: Some("no longer needed".into()),
+        })
+        .await?;
+    let ended = match child.return_value().await {
         Ok(_) => "returned".to_owned(),
         Err(error) => error.name().to_owned(),
     };
-    assert_eq!(hook.run_id.0, child.id());
+    assert_eq!(hook.run_id.0, child.run_id());
     Ok((name, exists, started, ended))
 }
 
@@ -79,7 +83,7 @@ async fn wakes_child() -> Result<(usize, u32), workflow::Error> {
             workflow::sleep(Duration::from_millis(20)).await;
         }
     }
-    Ok((stopped, child.result().await?))
+    Ok((stopped, child.return_value().await?))
 }
 
 /// Tries to resume a hook in workflow code.
@@ -94,7 +98,7 @@ async fn resumes_in_workflow() -> Result<String, workflow::Error> {
 /// Awaits a run handle it was given in a step.
 #[step]
 async fn await_handle(run: Run<u32>) -> Result<u32, workflow::Error> {
-    run.result().await
+    run.return_value().await
 }
 
 /// Hands a child's handle to a step.
@@ -145,7 +149,7 @@ async fn runs_report_their_metadata() {
     let (_world, client) = worker();
     let before = SystemTime::now() - Duration::from_secs(1);
     let run = client.start(sum, (1, 2)).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), 3);
+    assert_eq!(run.return_value().await.unwrap(), 3);
     assert!(run.exists().await.unwrap());
     assert!(run.workflow_name().await.unwrap().ends_with("//sum"));
     let created = run.created_at().await.unwrap();
@@ -154,7 +158,7 @@ async fn runs_report_their_metadata() {
     let completed = run.completed_at().await.unwrap().unwrap();
     assert!(created <= started && started <= completed);
 
-    let missing = client.run::<u32>("wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ");
+    let missing = client.get_run::<u32>("wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ");
     assert!(!missing.exists().await.unwrap());
     let error = missing.workflow_name().await.unwrap_err();
     assert_eq!(error.name(), "WorkflowRunNotFoundError");
@@ -164,14 +168,14 @@ async fn runs_report_their_metadata() {
 async fn wake_up_ends_sleeps_early() {
     let (world, client) = worker();
     let run = client.start(sleepy, 1).await.unwrap();
-    wait_for_event(&world, run.id(), EventType::WaitCreated).await;
+    wait_for_event(&world, run.run_id(), EventType::WaitCreated).await;
     let options = StopSleepOptions {
         correlation_ids: vec!["wait_unknown".to_owned()],
         ..Default::default()
     };
     assert_eq!(run.wake_up_with(options).await.unwrap().stopped_count, 0);
     assert_eq!(run.wake_up().await.unwrap().stopped_count, 1);
-    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run woke");
     assert_eq!(result.unwrap(), 2);
@@ -181,7 +185,7 @@ async fn wake_up_ends_sleeps_early() {
 async fn wake_up_works_in_workflow_code() {
     let (_world, client) = worker();
     let run = client.start(wakes_child, ()).await.unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the child woke");
     assert_eq!(result.unwrap(), (1, 5));
@@ -191,12 +195,16 @@ async fn wake_up_works_in_workflow_code() {
 async fn cancel_records_its_reason() {
     let (world, client) = worker();
     let run = client.start(waits, "cancel:1".to_owned()).await.unwrap();
-    wait_for_event(&world, run.id(), EventType::HookCreated).await;
-    run.cancel_with_reason("stop").await.unwrap();
-    let error = run.result().await.unwrap_err();
+    wait_for_event(&world, run.run_id(), EventType::HookCreated).await;
+    run.cancel_with(workflow::CancelRunOptions {
+        cancel_reason: Some("stop".into()),
+    })
+    .await
+    .unwrap();
+    let error = run.return_value().await.unwrap_err();
     assert_eq!(error.name(), "WorkflowRunCancelledError");
     let input = EventsListInput {
-        run_id: RunId(run.id().to_owned()),
+        run_id: RunId(run.run_id().to_owned()),
         ..Default::default()
     };
     let events = world.events().list(input).await.unwrap().data;
@@ -215,7 +223,7 @@ async fn workflows_cancel_and_inspect_their_children() {
         .await
         .unwrap();
     let (name, exists, started, ended) =
-        tokio::time::timeout(Duration::from_secs(30), run.result())
+        tokio::time::timeout(Duration::from_secs(30), run.return_value())
             .await
             .expect("the parent's wait ended")
             .unwrap();
@@ -230,11 +238,16 @@ async fn cancel_runs_reports_each_run() {
     let (world, client) = worker();
     let first = client.start(waits, "bulk:1".to_owned()).await.unwrap();
     let second = client.start(waits, "bulk:2".to_owned()).await.unwrap();
-    wait_for_event(&world, first.id(), EventType::HookCreated).await;
-    wait_for_event(&world, second.id(), EventType::HookCreated).await;
+    wait_for_event(&world, first.run_id(), EventType::HookCreated).await;
+    wait_for_event(&world, second.run_id(), EventType::HookCreated).await;
     let missing = "wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ";
     let result = client
-        .cancel_runs([first.id(), missing, second.id()], Some("bulk".to_owned()))
+        .cancel_runs(
+            [first.run_id(), missing, second.run_id()],
+            workflow::CancelRunOptions {
+                cancel_reason: Some("bulk".into()),
+            },
+        )
         .await
         .unwrap();
     let outcomes: Vec<_> = result.results.iter().map(|r| r.outcome).collect();
@@ -250,17 +263,17 @@ async fn cancel_runs_reports_each_run() {
     assert_eq!(result.summary.cancelled, 2);
     assert_eq!(result.summary.failed, 1);
     assert_eq!(
-        first.result().await.unwrap_err().name(),
+        first.return_value().await.unwrap_err().name(),
         "WorkflowRunCancelledError"
     );
 
     let error = client
-        .cancel_runs(Vec::<String>::new(), None)
+        .cancel_runs(Vec::<String>::new(), Default::default())
         .await
         .unwrap_err();
     assert!(error.is_fatal(), "{error:?}");
     let error = client
-        .cancel_runs([first.id(), first.id()], None)
+        .cancel_runs([first.run_id(), first.run_id()], Default::default())
         .await
         .unwrap_err();
     assert!(error.message().contains("unique"), "{error:?}");
@@ -270,10 +283,13 @@ async fn cancel_runs_reports_each_run() {
 async fn delete_runs_deletes_finished_runs_only() {
     let (world, client) = worker();
     let done = client.start(sum, (1, 1)).await.unwrap();
-    assert_eq!(done.result().await.unwrap(), 2);
+    assert_eq!(done.return_value().await.unwrap(), 2);
     let going = client.start(waits, "delete:1".to_owned()).await.unwrap();
-    wait_for_event(&world, going.id(), EventType::HookCreated).await;
-    let result = client.delete_runs([done.id(), going.id()]).await.unwrap();
+    wait_for_event(&world, going.run_id(), EventType::HookCreated).await;
+    let result = client
+        .delete_runs([done.run_id(), going.run_id()])
+        .await
+        .unwrap();
     let outcomes: Vec<_> = result.results.iter().map(|r| r.outcome).collect();
     assert_eq!(
         outcomes,
@@ -283,10 +299,13 @@ async fn delete_runs_deletes_finished_runs_only() {
         done.delete().await.unwrap().outcome,
         DeleteDataOutcome::AlreadyDeleted
     );
-    let expired = done.result().await.unwrap_err();
+    let expired = done.return_value().await.unwrap_err();
     assert_eq!(expired.name(), "RunExpiredError");
     let message = expired.message();
-    let prefix = format!("Run \"{}\" completed, but its data expired at ", done.id());
+    let prefix = format!(
+        "Run \"{}\" completed, but its data expired at ",
+        done.run_id()
+    );
     assert!(
         message.starts_with(&prefix) && message.ends_with("Z and is no longer readable."),
         "{message}"
@@ -298,10 +317,13 @@ async fn delete_runs_deletes_finished_runs_only() {
 async fn hooks_are_read_by_token() {
     let (world, client) = worker();
     let run = client.start(waits, "lookup:1".to_owned()).await.unwrap();
-    wait_for_event(&world, run.id(), EventType::HookCreated).await;
-    let hook = client.get_hook("lookup:1").await.unwrap();
-    assert_eq!(hook.run_id.0, run.id());
-    let error = client.get_hook("lookup:missing").await.unwrap_err();
+    wait_for_event(&world, run.run_id(), EventType::HookCreated).await;
+    let hook = client.get_hook_by_token("lookup:1").await.unwrap();
+    assert_eq!(hook.run_id.0, run.run_id());
+    let error = client
+        .get_hook_by_token("lookup:missing")
+        .await
+        .unwrap_err();
     assert_eq!(error.name(), "HookNotFoundError");
     run.cancel().await.unwrap();
 }
@@ -310,11 +332,11 @@ async fn hooks_are_read_by_token() {
 async fn resumes_name_themselves() {
     let (world, client) = worker();
     let run = client.start(waits, "resume:1".to_owned()).await.unwrap();
-    wait_for_event(&world, run.id(), EventType::HookCreated).await;
+    wait_for_event(&world, run.run_id(), EventType::HookCreated).await;
     client.resume_hook("resume:1", &true).await.unwrap();
-    assert!(run.result().await.unwrap());
+    assert!(run.return_value().await.unwrap());
     let input = EventsListInput {
-        run_id: RunId(run.id().to_owned()),
+        run_id: RunId(run.run_id().to_owned()),
         ..Default::default()
     };
     let events = world.events().list(input).await.unwrap().data;
@@ -337,7 +359,7 @@ async fn resumes_name_themselves() {
 async fn workflow_code_cannot_resume_hooks() {
     let (_world, client) = worker();
     let run = client.start(resumes_in_workflow, ()).await.unwrap();
-    let message = run.result().await.unwrap();
+    let message = run.return_value().await.unwrap();
     assert!(message.contains("in a step"), "{message}");
 }
 
@@ -345,7 +367,7 @@ async fn workflow_code_cannot_resume_hooks() {
 async fn run_handles_pass_through_steps() {
     let (_world, client) = worker();
     let run = client.start(hands_off, ()).await.unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the step's wait ended");
     assert_eq!(result.unwrap(), 42);
@@ -355,8 +377,8 @@ async fn run_handles_pass_through_steps() {
 async fn runs_record_their_queue_namespace() {
     let (world, client) = worker();
     let run = client.start(sum, (2, 2)).namespace("eve").await.unwrap();
-    assert_eq!(run.result().await.unwrap(), 4);
-    let recorded = read_run(&world, run.id()).await;
+    assert_eq!(run.return_value().await.unwrap(), 4);
+    let recorded = read_run(&world, run.run_id()).await;
     assert_eq!(
         recorded.execution_context.get("queueNamespace"),
         Some(&JsonValue::String("eve".to_owned()))

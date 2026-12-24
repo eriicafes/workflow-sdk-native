@@ -23,12 +23,13 @@ async fn sum(a: u32, b: u32) -> u32 {
 
 #[step(max_retries = 1)]
 async fn flaky(failures: u32) -> Result<String, workflow::Error> {
-    let attempt = workflow::step::metadata().expect("in a step").attempt;
+    let attempt = workflow::get_step_metadata().expect("in a step").attempt;
     if attempt <= failures {
-        Err(workflow::retry_after(
+        Err(workflow::RetryableError::new(
             workflow::Error::new(format!("attempt {attempt}")),
             Duration::from_millis(10),
-        ))
+        )
+        .into())
     } else {
         Ok(format!("ok on attempt {attempt}"))
     }
@@ -60,9 +61,9 @@ impl std::error::Error for ChargeError {}
 #[step]
 async fn charge(amount: u64) -> Result<u64, ChargeError> {
     if amount > 100 {
-        return Err(ChargeError::Failed(workflow::fatal(workflow::Error::new(
-            "card declined",
-        ))));
+        return Err(ChargeError::Failed(
+            workflow::FatalError::new(workflow::Error::new("card declined")).into(),
+        ));
     }
     Ok(amount)
 }
@@ -138,10 +139,10 @@ async fn parent(values: Vec<u32>) -> Result<(u32, Vec<String>), workflow::Error>
     for value in values {
         runs.push(workflow::start(sum, (value, value)).await?);
     }
-    let ids = runs.iter().map(|run| run.id().to_owned()).collect();
+    let ids = runs.iter().map(|run| run.run_id().to_owned()).collect();
     runs[0].status().await?;
     // Children awaited together are read together.
-    let totals = workflow::future::join_all(runs.iter().map(|run| run.result())).await;
+    let totals = workflow::future::join_all(runs.iter().map(|run| run.return_value())).await;
     let mut total = 0;
     for result in totals {
         total += result?;
@@ -158,7 +159,7 @@ async fn hooked_children() -> Result<String, workflow::Error> {
         Ok(_) => Err(workflow::Error::new("the token was claimed twice")),
         Err(error) => {
             release("release:child:1".to_owned()).await?;
-            first.result().await?;
+            first.return_value().await?;
             Ok(error.name().to_owned())
         }
     }
@@ -195,7 +196,7 @@ async fn release(token: String) -> Result<(), workflow::Error> {
 #[workflow]
 async fn failing_parent() -> Result<(), workflow::Error> {
     let run = workflow::start(fails, ()).await?;
-    match run.result().await {
+    match run.return_value().await {
         Ok(()) => Err(workflow::Error::new("the child did not fail")),
         Err(error) => Err(workflow::Error::new(format!("child: {}", error.message()))),
     }
@@ -203,14 +204,14 @@ async fn failing_parent() -> Result<(), workflow::Error> {
 
 #[step]
 async fn start_sum(value: u32) -> Result<String, workflow::Error> {
-    Ok(workflow::start(sum, (value, 0)).await?.id().to_owned())
+    Ok(workflow::start(sum, (value, 0)).await?.run_id().to_owned())
 }
 
 #[workflow]
 async fn awaits_other_run(value: u32) -> Result<u32, workflow::Error> {
     // A run started in a step is not this run's child: a step waits for it.
     let id = start_sum(value).await?;
-    workflow::get_run::<u32>(id)?.result().await
+    workflow::get_run::<u32>(id)?.return_value().await
 }
 
 #[derive(Serialize)]
@@ -228,7 +229,7 @@ async fn report(total: u32) -> Result<(), workflow::Error> {
     log.write(b"started".to_vec()).await?;
     log.flush().await?;
     // The step's return closes `progress` and stores its chunks.
-    log.close_stream().await
+    log.close().await
 }
 
 #[workflow]
@@ -246,7 +247,7 @@ async fn writes_in_workflow() -> Result<(), workflow::Error> {
 #[workflow]
 async fn awaits_cancelled_child() -> Result<String, workflow::Error> {
     let child = workflow::start(waits_forever, ()).await?;
-    match child.result().await {
+    match child.return_value().await {
         Ok(()) => Err(workflow::Error::new("the child returned")),
         Err(error) => Ok(error.name().to_owned()),
     }
@@ -273,7 +274,7 @@ fn worker() -> (LocalWorld, Client) {
 async fn steps_run_and_join() {
     let (_world, client) = worker();
     let run = client.start(sum, (2, 3)).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), 13);
+    assert_eq!(run.return_value().await.unwrap(), 13);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -282,8 +283,8 @@ async fn rate_limits_and_locks_run() {
     let first = client.start(guarded, "key".to_owned()).await.unwrap();
     let second = client.start(guarded, "key".to_owned()).await.unwrap();
     let tokens = [
-        first.result().await.unwrap(),
-        second.result().await.unwrap(),
+        first.return_value().await.unwrap(),
+        second.return_value().await.unwrap(),
     ];
     assert_ne!(tokens[0], tokens[1]);
 }
@@ -294,8 +295,8 @@ async fn failed_attempts_retry() {
     // Each start's retries run at once: a retry waits whole seconds, as the
     // Workflow SDK's queue redelivers.
     let (passed, failed) = workflow::future::join(
-        async { client.start(retries, 1).await.unwrap().result().await },
-        async { client.start(retries, 2).await.unwrap().result().await },
+        async { client.start(retries, 1).await.unwrap().return_value().await },
+        async { client.start(retries, 2).await.unwrap().return_value().await },
     )
     .await;
     assert_eq!(passed.unwrap(), "ok on attempt 2");
@@ -311,7 +312,7 @@ async fn fatal_errors_reach_the_workflow_as_its_error_type() {
             .start(checkout, 50)
             .await
             .unwrap()
-            .result()
+            .return_value()
             .await
             .unwrap(),
         50
@@ -321,7 +322,7 @@ async fn fatal_errors_reach_the_workflow_as_its_error_type() {
             .start(checkout, 500)
             .await
             .unwrap()
-            .result()
+            .return_value()
             .await
             .unwrap(),
         0
@@ -342,7 +343,7 @@ async fn hooks_resume_workflows() {
             Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
         }
     }
-    assert_eq!(run.result().await.unwrap(), "r1 approved=true by ada");
+    assert_eq!(run.return_value().await.unwrap(), "r1 approved=true by ada");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -353,7 +354,7 @@ async fn workflows_start_and_await_child_runs() {
 
     let (world, client) = worker();
     let run = client.start(parent, vec![1, 2, 3]).await.unwrap();
-    let (total, ids) = run.result().await.unwrap();
+    let (total, ids) = run.return_value().await.unwrap();
     // sum(v, v) is 4v + 3 for each child.
     assert_eq!(total, 4 * 6 + 9);
     for id in ids {
@@ -362,24 +363,24 @@ async fn workflows_start_and_await_child_runs() {
             .get(RunsGetInput { run_id: RunId(id) })
             .await
             .unwrap();
-        assert_eq!(child.attributes["$parentRunId"], run.id());
-        assert_eq!(child.attributes["$rootRunId"], run.id());
+        assert_eq!(child.attributes["$parentRunId"], run.run_id());
+        assert_eq!(child.attributes["$rootRunId"], run.run_id());
         assert_eq!(
             child.execution_context.get("completionParentRunId"),
-            Some(&JsonValue::String(run.id().to_owned()))
+            Some(&JsonValue::String(run.run_id().to_owned()))
         );
     }
 
     // The parent replays to the same children.
     let again = client.start(parent, vec![5]).await.unwrap();
-    assert_eq!(again.result().await.unwrap().0, 23);
+    assert_eq!(again.return_value().await.unwrap().0, 23);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn child_start_hooks_are_refused_once_taken() {
     let (_world, client) = worker();
     let run = client.start(hooked_children, ()).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), "HookConflictError");
+    assert_eq!(run.return_value().await.unwrap(), "HookConflictError");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -389,7 +390,7 @@ async fn a_failed_child_fails_its_wait() {
         .start(failing_parent, ())
         .await
         .unwrap()
-        .result()
+        .return_value()
         .await
         .unwrap_err();
     assert_eq!(error.message(), "child: the workflow failed");
@@ -418,7 +419,7 @@ async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
     // behind a safety timer minutes away.
     loop {
         let input = EventsListInput {
-            run_id: RunId(run.id().to_owned()),
+            run_id: RunId(run.run_id().to_owned()),
             ..Default::default()
         };
         let events = world.events().list(input).await.unwrap().data;
@@ -461,7 +462,7 @@ async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
         "{answer:?}"
     );
 
-    let name = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let name = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the parent's wait ended")
         .unwrap();
@@ -475,12 +476,12 @@ async fn results_of_runs_whose_data_was_deleted_are_expired() {
 
     let (world, client) = worker();
     let run = client.start(sum, (2, 3)).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), 13);
+    assert_eq!(run.return_value().await.unwrap(), 13);
     let input = RunsDeleteDataManyInput {
-        run_ids: vec![RunId(run.id().to_owned())],
+        run_ids: vec![RunId(run.run_id().to_owned())],
     };
     world.runs().delete_data_many(input).await.unwrap();
-    let error = run.result().await.unwrap_err();
+    let error = run.return_value().await.unwrap_err();
     assert_eq!(error.name(), "RunExpiredError", "{error:?}");
 }
 
@@ -489,7 +490,7 @@ async fn workflows_await_runs_they_did_not_start() {
     let (_world, client) = worker();
     let run = client.start(awaits_other_run, 4).await.unwrap();
     // sum(4, 0) is 2 * 4 + 3.
-    assert_eq!(run.result().await.unwrap(), 11);
+    assert_eq!(run.return_value().await.unwrap(), 11);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -499,8 +500,8 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
 
     let (world, client) = worker();
     let run = client.start(reports, 3).await.unwrap();
-    run.result().await.unwrap();
-    let stored = format!("{}_user", run.id().replacen("wrun_", "strm_", 1));
+    run.return_value().await.unwrap();
+    let stored = format!("{}_user", run.run_id().replacen("wrun_", "strm_", 1));
     let values = |chunks: Vec<Vec<u8>>| -> Vec<String> {
         let mut values = Vec::new();
         for chunk in chunks {
@@ -518,10 +519,10 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
         "{stored}_{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("progress")
     );
-    let progress = values(stream_chunks(&world, run.id(), &named).await);
+    let progress = values(stream_chunks(&world, run.run_id(), &named).await);
     assert_eq!(progress.len(), 3);
     assert_eq!(progress[2], r#"[{"done":1},3]"#);
-    let log = values(stream_chunks(&world, run.id(), &stored).await);
+    let log = values(stream_chunks(&world, run.run_id(), &stored).await);
     assert_eq!(log.len(), 1);
     assert_eq!(log[0], r#"[["Uint8Array",1],"c3RhcnRlZA=="]"#);
 
@@ -529,7 +530,7 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
         .start(writes_in_workflow, ())
         .await
         .unwrap()
-        .result()
+        .return_value()
         .await
         .unwrap_err();
     assert!(
@@ -545,7 +546,7 @@ async fn failures_fail_the_run() {
         .start(panics, ())
         .await
         .unwrap()
-        .result()
+        .return_value()
         .await
         .unwrap_err();
     assert!(error.message().contains("the step panicked"), "{error:?}");
@@ -553,7 +554,7 @@ async fn failures_fail_the_run() {
         .start(fails, ())
         .await
         .unwrap()
-        .result()
+        .return_value()
         .await
         .unwrap_err();
     assert_eq!(error.message(), "the workflow failed");
@@ -566,7 +567,7 @@ async fn replays_read_the_same_time_and_randomness() {
         .start(deterministic, ())
         .await
         .unwrap()
-        .result()
+        .return_value()
         .await
         .unwrap();
     assert!(value < 1000);
@@ -577,7 +578,7 @@ async fn replays_read_the_same_time_and_randomness() {
 #[tokio::test]
 async fn steps_run_their_body_outside_workflows() {
     assert_eq!(add(1, 2).await, 3);
-    assert!(workflow::step::metadata().is_none());
+    assert!(workflow::get_step_metadata().is_none());
     assert_eq!(workflow::step::id(), "");
     assert_eq!(charge(5).await.unwrap(), 5);
 }

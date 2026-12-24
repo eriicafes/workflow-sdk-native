@@ -279,10 +279,10 @@ macro_rules! serve_namespaces {
             $(
                 fn cancel_many(
                     &self,
-                    input: crate::worlds::RunsCancelManyInput,
+                    input: crate::worlds::BulkCancelWorkflowRunsRequest,
                 ) -> crate::worlds::BoxFuture<
                     '_,
-                    Result<crate::worlds::CancelManyResult, crate::worlds::WorldError>,
+                    Result<crate::worlds::BulkCancelWorkflowRunsResult, crate::worlds::WorldError>,
                 > {
                     self.$cancel_many(input)
                 }
@@ -646,7 +646,7 @@ macro_rules! serve_namespaces {
                 }
             )?
         }
-        impl crate::worlds::Locks for $world {
+        impl crate::worlds::WorldLocks for $world {
             fn tick(
                 &self,
                 input: crate::worlds::LockTickParams,
@@ -997,7 +997,7 @@ macro_rules! namespace_accessors {
         fn streams(&self) -> &dyn crate::worlds::Streams {
             self
         }
-        fn locks(&self) -> Option<&dyn crate::worlds::Locks> {
+        fn locks(&self) -> Option<&dyn crate::worlds::WorldLocks> {
             crate::worlds::World::capabilities(self)
                 .lock_ticks
                 .then_some(self as _)

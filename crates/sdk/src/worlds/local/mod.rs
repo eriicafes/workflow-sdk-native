@@ -165,7 +165,7 @@ impl LocalWorld {
     /// let world = workflow::worlds::local::LocalWorld::open_temp(workflow::Registry::registered());
     /// let client = workflow::Client::new(world.clone());
     /// let run = client.start(place_order, ("order_1".into(), 100)).await?;
-    /// assert_eq!(run.result().await?, "charged");
+    /// assert_eq!(run.return_value().await?, "charged");
     /// ```
     ///
     /// # Panics

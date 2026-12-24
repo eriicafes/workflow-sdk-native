@@ -697,7 +697,7 @@ impl World for PostgresWorld {
         self.inner.spec_version
     }
 
-    fn deployment_id(&self) -> String {
+    fn get_deployment_id(&self) -> String {
         self.inner.config.reported_deployment_id().to_owned()
     }
 

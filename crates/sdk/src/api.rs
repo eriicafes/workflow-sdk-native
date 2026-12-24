@@ -133,13 +133,13 @@ impl Future for Sleep {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkflowMetadata {
     /// The run's ID.
-    pub run_id: String,
+    pub workflow_run_id: String,
     /// The workflow's name.
     pub workflow_name: String,
     /// The deployment the run is pinned to; empty when the World has none.
     pub deployment_id: String,
     /// When the run started.
-    pub started_at: SystemTime,
+    pub workflow_started_at: SystemTime,
     /// The first run of the run's lineage.
     pub root_run_id: String,
     /// The app's base URL, which the World's webhook URLs are made under:
@@ -157,9 +157,9 @@ pub struct WorkflowFeatures {
     pub encryption: bool,
 }
 
-/// Returns the run's metadata in workflow and step code, and `None`
-/// elsewhere.
-pub fn metadata() -> Option<WorkflowMetadata> {
+/// Returns the run's metadata in workflow and step code, as the Workflow
+/// SDK's `getWorkflowMetadata()` does, and `None` elsewhere.
+pub fn get_workflow_metadata() -> Option<WorkflowMetadata> {
     if let Some(metadata) =
         with_replay(|replay| run_metadata(&replay.run, &*replay.world, replay.encrypted()))
     {
@@ -179,10 +179,10 @@ fn run_metadata(
     encrypted: bool,
 ) -> WorkflowMetadata {
     WorkflowMetadata {
-        run_id: run.run_id.0.clone(),
+        workflow_run_id: run.run_id.0.clone(),
         workflow_name: run.workflow_name.clone(),
         deployment_id: run.deployment_id.clone(),
-        started_at: system_time(run.started_at.0),
+        workflow_started_at: system_time(run.started_at.0),
         root_run_id: run.root_run_id.0.clone(),
         url: world.base_url(),
         features: WorkflowFeatures {
@@ -280,7 +280,7 @@ pub struct HookOptions {
     /// Resumes through HTTP requests to the hook's URL, as the Workflow
     /// SDK's `isWebhook` does. [`create_webhook`](crate::create_webhook)
     /// sets it, with the webhook's URL and responses.
-    pub webhook: bool,
+    pub is_webhook: bool,
     /// Keeps the token unavailable for at least this long from the hook's
     /// creation, by the replay clock, even after the run ends, as the
     /// Workflow SDK's `minRetention` does. [`Hook::dispose`] releases it at
@@ -329,7 +329,7 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
         let command = Command::CreateHook {
             token: options.token,
             metadata: options.metadata.map(executor::encoded),
-            webhook: options.webhook,
+            webhook: options.is_webhook,
             force: options.force,
             system: false,
             token_retention_until,
@@ -412,7 +412,7 @@ impl<T: DeserializeOwned> Hook<T> {
 
     /// Waits for the hook's creation and reports the run that holds its
     /// token when another does, as the SDK's `hook.getConflict()`.
-    pub async fn conflict(&self) -> Option<String> {
+    pub async fn get_conflict(&self) -> Option<String> {
         let id = self.id.clone()?;
         with_replay(|replay| {
             replay.command(Command::AwaitHookCreation {

@@ -31,7 +31,7 @@ async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::E
 async fn main() -> Result<(), workflow::Error> {
     let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
     let run = place_order.start("order_1".into(), 4200).await?;
-    println!("{}", run.result().await?);
+    println!("{}", run.return_value().await?);
     Ok(())
 }
 ```
@@ -44,42 +44,46 @@ SDK's `start` first, one method each, or all at once with
 ```rust
 let run = place_order
     .start("order_2".into(), 990)
-    .deployment(workflow::DeploymentId::Latest)
+    .deployment_id(workflow::DeploymentId::Latest)
     .attributes([("customer", "c_1")])
     .hook("approval:order_2")
     .region("iad1")
-    .retention(workflow::Retention::None)
+    .retention(workflow::RunRetention::None)
     .await?;
 ```
 
 In workflow code, `start` starts a child run in a step, so a replay gets
 the same run, and the child records `$parentRunId` and `$rootRunId`.
-Awaiting a child's `result()` suspends the run on one completion hook its
+Awaiting a child's `return_value()` suspends the run on one completion hook its
 children resume when they finish, as the Workflow SDK's parent does, so the
 wait holds no worker. A run the workflow did not start, from
 `workflow::get_run(id)`, is waited for by a step, and `status()` is read
 in one.
 
-A `Run` handle does what the Workflow SDK's `Run` does: `status()`,
-`result()`, `exists()`, `workflow_name()`, `created_at()`, `started_at()`
-and `completed_at()` read the run; `cancel()` and
-`cancel_with_reason(reason)` cancel it, waking it and resuming the
-completion hook of the run that started it; `wake_up()` and
+A `Run` handle does what the Workflow SDK's `Run` does: `run_id()`,
+`status()`, `return_value()`, `exists()`, `workflow_name()`,
+`created_at()`, `started_at()` and `completed_at()` read the run;
+`cancel()` and `cancel_with(CancelRunOptions)` cancel it, waking it and
+resuming the completion hook of the run that started it; `wake_up()` and
 `wake_up_with(StopSleepOptions)` end its sleeps early; and `delete()`
 deletes its data once it has finished. In workflow code each runs in a
 step, so a replay gets what the first delivery got. A handle serializes as
 its run's ID, so it can be a step's argument or result. `Client` and the
-crate root add `cancel_runs(ids, reason)`, which uses the World's
-`runs.cancelMany` when it has one, `delete_runs(ids)` and `get_hook(token)`;
-`client.world()` and `client.list_runs(...)`, `list_steps`, `list_events`,
-`list_hooks` and `list_streams` read what the World stores.
+crate root add `cancel_runs(ids, CancelRunOptions)`, which uses the World's
+`runs.cancelMany` when it has one, `delete_runs(ids)` and
+`get_hook_by_token(token)`; `client.world()` and `client.list_runs(...)`,
+`list_steps`, `list_events`, `list_hooks` and `list_streams` read what the
+World stores.
 
 ```rust
 let run = workflow::get_run::<String>(run_id)?;
 if run.exists().await? && run.completed_at().await?.is_none() {
-    run.cancel_with_reason("superseded").await?;
+    let options = workflow::CancelRunOptions {
+        cancel_reason: Some("superseded".into()),
+    };
+    run.cancel_with(options).await?;
 }
-let outcomes = client.cancel_runs(["wrun_a", "wrun_b"], None).await?;
+let outcomes = client.cancel_runs(["wrun_a", "wrun_b"], Default::default()).await?;
 let deleted = workflow::delete_runs(["wrun_c"]).await?;
 ```
 
@@ -93,12 +97,14 @@ deployment's namespace, `__eve_wkf_workflow_*`, which the run records for
 its later messages.
 
 Steps write a run's streams with `workflow::step::writer(name)`, the
-SDK's `getWritable()`: the run's default stream for an empty name, and
-`getWritable({ namespace })` for any other, so a Workflow SDK reader reads
-them. `write` buffers bytes as one `Uint8Array` chunk and `write_value` a
-value; the writer stores buffered chunks in the background and is closed
-when the step returns, before its result is recorded. `close_stream`
-closes the stream for every writer.
+SDK's `getWritable().getWriter()`: the run's default stream for an empty
+name, and `getWritable({ namespace })` for any other, so a Workflow SDK
+reader reads them. `write` buffers bytes as one `Uint8Array` chunk and
+`write_value` a value; the writer stores buffered chunks in the background
+and is released when the step returns, before its result is recorded.
+`release_lock` gives the writer up, leaving the stream open for other
+writers, and `close` closes the stream for every writer, as the SDK's
+`releaseLock()` and `close()` do.
 
 ```rust
 #[step]
@@ -111,42 +117,47 @@ async fn report(total: u32) -> Result<(), workflow::Error> {
 }
 ```
 
-`run.reader::<T>(options)` reads a run's stream, as the SDK's
-`run.getReadable({ namespace, startIndex })` does: each value written,
-decoded into `T` (`workflow::devalue::Value` for any, `Uint8Array` for
-bytes). `ReaderOptions::start_index` starts at a chunk, negative to count
-back from the end, and `tail_index()` is the SDK's `getTailIndex()`, the
-index of the last chunk, so a client that reconnects resumes after the last
-one it got. `next` waits until a value is written and returns `None` once
-the stream is closed; `into_stream()` is a `futures::Stream` of the values.
-Steps read their own run's streams with `workflow::step::reader(options)`.
-Readers and writers refuse workflow code, which replays.
+`run.get_readable::<T>(options)` reads a run's stream, as the SDK's
+`run.getReadable({ namespace, startIndex })` does: a
+`WorkflowReadableStream` of each value written, decoded into `T`
+(`workflow::devalue::Value` for any, `Uint8Array` for bytes).
+`WorkflowReadableStreamOptions::start_index` starts at a chunk, negative to
+count back from the end, and `get_tail_index()` is the SDK's
+`getTailIndex()`, the index of the last chunk, so a client that reconnects
+resumes after the last one it got. `next` waits until a value is written
+and returns `None` once the stream is closed; `into_stream()` is a
+`futures::Stream` of the values. Steps read their own run's streams with
+`workflow::step::reader(options)`. Readers and writers refuse workflow
+code, which replays.
 
 ```rust
-let mut progress = run.reader::<u32>(ReaderOptions::namespace("progress"))?;
+let options = WorkflowReadableStreamOptions::namespace("progress");
+let mut progress = run.get_readable::<u32>(options)?;
 while let Some(done) = progress.next().await? {
     println!("{done} done");
 }
 ```
 
 `run.writer(namespace)` writes a run's stream from outside it, as the SDK's
-`run.getWritable()` does: its frames are sealed to the run's public key, so
-the writer needs no access to the run's key. A run that doesn't exist fails
-it with a fatal `EncryptionKeyLookupError`. Outside a step nothing closes
-it: call `close` to leave the stream open or `close_stream` to end it.
+`run.getWritable().getWriter()` does: its frames are sealed to the run's
+public key, so the writer needs no access to the run's key. A run that
+doesn't exist fails it with a fatal `EncryptionKeyLookupError`. Outside a
+step nothing closes it: call `release_lock` to leave the stream open or
+`close` to end it.
 
 Streams pass between workflow code and steps as values, as the SDK's
 `ReadableStream` and `WritableStream` do, written as the SDK writes them.
-`workflow::writable(namespace)` is `getWritable()` in workflow code: a
+`workflow::get_writable(namespace)` is `getWritable()` in workflow code: a
 `WritableStream` handle of the run's stream that a step writes with
-`handle.writer()`; `run.writable(namespace)` is one of another run's
-stream, sealed to it. `workflow::step::readable_stream()` returns a writer
+`handle.get_writer()`; `run.get_writable(namespace)` is one of another
+run's stream, sealed to it. `workflow::step::readable_stream()` returns a writer
 of a new stream of the step's run and its `ReadableStream` handle, closed
 when the step returns, which the step returns for workflow code to pass to
-other steps, which read it with `handle.reader()`, or to return to a
-client, which reads it with `handle.reader()` too, or `run.reader_of(&handle)`.
-`run.readable(options)` is a client's handle of a run's stream, the SDK's
-`run.getReadable()` as a value. A `ReadableStream`
+other steps, which read it with `handle.get_reader()`, or to return to a
+client, which reads it with `handle.get_reader()` too, or
+`run.reader_of(&handle)`. `run.readable(options)` is a client's handle of a
+run's stream, the SDK's `run.readable` as a value to pass to other runs. A
+`ReadableStream`
 of bytes (`type: 'bytes'`, raw or `framed-v1`) or of a body held in memory
 (`bodyInit`) reads as bytes.
 
@@ -162,20 +173,20 @@ async fn numbers(count: u32) -> Result<ReadableStream<u32>, workflow::Error> {
 
 #[step]
 async fn totals(numbers: ReadableStream<u32>, out: WritableStream) -> Result<u32, workflow::Error> {
-    let (mut numbers, out) = (numbers.reader()?, out.writer().await?);
+    let (mut numbers, out) = (numbers.get_reader()?, out.get_writer().await?);
     let mut total = 0;
     while let Some(n) = numbers.next().await? {
         total += n;
         out.write_value(&total).await?;
     }
-    out.close_stream().await?;
+    out.close().await?;
     Ok(total)
 }
 
 #[workflow]
 async fn running_total(count: u32) -> Result<u32, workflow::Error> {
     let numbers = numbers(count).await?;
-    totals(numbers, workflow::writable("totals")?).await
+    totals(numbers, workflow::get_writable("totals")?).await
 }
 ```
 
@@ -228,7 +239,7 @@ the stream it names.
 ```rust
 let source = workflow::get_run::<()>(run_id)?;
 // Copied into the new run while the source run writes it.
-let progress = source.readable::<u32>(ReaderOptions::namespace("progress"))?;
+let progress = source.readable::<u32>(WorkflowReadableStreamOptions::namespace("progress"))?;
 let run = workflow::start(watch_progress, progress.clone()).await?;
 progress.piped().await?; // the source closed its stream
 ```
@@ -293,7 +304,7 @@ async fn plot(point: Instance<Point>) -> Result<(), workflow::Error> {
 ## Hooks, attributes and metadata
 
 `workflow::create_hook_with(HookOptions)` takes the Workflow SDK's hook
-options: `token`, `force` (`experimental_force`), `webhook`,
+options: `token`, `force` (`experimental_force`), `is_webhook`,
 `min_retention`, which keeps the token for at least that long from the
 hook's creation even after the run ends, and metadata, set with
 `HookOptions::with_metadata`, which a caller reads from the hook by its
@@ -326,9 +337,9 @@ APPROVAL.resume("approval:42", &approval).await?;
 
 `workflow::set_attributes_with` sets attributes with the reserved `$`
 prefix when `SetAttributesOptions::allow_reserved_attributes` allows it.
-`workflow::metadata()` describes the run in workflow and step code: its ID,
-workflow, start time, the app's base URL (`url`, the World's `base_url`)
-and `features.encryption`.
+`workflow::get_workflow_metadata()` describes the run in workflow and step
+code: its ID, workflow, start time, the app's base URL (`url`, the World's
+`base_url`) and `features.encryption`.
 
 ## Webhooks
 
@@ -338,7 +349,7 @@ that HTTP requests to its URL resume. Its `url()` is
 the World's webhook handler serves it (see [Serving a World](#serving-a-world)).
 A webhook's token is always drawn from the run's seed. Each request resumes
 it with a `WebhookRequest`: its method, URL and headers read anywhere, and
-its body, a stream of the run, read in a step with `body()`, `text()` or
+its body, a stream of the run, read in a step with `bytes()`, `text()` or
 `json::<T>()`.
 
 `create_webhook_with(WebhookOptions { respond_with })` says how requests
@@ -409,7 +420,7 @@ async fn fastest(query: String) -> Result<String, workflow::Error> {
 
 `signal.aborted()` waits for the abort and returns its reason,
 `signal.run(future)` runs a future until the signal aborts, and
-`signal.check()` is the SDK's `throwIfAborted()`. `AbortSignal::any`
+`signal.throw_if_aborted()` is the SDK's `throwIfAborted()`. `AbortSignal::any`
 follows several signals, `AbortSignal::abort(reason)` is aborted from the
 start, and `AbortSignal::timeout(duration)` aborts with a `TimeoutError`:
 in workflow code on a durable timer, which the Workflow SDK refuses there.
@@ -437,7 +448,7 @@ use workflow::StopSleepOptions;
 async fn places_an_order() {
     let world = TestWorld::new(); // every workflow and step in the binary
     let run = world.start(place_order, ("order_1".into(), 100)).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), "charged");
+    assert_eq!(run.return_value().await.unwrap(), "charged");
 }
 
 #[tokio::test]
@@ -454,7 +465,7 @@ async fn an_approved_order_ships() {
     run.wake_up_with(StopSleepOptions { correlation_ids: vec![sleep], ..Default::default() })
         .await
         .unwrap();
-    assert!(run.result().await.unwrap());
+    assert!(run.return_value().await.unwrap());
 }
 ```
 
@@ -484,11 +495,11 @@ async fn bills_a_month_apart() {
     let run = world.start(monthly, "c_1".into()).await.unwrap();
     // Returns at once: the paused clock moves to the run's timer.
     tokio::time::sleep(Duration::from_secs(30 * 86_400 + 60)).await;
-    assert_eq!(run.result().await.unwrap(), 2);
+    assert_eq!(run.return_value().await.unwrap(), 2);
 }
 ```
 
-A call that waits on the World, such as `run.result()`, checks every
+A call that waits on the World, such as `run.return_value()`, checks every
 100 ms for another process's writes, so while it waits the paused clock
 moves in 100 ms steps: sleep the test past a long sleep before waiting on
 the run. The paused clock covers the Local World; a World reached over the
@@ -591,9 +602,9 @@ the run failed with and its error code, such as `USER_ERROR`. Register them
 at startup, never in workflow or step code.
 
 ```rust
-let hooks = workflow::LifecycleHooks::new()
+let hooks = workflow::WorkflowLifecycleHooks::new()
     .on_run_completed(|params| async move {
-        println!("{} completed", params.run.id());
+        println!("{} completed", params.run.run_id());
     })
     .on_run_failed(|params| async move {
         eprintln!("{} failed ({}): {}", params.workflow_name, params.error_code, params.error);
@@ -691,7 +702,7 @@ Processes may share the database: each runs a worker unless
 ```rust
 let world = workflow::worlds::postgres::PostgresWorld::open_default(workflow::Registry::registered()).await?;
 let run = place_order.start("order_1".into(), 2, 4_200).await?;
-println!("{:?}", run.result().await?);
+println!("{:?}", run.return_value().await?);
 world.close().await;
 ```
 
@@ -863,7 +874,7 @@ let rpc = workflow::worlds::vercel::rpc(world.clone());
 let response = rpc.handle(request).await;
 ```
 
-Runs started with `.deployment(DeploymentId::Latest)` start on the newest
+Runs started with `.deployment_id(DeploymentId::Latest)` start on the newest
 ready deployment in the same environment, as the Workflow
 SDK's `deploymentId: 'latest'` does: Vercel's API resolves it from the
 current deployment with the OIDC token, or, outside a deployment, from the

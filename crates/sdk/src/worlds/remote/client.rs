@@ -398,7 +398,7 @@ impl World for RemoteWorld {
         self.inner.spec.spec_version
     }
 
-    fn deployment_id(&self) -> String {
+    fn get_deployment_id(&self) -> String {
         self.inner
             .deployment_id
             .clone()
@@ -591,8 +591,8 @@ impl RemoteWorld {
     /// as its World does. Unsupported otherwise, as on a World without it.
     fn cancel_runs(
         &self,
-        input: crate::worlds::RunsCancelManyInput,
-    ) -> BoxFuture<'_, Result<crate::worlds::CancelManyResult, WorldError>> {
+        input: crate::worlds::BulkCancelWorkflowRunsRequest,
+    ) -> BoxFuture<'_, Result<crate::worlds::BulkCancelWorkflowRunsResult, WorldError>> {
         Box::pin(async move {
             if !self.inner.spec.features.cancel_many {
                 return Err(unsupported("runs.cancelMany"));

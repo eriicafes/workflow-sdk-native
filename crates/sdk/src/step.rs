@@ -22,7 +22,8 @@ use crate::executor::{encoded, panic_message, text};
 use crate::registry::{StepEntry, StepReturn};
 use crate::worlds::World;
 
-/// What step code reads about its attempt.
+/// What step code reads about its attempt, as the Workflow SDK's
+/// `getStepMetadata()` returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepMetadata {
     /// The step's ID.
@@ -34,7 +35,7 @@ pub struct StepMetadata {
     /// The most attempts the step gets.
     pub max_attempts: u32,
     /// When the step's first attempt started.
-    pub started_at: SystemTime,
+    pub step_started_at: SystemTime,
     /// The step's run.
     pub run_id: String,
     /// The run's workflow.
@@ -48,13 +49,14 @@ pub use crate::stream::{StreamWriter, writer};
 
 /// Returns the running step's ID, or an empty string outside a step.
 pub fn id() -> String {
-    metadata()
+    get_step_metadata()
         .map(|metadata| metadata.step_id)
         .unwrap_or_default()
 }
 
-/// Returns the running step's metadata, or `None` outside a step.
-pub fn metadata() -> Option<StepMetadata> {
+/// Returns the running step's metadata, as the Workflow SDK's
+/// `getStepMetadata()` does, or `None` outside a step.
+pub fn get_step_metadata() -> Option<StepMetadata> {
     STEP.try_with(|step| {
         let invocation = &step.invocation;
         StepMetadata {
@@ -62,7 +64,7 @@ pub fn metadata() -> Option<StepMetadata> {
             step_name: invocation.step_name.clone(),
             attempt: invocation.attempt,
             max_attempts: invocation.max_attempts,
-            started_at: system_time(invocation.started_at.0),
+            step_started_at: system_time(invocation.started_at.0),
             run_id: invocation.run.run_id.0.clone(),
             workflow_name: invocation.run.workflow_name.clone(),
             root_run_id: invocation.run.root_run_id.0.clone(),
@@ -169,7 +171,7 @@ pub(crate) async fn run(
             message: error.to_string(),
             fatal: error.is_fatal(),
             retry_after: error
-                .retry_delay()
+                .retry_after()
                 .map(|delay| crate::error::timestamp(crate::clock::system_now() + delay)),
         },
     }

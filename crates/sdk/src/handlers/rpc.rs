@@ -24,10 +24,10 @@ use crate::wire::{
     take, text, to_wire,
 };
 use crate::worlds::{
-    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, HooksGetByTokenInput,
-    LockTickParams, ResolveData, RunsCancelManyInput, RunsGetEncryptionKeyInput, RunsGetInput,
-    RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World, WorldError,
-    WorldErrorCode, unsupported, world_error,
+    BulkCancelWorkflowRunsRequest, EventResult, EventsCreateBatchInput, EventsCreateInput,
+    EventsGetInput, HooksGetByTokenInput, LockTickParams, ResolveData, RunsGetEncryptionKeyInput,
+    RunsGetInput, RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World,
+    WorldError, WorldErrorCode, unsupported, world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -73,7 +73,7 @@ impl Server {
         let world = &self.world;
         match method {
             "world.spec" => Ok(self.spec()),
-            "world.getDeploymentId" => Ok(Value::Text(world.deployment_id())),
+            "world.getDeploymentId" => Ok(Value::Text(world.get_deployment_id())),
             "runs.get" => {
                 let input = incoming(input, None);
                 let run_id = run_id(&input)?;
@@ -122,7 +122,7 @@ impl Server {
                 ))
             }
             "runs.cancelMany" if world.features().cancel_many => {
-                let input: RunsCancelManyInput = decode(incoming(input, None))?;
+                let input: BulkCancelWorkflowRunsRequest = decode(incoming(input, None))?;
                 Ok(to_wire(&world.runs().cancel_many(input).await?))
             }
             "runs.setAttributes" => {
@@ -337,7 +337,7 @@ impl Server {
         to_wire(&Spec {
             rpc_version: wire::RPC_VERSION as u32,
             spec_version: self.world.spec_version(),
-            deployment_id: self.world.deployment_id(),
+            deployment_id: self.world.get_deployment_id(),
             capabilities: self.world.capabilities(),
             features,
         })

@@ -80,11 +80,11 @@ pub fn create_webhook_with(options: WebhookOptions) -> Webhook {
         RespondWith::Response(response) => Some(metadata_text(&response)),
     };
     let hook = create_hook_with(HookOptions {
-        webhook: true,
+        is_webhook: true,
         metadata,
         ..HookOptions::default()
     });
-    let base_url = crate::api::metadata()
+    let base_url = crate::api::get_workflow_metadata()
         .map(|metadata| metadata.url)
         .unwrap_or_default();
     let url = webhook_url(&base_url, hook.token());
@@ -155,8 +155,8 @@ impl Webhook {
 
     /// Waits for the webhook's creation and reports the run that holds its
     /// token when another does, as the SDK's `getConflict()`.
-    pub async fn conflict(&self) -> Option<String> {
-        self.hook.conflict().await
+    pub async fn get_conflict(&self) -> Option<String> {
+        self.hook.get_conflict().await
     }
 
     /// Releases the webhook's token: its URL answers 404 from then on.
@@ -178,7 +178,7 @@ impl IntoFuture for Webhook {
 /// A request to a webhook, as the Workflow SDK's webhook `Request`.
 ///
 /// Its method, URL and headers are read anywhere. Its body is a stream of
-/// the run, so [`body`](Self::body), [`text`](Self::text),
+/// the run, so [`bytes`](Self::bytes), [`text`](Self::text),
 /// [`json`](Self::json) and [`respond_with`](Self::respond_with) are
 /// step-only: pass the request to a step, which it serializes to as the
 /// `Request` it is.
@@ -226,10 +226,10 @@ impl WebhookRequest {
         self.request
     }
 
-    /// Reads the body's bytes, empty for a request without one. It must be
-    /// called in step code.
-    pub async fn body(&self) -> Result<Vec<u8>, Error> {
-        let step = step_scope("body")?;
+    /// Reads the body's bytes, empty for a request without one, as
+    /// `request.bytes()`. It must be called in step code.
+    pub async fn bytes(&self) -> Result<Vec<u8>, Error> {
+        let step = step_scope("bytes")?;
         match &self.request.body {
             None | Some(Value::Null | Value::Undefined) => Ok(Vec::new()),
             Some(stream) => {
@@ -249,13 +249,13 @@ impl WebhookRequest {
     /// Reads the body as UTF-8 text, as `request.text()`, replacing invalid
     /// sequences. It must be called in step code.
     pub async fn text(&self) -> Result<String, Error> {
-        Ok(String::from_utf8_lossy(&self.body().await?).into_owned())
+        Ok(String::from_utf8_lossy(&self.bytes().await?).into_owned())
     }
 
     /// Decodes the body as JSON, as `request.json()`. It must be called in
     /// step code.
     pub async fn json<T: DeserializeOwned>(&self) -> Result<T, Error> {
-        let body = self.body().await?;
+        let body = self.bytes().await?;
         serde_json::from_slice(&body)
             .map_err(|error| Error::named("SyntaxError", format!("invalid JSON body: {error}")))
     }

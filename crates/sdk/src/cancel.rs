@@ -231,7 +231,7 @@ impl AbortSignal {
 
     /// Returns the signal's reason as an error once it aborted, as the
     /// Workflow SDK's `signal.throwIfAborted()` throws it.
-    pub fn check(&self) -> Result<(), Error> {
+    pub fn throw_if_aborted(&self) -> Result<(), Error> {
         match self.reason() {
             Some(reason) => Err(reason),
             None => Ok(()),
@@ -251,7 +251,7 @@ impl AbortSignal {
     /// the future. The future is dropped when the signal aborts, and a step
     /// it awaits stops only when the step took the signal too.
     pub async fn run<F: std::future::IntoFuture>(&self, future: F) -> Result<F::Output, Error> {
-        self.check()?;
+        self.throw_if_aborted()?;
         match crate::future::select(future.into_future(), self.aborted()).await {
             crate::future::Either::Left(output) => Ok(output),
             crate::future::Either::Right(reason) => Err(reason),
@@ -1019,7 +1019,7 @@ mod tests {
         assert_eq!(any.reason().unwrap().message(), "second");
         assert_eq!(first.signal().reason().unwrap().name(), "AbortError");
         let already = AbortSignal::any([AbortSignal::abort(Error::new("before"))]);
-        assert_eq!(already.check().unwrap_err().message(), "before");
+        assert_eq!(already.throw_if_aborted().unwrap_err().message(), "before");
     }
 
     #[test]

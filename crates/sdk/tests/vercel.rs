@@ -43,7 +43,7 @@ async fn sum(a: u32, b: u32) -> u32 {
 
 #[step(max_retries = 2)]
 async fn flaky(failures: u32) -> Result<String, workflow::Error> {
-    let attempt = workflow::step::metadata().expect("in a step").attempt;
+    let attempt = workflow::get_step_metadata().expect("in a step").attempt;
     if attempt <= failures {
         Err(workflow::Error::new(format!("attempt {attempt}")))
     } else {
@@ -97,8 +97,8 @@ async fn interrupted(request: String) -> Result<String, workflow::Error> {
 async fn steps_run_and_join() {
     let fake = Fake::start().await;
     let run = fake.client.start(sum, (2, 3)).await.unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), 13);
-    let id = run.id().to_owned();
+    assert_eq!(timeout(run.return_value()).await.unwrap(), 13);
+    let id = run.run_id().to_owned();
     assert!(id.starts_with("wrun_"), "{id}");
     // Its region is in its ID, as the Workflow SDK mints run IDs on Vercel.
     assert_eq!(region_of(&id), Some("cdg1"));
@@ -140,16 +140,16 @@ async fn the_latest_deployment_is_resolved_by_vercels_api() {
 async fn runs_started_in_a_region_are_tagged_with_it() {
     let fake = Fake::start().await;
     let run = fake.client.start(sum, (1, 1)).region("iad1").await.unwrap();
-    assert_eq!(region_of(run.id()), Some("iad1"));
+    assert_eq!(region_of(run.run_id()), Some("iad1"));
     let unknown = fake
         .client
         .start(sum, (1, 1))
         .region("nowhere")
         .await
         .unwrap();
-    assert_eq!(region_of(unknown.id()), Some("cdg1"));
-    timeout(run.result()).await.unwrap();
-    timeout(unknown.result()).await.unwrap();
+    assert_eq!(region_of(unknown.run_id()), Some("cdg1"));
+    timeout(run.return_value()).await.unwrap();
+    timeout(unknown.return_value()).await.unwrap();
     fake.settle().await;
     fake.check();
 }
@@ -176,7 +176,10 @@ async fn remote_worlds_ask_their_server_for_regional_run_ids() {
 async fn failed_steps_retry_through_the_queue() {
     let fake = Fake::start().await;
     let run = fake.client.start(retries, 1).await.unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), "ok on attempt 2");
+    assert_eq!(
+        timeout(run.return_value()).await.unwrap(),
+        "ok on attempt 2"
+    );
     fake.settle().await;
     let stats = lock(&fake.state.stats);
     assert!(stats.structured >= 1, "{stats:?}");
@@ -204,7 +207,7 @@ async fn hooks_resume_and_waits_wake() {
     })
     .await;
     assert_eq!(
-        timeout(run.result()).await.unwrap(),
+        timeout(run.return_value()).await.unwrap(),
         "r1 approved=true by ada"
     );
     fake.settle().await;
@@ -237,7 +240,7 @@ async fn messages_coalesced_into_a_delivery_run_it_again() {
         }
     })
     .await;
-    assert_eq!(timeout(run.result()).await.unwrap(), "r2 by ada");
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "r2 by ada");
     fake.settle().await;
     assert!(lock(&fake.state.stats).coalesced >= 1);
     fake.check();
@@ -320,11 +323,11 @@ async fn resumes_are_sealed_to_the_runs_public_key() {
     })
     .await;
     assert_eq!(
-        timeout(run.result()).await.unwrap(),
+        timeout(run.return_value()).await.unwrap(),
         "r3 approved=true by ada"
     );
     let input = EventsListInput {
-        run_id: RunId(run.id().to_owned()),
+        run_id: RunId(run.run_id().to_owned()),
         ..Default::default()
     };
     let events = fake.state.store.events().list(input).await.unwrap().data;
@@ -350,10 +353,10 @@ async fn stream_writers_outside_a_run_seal_their_frames() {
     for note in ["first", "second"] {
         notes.write_value(note).await.unwrap();
     }
-    notes.close_stream().await.unwrap();
+    notes.close().await.unwrap();
     // The frames are sealed to the run's public key.
     let stream = fake
-        .stream(run.id(), notes.name())
+        .stream(run.run_id(), notes.name())
         .expect("the stream is stored");
     assert!(stream.closed);
     for chunk in &stream.chunks {
@@ -374,7 +377,7 @@ async fn stream_writers_outside_a_run_seal_their_frames() {
         }
     })
     .await;
-    timeout(run.result()).await.unwrap();
+    timeout(run.return_value()).await.unwrap();
     fake.settle().await;
     // The fake serves no stream sockets, so the writer wrote over HTTP.
     let problems = lock(&fake.state.problems);
@@ -406,9 +409,11 @@ async fn streams_in_start_arguments_are_sealed_to_the_run() {
         .unwrap();
     timeout(notes.piped()).await.unwrap();
     let name = notes.name().unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), name);
+    assert_eq!(timeout(run.return_value()).await.unwrap(), name);
     // The frames are sealed to the run's public key, and the stream closed.
-    let stream = fake.stream(run.id(), name).expect("the stream is stored");
+    let stream = fake
+        .stream(run.run_id(), name)
+        .expect("the stream is stored");
     assert!(stream.closed);
     assert_eq!(stream.chunks.len(), 2);
     for chunk in &stream.chunks {
@@ -430,7 +435,7 @@ async fn streams_in_start_arguments_are_sealed_to_the_run() {
 async fn read_notes(
     notes: workflow::ReadableStream<String>,
 ) -> Result<Vec<String>, workflow::Error> {
-    notes.reader()?.read_all().await
+    notes.get_reader()?.read_all().await
 }
 
 #[workflow]
@@ -445,13 +450,17 @@ async fn reads_notes(
 async fn lends_notes(
     notes: workflow::ReadableStream<String>,
 ) -> Result<Vec<String>, workflow::Error> {
-    workflow::start(reads_notes, notes).await?.result().await
+    workflow::start(reads_notes, notes)
+        .await?
+        .return_value()
+        .await
 }
 
 /// Returns a handle of the stream `notes` of the run `run_id`.
 #[step]
 async fn notes_of(run_id: String) -> Result<workflow::ReadableStream<String>, workflow::Error> {
-    workflow::get_run::<()>(run_id)?.readable(workflow::ReaderOptions::namespace("notes"))
+    workflow::get_run::<()>(run_id)?
+        .readable(workflow::WorkflowReadableStreamOptions::namespace("notes"))
 }
 
 /// Reads another run's notes through a handle a step returned.
@@ -479,43 +488,46 @@ async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
     for note in ["first", "second"] {
         notes.write_value(note).await.unwrap();
     }
-    notes.close_stream().await.unwrap();
+    notes.close().await.unwrap();
     let handle = source
-        .readable::<String>(workflow::ReaderOptions::namespace("notes"))
+        .readable::<String>(workflow::WorkflowReadableStreamOptions::namespace("notes"))
         .unwrap();
     let run = fake
         .client
         .start(reads_notes, handle.clone())
         .await
         .unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), ["first", "second"]);
+    assert_eq!(
+        timeout(run.return_value()).await.unwrap(),
+        ["first", "second"]
+    );
     timeout(handle.piped()).await.unwrap();
     // The copy is the started run's, sealed to its public key.
-    let copies = fake.streams_except(&[source.id()]);
+    let copies = fake.streams_except(&[source.run_id()]);
     assert_eq!(copies.len(), 1, "{copies:?}");
     let ((copy_run, _), copy) = &copies[0];
-    assert_eq!(copy_run, run.id());
+    assert_eq!(copy_run, run.run_id());
     assert!(copy.closed);
     assert_eq!(copy.chunks.len(), 2);
     for chunk in &copy.chunks {
         assert_eq!(&chunk[4..8], b"encp");
     }
-    let source_chunks = fake.stream(source.id(), notes.name()).unwrap().chunks;
+    let source_chunks = fake.stream(source.run_id(), notes.name()).unwrap().chunks;
     assert_ne!(source_chunks, copy.chunks);
     // A step that returns a handle of the stream returns a copy in its run,
     // sealed to it.
     let borrower = fake
         .client
-        .start(borrows_notes, source.id().to_owned())
+        .start(borrows_notes, source.run_id().to_owned())
         .await
         .unwrap();
     assert_eq!(
-        timeout(borrower.result()).await.unwrap(),
+        timeout(borrower.return_value()).await.unwrap(),
         ["first", "second"]
     );
-    let borrowed = fake.streams_except(&[source.id(), run.id()]);
+    let borrowed = fake.streams_except(&[source.run_id(), run.run_id()]);
     assert_eq!(borrowed.len(), 1, "{borrowed:?}");
-    assert_eq!(borrowed[0].0.0, borrower.id());
+    assert_eq!(borrowed[0].0.0, borrower.run_id());
     for chunk in &borrowed[0].1.chunks {
         assert_eq!(&chunk[4..8], b"encp");
     }
@@ -534,15 +546,23 @@ async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
         }
     })
     .await;
-    timeout(source.result()).await.unwrap();
+    timeout(source.return_value()).await.unwrap();
 
     // A child run workflow code starts gets its copy sealed to it.
     let lent = workflow::ReadableStream::from_stream(futures_util::stream::iter(
         ["third", "fourth"].map(|note| Ok::<_, workflow::Error>(note.to_owned())),
     ));
     let parent = fake.client.start(lends_notes, lent).await.unwrap();
-    assert_eq!(timeout(parent.result()).await.unwrap(), ["third", "fourth"]);
-    let children = fake.streams_except(&[source.id(), run.id(), borrower.id(), parent.id()]);
+    assert_eq!(
+        timeout(parent.return_value()).await.unwrap(),
+        ["third", "fourth"]
+    );
+    let children = fake.streams_except(&[
+        source.run_id(),
+        run.run_id(),
+        borrower.run_id(),
+        parent.run_id(),
+    ]);
     assert_eq!(children.len(), 1, "{children:?}");
     let (_, copy) = &children[0];
     assert!(copy.closed);

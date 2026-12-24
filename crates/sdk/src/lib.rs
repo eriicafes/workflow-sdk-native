@@ -25,7 +25,7 @@
 //! # async fn main() -> Result<(), workflow::Error> {
 //! let world = workflow::worlds::local::LocalWorld::open_temp(workflow::Registry::registered());
 //! let run = place_order.start("order_1".into(), 100).await?;
-//! let charge = run.result().await?;
+//! let charge = run.return_value().await?;
 //! # Ok(()) }
 //! ```
 //!
@@ -69,7 +69,7 @@
 //! its body. Called in workflow code, it schedules the step at once, which
 //! fixes its place in the run, and returns a future of its recorded
 //! result. The World's executor runs it, on tokio, with its retries: 3 by default, or
-//! `#[step(max_retries = N)]`. [`step::metadata`] describes the attempt.
+//! `#[step(max_retries = N)]`. [`get_step_metadata`] describes the attempt.
 //!
 //! A step that returns `Result<T, E>` hands its recorded failure back to the
 //! workflow as an `E`, so `E` must implement `From<workflow::Error>`:
@@ -77,8 +77,9 @@
 //! `std::io::Error` and [`Error`] do, and an enum does with a variant that
 //! holds a [`Error`] and `#[derive(StepError)]` or thiserror's `#[from]`.
 //! A step that returns a plain value fails the run when it fails for good.
-//! Return [`fatal`] to fail without retrying, and [`retry_after`] to retry
-//! after a delay; either is found anywhere in the error's source chain.
+//! Return a [`FatalError`] to fail without retrying, and a
+//! [`RetryableError`] to retry after a delay; either is found anywhere in
+//! the error's source chain.
 //! A panic fails the attempt.
 //!
 //! Arguments and results are serialized with serde to [`devalue`], the
@@ -88,19 +89,19 @@
 //! # Streams
 //!
 //! Steps write their run's streams with [`step::writer`] and read them with
-//! [`step::reader`]; code outside the run reads them with [`Run::reader`]
-//! and writes them, sealed to the run, with [`Run::writer`]. Streams pass
-//! between workflow code and steps as [`ReadableStream`] and
-//! [`WritableStream`] values: [`writable`] in workflow code names the run's
-//! stream for a step to write, and [`step::readable_stream`] makes a new
-//! stream a step returns for others to read. A client passes a stream in a
-//! run's arguments with [`ReadableStream::from_stream`] or
-//! [`ReadableStream::from_byte_stream`], which the start pipes into the run.
-//! A [`ReadableStream`] is bound to the run whose stream it names, and
-//! [`Run::readable`] returns one of a run's stream: passed within its run it
-//! keeps its name, and passed to another run, in a start's arguments, a
-//! step's return value or a hook's payload, it names a copy of the stream
-//! in that run.
+//! [`step::reader`]; code outside the run reads them with
+//! [`Run::get_readable`] and writes them, sealed to the run, with
+//! [`Run::writer`]. Streams pass between workflow code and steps as
+//! [`ReadableStream`] and [`WritableStream`] values: [`get_writable`] in
+//! workflow code names the run's stream for a step to write, and
+//! [`step::readable_stream`] makes a new stream a step returns for others
+//! to read. A client passes a stream in a run's arguments with
+//! [`ReadableStream::from_stream`] or [`ReadableStream::from_byte_stream`],
+//! which the start pipes into the run. A [`ReadableStream`] is bound to the
+//! run whose stream it names, and [`Run::readable`] returns one of a run's
+//! stream: passed within its run it keeps its name, and passed to another
+//! run, in a start's arguments, a step's return value or a hook's payload,
+//! it names a copy of the stream in that run.
 //!
 //! # Rate limits and locks
 //!
@@ -184,28 +185,34 @@ pub mod __private;
 
 pub use api::{
     Hook, HookOptions, SetAttributesOptions, Sleep, WorkflowFeatures, WorkflowMetadata,
-    create_hook, create_hook_with, metadata, now, random, random_bytes, set_attributes,
-    set_attributes_with, sleep, sleep_until, uuid,
+    create_hook, create_hook_with, get_workflow_metadata, now, random, random_bytes,
+    set_attributes, set_attributes_with, sleep, sleep_until, uuid,
 };
 pub use cancel::{AbortController, AbortSignal, Aborted, abort_scope};
 #[cfg(feature = "handlers")]
 pub use client::resume_webhook;
-pub use client::{Client, Run, RunStatus, get_run, resume_hook, set_world};
+pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world};
 pub use define_hook::{TypedHook, define_hook};
-pub use error::{Error, fatal, retry_after};
+pub use error::{Error, FatalError, RetryableError};
 pub use lifecycle::{
-    LifecycleHooks, LifecycleRegistration, RunCompletedHookParams, RunFailedHookParams,
+    LifecycleRegistration, RunCompletedHookParams, RunFailedHookParams, WorkflowLifecycleHooks,
     register_lifecycle_hooks,
 };
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
 };
-pub use reader::{ReadChunk, ReadableStream, ReaderOptions, StreamReader};
+pub use reader::{
+    ReadChunk, ReadableStream, WorkflowReadableStream, WorkflowReadableStreamOptions,
+};
 pub use registry::{Registry, StepEntry, Workflow};
-pub use runs_api::{StopSleepOptions, StopSleepResult, cancel_runs, delete_runs, get_hook};
+pub use runs_api::{
+    CancelRunOptions, StopSleepOptions, StopSleepResult, cancel_runs, delete_runs,
+    get_hook_by_token,
+};
 pub use runtime::{BoundExecutor, Executor, Runtime};
-pub use start::{DeploymentId, Retention, Start, StartHook, StartOptions, start};
-pub use stream::{StreamWriter, WritableStream, writable};
+pub use start::{DeploymentId, RunRetention, Start, StartHookOptions, StartOptions, start};
+pub use step::{StepMetadata, get_step_metadata};
+pub use stream::{StreamWriter, WritableStream, get_writable};
 pub use webhook::{
     RespondWith, Webhook, WebhookOptions, WebhookRequest, create_webhook, create_webhook_with,
 };

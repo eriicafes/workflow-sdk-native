@@ -24,7 +24,7 @@ async fn lookup(
         Ok(()) => Ok(format!("answer from {source}")),
         Err(reason) => {
             println!("{source} stopped: {reason}");
-            Err(workflow::fatal(reason))
+            Err(workflow::FatalError::new(reason).into())
         }
     }
 }
@@ -52,6 +52,6 @@ async fn fastest() -> Result<String, workflow::Error> {
 async fn main() -> Result<(), workflow::Error> {
     let _world = workflow::worlds::local::LocalWorld::open_temp(Registry::registered());
     let run = fastest.start().await?;
-    println!("{}", run.result().await?);
+    println!("{}", run.return_value().await?);
     Ok(())
 }

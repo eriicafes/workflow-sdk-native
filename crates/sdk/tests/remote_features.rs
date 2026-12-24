@@ -17,14 +17,15 @@ use workflow::server::{Middleware, Options};
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::remote::{Config, RemoteWorld};
 use workflow::worlds::{
-    BoxFuture, CancelManyResult, CancelManySummary, CancelOutcome, CancelRunResult, Capabilities,
-    DeleteDataResult, EventBatchResult, EventFeed, EventResult, EventsCreateBatchInput,
-    EventsCreateInput, EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, EventsPage,
+    BoxFuture, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
+    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, Capabilities, DeleteDataResult,
+    EventBatchResult, EventFeed, EventResult, EventsCreateBatchInput, EventsCreateInput,
+    EventsGetInput, EventsListByCorrelationIdInput, EventsListInput, EventsPage,
     EventsSubscribeInput, Executor, Features, Hooks, Page, Payload, QueueBatchInput,
     QueueBatchResult, QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, Run,
-    Runs, RunsCancelManyInput, RunsDeleteDataManyInput, RunsGetEncryptionKeyInput, RunsGetInput,
-    RunsGetManyInput, RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput,
-    Runtime, Steps, Streams, World, WorldError, WorldErrorCode, unsupported,
+    Runs, RunsDeleteDataManyInput, RunsGetEncryptionKeyInput, RunsGetInput, RunsGetManyInput,
+    RunsListInput, RunsSetAttributesInput, RunsWaitForTerminalStatusInput, Runtime, Steps, Streams,
+    World, WorldError, WorldErrorCode, unsupported,
 };
 use workflow_native_core::protocol::event::{Event, EventKind, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
@@ -52,7 +53,7 @@ async fn listed_batches_go_in_one_call_and_notify_each_parent_once() {
     assert_eq!(server.taken(), ["runs.getMany"]);
 
     let result = Client::new(world.clone())
-        .cancel_runs([child.0.clone(), missing.0.clone()], None)
+        .cancel_runs([child.0.clone(), missing.0.clone()], Default::default())
         .await
         .unwrap();
     assert_eq!(result.results[0].outcome, CancelOutcome::Cancelled);
@@ -85,7 +86,7 @@ async fn unlisted_batches_fall_back_without_their_calls() {
     assert_eq!(server.taken(), ["runs.get", "runs.get"]);
 
     let result = Client::new(world.clone())
-        .cancel_runs([one.0.clone(), two.0.clone()], None)
+        .cancel_runs([one.0.clone(), two.0.clone()], Default::default())
         .await
         .unwrap();
     assert_eq!(result.summary.cancelled, 2);
@@ -113,7 +114,7 @@ async fn a_listed_member_the_server_refuses_fails() {
         .unwrap_err();
     assert_eq!(error.code, WorldErrorCode::Unimplemented, "{error:?}");
     Client::new(world.clone())
-        .cancel_runs([run.0.clone()], None)
+        .cancel_runs([run.0.clone()], Default::default())
         .await
         .unwrap_err();
     // Neither falls back.
@@ -534,8 +535,8 @@ impl Runs for Served {
     /// Writes each run's `run_cancelled`, and nothing else.
     fn cancel_many(
         &self,
-        input: RunsCancelManyInput,
-    ) -> BoxFuture<'_, Result<CancelManyResult, WorldError>> {
+        input: BulkCancelWorkflowRunsRequest,
+    ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
         Box::pin(async move {
             if self.mode != Mode::Batches {
                 return Err(unsupported("runs.cancelMany"));
@@ -558,9 +559,9 @@ impl Runs for Served {
                     Ok(_) => CancelOutcome::Cancelled,
                     Err(_) => CancelOutcome::NotFound,
                 };
-                results.push(CancelRunResult::new(run_id, outcome));
+                results.push(BulkCancelWorkflowRunResult::new(run_id, outcome));
             }
-            Ok(CancelManyResult {
+            Ok(BulkCancelWorkflowRunsResult {
                 summary: CancelManySummary::of(&results),
                 results,
             })

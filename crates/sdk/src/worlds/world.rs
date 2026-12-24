@@ -26,14 +26,15 @@ pub trait World: Send + Sync + 'static {
         self.capabilities().minted_spec_version()
     }
 
-    /// The deployment this process runs, when the World has deployments.
-    fn deployment_id(&self) -> String {
+    /// The deployment this process runs, when the World has deployments, as
+    /// the Workflow SDK's `getDeploymentId()`.
+    fn get_deployment_id(&self) -> String {
         String::new()
     }
 
     /// The environment the World writes in, such as Vercel's `production`,
-    /// when it has environments.
-    fn environment(&self) -> String {
+    /// when it has environments, as the Workflow SDK's `getEnvironment()`.
+    fn get_environment(&self) -> String {
         String::new()
     }
 
@@ -117,7 +118,7 @@ pub trait World: Send + Sync + 'static {
     }
 
     /// The lock tick method, on a World that declares `lockTicks`.
-    fn locks(&self) -> Option<&dyn Locks> {
+    fn locks(&self) -> Option<&dyn WorldLocks> {
         None
     }
 
@@ -149,12 +150,12 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).spec_version()
     }
 
-    fn deployment_id(&self) -> String {
-        (**self).deployment_id()
+    fn get_deployment_id(&self) -> String {
+        (**self).get_deployment_id()
     }
 
-    fn environment(&self) -> String {
-        (**self).environment()
+    fn get_environment(&self) -> String {
+        (**self).get_environment()
     }
 
     fn base_url(&self) -> String {
@@ -212,7 +213,7 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).queue_batch(input)
     }
 
-    fn locks(&self) -> Option<&dyn Locks> {
+    fn locks(&self) -> Option<&dyn WorldLocks> {
         (**self).locks()
     }
 
@@ -282,8 +283,8 @@ pub trait Runs: Send + Sync {
     /// at a time.
     fn cancel_many(
         &self,
-        input: RunsCancelManyInput,
-    ) -> BoxFuture<'_, Result<CancelManyResult, WorldError>> {
+        input: BulkCancelWorkflowRunsRequest,
+    ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
         let _ = input;
         Box::pin(std::future::ready(Err(unsupported("runs.cancelMany"))))
     }

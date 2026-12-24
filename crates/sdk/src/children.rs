@@ -37,7 +37,7 @@ use crate::client::{Client, RunOutcome};
 use crate::executor::{Key, Replay, encoded, text, with_replay};
 use crate::reader::Binding;
 use crate::registry::{StepEntry, StepReturn};
-use crate::start::{DeploymentId, Retention, StartHook, StartOptions};
+use crate::start::{DeploymentId, RunRetention, StartHookOptions, StartOptions};
 
 /// The prefix of a child-run completion hook's token, which the parent's
 /// run ID follows.
@@ -135,7 +135,7 @@ pub(crate) async fn start(
         }
         None => None,
     };
-    let (deployment_id, latest) = match options.deployment {
+    let (deployment_id, latest) = match options.deployment_id {
         DeploymentId::Current => (None, false),
         DeploymentId::Latest => (None, true),
         DeploymentId::Id(id) => (Some(id), false),
@@ -147,10 +147,10 @@ pub(crate) async fn start(
         latest,
         attributes: options.attributes,
         allow_reserved_attributes: options.allow_reserved_attributes,
-        no_argument_compression: options.no_argument_compression,
+        no_argument_compression: !options.compress_arguments,
         region: options.region,
         hook,
-        retain_none: options.retention == Retention::None,
+        retain_none: options.retention == RunRetention::None,
         spec_version: options.spec_version,
         replayed_from_run_id: options.replayed_from_run_id,
         namespace: options.namespace,
@@ -182,26 +182,26 @@ pub(crate) async fn wait(run_id: &RunId, child: bool) -> Result<String, Error> {
 async fn start_child_step(input: String) -> StepReturn {
     let returned = async {
         let start: ChildStart = crate::devalue::from_str(&input)?;
-        let step = crate::step::metadata()
+        let step = crate::step::get_step_metadata()
             .ok_or_else(|| Error::new("the start step runs outside a step"))?;
         let scope =
             crate::step::scope().ok_or_else(|| Error::new("the start step runs outside a step"))?;
         let world = scope.world.clone();
         let streams = ArgumentStreams::of_children(&Binding::of_step(&scope), start.streams);
         let mut options = StartOptions {
-            deployment: match (start.latest, start.deployment_id) {
+            deployment_id: match (start.latest, start.deployment_id) {
                 (true, _) => DeploymentId::Latest,
                 (false, Some(id)) => DeploymentId::Id(id),
                 (false, None) => DeploymentId::Current,
             },
             retention: if start.retain_none {
-                Retention::None
+                RunRetention::None
             } else {
-                Retention::Default
+                RunRetention::Default
             },
             attributes: start.attributes,
             allow_reserved_attributes: start.allow_reserved_attributes,
-            no_argument_compression: start.no_argument_compression,
+            compress_arguments: !start.no_argument_compression,
             region: start.region,
             hook: None,
             spec_version: start.spec_version,
@@ -209,7 +209,7 @@ async fn start_child_step(input: String) -> StepReturn {
             namespace: start.namespace,
         };
         if let Some(hook) = start.hook {
-            let mut settled = StartHook::new(hook.token);
+            let mut settled = StartHookOptions::new(hook.token);
             if let Some(ms) = hook.min_retention_ms {
                 settled = settled.min_retention(Duration::from_millis(ms));
             }
@@ -276,7 +276,7 @@ async fn wait_for_run_step(input: String) -> StepReturn {
         let world =
             crate::step::world().ok_or_else(|| Error::new("the wait step runs outside a step"))?;
         let outcome = Client::from_arc(world.clone())
-            .run::<()>(run_id.clone())
+            .get_run::<()>(run_id.clone())
             .outcome()
             .await?;
         // The handles of the run's streams its output holds are copied into

@@ -35,13 +35,13 @@ pub struct RunsWaitForTerminalStatusInput {
 
 /// The most runs one `runs.cancelMany` cancels, as the Workflow SDK's
 /// `BULK_CANCEL_MAX_RUN_IDS` bounds it.
-pub const CANCEL_MANY_MAX_RUN_IDS: usize = 500;
+pub const BULK_CANCEL_MAX_RUN_IDS: usize = 500;
 
 /// The arguments of `runs.cancelMany`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RunsCancelManyInput {
-    /// The runs, from 1 to [`CANCEL_MANY_MAX_RUN_IDS`] distinct IDs.
+pub struct BulkCancelWorkflowRunsRequest {
+    /// The runs, from 1 to [`BULK_CANCEL_MAX_RUN_IDS`] distinct IDs.
     pub run_ids: Vec<RunId>,
     /// The reason recorded on each `run_cancelled`, at most 512 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,11 +52,11 @@ pub struct RunsCancelManyInput {
 /// and their counts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CancelManyResult {
+pub struct BulkCancelWorkflowRunsResult {
     /// The count of each outcome.
     pub summary: CancelManySummary,
     /// The outcome of each run.
-    pub results: Vec<CancelRunResult>,
+    pub results: Vec<BulkCancelWorkflowRunResult>,
 }
 
 /// The counts of `runs.cancelMany`'s outcomes.
@@ -79,7 +79,7 @@ pub struct CancelManySummary {
 
 impl CancelManySummary {
     /// Counts the outcomes of `results`.
-    pub fn of(results: &[CancelRunResult]) -> Self {
+    pub fn of(results: &[BulkCancelWorkflowRunResult]) -> Self {
         let mut summary = Self {
             requested: results.len() as u32,
             ..Self::default()
@@ -101,7 +101,7 @@ impl CancelManySummary {
 /// The outcome of cancelling one run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CancelRunResult {
+pub struct BulkCancelWorkflowRunResult {
     /// The run.
     pub run_id: RunId,
     /// What happened.
@@ -117,7 +117,7 @@ pub struct CancelRunResult {
     pub retryable: Option<bool>,
 }
 
-impl CancelRunResult {
+impl BulkCancelWorkflowRunResult {
     /// A result with no details.
     pub fn new(run_id: RunId, outcome: CancelOutcome) -> Self {
         Self {

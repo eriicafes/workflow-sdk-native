@@ -10,9 +10,9 @@ use crate::devalue::{self, Node};
 
 /// An error a workflow or step recorded, or one that ends one.
 ///
-/// [`fatal`] marks an error that must not be retried, and [`retry_after`]
-/// one to retry after a delay; either is found anywhere in an error's
-/// `source()` chain, so it survives wrapping in `anyhow` or an enum.
+/// [`FatalError`] marks an error that must not be retried, and
+/// [`RetryableError`] one to retry after a delay; either is found anywhere in
+/// an error's `source()` chain, so it survives wrapping in `anyhow` or an enum.
 #[derive(Clone)]
 pub struct Error {
     name: String,
@@ -25,26 +25,42 @@ pub struct Error {
     recorded: Option<String>,
 }
 
-/// Returns an error that fails a step without retrying it, as the Workflow
-/// SDK's `FatalError` does.
-pub fn fatal(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
-    let source: Box<dyn std::error::Error + Send + Sync> = error.into();
-    Error {
-        fatal: true,
-        ..Error::from_dyn(source.as_ref())
+/// An error that fails a step without retrying it, as the Workflow SDK's
+/// `FatalError` does. It converts into an [`Error`], and is found anywhere
+/// in an error's `source()` chain, so it survives wrapping in `anyhow` or
+/// an enum.
+#[derive(Clone)]
+pub struct FatalError(Error);
+
+impl FatalError {
+    /// Returns a fatal error of `error`.
+    pub fn new(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        let source: Box<dyn std::error::Error + Send + Sync> = error.into();
+        FatalError(Error {
+            fatal: true,
+            ..Error::from_dyn(source.as_ref())
+        })
     }
 }
 
-/// Returns an error that retries a step after `delay`, as the Workflow SDK's
-/// `RetryableError` with `retryAfter` does.
-pub fn retry_after(
-    error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
-    delay: Duration,
-) -> Error {
-    let source: Box<dyn std::error::Error + Send + Sync> = error.into();
-    Error {
-        retry_after: Some(delay),
-        ..Error::from_dyn(source.as_ref())
+/// An error that retries a step after a delay, as the Workflow SDK's
+/// `RetryableError` with `retryAfter` does. It converts into an [`Error`],
+/// and is found anywhere in an error's `source()` chain.
+#[derive(Clone)]
+pub struct RetryableError(Error);
+
+impl RetryableError {
+    /// Returns an error of `error` that retries its step after
+    /// `retry_after`.
+    pub fn new(
+        error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+        retry_after: Duration,
+    ) -> Self {
+        let source: Box<dyn std::error::Error + Send + Sync> = error.into();
+        RetryableError(Error {
+            retry_after: Some(retry_after),
+            ..Error::from_dyn(source.as_ref())
+        })
     }
 }
 
@@ -107,8 +123,8 @@ impl Error {
     }
 
     /// The delay before a step that returned the error is retried, when it
-    /// asked for one.
-    pub fn retry_delay(&self) -> Option<Duration> {
+    /// asked for one, as a [`RetryableError`]'s `retryAfter`.
+    pub fn retry_after(&self) -> Option<Duration> {
         self.retry_after
     }
 
@@ -116,6 +132,12 @@ impl Error {
     /// marks of any [`Error`] in it.
     pub(crate) fn from_dyn(error: &(dyn std::error::Error + 'static)) -> Error {
         if let Some(own) = error.downcast_ref::<Error>() {
+            return own.clone();
+        }
+        if let Some(FatalError(own)) = error.downcast_ref::<FatalError>() {
+            return own.clone();
+        }
+        if let Some(RetryableError(own)) = error.downcast_ref::<RetryableError>() {
             return own.clone();
         }
         let mut converted = Error::new(error.to_string());
@@ -234,6 +256,37 @@ impl std::error::Error for Error {
     }
 }
 
+/// The marked errors delegate to the [`Error`] they hold.
+macro_rules! marked_error {
+    ($($marked:ident),*) => {$(
+        impl From<$marked> for Error {
+            fn from(error: $marked) -> Self {
+                error.0
+            }
+        }
+
+        impl fmt::Display for $marked {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Display::fmt(&self.0, f)
+            }
+        }
+
+        impl fmt::Debug for $marked {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Debug::fmt(&self.0, f)
+            }
+        }
+
+        impl std::error::Error for $marked {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                std::error::Error::source(&self.0)
+            }
+        }
+    )*};
+}
+
+marked_error!(FatalError, RetryableError);
+
 impl From<crate::devalue::Error> for Error {
     fn from(error: crate::devalue::Error) -> Self {
         Error::named("SerializationError", error.to_string())
@@ -310,7 +363,7 @@ mod tests {
 
     #[test]
     fn fatal_errors_are_fatal_errors() {
-        let error = fatal(Error::new("bad card"));
+        let error = Error::from(FatalError::new(Error::new("bad card")));
         assert!(error.is_fatal());
         let text = error.to_devalue();
         assert!(text.starts_with(r#"[["FatalError",1]"#), "{text}");
@@ -319,10 +372,10 @@ mod tests {
 
     #[test]
     fn marks_are_found_in_the_source_chain() {
-        let wrapped = Outer(retry_after(Error::new("busy"), Duration::from_secs(5)));
+        let wrapped = Outer(RetryableError::new(Error::new("busy"), Duration::from_secs(5)).into());
         let error = Error::from_dyn(&wrapped as &(dyn std::error::Error + 'static));
         assert_eq!(error.message(), "outer");
-        assert_eq!(error.retry_delay(), Some(Duration::from_secs(5)));
+        assert_eq!(error.retry_after(), Some(Duration::from_secs(5)));
         assert_eq!(error.cause().unwrap().message(), "busy");
     }
 

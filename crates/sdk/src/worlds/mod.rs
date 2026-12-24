@@ -99,11 +99,11 @@ pub(crate) use self::dispatch::{namespace_accessors, serve_namespaces, served_fl
 pub(crate) use self::errors::unexpected;
 pub use self::errors::{unsupported, world_error};
 pub use self::inputs::{
-    CANCEL_MANY_MAX_RUN_IDS, CancelManyResult, CancelManySummary, CancelOutcome, CancelRunResult,
-    EventFeed, EventsSubscribeInput, RunsCancelManyInput, RunsGetManyInput,
-    RunsWaitForTerminalStatusInput,
+    BULK_CANCEL_MAX_RUN_IDS, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
+    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, EventFeed,
+    EventsSubscribeInput, RunsGetManyInput, RunsWaitForTerminalStatusInput,
 };
-pub use self::locks::Locks;
+pub use self::locks::WorldLocks;
 #[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{

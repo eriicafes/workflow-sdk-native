@@ -21,8 +21,8 @@ use crate::builtin_steps::{self, BUILTIN_STEPS};
 use crate::client::{Client, Run, default_client, world_failure};
 use crate::registry::StepEntry;
 use crate::worlds::{
-    CancelManyResult, DeleteDataResult, DeleteRunDataResult, Hook, HooksGetByTokenInput,
-    HooksListInput, Page, RunRef, RunsListInput, Step, StepsListInput, World,
+    BulkCancelWorkflowRunsResult, DeleteDataResult, DeleteRunDataResult, Hook,
+    HooksGetByTokenInput, HooksListInput, Page, RunRef, RunsListInput, Step, StepsListInput, World,
 };
 use crate::{Error, executor};
 
@@ -42,6 +42,15 @@ pub struct StopSleepOptions {
     pub namespace: Option<String>,
 }
 
+/// The options of [`Run::cancel_with`] and [`cancel_runs`], as the
+/// Workflow SDK's `CancelRunOptions` holds them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CancelRunOptions {
+    /// The reason recorded on each `run_cancelled`, at most 512
+    /// characters.
+    pub cancel_reason: Option<String>,
+}
+
 /// What [`Run::wake_up`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,19 +67,16 @@ impl<T> Run<T> {
     /// of the run that started it, so a parent waiting on it sees it
     /// cancelled. In workflow code, in a step.
     pub async fn cancel(&self) -> Result<(), Error> {
-        self.cancel_inner(None).await
+        self.cancel_with(CancelRunOptions::default()).await
     }
 
-    /// Cancels the run as [`cancel`](Self::cancel) does, recording `reason`
-    /// on its `run_cancelled`, at most 512 characters.
-    pub async fn cancel_with_reason(&self, reason: impl Into<String>) -> Result<(), Error> {
-        self.cancel_inner(Some(reason.into())).await
-    }
-
-    async fn cancel_inner(&self, reason: Option<String>) -> Result<(), Error> {
+    /// Cancels the run as [`cancel`](Self::cancel) does, recording
+    /// [`options.cancel_reason`](CancelRunOptions::cancel_reason) on its
+    /// `run_cancelled`.
+    pub async fn cancel_with(&self, options: CancelRunOptions) -> Result<(), Error> {
         let input = CancelInput {
             run_id: self.id.0.clone(),
-            reason,
+            reason: options.cancel_reason,
         };
         builtin_steps::client_call(&RUN_CANCEL, &self.client(), input, run_cancel).await
     }
@@ -217,24 +223,25 @@ impl Client {
     /// `runs.cancelMany`, after which the parent of each run it cancelled
     /// is notified, and otherwise one run at a time as [`Run::cancel`]
     /// does, at most 20 at once, reporting a cancellation that failed as
-    /// `failed` with the code `internal_error`. `reason` is recorded on
-    /// each `run_cancelled`.
+    /// `failed` with the code `internal_error`.
+    /// [`options.cancel_reason`](CancelRunOptions::cancel_reason) is
+    /// recorded on each `run_cancelled`.
     ///
     /// It fails when `run_ids` is empty, holds an ID twice or holds more
-    /// than [`CANCEL_MANY_MAX_RUN_IDS`](crate::worlds::CANCEL_MANY_MAX_RUN_IDS)
+    /// than [`BULK_CANCEL_MAX_RUN_IDS`](crate::worlds::BULK_CANCEL_MAX_RUN_IDS)
     /// IDs. In workflow code, in a step.
     pub async fn cancel_runs<I, S>(
         &self,
         run_ids: I,
-        reason: Option<String>,
-    ) -> Result<CancelManyResult, Error>
+        options: CancelRunOptions,
+    ) -> Result<BulkCancelWorkflowRunsResult, Error>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
         let input = CancelRunsInput {
             run_ids: run_ids.into_iter().map(Into::into).collect(),
-            reason,
+            reason: options.cancel_reason,
         };
         builtin_steps::client_call(&CANCEL_RUNS, self, input, cancel_runs_body).await
     }
@@ -266,8 +273,14 @@ impl Client {
     /// `getHookByToken` does. A hook kept by its token's retention is read
     /// after its run ends, but can't be resumed. A token no hook holds
     /// fails as `HookNotFoundError`. In workflow code, in a step.
-    pub async fn get_hook(&self, token: &str) -> Result<Hook, Error> {
-        builtin_steps::client_call(&GET_HOOK, self, token.to_owned(), get_hook_body).await
+    pub async fn get_hook_by_token(&self, token: &str) -> Result<Hook, Error> {
+        builtin_steps::client_call(
+            &GET_HOOK_BY_TOKEN,
+            self,
+            token.to_owned(),
+            get_hook_by_token_body,
+        )
+        .await
     }
 
     /// Lists runs, newest first unless the pagination says otherwise.
@@ -308,13 +321,13 @@ impl Client {
 /// and the default World elsewhere.
 pub async fn cancel_runs<I, S>(
     run_ids: I,
-    reason: Option<String>,
-) -> Result<CancelManyResult, Error>
+    options: CancelRunOptions,
+) -> Result<BulkCancelWorkflowRunsResult, Error>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
-    current_client()?.cancel_runs(run_ids, reason).await
+    current_client()?.cancel_runs(run_ids, options).await
 }
 
 /// Deletes the stored data of finished runs, as [`Client::delete_runs`]
@@ -327,10 +340,10 @@ where
     current_client()?.delete_runs(run_ids).await
 }
 
-/// Reads the hook that holds `token`, as [`Client::get_hook`] does, on the
-/// World of the code that calls it.
-pub async fn get_hook(token: &str) -> Result<Hook, Error> {
-    current_client()?.get_hook(token).await
+/// Reads the hook that holds `token`, as [`Client::get_hook_by_token`] does, on
+/// the World of the code that calls it.
+pub async fn get_hook_by_token(token: &str) -> Result<Hook, Error> {
+    current_client()?.get_hook_by_token(token).await
 }
 
 /// A client of the World of the code that calls it: the run's World in
@@ -413,10 +426,10 @@ static DELETE_RUNS: StepEntry = StepEntry {
 };
 
 #[linkme::distributed_slice(BUILTIN_STEPS)]
-static GET_HOOK: StepEntry = StepEntry {
-    name: "step//workflow//get_hook",
+static GET_HOOK_BY_TOKEN: StepEntry = StepEntry {
+    name: "step//workflow//get_hook_by_token",
     max_retries: None,
-    run: |input| Box::pin(builtin_steps::run(input, get_hook_body)),
+    run: |input| Box::pin(builtin_steps::run(input, get_hook_by_token_body)),
 };
 
 /// Reads a run's metadata, `None` for a run that can't be found.
@@ -460,7 +473,7 @@ async fn run_wake_up(client: Client, input: WakeUpInput) -> Result<StopSleepResu
 async fn cancel_runs_body(
     client: Client,
     input: CancelRunsInput,
-) -> Result<CancelManyResult, Error> {
+) -> Result<BulkCancelWorkflowRunsResult, Error> {
     let run_ids = input.run_ids.into_iter().map(RunId).collect();
     crate::runs::cancel_runs(&client.world, run_ids, input.reason).await
 }
@@ -471,7 +484,7 @@ async fn delete_runs_body(client: Client, run_ids: Vec<String>) -> Result<Delete
 }
 
 /// Reads a hook by its token.
-async fn get_hook_body(client: Client, token: String) -> Result<Hook, Error> {
+async fn get_hook_by_token_body(client: Client, token: String) -> Result<Hook, Error> {
     let input = HooksGetByTokenInput {
         token: token.clone(),
         ..HooksGetByTokenInput::default()

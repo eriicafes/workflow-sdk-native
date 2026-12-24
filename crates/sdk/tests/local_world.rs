@@ -35,7 +35,7 @@ async fn waits_and_feeds_wake_on_the_worlds_writes() {
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(held, "signal:1".to_owned()).await.unwrap();
-    let id = RunId(run.id().to_owned());
+    let id = RunId(run.run_id().to_owned());
     let mut feed = world
         .events()
         .subscribe(EventsSubscribeInput {
@@ -174,7 +174,7 @@ async fn recovery_can_be_skipped_and_uses_the_runs_queue_namespace() {
     assert!(
         queues[0].starts_with("__tenant-a_wkf_workflow_"),
         "{queues:?} for {}",
-        run.id()
+        run.run_id()
     );
     drop(world);
 }
@@ -184,7 +184,7 @@ async fn close_waits_for_running_deliveries_and_refuses_later_messages() {
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(held, "close:1".to_owned()).await.unwrap();
-    let id = RunId(run.id().to_owned());
+    let id = RunId(run.run_id().to_owned());
     // Once the hook exists the run has nothing in flight.
     loop {
         let input = EventsListInput {

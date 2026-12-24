@@ -62,13 +62,13 @@ pub async fn writer(name: &str) -> Result<StreamWriter, Error> {
 /// it in workflow code.
 ///
 /// Workflow code can't write streams, since it replays; it passes the
-/// handle to a step, which writes it with [`WritableStream::writer`], or
+/// handle to a step, which writes it with [`WritableStream::get_writer`], or
 /// to a run it starts, whose steps write the stream of this run. It works
 /// in step code too. Outside a run it fails.
-pub fn writable(namespace: &str) -> Result<WritableStream, Error> {
+pub fn get_writable(namespace: &str) -> Result<WritableStream, Error> {
     let run = executor::with_replay(|replay| replay.run.clone())
         .or_else(|| crate::step::scope().map(|step| step.invocation.run.clone()))
-        .ok_or_else(|| Error::new("workflow::writable is called outside a run"))?;
+        .ok_or_else(|| Error::new("workflow::get_writable is called outside a run"))?;
     Ok(WritableStream {
         name: user_stream_name(&run.run_id, namespace),
         run_id: Some(run.run_id.0),
@@ -128,13 +128,14 @@ pub(crate) async fn outside_key(
         return Ok(WriteKey::Sealed(key));
     }
     let lookup_failed = |error: Error| {
-        crate::fatal(
+        crate::FatalError::new(
             Error::named(
                 "EncryptionKeyLookupError",
                 format!("the encryption key of run {run_id} can't be resolved"),
             )
             .with_cause(error),
         )
+        .into()
     };
     let input = RunsGetInput {
         run_id: run_id.clone(),
@@ -202,9 +203,10 @@ impl<T> Run<T> {
     /// not exist, fails with a fatal `EncryptionKeyLookupError`.
     ///
     /// Writers of a stream do not wait for each other. Outside a step,
-    /// nothing closes the writer: call [`close`](StreamWriter::close) to
-    /// leave the stream open for other writers, or
-    /// [`close_stream`](StreamWriter::close_stream) to end it. In a step,
+    /// nothing closes the writer: call
+    /// [`release_lock`](StreamWriter::release_lock) to leave the stream
+    /// open for other writers, or [`close`](StreamWriter::close) to end
+    /// it. In a step,
     /// the writer is closed when the step returns. It fails in workflow
     /// code.
     pub async fn writer(&self, namespace: &str) -> Result<StreamWriter, Error> {
@@ -223,16 +225,16 @@ impl<T> Run<T> {
     }
 
     /// Returns a [`WritableStream`] handle of a stream of the run, which a
-    /// step writes with [`WritableStream::writer`]: the run's default
+    /// step writes with [`WritableStream::get_writer`]: the run's default
     /// stream when `namespace` is empty, and otherwise the stream
     /// `namespace`. The handle carries the run's ID, deployment and public
     /// key, so it can be passed to the steps of another run, such as one
     /// this code starts, whose writes land on this run's stream sealed to
     /// its public key. It reads the run, and fails in workflow code.
-    pub async fn writable(&self, namespace: &str) -> Result<WritableStream, Error> {
+    pub async fn get_writable(&self, namespace: &str) -> Result<WritableStream, Error> {
         if executor::in_workflow() {
             return Err(Error::new(
-                "Run::writable is called in workflow code; call workflow::writable",
+                "Run::get_writable is called in workflow code; call workflow::get_writable",
             ));
         }
         let input = RunsGetInput {
@@ -259,9 +261,9 @@ impl<T> Run<T> {
 /// stream's name and the run that owns it, and serializes as the SDK's
 /// `WritableStream` value, so JavaScript steps write it too.
 ///
-/// Get one with [`writable`] in workflow code or [`Run::writable`]
+/// Get one with [`get_writable`] in workflow code or [`Run::get_writable`]
 /// elsewhere, pass it to a step, and write it there with
-/// [`writer`](Self::writer).
+/// [`get_writer`](Self::get_writer).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WritableStream {
     name: String,
@@ -287,9 +289,9 @@ impl WritableStream {
     /// when another run owns it, they are sealed to that run's public key,
     /// as [`Run::writer`] seals them. The writer is closed when the step
     /// returns, leaving the stream open; call
-    /// [`close_stream`](StreamWriter::close_stream) to end it.
-    pub async fn writer(&self) -> Result<StreamWriter, Error> {
-        let step = step_scope("WritableStream::writer", "write streams")?;
+    /// [`close`](StreamWriter::close) to end it.
+    pub async fn get_writer(&self) -> Result<StreamWriter, Error> {
+        let step = step_scope("WritableStream::get_writer", "write streams")?;
         let own = &step.invocation.run.run_id;
         let target = self
             .run_id
@@ -380,7 +382,7 @@ where
 /// Each write is one chunk. A write returns once the chunk is buffered, and
 /// the writer stores buffered chunks together in the background, so a
 /// failed store is reported by a later write, [`flush`](Self::flush),
-/// [`close`](Self::close) or [`close_stream`](Self::close_stream). Clones
+/// [`release_lock`](Self::release_lock) or [`close`](Self::close). Clones
 /// write through the same writer.
 #[derive(Clone)]
 pub struct StreamWriter {
@@ -459,14 +461,15 @@ impl StreamWriter {
     }
 
     /// Stores what is buffered and gives up the writer, leaving the stream
-    /// open for other writers. Later calls do nothing.
-    pub async fn close(&self) -> Result<(), Error> {
+    /// open for other writers, as a Workflow SDK writer's `releaseLock()`
+    /// does. Later calls do nothing.
+    pub async fn release_lock(&self) -> Result<(), Error> {
         self.finish(false).await
     }
 
     /// Stores what is buffered, then closes the stream for every writer and
-    /// gives up this one.
-    pub async fn close_stream(&self) -> Result<(), Error> {
+    /// gives up this one, as a Workflow SDK writer's `close()` does.
+    pub async fn close(&self) -> Result<(), Error> {
         self.finish(true).await
     }
 
@@ -672,9 +675,9 @@ pub(crate) async fn close_all(writers: Vec<StreamWriter>) -> Result<(), Error> {
     let mut first = None;
     for writer in writers {
         let closed = if writer.inner.ends_stream.load(Ordering::Relaxed) {
-            writer.close_stream().await
-        } else {
             writer.close().await
+        } else {
+            writer.release_lock().await
         };
         if let Err(error) = closed {
             first.get_or_insert(error);

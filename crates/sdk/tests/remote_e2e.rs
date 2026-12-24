@@ -40,7 +40,7 @@ async fn price(quantity: u32) -> u32 {
 #[step]
 async fn publish(line: String) -> Result<(), workflow::Error> {
     let world = REMOTE.get().expect("the remote World is set");
-    let run_id = RunId(workflow::step::metadata().expect("in a step").run_id);
+    let run_id = RunId(workflow::get_step_metadata().expect("in a step").run_id);
     let streams = world.streams();
     streams
         .write_multi(StreamsWriteMultiInput {
@@ -110,7 +110,7 @@ async fn a_workflow_runs_on_a_remote_world() {
     })
     .await;
     assert_eq!(
-        timeout(run.result()).await.unwrap(),
+        timeout(run.return_value()).await.unwrap(),
         "4 for 12, approved by ada"
     );
 
@@ -121,7 +121,7 @@ async fn a_workflow_runs_on_a_remote_world() {
         let page = world
             .streams()
             .get_chunks(StreamsGetChunksInput {
-                run_id: RunId(run.id().to_owned()),
+                run_id: RunId(run.run_id().to_owned()),
                 name: "receipt".into(),
                 start_index: cursor.is_none().then_some(0),
                 cursor: cursor.take(),
@@ -139,7 +139,7 @@ async fn a_workflow_runs_on_a_remote_world() {
     assert_eq!(chunks, vec![b"4 for 12, approved by ada".to_vec()]);
     // The served World holds what the app wrote.
     assert_eq!(
-        stream_chunks(&served, run.id(), "receipt").await,
+        stream_chunks(&served, run.run_id(), "receipt").await,
         vec![b"4 for 12, approved by ada".to_vec()]
     );
 }
@@ -180,7 +180,7 @@ async fn deliveries_reach_the_deployment_a_run_is_pinned_to() {
     tokio::spawn(async move { axum::serve(flow, app).await.unwrap() });
 
     let run = Client::new(world).start(pinned_order, 5).await.unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), 15);
+    assert_eq!(timeout(run.return_value()).await.unwrap(), 15);
     let reached = reached.lock().unwrap();
     assert!(!reached.is_empty());
     assert!(

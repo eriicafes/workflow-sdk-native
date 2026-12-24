@@ -72,7 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(async move { axum::serve(app_listener, app).await });
 
     let run = Client::new(remote).start(hello, "ada".into()).await?;
-    println!("{}: {}", run.id(), run.result().await?);
+    println!("{}: {}", run.run_id(), run.return_value().await?);
     Ok(())
 }
 

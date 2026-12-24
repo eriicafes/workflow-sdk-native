@@ -9,7 +9,7 @@
 //! ```ignore
 //! let world = workflow::worlds::testing::TestWorld::new();
 //! let run = world.start(place_order, ("order_1".into(), 100)).await?;
-//! assert_eq!(run.result().await?, "charged");
+//! assert_eq!(run.return_value().await?, "charged");
 //! ```
 //!
 //! [`wait_for_sleep`] and [`wait_for_hook`] wait until a run is parked on a
@@ -31,11 +31,11 @@
 //!     let run = world.start(monthly, "c_1".into()).await.unwrap();
 //!     // The paused clock moves to the run's timer while the test sleeps.
 //!     tokio::time::sleep(Duration::from_secs(30 * 86_400 + 60)).await;
-//!     assert_eq!(run.result().await.unwrap(), 2);
+//!     assert_eq!(run.return_value().await.unwrap(), 2);
 //! }
 //! ```
 //!
-//! A call that waits on the World, such as [`Run::result`], wakes on the
+//! A call that waits on the World, such as [`Run::return_value`], wakes on the
 //! World's writes and checks every 100 ms for another process's, so while
 //! it waits a paused clock advances in 100 ms steps: sleep the test past a
 //! long sleep before waiting on the run, as go-workflow's guide says of its
@@ -157,7 +157,11 @@ impl TestWorld {
     where
         W::Args: 'static,
     {
-        self.client.start(workflow, args).await?.result().await
+        self.client
+            .start(workflow, args)
+            .await?
+            .return_value()
+            .await
     }
 
     /// Sends a request to the webhook that holds `token`, as an HTTP client

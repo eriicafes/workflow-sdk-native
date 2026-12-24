@@ -50,7 +50,7 @@ where
 /// Runs a built-in step's attempt: decodes its input, runs `body` with a
 /// client of the World the step runs in, and returns its output. An error
 /// fails the attempt, which is retried unless it is
-/// [`fatal`](crate::fatal).
+/// [`FatalError`](crate::FatalError).
 pub(crate) async fn run<I, O, F, Fut>(input: String, body: F) -> StepReturn
 where
     I: DeserializeOwned,

@@ -31,12 +31,13 @@ impl std::error::Error for PaymentError {}
 /// Reserves stock; a failed attempt is retried up to 5 times.
 #[step(max_retries = 5)]
 async fn reserve(order_id: String, items: u32) -> Result<String, workflow::Error> {
-    let attempt = workflow::step::metadata().map_or(1, |metadata| metadata.attempt);
+    let attempt = workflow::get_step_metadata().map_or(1, |metadata| metadata.attempt);
     if attempt < 2 {
-        return Err(workflow::retry_after(
+        return Err(workflow::RetryableError::new(
             workflow::Error::new("the warehouse is busy"),
             Duration::from_millis(100),
-        ));
+        )
+        .into());
     }
     Ok(format!(
         "{order_id}: {items} items reserved on attempt {attempt}"
@@ -47,9 +48,9 @@ async fn reserve(order_id: String, items: u32) -> Result<String, workflow::Error
 #[step]
 async fn charge(order_id: String, cents: u64) -> Result<String, PaymentError> {
     if cents > 100_000 {
-        return Err(PaymentError::Failed(workflow::fatal(workflow::Error::new(
-            "card declined",
-        ))));
+        return Err(PaymentError::Failed(
+            workflow::FatalError::new(workflow::Error::new("card declined")).into(),
+        ));
     }
     Ok(format!("{order_id}: charged {cents} cents"))
 }
@@ -84,8 +85,8 @@ async fn main() -> Result<(), workflow::Error> {
     let small = place_order.start("order_1".into(), 2, 4_200).await?;
     let large = place_order.start("order_2".into(), 1, 250_000).await?;
     for run in [small, large] {
-        println!("{}:", run.id());
-        for line in run.result().await? {
+        println!("{}:", run.run_id());
+        for line in run.return_value().await? {
             println!("  {line}");
         }
     }

@@ -21,8 +21,8 @@ use super::storage::{body_value, entity};
 use crate::runtime::now;
 use crate::wire::cbor_x::{self, field, normalize, take_field};
 use crate::worlds::{
-    BoxFuture, CANCEL_MANY_MAX_RUN_IDS, CancelManyResult, RunsCancelManyInput, RunsGetManyInput,
-    RunsWaitForTerminalStatusInput,
+    BULK_CANCEL_MAX_RUN_IDS, BoxFuture, BulkCancelWorkflowRunsRequest,
+    BulkCancelWorkflowRunsResult, RunsGetManyInput, RunsWaitForTerminalStatusInput,
 };
 
 /// The headroom kept between the wait the server is asked to hold and the
@@ -229,13 +229,13 @@ impl VercelWorld {
     /// ID fails.
     pub(super) fn cancel_runs(
         &self,
-        input: RunsCancelManyInput,
-    ) -> BoxFuture<'_, Result<CancelManyResult, WorldError>> {
+        input: BulkCancelWorkflowRunsRequest,
+    ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
         Box::pin(async move {
             let ids = input.run_ids;
-            if ids.is_empty() || ids.len() > CANCEL_MANY_MAX_RUN_IDS {
+            if ids.is_empty() || ids.len() > BULK_CANCEL_MAX_RUN_IDS {
                 return Err(errors::invalid(format!(
-                    "runIds must hold from 1 to {CANCEL_MANY_MAX_RUN_IDS} IDs"
+                    "runIds must hold from 1 to {BULK_CANCEL_MAX_RUN_IDS} IDs"
                 )));
             }
             if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
@@ -283,7 +283,7 @@ impl VercelWorld {
                     "bulk cancel response has no results".into(),
                 ));
             }
-            let answer: CancelManyResult = value.deserialized().map_err(|error| {
+            let answer: BulkCancelWorkflowRunsResult = value.deserialized().map_err(|error| {
                 errors::world_error(
                     "SCHEMA_VALIDATION",
                     format!("invalid bulk cancel response: {error}"),
@@ -311,7 +311,7 @@ impl VercelWorld {
                 .iter()
                 .map(|id| by_id.remove(id).expect("checked above"))
                 .collect();
-            Ok(CancelManyResult {
+            Ok(BulkCancelWorkflowRunsResult {
                 summary: answer.summary,
                 results,
             })
@@ -335,7 +335,8 @@ mod tests {
         Api, RUN, Reply, cbor_response, date, json_response, map, text,
     };
     use crate::worlds::{
-        CancelOutcome, RunsCancelManyInput, RunsGetManyInput, RunsWaitForTerminalStatusInput, World,
+        BulkCancelWorkflowRunsRequest, CancelOutcome, RunsGetManyInput,
+        RunsWaitForTerminalStatusInput, World,
     };
 
     fn run(id: &str, status: &str) -> Value {
@@ -483,7 +484,7 @@ mod tests {
         let result = api
             .world
             .runs()
-            .cancel_many(RunsCancelManyInput {
+            .cancel_many(BulkCancelWorkflowRunsRequest {
                 run_ids: vec![RunId(RUN.into()), RunId(OTHER.into())],
                 cancel_reason: Some("cleanup".into()),
             })
@@ -511,7 +512,7 @@ mod tests {
         let api = Api::start().await;
         let runs = api.world.runs();
         for ids in [vec![], vec![RunId(RUN.into()), RunId(RUN.into())]] {
-            let input = RunsCancelManyInput {
+            let input = BulkCancelWorkflowRunsRequest {
                 run_ids: ids,
                 cancel_reason: None,
             };
@@ -527,7 +528,7 @@ mod tests {
             }),
         ));
         let error = runs
-            .cancel_many(RunsCancelManyInput {
+            .cancel_many(BulkCancelWorkflowRunsRequest {
                 run_ids: vec![RunId(RUN.into()), RunId(OTHER.into())],
                 cancel_reason: None,
             })

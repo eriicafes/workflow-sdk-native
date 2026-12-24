@@ -71,18 +71,18 @@ async fn rejects_reserved_attributes() -> Result<(), workflow::Error> {
 
 #[step]
 async fn step_metadata() -> Result<(String, String, u64, bool), workflow::Error> {
-    let metadata = workflow::metadata().expect("steps read the run's metadata");
+    let metadata = workflow::get_workflow_metadata().expect("steps read the run's metadata");
     Ok(metadata_parts(&metadata))
 }
 
 fn metadata_parts(metadata: &WorkflowMetadata) -> (String, String, u64, bool) {
     let started = metadata
-        .started_at
+        .workflow_started_at
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
     (
-        metadata.run_id.clone(),
+        metadata.workflow_run_id.clone(),
         metadata.url.clone(),
         started,
         metadata.features.encryption,
@@ -91,7 +91,7 @@ fn metadata_parts(metadata: &WorkflowMetadata) -> (String, String, u64, bool) {
 
 #[workflow]
 async fn reads_metadata() -> Result<bool, workflow::Error> {
-    let metadata = workflow::metadata().unwrap();
+    let metadata = workflow::get_workflow_metadata().unwrap();
     let in_step = step_metadata().await?;
     assert_eq!(metadata_parts(&metadata), in_step);
     assert!(!metadata.url.is_empty());
@@ -147,18 +147,18 @@ async fn typed_hooks_carry_metadata_and_retention() {
         .resume_with(&client, "orders:1", &order)
         .await
         .unwrap();
-    assert_eq!(run.result().await.unwrap(), order);
+    assert_eq!(run.return_value().await.unwrap(), order);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn reserved_attributes_need_permission() {
     let (world, client) = worker();
     let run = client.start(sets_reserved_attributes, ()).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), "set");
+    assert_eq!(run.return_value().await.unwrap(), "set");
     let stored = world
         .runs()
         .get(RunsGetInput {
-            run_id: RunId(run.id().to_owned()),
+            run_id: RunId(run.run_id().to_owned()),
         })
         .await
         .unwrap();
@@ -176,7 +176,7 @@ async fn reserved_attributes_need_permission() {
 async fn reserved_attributes_are_refused_by_default() {
     let (_world, client) = worker();
     let run = client.start(rejects_reserved_attributes, ()).await.unwrap();
-    let error = run.result().await.unwrap_err();
+    let error = run.return_value().await.unwrap_err();
     assert!(error.message().contains('$'), "{error:?}");
 }
 
@@ -184,5 +184,5 @@ async fn reserved_attributes_are_refused_by_default() {
 async fn steps_read_the_workflows_metadata() {
     let (_world, client) = worker();
     let run = client.start(reads_metadata, ()).await.unwrap();
-    assert!(!run.result().await.unwrap());
+    assert!(!run.return_value().await.unwrap());
 }

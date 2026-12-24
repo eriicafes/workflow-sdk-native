@@ -905,11 +905,11 @@ impl World for VercelWorld {
         }
     }
 
-    fn deployment_id(&self) -> String {
+    fn get_deployment_id(&self) -> String {
         self.inner.options.deployment_id.clone()
     }
 
-    fn environment(&self) -> String {
+    fn get_environment(&self) -> String {
         self.inner.options.environment.clone()
     }
 

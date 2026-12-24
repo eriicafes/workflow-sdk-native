@@ -31,8 +31,8 @@ use crate::children::COMPLETION_TOKEN_PREFIX;
 use crate::client::world_failure;
 use crate::client::{Client, queue_prefix, queue_prefix_for};
 use crate::worlds::{
-    CANCEL_MANY_MAX_RUN_IDS, CancelManyResult, CancelManySummary, CancelOutcome, CancelRunResult,
-    RunsCancelManyInput, World, world_error,
+    BULK_CANCEL_MAX_RUN_IDS, BulkCancelWorkflowRunResult, BulkCancelWorkflowRunsRequest,
+    BulkCancelWorkflowRunsResult, CancelManySummary, CancelOutcome, World, world_error,
 };
 
 /// The execution context key naming the run a child's end notifies.
@@ -479,15 +479,15 @@ const CANCEL_RUNS_FALLBACK_CONCURRENCY: usize = 20;
 /// reported as `failed` with the code `internal_error`, retryable.
 ///
 /// It fails, without retrying, when `run_ids` is empty, holds the same ID
-/// twice or more than [`CANCEL_MANY_MAX_RUN_IDS`] IDs.
+/// twice or more than [`BULK_CANCEL_MAX_RUN_IDS`] IDs.
 pub(crate) async fn cancel_runs(
     world: &Arc<dyn World>,
     run_ids: Vec<RunId>,
     reason: Option<String>,
-) -> Result<CancelManyResult, Error> {
-    check_run_ids("cancel_runs", &run_ids, CANCEL_MANY_MAX_RUN_IDS)?;
+) -> Result<BulkCancelWorkflowRunsResult, Error> {
+    check_run_ids("cancel_runs", &run_ids, BULK_CANCEL_MAX_RUN_IDS)?;
     if world.features().cancel_many {
-        let input = RunsCancelManyInput {
+        let input = BulkCancelWorkflowRunsRequest {
             run_ids,
             cancel_reason: reason,
         };
@@ -520,16 +520,16 @@ pub(crate) async fn cancel_runs(
             .await;
         return Ok(result);
     }
-    let results: Vec<CancelRunResult> = futures_util::stream::iter(run_ids)
+    let results: Vec<BulkCancelWorkflowRunResult> = futures_util::stream::iter(run_ids)
         .map(|run_id| {
             let reason = reason.clone();
             async move {
                 match cancel_run(world, &run_id, reason).await {
-                    Ok(()) => CancelRunResult::new(run_id, CancelOutcome::Cancelled),
-                    Err(_) => CancelRunResult {
+                    Ok(()) => BulkCancelWorkflowRunResult::new(run_id, CancelOutcome::Cancelled),
+                    Err(_) => BulkCancelWorkflowRunResult {
                         code: Some("internal_error".to_owned()),
                         retryable: Some(true),
-                        ..CancelRunResult::new(run_id, CancelOutcome::Failed)
+                        ..BulkCancelWorkflowRunResult::new(run_id, CancelOutcome::Failed)
                     },
                 }
             }
@@ -537,7 +537,7 @@ pub(crate) async fn cancel_runs(
         .buffered(CANCEL_RUNS_FALLBACK_CONCURRENCY)
         .collect()
         .await;
-    Ok(CancelManyResult {
+    Ok(BulkCancelWorkflowRunsResult {
         summary: CancelManySummary::of(&results),
         results,
     })
@@ -570,7 +570,7 @@ pub(crate) async fn delete_runs(
     run_ids: Vec<RunId>,
 ) -> Result<DeleteDataResult, Error> {
     check_run_ids("delete_runs", &run_ids, DELETE_RUNS_MAX_RUN_IDS)?;
-    let in_step = crate::step::metadata().is_some();
+    let in_step = crate::step::get_step_metadata().is_some();
     let mut results = request_deletion(world, &run_ids, in_step).await?;
     if in_step {
         let retry: Vec<RunId> = retryable_deletions(&results);
@@ -594,14 +594,15 @@ pub(crate) async fn delete_runs(
                 .filter_map(|result| result.code.as_deref())
                 .collect();
             codes.dedup();
-            return Err(crate::retry_after(
+            return Err(crate::RetryableError::new(
                 Error::new(format!(
                     "Deleting the data of {} failed ({}) and will be retried.",
                     describe_run_ids(&failed),
                     codes.join(", ")
                 )),
                 DELETE_RUNS_STEP_RETRY_DELAY,
-            ));
+            )
+            .into());
         }
     }
     Ok(DeleteDataResult {
@@ -627,13 +628,14 @@ async fn request_deletion(
                 .map_or(DELETE_RUNS_STEP_RETRY_DELAY, |millis| {
                     Duration::from_millis(millis.0)
                 });
-            return Err(crate::retry_after(
+            return Err(crate::RetryableError::new(
                 Error::new(format!(
                     "The World rate-limited deleting the data of {}.",
                     describe_run_ids(run_ids)
                 )),
                 delay,
-            ));
+            )
+            .into());
         }
         Err(error) if error.code == WorldErrorCode::Unimplemented => {
             return Err(
@@ -779,8 +781,8 @@ mod tests {
 
         fn cancel_many(
             &self,
-            input: RunsCancelManyInput,
-        ) -> BoxFuture<'_, Result<CancelManyResult, WorldError>> {
+            input: BulkCancelWorkflowRunsRequest,
+        ) -> BoxFuture<'_, Result<BulkCancelWorkflowRunsResult, WorldError>> {
             Box::pin(async move {
                 let mut results = Vec::new();
                 for run_id in input.run_ids {
@@ -800,9 +802,9 @@ mod tests {
                         Ok(_) => CancelOutcome::Cancelled,
                         Err(_) => CancelOutcome::NotFound,
                     };
-                    results.push(CancelRunResult::new(run_id, outcome));
+                    results.push(BulkCancelWorkflowRunResult::new(run_id, outcome));
                 }
-                Ok(CancelManyResult {
+                Ok(BulkCancelWorkflowRunsResult {
                     summary: CancelManySummary::of(&results),
                     results,
                 })

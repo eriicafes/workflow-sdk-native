@@ -14,7 +14,7 @@ use workflow::worlds::testing::{
     TestWorld, WaitForHookOptions, WaitOptions, events, wait_for_hook, wait_for_hook_with,
     wait_for_sleep, wait_for_sleep_with,
 };
-use workflow::{RunStatus, StopSleepOptions, step, workflow};
+use workflow::{StopSleepOptions, WorkflowRunStatus, step, workflow};
 use workflow_native_core::protocol::event::EventType;
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -62,7 +62,7 @@ async fn two_sleeps() -> Result<(), workflow::Error> {
 #[workflow]
 async fn callback() -> Result<String, workflow::Error> {
     let request = workflow::create_hook_with::<workflow::devalue::Request>(workflow::HookOptions {
-        webhook: true,
+        is_webhook: true,
         ..Default::default()
     })
     .await?;
@@ -75,10 +75,11 @@ static ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 #[step]
 async fn unreliable() -> Result<SystemTime, workflow::Error> {
     if ATTEMPTS.fetch_add(1, Ordering::SeqCst) < 2 {
-        return Err(workflow::retry_after(
+        return Err(workflow::RetryableError::new(
             workflow::Error::new("not yet"),
             Duration::from_secs(3_600),
-        ));
+        )
+        .into());
     }
     Ok(workflow::now())
 }
@@ -95,8 +96,8 @@ async fn a_run_completes_in_process() {
     let world = TestWorld::new();
     assert_eq!(world.run(add, (2, 3)).await.unwrap(), 5);
     let run = world.start(add, (4, 5)).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), 9);
-    assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
+    assert_eq!(run.return_value().await.unwrap(), 9);
+    assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
     world.close().await.unwrap();
 }
 
@@ -113,7 +114,7 @@ async fn a_pending_sleep_is_found_and_woken() {
         .await
         .unwrap();
     assert_eq!(woken.stopped_count, 1);
-    assert_eq!(run.result().await.unwrap(), 2);
+    assert_eq!(run.return_value().await.unwrap(), 2);
 
     // The log holds both invoices around the completed sleep.
     let types: Vec<EventType> = events(&run)
@@ -148,7 +149,7 @@ async fn a_sleep_being_woken_is_skipped_for_the_next() {
     let second = wait_for_sleep(&run).await.unwrap();
     assert_ne!(first, second);
     run.wake_up().await.unwrap();
-    run.result().await.unwrap();
+    run.return_value().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -165,7 +166,7 @@ async fn a_pending_hook_is_found_and_resumed() {
         .resume_hook(&hook.token, &Approval { approved: true })
         .await
         .unwrap();
-    assert!(run.result().await.unwrap());
+    assert!(run.return_value().await.unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -205,7 +206,7 @@ async fn a_webhook_is_sent_a_request() {
         .unwrap();
     let response = world.resume_webhook(&hook.token, request).await;
     assert_eq!(response.status(), 202);
-    let answer = run.result().await.unwrap();
+    let answer = run.return_value().await.unwrap();
     assert!(
         answer.starts_with("POST ")
             && answer.ends_with(&format!(
@@ -226,8 +227,8 @@ async fn a_month_long_sleep_ends_on_a_paused_clock() {
     let run = world.start(monthly, "c_2".to_owned()).await.unwrap();
     // The paused clock moves to the run's timer while the test sleeps.
     tokio::time::sleep(30 * DAY + Duration::from_secs(60)).await;
-    assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
-    assert_eq!(run.result().await.unwrap(), 2);
+    assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
+    assert_eq!(run.return_value().await.unwrap(), 2);
     let elapsed = workflow::now().duration_since(started).unwrap();
     assert!(elapsed >= 30 * DAY, "{elapsed:?}");
     // The run's own times are a month apart.
@@ -241,7 +242,7 @@ async fn retry_delays_pass_on_a_paused_clock() {
     let world = TestWorld::new();
     let run = world.start(patient, ()).await.unwrap();
     tokio::time::sleep(Duration::from_secs(3 * 3_600)).await;
-    let (started, done) = run.result().await.unwrap();
+    let (started, done) = run.return_value().await.unwrap();
     // Two retries an hour apart, in the step's own reading of the time.
     let waited = done.duration_since(started).unwrap();
     assert!(waited >= Duration::from_secs(2 * 3_600), "{waited:?}");

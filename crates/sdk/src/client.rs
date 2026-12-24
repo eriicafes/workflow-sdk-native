@@ -37,15 +37,15 @@ impl Client {
         Client { world }
     }
 
-    /// Starts a run of a workflow: await the [`Start`] to start it as it
-    /// is, or set its options first, such as
-    /// `client.start(workflow, args).deployment(DeploymentId::Latest).await`.
+    /// Starts a run of a workflow: await the [`Start`] to start it as it is, or
+    /// set its options first, such as
+    /// `client.start(workflow, args).deployment_id(DeploymentId::Latest).await`.
     pub fn start<W: Workflow>(&self, workflow: W, args: W::Args) -> Start<W> {
         Start::new(Ok(self.clone()), workflow, args)
     }
 
-    /// Returns a run to read.
-    pub fn run<T>(&self, run_id: impl Into<String>) -> Run<T> {
+    /// Returns a handle to the run `run_id`, as the Workflow SDK's `getRun`.
+    pub fn get_run<T>(&self, run_id: impl Into<String>) -> Run<T> {
         Run {
             id: RunId(run_id.into()),
             world: self.world.clone(),
@@ -234,7 +234,7 @@ pub(crate) enum RunOutcome {
 /// Where a run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum RunStatus {
+pub enum WorkflowRunStatus {
     /// Queued, not started.
     Pending,
     /// Started.
@@ -248,25 +248,25 @@ pub enum RunStatus {
 }
 
 impl<T: DeserializeOwned> Run<T> {
-    /// The run's ID.
-    pub fn id(&self) -> &str {
+    /// The run's ID, as the Workflow SDK's `runId`.
+    pub fn run_id(&self) -> &str {
         &self.id.0
     }
 
     /// Reads the run's status; in workflow code, in a step.
-    pub async fn status(&self) -> Result<RunStatus, Error> {
+    pub async fn status(&self) -> Result<WorkflowRunStatus, Error> {
         let client = Client::from_arc(self.world.clone());
         builtin_steps::client_call(&RUN_STATUS, &client, self.id.0.clone(), run_status).await
     }
 
-    /// Waits for the run to end and returns its result: what the workflow
-    /// returned, or the error it failed with.
+    /// Waits for the run to end and returns what the workflow returned, or
+    /// the error it failed with, as the Workflow SDK's `returnValue`.
     ///
     /// In workflow code, a run this run started is waited for on the run's
     /// child-run completion hook, which every child resumes when it
     /// finishes, so waiting holds no worker; a step then reads its outcome.
     /// Any other run is waited for by a step.
-    pub async fn result(&self) -> Result<T, Error> {
+    pub async fn return_value(&self) -> Result<T, Error> {
         if executor::in_workflow() {
             let current = executor::with_replay(|replay| replay.run.run_id.clone());
             let child = self.parent.is_some() && self.parent == current;
@@ -296,7 +296,7 @@ impl<T: DeserializeOwned> Run<T> {
 }
 
 impl<T> Run<T> {
-    pub(crate) async fn read_status(&self) -> Result<RunStatus, Error> {
+    pub(crate) async fn read_status(&self) -> Result<WorkflowRunStatus, Error> {
         Ok(status(&self.read().await?))
     }
 
@@ -363,24 +363,24 @@ impl<T> Run<T> {
             return Ok(RunOutcome::Failed(expired(run)));
         }
         match status(run) {
-            RunStatus::Completed => {
+            WorkflowRunStatus::Completed => {
                 let text = self.open(run.output.as_ref(), run).await?;
                 Ok(RunOutcome::Completed(
                     text.unwrap_or_else(|| "-1".to_owned()),
                 ))
             }
-            RunStatus::Failed => {
+            WorkflowRunStatus::Failed => {
                 let text = self.open(run.error.as_ref(), run).await?;
                 Ok(RunOutcome::Failed(match text {
                     Some(text) => Error::from_devalue(&text),
                     None => Error::new(format!("run {} failed", self.id)),
                 }))
             }
-            RunStatus::Cancelled => Ok(RunOutcome::Failed(Error::named(
+            WorkflowRunStatus::Cancelled => Ok(RunOutcome::Failed(Error::named(
                 "WorkflowRunCancelledError",
                 format!("run {} was cancelled", self.id),
             ))),
-            RunStatus::Pending | RunStatus::Running => Err(Error::new(format!(
+            WorkflowRunStatus::Pending | WorkflowRunStatus::Running => Err(Error::new(format!(
                 "run {} was read as ended, then as {:?}",
                 self.id, run.status
             ))),
@@ -429,8 +429,8 @@ static RUN_STATUS: StepEntry = StepEntry {
 };
 
 /// Reads a run's status.
-async fn run_status(client: Client, run_id: String) -> Result<RunStatus, Error> {
-    client.run::<()>(run_id).read_status().await
+async fn run_status(client: Client, run_id: String) -> Result<WorkflowRunStatus, Error> {
+    client.get_run::<()>(run_id).read_status().await
 }
 
 /// Returns a handle to the run `run_id`, as the Workflow SDK's `getRun`
@@ -438,9 +438,9 @@ async fn run_status(client: Client, run_id: String) -> Result<RunStatus, Error> 
 /// elsewhere one of the default World, as [`start`](crate::start()) picks it.
 pub fn get_run<T>(run_id: impl Into<String>) -> Result<Run<T>, Error> {
     if let Some(world) = executor::with_replay(|replay| replay.world.clone()) {
-        return Ok(Client::from_arc(world).run(run_id));
+        return Ok(Client::from_arc(world).get_run(run_id));
     }
-    Ok(default_client()?.run(run_id))
+    Ok(default_client()?.get_run(run_id))
 }
 
 /// Sends a payload to a hook on the default World.
@@ -509,13 +509,13 @@ fn expired(run: &entities::Run) -> Error {
     )
 }
 
-fn status(run: &entities::Run) -> RunStatus {
+fn status(run: &entities::Run) -> WorkflowRunStatus {
     match run.status {
-        Status::Pending => RunStatus::Pending,
-        Status::Running => RunStatus::Running,
-        Status::Completed => RunStatus::Completed,
-        Status::Failed => RunStatus::Failed,
-        Status::Cancelled => RunStatus::Cancelled,
+        Status::Pending => WorkflowRunStatus::Pending,
+        Status::Running => WorkflowRunStatus::Running,
+        Status::Completed => WorkflowRunStatus::Completed,
+        Status::Failed => WorkflowRunStatus::Failed,
+        Status::Cancelled => WorkflowRunStatus::Cancelled,
     }
 }
 

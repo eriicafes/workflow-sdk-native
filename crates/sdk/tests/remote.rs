@@ -550,7 +550,7 @@ async fn the_client_handshakes_and_calls() {
     assert!(connect(&base, Some("wrong".into())).await.is_err());
     let world = connect(&base, Some(TOKEN.into())).await.unwrap();
     let local = LocalWorld::open_temp(Idle);
-    assert_eq!(world.deployment_id(), local.deployment_id());
+    assert_eq!(world.get_deployment_id(), local.get_deployment_id());
     assert!(world.features().create_batch);
     let missing = world
         .hooks()
@@ -566,8 +566,8 @@ async fn the_client_handshakes_and_calls() {
 #[tokio::test]
 async fn the_optional_run_members_are_forwarded() {
     use workflow::worlds::{
-        ResolveData, RunsCancelManyInput, RunsGetManyInput, RunsWaitForTerminalStatusInput,
-        WorldErrorCode,
+        BulkCancelWorkflowRunsRequest, ResolveData, RunsGetManyInput,
+        RunsWaitForTerminalStatusInput, WorldErrorCode,
     };
     let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
     let run = RunId(create_run(&base, "wf").await);
@@ -612,7 +612,7 @@ async fn the_optional_run_members_are_forwarded() {
     // runs.cancelMany and the client has none.
     let error = world
         .runs()
-        .cancel_many(RunsCancelManyInput {
+        .cancel_many(BulkCancelWorkflowRunsRequest {
             run_ids: vec![run],
             cancel_reason: None,
         })

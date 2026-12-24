@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn errors_convert_by_their_type() {
         let boxed: Box<dyn std::error::Error + Send + Sync> =
-            crate::fatal(crate::Error::new("x")).into();
+            crate::FatalError::new(crate::Error::new("x")).into();
         assert!((&&&&Encode(&boxed)).encode_error().is_fatal());
         let io = std::io::Error::other("disk");
         assert_eq!((&&&&Encode(&io)).encode_error().message(), "disk");
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn held_errors_keep_their_marks_without_a_source() {
-        let held = Held::Failed(crate::fatal(crate::Error::new("x")));
+        let held = Held::Failed(crate::FatalError::new(crate::Error::new("x")).into());
         assert!((&&&&Encode(&held)).encode_error().is_fatal());
         assert_eq!((&&&&Encode(&Held::Other)).encode_error().message(), "held");
     }

@@ -19,7 +19,7 @@ use workflow::worlds::{
     QueueMeta, QueueOptions, QueuePayload, ResolveData, RunRef, RunsGetManyInput,
     RunsWaitForTerminalStatusInput, Runtime, World,
 };
-use workflow::{Client, Registry, RunStatus, step, workflow};
+use workflow::{Client, Registry, WorkflowRunStatus, step, workflow};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::queue::{LockTickPayload, WorkflowInvokePayload};
 
@@ -40,13 +40,14 @@ static FLAKY_CALLS: AtomicU32 = AtomicU32::new(0);
 /// Fails its first attempt.
 #[step]
 async fn flaky(name: String) -> Result<String, workflow::Error> {
-    let attempt = workflow::step::metadata().map_or(1, |metadata| metadata.attempt);
+    let attempt = workflow::get_step_metadata().map_or(1, |metadata| metadata.attempt);
     FLAKY_CALLS.fetch_add(1, Ordering::Relaxed);
     if attempt < 2 {
-        return Err(workflow::retry_after(
+        return Err(workflow::RetryableError::new(
             workflow::Error::new("not yet"),
             Duration::from_millis(100),
-        ));
+        )
+        .into());
     }
     Ok(format!("{name} on attempt {attempt}"))
 }
@@ -97,13 +98,13 @@ async fn runs_are_delivered_by_graphile_worker() {
     let client = Client::new(world.clone());
     let run = client.start(greet, "ada".to_owned()).await.unwrap();
     assert_eq!(
-        timeout(run.result()).await.unwrap(),
+        timeout(run.return_value()).await.unwrap(),
         "HELLO ADA!".to_owned()
     );
-    assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
+    assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
     let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SELECT status::text, (SELECT count(*) FROM {schema}.workflow_steps WHERE run_id = r.id), (SELECT count(*) FROM {schema}.workflow_events WHERE run_id = r.id) FROM {schema}.workflow_runs r WHERE id = '{}'",
-        run.id()
+        run.run_id()
     )))
     .fetch_one(world.pool())
     .await
@@ -151,7 +152,7 @@ async fn a_step_raced_against_a_sleep_runs_once() {
         .start(races_a_step, 7)
         .await
         .unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), 7);
+    assert_eq!(timeout(run.return_value()).await.unwrap(), 7);
     assert_eq!(SLOW_CALLS.load(Ordering::SeqCst), 1);
     world.close().await;
 }
@@ -201,7 +202,7 @@ async fn messages_are_jobs_in_world_postgres_shape() {
         .decode(payload["data"].as_str().unwrap())
         .unwrap();
     let message: serde_json::Value = serde_json::from_slice(&data).unwrap();
-    assert_eq!(message["runId"], run.id());
+    assert_eq!(message["runId"], run.run_id());
     world.close().await;
 }
 
@@ -216,7 +217,7 @@ async fn failed_deliveries_and_steps_are_retried() {
     let client = Client::new(world.clone());
     let run = client.start(retried, "cy".to_owned()).await.unwrap();
     assert_eq!(
-        timeout(run.result()).await.unwrap(),
+        timeout(run.return_value()).await.unwrap(),
         "cy on attempt 2".to_owned()
     );
     // The first delivery failed, and Graphile Worker retried its job as
@@ -283,7 +284,7 @@ async fn two_workers_share_the_runs_and_their_locks() {
     }
     let mut tokens = Vec::new();
     for run in runs {
-        let (entered, released, expired) = timeout(run.result()).await.unwrap();
+        let (entered, released, expired) = timeout(run.return_value()).await.unwrap();
         assert!(released && !expired);
         tokens.push(entered.split(':').nth(1).unwrap().parse::<u64>().unwrap());
     }
@@ -302,7 +303,10 @@ async fn two_workers_share_the_runs_and_their_locks() {
     }))
     .await;
     for (i, run) in runs.into_iter().enumerate() {
-        assert_eq!(timeout(run.result()).await.unwrap(), format!("HELLO P{i}!"));
+        assert_eq!(
+            timeout(run.return_value()).await.unwrap(),
+            format!("HELLO P{i}!")
+        );
     }
     one.close().await;
     two.close().await;
@@ -317,7 +321,7 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
         .await
         .unwrap();
     let run = Client::new(world.clone()).start(limited, 3).await.unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), 1);
+    assert_eq!(timeout(run.return_value()).await.unwrap(), 1);
     world.close().await;
 }
 
@@ -351,8 +355,8 @@ async fn opening_queues_runs_that_have_not_ended() {
     let world = PostgresWorld::open(config, Registry::registered())
         .await
         .unwrap();
-    let run = Client::new(world.clone()).run::<String>(run.id());
-    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO DI!");
+    let run = Client::new(world.clone()).get_run::<String>(run.run_id());
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO DI!");
     world.close().await;
 }
 
@@ -373,14 +377,14 @@ async fn the_sweep_deletes_the_data_of_ended_runs() {
     .unwrap();
     let client = Client::new(world.clone());
     let run = client.start(greet, "ed".to_owned()).await.unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO ED!");
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO ED!");
     tokio::time::sleep(Duration::from_millis(20)).await;
     world.sweep().await.unwrap();
     // A run is deleted only once its ID's window has closed, a day after
     // it was created: the storage's tests cover that.
     let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SELECT expired_at IS NOT NULL, input_cbor IS NULL AND output_cbor IS NULL, (SELECT count(*) FROM {schema}.workflow_steps s WHERE s.run_id = r.id AND (s.input_cbor IS NOT NULL OR s.output_cbor IS NOT NULL)) FROM {schema}.workflow_runs r WHERE id = '{}'",
-        run.id()
+        run.run_id()
     )))
     .fetch_one(world.pool())
     .await
@@ -393,7 +397,7 @@ async fn the_sweep_deletes_the_data_of_ended_runs() {
         ),
         (true, true, 0)
     );
-    assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
+    assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
     world.close().await;
 }
 
@@ -489,7 +493,7 @@ async fn waiting_runs_arm_their_lock_tick_on_the_grid() {
         );
     }
     for run in runs {
-        let (_, released, expired) = timeout(run.result()).await.unwrap();
+        let (_, released, expired) = timeout(run.return_value()).await.unwrap();
         assert!(released && !expired);
     }
     // The runs that waited armed the key's tick: one job, waiting on the
@@ -554,16 +558,16 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
     .unwrap();
     let client = Client::new(world.clone());
     let run = client.start(greet, "eve".to_owned()).await.unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO EVE!");
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO EVE!");
     assert_eq!(
-        stored_encrypted(&world, &schema, run.id()).await,
+        stored_encrypted(&world, &schema, run.run_id()).await,
         (true, true)
     );
     // The World answers the run's key: HKDF of the root key.
     let answered = world
         .runs()
         .get_encryption_key(workflow::worlds::RunsGetEncryptionKeyInput {
-            run_id: RunId(run.id().to_owned()),
+            run_id: RunId(run.run_id().to_owned()),
             deployment_id: String::new(),
         })
         .await
@@ -577,7 +581,7 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
         .unwrap();
     assert_eq!(
         answered.as_bytes(),
-        derive_run_key(&root, run.id()).as_slice()
+        derive_run_key(&root, run.run_id()).as_slice()
     );
     world.close().await;
 
@@ -600,13 +604,13 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
     .await
     .unwrap();
     let client = Client::new(rotated.clone());
-    let old = client.run::<String>(run.id());
-    assert_eq!(old.result().await.unwrap(), "HELLO EVE!");
+    let old = client.get_run::<String>(run.run_id());
+    assert_eq!(old.return_value().await.unwrap(), "HELLO EVE!");
     tokio::time::sleep(Duration::from_millis(5)).await;
     let new = client.start(greet, "ivy".to_owned()).await.unwrap();
-    assert_eq!(timeout(new.result()).await.unwrap(), "HELLO IVY!");
+    assert_eq!(timeout(new.return_value()).await.unwrap(), "HELLO IVY!");
     assert_eq!(
-        stored_encrypted(&rotated, &schema, new.id()).await,
+        stored_encrypted(&rotated, &schema, new.run_id()).await,
         (true, true)
     );
     rotated.close().await;
@@ -623,8 +627,8 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
     .await
     .unwrap();
     let error = Client::new(keyless.clone())
-        .run::<String>(run.id())
-        .result()
+        .get_run::<String>(run.run_id())
+        .return_value()
         .await
         .unwrap_err();
     assert!(error.to_string().contains("no run key"), "{error}");
@@ -650,9 +654,9 @@ async fn runs_are_stored_unencrypted_without_keys() {
         .start(greet, "max".to_owned())
         .await
         .unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO MAX!");
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO MAX!");
     assert_eq!(
-        stored_encrypted(&world, &schema, run.id()).await,
+        stored_encrypted(&world, &schema, run.run_id()).await,
         (false, false)
     );
     world.close().await;
@@ -682,10 +686,10 @@ async fn a_key_function_resolves_run_keys() {
         .start(greet, "fn".to_owned())
         .await
         .unwrap();
-    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO FN!");
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO FN!");
     assert!(calls.load(Ordering::Relaxed) > 0);
     assert_eq!(
-        stored_encrypted(&world, &schema, run.id()).await,
+        stored_encrypted(&world, &schema, run.run_id()).await,
         (true, true)
     );
     world.close().await;
@@ -721,7 +725,7 @@ async fn deployments_have_their_own_tasks_and_route_pinned_messages() {
     .await
     .unwrap();
     assert!(world.capabilities().deployment_affinity);
-    assert_eq!(world.deployment_id(), "v1");
+    assert_eq!(world.get_deployment_id(), "v1");
     for (key, deployment) in [("own", ""), ("other", "v2"), ("unpinned", "postgres")] {
         world
             .queue(QueueInput {
@@ -782,18 +786,18 @@ async fn analytics_reads_runs_steps_events_and_waits() {
     assert!(world.features().analytics);
     let client = Client::new(world.clone());
     let run = client.start(greet, "an".to_owned()).await.unwrap();
-    timeout(run.result()).await.unwrap();
+    timeout(run.return_value()).await.unwrap();
     let other = client.start(greet, "al".to_owned()).await.unwrap();
-    timeout(other.result()).await.unwrap();
+    timeout(other.return_value()).await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.workflow_runs SET attributes = '{{\"team\": \"a\"}}' WHERE id = '{}'",
-        run.id()
+        run.run_id()
     )))
     .execute(world.pool())
     .await
     .unwrap();
     let analytics = world.analytics().expect("analytics");
-    let run_id = RunId(run.id().to_owned());
+    let run_id = RunId(run.run_id().to_owned());
 
     let got = analytics
         .runs()
@@ -829,7 +833,7 @@ async fn analytics_reads_runs_steps_events_and_waits() {
         })
         .await
         .unwrap();
-    assert_eq!(first.data[0].run_id.0, other.id());
+    assert_eq!(first.data[0].run_id.0, other.run_id());
     assert!(first.has_more);
     let second = analytics
         .runs()
@@ -984,7 +988,7 @@ async fn runs_are_read_together_and_waited_on() {
         world
             .runs()
             .wait_for_terminal_status(RunsWaitForTerminalStatusInput {
-                run_id: RunId(run.id().to_owned()),
+                run_id: RunId(run.run_id().to_owned()),
                 timeout: Duration::from_secs(30),
                 resolve_data: ResolveData::All,
             }),
@@ -998,14 +1002,14 @@ async fn runs_are_read_together_and_waited_on() {
     let runs = world
         .runs()
         .get_many(RunsGetManyInput {
-            run_ids: vec![RunId("wrun_missing".into()), RunId(run.id().to_owned())],
+            run_ids: vec![RunId("wrun_missing".into()), RunId(run.run_id().to_owned())],
             resolve_data: ResolveData::None,
         })
         .await
         .unwrap();
     assert!(runs[0].is_none());
     let got = runs[1].as_ref().unwrap();
-    assert_eq!(got.run_id.0, run.id());
+    assert_eq!(got.run_id.0, run.run_id());
     assert!(got.output.is_none(), "data is left out");
     world.close().await;
 }
@@ -1021,7 +1025,7 @@ async fn a_live_feed_delivers_a_runs_events_in_order() {
     let client = Client::new(world.clone());
     let run = client.start(greet, "fe".to_owned()).await.unwrap();
     let mut feed = timeout(world.events().subscribe(EventsSubscribeInput {
-        run_id: RunId(run.id().to_owned()),
+        run_id: RunId(run.run_id().to_owned()),
         after_slot: 0,
     }))
     .await
@@ -1117,11 +1121,11 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
         .await
         .unwrap();
     assert_eq!(world.worker_ids().await.len(), 8);
-    let run = Client::new(world.clone()).run::<String>(run.id());
-    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO ID!");
+    let run = Client::new(world.clone()).get_run::<String>(run.run_id());
+    assert_eq!(timeout(run.return_value()).await.unwrap(), "HELLO ID!");
     // The delivery that ended the run clears its wake once it completes.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while pending(world.clone(), run.id().to_owned()).await {
+    while pending(world.clone(), run.run_id().to_owned()).await {
         assert!(Instant::now() < deadline, "the wake stays pending");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -1132,7 +1136,7 @@ async fn a_world_without_workers_starts_none_and_recovers_nothing() {
     .await
     .unwrap()
     .get::<i64, _>(0);
-    assert_eq!(foreign_jobs, 0, "{} is another prefix's", foreign.id());
+    assert_eq!(foreign_jobs, 0, "{} is another prefix's", foreign.run_id());
     world.close().await;
     assert!(world.worker_ids().await.is_empty());
     assert!(world.pool().is_closed());
@@ -1171,7 +1175,7 @@ async fn runs_are_recovered_onto_their_recorded_namespace() {
     let (executor, mut delivered) = Recorder::new();
     let world = PostgresWorld::open(config, executor).await.unwrap();
     let (run_id, _, meta) = timeout(delivered.recv()).await.unwrap();
-    assert_eq!(run_id, run.id());
+    assert_eq!(run_id, run.run_id());
     assert!(
         meta.queue_name.starts_with("__eve_wkf_workflow_"),
         "{}",
@@ -1201,7 +1205,7 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     let parked = client.start(greet, "pa".to_owned()).await.unwrap();
     let delivering = client.start(greet, "de".to_owned()).await.unwrap();
     // Both runs wait on a wait due in an hour, with no wake pending.
-    for run in [parked.id(), delivering.id()] {
+    for run in [parked.run_id(), delivering.run_id()] {
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "UPDATE {schema}.workflow_runs SET status = 'running', wake_pending = false WHERE id = '{run}';
              INSERT INTO {schema}.workflow_waits (wait_id, run_id, status, resume_at) VALUES ('wait_{run}', '{run}', 'waiting', now() + interval '1 hour')"
@@ -1221,7 +1225,7 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     idle.queue(QueueInput {
         queue_name: "__wkf_workflow_greet".into(),
         message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
-            run_id: RunId(delivering.id().to_owned()),
+            run_id: RunId(delivering.run_id().to_owned()),
             ..WorkflowInvokePayload::default()
         })),
         opts: QueueOptions::default(),
@@ -1238,7 +1242,7 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     let (executor, mut delivered) = Recorder::new();
     let world = PostgresWorld::open(config, executor).await.unwrap();
     let (run_id, _, _) = timeout(delivered.recv()).await.unwrap();
-    assert_eq!(run_id, delivering.id());
+    assert_eq!(run_id, delivering.run_id());
     let keys: Vec<String> = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SELECT key FROM {graphile}._private_jobs WHERE key LIKE 'startup-recovery:%'"
     )))
@@ -1249,7 +1253,7 @@ async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
     .map(|row| row.get(0))
     .collect();
     assert!(
-        keys.iter().all(|key| key.ends_with(delivering.id())),
+        keys.iter().all(|key| key.ends_with(delivering.run_id())),
         "only the delivering run is recovered: {keys:?}"
     );
     tokio::time::sleep(Duration::from_millis(300)).await;

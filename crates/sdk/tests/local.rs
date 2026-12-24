@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
-use workflow::{Client, Registry, RunStatus, step, workflow};
+use workflow::{Client, Registry, WorkflowRunStatus, step, workflow};
 
 #[step]
 async fn shout(text: String) -> String {
@@ -28,20 +28,20 @@ async fn runs_are_stored_in_the_data_directory() {
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(greet, "ada".to_owned()).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), "HELLO ADA!");
+    assert_eq!(run.return_value().await.unwrap(), "HELLO ADA!");
     workflow::worlds::World::close(&world).await.unwrap();
     drop((client, world));
 
     let reopened = LocalWorld::open(&dir, Registry::new()).unwrap();
-    let run = Client::new(reopened).run::<String>(run.id());
-    assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
-    assert_eq!(run.result().await.unwrap(), "HELLO ADA!");
+    let run = Client::new(reopened).get_run::<String>(run.run_id());
+    assert_eq!(run.status().await.unwrap(), WorkflowRunStatus::Completed);
+    assert_eq!(run.return_value().await.unwrap(), "HELLO ADA!");
 
     let db = rusqlite::Connection::open(dir.join("world.db")).unwrap();
     let (status, doc): (String, String) = db
         .query_row(
             "SELECT status, doc FROM runs WHERE run_id = ?",
-            [run.id()],
+            [run.run_id()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
@@ -53,7 +53,7 @@ async fn runs_are_stored_in_the_data_directory() {
     let steps: i64 = db
         .query_row(
             "SELECT COUNT(*) FROM steps WHERE run_id = ?",
-            [run.id()],
+            [run.run_id()],
             |row| row.get(0),
         )
         .unwrap();
@@ -70,25 +70,25 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let run = Client::new(world.clone())
         .start(greet, "di".to_owned())
-        .deployment(DeploymentId::Latest)
+        .deployment_id(DeploymentId::Latest)
         .await
         .unwrap();
-    assert_eq!(run.result().await.unwrap(), "HELLO DI!");
+    assert_eq!(run.return_value().await.unwrap(), "HELLO DI!");
     let stored = world
         .runs()
         .get(RunsGetInput {
-            run_id: RunId(run.id().to_owned()),
+            run_id: RunId(run.run_id().to_owned()),
         })
         .await
         .unwrap();
-    assert_eq!(stored.deployment_id, world.deployment_id());
+    assert_eq!(stored.deployment_id, world.get_deployment_id());
     workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn start_options_are_set_on_the_created_run() {
     use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, World};
-    use workflow::{Retention, StartHook, StartOptions};
+    use workflow::{RunRetention, StartHookOptions, StartOptions};
     use workflow_native_core::protocol::ids::RunId;
 
     let dir = data_dir("options");
@@ -98,16 +98,16 @@ async fn start_options_are_set_on_the_created_run() {
     let run = client
         .start(greet, "ed".to_owned())
         .attributes([("customer", "c_1")])
-        .retention(Retention::None)
-        .hook(StartHook::new("approval:ed").metadata(&"note"))
-        .replayed_from(source)
-        .no_argument_compression()
+        .retention(RunRetention::None)
+        .hook(StartHookOptions::new("approval:ed").metadata(&"note"))
+        .replayed_from_run_id(source)
+        .compress_arguments(false)
         .await
         .unwrap();
     let stored = world
         .runs()
         .get(RunsGetInput {
-            run_id: RunId(run.id().to_owned()),
+            run_id: RunId(run.run_id().to_owned()),
         })
         .await
         .unwrap();
@@ -143,7 +143,7 @@ async fn start_options_are_set_on_the_created_run() {
         })
         .await
         .unwrap();
-    assert_eq!(hook.run_id.0, run.id());
+    assert_eq!(hook.run_id.0, run.run_id());
 
     // Another run cannot claim the token, and options set at once replace
     // those set before.
@@ -157,7 +157,7 @@ async fn start_options_are_set_on_the_created_run() {
         .options(options)
         .await;
     let taken = taken.err().expect("the token is taken").to_string();
-    assert!(taken.contains(run.id()), "{taken}");
+    assert!(taken.contains(run.run_id()), "{taken}");
 
     // A run takes the spec version it names, which gates its options.
     let stamped = client
@@ -169,7 +169,7 @@ async fn start_options_are_set_on_the_created_run() {
     let stored = world
         .runs()
         .get(RunsGetInput {
-            run_id: RunId(stamped.id().to_owned()),
+            run_id: RunId(stamped.run_id().to_owned()),
         })
         .await
         .unwrap();
@@ -191,7 +191,7 @@ async fn start_options_are_set_on_the_created_run() {
         client.start(greet, "x".to_owned()).hook("").await,
         client
             .start(greet, "x".to_owned())
-            .replayed_from("run_1")
+            .replayed_from_run_id("run_1")
             .await,
         client.start(greet, "x".to_owned()).spec_version(0).await,
         client
@@ -202,7 +202,7 @@ async fn start_options_are_set_on_the_created_run() {
         client
             .start(greet, "x".to_owned())
             .spec_version(3)
-            .retention(Retention::None)
+            .retention(RunRetention::None)
             .await,
     ] {
         let error = invalid.err().expect("refused");
@@ -246,7 +246,7 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
             .map(|(_, value)| value),
         _ => None,
     };
-    let deployment = workflow::worlds::World::deployment_id(&world);
+    let deployment = workflow::worlds::World::get_deployment_id(&world);
     assert_eq!(output, Some(Value::Text(deployment)));
     let get = http::Request::get("/v1/workflow/rpc")
         .body(Bytes::new())
@@ -282,8 +282,8 @@ async fn reopening_queues_runs_that_have_not_ended() {
     drop(world);
 
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
-    let run = Client::new(world.clone()).run::<String>(run.id());
-    assert_eq!(run.result().await.unwrap(), "HELLO BO!");
+    let run = Client::new(world.clone()).get_run::<String>(run.run_id());
+    assert_eq!(run.return_value().await.unwrap(), "HELLO BO!");
     workflow::worlds::World::close(&world).await.unwrap();
 }
 
@@ -298,15 +298,15 @@ async fn client_calls_read_the_data_directory() {
         .start(greet, "cy".to_owned())
         .await
         .unwrap();
-    run.result().await.unwrap();
+    run.return_value().await.unwrap();
     let page = world.runs().list(RunsListInput::default()).await.unwrap();
     assert_eq!(page.data.len(), 1);
-    assert_eq!(page.data[0].run_id.as_str(), run.id());
+    assert_eq!(page.data[0].run_id.as_str(), run.run_id());
     assert!(world.features().analytics);
 
     // A read that waits sees a chunk written while it waits.
     let read = StreamsGetChunksInput {
-        run_id: RunId(run.id().to_owned()),
+        run_id: RunId(run.run_id().to_owned()),
         name: "out".into(),
         wait: Some(workflow_native_core::protocol::time::Millis(5_000)),
         ..Default::default()
@@ -319,7 +319,7 @@ async fn client_calls_read_the_data_directory() {
     world
         .streams()
         .write_multi(StreamsWriteMultiInput {
-            run_id: RunId(run.id().to_owned()),
+            run_id: RunId(run.run_id().to_owned()),
             name: "out".into(),
             chunks: vec![b"hi".to_vec().into()],
         })
@@ -396,7 +396,7 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
                 .start(exclusive, "a".to_owned())
                 .await
                 .unwrap()
-                .result()
+                .return_value()
                 .await
         },
         async {
@@ -404,7 +404,7 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
                 .start(exclusive, "b".to_owned())
                 .await
                 .unwrap()
-                .result()
+                .return_value()
                 .await
         },
     )
@@ -417,7 +417,7 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
         .start(too_many, ())
         .await
         .unwrap()
-        .result()
+        .return_value()
         .await
         .unwrap_err();
     assert!(error.message().contains("concurrency"), "{error:?}");
@@ -429,7 +429,7 @@ async fn dropped_and_scoped_slots_are_released() {
     let world = LocalWorld::open(data_dir("relock"), Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(relock, ()).await.unwrap();
-    let tokens = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let tokens = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("each slot is released before the next lock call")
         .unwrap();
@@ -449,7 +449,7 @@ async fn runs_older_than_locks_are_refused_them() {
     let world = LocalWorld::open_with(config, Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(exclusive, "a".to_owned()).await.unwrap();
-    let error = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let error = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run fails")
         .unwrap_err();
@@ -467,7 +467,7 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
     let world = LocalWorld::open(data_dir("rates"), Registry::registered()).unwrap();
     let client = Client::new(world.clone());
     let run = client.start(limited, 3).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), 1);
+    assert_eq!(run.return_value().await.unwrap(), 1);
     workflow::worlds::World::close(&world).await.unwrap();
 }
 
@@ -475,7 +475,7 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
 async fn optional_world_members_are_served() {
     use futures_util::StreamExt;
     use workflow::worlds::{
-        EventsSubscribeInput, ResolveData, RunsCancelManyInput, RunsGetManyInput,
+        BulkCancelWorkflowRunsRequest, EventsSubscribeInput, ResolveData, RunsGetManyInput,
         RunsWaitForTerminalStatusInput, World, WorldErrorCode,
     };
     use workflow_native_core::protocol::ids::RunId;
@@ -484,7 +484,7 @@ async fn optional_world_members_are_served() {
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(greet, "ada".to_owned()).await.unwrap();
-    let id = RunId(run.id().to_owned());
+    let id = RunId(run.run_id().to_owned());
 
     // A wait that times out returns the run as it is.
     let wait = |timeout| RunsWaitForTerminalStatusInput {
@@ -520,7 +520,7 @@ async fn optional_world_members_are_served() {
 
     let error = world
         .runs()
-        .cancel_many(RunsCancelManyInput {
+        .cancel_many(BulkCancelWorkflowRunsRequest {
             run_ids: vec![id.clone()],
             cancel_reason: None,
         })

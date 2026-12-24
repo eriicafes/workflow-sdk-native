@@ -153,12 +153,12 @@ async fn select_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, winner
         .start(select_then_await, (key.to_owned(), step_ms, sleep_ms))
         .await
         .unwrap();
-    let (won, value) = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let (won, value) = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run ends")
         .unwrap();
     assert_eq!(
-        starts(&world, run.id()).await,
+        starts(&world, run.run_id()).await,
         1,
         "{key}: one attempt starts"
     );
@@ -192,7 +192,7 @@ async fn combinators_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, w
         .start(race_any_timeout, (key.to_owned(), step_ms, sleep_ms))
         .await
         .unwrap();
-    let trace = tokio::time::timeout(Duration::from_secs(60), run.result())
+    let trace = tokio::time::timeout(Duration::from_secs(60), run.return_value())
         .await
         .expect("the run ends")
         .unwrap();
@@ -204,7 +204,11 @@ async fn combinators_case(key: &str, inline: u32, step_ms: u64, sleep_ms: u64, w
     for name in ["race", "any", "timeout", "scope"] {
         assert_eq!(runs(&format!("{key}:{name}")), 1, "{key}:{name} runs once");
     }
-    assert_eq!(starts(&world, run.id()).await, 4, "{key}: one attempt each");
+    assert_eq!(
+        starts(&world, run.run_id()).await,
+        4,
+        "{key}: one attempt each"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

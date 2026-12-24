@@ -130,12 +130,12 @@ impl<T> ReadableStream<T> {
     /// let run = workflow::start(summarize, ReadableStream::from_stream(lines)).await?;
     /// ```
     ///
-    /// The workflow receives the handle as a `ReadableStream<T>` and reads
-    /// it in a step with [`reader`](Self::reader). Once the start succeeds,
-    /// and, with a hook, once its run is admitted, the source's values are
-    /// written to the run's stream in the background, encrypted for the run
-    /// as [`Run::writer`](crate::Run::writer) encrypts them, and the stream
-    /// is closed when the source ends. A source error leaves the stream
+    /// The workflow receives the handle as a `ReadableStream<T>` and reads it
+    /// in a step with [`get_reader`](Self::get_reader). Once the start
+    /// succeeds, and, with a hook, once its run is admitted, the source's
+    /// values are written to the run's stream in the background, encrypted for
+    /// the run as [`Run::writer`](crate::Run::writer) encrypts them, and the
+    /// stream is closed when the source ends. A source error leaves the stream
     /// open with what was written, as the SDK aborts it, and is logged;
     /// [`piped`](Self::piped) reports how the pipe ended.
     ///
@@ -629,7 +629,7 @@ fn pipe_into(
         }
         .await;
         match written {
-            Ok(()) => writer.close_stream().await,
+            Ok(()) => writer.close().await,
             Err(error) => {
                 writer.abort().await;
                 Err(error)

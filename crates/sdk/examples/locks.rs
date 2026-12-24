@@ -40,7 +40,7 @@ async fn main() -> Result<(), workflow::Error> {
         runs.push(sync_account.start(account.into()).await?);
     }
     for run in runs {
-        println!("{}: {}", run.id(), run.result().await?);
+        println!("{}: {}", run.run_id(), run.return_value().await?);
     }
     workflow::worlds::World::close(&world)
         .await

@@ -39,7 +39,7 @@ use crate::{Error, executor};
 ///
 /// ```ignore
 /// let run = workflow::start(place_order, order)
-///     .deployment(DeploymentId::Latest)
+///     .deployment_id(DeploymentId::Latest)
 ///     .attributes([("customer", customer_id)])
 ///     .await?;
 /// ```
@@ -74,9 +74,9 @@ impl<W: Workflow> Start<W> {
     }
 
     /// Sets the deployment the run starts on and stays pinned to. See
-    /// [`StartOptions::deployment`].
-    pub fn deployment(mut self, deployment: DeploymentId) -> Self {
-        self.options.deployment = deployment;
+    /// [`StartOptions::deployment_id`].
+    pub fn deployment_id(mut self, deployment_id: DeploymentId) -> Self {
+        self.options.deployment_id = deployment_id;
         self
     }
 
@@ -101,10 +101,10 @@ impl<W: Workflow> Start<W> {
         self
     }
 
-    /// Stores the run's arguments uncompressed, for arguments that do not
-    /// compress, such as media or encrypted bytes.
-    pub fn no_argument_compression(mut self) -> Self {
-        self.options.no_argument_compression = true;
+    /// Sets whether the run's arguments are stored compressed. See
+    /// [`StartOptions::compress_arguments`].
+    pub fn compress_arguments(mut self, compress: bool) -> Self {
+        self.options.compress_arguments = compress;
         self
     }
 
@@ -115,15 +115,15 @@ impl<W: Workflow> Start<W> {
     }
 
     /// Creates a hook with the run, claiming its token: a token, or a
-    /// [`StartHook`] with a retention and metadata. See
+    /// [`StartHookOptions`] with a retention and metadata. See
     /// [`StartOptions::hook`].
-    pub fn hook(mut self, hook: impl Into<StartHook>) -> Self {
+    pub fn hook(mut self, hook: impl Into<StartHookOptions>) -> Self {
         self.options.hook = Some(hook.into());
         self
     }
 
     /// Sets how long the run's data is kept after it finishes.
-    pub fn retention(mut self, retention: Retention) -> Self {
+    pub fn retention(mut self, retention: RunRetention) -> Self {
         self.options.retention = retention;
         self
     }
@@ -136,7 +136,7 @@ impl<W: Workflow> Start<W> {
 
     /// Records the run as a replay of the run `run_id`. See
     /// [`StartOptions::replayed_from_run_id`].
-    pub fn replayed_from(mut self, run_id: impl Into<String>) -> Self {
+    pub fn replayed_from_run_id(mut self, run_id: impl Into<String>) -> Self {
         self.options.replayed_from_run_id = Some(run_id.into());
         self
     }
@@ -169,7 +169,7 @@ impl<W: Workflow> Start<W> {
             let run_id =
                 crate::children::start(W::NAME, text, streams.into_children(), self.options)
                     .await?;
-            return Ok(client.run(run_id.0).with_parent(parent));
+            return Ok(client.get_run(run_id.0).with_parent(parent));
         }
         let client = self.client?;
         // The handles of sources and of runs' streams in the arguments
@@ -179,7 +179,7 @@ impl<W: Workflow> Start<W> {
         let run_id = client
             .start_text(W::NAME, text?, self.options, streams)
             .await?;
-        Ok(client.run(run_id.0))
+        Ok(client.get_run(run_id.0))
     }
 }
 
@@ -198,7 +198,7 @@ where
 /// The options of a run to start, as [`Start`] sets them one at a time or
 /// [`Start::options`] all at once, as the Workflow SDK's `start` takes
 /// them. The default starts a run as [`start`] without options does.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct StartOptions {
     /// The deployment the run starts on and stays pinned to. With
     /// [`DeploymentId::Latest`], a workflow that starts its next run before
@@ -206,19 +206,21 @@ pub struct StartOptions {
     /// boundary. Use it only for runs nothing waits on the output of, since
     /// a newer deployment may return a different output. On Worlds without
     /// deployment affinity it changes nothing.
-    pub deployment: DeploymentId,
+    pub deployment_id: DeploymentId,
     /// How long the run's data is kept after it finishes, recorded as the
-    /// `$retention` attribute, which it wins over in `attributes`.
-    pub retention: Retention,
+    /// `$retention` attribute, which it wins over in `attributes`, as the
+    /// Workflow SDK's `experimental_retention` sets it.
+    pub retention: RunRetention,
     /// Plain-text attributes set on the run as it is created, within the
     /// World's limits.
     pub attributes: BTreeMap<String, String>,
     /// Permits keys in `attributes` that start with `$`, which are reserved
     /// for framework and library code.
     pub allow_reserved_attributes: bool,
-    /// Stores the run's arguments uncompressed, for arguments that do not
-    /// compress, such as media or encrypted bytes.
-    pub no_argument_compression: bool,
+    /// Stores the run's arguments compressed when the run can decode them,
+    /// as by default; `false` stores them uncompressed, for arguments that
+    /// do not compress, such as media or encrypted bytes.
+    pub compress_arguments: bool,
     /// The region the run's data lives in and its deliveries are routed
     /// to, one of the World's regions. Only a World with regional run IDs,
     /// such as Vercel's, uses it; `None` leaves it to the World.
@@ -227,7 +229,7 @@ pub struct StartOptions {
     /// holds the token, no run is created and the start fails with the
     /// World's `hook_conflict` error. The workflow opens the hook with the
     /// same token. It needs a World that creates start hooks.
-    pub hook: Option<StartHook>,
+    pub hook: Option<StartHookOptions>,
     /// The spec version of the run, from 1 to the SDK's; `None` uses the
     /// World's.
     pub spec_version: Option<u32>,
@@ -244,10 +246,27 @@ pub struct StartOptions {
     pub namespace: Option<String>,
 }
 
+impl Default for StartOptions {
+    fn default() -> Self {
+        StartOptions {
+            deployment_id: DeploymentId::default(),
+            retention: RunRetention::default(),
+            attributes: BTreeMap::new(),
+            allow_reserved_attributes: false,
+            compress_arguments: true,
+            region: None,
+            hook: None,
+            spec_version: None,
+            replayed_from_run_id: None,
+            namespace: None,
+        }
+    }
+}
+
 /// How long a finished run's data is kept, as the run's `$retention`
-/// attribute records it.
+/// attribute records it and the Workflow SDK's `RunRetention` names it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Retention {
+pub enum RunRetention {
     /// The World's retention.
     #[default]
     Default,
@@ -256,19 +275,20 @@ pub enum Retention {
     None,
 }
 
-/// A hook created with its run. See [`StartOptions::hook`]. A token alone
-/// converts into one.
+/// A hook created with its run, as the Workflow SDK's `StartHookOptions`
+/// describes it. See [`StartOptions::hook`]. A token alone converts into
+/// one.
 #[derive(Clone, Debug)]
-pub struct StartHook {
+pub struct StartHookOptions {
     token: String,
     min_retention: Option<Duration>,
     metadata: Option<Result<String, String>>,
 }
 
-impl StartHook {
+impl StartHookOptions {
     /// Returns a hook that claims `token`, which must not be empty.
     pub fn new(token: impl Into<String>) -> Self {
-        StartHook {
+        StartHookOptions {
             token: token.into(),
             min_retention: None,
             metadata: None,
@@ -314,19 +334,19 @@ impl StartHook {
     }
 }
 
-impl From<&str> for StartHook {
+impl From<&str> for StartHookOptions {
     fn from(token: &str) -> Self {
-        StartHook::new(token)
+        StartHookOptions::new(token)
     }
 }
 
-impl From<String> for StartHook {
+impl From<String> for StartHookOptions {
     fn from(token: String) -> Self {
-        StartHook::new(token)
+        StartHookOptions::new(token)
     }
 }
 
-/// A checked [`StartHook`], its metadata as devalue text.
+/// A checked [`StartHookOptions`], its metadata as devalue text.
 pub(crate) struct SettledHook {
     pub(crate) token: String,
     pub(crate) min_retention: Option<Duration>,
@@ -396,13 +416,13 @@ pub(crate) async fn start_deployment_id(
     } else if deployment_id == DeploymentId::Latest {
         warn_latest_ignored(world);
     }
-    Ok(world.deployment_id())
+    Ok(world.get_deployment_id())
 }
 
 fn warn_latest_ignored(world: &dyn World) {
     if !LATEST_NO_OP_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         tracing::warn!(
-            current_deployment_id = world.deployment_id(),
+            current_deployment_id = world.get_deployment_id(),
             "DeploymentId::Latest has no effect in this world and was ignored. It is only \
              supported by worlds with atomic deployments, such as Vercel. The run will target \
              the current deployment."
@@ -467,7 +487,7 @@ impl Client {
         lineage: Option<Lineage>,
         streams: ArgumentStreams,
     ) -> Result<RunId, Error> {
-        let hook = options.hook.map(StartHook::settle).transpose()?;
+        let hook = options.hook.map(StartHookOptions::settle).transpose()?;
         if hook.is_some() && self.world.capabilities().atomic_start_hook.is_none() {
             return Err(Error::new(
                 "workflow: StartOptions::hook: the World does not create start hooks",
@@ -497,7 +517,7 @@ impl Client {
             )));
         }
         let mut attributes = options.attributes;
-        if options.retention == Retention::None {
+        if options.retention == RunRetention::None {
             attributes.insert(RETENTION_ATTRIBUTE.to_owned(), "0".to_owned());
         }
         if let Some(lineage) = &lineage {
@@ -512,7 +532,7 @@ impl Client {
         // The retention and the lineage are reserved attributes the SDK
         // sets.
         let allow_reserved_attributes = options.allow_reserved_attributes
-            || options.retention == Retention::None
+            || options.retention == RunRetention::None
             || lineage.is_some();
         let changes: Vec<_> = attributes
             .iter()
@@ -535,17 +555,17 @@ impl Client {
                     .map_err(world_failure)?,
             ),
         };
-        let deployment_id = start_deployment_id(&*self.world, options.deployment)
+        let deployment_id = start_deployment_id(&*self.world, options.deployment_id)
             .await
             .map_err(world_failure)?;
         let keys = self.run_keys(&run_id, &deployment_id).await?;
         let encryption = keys.as_ref().map_or(Encryption::None, Encryption::Run);
-        let compression =
-            if options.no_argument_compression || spec_version < SPEC_VERSION_COMPRESSION {
-                Compression::None
-            } else {
-                Compression::Zstd
-            };
+        let compression = if !options.compress_arguments || spec_version < SPEC_VERSION_COMPRESSION
+        {
+            Compression::None
+        } else {
+            Compression::Zstd
+        };
         let start_hook = hook.map(|hook| entities::StartHook {
             token: hook.token,
             hook_id: None,
@@ -667,7 +687,7 @@ impl Client {
                 allow_reserved_attributes: data.allow_reserved_attributes,
                 encryption_public_key: data.encryption_public_key.clone(),
                 start_hook: data.start_hook.clone(),
-                environment: self.world.environment(),
+                environment: self.world.get_environment(),
             }),
             ..WorkflowInvokePayload::default()
         };

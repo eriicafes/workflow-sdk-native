@@ -16,25 +16,26 @@ use crate::devalue::Value;
 use crate::worlds::{BoxFuture, World};
 use crate::{Error, executor, step};
 
-/// Describes a run that completed, for [`LifecycleHooks::on_run_completed`].
+/// Describes a run that completed, for
+/// [`WorkflowLifecycleHooks::on_run_completed`].
 #[derive(Clone)]
 pub struct RunCompletedHookParams {
     /// The run's workflow, such as `workflow//app::flows//order`.
     pub workflow_name: String,
     /// The run. Its methods read the World only when called, so
-    /// `run.result()` reads its return value.
+    /// `run.return_value()` reads its return value.
     pub run: Run<Value>,
 }
 
-/// Describes a run that failed, for [`LifecycleHooks::on_run_failed`].
+/// Describes a run that failed, for [`WorkflowLifecycleHooks::on_run_failed`].
 #[derive(Clone)]
 pub struct RunFailedHookParams {
     /// The run's workflow.
     pub workflow_name: String,
     /// The run. Its methods read the World only when called.
     pub run: Run<Value>,
-    /// The error the run failed with, as [`Run::result`] returns it, or an
-    /// error saying it could not be read.
+    /// The error the run failed with, as [`Run::return_value`] returns it, or
+    /// an error saying it could not be read.
     pub error: Error,
     /// What the run's failure is classified as, such as `USER_ERROR` or
     /// `REPLAY_DIVERGENCE`, as the run's `run_failed` records it.
@@ -46,12 +47,12 @@ type Handler<P> = Arc<dyn Fn(P) -> BoxFuture<'static, ()> + Send + Sync>;
 /// Handlers of runs finishing, registered with [`register_lifecycle_hooks`].
 /// Either may be left unset.
 #[derive(Clone, Default)]
-pub struct LifecycleHooks {
+pub struct WorkflowLifecycleHooks {
     on_run_completed: Option<Handler<RunCompletedHookParams>>,
     on_run_failed: Option<Handler<RunFailedHookParams>>,
 }
 
-impl LifecycleHooks {
+impl WorkflowLifecycleHooks {
     /// Returns hooks with no handlers.
     pub fn new() -> Self {
         Self::default()
@@ -95,7 +96,7 @@ impl LifecycleRegistration {
 #[derive(Default)]
 struct Registry {
     next: u64,
-    hooks: Vec<(u64, LifecycleHooks)>,
+    hooks: Vec<(u64, WorkflowLifecycleHooks)>,
 }
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
@@ -119,16 +120,18 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
 ///
 /// ```no_run
 /// let registration = workflow::register_lifecycle_hooks(
-///     workflow::LifecycleHooks::new().on_run_failed(|params| async move {
-///         eprintln!("{} failed: {}", params.run.id(), params.error);
+///     workflow::WorkflowLifecycleHooks::new().on_run_failed(|params| async move {
+///         eprintln!("{} failed: {}", params.run.run_id(), params.error);
 ///     }),
 /// )
 /// .unwrap();
 /// // Later, to stop reporting:
 /// registration.unregister();
 /// ```
-pub fn register_lifecycle_hooks(hooks: LifecycleHooks) -> Result<LifecycleRegistration, Error> {
-    if executor::in_workflow() || step::metadata().is_some() {
+pub fn register_lifecycle_hooks(
+    hooks: WorkflowLifecycleHooks,
+) -> Result<LifecycleRegistration, Error> {
+    if executor::in_workflow() || step::get_step_metadata().is_some() {
         return Err(Error::new(
             "register_lifecycle_hooks must be called at host startup, not in workflow or step code",
         ));
@@ -195,7 +198,7 @@ pub(crate) fn dispatch(world: &Arc<dyn World>, queue_name: &str, ends: Vec<RunEn
     if ends.is_empty() {
         return;
     }
-    let hooks: Vec<LifecycleHooks> = lock(&REGISTRY)
+    let hooks: Vec<WorkflowLifecycleHooks> = lock(&REGISTRY)
         .hooks
         .iter()
         .map(|(_, hooks)| hooks.clone())
@@ -215,7 +218,7 @@ pub(crate) fn dispatch(world: &Arc<dyn World>, queue_name: &str, ends: Vec<RunEn
 async fn report(
     world: &Arc<dyn World>,
     queued: Option<&str>,
-    hooks: &[LifecycleHooks],
+    hooks: &[WorkflowLifecycleHooks],
     end: RunEnd,
 ) {
     let wanted = hooks.iter().any(|hooks| match end.failed {
@@ -244,7 +247,7 @@ async fn report(
             }
         }
     };
-    let run = Client::from_arc(world.clone()).run::<Value>(end.run_id.0.clone());
+    let run = Client::from_arc(world.clone()).get_run::<Value>(end.run_id.0.clone());
     match end.failed {
         None => {
             let params = RunCompletedHookParams { workflow_name, run };

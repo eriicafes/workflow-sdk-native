@@ -308,7 +308,7 @@ impl RunLog {
                 threshold,
                 "Step \"{short_name}\" has run out of retries {count} times in this workflow run. \
                  If it fails with an error that retrying will not fix (bad input, a missing permission, a 4xx response), \
-                 return workflow::fatal from the step so it fails on the first attempt instead of using every retry. \
+                 return a workflow::FatalError from the step so it fails on the first attempt instead of using every retry. \
                  Also check that the step is idempotent: every retry runs its body again.",
             );
         }

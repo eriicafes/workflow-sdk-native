@@ -66,7 +66,7 @@ async fn resume_before_the_step_returns(client: &Client, run: &Run<String>, toke
     // Long enough for the poll without a push to bring the resume.
     tokio::time::sleep(Duration::from_secs(3)).await;
     RELEASED.lock().unwrap().push(token.to_owned());
-    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run completes")
         .unwrap();
@@ -98,7 +98,7 @@ async fn resume_during_the_step(client: &Client, run: &Run<String>, token: &str)
     step_started(token).await;
     let resumed = Instant::now();
     client.resume_hook(token, &"go".to_owned()).await.unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+    let result = tokio::time::timeout(Duration::from_secs(30), run.return_value())
         .await
         .expect("the run waited for the step")
         .unwrap();
@@ -120,9 +120,9 @@ mod local {
         Analytics, BoxFuture, Capabilities, Event, EventBatchResult, EventFeed, EventResult,
         Events, EventsCreateBatchInput, EventsCreateInput, EventsGetInput,
         EventsListByCorrelationIdInput, EventsListInput, EventsPage, EventsSubscribeInput,
-        Executor, Features, Hooks, Locks, Page, QueueBatchInput, QueueBatchResult,
-        QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, Runs, Runtime, Steps,
-        Streams, World, WorldError, WorldErrorCode, world_error,
+        Executor, Features, Hooks, Page, QueueBatchInput, QueueBatchResult, QueueHandlerResult,
+        QueueInput, QueueMeta, QueuePayload, QueueResult, Runs, Runtime, Steps, Streams, World,
+        WorldError, WorldErrorCode, WorldLocks, world_error,
     };
 
     use super::*;
@@ -264,7 +264,7 @@ mod local {
             self.inner.queue_batch(input)
         }
 
-        fn locks(&self) -> Option<&dyn Locks> {
+        fn locks(&self) -> Option<&dyn WorldLocks> {
             self.inner.locks()
         }
 

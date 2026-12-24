@@ -418,7 +418,7 @@ impl Replay {
         match self.try_command(command)? {
             Ok(reply) => Some(reply),
             Err(message) => {
-                self.fail(crate::fatal(Error::new(message)).to_devalue());
+                self.fail(Error::new(message).into_fatal().to_devalue());
                 None
             }
         }

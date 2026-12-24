@@ -27,10 +27,7 @@ async fn sum(a: u32, b: u32) -> u32 {
 
 #[step]
 async fn refuse(reason: String) -> Result<u32, workflow::Error> {
-    Err(workflow::fatal(workflow::Error::named(
-        "RefusedError",
-        reason,
-    )))
+    Err(workflow::FatalError::new(workflow::Error::named("RefusedError", reason)).into())
 }
 
 #[workflow]
@@ -41,7 +38,7 @@ async fn refuses(reason: String) -> Result<u32, workflow::Error> {
 #[workflow]
 async fn parent(a: u32) -> Result<u32, workflow::Error> {
     let child = workflow::start(sum, (a, 1)).await?;
-    child.result().await
+    child.return_value().await
 }
 
 #[workflow]
@@ -59,7 +56,7 @@ async fn log_lines(count: u32) -> Result<(), workflow::Error> {
     for line in 0..count {
         log.write_value(&line).await?;
     }
-    log.close_stream().await
+    log.close().await
 }
 
 #[workflow]
@@ -169,8 +166,8 @@ async fn a_step_run_records_its_spans_and_the_step_duration() {
         client.start(sum, (1, 2)).await.unwrap()
     };
     cx.span().end();
-    assert_eq!(run.result().await.unwrap(), 3);
-    let spans = spans_of(run.id(), "workflow.execute").await;
+    assert_eq!(run.return_value().await.unwrap(), 3);
+    let spans = spans_of(run.run_id(), "workflow.execute").await;
 
     let start = one(&spans, "workflow.start sum");
     assert_eq!(
@@ -255,16 +252,18 @@ async fn stream_writes_and_reads_record_client_spans() {
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(logs, 3).await.unwrap();
-    run.result().await.unwrap();
+    run.return_value().await.unwrap();
     let lines = run
-        .reader::<u32>(workflow::ReaderOptions::namespace("log").start_index(1))
+        .get_readable::<u32>(
+            workflow::WorkflowReadableStreamOptions::namespace("log").start_index(1),
+        )
         .unwrap()
         .read_all()
         .await
         .unwrap();
     assert_eq!(lines, [1, 2]);
-    let spans = spans_of(run.id(), "workflow.stream.read.complete").await;
-    let stream = format!("{}_user_bG9n", run.id().replacen("wrun_", "strm_", 1));
+    let spans = spans_of(run.run_id(), "workflow.stream.read.complete").await;
+    let stream = format!("{}_user_bG9n", run.run_id().replacen("wrun_", "strm_", 1));
     let flushes = named(&spans, "workflow.stream.flush");
     assert!(!flushes.is_empty(), "{:?}", names(&spans));
     let chunks: i64 = flushes
@@ -305,9 +304,9 @@ async fn a_failed_run_records_its_errors() {
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(refuses, "no".to_owned()).await.unwrap();
-    let error = run.result().await.unwrap_err();
+    let error = run.return_value().await.unwrap_err();
     assert_eq!(error.name(), "RefusedError");
-    let spans = spans_of(run.id(), "workflow.execute").await;
+    let spans = spans_of(run.run_id(), "workflow.execute").await;
 
     let step = one(&spans, "step.execute refuse");
     assert!(has(step, "step.status", "failed"));
@@ -331,8 +330,8 @@ async fn a_child_run_is_started_and_traced_from_its_parent() {
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(parent, 41).await.unwrap();
-    assert_eq!(run.result().await.unwrap(), 42);
-    let parent_spans = spans_of(run.id(), "workflow.execute").await;
+    assert_eq!(run.return_value().await.unwrap(), 42);
+    let parent_spans = spans_of(run.run_id(), "workflow.execute").await;
     let all = telemetry().spans.get_finished_spans().unwrap();
     // The child's start runs in the code of a step of the parent.
     let step_code: Vec<&SpanData> = all
@@ -385,10 +384,10 @@ async fn hook_resumes_record_the_hook_they_reach() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     resumed.unwrap();
-    assert!(run.result().await.unwrap());
+    assert!(run.return_value().await.unwrap());
 
     // The resumed delivery's span ends after the run's last write.
-    let spans = spans_until(run.id(), |spans| {
+    let spans = spans_until(run.run_id(), |spans| {
         !named(spans, "hook.resume").is_empty() && named(spans, "workflow.execute waits").len() >= 2
     })
     .await;

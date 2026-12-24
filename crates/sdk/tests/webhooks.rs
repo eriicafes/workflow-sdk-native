@@ -52,7 +52,7 @@ async fn receives_an_order() -> Result<Received, workflow::Error> {
     let url = webhook.url().to_owned();
     let request = webhook.await?;
     // The body is the run's stream, which only steps read.
-    let in_workflow = request.body().await.unwrap_err();
+    let in_workflow = request.bytes().await.unwrap_err();
     assert!(in_workflow.is_fatal());
     let (order, refused) = read_order(request.clone()).await?;
     Ok(Received {
@@ -146,7 +146,7 @@ fn post(token: &str, body: &'static str) -> http::Request<Bytes> {
 async fn webhooks_receive_requests_and_accept_them() {
     let (world, client) = worker();
     let run = client.start(receives_an_order, ()).await.unwrap();
-    let token = token_of(&world, run.id()).await;
+    let token = token_of(&world, run.run_id()).await;
 
     let response = client
         .resume_webhook(&token, post(&token, r#"{"id":"o1","quantity":2}"#))
@@ -155,7 +155,7 @@ async fn webhooks_receive_requests_and_accept_them() {
     assert_eq!(response.status(), 202);
     assert!(response.body().is_empty());
 
-    let received = run.result().await.unwrap();
+    let received = run.return_value().await.unwrap();
     assert_eq!(received.url, webhook_url(&world.base_url(), &token));
     assert!(received.url.ends_with(&format!("{WEBHOOK_PATH}{token}")));
     assert_eq!(received.method, "POST");
@@ -186,7 +186,7 @@ async fn webhooks_receive_requests_and_accept_them() {
 async fn webhooks_answer_with_their_static_response() {
     let (world, client) = worker();
     let run = client.start(answers_statically, ()).await.unwrap();
-    let token = token_of(&world, run.id()).await;
+    let token = token_of(&world, run.run_id()).await;
 
     // Through the World's webhook handler, as an app serves it.
     let handler = workflow::worlds::local::webhook(world.clone());
@@ -199,14 +199,14 @@ async fn webhooks_answer_with_their_static_response() {
     assert_eq!(response.status(), 201);
     assert_eq!(response.headers()["x-answer"], "static");
     assert_eq!(response.body().as_ref(), b"created");
-    assert_eq!(run.result().await.unwrap(), "POST");
+    assert_eq!(run.return_value().await.unwrap(), "POST");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn manual_webhooks_answer_with_the_response_a_step_sends() {
     let (world, client) = worker();
     let run = client.start(answers_manually, ()).await.unwrap();
-    let token = token_of(&world, run.id()).await;
+    let token = token_of(&world, run.run_id()).await;
 
     for body in ["one", "two"] {
         let response = client
@@ -217,14 +217,14 @@ async fn manual_webhooks_answer_with_the_response_a_step_sends() {
         assert_eq!(response.headers()["content-type"], "text/plain");
         assert_eq!(response.body().as_ref(), format!("echo: {body}").as_bytes());
     }
-    assert_eq!(run.result().await.unwrap(), 2);
+    assert_eq!(run.return_value().await.unwrap(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_webhooks_are_resumed_by_requests() {
     let (world, client) = worker();
     let run = client.start(holds_a_plain_hook, ()).await.unwrap();
-    let token = token_of(&world, run.id()).await;
+    let token = token_of(&world, run.run_id()).await;
     assert_eq!(token, "plain:webhooks");
 
     let refused = client
@@ -244,5 +244,5 @@ async fn only_webhooks_are_resumed_by_requests() {
     assert_eq!(missing.name(), "HookNotFoundError");
 
     client.resume_hook(&token, "done").await.unwrap();
-    assert_eq!(run.result().await.unwrap(), "done");
+    assert_eq!(run.return_value().await.unwrap(), "done");
 }
