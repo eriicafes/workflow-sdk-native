@@ -19,7 +19,7 @@
 //! The SDK's Worlds are its submodules, each behind its feature:
 //! [`local`] (the Workflow SDK's Local World), [`postgres`] (the Workflow
 //! SDK's Postgres World), [`vercel`] (Vercel's World) and [`remote`] (a
-//! World a World Remote server serves). [`testing`], behind the `testing`
+//! World a World Remote server serves). `testing`, behind the `testing`
 //! feature, tests workflows on a temporary Local World and holds the World
 //! conformance suite.
 
