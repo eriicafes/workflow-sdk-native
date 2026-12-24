@@ -66,10 +66,11 @@ pub fn capabilities() -> Capabilities {
     }
 }
 
-/// The optional members Vercel's World has, besides the analytics and
-/// usage calls its client serves.
+/// The optional members Vercel's World has, as `@workflow/world-vercel`
+/// declares them.
 pub fn features() -> Features {
     Features {
+        analytics: true,
         set_attributes: true,
         delete_data: true,
         regional_run_ids: true,

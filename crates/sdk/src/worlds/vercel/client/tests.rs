@@ -324,3 +324,57 @@ async fn analytics() {
     };
     assert_eq!(run.created_at, NOW);
 }
+
+#[tokio::test]
+async fn analytics_are_served_through_the_world_and_its_rpc() {
+    use crate::worlds::{RunRef, World};
+
+    let run = || {
+        cbor_response(
+            200,
+            &map(vec![
+                ("runId", text(RUN)),
+                ("status", text("completed")),
+                ("workflowName", text("wf")),
+                ("deploymentId", text("dpl_1")),
+                ("createdAt", text("2025-03-26T10:15:05.076Z")),
+                ("updatedAt", text("2025-03-26T10:15:05.076Z")),
+            ]),
+        )
+    };
+    let api = Api::start().await;
+    assert!(api.world.features().analytics);
+    api.reply(run());
+    let analytics = api.world.analytics().expect("the World serves analytics");
+    let read = analytics
+        .runs()
+        .get(RunRef { run_id: RUN.into() })
+        .await
+        .unwrap();
+    assert_eq!(read.created_at, NOW);
+
+    // The RPC serves them too.
+    api.reply(run());
+    let call = map(vec![
+        ("method", text("analytics.runs.get")),
+        ("input", map(vec![("runId", text(RUN))])),
+    ]);
+    let mut body = Vec::new();
+    ciborium::into_writer(&call, &mut body).unwrap();
+    let request = http::Request::post("/rpc")
+        .header("content-type", "application/cbor")
+        .body(bytes::Bytes::from(body))
+        .unwrap();
+    let response = crate::handlers::RpcHandler::new(api.world.clone())
+        .handle(request)
+        .await;
+    let answer: Value = ciborium::from_reader(response.body().as_ref()).unwrap();
+    let Value::Map(answer) = answer else {
+        panic!("{answer:?}");
+    };
+    let output = answer
+        .iter()
+        .find(|(key, _)| key == &text("output"))
+        .map(|(_, output)| output);
+    assert!(output.is_some(), "{answer:?}");
+}
