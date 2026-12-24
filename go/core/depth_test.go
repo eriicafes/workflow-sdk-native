@@ -57,17 +57,21 @@ func nestedDevalue(depth int) string {
 // value, answering the rules' reads with no record, and returns the
 // decision's encoding.
 func decideRunCreated(ctx context.Context, instance *core.Instance, value any) ([]byte, error) {
+	data, err := protocol.Marshal(protocol.RunCreatedData{
+		WorkflowName:     "order",
+		DeploymentID:     "dpl_1",
+		Input:            protocol.Payload("devl[1]"),
+		ExecutionContext: map[string]protocol.Value{"nested": value},
+	})
+	if err != nil {
+		return nil, err
+	}
 	start, err := protocol.Marshal(protocol.RulesStart{
 		Call: protocol.RulesCall{EventsCreate: &protocol.RulesCallEventsCreate{
 			Input: protocol.EventsCreateInput{RunID: benchRunID, Event: protocol.NewEvent{
 				EventType:   "run_created",
 				SpecVersion: 9,
-				Data: protocol.RunCreatedData{
-					WorkflowName:     "order",
-					DeploymentID:     "dpl_1",
-					Input:            protocol.Payload("devl[1]"),
-					ExecutionContext: map[string]protocol.Value{"nested": value},
-				},
+				Data:        data,
 			}},
 		}},
 		Now:    1742984105076,
@@ -199,28 +203,22 @@ func stepFailure(ctx context.Context, instance *core.Instance, inputDepth, error
 			return nil, err
 		}
 	}
-	var next struct {
-		Type    string `cbor:"type"`
-		Effects []struct {
-			Call struct {
-				Input struct {
-					Event struct {
-						EventType string `cbor:"eventType"`
-						Data      struct {
-							Error []byte `cbor:"error"`
-						} `cbor:"data"`
-					} `cbor:"event"`
-				} `cbor:"input"`
-			} `cbor:"call"`
-		} `cbor:"effects"`
-	}
+	var next protocol.Next
 	if err := protocol.Unmarshal(output, &next); err != nil {
 		return nil, err
 	}
-	if next.Type != "effects" || len(next.Effects) != 1 || next.Effects[0].Call.Input.Event.EventType != "step_failed" {
+	if next.Effects == nil || len(next.Effects.Effects) != 1 || next.Effects.Effects[0].Call.EventsCreate == nil {
 		return nil, errors.New("the step's failure did not write its step_failed")
 	}
-	return next.Effects[0].Call.Input.Event.Data.Error, nil
+	event := next.Effects.Effects[0].Call.EventsCreate.Input.Event
+	if event.EventType != "step_failed" {
+		return nil, errors.New("the step's failure did not write its step_failed")
+	}
+	var data protocol.StepResultData
+	if err := protocol.Unmarshal(event.Data, &data); err != nil {
+		return nil, err
+	}
+	return data.Error, nil
 }
 
 // A step's devalue input and error nest as deep as the core's devalue

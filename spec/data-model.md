@@ -156,6 +156,14 @@ generate their protocol types from it, as the Go module's `go/protocol` is.
 The schema also says which fields hold bytes and times, which is what a host
 converting a World's JSON event data needs.
 
+It also tells a host the exact bytes the core writes. A struct's
+properties are in the order the core writes its fields. A field with a
+`default` is always written; any other field that is not required is left
+out when empty. A struct that flattens another, such as `Event`, is written
+as a map of indefinite length; its `x-flatten` names the field the
+flattened entries follow (`""` for first). The core writes floats in eight
+bytes and maps' keys in byte order.
+
 ## The World interface
 
 Every SDK's World has the shape of `@workflow/world`'s `World`, so a World,

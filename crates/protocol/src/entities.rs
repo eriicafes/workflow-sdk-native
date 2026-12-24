@@ -234,6 +234,7 @@ pub struct AttributeChange {
     /// The attribute's key.
     pub key: String,
     /// The new value; `None` deletes the attribute.
+    #[serde(default)]
     pub value: Option<String>,
 }
 

@@ -7,9 +7,13 @@ their first source.
 
 ## Kinds of vectors
 
-- **Wire vectors** (`vectors/wire/`): a message in JSON and its CBOR bytes in
-  hex. Every binding decodes both and re-encodes them byte for byte. They pin
-  the encoding of each type in `crates/protocol`.
+- **Wire vectors** (`vectors/wire/`): messages of each type the host and
+  the core exchange, in JSON and in the CBOR the core writes, in hex, one
+  file per type. `crates/core/tests/wire_vectors.rs` draws them from the
+  delivery and World vectors and from the World rules deciding the World
+  vectors' writes, keeping a message of each shape, and checks they are
+  current. A binding decodes the CBOR and re-encodes it byte for byte, so
+  they pin the encoding of each type in `crates/protocol`.
 - **Seed vectors** (`vectors/seed/`): a run ID, workflow name and deployment
   ID, followed by a sequence of draws (correlation IDs, hook tokens, random
   bytes) and what each returns. They pin the run's seed.
