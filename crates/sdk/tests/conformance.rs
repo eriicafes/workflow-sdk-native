@@ -181,7 +181,8 @@ async fn the_postgres_world_conforms() {
     })
     .await;
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    for schema in schemas.lock().unwrap().drain(..).collect::<Vec<_>>() {
+    let dropped: Vec<String> = schemas.lock().unwrap().drain(..).collect();
+    for schema in dropped {
         let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
             .execute(&pool)

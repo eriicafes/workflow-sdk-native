@@ -108,7 +108,10 @@
 //! [`worlds::vercel::VercelWorld`], which runs workflows on Vercel. The `server`
 //! feature adds [`server`], which serves any World over World Remote, and
 //! the `remote` feature [`worlds::remote::RemoteWorld`], a World such a server
-//! serves.
+//! serves. The `testing` feature adds `workflow::testing`, which tests
+//! workflows end to end on a temporary Local World and makes the SDK's time
+//! follow a paused Tokio clock, and the `conformance` feature the World
+//! conformance suite, `workflow::worlds::conformance`.
 //!
 //! # Client builds
 //!

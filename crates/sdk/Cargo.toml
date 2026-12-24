@@ -129,7 +129,7 @@ name = "remote"
 required-features = ["server", "remote", "local"]
 
 [package.metadata.docs.rs]
-features = ["local", "vercel", "remote", "postgres"]
+features = ["local", "vercel", "remote", "postgres", "testing", "conformance"]
 
 [lints]
 workspace = true

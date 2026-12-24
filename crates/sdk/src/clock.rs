@@ -73,6 +73,7 @@ impl Clock {
     }
 
     /// The clock's current time, in protocol milliseconds.
+    #[cfg_attr(not(any(feature = "local", feature = "postgres")), allow(dead_code))]
     pub(crate) fn timestamp(&self) -> Timestamp {
         crate::error::timestamp(self.now())
     }
@@ -122,7 +123,12 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(30 * 86_400)).await;
         let after = system_now();
         let elapsed = after.duration_since(before).unwrap();
-        assert!(elapsed >= Duration::from_secs(30 * 86_400), "{elapsed:?}");
+        // The clocks are read a moment apart, which may show as a
+        // fraction of a millisecond either way.
+        assert!(
+            elapsed > Duration::from_secs(30 * 86_400) - Duration::from_millis(1),
+            "{elapsed:?}"
+        );
         assert!(
             elapsed < Duration::from_secs(30 * 86_400 + 5),
             "{elapsed:?}"
