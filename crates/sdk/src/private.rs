@@ -34,15 +34,44 @@ impl<T, E> Outcome for Result<T, E> {
     type Err = E;
 }
 
-/// A step's output as a step attempt returns it.
+/// A step's output as a step attempt returns it. The handles it holds of
+/// other runs' streams, and of sources, name new streams of the step's run,
+/// piped in the background without the step waiting for them.
 pub fn step_ok<T: Serialize + ?Sized>(value: &T) -> StepReturn {
-    match crate::devalue::to_string(value) {
+    match step_returned(|| crate::devalue::to_string(value)) {
         Ok(text) => StepReturn::Ok(text),
         Err(error) => StepReturn::Err(serialization_error(
             "Failed to serialize step return value",
             error,
         )),
     }
+}
+
+/// Returns a step's output read from a value of `source`'s run, as
+/// [`step_ok`] serializes one: the handles it holds of that run's streams
+/// name copies in the step's run.
+pub(crate) fn step_returned_text(
+    text: &str,
+    source: &crate::reader::Binding,
+) -> Result<String, DevalueError> {
+    step_returned(|| crate::argument_streams::rebind(text, source))
+}
+
+/// Serializes a step's output and pipes the streams it claims into the
+/// step's run.
+fn step_returned(
+    serialize: impl FnOnce() -> Result<String, DevalueError>,
+) -> Result<String, DevalueError> {
+    let step = crate::step::scope();
+    let own = step.as_ref().map(|step| step.invocation.run.run_id.clone());
+    let (text, streams) =
+        crate::argument_streams::collect(crate::argument_streams::Target::Run(own), serialize);
+    if let Some(step) = step
+        && text.is_ok()
+    {
+        crate::argument_streams::spawn_returned(step, streams);
+    }
+    text
 }
 
 /// A workflow's output as a replay returns it.

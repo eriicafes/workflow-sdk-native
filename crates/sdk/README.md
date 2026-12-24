@@ -144,7 +144,9 @@ stream, sealed to it. `workflow::step::readable_stream()` returns a writer
 of a new stream of the step's run and its `ReadableStream` handle, closed
 when the step returns, which the step returns for workflow code to pass to
 other steps, which read it with `handle.reader()`, or to return to a
-client, which reads it with `run.reader_of(&handle)`. A `ReadableStream`
+client, which reads it with `handle.reader()` too, or `run.reader_of(&handle)`.
+`run.readable(options)` is a client's handle of a run's stream, the SDK's
+`run.getReadable()` as a value. A `ReadableStream`
 of bytes (`type: 'bytes'`, raw or `framed-v1`) or of a body held in memory
 (`bodyInit`) reads as bytes.
 
@@ -190,14 +192,45 @@ as `run.writer()` seals them, and the stream is closed when the source
 ends. A refused start never reads its source. A source error, or a write
 that fails, aborts the stream, leaving it open with what was written, and
 logs a warning; `handle.piped()` on a clone of the handle waits for the
-pipe and returns how it ended. A handle is passed to one start only, from
-outside workflow code: serializing it anywhere else fails.
+pipe and returns how it ended. A handle is passed once, from outside
+workflow code: to a start, in a hook's payload, piped before the payload
+is sent, or as a step's return value, piped into the step's run once the
+step completes. Serializing it anywhere else fails.
 
 ```rust
 let lines = futures::stream::iter(["a", "b"].map(|line| Ok::<_, std::io::Error>(line.to_owned())));
 let lines = ReadableStream::from_stream(lines);
 let run = workflow::start(count_lines, lines.clone()).await?;
 lines.piped().await?; // the source was written and the stream closed
+```
+
+A `ReadableStream` handle is bound to the run whose stream it names: the
+run of the step or workflow code that decoded it, or the run whose result
+or `readable` returned it. Within its run it keeps its name. Passed to
+another run, it names a copy, as the SDK's `start` pipes any
+`ReadableStream` it is passed: a new stream of that run, copied from the
+handle's start index and closed when the stream closes, its values sealed
+to the run and the handles they hold copied too. A start's arguments copy
+the handles they hold into the run started, from a client, a step or
+workflow code, whose copies are named from the run's seed and made by the
+start step once it creates the child, a retried step continuing them. A
+step that returns a handle of another run's stream returns a copy in its
+own run, written in the background and into a fresh stream on each
+attempt, as does a workflow's wait for a run's result, its writers that
+name no run given that run's ID. A hook's payload copies its handles into
+the hook's run, and the resume waits until each copy is closed before it
+sends the payload. A refused start copies
+nothing, and a handle bound to no run, such as one decoded outside a run,
+is refused. `handle.piped()` waits for the copy the latest start made. A
+`WritableStream` names its run, so a writer passed to another run writes
+the stream it names.
+
+```rust
+let source = workflow::get_run::<()>(run_id)?;
+// Copied into the new run while the source run writes it.
+let progress = source.readable::<u32>(ReaderOptions::namespace("progress"))?;
+let run = workflow::start(watch_progress, progress.clone()).await?;
+progress.piped().await?; // the source closed its stream
 ```
 
 Steps stay regular functions: called outside a workflow they run their

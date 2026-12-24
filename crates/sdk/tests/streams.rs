@@ -411,7 +411,7 @@ async fn streams_pass_in_start_arguments() {
     assert_eq!(values, [1, 2, 3, 4, 5]);
     // Its source was piped, so it can't be passed to another start.
     let again = client.start(sums_streamed, piped).await.err().unwrap();
-    assert!(again.to_string().contains("one start only"), "{again}");
+    assert!(again.to_string().contains("passed once only"), "{again}");
 }
 
 /// Sums the numbers of each stream a stream passed in the run's arguments
@@ -537,4 +537,508 @@ fn streamed_handles_serialize_only_in_start_arguments() {
         ReadableStream::from_stream(futures_util::stream::iter([Ok::<u32, workflow::Error>(1)]));
     let error = workflow::devalue::to_string(&numbers).unwrap_err();
     assert!(error.to_string().contains("start"), "{error}");
+}
+
+/// Starts a run that sums `numbers`, from a step, and returns its ID.
+#[step]
+async fn start_summer(numbers: ReadableStream<u32>) -> Result<String, workflow::Error> {
+    Ok(workflow::start(sums_streamed, numbers)
+        .await?
+        .id()
+        .to_owned())
+}
+
+/// Passes a stream of its own to a child it starts from a step.
+#[workflow]
+async fn lends_from_a_step(count: u32) -> Result<(u32, ReadableStream<u32>), workflow::Error> {
+    let numbers = produce(count).await?;
+    let child = start_summer(numbers.clone()).await?;
+    let sum = workflow::get_run::<u32>(child)?.result().await?;
+    Ok((sum, numbers))
+}
+
+/// Passes a stream of its own to a child it starts from workflow code.
+#[workflow]
+async fn lends_from_workflow_code(
+    count: u32,
+) -> Result<(u32, ReadableStream<u32>), workflow::Error> {
+    let numbers = produce(count).await?;
+    let child = workflow::start(sums_streamed, numbers.clone()).await?;
+    Ok((child.result().await?, numbers))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_reads_a_copy_of_its_parents_stream() {
+    let (world, client) = worker();
+    let from_step = client.start(lends_from_a_step, 3).await.unwrap();
+    let from_workflow = client.start(lends_from_workflow_code, 4).await.unwrap();
+    for (run, sum, values) in [
+        (&from_step, 6, vec![1, 2, 3]),
+        (&from_workflow, 10, vec![1, 2, 3, 4]),
+    ] {
+        let (total, numbers) = bounded(run.result()).await.unwrap();
+        assert_eq!(total, sum);
+        // The parent's stream is unchanged.
+        let read = bounded(numbers.reader().unwrap().read_all()).await.unwrap();
+        assert_eq!(read, values);
+        let streams = world
+            .streams()
+            .list(workflow::worlds::RunRef {
+                run_id: RunId(run.id().to_owned()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(streams, [numbers.name().unwrap().to_owned()]);
+    }
+}
+
+/// Collects the numbers of the ticks of a stream passed in its arguments.
+#[step]
+async fn tick_numbers(ticks: ReadableStream<Tick>) -> Result<Vec<u32>, workflow::Error> {
+    let ticks = ticks.reader()?.read_all().await?;
+    Ok(ticks.into_iter().map(|tick| tick.n).collect())
+}
+
+#[workflow]
+async fn counts_ticks(ticks: ReadableStream<Tick>) -> Result<Vec<u32>, workflow::Error> {
+    tick_numbers(ticks).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runs_stream_is_copied_into_the_run_a_client_starts() {
+    let (world, client) = worker();
+    let ticking_run = client.start(ticking, (5, 100)).await.unwrap();
+    let ticks = ticking_run
+        .readable::<Tick>(ReaderOptions::namespace("ticks"))
+        .unwrap();
+    let late = ticking_run
+        .readable::<Tick>(ReaderOptions::namespace("ticks").start_index(2))
+        .unwrap();
+    // Both start while the stream is written; their copies wait for its
+    // chunks and close once it closes.
+    let all = client.start(counts_ticks, ticks.clone()).await.unwrap();
+    let from_two = client.start(counts_ticks, late.clone()).await.unwrap();
+    assert_eq!(bounded(all.result()).await.unwrap(), [0, 1, 2, 3, 4]);
+    assert_eq!(bounded(from_two.result()).await.unwrap(), [2, 3, 4]);
+    bounded(ticks.piped()).await.unwrap();
+    bounded(late.piped()).await.unwrap();
+    bounded(ticking_run.result()).await.unwrap();
+    // The source run's stream is read, not changed.
+    let source = StreamRef {
+        run_id: RunId(ticking_run.id().to_owned()),
+        name: ticks.name().unwrap().to_owned(),
+    };
+    let info = world.streams().get_info(source).await.unwrap();
+    assert_eq!(info.tail_index, 4);
+    // The copy is a new stream of the run started, closed with the source.
+    let copies = world
+        .streams()
+        .list(workflow::worlds::RunRef {
+            run_id: RunId(all.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(copies.len(), 1);
+    assert!(copies[0].starts_with("strm_"), "{copies:?}");
+    assert_ne!(copies[0], ticks.name().unwrap());
+    let copy = StreamRef {
+        run_id: RunId(all.id().to_owned()),
+        name: copies[0].clone(),
+    };
+    let info = world.streams().get_info(copy).await.unwrap();
+    assert!(info.done);
+    assert_eq!(info.tail_index, 4);
+}
+
+/// Writes 1 to `count` to a stream for each group, and a stream of their
+/// handles, and returns the handle of the groups.
+#[step]
+async fn produce_groups(
+    groups: Vec<Vec<u32>>,
+) -> Result<ReadableStream<ReadableStream<u32>>, workflow::Error> {
+    let (writer, handle) = workflow::step::readable_stream::<ReadableStream<u32>>().await?;
+    for values in groups {
+        let (group, readable) = workflow::step::readable_stream::<u32>().await?;
+        for value in values {
+            group.write_value(&value).await?;
+        }
+        writer.write_value(&readable).await?;
+    }
+    Ok(handle)
+}
+
+/// Passes a stream of streams of its own to a child.
+#[workflow]
+async fn lends_nested(groups: Vec<Vec<u32>>) -> Result<Vec<u32>, workflow::Error> {
+    let groups = produce_groups(groups).await?;
+    workflow::start(sums_nested, groups).await?.result().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_streams_a_copied_stream_holds_are_copied_too() {
+    let (_world, client) = worker();
+    let run = client
+        .start(lends_nested, vec![vec![1, 2], vec![10, 20, 30]])
+        .await
+        .unwrap();
+    assert_eq!(bounded(run.result()).await.unwrap(), [3, 60]);
+}
+
+/// Passes a byte stream of its arguments to a child.
+#[workflow]
+async fn lends_bytes(body: ReadableStream<Uint8Array>) -> Result<String, workflow::Error> {
+    workflow::start(joins_streamed, body).await?.result().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn byte_streams_are_copied_as_they_are() {
+    let (_world, client) = worker();
+    let chunks = [b"hello ".to_vec(), b"copied ".to_vec(), b"world".to_vec()];
+    let body = ReadableStream::from_byte_stream(futures_util::stream::iter(
+        chunks.map(Ok::<_, std::io::Error>),
+    ));
+    let run = client.start(lends_bytes, body).await.unwrap();
+    assert_eq!(bounded(run.result()).await.unwrap(), "hello copied world");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_hooked_start_copies_nothing() {
+    let (world, client) = worker();
+    let ticking_run = client.start(ticking, (2, 0)).await.unwrap();
+    bounded(ticking_run.result()).await.unwrap();
+    let ticks = ticking_run
+        .readable::<Tick>(ReaderOptions::namespace("ticks"))
+        .unwrap();
+    let held = ticks.clone().cast::<u32>();
+    let holder = client
+        .start(holds_streamed, held.clone())
+        .hook("copies:one")
+        .await
+        .unwrap();
+    bounded(held.piped()).await.unwrap();
+
+    let refused = ticks.cast::<u32>();
+    let error = client
+        .start(sums_streamed, refused.clone())
+        .hook("copies:one")
+        .await
+        .err()
+        .expect("the token is held");
+    assert!(error.to_string().contains("already in use"), "{error}");
+    let not_piped = bounded(refused.piped()).await.unwrap_err();
+    assert!(not_piped.message().contains("not piped"), "{not_piped}");
+
+    // The holder's copy is the only stream written.
+    let copies = world
+        .streams()
+        .list(workflow::worlds::RunRef {
+            run_id: RunId(holder.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(copies.len(), 1);
+    let release = format!("release:{}", copies[0]);
+    bounded(async {
+        while client.resume_hook(&release, &true).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(bounded(holder.result()).await.unwrap(), copies[0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handle_bound_to_no_run_is_refused() {
+    let (_world, client) = worker();
+    let unbound: ReadableStream<u32> =
+        workflow::devalue::from_str(r#"[["ReadableStream",1],{"name":2},"strm_x"]"#).unwrap();
+    let error = client.start(sums_streamed, unbound).await.err().unwrap();
+    assert!(error.to_string().contains("not bound to a run"), "{error}");
+    // Outside a value passed to another run, it serializes as it is.
+    let unbound: ReadableStream<u32> =
+        workflow::devalue::from_str(r#"[["ReadableStream",1],{"name":2},"strm_x"]"#).unwrap();
+    assert!(workflow::devalue::to_string(&unbound).is_ok());
+}
+
+/// Returns a handle of the stream `ticks` of the run `run_id`.
+#[step]
+async fn ticks_of(run_id: String) -> Result<ReadableStream<Tick>, workflow::Error> {
+    workflow::get_run::<()>(run_id)?.readable(ReaderOptions::namespace("ticks"))
+}
+
+/// Returns a handle a step returned of another run's stream.
+#[workflow]
+async fn borrows_ticks(
+    run_id: String,
+) -> Result<(Vec<u32>, ReadableStream<Tick>), workflow::Error> {
+    let ticks = ticks_of(run_id).await?;
+    Ok((tick_numbers(ticks.clone()).await?, ticks))
+}
+
+/// Reads the numbers of a stream a run it waits for returned.
+#[workflow]
+async fn reads_a_childs_result(count: u32) -> Result<u32, workflow::Error> {
+    let child = workflow::start(pipes, count).await?;
+    let (_, numbers) = child.result().await?;
+    sum_numbers(numbers).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_returns_a_copy_of_another_runs_stream() {
+    let (world, client) = worker();
+    let ticking_run = client.start(ticking, (3, 20)).await.unwrap();
+    let run = client
+        .start(borrows_ticks, ticking_run.id().to_owned())
+        .await
+        .unwrap();
+    let (numbers, ticks) = bounded(run.result()).await.unwrap();
+    assert_eq!(numbers, [0, 1, 2]);
+    // The handle names the copy in the run of the step that returned it,
+    // and reads it from the run whose result held it.
+    let copies = world
+        .streams()
+        .list(workflow::worlds::RunRef {
+            run_id: RunId(run.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(copies, [ticks.name().unwrap().to_owned()]);
+    let read: Vec<u32> = bounded(ticks.reader().unwrap().read_all())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|tick| tick.n)
+        .collect();
+    assert_eq!(read, [0, 1, 2]);
+
+    // A run's result the workflow waits for is copied the same way.
+    let run = client.start(reads_a_childs_result, 3).await.unwrap();
+    assert_eq!(bounded(run.result()).await.unwrap(), 6);
+}
+
+/// Writes `n` to a stream passed in its arguments and closes it.
+#[step]
+async fn write_number(out: WritableStream, n: u32) -> Result<(), workflow::Error> {
+    let writer = out.writer().await?;
+    writer.write_value(&n).await?;
+    writer.close_stream().await
+}
+
+#[workflow]
+async fn writes_number(out: WritableStream, n: u32) -> Result<(), workflow::Error> {
+    write_number(out, n).await
+}
+
+/// Lends a writer of its stream `lent` to a child.
+#[workflow]
+async fn lends_a_writer(n: u32) -> Result<(), workflow::Error> {
+    let out = workflow::writable("lent")?;
+    workflow::start(writes_number, (out, n))
+        .await?
+        .result()
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_writer_passed_to_a_child_writes_the_parents_stream() {
+    let (_world, client) = worker();
+    let run = client.start(lends_a_writer, 7).await.unwrap();
+    bounded(run.result()).await.unwrap();
+    let lent = run
+        .reader::<u32>(ReaderOptions::namespace("lent"))
+        .unwrap()
+        .read_all()
+        .await
+        .unwrap();
+    assert_eq!(lent, [7]);
+}
+
+/// Returns the handle it is passed.
+#[step]
+async fn echo(numbers: ReadableStream<u32>) -> ReadableStream<u32> {
+    numbers
+}
+
+/// Passes a stream of its own to a step and back.
+#[workflow]
+async fn passes_back(count: u32) -> Result<bool, workflow::Error> {
+    let numbers = produce(count).await?;
+    let echoed = echo(numbers.clone()).await;
+    Ok(echoed.name() == numbers.name() && sum_numbers(echoed).await? == 3)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handle_passed_within_its_run_keeps_its_name() {
+    let (world, client) = worker();
+    let run = client.start(passes_back, 2).await.unwrap();
+    assert!(bounded(run.result()).await.unwrap());
+    let streams = world
+        .streams()
+        .list(workflow::worlds::RunRef {
+            run_id: RunId(run.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(streams.len(), 1, "{streams:?}");
+}
+
+/// Collects the ticks of a stream a hook's payload holds.
+#[workflow]
+async fn awaits_ticks(token: String) -> Result<Vec<u32>, workflow::Error> {
+    let ticks = workflow::create_hook_with::<ReadableStream<Tick>>(workflow::HookOptions {
+        token: Some(token),
+        ..Default::default()
+    })
+    .await?;
+    tick_numbers(ticks).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hooks_payload_holds_a_copy_of_another_runs_stream() {
+    let (_world, client) = worker();
+    let ticking_run = client.start(ticking, (3, 20)).await.unwrap();
+    let ticks = ticking_run
+        .readable::<Tick>(ReaderOptions::namespace("ticks"))
+        .unwrap();
+    let run = client
+        .start(awaits_ticks, "ticks:one".to_owned())
+        .await
+        .unwrap();
+    bounded(async {
+        while client.resume_hook("ticks:one", &ticks).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(bounded(run.result()).await.unwrap(), [0, 1, 2]);
+    bounded(ticks.piped()).await.unwrap();
+}
+
+/// Returns a handle of the stream `ticks` of the run `run_id`, failing its
+/// first attempt.
+#[step(max_retries = 2)]
+async fn ticks_of_retried(run_id: String) -> Result<ReadableStream<Tick>, workflow::Error> {
+    if workflow::step::metadata().expect("in a step").attempt == 1 {
+        return Err(workflow::Error::new("the first attempt fails"));
+    }
+    workflow::get_run::<()>(run_id)?.readable(ReaderOptions::namespace("ticks"))
+}
+
+/// Reads the ticks of a handle a retried step returned.
+#[workflow]
+async fn borrows_ticks_retried(run_id: String) -> Result<Vec<u32>, workflow::Error> {
+    tick_numbers(ticks_of_retried(run_id).await?).await
+}
+
+fn limited_worker(max_inline_steps: u32) -> (LocalWorld, Client) {
+    let registry = Registry::registered().limits(workflow::Limits {
+        max_inline_steps: Some(max_inline_steps),
+        ..workflow::Limits::default()
+    });
+    let world = LocalWorld::open_temp(registry);
+    let client = Client::new(world.clone());
+    (world, client)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inline_queued_and_retried_steps_return_copies() {
+    // Inline steps by default, queued ones with none inline.
+    for max_inline_steps in [4, 0] {
+        let (world, client) = limited_worker(max_inline_steps);
+        let ticking_run = client.start(ticking, (3, 50)).await.unwrap();
+        let run = client
+            .start(borrows_ticks, ticking_run.id().to_owned())
+            .await
+            .unwrap();
+        let retried = client
+            .start(borrows_ticks_retried, ticking_run.id().to_owned())
+            .await
+            .unwrap();
+        let (numbers, ticks) = bounded(run.result()).await.unwrap();
+        assert_eq!(numbers, [0, 1, 2], "{max_inline_steps} inline");
+        assert!(ticks.name().unwrap().starts_with("strm_"));
+        assert_eq!(bounded(retried.result()).await.unwrap(), [0, 1, 2]);
+        for id in [run.id(), retried.id()] {
+            let copies = world
+                .streams()
+                .list(workflow::worlds::RunRef {
+                    run_id: RunId(id.to_owned()),
+                })
+                .await
+                .unwrap();
+            assert_eq!(copies.len(), 1, "{copies:?}");
+        }
+        // The source run's stream is unchanged.
+        let source = ticking_run
+            .reader::<Tick>(ReaderOptions::namespace("ticks"))
+            .unwrap()
+            .read_all()
+            .await
+            .unwrap();
+        assert_eq!(source.len(), 3);
+    }
+}
+
+/// Sums a stream of its own run a hook's payload names.
+#[workflow]
+async fn awaits_numbers(token: String) -> Result<u32, workflow::Error> {
+    let numbers = workflow::create_hook_with::<ReadableStream<u32>>(workflow::HookOptions {
+        token: Some(token),
+        ..Default::default()
+    })
+    .await?;
+    sum_numbers(numbers).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hooks_payload_keeps_the_name_of_its_runs_stream() {
+    let (world, client) = worker();
+    let run = client
+        .start(awaits_numbers, "numbers:own".to_owned())
+        .await
+        .unwrap();
+    let writer = run.writer("own").await.unwrap();
+    for n in [4, 5] {
+        writer.write_value(&n).await.unwrap();
+    }
+    writer.close_stream().await.unwrap();
+    let own = run
+        .readable::<u32>(ReaderOptions::namespace("own"))
+        .unwrap();
+    bounded(async {
+        while client.resume_hook("numbers:own", &own).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(bounded(run.result()).await.unwrap(), 9);
+    let streams = world
+        .streams()
+        .list(workflow::worlds::RunRef {
+            run_id: RunId(run.id().to_owned()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(streams, [own.name().unwrap().to_owned()]);
+}
+
+/// Returns a handle of a source, which the step's run's stream is piped
+/// from.
+#[step]
+async fn streams_numbers(count: u32) -> Result<ReadableStream<u32>, workflow::Error> {
+    Ok(ReadableStream::from_stream(futures_util::stream::iter(
+        (1..=count).map(Ok::<_, workflow::Error>),
+    )))
+}
+
+#[workflow]
+async fn sums_a_returned_source(count: u32) -> Result<u32, workflow::Error> {
+    sum_numbers(streams_numbers(count).await?).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_a_step_returns_is_piped_into_its_run() {
+    let (_world, client) = worker();
+    let run = client.start(sums_a_returned_source, 4).await.unwrap();
+    assert_eq!(bounded(run.result()).await.unwrap(), 10);
 }

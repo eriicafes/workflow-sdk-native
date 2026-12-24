@@ -104,7 +104,7 @@ pub(crate) fn step_scope(what: &str, action: &str) -> Result<Arc<crate::step::St
 
 /// The key a step writes its own run's stream frames with: the run's key
 /// when its data is encrypted.
-async fn own_key(step: &crate::step::StepScope) -> Result<WriteKey, Error> {
+pub(crate) async fn own_key(step: &crate::step::StepScope) -> Result<WriteKey, Error> {
     let run = &step.invocation.run;
     let keys = Client::from_arc(step.world.clone())
         .run_keys(&run.run_id, &run.deployment_id)

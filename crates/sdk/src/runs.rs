@@ -849,6 +849,7 @@ mod tests {
                 "[]".to_owned(),
                 StartOptions::default(),
                 lineage,
+                Default::default(),
             )
             .await
             .unwrap();

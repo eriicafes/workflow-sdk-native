@@ -19,7 +19,7 @@ use workflow_native_core::protocol::world::{
 };
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
-use crate::argument_streams::ArgumentStreams;
+use crate::argument_streams::{self, ArgumentStreams, Target};
 use crate::children::{Lineage, PARENT_RUN_ID_ATTRIBUTE, ROOT_RUN_ID_ATTRIBUTE};
 use crate::client::{
     Client, Run, default_client, queue_namespace, queue_prefix, queue_prefix_for, world_failure,
@@ -154,7 +154,11 @@ impl<W: Workflow> Start<W> {
             executor::with_replay(|replay| (replay.run.run_id.clone(), replay.world.clone()))
         {
             let client = Client::from_arc(world);
-            let text = W::encode_args(&self.args)?;
+            // The handles of the run's streams name copies the start step
+            // makes, named from the run's seed.
+            let (text, streams) =
+                argument_streams::collect(Target::Child, || W::encode_args(&self.args));
+            let text = text?;
             if self.options.hook.is_some()
                 && client.world.capabilities().atomic_start_hook.is_none()
             {
@@ -162,13 +166,16 @@ impl<W: Workflow> Start<W> {
                     "workflow: StartOptions::hook: the World does not create start hooks",
                 ));
             }
-            let run_id = crate::children::start(W::NAME, text, self.options).await?;
+            let run_id =
+                crate::children::start(W::NAME, text, streams.into_children(), self.options)
+                    .await?;
             return Ok(client.run(run_id.0).with_parent(parent));
         }
         let client = self.client?;
-        // The handles of sources in the arguments claim them, for the
-        // start to pipe once its run is started.
-        let (text, streams) = crate::argument_streams::collect(|| W::encode_args(&self.args));
+        // The handles of sources and of runs' streams in the arguments
+        // claim them, for the start to pipe once its run is started.
+        let (text, streams) =
+            argument_streams::collect(Target::Run(None), || W::encode_args(&self.args));
         let run_id = client
             .start_text(W::NAME, text?, self.options, streams)
             .await?;
@@ -422,22 +429,18 @@ impl Client {
             .await
     }
 
-    /// Starts a child run of the workflow `name` for the step of `lineage`.
+    /// Starts a child run of the workflow `name` for the step of `lineage`,
+    /// copying `streams` into it once it is created.
     pub(crate) async fn start_child_text(
         &self,
         name: &str,
         text: String,
         options: StartOptions,
         lineage: Lineage,
+        streams: ArgumentStreams,
     ) -> Result<RunId, Error> {
-        self.start_text_with(
-            name,
-            text,
-            options,
-            Some(lineage),
-            ArgumentStreams::default(),
-        )
-        .await
+        self.start_text_with(name, text, options, Some(lineage), streams)
+            .await
     }
 
     async fn start_text_with(

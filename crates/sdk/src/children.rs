@@ -31,9 +31,11 @@ use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy};
 
 use crate::Error;
+use crate::argument_streams::{ArgumentStreams, ChildStream};
 use crate::builtin_steps::{BUILTIN_STEPS, schedule};
 use crate::client::{Client, RunOutcome};
 use crate::executor::{Key, Replay, encoded, text, with_replay};
+use crate::reader::Binding;
 use crate::registry::{StepEntry, StepReturn};
 use crate::start::{DeploymentId, Retention, StartHook, StartOptions};
 
@@ -97,6 +99,9 @@ struct ChildStart {
     replayed_from_run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<String>,
+    /// The streams of the parent the input's handles name copies of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    streams: Vec<ChildStream>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -111,9 +116,12 @@ struct ChildHook {
 }
 
 /// Starts a child run of the workflow `name` in a step and returns its ID.
+/// The step copies `streams`, streams of the starting run, into the child
+/// once it creates it.
 pub(crate) async fn start(
     name: &str,
     input: String,
+    streams: Vec<ChildStream>,
     options: StartOptions,
 ) -> Result<RunId, Error> {
     let hook = match options.hook {
@@ -146,6 +154,7 @@ pub(crate) async fn start(
         spec_version: options.spec_version,
         replayed_from_run_id: options.replayed_from_run_id,
         namespace: options.namespace,
+        streams,
     };
     let output = schedule(START_CHILD.name, &start).await?;
     Ok(RunId(crate::devalue::from_str(&output)?))
@@ -167,14 +176,18 @@ pub(crate) async fn wait(run_id: &RunId, child: bool) -> Result<String, Error> {
 }
 
 /// Creates a child run, with the ID its step's ID gives it, so every
-/// attempt creates the same run.
+/// attempt creates the same run. Once the run is created, it copies the
+/// parent's streams the input names into it in the background, continuing
+/// the copies an earlier attempt made.
 async fn start_child_step(input: String) -> StepReturn {
     let returned = async {
         let start: ChildStart = crate::devalue::from_str(&input)?;
         let step = crate::step::metadata()
             .ok_or_else(|| Error::new("the start step runs outside a step"))?;
-        let world =
-            crate::step::world().ok_or_else(|| Error::new("the start step runs outside a step"))?;
+        let scope =
+            crate::step::scope().ok_or_else(|| Error::new("the start step runs outside a step"))?;
+        let world = scope.world.clone();
+        let streams = ArgumentStreams::of_children(&Binding::of_step(&scope), start.streams);
         let mut options = StartOptions {
             deployment: match (start.latest, start.deployment_id) {
                 (true, _) => DeploymentId::Latest,
@@ -211,7 +224,7 @@ async fn start_child_step(input: String) -> StepReturn {
             root: step.root_run_id,
         };
         Client::from_arc(world)
-            .start_child_text(&start.workflow_name, start.input, options, lineage)
+            .start_child_text(&start.workflow_name, start.input, options, lineage, streams)
             .await
     }
     .await;
@@ -262,7 +275,23 @@ async fn wait_for_run_step(input: String) -> StepReturn {
         let run_id: String = crate::devalue::from_str(&input)?;
         let world =
             crate::step::world().ok_or_else(|| Error::new("the wait step runs outside a step"))?;
-        Client::from_arc(world).run::<()>(run_id).outcome().await
+        let outcome = Client::from_arc(world.clone())
+            .run::<()>(run_id.clone())
+            .outcome()
+            .await?;
+        // The handles of the run's streams its output holds are copied into
+        // the waiting run, as a step's return value copies them.
+        let source = Binding {
+            world,
+            run_id: RunId(run_id),
+            deployment_id: None,
+        };
+        Ok::<_, Error>(match outcome {
+            RunOutcome::Completed(text) => {
+                RunOutcome::Completed(crate::__private::step_returned_text(&text, &source)?)
+            }
+            failed => failed,
+        })
     }
     .await;
     match returned {

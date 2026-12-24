@@ -318,6 +318,19 @@ pub(crate) async fn deliver(
     }
 }
 
+/// Looks up the hook a resume of `token` reaches. A failed lookup is the
+/// resume's failure, recorded in its `hook.resume` span: a hook that is gone
+/// fails as `HookNotFoundError`.
+pub(crate) async fn target(client: &Client, token: &str) -> Result<Hook, WorldError> {
+    match lookup(client, token).await {
+        Ok(hook) => Ok(hook),
+        Err(error) => {
+            let failed = async move { Err(gone_as_not_found(error, token)) };
+            crate::telemetry::hook_resume(token, failed).await
+        }
+    }
+}
+
 /// Looks a hook up by its token.
 async fn lookup(client: &Client, token: &str) -> Result<Hook, WorldError> {
     client

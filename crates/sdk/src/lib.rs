@@ -96,6 +96,11 @@
 //! stream a step returns for others to read. A client passes a stream in a
 //! run's arguments with [`ReadableStream::from_stream`] or
 //! [`ReadableStream::from_byte_stream`], which the start pipes into the run.
+//! A [`ReadableStream`] is bound to the run whose stream it names, and
+//! [`Run::readable`] returns one of a run's stream: passed within its run it
+//! keeps its name, and passed to another run, in a start's arguments, a
+//! step's return value or a hook's payload, it names a copy of the stream
+//! in that run.
 //!
 //! # Rate limits and locks
 //!

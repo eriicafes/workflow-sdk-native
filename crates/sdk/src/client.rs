@@ -75,6 +75,14 @@ impl Client {
     /// is in flight is followed to its new owner. A hook that is gone fails
     /// as `HookNotFoundError`.
     ///
+    /// A [`ReadableStream`](crate::ReadableStream) of another run's stream
+    /// in the payload names a copy of the stream in the hook's run, and one
+    /// made with [`ReadableStream::from_stream`](crate::ReadableStream::from_stream)
+    /// a stream of the hook's run its source is piped into: the resume
+    /// waits until each is copied or piped, so until a copied stream is
+    /// closed, before it sends the payload. A handle of the hook's run keeps
+    /// naming its stream.
+    ///
     /// Resuming a hook is not deterministic, so workflow code can't call
     /// it: call it in a step.
     pub async fn resume_hook<T: Serialize + ?Sized>(
@@ -88,7 +96,29 @@ impl Client {
             )
             .into_fatal());
         }
-        let text = crate::api::encode_payload(payload)?;
+        // The payload's handles of sources and of other runs' streams name
+        // new streams of the hook's run, piped before the payload is sent,
+        // as the Workflow SDK's `resumeHook` finishes its stream uploads
+        // before it records the payload. Handles of the hook's run keep
+        // their names.
+        let hook = crate::resume::target(self, token)
+            .await
+            .map_err(world_failure)?;
+        let (text, streams) = crate::argument_streams::collect(
+            crate::argument_streams::Target::Run(Some(hook.run_id.clone())),
+            || crate::api::encode_payload(payload),
+        );
+        let text = text?;
+        if !streams.is_empty() {
+            let key = crate::resume::WriteKey::for_run(
+                self,
+                &hook.run_id,
+                &hook.resume_context.deployment_id,
+                &hook.resume_context.encryption_public_key,
+            )
+            .await?;
+            streams.pipe(&self.world, &hook.run_id, &key).await?;
+        }
         self.resume_hook_text(token, text)
             .await
             .map_err(world_failure)
@@ -244,7 +274,17 @@ impl<T: DeserializeOwned> Run<T> {
             return Ok(crate::devalue::from_str(&text)?);
         }
         match self.outcome().await? {
-            RunOutcome::Completed(text) => Ok(crate::devalue::from_str(&text)?),
+            RunOutcome::Completed(text) => {
+                // The handles the result holds name the run's streams.
+                let binding = crate::reader::Binding {
+                    world: self.world.clone(),
+                    run_id: self.id.clone(),
+                    deployment_id: None,
+                };
+                Ok(crate::reader::decoding_for(binding, || {
+                    crate::devalue::from_str(&text)
+                })?)
+            }
             RunOutcome::Failed(error) => Err(error),
         }
     }

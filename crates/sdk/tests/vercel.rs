@@ -425,6 +425,133 @@ async fn streams_in_start_arguments_are_sealed_to_the_run() {
     );
 }
 
+/// Reads the notes of a stream passed in its arguments.
+#[step]
+async fn read_notes(
+    notes: workflow::ReadableStream<String>,
+) -> Result<Vec<String>, workflow::Error> {
+    notes.reader()?.read_all().await
+}
+
+#[workflow]
+async fn reads_notes(
+    notes: workflow::ReadableStream<String>,
+) -> Result<Vec<String>, workflow::Error> {
+    read_notes(notes).await
+}
+
+/// Passes a stream of its arguments to a child that reads it.
+#[workflow]
+async fn lends_notes(
+    notes: workflow::ReadableStream<String>,
+) -> Result<Vec<String>, workflow::Error> {
+    workflow::start(reads_notes, notes).await?.result().await
+}
+
+/// Returns a handle of the stream `notes` of the run `run_id`.
+#[step]
+async fn notes_of(run_id: String) -> Result<workflow::ReadableStream<String>, workflow::Error> {
+    workflow::get_run::<()>(run_id)?.readable(workflow::ReaderOptions::namespace("notes"))
+}
+
+/// Reads another run's notes through a handle a step returned.
+#[workflow]
+async fn borrows_notes(run_id: String) -> Result<Vec<String>, workflow::Error> {
+    read_notes(notes_of(run_id).await?).await
+}
+
+impl Fake {
+    /// The streams stored for runs other than `except`.
+    fn streams_except(&self, except: &[&str]) -> Vec<((String, String), Stream)> {
+        lock(&self.state.streams)
+            .iter()
+            .filter(|((run, _), _)| !except.contains(&run.as_str()))
+            .map(|(key, stream)| (key.clone(), stream.clone()))
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copied_streams_are_sealed_to_the_run_they_are_copied_into() {
+    let fake = Fake::start().await;
+    let source = fake.client.start(approve, "r11".to_owned()).await.unwrap();
+    let notes = source.writer("notes").await.unwrap();
+    for note in ["first", "second"] {
+        notes.write_value(note).await.unwrap();
+    }
+    notes.close_stream().await.unwrap();
+    let handle = source
+        .readable::<String>(workflow::ReaderOptions::namespace("notes"))
+        .unwrap();
+    let run = fake
+        .client
+        .start(reads_notes, handle.clone())
+        .await
+        .unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), ["first", "second"]);
+    timeout(handle.piped()).await.unwrap();
+    // The copy is the started run's, sealed to its public key.
+    let copies = fake.streams_except(&[source.id()]);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    let ((copy_run, _), copy) = &copies[0];
+    assert_eq!(copy_run, run.id());
+    assert!(copy.closed);
+    assert_eq!(copy.chunks.len(), 2);
+    for chunk in &copy.chunks {
+        assert_eq!(&chunk[4..8], b"encp");
+    }
+    let source_chunks = fake.stream(source.id(), notes.name()).unwrap().chunks;
+    assert_ne!(source_chunks, copy.chunks);
+    // A step that returns a handle of the stream returns a copy in its run,
+    // sealed to it.
+    let borrower = fake
+        .client
+        .start(borrows_notes, source.id().to_owned())
+        .await
+        .unwrap();
+    assert_eq!(
+        timeout(borrower.result()).await.unwrap(),
+        ["first", "second"]
+    );
+    let borrowed = fake.streams_except(&[source.id(), run.id()]);
+    assert_eq!(borrowed.len(), 1, "{borrowed:?}");
+    assert_eq!(borrowed[0].0.0, borrower.id());
+    for chunk in &borrowed[0].1.chunks {
+        assert_eq!(&chunk[4..8], b"encp");
+    }
+    let approval = Approval {
+        approved: true,
+        by: "ada".into(),
+    };
+    timeout(async {
+        while fake
+            .client
+            .resume_hook("approval:r11", &approval)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    timeout(source.result()).await.unwrap();
+
+    // A child run workflow code starts gets its copy sealed to it.
+    let lent = workflow::ReadableStream::from_stream(futures_util::stream::iter(
+        ["third", "fourth"].map(|note| Ok::<_, workflow::Error>(note.to_owned())),
+    ));
+    let parent = fake.client.start(lends_notes, lent).await.unwrap();
+    assert_eq!(timeout(parent.result()).await.unwrap(), ["third", "fourth"]);
+    let children = fake.streams_except(&[source.id(), run.id(), borrower.id(), parent.id()]);
+    assert_eq!(children.len(), 1, "{children:?}");
+    let (_, copy) = &children[0];
+    assert!(copy.closed);
+    for chunk in &copy.chunks {
+        assert_eq!(&chunk[4..8], b"encp");
+    }
+    fake.settle().await;
+}
+
 /// A run's whole wait, bounded.
 async fn timeout<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(30), future)
@@ -858,6 +985,12 @@ async fn route(state: &State, request: HttpRequest) -> HttpResponse {
         ("PUT", ["api", "v2", "runs", run, "stream", name]) => {
             Some(write_stream(state, run, name, &request))
         }
+        ("GET", ["api", "v2", "runs", run, "streams", name, "chunks"]) => {
+            Some(read_stream(state, run, name, &request))
+        }
+        ("GET", ["api", "v2", "runs", run, "streams", name, "info"]) => {
+            Some(stream_info(state, run, name))
+        }
         ("GET", ["api", "v2", "hooks", "by-token"]) => Some(hook(state, &request).await),
         // The runs' live event feed is declined, so a delivery reads the
         // log's tail instead.
@@ -1067,6 +1200,52 @@ fn write_stream(state: &State, run: &str, name: &str, request: &HttpRequest) -> 
         }
     }
     HttpResponse::json(200, "{}".into())
+}
+
+/// A page of a stream's chunks, after the index its cursor names: every
+/// chunk written.
+fn read_stream(state: &State, run: &str, name: &str, request: &HttpRequest) -> HttpResponse {
+    let streams = lock(&state.streams);
+    let stream = streams
+        .get(&(run.to_owned(), name.to_owned()))
+        .cloned()
+        .unwrap_or_default();
+    let from: usize = request
+        .query
+        .get("cursor")
+        .and_then(|cursor| cursor.parse().ok())
+        .unwrap_or(0);
+    let data = stream.chunks[from.min(stream.chunks.len())..]
+        .iter()
+        .enumerate()
+        .map(
+            |(offset, chunk)| workflow_native_core::protocol::client::StreamChunk {
+                index: (from + offset) as u64,
+                data: chunk.clone().into(),
+            },
+        )
+        .collect();
+    let page = workflow_native_core::protocol::client::StreamChunksPage {
+        data,
+        cursor: Some(stream.chunks.len().to_string()),
+        has_more: false,
+        done: stream.closed,
+    };
+    HttpResponse::cbor(&Value::serialized(&page).unwrap())
+}
+
+/// A stream's last index and whether it is closed.
+fn stream_info(state: &State, run: &str, name: &str) -> HttpResponse {
+    let streams = lock(&state.streams);
+    let stream = streams
+        .get(&(run.to_owned(), name.to_owned()))
+        .cloned()
+        .unwrap_or_default();
+    let info = workflow_native_core::protocol::client::StreamInfo {
+        tail_index: stream.chunks.len() as i64 - 1,
+        done: stream.closed,
+    };
+    HttpResponse::cbor(&Value::serialized(&info).unwrap())
 }
 
 fn send(state: &State, topic: &str, request: &HttpRequest) -> HttpResponse {

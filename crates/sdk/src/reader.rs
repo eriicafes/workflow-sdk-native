@@ -2,8 +2,9 @@
 //! step's run, and of the [`ReadableStream`] handles steps and workflow
 //! code pass around.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::de::DeserializeOwned;
@@ -199,7 +200,8 @@ pub async fn readable_stream<T>() -> Result<(StreamWriter, ReadableStream<T>), E
     let writer = open_writer(step.world.clone(), run.run_id.clone(), name.clone(), key).await?;
     writer.end_stream_on_return();
     crate::stream::register(&step, &writer);
-    Ok((writer, ReadableStream::named(name)))
+    let binding = Binding::of_step(&step);
+    Ok((writer, ReadableStream::named(name).bound_to(binding)))
 }
 
 impl<T> Run<T> {
@@ -232,6 +234,87 @@ impl<T> Run<T> {
         refuse_in_workflow("Run::reader_of")?;
         Ok(stream.reader_in(self.world.clone(), self.id.clone(), None))
     }
+
+    /// Returns a [`ReadableStream`] handle of a stream of the run, as the
+    /// Workflow SDK's `run.getReadable({ namespace, startIndex })` returns
+    /// one: the run's default stream, or the stream
+    /// [`options.namespace`](ReaderOptions::namespace), from
+    /// [`options.start_index`](ReaderOptions::start_index).
+    ///
+    /// The handle is bound to the run: [`ReadableStream::reader`] reads it,
+    /// and passed to a [`start`](crate::start()) it is copied into the run
+    /// the start creates, from its start index, until the stream is closed.
+    /// It fails in workflow code.
+    pub fn readable<V>(&self, options: ReaderOptions) -> Result<ReadableStream<V>, Error> {
+        refuse_in_workflow("Run::readable")?;
+        let mut stream = ReadableStream::named(user_stream_name(&self.id, &options.namespace));
+        stream.start_index = (options.start_index != 0).then_some(options.start_index);
+        Ok(stream.bound_to(Binding {
+            world: self.world.clone(),
+            run_id: self.id.clone(),
+            deployment_id: None,
+        }))
+    }
+}
+
+/// The run a [`ReadableStream`] handle's stream belongs to: the run whose
+/// step, workflow code or result decoded it.
+#[derive(Clone)]
+pub(crate) struct Binding {
+    pub(crate) world: Arc<dyn World>,
+    pub(crate) run_id: RunId,
+    /// The run's deployment, when known, to read its key with.
+    pub(crate) deployment_id: Option<String>,
+}
+
+impl Binding {
+    /// The run of a step.
+    pub(crate) fn of_step(step: &crate::step::StepScope) -> Self {
+        let run = &step.invocation.run;
+        Binding {
+            world: step.world.clone(),
+            run_id: run.run_id.clone(),
+            deployment_id: Some(run.deployment_id.clone()).filter(|id| !id.is_empty()),
+        }
+    }
+
+    /// The run a handle decoded now belongs to: the run whose value
+    /// [`decoding_for`] decodes, else the running step's run, else the run
+    /// of the workflow code.
+    fn current() -> Option<Self> {
+        if let Some(binding) = DECODING.with(|decoding| decoding.borrow().clone()) {
+            return Some(binding);
+        }
+        if let Some(step) = crate::step::scope() {
+            return Some(Binding::of_step(&step));
+        }
+        executor::with_replay(|replay| Binding {
+            world: replay.world.clone(),
+            run_id: replay.run.run_id.clone(),
+            deployment_id: Some(replay.run.deployment_id.clone()).filter(|id| !id.is_empty()),
+        })
+    }
+}
+
+/// A handle's binding, which its clones share: its run, and the copy of
+/// its stream the latest start it was passed to makes.
+pub(crate) struct Bound {
+    pub(crate) run: Binding,
+    pub(crate) copied: Mutex<Option<Arc<Pipe>>>,
+}
+
+thread_local! {
+    /// The run whose value is being decoded, which the handles decoded
+    /// belong to.
+    static DECODING: RefCell<Option<Binding>> = const { RefCell::new(None) };
+}
+
+/// Runs `decode`, binding the handles it decodes to the run of `binding`.
+pub(crate) fn decoding_for<R>(binding: Binding, decode: impl FnOnce() -> R) -> R {
+    let outer = DECODING.with(|decoding| decoding.replace(Some(binding)));
+    let decoded = decode();
+    DECODING.with(|decoding| decoding.replace(outer));
+    decoded
 }
 
 fn refuse_in_workflow(what: &str) -> Result<(), Error> {
@@ -558,12 +641,22 @@ impl<T: DeserializeOwned> StreamReader<T> {
 
 /// Reports whether a chunk of payload frames holds an encrypted one.
 fn encrypted(data: &[u8]) -> Result<bool, Error> {
-    Ok(split_frames(data)?.into_iter().any(|payload| {
-        matches!(
-            envelope::outer_prefix(payload),
-            Some(b"encr") | Some(b"encp")
-        )
-    }))
+    Ok(split_frames(data)?.into_iter().any(encrypted_payload))
+}
+
+/// Reports whether a payload is encrypted.
+pub(crate) fn encrypted_payload(payload: &[u8]) -> bool {
+    matches!(
+        envelope::outer_prefix(payload),
+        Some(b"encr") | Some(b"encp")
+    )
+}
+
+/// The devalue text a stream's payload holds, opened with `keys`.
+pub(crate) fn open_payload(payload: &[u8], keys: Option<&RunKeys>) -> Result<String, Error> {
+    let text = envelope::open(payload, keys)
+        .map_err(|error| Error::new(format!("open a stream chunk: {error}")))?;
+    String::from_utf8(text).map_err(|_| Error::new("a stream chunk is not UTF-8 devalue text"))
 }
 
 /// The values one stored chunk of a stream framed as `framing` holds,
@@ -578,20 +671,14 @@ fn decode_chunk<T: DeserializeOwned>(
         Framing::FramedBytes => split_frames(data)?.into_iter().map(bytes_value).collect(),
         Framing::Values => split_frames(data)?
             .into_iter()
-            .map(|payload| {
-                let text = envelope::open(payload, keys)
-                    .map_err(|error| Error::new(format!("open a stream chunk: {error}")))?;
-                let text = std::str::from_utf8(&text)
-                    .map_err(|_| Error::new("a stream chunk is not UTF-8 devalue text"))?;
-                Ok(crate::devalue::from_str(text)?)
-            })
+            .map(|payload| Ok(crate::devalue::from_str(&open_payload(payload, keys)?)?))
             .collect(),
     }
 }
 
 /// Reads the keys of run `run_id`, reading the run for its deployment when
 /// it isn't known.
-async fn lookup_keys(
+pub(crate) async fn lookup_keys(
     world: &Arc<dyn World>,
     run_id: &RunId,
     deployment_id: Option<&str>,
@@ -689,8 +776,35 @@ fn bytes_value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
 /// A step makes one with [`readable_stream`](crate::step::readable_stream)
 /// and returns it, and workflow code passes it on to other steps, which
 /// read it with [`reader`](Self::reader), or returns it, for a client to
-/// read with [`Run::reader_of`]. It reads the stream of the run that holds
-/// it. `T` is the type its values are decoded into.
+/// read with [`reader`](Self::reader) or [`Run::reader_of`]. A client gets
+/// one of a run's stream with [`Run::readable`]. `T` is the type its values
+/// are decoded into.
+///
+/// A handle is bound to the run whose stream it names: the run of the step
+/// or workflow code that decoded it, or the run whose result
+/// [`Run::result`] decoded. Passed within its run, between workflow code
+/// and steps, it keeps naming the run's stream. Passed to another run, as
+/// the Workflow SDK passes a `ReadableStream`, it names a copy of the
+/// stream in that run, from the handle's start index, which is written
+/// until the stream is closed:
+///
+/// - in the arguments of a [`start`](crate::start()), from a client, a
+///   step or workflow code, the copy is a new stream of the run started,
+///   written once the run is created, and, with a hook, admitted;
+/// - in a step's return value, a handle of another run's stream is copied
+///   into the step's run in the background, the step's completion not
+///   waiting for it, each attempt into a fresh stream, as are the handles
+///   of a run's result a workflow waits for;
+/// - in a hook's payload, it is copied into the hook's run, and the resume
+///   waits until the copy is written and closed before it sends the
+///   payload.
+///
+/// The values copied are sealed to the run they are copied into, and the
+/// handles they hold of the stream's run are copied too. A handle that is
+/// not bound to a run, such as one decoded outside a run with
+/// [`devalue::from_str`](crate::devalue::from_str), can't be passed to
+/// another run. [`piped`](Self::piped) waits for the copy the latest start
+/// made.
 ///
 /// A handle a JavaScript step made of a body in memory (`bodyInit`), such
 /// as a `Response`'s, reads that body as one chunk.
@@ -702,6 +816,8 @@ pub struct ReadableStream<T = Value> {
     body_init: Option<Value>,
     /// The source a start pipes into the stream, for a handle made of one.
     pipe: Option<Arc<Pipe>>,
+    /// The run whose stream the handle names.
+    bound: Option<Arc<Bound>>,
     _value: Marker<T>,
 }
 
@@ -715,8 +831,28 @@ impl<T> ReadableStream<T> {
             framing: None,
             body_init: None,
             pipe: None,
+            bound: None,
             _value: Marker::default(),
         }
+    }
+
+    /// The handle bound to the run of `binding`.
+    pub(crate) fn bound_to(mut self, binding: Binding) -> Self {
+        self.bound = Some(Arc::new(Bound {
+            run: binding,
+            copied: Mutex::new(None),
+        }));
+        self
+    }
+
+    /// The handle's binding.
+    pub(crate) fn binding(&self) -> Option<&Arc<Bound>> {
+        self.bound.as_ref()
+    }
+
+    /// The index of the chunk the handle starts at.
+    pub(crate) fn start_index(&self) -> i64 {
+        self.start_index.unwrap_or(0)
     }
 
     /// A handle of a new stream that a start pipes `pipe`'s source into: a
@@ -729,6 +865,7 @@ impl<T> ReadableStream<T> {
             framing: framing.map(str::to_owned),
             body_init: None,
             pipe: Some(pipe),
+            bound: None,
             _value: Marker::default(),
         }
     }
@@ -758,12 +895,24 @@ impl<T> ReadableStream<T> {
             framing: self.framing,
             body_init: self.body_init,
             pipe: self.pipe,
+            bound: self.bound,
             _value: Marker::default(),
         }
     }
 
-    /// Returns a reader of the stream, in a step of the run that holds it.
+    /// Returns a reader of the stream: of the run the handle is bound to,
+    /// or, for one that is not bound, of the running step's run. It fails
+    /// in workflow code.
     pub fn reader(&self) -> Result<StreamReader<T>, Error> {
+        if let Some(bound) = &self.bound {
+            refuse_in_workflow("ReadableStream::reader")?;
+            let run = &bound.run;
+            return Ok(self.reader_in(
+                run.world.clone(),
+                run.run_id.clone(),
+                run.deployment_id.clone(),
+            ));
+        }
         let step = step_scope("ReadableStream::reader", "read streams")?;
         let run = &step.invocation.run;
         Ok(self.reader_in(
@@ -821,6 +970,17 @@ impl<T> ReadableStream<T> {
     }
 }
 
+impl<T> ReadableStream<T> {
+    /// The handle bound to the run it is decoded in, when it names a
+    /// stream.
+    fn bound_to_current(self) -> Self {
+        match Binding::current() {
+            Some(binding) if self.name.is_some() => self.bound_to(binding),
+            _ => self,
+        }
+    }
+}
+
 /// The bytes of a `bodyInit`: a string's UTF-8, or a byte array's bytes.
 fn body_bytes(body: Option<&Value>) -> Vec<u8> {
     let Some(body) = body else {
@@ -843,6 +1003,7 @@ impl<T> Clone for ReadableStream<T> {
             framing: self.framing.clone(),
             body_init: self.body_init.clone(),
             pipe: self.pipe.clone(),
+            bound: self.bound.clone(),
             _value: Marker::default(),
         }
     }
@@ -857,6 +1018,10 @@ impl<T> std::fmt::Debug for ReadableStream<T> {
             .field("framing", &self.framing)
             .field("body_init", &self.body_init)
             .field("piped", &self.pipe.is_some())
+            .field(
+                "run_id",
+                &self.bound.as_ref().map(|bound| &bound.run.run_id.0),
+            )
             .finish()
     }
 }
@@ -889,16 +1054,22 @@ struct ReadableWire {
 
 impl<T> Serialize for ReadableStream<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let (Some(pipe), Some(name)) = (&self.pipe, &self.name) {
-            crate::argument_streams::claim(name, pipe).map_err(serde::ser::Error::custom)?;
-        }
-        let wire = ReadableWire {
+        let mut wire = ReadableWire {
             name: self.name.clone(),
             kind: self.kind.clone(),
             start_index: self.start_index,
             framing: self.framing.clone(),
             body_init: self.body_init.clone(),
         };
+        if let (Some(pipe), Some(name)) = (&self.pipe, &self.name) {
+            crate::argument_streams::claim(name, pipe).map_err(serde::ser::Error::custom)?;
+        } else if let Some(copy) =
+            crate::argument_streams::copy(self).map_err(serde::ser::Error::custom)?
+        {
+            // A copy starts at the handle's start index.
+            wire.name = Some(copy);
+            wire.start_index = None;
+        }
         serializer.serialize_newtype_struct("$workflow::devalue::ReadableStream", &wire)
     }
 }
@@ -918,8 +1089,10 @@ impl<'de, T> Deserialize<'de> for ReadableStream<T> {
             framing: wire.framing,
             body_init: wire.body_init,
             pipe: None,
+            bound: None,
             _value: Marker::default(),
-        })
+        }
+        .bound_to_current())
     }
 }
 
