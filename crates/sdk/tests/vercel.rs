@@ -327,6 +327,50 @@ async fn resumes_are_sealed_to_the_runs_public_key() {
     fake.check();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_writers_outside_a_run_seal_their_frames() {
+    let fake = Fake::start().await;
+    let run = fake.client.start(approve, "r9".to_owned()).await.unwrap();
+    let notes = run.writer("notes").await.unwrap();
+    for note in ["first", "second"] {
+        notes.write_value(note).await.unwrap();
+    }
+    notes.close_stream().await.unwrap();
+    // The frames are sealed to the run's public key.
+    let stream = fake
+        .stream(run.id(), notes.name())
+        .expect("the stream is stored");
+    assert!(stream.closed);
+    for chunk in &stream.chunks {
+        assert_eq!(&chunk[4..8], b"encp");
+    }
+    let approval = Approval {
+        approved: true,
+        by: "ada".into(),
+    };
+    timeout(async {
+        while fake
+            .client
+            .resume_hook("approval:r9", &approval)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    timeout(run.result()).await.unwrap();
+    fake.settle().await;
+    // The fake serves no stream sockets, so the writer wrote over HTTP.
+    let problems = lock(&fake.state.problems);
+    assert!(
+        problems
+            .iter()
+            .all(|problem| problem.starts_with("unexpected GET /api/websockets/")),
+        "{problems:#?}"
+    );
+}
+
 /// A run's whole wait, bounded.
 async fn timeout<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(30), future)

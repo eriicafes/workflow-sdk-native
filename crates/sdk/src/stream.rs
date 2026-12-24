@@ -1,20 +1,27 @@
-//! Stream writers of step code.
+//! Stream writers: of step code, of a [`Run`] from outside it, and of the
+//! [`WritableStream`] handles workflow code passes to its steps.
 
 use std::collections::VecDeque;
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde::Serialize;
-use workflow_native_core::envelope::{Compression, Encryption, RunKeys};
+use serde::{Deserialize, Serialize};
+use workflow_native_core::envelope::Compression;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::world::WorldError;
+use workflow_native_core::protocol::world::{RunsGetInput, WorldError};
 
-use crate::Error;
-use crate::client::{Client, wrap_compressed};
-use crate::worlds::{StreamWriteSession, StreamsCreateWriteSessionInput, create_write_session};
+use crate::client::{Client, Run, wrap_compressed};
+use crate::resume::{WriteKey, decode_public_key};
+use crate::telemetry::{SpanValue, stream_span};
+use crate::worlds::{
+    StreamWriteSession, StreamsCreateWriteSessionInput, World, create_write_session,
+};
+use crate::{Error, executor};
 
 /// How many bytes a writer buffers before a write waits.
 const BUFFER_BYTES: usize = 1 << 20;
@@ -35,39 +42,39 @@ const STORE_TIMEOUT: Duration = Duration::from_secs(60);
 /// closed if it is still open, before the step's result is recorded, so a
 /// completed step's chunks are stored; a failed store fails the attempt.
 pub async fn writer(name: &str) -> Result<StreamWriter, Error> {
-    let Some(step) = crate::step::scope() else {
-        if crate::executor::in_workflow() {
-            return Err(Error::new(
-                "workflow::step::writer is called in workflow code; write streams from a step",
-            ));
-        }
-        return Err(Error::new("workflow::step::writer is called outside a run"));
-    };
+    let step = step_scope("workflow::step::writer", "write streams")?;
     let run = &step.invocation.run;
-    let keys = Client::from_arc(step.world.clone())
-        .run_keys(&run.run_id, &run.deployment_id)
-        .await?;
-    let input = StreamsCreateWriteSessionInput {
-        run_id: run.run_id.clone(),
-        name: user_stream_name(&run.run_id, name),
-        writer_id: format!("wrtr_{}", crate::client::ulid()),
-    };
-    let session = create_write_session(step.world.clone(), input)
-        .await
-        .map_err(crate::client::world_failure)?;
-    let writer = StreamWriter {
-        inner: Arc::new(Inner {
-            keys,
-            session: tokio::sync::Mutex::new(session),
-            state: Mutex::new(State::default()),
-            changed: tokio::sync::Notify::new(),
-        }),
-    };
-    step.writers
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push(writer.clone());
+    let key = own_key(&step).await?;
+    let writer = open_writer(
+        step.world.clone(),
+        run.run_id.clone(),
+        user_stream_name(&run.run_id, name),
+        key,
+    )
+    .await?;
+    register(&step, &writer);
     Ok(writer)
+}
+
+/// Returns a [`WritableStream`] handle of a stream of the current run: its
+/// default stream when `namespace` is empty, and otherwise the stream
+/// `namespace`, as the Workflow SDK's `getWritable({ namespace })` names
+/// it in workflow code.
+///
+/// Workflow code can't write streams, since it replays; it passes the
+/// handle to a step, which writes it with [`WritableStream::writer`], or
+/// to a run it starts, whose steps write the stream of this run. It works
+/// in step code too. Outside a run it fails.
+pub fn writable(namespace: &str) -> Result<WritableStream, Error> {
+    let run = executor::with_replay(|replay| replay.run.clone())
+        .or_else(|| crate::step::scope().map(|step| step.invocation.run.clone()))
+        .ok_or_else(|| Error::new("workflow::writable is called outside a run"))?;
+    Ok(WritableStream {
+        name: user_stream_name(&run.run_id, namespace),
+        run_id: Some(run.run_id.0),
+        deployment_id: (!run.deployment_id.is_empty()).then_some(run.deployment_id),
+        encryption_public_key: None,
+    })
 }
 
 /// The stored name of a run's user stream `name`, as the Workflow SDK
@@ -80,6 +87,290 @@ pub(crate) fn user_stream_name(run_id: &RunId, name: &str) -> String {
     } else {
         format!("{stored}_{}", URL_SAFE_NO_PAD.encode(name))
     }
+}
+
+/// The running step, or the error of `what` called elsewhere.
+pub(crate) fn step_scope(what: &str, action: &str) -> Result<Arc<crate::step::StepScope>, Error> {
+    if let Some(step) = crate::step::scope() {
+        return Ok(step);
+    }
+    if executor::in_workflow() {
+        return Err(Error::new(format!(
+            "{what} is called in workflow code; {action} from a step"
+        )));
+    }
+    Err(Error::new(format!("{what} is called outside a run")))
+}
+
+/// The key a step writes its own run's stream frames with: the run's key
+/// when its data is encrypted.
+async fn own_key(step: &crate::step::StepScope) -> Result<WriteKey, Error> {
+    let run = &step.invocation.run;
+    let keys = Client::from_arc(step.world.clone())
+        .run_keys(&run.run_id, &run.deployment_id)
+        .await?;
+    Ok(keys.map_or(WriteKey::None, WriteKey::Run))
+}
+
+/// Returns the key a writer outside run `run_id` writes its stream frames
+/// with, as go-workflow's `outsideStreamFrame` and the Workflow SDK's
+/// forwarded writables choose it: sealed to the run's public key, encrypted
+/// with its key when it published none, or none when it has no key. A
+/// public key given is used without reading the run. A lookup that fails
+/// for good fails with a fatal `EncryptionKeyLookupError`.
+pub(crate) async fn outside_key(
+    world: &Arc<dyn World>,
+    run_id: &RunId,
+    deployment_id: Option<&str>,
+    public_key: Option<&str>,
+) -> Result<WriteKey, Error> {
+    if let Some(key) = public_key.and_then(decode_public_key) {
+        return Ok(WriteKey::Sealed(key));
+    }
+    let lookup_failed = |error: Error| {
+        crate::fatal(
+            Error::named(
+                "EncryptionKeyLookupError",
+                format!("the encryption key of run {run_id} can't be resolved"),
+            )
+            .with_cause(error),
+        )
+    };
+    let input = RunsGetInput {
+        run_id: run_id.clone(),
+    };
+    let run = match world.runs().get(input).await {
+        Ok(run) => run,
+        Err(error) if crate::runs::retryable(&error) => {
+            return Err(crate::client::world_failure(error));
+        }
+        Err(error) => return Err(lookup_failed(crate::client::world_failure(error))),
+    };
+    let deployment_id = deployment_id
+        .filter(|id| !id.is_empty())
+        .unwrap_or(&run.deployment_id);
+    let client = Client::from_arc(world.clone());
+    WriteKey::for_run(&client, run_id, deployment_id, &run.encryption_public_key).await
+}
+
+/// Opens a writer of the stream `name` of run `run_id`.
+pub(crate) async fn open_writer(
+    world: Arc<dyn World>,
+    run_id: RunId,
+    name: String,
+    key: WriteKey,
+) -> Result<StreamWriter, Error> {
+    let input = StreamsCreateWriteSessionInput {
+        run_id: run_id.clone(),
+        name: name.clone(),
+        writer_id: format!("wrtr_{}", crate::client::ulid()),
+    };
+    let session = create_write_session(world, input)
+        .await
+        .map_err(crate::client::world_failure)?;
+    Ok(StreamWriter {
+        inner: Arc::new(Inner {
+            key,
+            run_id,
+            name,
+            session: tokio::sync::Mutex::new(session),
+            state: Mutex::new(State::default()),
+            changed: tokio::sync::Notify::new(),
+            ends_stream: AtomicBool::new(false),
+        }),
+    })
+}
+
+/// Has the running step close `writer` when it returns.
+pub(crate) fn register(step: &crate::step::StepScope, writer: &StreamWriter) {
+    step.writers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(writer.clone());
+}
+
+impl<T> Run<T> {
+    /// Returns a writer of a stream of the run from outside it, as the
+    /// Workflow SDK's `run.getWritable({ namespace })` and go-workflow's
+    /// `Run.Writer` do: the run's default stream when `namespace` is empty,
+    /// and otherwise the stream `namespace`.
+    ///
+    /// The run must exist. Its frames are sealed to the run's public key,
+    /// so the writer needs no access to the run's key; a run that publishes
+    /// none has them encrypted with its key, or written plain when it has
+    /// no key. A lookup that fails for good, such as for a run that does
+    /// not exist, fails with a fatal `EncryptionKeyLookupError`.
+    ///
+    /// Writers of a stream do not wait for each other. Outside a step,
+    /// nothing closes the writer: call [`close`](StreamWriter::close) to
+    /// leave the stream open for other writers, or
+    /// [`close_stream`](StreamWriter::close_stream) to end it. In a step,
+    /// the writer is closed when the step returns. It fails in workflow
+    /// code.
+    pub async fn writer(&self, namespace: &str) -> Result<StreamWriter, Error> {
+        if executor::in_workflow() {
+            return Err(Error::new(
+                "Run::writer is called in workflow code; write streams from a step",
+            ));
+        }
+        let key = outside_key(&self.world, &self.id, None, None).await?;
+        let name = user_stream_name(&self.id, namespace);
+        let writer = open_writer(self.world.clone(), self.id.clone(), name, key).await?;
+        if let Some(step) = crate::step::scope() {
+            register(&step, &writer);
+        }
+        Ok(writer)
+    }
+
+    /// Returns a [`WritableStream`] handle of a stream of the run, which a
+    /// step writes with [`WritableStream::writer`]: the run's default
+    /// stream when `namespace` is empty, and otherwise the stream
+    /// `namespace`. The handle carries the run's ID, deployment and public
+    /// key, so it can be passed to the steps of another run, such as one
+    /// this code starts, whose writes land on this run's stream sealed to
+    /// its public key. It reads the run, and fails in workflow code.
+    pub async fn writable(&self, namespace: &str) -> Result<WritableStream, Error> {
+        if executor::in_workflow() {
+            return Err(Error::new(
+                "Run::writable is called in workflow code; call workflow::writable",
+            ));
+        }
+        let input = RunsGetInput {
+            run_id: self.id.clone(),
+        };
+        let run = self
+            .world
+            .runs()
+            .get(input)
+            .await
+            .map_err(crate::client::world_failure)?;
+        Ok(WritableStream {
+            name: user_stream_name(&self.id, namespace),
+            run_id: Some(self.id.0.clone()),
+            deployment_id: (!run.deployment_id.is_empty()).then_some(run.deployment_id),
+            encryption_public_key: (!run.encryption_public_key.is_empty())
+                .then_some(run.encryption_public_key),
+        })
+    }
+}
+
+/// A handle of a run's stream that steps write, as the Workflow SDK's
+/// `WritableStream` passes between workflow code and steps: it holds the
+/// stream's name and the run that owns it, and serializes as the SDK's
+/// `WritableStream` value, so JavaScript steps write it too.
+///
+/// Get one with [`writable`] in workflow code or [`Run::writable`]
+/// elsewhere, pass it to a step, and write it there with
+/// [`writer`](Self::writer).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WritableStream {
+    name: String,
+    run_id: Option<String>,
+    deployment_id: Option<String>,
+    encryption_public_key: Option<String>,
+}
+
+impl WritableStream {
+    /// The stream's stored name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The run that owns the stream, or `None` for the run of the step
+    /// that writes it.
+    pub fn run_id(&self) -> Option<&str> {
+        self.run_id.as_deref()
+    }
+
+    /// Returns a writer of the stream, in a step. When the stream is the
+    /// step's own run's, its frames are encrypted as the run's own are;
+    /// when another run owns it, they are sealed to that run's public key,
+    /// as [`Run::writer`] seals them. The writer is closed when the step
+    /// returns, leaving the stream open; call
+    /// [`close_stream`](StreamWriter::close_stream) to end it.
+    pub async fn writer(&self) -> Result<StreamWriter, Error> {
+        let step = step_scope("WritableStream::writer", "write streams")?;
+        let own = &step.invocation.run.run_id;
+        let target = self
+            .run_id
+            .as_ref()
+            .map_or_else(|| own.clone(), |id| RunId(id.clone()));
+        let key = if &target == own {
+            own_key(&step).await?
+        } else {
+            outside_key(
+                &step.world,
+                &target,
+                self.deployment_id.as_deref(),
+                self.encryption_public_key.as_deref(),
+            )
+            .await?
+        };
+        let writer = open_writer(step.world.clone(), target, self.name.clone(), key).await?;
+        register(&step, &writer);
+        Ok(writer)
+    }
+}
+
+/// The Workflow SDK's `WritableStream` value.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WritableWire {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deployment_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    encryption_public_key: Option<String>,
+}
+
+impl Serialize for WritableStream {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let wire = WritableWire {
+            name: self.name.clone(),
+            run_id: self.run_id.clone(),
+            deployment_id: self.deployment_id.clone(),
+            encryption_public_key: self.encryption_public_key.clone(),
+        };
+        serializer.serialize_newtype_struct("$workflow::devalue::WritableStream", &wire)
+    }
+}
+
+impl<'de> Deserialize<'de> for WritableStream {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire: WritableWire = reduced(deserializer, "WritableStream")?;
+        if wire.name.is_empty() {
+            return Err(serde::de::Error::custom("a WritableStream without a name"));
+        }
+        Ok(WritableStream {
+            name: wire.name,
+            run_id: wire.run_id,
+            deployment_id: wire.deployment_id,
+            encryption_public_key: wire.encryption_public_key,
+        })
+    }
+}
+
+/// Reads the value a reduced `tag` value was reduced to, or the value
+/// itself when it is not reduced.
+pub(crate) fn reduced<'de, D, T>(deserializer: D, tag: &str) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    use crate::devalue::Value;
+    let value = Value::deserialize(deserializer)?;
+    let value = match value.as_typed() {
+        Some((name, inner)) if name == tag => inner.clone(),
+        Some((name, _)) => {
+            return Err(serde::de::Error::custom(format!(
+                "a {name} where a {tag} is expected"
+            )));
+        }
+        None => value,
+    };
+    crate::devalue::from_value(value).map_err(serde::de::Error::custom)
 }
 
 /// Writes a run's stream. Writers of a stream do not wait for each other:
@@ -97,16 +388,21 @@ pub struct StreamWriter {
 }
 
 struct Inner {
-    keys: Option<RunKeys>,
+    key: WriteKey,
+    run_id: RunId,
+    name: String,
     session: tokio::sync::Mutex<Box<dyn StreamWriteSession>>,
     state: Mutex<State>,
     /// Notified when a store ends or fails.
     changed: tokio::sync::Notify,
+    /// Set for a writer that closes its stream when its step returns.
+    ends_stream: AtomicBool,
 }
 
 #[derive(Default)]
 struct State {
-    pending: VecDeque<Vec<u8>>,
+    /// The buffered chunks, each with when it was buffered.
+    pending: VecDeque<(Vec<u8>, SystemTime)>,
     pending_bytes: usize,
     storing: bool,
     error: Option<String>,
@@ -125,13 +421,9 @@ impl StreamWriter {
     /// full.
     pub async fn write_value<T: Serialize + ?Sized>(&self, value: &T) -> Result<(), Error> {
         let text = crate::devalue::to_string(value)?;
-        let encryption = self
-            .inner
-            .keys
-            .as_ref()
-            .map_or(Encryption::None, Encryption::Run);
         // Stream frames are never compressed.
-        let Payload(payload) = wrap_compressed(&text, Compression::None, encryption);
+        let Payload(payload) =
+            wrap_compressed(&text, Compression::None, self.inner.key.encryption());
         let mut frame = Vec::with_capacity(4 + payload.len());
         frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
         frame.extend_from_slice(&payload);
@@ -144,7 +436,7 @@ impl StreamWriter {
                 return Err(Error::new(error.clone()));
             }
             state.pending_bytes += frame.len();
-            state.pending.push_back(frame);
+            state.pending.push_back((frame, SystemTime::now()));
             if !state.storing {
                 state.storing = true;
                 tokio::spawn(store(self.inner.clone()));
@@ -171,6 +463,17 @@ impl StreamWriter {
         self.finish(true).await
     }
 
+    /// The stored name of the stream the writer writes.
+    pub fn name(&self) -> &str {
+        &self.inner.name
+    }
+
+    /// Has the writer close its stream, not only itself, when the step that
+    /// opened it returns.
+    pub(crate) fn end_stream_on_return(&self) {
+        self.inner.ends_stream.store(true, Ordering::Relaxed);
+    }
+
     async fn finish(&self, close_stream: bool) -> Result<(), Error> {
         if self.inner.state().closed {
             return Ok(());
@@ -189,7 +492,27 @@ impl StreamWriter {
                 let _ = timed(session.dispose()).await;
                 return Err(error);
             }
-            Ok(()) if close_stream => timed(session.close()).await,
+            Ok(()) if close_stream => {
+                let started = SystemTime::now();
+                let clock = Instant::now();
+                let closed = timed(session.close()).await;
+                if closed.is_ok() {
+                    stream_span(
+                        "workflow.stream.close",
+                        started,
+                        &self.inner.run_id.0,
+                        &self.inner.name,
+                        &[
+                            ("workflow.stream.operation", SpanValue::Text("close")),
+                            (
+                                "workflow.stream.close.rpc_ms",
+                                SpanValue::Int(clock.elapsed().as_millis() as i64),
+                            ),
+                        ],
+                    );
+                }
+                closed
+            }
             Ok(()) => timed(session.release()).await,
         };
         ended.map_err(crate::client::world_failure)
@@ -223,23 +546,58 @@ impl Inner {
     }
 }
 
-/// Stores buffered chunks until none remain or a store fails.
+/// Stores buffered chunks until none remain or a store fails, recording a
+/// `workflow.stream.flush` span for each store.
 async fn store(inner: Arc<Inner>) {
     loop {
-        let chunks: Vec<Vec<u8>> = {
+        let (chunks, buffered): (Vec<Vec<u8>>, SystemTime) = {
             let mut state = inner.state();
             if state.pending.is_empty() || state.error.is_some() {
                 state.storing = false;
                 break;
             }
             let count = state.pending.len().min(CHUNKS_PER_STORE);
-            state.pending.drain(..count).collect()
+            let buffered = state.pending[0].1;
+            let chunks = state
+                .pending
+                .drain(..count)
+                .map(|(chunk, _)| chunk)
+                .collect();
+            (chunks, buffered)
         };
+        let count = chunks.len();
         let bytes: usize = chunks.iter().map(Vec::len).sum();
+        let dispatched = SystemTime::now();
+        let clock = Instant::now();
         let stored = {
             let mut session = inner.session.lock().await;
             timed(session.write(chunks.into_iter().map(Payload::from).collect())).await
         };
+        if stored.is_ok() {
+            let dwell = dispatched
+                .duration_since(buffered)
+                .unwrap_or_default()
+                .as_millis() as i64;
+            stream_span(
+                "workflow.stream.flush",
+                buffered,
+                &inner.run_id.0,
+                &inner.name,
+                &[
+                    ("workflow.stream.operation", SpanValue::Text("flush")),
+                    (
+                        "workflow.stream.flush.buffer_dwell_ms",
+                        SpanValue::Int(dwell),
+                    ),
+                    ("workflow.stream.flush.chunks", SpanValue::Int(count as i64)),
+                    ("workflow.stream.flush.bytes", SpanValue::Int(bytes as i64)),
+                    (
+                        "workflow.stream.write.chunk_rtt",
+                        SpanValue::Int(clock.elapsed().as_millis() as i64),
+                    ),
+                ],
+            );
+        }
         {
             let mut state = inner.state();
             state.pending_bytes -= bytes;
@@ -277,13 +635,23 @@ impl Serialize for Bytes {
     }
 }
 
-/// Closes the writers a step opened that are still open, once it returns.
+/// Closes the writers a step opened that are still open, once it returns:
+/// the streams of those that end their stream on return, and otherwise
+/// only the writers.
 pub(crate) async fn close_all(writers: Vec<StreamWriter>) -> Result<(), Error> {
     let mut first = None;
     for writer in writers {
-        if let Err(error) = writer.close().await {
+        let closed = if writer.inner.ends_stream.load(Ordering::Relaxed) {
+            writer.close_stream().await
+        } else {
+            writer.close().await
+        };
+        if let Err(error) = closed {
             first.get_or_insert(error);
         }
     }
     first.map_or(Ok(()), Err)
 }
+
+/// A marker that keeps `T` in a handle without owning one.
+pub(crate) type Marker<T> = PhantomData<fn() -> T>;

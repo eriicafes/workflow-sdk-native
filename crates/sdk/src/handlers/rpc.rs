@@ -7,15 +7,12 @@ use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use std::time::Duration;
 use workflow_native_core::protocol::SPEC_VERSION;
-use workflow_native_core::protocol::client::{
-    ClientCall, ClientResult, StreamChunksPage, StreamsGetChunksInput,
-};
+use workflow_native_core::protocol::client::{ClientCall, ClientResult, StreamsGetChunksInput};
 use workflow_native_core::protocol::entities::{self, Hook};
 use workflow_native_core::protocol::event::RunCreatedData;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{QueueBatchInput, QueueInput};
-use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{EventsCreateOptions, Spec};
 
 use super::usage;
@@ -36,9 +33,6 @@ use crate::worlds::{
 /// The longest a request is held for `runs.waitForTerminalStatus` or
 /// `streams.getChunks`.
 pub(crate) const MAX_WAIT: Duration = Duration::from_secs(30);
-
-/// How often a wait reads again when the World answers at once.
-pub(crate) const POLL: Duration = Duration::from_millis(100);
 
 /// The largest RPC request body.
 pub(crate) const MAX_BODY: usize = 8 << 20;
@@ -613,29 +607,7 @@ pub(crate) async fn handle(
         .expect("a valid response")
 }
 
-/// Reads a page of a stream's chunks, holding the call up to its `wait`,
-/// at most 30 seconds, while there is no chunk and the stream is open. A
-/// World that answers at once is read again until the wait passes.
-pub(crate) async fn get_chunks(
-    world: &dyn World,
-    mut input: StreamsGetChunksInput,
-) -> Result<StreamChunksPage, WorldError> {
-    let wait = input
-        .wait
-        .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
-        .min(MAX_WAIT);
-    let deadline = tokio::time::Instant::now() + wait;
-    loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        input.wait = (!left.is_zero()).then_some(Millis(left.as_millis() as u64));
-        let page = world.streams().get_chunks(input.clone()).await?;
-        let now = tokio::time::Instant::now();
-        if !page.data.is_empty() || page.done || now >= deadline {
-            return Ok(page);
-        }
-        tokio::time::sleep_until((now + POLL).min(deadline)).await;
-    }
-}
+pub(crate) use crate::reader::get_chunks;
 
 async fn answer(server: &Server, body: &[u8]) -> Result<Value, Failure> {
     let mut request = wire::decode(body).map_err(invalid)?;
