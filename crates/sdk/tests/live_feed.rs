@@ -46,6 +46,40 @@ async fn step_or_hook(token: String) -> Result<String, workflow::Error> {
     }
 }
 
+/// Awaits a held inline step, then the hook `token`.
+#[workflow]
+async fn step_then_hook(token: String) -> Result<String, workflow::Error> {
+    let hook = workflow::create_hook_with::<String>(workflow::HookOptions {
+        token: Some(token.clone()),
+        ..Default::default()
+    });
+    let step = held_step(token).await;
+    Ok(format!("step {step}, hook {}", hook.await?))
+}
+
+/// Resumes the hook `token` while its run's step is held, which wakes the
+/// delivery to replay with the step still running, then releases the step
+/// and checks that it ran once.
+async fn resume_before_the_step_returns(client: &Client, run: &Run<String>, token: &str) {
+    step_started(token).await;
+    client.resume_hook(token, &"go".to_owned()).await.unwrap();
+    // Long enough for the poll without a push to bring the resume.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    RELEASED.lock().unwrap().push(token.to_owned());
+    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the run completes")
+        .unwrap();
+    assert_eq!(result, format!("step {token}, hook go"));
+    let runs = STARTED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| *t == token)
+        .count();
+    assert_eq!(runs, 1, "the step ran again");
+}
+
 /// Waits until the run's inline step for `token` runs.
 async fn step_started(token: &str) {
     let started = Instant::now();
@@ -103,6 +137,18 @@ mod local {
         let run = client.start(step_or_hook, token.clone()).await.unwrap();
         let took = resume_during_the_step(&client, &run, &token).await;
         assert!(took < Duration::from_secs(5), "{took:?}");
+        World::close(&world).await.unwrap();
+    }
+
+    /// A resume that wakes the delivery while it awaits the step replays
+    /// with the step still running, rather than running it again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replay_woken_during_an_inline_step_leaves_it_running() {
+        let world = LocalWorld::open_temp(Registry::registered());
+        let client = Client::new(world.clone());
+        let token = "feed:local-replay".to_owned();
+        let run = client.start(step_then_hook, token.clone()).await.unwrap();
+        resume_before_the_step_returns(&client, &run, &token).await;
         World::close(&world).await.unwrap();
     }
 
@@ -301,6 +347,21 @@ mod postgres {
         let run = client.start(step_or_hook, token.clone()).await.unwrap();
         let took = resume_during_the_step(&client, &run, &token).await;
         assert!(took < Duration::from_secs(10), "{took:?}");
+        world.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replay_woken_during_an_inline_step_leaves_it_running() {
+        let Some(config) = config("feed_replay") else {
+            return;
+        };
+        let world = PostgresWorld::open(config, Registry::registered())
+            .await
+            .unwrap();
+        let client = Client::new(world.clone());
+        let token = "feed:postgres-replay".to_owned();
+        let run = client.start(step_then_hook, token.clone()).await.unwrap();
+        resume_before_the_step_returns(&client, &run, &token).await;
         world.close().await;
     }
 
