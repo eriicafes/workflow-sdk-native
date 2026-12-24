@@ -896,14 +896,6 @@ impl World for VercelWorld {
         storage::capabilities()
     }
 
-    fn features(&self) -> Features {
-        Features {
-            max_queue_delay_ms: Some(self.inner.options.max_delay * 1000),
-            usage: self.inner.options.usage,
-            ..storage::features()
-        }
-    }
-
     /// The configured base URL, else `https://$VERCEL_URL`, else
     /// `http://localhost:$PORT`.
     fn base_url(&self) -> String {
@@ -954,6 +946,15 @@ impl World for VercelWorld {
 }
 
 impl VercelWorld {
+    /// The World's features apart from its batch members and event feed.
+    fn base_features(&self) -> Features {
+        Features {
+            max_queue_delay_ms: Some(self.inner.options.max_delay * 1000),
+            usage: self.inner.options.usage,
+            ..storage::features()
+        }
+    }
+
     pub(crate) fn dispatch(
         &self,
         call: WorldCall,

@@ -910,11 +910,13 @@ mod tests {
             self.world.spec_version()
         }
 
-        fn features(&self) -> Features {
+        crate::worlds::namespace_accessors!();
+    }
+
+    impl Flaky {
+        fn base_features(&self) -> Features {
             self.world.features()
         }
-
-        crate::worlds::namespace_accessors!();
     }
 
     crate::worlds::serve_namespaces!(Flaky);

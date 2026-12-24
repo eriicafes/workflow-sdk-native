@@ -19,7 +19,7 @@ const vectors = readdirSync(dir)
 const ofKind = (kind: string) => vectors.filter((vector) => vector.kind === kind).map((vector) => [vector.file, vector] as const);
 
 test("every kind the client runs has vectors", () => {
-	for (const kind of ["remoteWire", "remoteError", "remoteStreamRead", "remoteDelivery", "remoteDeliveryRefused"]) {
+	for (const kind of ["remoteWire", "remoteError", "remoteStreamRead", "remoteEventsFeed", "remoteDelivery", "remoteDeliveryRefused"]) {
 		expect(ofKind(kind).length, kind).toBeGreaterThan(0);
 	}
 });
@@ -55,6 +55,49 @@ describe("remoteError", () => {
 		for (const [key, value] of Object.entries(expected.fields ?? {})) {
 			const actual = error[key] instanceof Date ? (error[key] as Date).toISOString() : error[key];
 			expect(actual, key).toEqual(value);
+		}
+	});
+});
+
+describe("remoteEventsFeed", () => {
+	test.each(ofKind("remoteEventsFeed"))("%s", async (_file, vector) => {
+		const expected = vector.expect as { events: { eventId: string; eventType: string }[]; end: "end" | "error" | "cutOff"; error?: { code: string; sentinel: string } };
+		const afterSlots: string[] = [];
+		const world = await createWorld({
+			url,
+			fetch: async (input, init) => {
+				if (init?.method === "POST") return rpcResponse(handshake({ features: { eventsFeed: true } }));
+				const target = new URL(String(input));
+				expect(target.pathname).toBe("/v1/workflow/runs/wrun_1/events");
+				afterSlots.push(target.searchParams.get("afterSlot") ?? "");
+				const reads = (vector.reads as string[]).map(hex);
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						pull(controller) {
+							const next = reads.shift();
+							if (next) controller.enqueue(next);
+							else controller.close();
+						},
+					}),
+				);
+			},
+		});
+		const events: { eventId: string; eventType: string }[] = [];
+		const failure = await new Promise<unknown>((resolve) => {
+			world.events.subscribe?.("wrun_1", vector.afterSlot as number, (event) => events.push({ eventId: event.eventId, eventType: event.eventType }), { onError: resolve });
+		});
+		expect(afterSlots).toEqual([String(vector.afterSlot)]);
+		expect(events).toEqual(expected.events);
+		switch (expected.end) {
+			case "end":
+				expect(failure).toMatchObject({ code: "feed_ended" });
+				break;
+			case "cutOff":
+				expect(failure).toMatchObject({ code: "feed_cut_off" });
+				break;
+			case "error":
+				expect(failure).toMatchObject({ sentinel: expected.error?.sentinel });
+				break;
 		}
 	});
 });

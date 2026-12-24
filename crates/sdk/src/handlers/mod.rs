@@ -15,6 +15,7 @@
 //! let response = rpc.handle(request).await;
 //! ```
 
+pub(crate) mod events_feed;
 pub(crate) mod rpc;
 pub(crate) mod stream_read;
 pub(crate) mod usage;
@@ -78,9 +79,10 @@ impl RpcHandler {
         }
     }
 
-    /// Tells clients the World's stream reads are served, by a
-    /// [`StreamReadHandler`] under the same prefix, so they read streams
-    /// as they are written rather than polling the RPC.
+    /// Tells clients the World's stream reads, and its event feed when it
+    /// has one, are served, by a [`StreamReadHandler`] under the same
+    /// prefix, so they read streams as they are written and runs' events as
+    /// they commit rather than polling the RPC.
     pub fn stream_read(self) -> Self {
         RpcHandler {
             server: Arc::new(Server::new(
@@ -105,11 +107,12 @@ impl RpcHandler {
 
 /// Answers a World's stream reads,
 /// `GET <prefix>/runs/{runId}/streams/{name}?startIndex=N`, with the
-/// stream's chunks in frames as they arrive (`spec/world-remote.md`). It
-/// does no path routing and no authorization: mount it behind the same
-/// check as the RPC, and pass the run ID and stream name from the path.
-/// The RPC of [`RpcHandler::stream_read`] tells clients it is served.
-/// Clones share it.
+/// stream's chunks in frames as they arrive, and its event feed,
+/// `GET <prefix>/runs/{runId}/events?afterSlot=N`, with a run's events in
+/// frames as they commit (`spec/world-remote.md`). It does no path routing
+/// and no authorization: mount it behind the same check as the RPC, and
+/// pass the run ID and stream name from the path. The RPC of
+/// [`RpcHandler::stream_read`] tells clients it is served. Clones share it.
 #[derive(Clone)]
 pub struct StreamReadHandler {
     world: Arc<dyn World>,
@@ -138,6 +141,19 @@ impl StreamReadHandler {
         name: &str,
     ) -> http::Response<StreamReadBody> {
         stream_read::read(self.world.clone(), run_id, name, request.uri())
+    }
+
+    /// Answers the event feed of run `run_id` after the request's
+    /// `afterSlot`: 400 when it is not a slot, and otherwise a body of the
+    /// run's events in frames from the World's feed, which ends when the
+    /// feed does or fails. On a World without a feed the body is an error
+    /// frame. Dropping the body unsubscribes.
+    pub fn handle_events<B>(
+        &self,
+        request: &http::Request<B>,
+        run_id: &str,
+    ) -> http::Response<StreamReadBody> {
+        events_feed::feed(self.world.clone(), run_id, request.uri())
     }
 }
 

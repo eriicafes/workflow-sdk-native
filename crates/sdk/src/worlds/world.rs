@@ -10,7 +10,11 @@ pub trait World: Send + Sync + 'static {
     fn capabilities(&self) -> Capabilities;
 
     /// What else the World serves beyond its capabilities, such as batch
-    /// writes and analytics. None by default.
+    /// writes and analytics. None by default. `get_many`, `cancel_many` and
+    /// `events_feed` are set exactly when the World overrides
+    /// [`Runs::get_many`], [`Runs::cancel_many`] and [`Events::subscribe`]
+    /// and serves them, which callers and the World Remote server choose
+    /// by.
     fn features(&self) -> Features {
         Features::default()
     }
@@ -230,31 +234,14 @@ pub trait Runs: Send + Sync {
     fn list(&self, input: RunsListInput) -> BoxFuture<'_, Result<Page<Run>, WorldError>>;
 
     /// Reads several runs: one per ID, in their order, `None` for an ID of
-    /// no run. By default it reads each with [`get`](Self::get).
+    /// no run. By default it reads each with [`get`](Self::get), as
+    /// [`get_each`] does; a World that reads them in one operation
+    /// overrides it and lists `get_many` in its features.
     fn get_many(
         &self,
         input: RunsGetManyInput,
     ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
-        Box::pin(async move {
-            let reads = input
-                .run_ids
-                .into_iter()
-                .map(|run_id| self.get(RunsGetInput { run_id }));
-            let mut runs = Vec::new();
-            for read in futures_util::future::join_all(reads).await {
-                match read {
-                    Ok(mut run) => {
-                        if input.resolve_data.is_none() {
-                            run.strip_data();
-                        }
-                        runs.push(Some(run));
-                    }
-                    Err(error) if error.code == WorldErrorCode::NotFound => runs.push(None),
-                    Err(error) => return Err(error),
-                }
-            }
-            Ok(runs)
-        })
+        Box::pin(get_each(self, input))
     }
 
     /// Waits for a run to be completed, failed or cancelled and returns it,
@@ -388,4 +375,32 @@ pub trait Hooks: Send + Sync {
 
     /// Lists hooks, of every run or of one.
     fn list(&self, input: HooksListInput) -> BoxFuture<'_, Result<Page<Hook>, WorldError>>;
+}
+
+/// Reads several runs one at a time with [`Runs::get`]: one per ID, in
+/// their order, `None` for an ID of no run. It is the default of
+/// [`Runs::get_many`], and the fallback of a World whose backend has no
+/// batch read.
+pub async fn get_each<R: Runs + ?Sized>(
+    runs: &R,
+    input: RunsGetManyInput,
+) -> Result<Vec<Option<Run>>, WorldError> {
+    let reads = input
+        .run_ids
+        .into_iter()
+        .map(|run_id| runs.get(RunsGetInput { run_id }));
+    let mut found = Vec::new();
+    for read in futures_util::future::join_all(reads).await {
+        match read {
+            Ok(mut run) => {
+                if input.resolve_data.is_none() {
+                    run.strip_data();
+                }
+                found.push(Some(run));
+            }
+            Err(error) if error.code == WorldErrorCode::NotFound => found.push(None),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found)
 }

@@ -1299,11 +1299,20 @@ type EventsPage struct {
 type Features struct {
 	// The `analytics.*` calls.
 	Analytics bool `cbor:"analytics,omitempty"`
+	// `runs.cancelMany`: the World cancels several runs in one operation.
+	// Without it they are cancelled one at a time.
+	CancelMany bool `cbor:"cancelMany,omitempty"`
 	// `events.createBatch`. Without it events are written one at a time
 	// with `events.create`.
 	CreateBatch bool `cbor:"createBatch,omitempty"`
 	// `runs.deleteDataMany`.
 	DeleteData bool `cbor:"deleteData,omitempty"`
+	// A live feed of a run's events, `events.subscribe`. Without it
+	// readers read the log.
+	EventsFeed bool `cbor:"eventsFeed,omitempty"`
+	// `runs.getMany`: the World reads several runs in one operation.
+	// Without it they are read one at a time with `runs.get`.
+	GetMany bool `cbor:"getMany,omitempty"`
 	// `deployments.manifest`.
 	Manifest bool `cbor:"manifest,omitempty"`
 	// The furthest ahead the queue accepts a message, in milliseconds;
@@ -10995,6 +11004,15 @@ func (v *Features) fieldCount() int {
 	if v.Usage {
 		n++
 	}
+	if v.GetMany {
+		n++
+	}
+	if v.CancelMany {
+		n++
+	}
+	if v.EventsFeed {
+		n++
+	}
 	return n
 }
 
@@ -11035,6 +11053,18 @@ func (v *Features) encodeFields(e *encoder) {
 		e.text("usage")
 		e.bool(bool(v.Usage))
 	}
+	if v.GetMany {
+		e.text("getMany")
+		e.bool(bool(v.GetMany))
+	}
+	if v.CancelMany {
+		e.text("cancelMany")
+		e.bool(bool(v.CancelMany))
+	}
+	if v.EventsFeed {
+		e.text("eventsFeed")
+		e.bool(bool(v.EventsFeed))
+	}
 }
 
 func (v *Features) decodeCBOR(d *decoder) {
@@ -11070,6 +11100,12 @@ func (v *Features) decodeCBOR(d *decoder) {
 			v.StreamRead = d.boolean()
 		case "usage":
 			v.Usage = d.boolean()
+		case "getMany":
+			v.GetMany = d.boolean()
+		case "cancelMany":
+			v.CancelMany = d.boolean()
+		case "eventsFeed":
+			v.EventsFeed = d.boolean()
 		default:
 			d.skip()
 		}

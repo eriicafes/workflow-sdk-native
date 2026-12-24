@@ -1814,6 +1814,21 @@ export type Features = {
    * `usage.*`.
    */
   usage?: boolean;
+  /**
+   * `runs.getMany`: the World reads several runs in one operation.
+   * Without it they are read one at a time with `runs.get`.
+   */
+  getMany?: boolean;
+  /**
+   * `runs.cancelMany`: the World cancels several runs in one operation.
+   * Without it they are cancelled one at a time.
+   */
+  cancelMany?: boolean;
+  /**
+   * A live feed of a run's events, `events.subscribe`. Without it
+   * readers read the log.
+   */
+  eventsFeed?: boolean;
 };
 
 /**

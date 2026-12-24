@@ -473,7 +473,8 @@ one, still delivers every event.
 
 The Local World pushes every event. The Postgres World's push stops at a
 hook resume, as world-postgres's does, so the poll brings the resume, and
-Vercel's reads the backend's events socket. The Remote World has no push.
+Vercel's reads the backend's events socket. The Remote World reads its
+server's event feed when the server lists one.
 
 ## Features
 
@@ -757,11 +758,12 @@ beside the Vercel World's `queue`:
 - **`webhook(world)`**: the webhooks, authorized by the hook token in the
   URL.
 - **`stream_read(world)`**: stream reads, to mount at
-  `<prefix>/runs/{runId}/streams/{name}` behind the RPC's check. Its body
-  is a stream of byte chunks that ends with the stream; `rpc(world)
-  .stream_read()` tells clients it is served.
+  `<prefix>/runs/{runId}/streams/{name}` behind the RPC's check, and the
+  event feed (`handle_events`), to mount at `<prefix>/runs/{runId}/events`.
+  Their bodies are streams of byte chunks that end with the stream or the
+  feed; `rpc(world).stream_read()` tells clients both are served.
 - **`http(world, options)`**, with the `server` feature: an axum `Router`
-  of the RPC, stream reads and the stream socket under `options.prefix`,
+  of the RPC, stream reads, the event feed and the stream socket under `options.prefix`,
   `/v1/workflow` by default, protected as `options` says, and the webhooks
   at the root.
 
@@ -788,7 +790,7 @@ optional have defaults a World overrides when its backend does better:
 
 | Member | Default |
 | --- | --- |
-| `Runs::get_many` | Reads each run with `get`, `None` for a missing one. |
+| `Runs::get_many` | Reads each run with `get`, `None` for a missing one (`workflow::worlds::get_each`). |
 | `Runs::wait_for_terminal_status` | Reads the run until it ends or the timeout passes. |
 | `Runs::cancel_many` | Unsupported: callers cancel one run at a time. |
 | `Events::subscribe` | No live feed: deliveries poll the log's tail. |
@@ -798,7 +800,11 @@ optional have defaults a World overrides when its backend does better:
 
 The Local World waits for a run and has a live feed; Vercel's World reads
 many runs at once, waits on the backend, cancels many runs and has a live
-feed; the Remote World forwards the run members to its server. `base_url`
+feed; the Remote World forwards the run members its server lists. A World
+that overrides `get_many`, `cancel_many` or `subscribe` reports it in
+`World::features` (`get_many`, `cancel_many`, `events_feed`): a World
+Remote server lists only those, and callers such as `Client::cancel_runs`
+choose by them. `base_url`
 is the app's absolute public URL, which webhook URLs are made under; `workflow::worlds::normalize_base_url` checks one a World is
 configured with.
 
@@ -886,8 +892,11 @@ The `remote` feature is the app's side. `RemoteWorld::connect` takes a
 app's deployment and its base URL, and `RemoteWorld::from_env()` reads
 `WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN`,
 `WORKFLOW_REMOTE_DEPLOYMENT_ID` and `WORKFLOW_REMOTE_BASE_URL`. It forwards
-`runs.getMany`, `runs.waitForTerminalStatus` and `runs.cancelMany` to the
-server, which answers them with its World's. An app that also executes serves its flow
+`runs.waitForTerminalStatus` to the server, and `runs.getMany`,
+`runs.cancelMany` and `events.subscribe` when the server lists them, which
+it does only when its World has them. Otherwise it reads each run with
+`runs.get`, has no batch cancel, so `Client::cancel_runs` cancels one run
+at a time, and has no live feed. An app that also executes serves its flow
 route with `workflow::worlds::remote::queue`, which requires the World's token
 unless `authorize` decides instead:
 

@@ -11,7 +11,10 @@
 //! [`Runs::cancel_many`] is unsupported, so callers cancel one run at a
 //! time, [`Events::subscribe`] offers no feed, [`World::start`] and
 //! [`World::close`] do nothing, and [`World::base_url`] is
-//! [`default_base_url`]'s.
+//! [`default_base_url`]'s. A World that overrides `get_many`,
+//! `cancel_many` or `subscribe` lists it in [`World::features`]
+//! (`get_many`, `cancel_many`, `events_feed`), which callers choose by:
+//! the defaults are not batch operations or feeds.
 //!
 //! The SDK's Worlds are its submodules, each behind its feature:
 //! [`local`] (the Workflow SDK's Local World), [`postgres`] (the Workflow
@@ -84,7 +87,7 @@ pub(crate) use self::dispatch::{call, queue_each};
     feature = "remote",
     feature = "postgres"
 ))]
-pub(crate) use self::dispatch::{namespace_accessors, serve_namespaces};
+pub(crate) use self::dispatch::{namespace_accessors, serve_namespaces, served_flag};
 #[cfg(any(
     feature = "local",
     feature = "vercel",
@@ -104,7 +107,7 @@ pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{
     StreamWriteSession, Streams, StreamsCreateWriteSessionInput, create_write_session,
 };
-pub use self::world::{Events, Hooks, Runs, Steps, World};
+pub use self::world::{Events, Hooks, Runs, Steps, World, get_each};
 pub use crate::clock::Clock;
 pub use crate::runtime::{BoundExecutor, Executor, Runtime};
 

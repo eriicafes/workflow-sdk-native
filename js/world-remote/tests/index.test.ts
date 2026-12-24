@@ -1,8 +1,8 @@
-import { decode } from "cbor-x";
+import { decode, encode } from "cbor-x";
 import { USAGE_READ_FAILED, USAGE_UNAVAILABLE } from "@workflow/world";
 import { afterEach, expect, test, vi } from "vitest";
 import { createWorld } from "../src/index.js";
-import { type Call, fakeWorld, handshake, rpcContentType, rpcFailure, rpcResponse } from "./helpers.js";
+import { type Call, fakeWorld, handshake, rpcContentType, rpcFailure, rpcResponse, url } from "./helpers.js";
 
 afterEach(() => {
 	vi.unstubAllEnvs();
@@ -31,7 +31,22 @@ test("makes the handshake first, with the protocol version, at the server's URL"
 
 test("leaves out the members of features the server does not serve", async () => {
 	const { world } = await fakeWorld(() => undefined, { features: { unknown: true } });
-	expect(world._spec.features).toEqual({ analytics: false, usage: false, setAttributes: false, deleteData: false, regionalRunIds: false, manifest: false, streamRead: false, maxQueueDelayMs: 0 });
+	expect(world._spec.features).toEqual({
+		analytics: false,
+		usage: false,
+		setAttributes: false,
+		deleteData: false,
+		regionalRunIds: false,
+		manifest: false,
+		streamRead: false,
+		getMany: false,
+		cancelMany: false,
+		eventsFeed: false,
+		maxQueueDelayMs: 0,
+	});
+	expect(world.runs.getMany).toBeUndefined();
+	expect(world.runs.cancelMany).toBeUndefined();
+	expect(world.events.subscribe).toBeUndefined();
 	expect(world.analytics).toBeUndefined();
 	expect(world.experimental_usage).toBeUndefined();
 	expect(world.getManifest).toBeUndefined();
@@ -45,8 +60,11 @@ test("leaves out the members of features the server does not serve", async () =>
 test("builds the members of the features the server serves", async () => {
 	const { world } = await fakeWorld(() => undefined, {
 		capabilities: { deploymentAffinity: true },
-		features: { analytics: true, usage: true, setAttributes: true, deleteData: true, manifest: true, streamRead: true, maxQueueDelayMs: 900_000 },
+		features: { analytics: true, usage: true, setAttributes: true, deleteData: true, manifest: true, streamRead: true, getMany: true, cancelMany: true, eventsFeed: true, maxQueueDelayMs: 900_000 },
 	});
+	expect(world.runs.getMany).toBeDefined();
+	expect(world.runs.cancelMany).toBeDefined();
+	expect(world.events.subscribe).toBeDefined();
 	expect(world.analytics?.runs).toBeDefined();
 	expect(world.analytics?.usage).toBeDefined();
 	expect(world.experimental_usage).toBe(world.analytics?.usage);
@@ -55,6 +73,64 @@ test("builds the members of the features the server serves", async () => {
 	expect(world.runs.deleteDataMany).toBeDefined();
 	expect(world.resolveLatestDeploymentId).toBeDefined();
 	expect(world._spec.features.maxQueueDelayMs).toBe(900_000);
+});
+
+test("reads and cancels runs in one call each when the server lists them", async () => {
+	const run = { runId: "wrun_1", workflowName: "wf", status: "running", createdAt: new Date(0), updatedAt: new Date(0) };
+	const { world, calls } = await fakeWorld(
+		(call) =>
+			call.method === "runs.getMany"
+				? [run, null]
+				: { summary: { requested: 1, cancelled: 1, alreadyCancelled: 0, notCancellable: 0, notFound: 0, failed: 0 }, results: [{ runId: "wrun_1", outcome: "cancelled" }] },
+		{ features: { getMany: true, cancelMany: true } },
+	);
+	const runs = await world.runs.getMany?.(["wrun_1", "wrun_2"], { resolveData: "none" });
+	expect(runs?.map((run) => run?.runId ?? null)).toEqual(["wrun_1", null]);
+	const result = await world.runs.cancelMany?.({ runIds: ["wrun_1"], cancelReason: "done" });
+	expect(result?.summary.cancelled).toBe(1);
+	expect(calls).toMatchObject([
+		{ method: "runs.getMany", input: { runIds: ["wrun_1", "wrun_2"], resolveData: "none" } },
+		{ method: "runs.cancelMany", input: { runIds: ["wrun_1"], cancelReason: "done" } },
+	]);
+});
+
+test("fails a listed batch the server refuses, without falling back", async () => {
+	const { world, calls } = await fakeWorld(() => rpcFailure({ code: "invalid_argument", message: 'unknown method "runs.getMany"' }), { features: { getMany: true } });
+	await expect(world.runs.getMany?.(["wrun_1"])).rejects.toMatchObject({ code: "invalid_argument" });
+	expect(calls.map((call) => call.method)).toEqual(["runs.getMany"]);
+});
+
+test("follows a run's events while subscribed, and stops at once on unsubscribe", async () => {
+	let push: ((bytes: Uint8Array) => void) | undefined;
+	const requests: string[] = [];
+	const world = await createWorld({
+		url,
+		headers: { Authorization: "Bearer secret" },
+		fetch: async (input, init) => {
+			if (init?.method === "POST") return rpcResponse(handshake({ features: { eventsFeed: true } }));
+			requests.push(`${String(input)} ${new Headers(init?.headers).get("Authorization")}`);
+			return new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						push = (bytes) => controller.enqueue(bytes);
+					},
+				}),
+			);
+		},
+	});
+	const events: string[] = [];
+	const errors: unknown[] = [];
+	const unsubscribe = world.events.subscribe?.("wrun 1", 2, (event) => events.push(event.eventId), { onError: (error) => errors.push(error) });
+	await vi.waitFor(() => expect(push).toBeDefined());
+	push?.(feedFrame({ type: "ping" }));
+	push?.(feedFrame({ type: "events" }, encode([feedEvent(3)])));
+	await vi.waitFor(() => expect(events).toEqual(["evnt_00000000000000000000000003"]));
+	unsubscribe?.();
+	push?.(feedFrame({ type: "events" }, encode([feedEvent(4)])));
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	expect(events).toEqual(["evnt_00000000000000000000000003"]);
+	expect(errors).toEqual([]);
+	expect(requests).toEqual([`${url}/runs/wrun%201/events?afterSlot=2 Bearer secret`]);
 });
 
 test("uses the server's capabilities as the World's, as the SDK parses them", async () => {
@@ -261,3 +337,20 @@ test("reads the manifest unchanged", async () => {
 	expect(await world.getManifest!()).toEqual(manifest);
 	expect(calls).toMatchObject([{ method: "client.manifest" }]);
 });
+
+// feedFrame returns an event feed frame.
+function feedFrame(meta: Record<string, unknown>, body: Uint8Array = new Uint8Array()): Uint8Array {
+	const encoded = encode(meta);
+	const frame = new Uint8Array(8 + encoded.byteLength + body.byteLength);
+	const view = new DataView(frame.buffer);
+	view.setUint32(0, encoded.byteLength);
+	frame.set(encoded, 4);
+	view.setUint32(4 + encoded.byteLength, body.byteLength);
+	frame.set(body, 8 + encoded.byteLength);
+	return frame;
+}
+
+// feedEvent returns a run_cancelled event at slot, as the RPC encodes it.
+function feedEvent(slot: number): Record<string, unknown> {
+	return { runId: "wrun 1", eventId: `evnt_${String(slot).padStart(26, "0")}`, eventType: "run_cancelled", createdAt: new Date(0), specVersion: 9 };
+}

@@ -472,9 +472,9 @@ pub(crate) async fn wake_up_run(
 const CANCEL_RUNS_FALLBACK_CONCURRENCY: usize = 20;
 
 /// Cancels several runs and returns each one's outcome, in their order, as
-/// the Workflow SDK's `cancelRuns` does. A World with `runs.cancelMany`
-/// cancels them in one call, after which the parent of each run it
-/// cancelled is notified; on another World each run is cancelled with
+/// the Workflow SDK's `cancelRuns` does. A World whose features list
+/// `cancel_many` cancels them in one call, after which the parent of each
+/// run it cancelled is notified; on another World each run is cancelled with
 /// [`cancel_run`], at most 20 at a time, and a cancellation that fails is
 /// reported as `failed` with the code `internal_error`, retryable.
 ///
@@ -486,38 +486,39 @@ pub(crate) async fn cancel_runs(
     reason: Option<String>,
 ) -> Result<CancelManyResult, Error> {
     check_run_ids("cancel_runs", &run_ids, CANCEL_MANY_MAX_RUN_IDS)?;
-    let input = RunsCancelManyInput {
-        run_ids: run_ids.clone(),
-        cancel_reason: reason.clone(),
-    };
-    match world.runs().cancel_many(input).await {
-        Ok(result) => {
-            // The batch write can't resume the completion hooks of the
-            // parents waiting on its runs, so each cancelled run's parent is
-            // notified here.
-            let cancelled = result
-                .results
-                .iter()
-                .filter(|result| result.outcome == CancelOutcome::Cancelled);
-            futures_util::stream::iter(cancelled)
-                .for_each_concurrent(CANCEL_RUNS_FALLBACK_CONCURRENCY, |result| async move {
-                    let get = RunsGetInput {
-                        run_id: result.run_id.clone(),
-                    };
-                    match world.runs().get(get).await {
-                        Ok(run) => notify_parent(world, &run, "cancelled").await,
-                        Err(error) => tracing::warn!(
-                            run_id = %result.run_id,
-                            error = %error.message,
-                            "Failed to read a cancelled run to notify its parent"
-                        ),
-                    }
-                })
-                .await;
-            return Ok(result);
-        }
-        Err(error) if error.code == WorldErrorCode::Unimplemented => {}
-        Err(error) => return Err(world_failure(error)),
+    if world.features().cancel_many {
+        let input = RunsCancelManyInput {
+            run_ids,
+            cancel_reason: reason,
+        };
+        let result = world
+            .runs()
+            .cancel_many(input)
+            .await
+            .map_err(world_failure)?;
+        // The batch write can't resume the completion hooks of the parents
+        // waiting on its runs, so each cancelled run's parent is notified
+        // here.
+        let cancelled = result
+            .results
+            .iter()
+            .filter(|result| result.outcome == CancelOutcome::Cancelled);
+        futures_util::stream::iter(cancelled)
+            .for_each_concurrent(CANCEL_RUNS_FALLBACK_CONCURRENCY, |result| async move {
+                let get = RunsGetInput {
+                    run_id: result.run_id.clone(),
+                };
+                match world.runs().get(get).await {
+                    Ok(run) => notify_parent(world, &run, "cancelled").await,
+                    Err(error) => tracing::warn!(
+                        run_id = %result.run_id,
+                        error = %error.message,
+                        "Failed to read a cancelled run to notify its parent"
+                    ),
+                }
+            })
+            .await;
+        return Ok(result);
     }
     let results: Vec<CancelRunResult> = futures_util::stream::iter(run_ids)
         .map(|run_id| {
@@ -818,11 +819,13 @@ mod tests {
             self.world.spec_version()
         }
 
-        fn features(&self) -> Features {
+        crate::worlds::namespace_accessors!();
+    }
+
+    impl Batch {
+        fn base_features(&self) -> Features {
             self.world.features()
         }
-
-        crate::worlds::namespace_accessors!();
     }
 
     crate::worlds::serve_namespaces!(Batch, cancel_many = cancel_many);

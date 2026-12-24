@@ -5,11 +5,16 @@ import type {
 	AnalyticsRun,
 	AnalyticsStep,
 	AnalyticsWait,
+	BulkCancelWorkflowRunsRequest,
+	BulkCancelWorkflowRunsResult,
 	CreateEventParams,
 	CreateEventRequest,
 	DeleteRunsDataResult,
+	Event,
 	EventBatchResult,
 	EventResult,
+	EventsSubscribeOptions,
+	GetWorkflowRunParams,
 	ListWorkflowRunStepsParams,
 	ListWorkflowRunsParams,
 	MessageId,
@@ -27,6 +32,7 @@ import type {
 import { buildRunUsage, parseWorldCapabilities, USAGE_READ_FAILED, USAGE_UNAVAILABLE } from "@workflow/world";
 import { toHook, toRun, toStep, toWait } from "./entities.js";
 import { createOptions, jsonEncoded, runCreatedData, startHookConflict, toEventResult, withEventData, withEventDataPage } from "./events.js";
+import { subscribeEvents } from "./events-feed.js";
 import { bearerAuthorizer, queueHandler, queueItem } from "./queue.js";
 import { RemoteWorldError, RPCClient, type RPC } from "./rpc.js";
 import { createReadableStream, getStreamChunks, readStream } from "./stream-reader.js";
@@ -204,7 +210,7 @@ export class RemoteWorld implements World {
 		}) as NonNullable<World["getEncryptionKeyForRun"]>;
 		this.runs = RemoteWorld.createRuns(client, features);
 		this.steps = RemoteWorld.createSteps(client);
-		this.events = RemoteWorld.createEvents(client);
+		this.events = RemoteWorld.createEvents(client, features);
 		this.hooks = RemoteWorld.createHooks(client);
 		this.queue = (queueName, message, opts) => client.call<{ messageId: MessageId | null }>("queue.queue", { queueName, ...queueItem(message, opts) });
 		this.queueBatch = RemoteWorld.createQueueBatch(client);
@@ -260,10 +266,25 @@ export class RemoteWorld implements World {
 				}
 			}
 		}
+		function getMany(ids: readonly string[], params: GetWorkflowRunParams & { resolveData: "none" }): Promise<(WorkflowRunWithoutData | null)[]>;
+		function getMany(ids: readonly string[], params?: GetWorkflowRunParams & { resolveData?: "all" }): Promise<(WorkflowRun | null)[]>;
+		function getMany(ids: readonly string[], params?: GetWorkflowRunParams): Promise<(WorkflowRun | WorkflowRunWithoutData | null)[]>;
+		async function getMany(ids: readonly string[], params?: GetWorkflowRunParams): Promise<(WorkflowRun | WorkflowRunWithoutData | null)[]> {
+			const runs = await client.call<(RPC.Run | null)[] | null>("runs.getMany", { runIds: ids, ...params });
+			return (runs ?? []).map((run) => (run ? toRun(run) : null));
+		}
 		return {
 			get,
 			list,
 			waitForTerminalStatus,
+			// Without them, the SDK reads each run with get and cancels each
+			// run on its own.
+			...(features.getMany ? { getMany } : {}),
+			...(features.cancelMany
+				? {
+						cancelMany: (request: BulkCancelWorkflowRunsRequest) => client.call<BulkCancelWorkflowRunsResult>("runs.cancelMany", request),
+					}
+				: {}),
 			...(features.setAttributes
 				? {
 						experimentalSetAttributes: async (runId, changes, options) => {
@@ -299,8 +320,15 @@ export class RemoteWorld implements World {
 		};
 	}
 
-	private static createEvents(client: RPCClient): World["events"] {
+	private static createEvents(client: RPCClient, features: RPC.Features): World["events"] {
 		return {
+			// The SDK's runtime polls the run's log without a feed.
+			...(features.eventsFeed
+				? {
+						subscribe: (runId: string, afterSlot: number, onEvent: (event: Event) => void, options?: EventsSubscribeOptions) =>
+							subscribeEvents(client, runId, afterSlot, onEvent, options?.onError),
+					}
+				: {}),
 			create: (runId: string | null, event: RunCreatedEventRequest | CreateEventRequest, options?: CreateEventParams) => {
 				if (event.eventType === "run_created") {
 					const { startHook } = event.eventData;
@@ -537,6 +565,9 @@ function normalizeSpec(spec: Partial<RPC.Spec> | null): RPC.Spec {
 			regionalRunIds: flag("regionalRunIds"),
 			manifest: flag("manifest"),
 			streamRead: flag("streamRead"),
+			getMany: flag("getMany"),
+			cancelMany: flag("cancelMany"),
+			eventsFeed: flag("eventsFeed"),
 			maxQueueDelayMs: typeof features.maxQueueDelayMs === "number" ? features.maxQueueDelayMs : 0,
 		},
 	};
