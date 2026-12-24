@@ -110,6 +110,7 @@ impl Client {
     /// hook's `hook_received`, deduplicated by `resume_id` when the World
     /// deduplicates resumes, and queues its run's orchestrator. See
     /// [`crate::resume::deliver`].
+    #[cfg(feature = "handlers")]
     pub(crate) async fn resume(
         &self,
         hook: &entities::Hook,
@@ -433,6 +434,7 @@ fn status(run: &entities::Run) -> RunStatus {
 }
 
 /// Wraps devalue text in the payload envelope with an encryption.
+#[cfg(feature = "handlers")]
 pub(crate) fn wrap_with(text: &str, encryption: Encryption<'_>) -> Payload {
     wrap_compressed(text, Compression::Zstd, encryption)
 }
