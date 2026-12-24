@@ -7,13 +7,29 @@
 //! that takes the records' advisory locks and reads them, and the decision
 //! commits in one more. Processes may share the database.
 //!
-//! Its queue is Graphile Worker's, through the `graphile_worker` crate:
-//! each message is a job of the task `workflow_flows`, which the World's
-//! worker delivers to its executor (see [`FLOWS_TASK`]). Opening the World
-//! migrates its tables and Graphile Worker's, starts the worker unless
-//! [`Config::skip_workers`], and queues again the runs that have not ended,
-//! keyed by run, as world-postgres's `start` does. Stream chunks are
-//! announced with `NOTIFY`, which reads that wait listen to.
+//! Its queue is Graphile Worker's: each message is a job of the task
+//! `<jobPrefix>flows`, or `<jobPrefix><deploymentId>_flows` with a
+//! [`Config::deployment_id`], as world-postgres names them (see
+//! [`Config::flows_task`]), which the World's worker delivers to its
+//! executor, or posts to the app's flow route with
+//! [`Config::deliver_over_http`]. Graphile Worker for Rust names a worker's
+//! tasks at compile time, so the worker claims and completes jobs with the
+//! crate's queries instead, under the names the configuration makes. With
+//! a deployment, each deployment's workers take only its runs' jobs, a
+//! message for another deployment's run goes to that deployment's task,
+//! and the World declares deployment affinity.
+//!
+//! Opening the World migrates its tables and Graphile Worker's and starts
+//! it: starts the worker unless [`Config::skip_workers`], and queues again
+//! the runs of its job prefix that have not ended, keyed by run, as
+//! world-postgres's `start` does, except those parked on a hook or a wait
+//! with nothing due and no delivery running. A spec 9 run's orchestrator
+//! deliveries are serialized across processes by its delivery lease, and a
+//! running delivery's job lock is renewed, so a crashed process's jobs are
+//! delivered again after [`Config::job_lock_stale_seconds`]. Stream chunks,
+//! committed event writes and runs' ends are announced with `NOTIFY`,
+//! which `streams.get`, `events.subscribe` and
+//! `runs.waitForTerminalStatus` listen to.
 //!
 //! With [`Config::data_retention`] or [`Config::metadata_retention`] set,
 //! Graphile Worker's cron runs a sweep every 5 minutes that deletes the
@@ -22,7 +38,7 @@
 //!
 //! The World runs lock ticks, which world-postgres doesn't: a lock call
 //! that waits is answered with the tick that serves its key's queue for its
-//! deployment, which the runtime arms as a job of [`FLOWS_TASK`] on the
+//! deployment, which the runtime arms as a job of the flows task on the
 //! lock tick queue. Each tick is one Graphile job, keyed `lock-tick:<id>`
 //! in its own Graphile queue, so a tick has at most one job waiting, due
 //! at the earliest time any arm asked for, and two workers never run it at
@@ -32,6 +48,9 @@
 //! With [`Config::encryption_keys`] (or `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`)
 //! or [`Config::get_encryption_key_for_run`], runs are encrypted with keys
 //! resolved as world-postgres resolves them: see [`EncryptionKeyEntry`].
+//!
+//! The World has the `analytics` feature: run, step, event, hook and wait
+//! metadata read from its tables.
 //!
 //! ```ignore
 //! let world = workflow::worlds::postgres::PostgresWorld::open_default(
@@ -43,20 +62,23 @@
 //! world.close().await;
 //! ```
 //!
-//! What world-postgres does that this World does not: its per-deployment
-//! tasks (`WORKFLOW_POSTGRES_DEPLOYMENT_ID`) and job prefixes
-//! (`WORKFLOW_POSTGRES_JOB_PREFIX`), since Graphile Worker for Rust names
-//! tasks at compile time; its invoke mode and executor lane; its run
-//! delivery leases, which serialize a spec 9 run's orchestrator
-//! deliveries, since the Rust SDK's runtime relies on the in-band fence as
-//! the Local World does; HTTP delivery to a flow route; and analytics.
+//! What world-postgres does that this World does not: its invoke mode and
+//! executor lane, which need the `invoke` capability and invocation
+//! mailbox the World protocol and the runtime don't have; and the
+//! migration of jobs older versions of world-postgres left in per-run
+//! Graphile queues.
 
+mod analytics;
 mod client;
 mod codec;
+mod config;
+mod feeds;
 mod keys;
+mod leases;
 mod queue;
 mod retention;
 mod rules;
+mod runner;
 mod schema;
 mod sql;
 mod streams;
@@ -69,13 +91,11 @@ use std::time::Duration;
 use graphile_worker::{Worker, WorkerOptions, WorkerUtils};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use workflow_native_core::protocol::SPEC_VERSION_LOCKS;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-use workflow_native_core::protocol::entities::Hook;
+use workflow_native_core::protocol::entities::{Hook, Run};
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{
-    QueueInput, QueueOptions, QueuePayload, WORKFLOW_QUEUE_PREFIX, WorkflowInvokePayload,
-    workflow_queue_name,
+    QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
 use workflow_native_core::protocol::rules::{RulesCall, RulesLimits};
 use workflow_native_core::protocol::time::Timestamp;
@@ -86,212 +106,34 @@ use workflow_native_core::protocol::world::{
 };
 use workflow_native_core::rules::errors;
 
+pub use self::config::{
+    Config, DEFAULT_CONNECTION_STRING, DEFAULT_GRAPHILE_SCHEMA, DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
+    DEFAULT_JOB_PREFIX, DEFAULT_MAX_EVENTS, DEFAULT_RUN_LEASE_LOCK_STALE_SECONDS, DEFAULT_SCHEMA,
+    DEFAULT_WORKER_CONCURRENCY, MAX_JOB_PREFIX_LENGTH, UNPINNED_DEPLOYMENT_ID, job_prefix_of,
+};
 use self::keys::Keys;
 pub use self::keys::{
     ENCRYPTION_KEYS_ENV, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, KeyList, RootKey,
     derive_run_key, parse_encryption_keys_env,
 };
-use self::queue::{Delivery, FlowsJob, Jobs, RetentionSweepJob};
-pub use self::queue::{FLOWS_TASK, MAX_JOB_ATTEMPTS, RETENTION_SWEEP_TASK};
+use self::leases::{JobLocks, LockPolicy, RunLeases};
+pub use self::queue::{
+    COMPLETED_IDEMPOTENCY_CACHE_LIMIT, FLOWS_TASK, MAX_COALESCED_RERUNS, MAX_JOB_ATTEMPTS,
+    RETENTION_SWEEP_TASK,
+};
+use self::queue::{Dedup, Delivery, Jobs, Target};
 use self::retention::Retention;
 use self::rules::Db;
+use self::runner::{Runner, RunnerOptions};
 use crate::Error;
 use crate::runtime::now;
-use crate::worlds::{BoundExecutor, BoxFuture, Executor, Runtime, World, world_error};
-
-/// The connection string used when the environment names none.
-pub const DEFAULT_CONNECTION_STRING: &str = "postgres://world:world@localhost:5432/world";
-
-/// The schema the World's tables are in.
-pub const DEFAULT_SCHEMA: &str = "workflow";
-
-/// The schema Graphile Worker's tables are in.
-pub const DEFAULT_GRAPHILE_SCHEMA: &str = "graphile_worker";
-
-/// The most events a run records, unless configured otherwise.
-pub const DEFAULT_MAX_EVENTS: u32 = 25_000;
-
-/// The longest a hook's token is kept past its run, in days, unless
-/// configured otherwise.
-pub const DEFAULT_HOOK_RETENTION_LIMIT_DAYS: f64 = 30.0;
-
-/// The jobs the worker runs at a time, unless configured otherwise.
-pub const DEFAULT_WORKER_CONCURRENCY: usize = 50;
-
-/// The scope of rate limit and lock keys: world-postgres's job prefix.
-const KEY_SCOPE: &str = "workflow_";
-
-/// The lowest spec version `WORKFLOW_SPEC_VERSION` may set.
-const SPEC_VERSION_SUPPORTS_SLOT_IDENTITY: u32 = 6;
-
-/// The spec version an out-of-range `WORKFLOW_SPEC_VERSION` falls back to.
-const SPEC_VERSION_DEFAULT_MINTED: u32 = 8;
-
-/// How the World connects and runs.
-#[derive(Clone, Debug)]
-pub struct Config {
-    /// The database's connection string.
-    pub connection_string: String,
-    /// A pool to use instead of connecting with
-    /// [`connection_string`](Self::connection_string).
-    pub pool: Option<PgPool>,
-    /// The most connections the World's own pool opens.
-    pub max_pool_size: u32,
-    /// The schema of the World's tables.
-    pub schema: String,
-    /// The schema of Graphile Worker's tables.
-    pub graphile_schema: String,
-    /// The jobs the worker runs at a time.
-    pub worker_concurrency: usize,
-    /// How often an idle worker looks for jobs, besides being woken by
-    /// Graphile Worker's notifications.
-    pub poll_interval: Duration,
-    /// Runs no worker: the runs this process queues are delivered by the
-    /// processes with workers on the same database and schemas.
-    pub skip_workers: bool,
-    /// How long [`PostgresWorld::close`] waits for the deliveries running.
-    pub shutdown_grace: Duration,
-    /// How long the data of an ended run is kept, if not for good.
-    pub data_retention: Option<Duration>,
-    /// How long an ended run is kept, if not for good.
-    pub metadata_retention: Option<Duration>,
-    /// The spec version new runs get.
-    pub spec_version: u32,
-    /// The most events a run records.
-    pub max_events: u32,
-    /// The longest a hook's token is kept past its run, in days.
-    pub hook_retention_limit_days: f64,
-    /// The most calls that may wait on one lock key; a call that would wait
-    /// beyond it fails with `lock_failed` reason `waitlist_full`. `None`
-    /// allows the Workflow SDK's 100,000, as world-postgres does.
-    pub max_lock_waiters: Option<u64>,
-    /// The most concurrency a lock call may ask for; a call asking for more
-    /// fails with `lock_failed` reason `concurrency_too_high`. `None` sets
-    /// no maximum, as world-postgres does.
-    pub max_lock_concurrency: Option<u64>,
-    /// The most lock calls closed, lock key states, hooks and tokens one
-    /// transaction releases when a run ends, or a lock tick closes; the
-    /// World releases the rest in transactions of their own right after.
-    /// `None` releases everything in the run's end, as world-postgres does.
-    pub max_run_end_records: Option<u32>,
-    /// Root keys for the encryption of runs' payloads, each from the time
-    /// it applies. `None` falls back to `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`
-    /// when the World opens, as world-postgres's `encryptionKeys` does; with
-    /// neither, and no
-    /// [`get_encryption_key_for_run`](Self::get_encryption_key_for_run),
-    /// runs are stored unencrypted. Can't be combined with
-    /// `get_encryption_key_for_run`.
-    pub encryption_keys: Option<Vec<EncryptionKeyEntry>>,
-    /// Resolves each run's key, for key schemes
-    /// [`encryption_keys`](Self::encryption_keys) doesn't cover. Can't be
-    /// combined with `encryption_keys` or
-    /// `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`.
-    pub get_encryption_key_for_run: Option<EncryptionKeyFn>,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Config {
-            connection_string: DEFAULT_CONNECTION_STRING.into(),
-            pool: None,
-            max_pool_size: 20,
-            schema: DEFAULT_SCHEMA.into(),
-            graphile_schema: DEFAULT_GRAPHILE_SCHEMA.into(),
-            worker_concurrency: DEFAULT_WORKER_CONCURRENCY,
-            poll_interval: Duration::from_millis(500),
-            skip_workers: false,
-            shutdown_grace: Duration::from_millis(5000),
-            data_retention: None,
-            metadata_retention: None,
-            spec_version: SPEC_VERSION_LOCKS,
-            max_events: DEFAULT_MAX_EVENTS,
-            hook_retention_limit_days: DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
-            max_lock_waiters: None,
-            max_lock_concurrency: None,
-            max_run_end_records: None,
-            encryption_keys: None,
-            get_encryption_key_for_run: None,
-        }
-    }
-}
-
-impl Config {
-    /// The configuration world-postgres reads from the environment:
-    /// `WORKFLOW_POSTGRES_URL` (or `DATABASE_URL`),
-    /// `WORKFLOW_POSTGRES_MAX_POOL_SIZE`,
-    /// `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`,
-    /// `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, `WORKFLOW_POSTGRES_SKIP_WORKERS`
-    /// (`1`), `WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS`,
-    /// `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS`,
-    /// `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`,
-    /// `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, `WORKFLOW_SPEC_VERSION`
-    /// and `WORKFLOW_MAX_EVENTS`. A retention that is not a positive number
-    /// of days is an error, as in world-postgres.
-    /// `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` is read when the World opens,
-    /// unless [`Config::encryption_keys`] is set.
-    pub fn from_env() -> Result<Self, Error> {
-        let var = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-        };
-        let number = |name: &str| var(name).and_then(|value| value.parse::<u64>().ok());
-        let retention = |name: &str| -> Result<Option<Duration>, Error> {
-            let Some(raw) = var(name) else {
-                return Ok(None);
-            };
-            match raw.parse::<f64>() {
-                Ok(days) if days.is_finite() && days > 0.0 => {
-                    Ok(Some(Duration::from_secs_f64(days * 86_400.0)))
-                }
-                _ => Err(Error::new(format!(
-                    "{name} must be a positive number of days, got {raw:?}. Leave it unset to keep finished runs."
-                ))),
-            }
-        };
-        let defaults = Config::default();
-        Ok(Config {
-            connection_string: var("WORKFLOW_POSTGRES_URL")
-                .or_else(|| var("DATABASE_URL"))
-                .unwrap_or(defaults.connection_string),
-            max_pool_size: number("WORKFLOW_POSTGRES_MAX_POOL_SIZE")
-                .filter(|size| *size > 0)
-                .map_or(defaults.max_pool_size, |size| size as u32),
-            worker_concurrency: number("WORKFLOW_POSTGRES_WORKER_CONCURRENCY")
-                .filter(|size| *size > 0)
-                .map_or(defaults.worker_concurrency, |size| size as usize),
-            poll_interval: number("WORKFLOW_POSTGRES_POLL_INTERVAL_MS")
-                .filter(|ms| *ms > 0)
-                .map_or(defaults.poll_interval, Duration::from_millis),
-            skip_workers: var("WORKFLOW_POSTGRES_SKIP_WORKERS").as_deref() == Some("1"),
-            shutdown_grace: number("WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS")
-                .map_or(defaults.shutdown_grace, Duration::from_millis),
-            data_retention: retention("WORKFLOW_POSTGRES_DATA_RETENTION_DAYS")?,
-            metadata_retention: retention("WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS")?,
-            spec_version: var("WORKFLOW_SPEC_VERSION").map_or(defaults.spec_version, |value| {
-                value
-                    .parse()
-                    .ok()
-                    .filter(|version| {
-                        (SPEC_VERSION_SUPPORTS_SLOT_IDENTITY..=SPEC_VERSION_LOCKS).contains(version)
-                    })
-                    .unwrap_or(SPEC_VERSION_DEFAULT_MINTED)
-            }),
-            max_events: number("WORKFLOW_MAX_EVENTS")
-                .filter(|max| *max > 0 && *max <= u64::from(u32::MAX))
-                .map_or(defaults.max_events, |max| max as u32),
-            hook_retention_limit_days: var("WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS")
-                .and_then(|value| value.parse().ok())
-                .filter(|days: &f64| days.is_finite() && *days >= 0.0)
-                .unwrap_or(defaults.hook_retention_limit_days),
-            ..defaults
-        })
-    }
-}
+use crate::worlds::{
+    BoundExecutor, BoxFuture, EventFeed, EventsSubscribeInput, Executor, RunsGetManyInput,
+    RunsWaitForTerminalStatusInput, Runtime, World, world_error,
+};
 
 /// The World's storage: its database, and the listening connection its
-/// stream reads wait on.
+/// waiting reads use.
 #[derive(Clone)]
 pub(crate) struct Storage {
     db: Db,
@@ -304,6 +146,7 @@ impl Storage {
     /// Connects to the database `config` names and migrates the World's
     /// tables.
     async fn connect(config: &Config) -> Result<Self, Error> {
+        let job_prefix = config.effective_job_prefix()?;
         // Before anything connects, so a bad key list fails fast.
         let keys = Keys::configure(
             config.encryption_keys.as_deref(),
@@ -329,7 +172,8 @@ impl Storage {
             db: Db {
                 pool,
                 schema: config.schema.clone(),
-                scope: KEY_SCOPE.into(),
+                scope: config.base_job_prefix().to_owned(),
+                job_prefix,
                 limits: RulesLimits {
                     max_events: config.max_events,
                     hook_retention_days: config.hook_retention_limit_days,
@@ -408,6 +252,9 @@ impl Storage {
         now: Timestamp,
         call: ClientCall,
     ) -> Result<ClientResult, WorldError> {
+        if let Some(result) = analytics::call(&self.db, &call).await {
+            return result;
+        }
         self.db.client_call(now, &self.notifications, call).await
     }
 
@@ -425,7 +272,7 @@ impl Storage {
                     ..WorkflowInvokePayload::default()
                 };
                 let input = QueueInput {
-                    queue_name: workflow_queue_name(WORKFLOW_QUEUE_PREFIX, workflow_name),
+                    queue_name: workflow_queue_name(&jobs.own_prefix, workflow_name),
                     message: QueuePayload::Invoke(Box::new(message)),
                     opts: QueueOptions::default(),
                 };
@@ -437,41 +284,98 @@ impl Storage {
         Ok(())
     }
 
-    /// world-postgres's startup recovery: a message for every run that has
-    /// not ended, keyed `startup-recovery:<runId>` so a later start
-    /// replaces it, except for runs parked on a hook or a wait with nothing
-    /// due.
-    async fn recover(&self, jobs: &Jobs) -> Result<(), Error> {
+    /// The runs whose orchestrator message a worker is delivering now, of
+    /// the World's own queue prefix, or `None` when the jobs can't be read.
+    async fn locked_orchestrator_run_ids(&self, jobs: &Jobs) -> Option<Vec<String>> {
+        use sqlx::Row;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT payload FROM {}._private_jobs WHERE locked_at IS NOT NULL",
+            schema::ident(&jobs.graphile_schema)
+        )))
+        .fetch_all(&self.db.pool)
+        .await;
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!(
+                    "[world-postgres] Could not read locked jobs; startup recovery re-enqueues every active run: {error}"
+                );
+                return None;
+            }
+        };
+        let mut run_ids = std::collections::BTreeSet::new();
+        for row in rows {
+            let Ok(payload) = row.try_get::<serde_json::Value, _>(0) else {
+                continue;
+            };
+            if let Some(run_id) = queue::orchestrator_run_of_job(payload, &jobs.own_prefix) {
+                run_ids.insert(run_id);
+            }
+        }
+        Some(run_ids.into_iter().collect())
+    }
+
+    /// world-postgres's startup recovery: a message for every run of the
+    /// World's job prefix (or none) that has not ended, on its own queue
+    /// namespace, keyed `startup-recovery:<runId>` so a later start replaces
+    /// it, except for runs parked on a hook or a wait with nothing due, no
+    /// wake pending and no orchestrator delivery running.
+    async fn recover(&self, jobs: &Jobs, namespace: Option<&str>) -> Result<(), Error> {
+        let locked = self.locked_orchestrator_run_ids(jobs).await;
         let mut sql = self.db.sql();
-        sql.push("SELECT r.id, r.name, r.spec_version FROM workflow.workflow_runs r WHERE r.status IN ('pending', 'running') AND NOT (r.status = 'running' AND r.spec_version > 1 AND (EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id) OR EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_steps s WHERE s.run_id = r.id AND s.status IN ('pending', 'running')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting' AND w.resume_at <= now())) ORDER BY r.created_at, r.id");
-        let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
-            .fetch_all(&self.db.pool)
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_runs r WHERE r.status IN ('pending', 'running') AND (r.job_prefix = ",
+            sql::run_object(false)
+        ))
+        .text(&self.db.job_prefix)
+        .push(" OR r.job_prefix IS NULL)");
+        if let Some(locked) = &locked {
+            let locked: Vec<&str> = locked.iter().map(String::as_str).collect();
+            sql.push(" AND (r.spec_version IS NULL OR NOT (r.status = 'running' AND NOT (r.id = ANY(")
+                .text_array(&locked)
+                .push(")) AND r.wake_pending = false AND r.spec_version > 1 AND (EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id) OR EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_steps s WHERE s.run_id = r.id AND s.status IN ('pending', 'running')) AND NOT EXISTS (SELECT 1 FROM workflow.workflow_waits w WHERE w.run_id = r.id AND w.status = 'waiting' AND w.resume_at <= now())))");
+        }
+        sql.push(" ORDER BY r.created_at, r.id");
+        let runs = self
+            .db
+            .objects(sql)
             .await
             .map_err(|error| {
-                Error::new(format!("world-postgres: listing runs to recover: {error}"))
-            })?;
-        for row in rows {
-            use sqlx::Row;
-            let run_id: String = row.try_get(0).unwrap_or_default();
-            let name: String = row.try_get(1).unwrap_or_default();
-            let spec_version: Option<i32> = row.try_get(2).ok();
+                Error::new(format!(
+                    "world-postgres: listing runs to recover: {}",
+                    error.into_world().message
+                ))
+            })?
+            .into_iter()
+            .filter_map(|value| sql::run(value).ok());
+        for run in runs {
+            let recorded = match run.execution_context.get(crate::runs::QUEUE_NAMESPACE) {
+                Some(workflow_native_core::protocol::value::Value::String(namespace))
+                    if !namespace.is_empty() =>
+                {
+                    Some(namespace.as_str())
+                }
+                _ => None,
+            };
+            let prefix = crate::client::queue_prefix_for(recorded.or(namespace));
             let message = WorkflowInvokePayload {
-                run_id: workflow_native_core::protocol::ids::RunId(run_id.clone()),
-                run_spec_version: spec_version.unwrap_or(0).max(0) as u32,
+                run_id: run.run_id.clone(),
+                run_spec_version: run.spec_version,
                 ..WorkflowInvokePayload::default()
             };
             let input = QueueInput {
-                queue_name: workflow_queue_name(WORKFLOW_QUEUE_PREFIX, &name),
+                queue_name: workflow_queue_name(&prefix, &run.workflow_name),
                 message: QueuePayload::Invoke(Box::new(message)),
                 opts: QueueOptions::default(),
             };
+            let run_id = run.run_id.0;
             if let Err(error) = jobs
                 .queue(input, Some(format!("startup-recovery:{run_id}")))
                 .await
             {
                 tracing::warn!(
                     run_id,
-                    "[world-postgres] Failed to re-enqueue run: {}",
+                    "[world-postgres] Failed to re-enqueue run {run_id}: {}",
                     error.message
                 );
             }
@@ -487,13 +391,32 @@ pub struct PostgresWorld {
 }
 
 struct Inner {
+    config: Arc<Config>,
     storage: Storage,
     jobs: Jobs,
     capabilities: Capabilities,
     spec_version: u32,
-    shutdown_grace: Duration,
-    worker: Mutex<Option<(Arc<Worker>, tokio::task::JoinHandle<()>)>>,
+    /// How deliveries reach the app, once the World is opened.
+    target: Mutex<Option<Target>>,
+    /// The running worker, and the Graphile Worker that runs the retention
+    /// sweep's cron.
+    worker: tokio::sync::Mutex<Option<Running>>,
+    /// The live event feeds.
+    feeds: feeds::Feeds,
+    /// Whether the World closed its pool.
+    closed: std::sync::atomic::AtomicBool,
 }
+
+/// A started worker.
+struct Running {
+    runner: Runner,
+    cron: Option<(Arc<Worker>, tokio::task::JoinHandle<()>)>,
+    orphans: tokio::task::JoinHandle<()>,
+}
+
+/// How often a process with workers recovers the run delivery leases whose
+/// owner can no longer run, as world-postgres's orphan recovery does.
+const ORPHAN_RECOVERY_INTERVAL: Duration = Duration::from_secs(60);
 
 impl PostgresWorld {
     /// Opens the World [`Config::from_env`] configures.
@@ -502,10 +425,26 @@ impl PostgresWorld {
     }
 
     /// Opens a World on the database `config` names: migrates its tables
-    /// and Graphile Worker's, starts the worker that executes its
-    /// deliveries with `executor` unless [`Config::skip_workers`], and
-    /// queues again the runs that have not ended.
+    /// and Graphile Worker's, then [starts](Self::start) it, delivering
+    /// with `executor` (or over HTTP with [`Config::deliver_over_http`]).
     pub async fn open(config: Config, executor: impl Executor) -> Result<Self, Error> {
+        let world = Self::connect(config).await?;
+        let target = if world.inner.config.deliver_over_http {
+            Target::Http {
+                client: reqwest::Client::new(),
+                base_url: world.inner.config.resolved_base_url(),
+            }
+        } else {
+            Target::Executor(BoundExecutor::new(executor, Runtime::new(world.clone())))
+        };
+        *lock(&world.inner.target) = Some(target);
+        world.start_worker().await?;
+        Ok(world)
+    }
+
+    /// Connects and migrates, without starting.
+    async fn connect(config: Config) -> Result<Self, Error> {
+        let flows_task = config.flows_task()?;
         let storage = Storage::connect(&config).await?;
         let pool = storage.db.pool.clone();
         let utils = WorkerUtils::new(pool.clone(), config.graphile_schema.as_str());
@@ -514,12 +453,19 @@ impl PostgresWorld {
                 "world-postgres: migrating Graphile Worker: {error}"
             ))
         })?;
+        let config = Arc::new(Config {
+            // The World's own pool, which it closes, isn't the caller's.
+            pool: config.pool.clone(),
+            ..config
+        });
         let jobs = Jobs {
-            utils: Arc::new(utils),
             pool: pool.clone(),
             graphile_schema: config.graphile_schema.clone(),
+            config: config.clone(),
+            flows_task,
+            own_prefix: crate::client::queue_prefix_for(config.namespace.as_deref()),
         };
-        let world = PostgresWorld {
+        Ok(PostgresWorld {
             inner: Arc::new(Inner {
                 capabilities: Capabilities {
                     hook_retention: Some(Active { active: true }),
@@ -532,64 +478,138 @@ impl PostgresWorld {
                     lock_ticks: true,
                     hook_resume_dedup: true,
                     hook_force_claim: true,
+                    max_concurrency: true,
+                    deployment_affinity: config.deployment_id.is_some(),
                     ..Capabilities::default()
                 },
                 spec_version: config.spec_version,
-                shutdown_grace: config.shutdown_grace,
+                feeds: feeds::Feeds::new(config.worker_concurrency),
+                config,
                 storage,
-                jobs: jobs.clone(),
-                worker: Mutex::new(None),
+                jobs,
+                target: Mutex::new(None),
+                worker: tokio::sync::Mutex::new(None),
+                closed: Default::default(),
             }),
-        };
+        })
+    }
+
+    /// Starts the World's worker, unless it runs or [`Config::skip_workers`]
+    /// is set, then queues again the runs that have not ended, as
+    /// world-postgres's `start` does. Without workers the default World is
+    /// set to this one, and nothing is recovered: the processes with
+    /// workers recover their runs.
+    pub async fn start(&self) -> Result<(), Error> {
+        self.start_worker().await
+    }
+
+    async fn start_worker(&self) -> Result<(), Error> {
+        let config = self.inner.config.clone();
         if config.skip_workers {
-            crate::client::set_default_world(Arc::new(world.clone()), false);
-            return Ok(world);
+            tracing::info!(
+                "[world-postgres] skipWorkers: this process runs no workers. Its runs execute on processes with workers on the same database, jobPrefix {:?} and deploymentId {:?}.",
+                config.base_job_prefix(),
+                config.reported_deployment_id()
+            );
+            crate::client::set_default_world(Arc::new(self.clone()), false);
+            return Ok(());
         }
-        let retained = config.data_retention.is_some() || config.metadata_retention.is_some();
-        let sweep = retained.then(|| world.inner.storage.clone());
-        let delivery = Delivery {
-            executor: BoundExecutor::new(executor, Runtime::new(world.clone())),
-            jobs: jobs.clone(),
-            sweep,
+        let mut worker = self.inner.worker.lock().await;
+        if worker.is_some() {
+            return Ok(());
+        }
+        let Some(target) = lock(&self.inner.target).clone() else {
+            return Err(Error::new("world-postgres: the World has no executor"));
         };
-        let mut options = WorkerOptions::default()
-            .pg_pool(pool)
-            .schema(config.graphile_schema.as_str())
-            .concurrency(config.worker_concurrency.max(1))
-            .poll_interval(config.poll_interval)
-            .listen_os_shutdown_signals(false)
-            .shutdown_grace_period(config.shutdown_grace)
-            .define_job::<FlowsJob>()
-            .add_extension(delivery);
+        let pool = self.inner.storage.db.pool.clone();
+        let retained = config.data_retention.is_some() || config.metadata_retention.is_some();
+        let sweep_task = config.retention_sweep_task();
+        let leases = RunLeases::new(pool.clone(), &config.graphile_schema, &config.schema);
+        let delivery = Delivery {
+            target,
+            jobs: self.inner.jobs.clone(),
+            sweep: retained.then(|| self.inner.storage.clone()),
+            sweep_task: sweep_task.clone(),
+            leases: leases.clone(),
+            dedup: Arc::new(Dedup::default()),
+        };
+        let mut tasks = vec![self.inner.jobs.flows_task.clone()];
         if retained {
-            options = options
-                .define_job::<RetentionSweepJob>()
-                .with_cron(queue::RETENTION_SWEEP_CRONTAB)
+            tasks.push(sweep_task.clone());
+        }
+        let policy = LockPolicy::of(config.job_lock_stale_seconds);
+        let runner = Runner::start(
+            RunnerOptions {
+                pool: pool.clone(),
+                graphile_schema: config.graphile_schema.clone(),
+                tasks,
+                concurrency: config.worker_concurrency.max(1),
+                poll_interval: config.poll_interval,
+                shutdown_grace: config.shutdown_grace,
+                lock_policy: policy,
+                locks: JobLocks::new(pool.clone(), &config.graphile_schema, &config.schema),
+                notifications: self.inner.storage.notifications.clone(),
+            },
+            Arc::new(move |claimed| {
+                let delivery = delivery.clone();
+                Box::pin(async move { delivery.run(claimed).await })
+            }),
+        )
+        .await
+        .map_err(|error| Error::new(format!("world-postgres: starting the worker: {error}")))?;
+        // Graphile Worker's cron adds the sweep's jobs, which the runner
+        // takes: this worker defines no task of its own.
+        let cron = if retained {
+            let options = WorkerOptions::default()
+                .pg_pool(pool.clone())
+                .schema(config.graphile_schema.as_str())
+                .concurrency(1)
+                .poll_interval(Duration::from_secs(3600))
+                .listen_os_shutdown_signals(false)
+                .with_cron(&queue::retention_sweep_crontab(&sweep_task))
                 .map_err(|error| {
                     Error::new(format!("world-postgres: the sweep's crontab: {error}"))
                 })?;
-        }
-        let worker = Arc::new(options.init().await.map_err(|error| {
-            Error::new(format!("world-postgres: starting the worker: {error}"))
-        })?);
-        let running = worker.clone();
-        let handle = tokio::spawn(async move {
-            if let Err(error) = running.run().await {
-                tracing::error!("world-postgres: the worker stopped: {error}");
+            let cron = Arc::new(options.init().await.map_err(|error| {
+                Error::new(format!(
+                    "world-postgres: starting the sweep's cron: {error}"
+                ))
+            })?);
+            let running = cron.clone();
+            let handle = tokio::spawn(async move {
+                if let Err(error) = running.run().await {
+                    tracing::error!("world-postgres: the sweep's cron stopped: {error}");
+                }
+            });
+            Some((cron, handle))
+        } else {
+            None
+        };
+        let orphans = tokio::spawn(async move {
+            loop {
+                let jitter = Duration::from_millis(u64::from(rand_byte()) * 40);
+                tokio::time::sleep(ORPHAN_RECOVERY_INTERVAL + jitter).await;
+                match leases.recover_orphans().await {
+                    Ok((0, _)) => {}
+                    Ok((leases, jobs)) => tracing::info!(
+                        "[world-postgres] Recovered {leases} orphaned run lease(s), re-adding {jobs} job(s)"
+                    ),
+                    Err(error) => {
+                        tracing::debug!("world-postgres: recovering orphaned run leases: {error}")
+                    }
+                }
             }
         });
-        *world.lock_worker() = Some((worker, handle));
-        world.inner.storage.recover(&jobs).await?;
-        Ok(world)
-    }
-
-    fn lock_worker(
-        &self,
-    ) -> std::sync::MutexGuard<'_, Option<(Arc<Worker>, tokio::task::JoinHandle<()>)>> {
+        *worker = Some(Running {
+            runner,
+            cron,
+            orphans,
+        });
+        drop(worker);
         self.inner
-            .worker
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .storage
+            .recover(&self.inner.jobs, config.namespace.as_deref())
+            .await
     }
 
     /// The pool the World's tables are read and written through.
@@ -597,18 +617,46 @@ impl PostgresWorld {
         &self.inner.storage.db.pool
     }
 
+    /// The Graphile worker IDs of the worker's slots, while it runs.
+    pub async fn worker_ids(&self) -> Vec<String> {
+        match &*self.inner.worker.lock().await {
+            Some(running) => running.runner.worker_ids().to_vec(),
+            None => Vec::new(),
+        }
+    }
+
     /// Stops the worker, waiting up to [`Config::shutdown_grace`] for the
-    /// deliveries it is running. The World still answers calls and queues
-    /// messages after; other processes' workers deliver them.
-    pub async fn close(&self) {
-        let worker = self.lock_worker().take();
-        if let Some((worker, handle)) = worker {
-            worker.request_shutdown();
-            let grace = self.inner.shutdown_grace + Duration::from_secs(1);
-            let abort = handle.abort_handle();
-            if tokio::time::timeout(grace, handle).await.is_err() {
-                abort.abort();
+    /// deliveries it is running and failing the rest for a retry.
+    pub async fn stop(&self) {
+        let running = self.inner.worker.lock().await.take();
+        if let Some(running) = running {
+            running.orphans.abort();
+            if let Some((cron, handle)) = running.cron {
+                cron.request_shutdown();
+                let abort = handle.abort_handle();
+                if tokio::time::timeout(Duration::from_secs(5), handle)
+                    .await
+                    .is_err()
+                {
+                    abort.abort();
+                }
             }
+            running.runner.stop().await;
+        }
+    }
+
+    /// Stops the worker as [`stop`](Self::stop) does, then closes the pool
+    /// the World opened, as world-postgres's `close` does; a pool passed in
+    /// [`Config::pool`] is left open. The World is not used after.
+    pub async fn close(&self) {
+        self.stop().await;
+        if self.inner.config.pool.is_none()
+            && !self
+                .inner
+                .closed
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.inner.storage.db.pool.close().await;
         }
     }
 
@@ -620,6 +668,23 @@ impl PostgresWorld {
             .await
             .map_err(Error::new)
     }
+
+    /// The configuration the World was opened with.
+    pub fn config(&self) -> &Config {
+        &self.inner.config
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn rand_byte() -> u8 {
+    let mut byte = [0u8; 1];
+    let _ = getrandom::fill(&mut byte);
+    byte[0]
 }
 
 impl World for PostgresWorld {
@@ -631,10 +696,34 @@ impl World for PostgresWorld {
         self.inner.spec_version
     }
 
+    fn deployment_id(&self) -> String {
+        self.inner.config.reported_deployment_id().to_owned()
+    }
+
+    fn base_url(&self) -> String {
+        self.inner.config.resolved_base_url()
+    }
+
+    fn start(&self) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            PostgresWorld::start(self)
+                .await
+                .map_err(|error| errors::internal(error.to_string()))
+        })
+    }
+
+    fn close(&self) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(async move {
+            PostgresWorld::close(self).await;
+            Ok(())
+        })
+    }
+
     fn features(&self) -> Features {
         Features {
             set_attributes: true,
             delete_data: true,
+            analytics: true,
             ..Features::default()
         }
     }
@@ -695,9 +784,48 @@ impl PostgresWorld {
             }
         })
     }
+
+    /// `runs.getMany`: the runs in one query, in the order asked, `None`
+    /// for each that doesn't exist.
+    fn get_many_runs(
+        &self,
+        input: RunsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
+        Box::pin(self.inner.storage.db.get_many_runs(input))
+    }
+
+    /// `runs.waitForTerminalStatus`, woken by the `NOTIFY` of the run's end.
+    fn wait_for_run(
+        &self,
+        input: RunsWaitForTerminalStatusInput,
+    ) -> BoxFuture<'_, Result<Run, WorldError>> {
+        Box::pin(feeds::wait_for_terminal_status(
+            &self.inner.storage.db,
+            &self.inner.storage.notifications,
+            input,
+        ))
+    }
+
+    /// `events.subscribe`: a live feed of the run's events.
+    fn subscribe_events(
+        &self,
+        input: EventsSubscribeInput,
+    ) -> BoxFuture<'_, Result<Option<EventFeed>, WorldError>> {
+        let feed = self.inner.feeds.subscribe(
+            &self.inner.storage.db,
+            &self.inner.storage.notifications,
+            input,
+        );
+        Box::pin(std::future::ready(Ok(feed)))
+    }
 }
 
-crate::worlds::serve_namespaces!(PostgresWorld);
+crate::worlds::serve_namespaces!(
+    PostgresWorld,
+    get_many = get_many_runs,
+    wait_for_terminal_status = wait_for_run,
+    subscribe = subscribe_events
+);
 
 /// Returns the routes `world` serves at the root of the app's base URL:
 /// the World Remote client routes under `options.prefix`, `/v1/workflow`

@@ -34,7 +34,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row};
 use workflow_native_core::rules::{Rules, errors, has_waiters, next_tick_at};
 use workflow_native_protocol::entities::Hook;
-use workflow_native_protocol::event::{Event, EventKind};
+use workflow_native_protocol::event::{Event, EventKind, EventType};
 use workflow_native_protocol::rules::{
     HookDisposal, HookResume, LockTickRecord, RulesAnswer, RulesCall, RulesDecision, RulesLimits,
     RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite, StartHookRejection, TokenOwner,
@@ -65,8 +65,11 @@ pub(super) struct Db {
     /// The World's schema.
     pub(super) schema: String,
     /// The scope of rate limit and lock keys: world-postgres's base job
-    /// prefix.
+    /// prefix, which runs record as their `app_prefix`.
     pub(super) scope: String,
+    /// The effective job prefix runs record as their `job_prefix`: the
+    /// base prefix, and the deployment's ID when the World has one.
+    pub(super) job_prefix: String,
     pub(super) limits: RulesLimits,
 }
 
@@ -1029,6 +1032,7 @@ impl Store<'_> {
                 .push(";\n");
         }
         sql.push_raw(tokens.as_str());
+        announce(&mut sql, decision);
         Ok(sql.into_string())
     }
 
@@ -1108,7 +1112,7 @@ impl Store<'_> {
                     .push(", ")
                     .text_or_null(&run.encryption_public_key)
                     .push(", ")
-                    .text(scope)
+                    .text(&self.db.job_prefix)
                     .push(", ")
                     .text(scope)
                     .push(", ")
@@ -1323,6 +1327,62 @@ impl Store<'_> {
 }
 
 /// The event results of a decision.
+/// The event types whose write leaves a run something to deliver, as
+/// world-postgres marks them: the run's `wake_pending` is set in their
+/// transaction, so startup recovery doesn't treat the run as parked.
+const WAKING_EVENTS: [EventType; 6] = [
+    EventType::RunStarted,
+    EventType::StepCompleted,
+    EventType::StepFailed,
+    EventType::WaitCompleted,
+    EventType::HookReceived,
+    EventType::HookDisposed,
+];
+
+/// Appends what a decision's commit announces and marks: `wake_pending` on
+/// the runs its events wake, a `NOTIFY` on
+/// [`RUN_EVENTS_TOPIC`](super::streams::RUN_EVENTS_TOPIC) for each run of
+/// spec 9 or later it writes events of, and one on
+/// [`RUN_STATUS_TOPIC`](super::streams::RUN_STATUS_TOPIC) for each run it
+/// ends. Postgres delivers a transaction's notifications once it commits.
+fn announce(sql: &mut Sql, decision: &RulesDecision) {
+    let mut woken = BTreeSet::new();
+    let mut written = BTreeSet::new();
+    for event in &decision.events {
+        if WAKING_EVENTS.contains(&event.kind.event_type()) {
+            woken.insert(event.run_id.0.as_str());
+        }
+        if event.spec_version >= 9 {
+            written.insert(event.run_id.0.as_str());
+        }
+    }
+    for run_id in woken {
+        sql.push("UPDATE workflow.workflow_runs SET wake_pending = true WHERE id = ")
+            .text(run_id)
+            .push(" AND wake_pending IS NOT TRUE;\n");
+    }
+    for run_id in written {
+        sql.push(&format!("NOTIFY {}, ", super::streams::RUN_EVENTS_TOPIC))
+            .text(run_id)
+            .push(";\n");
+    }
+    let ended: BTreeSet<&str> = decision
+        .writes
+        .iter()
+        .filter_map(|write| match write {
+            RulesWrite::PutRun { record } if record.run.status.is_terminal() => {
+                Some(record.run.run_id.0.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    for run_id in ended {
+        sql.push(&format!("NOTIFY {}, ", super::streams::RUN_STATUS_TOPIC))
+            .text(run_id)
+            .push(";\n");
+    }
+}
+
 fn results(decision: &RulesDecision) -> Vec<&workflow_native_protocol::world::EventResult> {
     match &decision.result {
         Some(WorldResult::Event(result)) => vec![result],

@@ -553,7 +553,7 @@ async fn a_waiting_call_is_answered_with_its_tick() {
     let named = waiting.lock_tick.expect("b waits");
     assert_eq!(
         named.id,
-        super::rules::lock_tick_id(super::KEY_SCOPE, "dpl_1", "db")
+        super::rules::lock_tick_id(super::DEFAULT_JOB_PREFIX, "dpl_1", "db")
     );
     assert!(
         named.id.len() <= 256

@@ -37,7 +37,7 @@ const DELETE_RUNS_DATA_MAX_RUN_IDS: usize = 100;
 
 impl Db {
     /// Reads rows of one `jsonb` column.
-    async fn objects(&self, sql: Sql) -> Result<Vec<Json>, Fail> {
+    pub(super) async fn objects(&self, sql: Sql) -> Result<Vec<Json>, Fail> {
         let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
             .fetch_all(&self.pool)
             .await?;
@@ -71,6 +71,34 @@ impl Db {
             .map_err(Fail::into_world)?
             .map(|record| record.run)
             .ok_or_else(|| errors::run_not_found(run_id))
+    }
+
+    /// `runs.getMany`: the runs in one query, in the order asked, `None`
+    /// for each that doesn't exist.
+    pub(super) async fn get_many_runs(
+        &self,
+        input: crate::worlds::RunsGetManyInput,
+    ) -> Result<Vec<Option<Run>>, WorldError> {
+        if input.run_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<&str> = input.run_ids.iter().map(|id| id.0.as_str()).collect();
+        let mut sql = self.sql();
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ANY(",
+            sql::run_object(true)
+        ))
+        .text_array(&ids)
+        .push(")");
+        let mut runs: BTreeMap<String, Run> = BTreeMap::new();
+        for value in self.objects(sql).await.map_err(Fail::into_world)? {
+            let mut run = sql::run(value).map_err(|e| Fail::Store(e).into_world())?;
+            if input.resolve_data.is_none() {
+                run.strip_data();
+            }
+            runs.insert(run.run_id.0.clone(), run);
+        }
+        Ok(ids.iter().map(|id| runs.get(*id).cloned()).collect())
     }
 
     /// The hook that holds `token`, with its metadata.
@@ -163,7 +191,7 @@ impl Db {
 
     /// Up to `limit` events of a run after the pagination's cursor, of one
     /// correlation ID when given, and whether more follow.
-    async fn events_page(
+    pub(super) async fn events_page(
         &self,
         run_id: &str,
         correlation_id: Option<&str>,
