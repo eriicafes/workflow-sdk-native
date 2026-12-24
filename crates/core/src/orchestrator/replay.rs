@@ -24,7 +24,7 @@ use crate::delivery::{Action, retry};
 use crate::envelope;
 use crate::protocol::event::{Event, EventKind, LockAcquiredData, WaitCompletedData};
 use crate::protocol::ids::{HookId, StepId, WaitId};
-use crate::protocol::payload::EncodedValue;
+use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{Activation, Job, WorkflowYield};
 use crate::seed::{RunSeed, run_created_at};
@@ -242,28 +242,28 @@ impl OrchestratorDelivery {
     /// payload.
     fn job(&self, index: usize) -> Result<Job, Action> {
         let event = &self.log.events[index];
-        let open = |payload: Option<&crate::protocol::payload::Payload>, what: &str| match payload {
+        let id = event.correlation_id.as_str();
+        // A payload the log left out reads as undefined.
+        let open = |payload: Option<&Payload>, what: fn(&str) -> String| match payload {
             Some(payload) => envelope::open(&payload.0, self.keys.as_ref())
                 .map(EncodedValue::from)
-                .map_err(|error| {
-                    retry(format!(
-                        "{what} {}'s {}: {error}",
-                        event.correlation_id,
-                        if what == "step" { "result" } else { "payload" }
-                    ))
-                }),
+                .map_err(|error| retry(format!("{}: {error}", what(id)))),
             None => Ok(EncodedValue::from(&b"[-1]"[..])),
         };
         Ok(match &event.kind {
             EventKind::StepCompleted(data) => Job::ResolveStep {
                 at: event.created_at,
                 step_id: StepId(event.correlation_id.clone()),
-                result: Ok(open(data.result.as_ref(), "step")?),
+                result: Ok(open(data.result.as_ref(), |id| {
+                    format!("step {id}'s result")
+                })?),
             },
             EventKind::StepFailed(data) => Job::ResolveStep {
                 at: event.created_at,
                 step_id: StepId(event.correlation_id.clone()),
-                result: Err(open(data.error.as_ref(), "step")?),
+                result: Err(open(data.error.as_ref(), |id| {
+                    format!("step {id}'s result")
+                })?),
             },
             EventKind::AttrSet(_) => attributes::attributes_job(event),
             EventKind::WaitCompleted(_) => Job::FireWait {
@@ -304,7 +304,7 @@ impl OrchestratorDelivery {
             EventKind::HookReceived(data) => Job::HookReceived {
                 at: event.created_at,
                 hook_id: HookId(event.correlation_id.clone()),
-                payload: open(data.payload.as_ref(), "hook")?,
+                payload: open(data.payload.as_ref(), |id| format!("hook {id}'s payload"))?,
             },
             EventKind::HookCreated(_) => Job::HookCreated {
                 at: event.created_at,
