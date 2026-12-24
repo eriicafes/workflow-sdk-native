@@ -74,6 +74,8 @@ mod codec;
 mod config;
 mod feeds;
 mod keys;
+#[cfg(test)]
+mod lease_tests;
 mod leases;
 mod queue;
 mod retention;

@@ -417,8 +417,14 @@ impl Dedup {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Whether the key's delivery completed, as far as the cache remembers.
+    #[cfg(test)]
+    pub(super) fn completed(&self, key: &str) -> bool {
+        self.lock().completed.contains_key(key)
+    }
+
     /// Remembers that the key's delivery completed.
-    fn complete(&self, key: &str) {
+    pub(super) fn complete(&self, key: &str) {
         let mut state = self.lock();
         let at = state.next;
         state.next += 1;
