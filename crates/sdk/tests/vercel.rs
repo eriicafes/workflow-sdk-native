@@ -285,6 +285,48 @@ async fn malformed_pushes_are_refused() {
     assert_eq!(fake.flow.handle(request).await.status(), 405);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn resumes_are_sealed_to_the_runs_public_key() {
+    let fake = Fake::start().await;
+    let run = fake.client.start(approve, "r3".to_owned()).await.unwrap();
+    let approval = Approval {
+        approved: true,
+        by: "ada".into(),
+    };
+    timeout(async {
+        while fake
+            .client
+            .resume_hook("approval:r3", &approval)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        timeout(run.result()).await.unwrap(),
+        "r3 approved=true by ada"
+    );
+    let input = EventsListInput {
+        run_id: RunId(run.id().to_owned()),
+        ..Default::default()
+    };
+    let events = fake.state.store.events().list(input).await.unwrap().data;
+    let payload = events
+        .iter()
+        .find_map(|event| match &event.kind {
+            workflow_native_core::protocol::event::EventKind::HookReceived(data) => {
+                data.payload.clone()
+            }
+            _ => None,
+        })
+        .expect("the hook was resumed");
+    assert_eq!(&payload.0[..4], b"encp");
+    fake.settle().await;
+    fake.check();
+}
+
 /// A run's whole wait, bounded.
 async fn timeout<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(30), future)

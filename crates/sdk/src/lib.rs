@@ -133,7 +133,9 @@ mod locks;
 #[cfg(feature = "local")]
 mod queue;
 mod registry;
+mod resume;
 mod runs;
+mod runs_api;
 mod runtime;
 mod start;
 mod stream;
@@ -161,6 +163,7 @@ pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
 };
 pub use registry::{Registry, StepEntry, Workflow};
+pub use runs_api::{StopSleepOptions, StopSleepResult, cancel_runs, delete_runs, get_hook};
 pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use start::{DeploymentId, Retention, Start, StartHook, StartOptions, start};
 pub use workflow_native_core::protocol::worker::Limits;

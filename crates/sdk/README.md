@@ -60,6 +60,38 @@ wait holds no worker. A run the workflow did not start, from
 `workflow::get_run(id)`, is waited for by a step, and `status()` is read
 in one.
 
+A `Run` handle does what the Workflow SDK's `Run` does: `status()`,
+`result()`, `exists()`, `workflow_name()`, `created_at()`, `started_at()`
+and `completed_at()` read the run; `cancel()` and
+`cancel_with_reason(reason)` cancel it, waking it and resuming the
+completion hook of the run that started it; `wake_up()` and
+`wake_up_with(StopSleepOptions)` end its sleeps early; and `delete()`
+deletes its data once it has finished. In workflow code each runs in a
+step, so a replay gets what the first delivery got. A handle serializes as
+its run's ID, so it can be a step's argument or result. `Client` and the
+crate root add `cancel_runs(ids, reason)`, which uses the World's
+`runs.cancelMany` when it has one, `delete_runs(ids)` and `get_hook(token)`;
+`client.world()` and `client.list_runs(...)`, `list_steps`, `list_events`,
+`list_hooks` and `list_streams` read what the World stores.
+
+```rust
+let run = workflow::get_run::<String>(run_id)?;
+if run.exists().await? && run.completed_at().await?.is_none() {
+    run.cancel_with_reason("superseded").await?;
+}
+let outcomes = client.cancel_runs(["wrun_a", "wrun_b"], None).await?;
+let deleted = workflow::delete_runs(["wrun_c"]).await?;
+```
+
+`resume_hook(token, payload)` seals the payload to the run's public key,
+writes its `hook_received` once, named by a resume ID and the payload's
+digest on a World that deduplicates resumes, and wakes the run after the
+write. A token another run takes over while the resume is in flight is
+followed to its new owner. Workflow code can't resume hooks: call it in a
+step. `.namespace("eve")` starts a run on the queues of another
+deployment's namespace, `__eve_wkf_workflow_*`, which the run records for
+its later messages.
+
 Steps write a run's streams with `workflow::step::writer(name)`, the
 SDK's `getWritable()`: the run's default stream for an empty name, and
 `getWritable({ namespace })` for any other, so a Workflow SDK reader reads

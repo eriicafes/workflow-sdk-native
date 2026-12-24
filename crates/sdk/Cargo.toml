@@ -22,7 +22,6 @@ client = ["workflow-sdk-rs-macros/client"]
 # Vercel's World: runs on Vercel as `@workflow/world-vercel` does.
 vercel = [
     "dep:hkdf",
-    "dep:sha2",
     "dep:reqwest",
     "dep:tokio-tungstenite",
     "handlers",
@@ -74,7 +73,7 @@ linkme = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
+sha2.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "json", "time"], optional = true }
 time = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
