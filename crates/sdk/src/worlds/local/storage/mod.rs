@@ -655,7 +655,7 @@ fn step_ownership(db: &Connection, run_id: &str, step_id: &str) -> Result<StepOw
 /// `None` past the queue's longest timer.
 fn backstop_wake_delay_seconds(resume_at: i64, now: i64) -> Option<i64> {
     let delay = (resume_at - now).max(0);
-    (delay <= MAX_TIMER_MS).then(|| (delay + 999) / 1000)
+    (delay <= MAX_TIMER_MS).then_some((delay + 999) / 1000)
 }
 
 fn event_result(event: Event) -> EventResult {
