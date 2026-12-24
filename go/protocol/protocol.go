@@ -3,14 +3,13 @@
 //
 // The types cross the core's boundary in CBOR: times are Unix
 // milliseconds, payloads byte strings, and a union sets one of its variant
-// fields.
+// fields. Their codec is generated from the schema with them, and reads and
+// writes the bytes the core does, without reflection.
 package protocol
 
 import (
 	"fmt"
-	"reflect"
-
-	"github.com/fxamacker/cbor/v2"
+	"sync"
 )
 
 //go:generate go run ../internal/protogen ../../spec/schema/protocol.json protocol_gen.go
@@ -19,101 +18,125 @@ import (
 const Version = 0
 
 // maxNestedLevels is the deepest nesting of arrays, maps and tags that
-// Unmarshal reads.
+// Unmarshal reads, twice what the core reads (256 levels), so a host reads
+// whatever the core writes back.
 const maxNestedLevels = 512
 
-// Wire encodings of the protocol's CBOR. Maps of unknown shape decode to
-// map[string]any, as JSON's do. Decoding reads values nested up to
-// maxNestedLevels deep, twice what the core reads (256 levels), so a host
-// reads whatever the core writes back.
-var (
-	encoding = func() cbor.EncMode {
-		mode, err := cbor.EncOptions{}.EncMode()
-		if err != nil {
-			panic(err)
-		}
-		return mode
-	}()
-	decoding = func() cbor.DecMode {
-		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), MaxNestedLevels: maxNestedLevels}.DecMode()
-		if err != nil {
-			panic(err)
-		}
-		return mode
-	}()
-)
-
-// Marshal encodes a protocol value in CBOR, as the core reads it.
+// Marshal encodes a protocol value in CBOR, as the core reads it. It takes
+// a protocol type, a pointer to one, or a value data of unknown shape holds:
+// nil, a boolean, a number, a string, a byte string, a RawValue, or a list
+// or string-keyed map of them.
 func Marshal(value any) ([]byte, error) {
-	return encoding.Marshal(value)
+	e := newEncoder()
+	e.any(value)
+	return e.finish()
 }
 
-// Unmarshal decodes a protocol value from CBOR, as the core writes it.
+// Unmarshal decodes a protocol value from CBOR, as the core writes it, into
+// value: a pointer to a protocol type, to any, which reads data of unknown
+// shape as maps, lists, strings, byte strings, uint64, int64, float64 and
+// booleans, to a map of such values, or to a RawValue.
 func Unmarshal(data []byte, value any) error {
-	return decoding.Unmarshal(data, value)
+	d := decoder{data: data}
+	if !decodeGenerated(&d, value) {
+		switch value := value.(type) {
+		case *any:
+			*value = d.any()
+		case *map[string]any:
+			*value = d.anyMap()
+		case *map[string]string:
+			*value = d.stringMap()
+		case *RawValue:
+			*value = d.raw()
+		case *string:
+			*value = d.text()
+		case *[]byte:
+			*value = d.bytes()
+		default:
+			return fmt.Errorf("protocol: cannot decode into a value of type %T", value)
+		}
+	}
+	return finish(&d)
+}
+
+// MarshalCBOR writes the item as it is, null when it is empty.
+func (v RawValue) MarshalCBOR() ([]byte, error) {
+	if len(v) == 0 {
+		return []byte{simpleNull}, nil
+	}
+	return v, nil
+}
+
+// UnmarshalCBOR keeps a copy of the item.
+func (v *RawValue) UnmarshalCBOR(data []byte) error {
+	d := decoder{data: data}
+	*v = d.raw()
+	return finish(&d)
+}
+
+// IsNull reports whether the value is absent or null.
+func (v RawValue) IsNull() bool {
+	return len(v) == 0 || (len(v) == 1 && (v[0] == simpleNull || v[0] == simpleUndefined))
+}
+
+// newEncoder returns an encoder writing into a pooled buffer.
+func newEncoder() *encoder {
+	return encoders.Get().(*encoder)
+}
+
+// finish returns a copy of what the encoder wrote, so an encoding costs one
+// allocation of its own size, and puts the encoder back in the pool.
+func (e *encoder) finish() ([]byte, error) {
+	var out []byte
+	err := e.err
+	if err == nil {
+		out = append(make([]byte, 0, len(e.buf)), e.buf...)
+	}
+	if cap(e.buf) <= maxPooledBuffer {
+		e.buf, e.err = e.buf[:0], nil
+		encoders.Put(e)
+	}
+	return out, err
+}
+
+// encoders holds encoders between encodings.
+var encoders = sync.Pool{New: func() any {
+	return &encoder{buf: make([]byte, 0, 1024)}
+}}
+
+// maxPooledBuffer is the largest buffer kept for later encodings, so one
+// large message doesn't hold its memory.
+const maxPooledBuffer = 64 << 10
+
+// unmarshalWith decodes data with a generated decoder.
+func unmarshalWith(data []byte, decode func(*decoder)) error {
+	d := decoder{data: data}
+	decode(&d)
+	return finish(&d)
+}
+
+// finish returns a decoding's error, or an error for data left after the
+// item.
+func finish(d *decoder) error {
+	if d.err != nil {
+		return d.err
+	}
+	if d.pos != len(d.data) {
+		return fmt.Errorf("protocol: %d bytes of extraneous data after the item", len(d.data)-d.pos)
+	}
+	return nil
+}
+
+// capacity returns the capacity to make for a list or map of n entries, -1
+// for unknown, which the data's length bounds when it is large.
+func capacity(n int) int {
+	return min(max(n, 0), 1024)
 }
 
 func errNoVariant(union string) error {
-	return fmt.Errorf("%s: no variant is set", union)
+	return fmt.Errorf("protocol: %s: no variant is set", union)
 }
 
 func errUnknownVariant(union, tag string) error {
-	return fmt.Errorf("%s: unknown variant %q", union, tag)
-}
-
-// unionTag returns the tag of a tagged union's encoding. The core writes
-// the tag first, so it is read without decoding the rest; other encoders'
-// unions are decoded to find it.
-func unionTag(data []byte, field string) (string, error) {
-	if tag, ok := firstTextField(data, field); ok {
-		return tag, nil
-	}
-	var head map[string]cbor.RawMessage
-	if err := decoding.Unmarshal(data, &head); err != nil {
-		return "", err
-	}
-	var tag string
-	if err := decoding.Unmarshal(head[field], &tag); err != nil {
-		return "", fmt.Errorf("%s: %w", field, err)
-	}
-	return tag, nil
-}
-
-// firstTextField reads a map's first entry when its key is field and its
-// value is a short definite-length text string.
-func firstTextField(data []byte, field string) (string, bool) {
-	if len(data) < 2 || data[0]>>5 != 5 {
-		return "", false
-	}
-	rest := data[1:]
-	if data[0]&0x1f >= 24 {
-		if data[0]&0x1f != 24 || len(rest) < 1 {
-			return "", false
-		}
-		rest = rest[1:]
-	}
-	key, rest, ok := shortText(rest)
-	if !ok || key != field {
-		return "", false
-	}
-	value, _, ok := shortText(rest)
-	return value, ok
-}
-
-// shortText reads a text string of fewer than 256 bytes.
-func shortText(data []byte) (string, []byte, bool) {
-	if len(data) < 1 || data[0]>>5 != 3 {
-		return "", nil, false
-	}
-	length, data := int(data[0]&0x1f), data[1:]
-	switch {
-	case length == 24 && len(data) >= 1:
-		length, data = int(data[0]), data[1:]
-	case length >= 24:
-		return "", nil, false
-	}
-	if len(data) < length {
-		return "", nil, false
-	}
-	return string(data[:length]), data[length:], true
+	return fmt.Errorf("protocol: %s: unknown variant %q", union, tag)
 }

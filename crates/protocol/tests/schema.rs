@@ -2,6 +2,7 @@
 //! Run with `UPDATE_SCHEMA=1` to rewrite it after changing a wire type.
 #![cfg(feature = "schema")]
 
+use std::collections::BTreeMap;
 use std::fs;
 
 use schemars::generate::SchemaSettings;
@@ -48,7 +49,7 @@ fn schema_is_current() {
         "title": "Workflow SDK native wire types",
         "description": "Generated from crates/protocol by tests/schema.rs; do not edit.",
         "roots": roots,
-        "$defs": Value::Object(generator.take_definitions(true).into_iter().collect()),
+        "$defs": Value::Object(generator.take_definitions(true).into_iter().collect::<BTreeMap<_, _>>().into_iter().collect()),
     });
     let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
     let path = concat!(

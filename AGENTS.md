@@ -62,8 +62,9 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`github.com/eriicafes/workflow-sdk-native/go`). `go/core` runs the wasm
   module on wazero, deliveries and World rules decisions
   (`Instance.StartRules`), and embeds it from `go/core/wasm/core.wasm`.
-  `go/protocol` holds the protocol types (`protocol_gen.go`), generated
-  from the schema by `go/internal/protogen`.
+  `go/protocol` holds the protocol types and their CBOR codec
+  (`protocol_gen.go`), generated from the schema by `go/internal/protogen`
+  over the CBOR reader and writer in `cbor.go`, without reflection.
 - `js/`: the JavaScript package JavaScript SDKs build on
   (`@workflow/native`): the wasm module (`js/core.wasm`), its
   loader for each runtime (`module/`, chosen by the `#module` import

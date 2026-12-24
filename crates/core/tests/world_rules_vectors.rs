@@ -245,3 +245,46 @@ fn is_default(value: &Value) -> bool {
         _ => false,
     }
 }
+
+/// A run_started a writer decided before the run's run_created committed,
+/// as a resilient start's can be, never starts the run before it was
+/// created: its event keeps the writer's time and the run's times are the
+/// run's creation.
+#[test]
+fn a_run_never_starts_before_it_was_created() {
+    let mut store = Store::default();
+    let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
+    let created_at = 1742984105076_i64;
+    let call = |event: Value, options: Value| -> WorldCall {
+        serde_json::from_value(serde_json::json!({
+            "method": "events.create",
+            "input": {"runId": run_id, "event": event, "options": options}
+        }))
+        .unwrap()
+    };
+    store
+        .call(
+            Timestamp(created_at),
+            call(
+                serde_json::json!({
+                    "eventType": "run_created", "specVersion": 9,
+                    "data": {"deploymentId": "dpl_1", "workflowName": "order", "input": "ZGV2bFtbMV0sMTAwXQ=="}
+                }),
+                serde_json::json!({}),
+            ),
+        )
+        .unwrap();
+    let started = store
+        .call(
+            Timestamp(created_at + 2),
+            call(
+                serde_json::json!({"eventType": "run_started", "specVersion": 9, "data": null, "occurredAt": created_at - 1}),
+                serde_json::json!({"inBand": true, "expectedSeqInBand": 1}),
+            ),
+        )
+        .unwrap();
+    let started = serde_json::to_value(started).unwrap();
+    assert_eq!(started["event"]["event"]["createdAt"], created_at - 1);
+    assert_eq!(started["event"]["run"]["startedAt"], created_at);
+    assert_eq!(started["event"]["run"]["updatedAt"], created_at);
+}

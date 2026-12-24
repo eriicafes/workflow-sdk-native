@@ -119,6 +119,10 @@ impl EventType {
 /// An event of a run's log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+// serde writes a struct that flattens a field as a map of unknown length,
+// the flattened entries after the field `x-flatten` names; the schema
+// records it for hosts that write the same bytes.
+#[cfg_attr(feature = "schema", schemars(extend("x-flatten" = "eventId")))]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     /// The run the event belongs to.
@@ -153,6 +157,10 @@ pub struct Event {
 /// time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+// serde writes a struct that flattens a field as a map of unknown length,
+// the flattened entries after the field `x-flatten` names; the schema
+// records it for hosts that write the same bytes.
+#[cfg_attr(feature = "schema", schemars(extend("x-flatten" = "")))]
 #[serde(rename_all = "camelCase")]
 pub struct NewEvent {
     /// The event's type and data.
@@ -397,6 +405,10 @@ pub struct StepStartedData {
 /// The data of a step_completed, step_failed or step_retrying event.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+// serde writes a struct that flattens a field as a map of unknown length,
+// the flattened entries after the field `x-flatten` names; the schema
+// records it for hosts that write the same bytes.
+#[cfg_attr(feature = "schema", schemars(extend("x-flatten" = "creatorMessageId")))]
 #[serde(rename_all = "camelCase")]
 pub struct StepResultData {
     /// The step's name.

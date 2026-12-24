@@ -25,30 +25,47 @@ func TestPayloadReference(t *testing.T) {
 func TestReferencePayloads(t *testing.T) {
 	large := protocol.Payload(bytes.Repeat([]byte("a"), protocol.ReferencedPayloadSize))
 	small := protocol.Payload("devl[1]")
+	data, err := protocol.Marshal(protocol.StepStartedData{StepName: "add", Input: large, Inline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	call := protocol.RulesCall{EventsCreate: &protocol.RulesCallEventsCreate{Input: protocol.EventsCreateInput{
 		RunID: "wrun_1",
-		Event: protocol.NewEvent{EventType: "step_started", CorrelationID: "step_1", SpecVersion: 9,
-			Data: protocol.StepStartedData{StepName: "add", Input: large, Inline: true}},
+		Event: protocol.NewEvent{EventType: "step_started", CorrelationID: "step_1", SpecVersion: 9, Data: data},
 	}}}
 	payloads := protocol.ReferencePayloads(&call)
 	if payloads.Len() != 1 {
 		t.Fatalf("%d payloads kept out", payloads.Len())
 	}
-	sent := call.EventsCreate.Input.Event.Data.(protocol.StepStartedData).Input
+	var started protocol.StepStartedData
+	if err := protocol.Unmarshal(call.EventsCreate.Input.Event.Data, &started); err != nil {
+		t.Fatal(err)
+	}
+	if started.StepName != "add" || !started.Inline {
+		t.Fatalf("the call's event reads %+v", started)
+	}
+	sent := started.Input
 	if index, ok := sent.ReferenceIndex(); !ok || index != 0 {
 		t.Fatalf("the call sends %q", sent)
 	}
 
 	reference := []byte(protocol.PayloadReference(0))
+	created, err := protocol.Marshal(map[string]any{"input": reference, "nested": []any{reference}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	decision := protocol.RulesDecision{
-		Events: []protocol.Event{{EventType: "step_created", Data: map[string]any{"input": reference, "nested": []any{reference}}}},
+		Events: []protocol.Event{{EventType: "step_created", Data: created}},
 		Writes: []protocol.RulesWrite{{PutStep: &protocol.RulesWritePutStep{Step: protocol.Step{Input: protocol.PayloadReference(0), Output: small}}}},
 	}
 	if err := payloads.Resolve(&decision); err != nil {
 		t.Fatal(err)
 	}
-	data := decision.Events[0].Data.(map[string]any)
-	if !bytes.Equal(data["input"].([]byte), large) || !bytes.Equal(data["nested"].([]any)[0].([]byte), large) {
+	var resolved map[string]any
+	if err := protocol.Unmarshal(decision.Events[0].Data, &resolved); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(resolved["input"].([]byte), large) || !bytes.Equal(resolved["nested"].([]any)[0].([]byte), large) {
 		t.Fatal("the event's data keeps a reference")
 	}
 	step := decision.Writes[0].PutStep.Step

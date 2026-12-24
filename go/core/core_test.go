@@ -157,11 +157,11 @@ func TestRulesSession(t *testing.T) {
 	commit(decide(protocol.NewEvent{
 		EventType:   "run_created",
 		SpecVersion: 9,
-		Data: protocol.RunCreatedData{
+		Data: rawData(t, protocol.RunCreatedData{
 			WorkflowName: "order",
 			DeploymentID: "dpl_1",
 			Input:        protocol.Payload("devl[1]"),
-		},
+		}),
 	}, nil))
 	if got := runs[runID]; got.Run.Status != protocol.StatusPending || got.EventCount != 1 || got.SeqInBand != 1 {
 		t.Fatalf("after run_created: %+v", got)
@@ -177,4 +177,14 @@ func TestRulesSession(t *testing.T) {
 	if len(log) != 2 || log[1].EventType != "run_started" || log[1].EventID != "evnt_00000000000000000000000002" {
 		t.Fatalf("log: %+v", log)
 	}
+}
+
+// rawData encodes an event's data as the core takes it.
+func rawData(tb testing.TB, data any) protocol.RawValue {
+	tb.Helper()
+	encoded, err := protocol.Marshal(data)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return encoded
 }

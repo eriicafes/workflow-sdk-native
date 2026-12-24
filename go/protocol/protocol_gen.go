@@ -2,8 +2,6 @@
 
 package protocol
 
-import "github.com/fxamacker/cbor/v2"
-
 // Activation is workflow code for the SDK to run: jobs to apply, in order, before running
 // the workflow until it can make no more progress.
 //
@@ -56,7 +54,7 @@ type AnalyticsAttributesListInput struct {
 	// Counts only runs created at or before this time.
 	EndTime *Timestamp `cbor:"endTime,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 	// Counts only runs that were active at or after this time.
 	StartTime *Timestamp `cbor:"startTime,omitempty"`
 	// Counts only runs of this workflow.
@@ -82,7 +80,7 @@ type AnalyticsEvent struct {
 	// The step, hook or wait the event belongs to.
 	CorrelationID *string `cbor:"correlationId,omitempty"`
 	// The deployment of the event's run.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
+	DeploymentID string `cbor:"deploymentId"`
 	// The entity the event belongs to.
 	EntityID *string `cbor:"entityId,omitempty"`
 	// Classifies a failure the runtime caused.
@@ -147,7 +145,7 @@ type AnalyticsEventsListByCorrelationIDInput struct {
 	// The step, hook or wait.
 	CorrelationID string `cbor:"correlationId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 }
 
 // AnalyticsEventsListInput is the arguments of `analytics.events.list`.
@@ -159,7 +157,7 @@ type AnalyticsEventsListInput struct {
 	// Lists only events of this type.
 	EventType *EventType `cbor:"eventType,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 }
 
 // AnalyticsHook is a hook's metadata, without its metadata payload.
@@ -240,7 +238,7 @@ type AnalyticsRun struct {
 	// When the run reached a terminal status.
 	CompletedAt *Timestamp `cbor:"completedAt,omitempty"`
 	// The deployment the run is pinned to.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
+	DeploymentID string `cbor:"deploymentId"`
 	// Classifies a failure the runtime caused.
 	ErrorCode *string `cbor:"errorCode,omitempty"`
 	// The spec version the run was created with.
@@ -271,7 +269,7 @@ type AnalyticsRunScopedInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 }
 
 // AnalyticsRunsListInput is the arguments of `analytics.runs.list`.
@@ -281,7 +279,7 @@ type AnalyticsRunsListInput struct {
 	// Lists only runs created at or before this time.
 	EndTime *Timestamp `cbor:"endTime,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 	// Lists only runs that were active at or after this time.
 	StartTime *Timestamp `cbor:"startTime,omitempty"`
 	// Lists only runs in this status.
@@ -391,7 +389,7 @@ type AnalyticsWaitsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 	// Lists only waits in this status.
 	Status *WaitStatus `cbor:"status,omitempty"`
 }
@@ -411,7 +409,7 @@ type AttributeChange struct {
 	// The attribute's key.
 	Key string `cbor:"key"`
 	// The new value; `None` deletes the attribute.
-	Value *string `cbor:"value,omitempty"`
+	Value *string `cbor:"value"`
 }
 
 // AttributeWriter is what set run attributes: the workflow, or one attempt of a step.
@@ -522,225 +520,6 @@ type ClientCall struct {
 	AnalyticsWaitsGet *ClientCallAnalyticsWaitsGet `cbor:"-"`
 	// Lists a run's waits' metadata. Feature `analytics`.
 	AnalyticsWaitsList *ClientCallAnalyticsWaitsList `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its method.
-func (u ClientCall) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.RunsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallRunsList
-		}{"runs.list", u.RunsList})
-	case u.RunsSetAttributes != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallRunsSetAttributes
-		}{"runs.setAttributes", u.RunsSetAttributes})
-	case u.RunsDeleteDataMany != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallRunsDeleteDataMany
-		}{"runs.deleteDataMany", u.RunsDeleteDataMany})
-	case u.StepsGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallStepsGet
-		}{"steps.get", u.StepsGet})
-	case u.StepsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallStepsList
-		}{"steps.list", u.StepsList})
-	case u.EventsListByCorrelationID != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallEventsListByCorrelationID
-		}{"events.listByCorrelationId", u.EventsListByCorrelationID})
-	case u.HooksGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallHooksGet
-		}{"hooks.get", u.HooksGet})
-	case u.HooksList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallHooksList
-		}{"hooks.list", u.HooksList})
-	case u.StreamsClose != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallStreamsClose
-		}{"streams.close", u.StreamsClose})
-	case u.StreamsGetChunks != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallStreamsGetChunks
-		}{"streams.getChunks", u.StreamsGetChunks})
-	case u.StreamsGetInfo != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallStreamsGetInfo
-		}{"streams.getInfo", u.StreamsGetInfo})
-	case u.StreamsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallStreamsList
-		}{"streams.list", u.StreamsList})
-	case u.AnalyticsRunsGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsRunsGet
-		}{"analytics.runs.get", u.AnalyticsRunsGet})
-	case u.AnalyticsRunsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsRunsList
-		}{"analytics.runs.list", u.AnalyticsRunsList})
-	case u.AnalyticsAttributesList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsAttributesList
-		}{"analytics.attributes.list", u.AnalyticsAttributesList})
-	case u.AnalyticsStepsGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsStepsGet
-		}{"analytics.steps.get", u.AnalyticsStepsGet})
-	case u.AnalyticsStepsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsStepsList
-		}{"analytics.steps.list", u.AnalyticsStepsList})
-	case u.AnalyticsEventsGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsEventsGet
-		}{"analytics.events.get", u.AnalyticsEventsGet})
-	case u.AnalyticsEventsGetMany != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsEventsGetMany
-		}{"analytics.events.getMany", u.AnalyticsEventsGetMany})
-	case u.AnalyticsEventsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsEventsList
-		}{"analytics.events.list", u.AnalyticsEventsList})
-	case u.AnalyticsEventsListByCorrelationID != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsEventsListByCorrelationID
-		}{"analytics.events.listByCorrelationId", u.AnalyticsEventsListByCorrelationID})
-	case u.AnalyticsHooksGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsHooksGet
-		}{"analytics.hooks.get", u.AnalyticsHooksGet})
-	case u.AnalyticsHooksList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsHooksList
-		}{"analytics.hooks.list", u.AnalyticsHooksList})
-	case u.AnalyticsWaitsGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsWaitsGet
-		}{"analytics.waits.get", u.AnalyticsWaitsGet})
-	case u.AnalyticsWaitsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*ClientCallAnalyticsWaitsList
-		}{"analytics.waits.list", u.AnalyticsWaitsList})
-	}
-	return nil, errNoVariant("ClientCall")
-}
-
-// UnmarshalCBOR reads the variant its method names.
-func (u *ClientCall) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "method")
-	if err != nil {
-		return err
-	}
-	*u = ClientCall{}
-	switch tag {
-	case "runs.list":
-		u.RunsList = new(ClientCallRunsList)
-		return decoding.Unmarshal(data, u.RunsList)
-	case "runs.setAttributes":
-		u.RunsSetAttributes = new(ClientCallRunsSetAttributes)
-		return decoding.Unmarshal(data, u.RunsSetAttributes)
-	case "runs.deleteDataMany":
-		u.RunsDeleteDataMany = new(ClientCallRunsDeleteDataMany)
-		return decoding.Unmarshal(data, u.RunsDeleteDataMany)
-	case "steps.get":
-		u.StepsGet = new(ClientCallStepsGet)
-		return decoding.Unmarshal(data, u.StepsGet)
-	case "steps.list":
-		u.StepsList = new(ClientCallStepsList)
-		return decoding.Unmarshal(data, u.StepsList)
-	case "events.listByCorrelationId":
-		u.EventsListByCorrelationID = new(ClientCallEventsListByCorrelationID)
-		return decoding.Unmarshal(data, u.EventsListByCorrelationID)
-	case "hooks.get":
-		u.HooksGet = new(ClientCallHooksGet)
-		return decoding.Unmarshal(data, u.HooksGet)
-	case "hooks.list":
-		u.HooksList = new(ClientCallHooksList)
-		return decoding.Unmarshal(data, u.HooksList)
-	case "streams.close":
-		u.StreamsClose = new(ClientCallStreamsClose)
-		return decoding.Unmarshal(data, u.StreamsClose)
-	case "streams.getChunks":
-		u.StreamsGetChunks = new(ClientCallStreamsGetChunks)
-		return decoding.Unmarshal(data, u.StreamsGetChunks)
-	case "streams.getInfo":
-		u.StreamsGetInfo = new(ClientCallStreamsGetInfo)
-		return decoding.Unmarshal(data, u.StreamsGetInfo)
-	case "streams.list":
-		u.StreamsList = new(ClientCallStreamsList)
-		return decoding.Unmarshal(data, u.StreamsList)
-	case "analytics.runs.get":
-		u.AnalyticsRunsGet = new(ClientCallAnalyticsRunsGet)
-		return decoding.Unmarshal(data, u.AnalyticsRunsGet)
-	case "analytics.runs.list":
-		u.AnalyticsRunsList = new(ClientCallAnalyticsRunsList)
-		return decoding.Unmarshal(data, u.AnalyticsRunsList)
-	case "analytics.attributes.list":
-		u.AnalyticsAttributesList = new(ClientCallAnalyticsAttributesList)
-		return decoding.Unmarshal(data, u.AnalyticsAttributesList)
-	case "analytics.steps.get":
-		u.AnalyticsStepsGet = new(ClientCallAnalyticsStepsGet)
-		return decoding.Unmarshal(data, u.AnalyticsStepsGet)
-	case "analytics.steps.list":
-		u.AnalyticsStepsList = new(ClientCallAnalyticsStepsList)
-		return decoding.Unmarshal(data, u.AnalyticsStepsList)
-	case "analytics.events.get":
-		u.AnalyticsEventsGet = new(ClientCallAnalyticsEventsGet)
-		return decoding.Unmarshal(data, u.AnalyticsEventsGet)
-	case "analytics.events.getMany":
-		u.AnalyticsEventsGetMany = new(ClientCallAnalyticsEventsGetMany)
-		return decoding.Unmarshal(data, u.AnalyticsEventsGetMany)
-	case "analytics.events.list":
-		u.AnalyticsEventsList = new(ClientCallAnalyticsEventsList)
-		return decoding.Unmarshal(data, u.AnalyticsEventsList)
-	case "analytics.events.listByCorrelationId":
-		u.AnalyticsEventsListByCorrelationID = new(ClientCallAnalyticsEventsListByCorrelationID)
-		return decoding.Unmarshal(data, u.AnalyticsEventsListByCorrelationID)
-	case "analytics.hooks.get":
-		u.AnalyticsHooksGet = new(ClientCallAnalyticsHooksGet)
-		return decoding.Unmarshal(data, u.AnalyticsHooksGet)
-	case "analytics.hooks.list":
-		u.AnalyticsHooksList = new(ClientCallAnalyticsHooksList)
-		return decoding.Unmarshal(data, u.AnalyticsHooksList)
-	case "analytics.waits.get":
-		u.AnalyticsWaitsGet = new(ClientCallAnalyticsWaitsGet)
-		return decoding.Unmarshal(data, u.AnalyticsWaitsGet)
-	case "analytics.waits.list":
-		u.AnalyticsWaitsList = new(ClientCallAnalyticsWaitsList)
-		return decoding.Unmarshal(data, u.AnalyticsWaitsList)
-	}
-	return errUnknownVariant("ClientCall", tag)
 }
 
 type ClientCallRunsList struct {
@@ -898,31 +677,6 @@ type ClientResult struct {
 	Done bool `cbor:"-"`
 }
 
-// MarshalCBOR writes a variant without fields as its name.
-func (u ClientResult) MarshalCBOR() ([]byte, error) {
-	if u.Done {
-		return encoding.Marshal("done")
-	}
-	type plain ClientResult
-	return encoding.Marshal(plain(u))
-}
-
-// UnmarshalCBOR reads a variant without fields from its name.
-func (u *ClientResult) UnmarshalCBOR(data []byte) error {
-	*u = ClientResult{}
-	var unit string
-	if decoding.Unmarshal(data, &unit) == nil {
-		switch unit {
-		case "done":
-			u.Done = true
-			return nil
-		}
-		return errUnknownVariant("ClientResult", unit)
-	}
-	type plain ClientResult
-	return decoding.Unmarshal(data, (*plain)(u))
-}
-
 // Command is a durable operation workflow code declares. The machine answers each at
 // once with a CommandReply. Commands must be sent in the order the
 // workflow code reaches them; that order is what replay matches against the
@@ -962,120 +716,13 @@ type Command struct {
 	ULID *CommandULID `cbor:"-"`
 }
 
-// MarshalCBOR writes the variant that is set, with its type.
-func (u Command) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.ScheduleStep != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandScheduleStep
-		}{"scheduleStep", u.ScheduleStep})
-	case u.Sleep != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandSleep
-		}{"sleep", u.Sleep})
-	case u.CreateHook != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandCreateHook
-		}{"createHook", u.CreateHook})
-	case u.DisposeHook != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandDisposeHook
-		}{"disposeHook", u.DisposeHook})
-	case u.AwaitHookCreation != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandAwaitHookCreation
-		}{"awaitHookCreation", u.AwaitHookCreation})
-	case u.SetAttributes != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandSetAttributes
-		}{"setAttributes", u.SetAttributes})
-	case u.RateLimit != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandRateLimit
-		}{"rateLimit", u.RateLimit})
-	case u.Lock != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandLock
-		}{"lock", u.Lock})
-	case u.ReleaseLock != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReleaseLock
-		}{"releaseLock", u.ReleaseLock})
-	case u.Random != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandRandom
-		}{"random", u.Random})
-	case u.ULID != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandULID
-		}{"ulid", u.ULID})
-	}
-	return nil, errNoVariant("Command")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *Command) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = Command{}
-	switch tag {
-	case "scheduleStep":
-		u.ScheduleStep = new(CommandScheduleStep)
-		return decoding.Unmarshal(data, u.ScheduleStep)
-	case "sleep":
-		u.Sleep = new(CommandSleep)
-		return decoding.Unmarshal(data, u.Sleep)
-	case "createHook":
-		u.CreateHook = new(CommandCreateHook)
-		return decoding.Unmarshal(data, u.CreateHook)
-	case "disposeHook":
-		u.DisposeHook = new(CommandDisposeHook)
-		return decoding.Unmarshal(data, u.DisposeHook)
-	case "awaitHookCreation":
-		u.AwaitHookCreation = new(CommandAwaitHookCreation)
-		return decoding.Unmarshal(data, u.AwaitHookCreation)
-	case "setAttributes":
-		u.SetAttributes = new(CommandSetAttributes)
-		return decoding.Unmarshal(data, u.SetAttributes)
-	case "rateLimit":
-		u.RateLimit = new(CommandRateLimit)
-		return decoding.Unmarshal(data, u.RateLimit)
-	case "lock":
-		u.Lock = new(CommandLock)
-		return decoding.Unmarshal(data, u.Lock)
-	case "releaseLock":
-		u.ReleaseLock = new(CommandReleaseLock)
-		return decoding.Unmarshal(data, u.ReleaseLock)
-	case "random":
-		u.Random = new(CommandRandom)
-		return decoding.Unmarshal(data, u.Random)
-	case "ulid":
-		u.ULID = new(CommandULID)
-		return decoding.Unmarshal(data, u.ULID)
-	}
-	return errUnknownVariant("Command", tag)
-}
-
 type CommandScheduleStep struct {
 	// The step's registered name.
 	Name string `cbor:"name"`
 	// The step's argument list.
 	Input EncodedValue `cbor:"input"`
 	// Whether the orchestrator may run the step itself.
-	Inline InlinePolicy `cbor:"inline,omitempty"`
+	Inline InlinePolicy `cbor:"inline"`
 	// The `SerializationError` the step's arguments failed to
 	// serialize with, as devalue text. The core then records the step
 	// as failed with it, as the SDK does, and doesn't read `input`.
@@ -1090,19 +737,19 @@ type CommandSleep struct {
 
 type CommandCreateHook struct {
 	// Take the token from the run that holds it.
-	Force bool `cbor:"force,omitempty"`
+	Force bool `cbor:"force"`
 	// The hook's metadata.
 	Metadata EncodedValue `cbor:"metadata,omitempty"`
 	// The SDK made the hook for itself, such as an abort signal's or a
 	// parent's child-run completion hook: written as `isSystem`.
-	System bool `cbor:"system,omitempty"`
+	System bool `cbor:"system"`
 	// The token to claim; the machine draws one from the run's seed
 	// when unset.
 	Token *string `cbor:"token,omitempty"`
 	// Reserve the token until this time.
 	TokenRetentionUntil *Timestamp `cbor:"tokenRetentionUntil,omitempty"`
 	// HTTP requests to the hook's URL resume it.
-	Webhook bool `cbor:"webhook,omitempty"`
+	Webhook bool `cbor:"webhook"`
 }
 
 type CommandDisposeHook struct {
@@ -1119,7 +766,7 @@ type CommandSetAttributes struct {
 	// The changes, applied in order.
 	Changes []AttributeChange `cbor:"changes"`
 	// Permits keys with the reserved `$` prefix.
-	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
+	AllowReservedAttributes bool `cbor:"allowReservedAttributes"`
 }
 
 type CommandRateLimit struct {
@@ -1133,7 +780,7 @@ type CommandRateLimit struct {
 	// wait, at most 30 days.
 	ExpiresAt Timestamp `cbor:"expiresAt"`
 	// Permits keys with the reserved `$` prefix.
-	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
+	AllowReservedKey bool `cbor:"allowReservedKey"`
 	// The calls the key may save up.
 	Burst *uint64 `cbor:"burst,omitempty"`
 }
@@ -1142,11 +789,11 @@ type CommandLock struct {
 	// The lock's key.
 	Key string `cbor:"key"`
 	// Permits keys with the reserved `$` prefix.
-	AllowReservedKey bool `cbor:"allowReservedKey,omitempty"`
+	AllowReservedKey bool `cbor:"allowReservedKey"`
 	// How many calls may hold the key at once.
-	Concurrency uint64 `cbor:"concurrency,omitempty"`
+	Concurrency uint64 `cbor:"concurrency"`
 	// How long a held slot lasts, in milliseconds.
-	LeaseTtlMs uint64 `cbor:"leaseTtlMs,omitempty"`
+	LeaseTtlMs uint64 `cbor:"leaseTtlMs"`
 }
 
 type CommandReleaseLock struct {
@@ -1194,121 +841,6 @@ type CommandReply struct {
 	// The SDK stops running workflow code and yields; the machine replays
 	// again from a fresh read of the log.
 	Diverged *CommandReplyDiverged `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its type.
-func (u CommandReply) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.StepScheduled != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyStepScheduled
-		}{"stepScheduled", u.StepScheduled})
-	case u.WaitScheduled != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyWaitScheduled
-		}{"waitScheduled", u.WaitScheduled})
-	case u.HookCreated != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyHookCreated
-		}{"hookCreated", u.HookCreated})
-	case u.RateScheduled != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyRateScheduled
-		}{"rateScheduled", u.RateScheduled})
-	case u.LockScheduled != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyLockScheduled
-		}{"lockScheduled", u.LockScheduled})
-	case u.Random != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyRandom
-		}{"random", u.Random})
-	case u.ULID != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyULID
-		}{"ulid", u.ULID})
-	case u.AttributesScheduled != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyAttributesScheduled
-		}{"attributesScheduled", u.AttributesScheduled})
-	case u.Rejected != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyRejected
-		}{"rejected", u.Rejected})
-	case u.Call != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyCall
-		}{"call", u.Call})
-	case u.Ok != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyOk
-		}{"ok", u.Ok})
-	case u.Diverged != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*CommandReplyDiverged
-		}{"diverged", u.Diverged})
-	}
-	return nil, errNoVariant("CommandReply")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *CommandReply) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = CommandReply{}
-	switch tag {
-	case "stepScheduled":
-		u.StepScheduled = new(CommandReplyStepScheduled)
-		return decoding.Unmarshal(data, u.StepScheduled)
-	case "waitScheduled":
-		u.WaitScheduled = new(CommandReplyWaitScheduled)
-		return decoding.Unmarshal(data, u.WaitScheduled)
-	case "hookCreated":
-		u.HookCreated = new(CommandReplyHookCreated)
-		return decoding.Unmarshal(data, u.HookCreated)
-	case "rateScheduled":
-		u.RateScheduled = new(CommandReplyRateScheduled)
-		return decoding.Unmarshal(data, u.RateScheduled)
-	case "lockScheduled":
-		u.LockScheduled = new(CommandReplyLockScheduled)
-		return decoding.Unmarshal(data, u.LockScheduled)
-	case "random":
-		u.Random = new(CommandReplyRandom)
-		return decoding.Unmarshal(data, u.Random)
-	case "ulid":
-		u.ULID = new(CommandReplyULID)
-		return decoding.Unmarshal(data, u.ULID)
-	case "attributesScheduled":
-		u.AttributesScheduled = new(CommandReplyAttributesScheduled)
-		return decoding.Unmarshal(data, u.AttributesScheduled)
-	case "rejected":
-		u.Rejected = new(CommandReplyRejected)
-		return decoding.Unmarshal(data, u.Rejected)
-	case "call":
-		u.Call = new(CommandReplyCall)
-		return decoding.Unmarshal(data, u.Call)
-	case "ok":
-		u.Ok = new(CommandReplyOk)
-		return decoding.Unmarshal(data, u.Ok)
-	case "diverged":
-		u.Diverged = new(CommandReplyDiverged)
-		return decoding.Unmarshal(data, u.Diverged)
-	}
-	return errUnknownVariant("CommandReply", tag)
 }
 
 type CommandReplyStepScheduled struct {
@@ -1444,49 +976,6 @@ type DeliveryOutcome struct {
 	Retry *DeliveryOutcomeRetry `cbor:"-"`
 }
 
-// MarshalCBOR writes the variant that is set, with its type.
-func (u DeliveryOutcome) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.Ack != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*DeliveryOutcomeAck
-		}{"ack", u.Ack})
-	case u.Redeliver != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*DeliveryOutcomeRedeliver
-		}{"redeliver", u.Redeliver})
-	case u.Retry != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*DeliveryOutcomeRetry
-		}{"retry", u.Retry})
-	}
-	return nil, errNoVariant("DeliveryOutcome")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *DeliveryOutcome) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = DeliveryOutcome{}
-	switch tag {
-	case "ack":
-		u.Ack = new(DeliveryOutcomeAck)
-		return decoding.Unmarshal(data, u.Ack)
-	case "redeliver":
-		u.Redeliver = new(DeliveryOutcomeRedeliver)
-		return decoding.Unmarshal(data, u.Redeliver)
-	case "retry":
-		u.Retry = new(DeliveryOutcomeRetry)
-		return decoding.Unmarshal(data, u.Retry)
-	}
-	return errUnknownVariant("DeliveryOutcome", tag)
-}
-
 type DeliveryOutcomeAck struct {
 }
 
@@ -1521,19 +1010,19 @@ type DeliveryStart struct {
 	// names something unknown without activating the SDK.
 	Registry Registry `cbor:"registry"`
 	// What the World supports.
-	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
+	Capabilities *Capabilities `cbor:"capabilities"`
 	// The deployment whose code the host runs; empty when the World has no
 	// deployments.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
+	DeploymentID string `cbor:"deploymentId"`
 	// The environment the host's World writes in, such as Vercel's
 	// `production` or `preview`; empty when the World has no environments.
 	// A run's first message from a client in another environment is
 	// acknowledged without running it, so the run isn't created twice.
 	Environment string `cbor:"environment,omitempty"`
 	// The optional World members the World has.
-	Features *Features `cbor:"features,omitempty"`
+	Features *Features `cbor:"features"`
 	// Execution limits; defaults apply to unset fields.
-	Limits *Limits `cbor:"limits,omitempty"`
+	Limits *Limits `cbor:"limits"`
 }
 
 // Effect is one World call the machine asks for.
@@ -1554,7 +1043,8 @@ type EncodedValue []byte
 type Event struct {
 	// EventType names the variant, and Data's type depends on it.
 	EventType string `cbor:"eventType"`
-	Data      any    `cbor:"data,omitempty"`
+	// Data is the variant's content in CBOR, nil when it has none.
+	Data RawValue `cbor:"data,omitempty"`
 	// The run the event belongs to.
 	RunID RunID `cbor:"runId"`
 	// The event's ID, which orders it in the log.
@@ -1729,9 +1219,9 @@ type EventsCreateInput struct {
 	// The event to append.
 	Event NewEvent `cbor:"event"`
 	// How the write is fenced and what it returns.
-	Options *EventsCreateOptions `cbor:"options,omitempty"`
+	Options *EventsCreateOptions `cbor:"options"`
 	// The run. Empty for a run_created creates the run under a new ID.
-	RunID RunID `cbor:"runId,omitempty"`
+	RunID RunID `cbor:"runId"`
 }
 
 // EventsCreateOptions is how an append is fenced and which events it returns.
@@ -1774,7 +1264,7 @@ type EventsListByCorrelationIDInput struct {
 	// The step, hook or wait.
 	CorrelationID string `cbor:"correlationId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 	// Whether the events carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
@@ -1863,7 +1353,7 @@ type Hook struct {
 	// The hook a forced claim took the token from.
 	ClaimedFrom *HookForceClaim `cbor:"claimedFrom,omitempty"`
 	// Reports that the framework created the hook for its own use.
-	IsSystem bool `cbor:"isSystem,omitempty"`
+	IsSystem bool `cbor:"isSystem"`
 	// The hook's metadata payload.
 	Metadata Payload `cbor:"metadata,omitempty"`
 	// The earliest time cleanup of a finished run may release the token.
@@ -1890,7 +1380,7 @@ type HookCreatedData struct {
 	IsSystem bool `cbor:"isSystem,omitempty"`
 	// Reports that HTTP requests to the hook's URL resume it. Data without
 	// it reads as a webhook's.
-	IsWebhook bool `cbor:"isWebhook,omitempty"`
+	IsWebhook bool `cbor:"isWebhook"`
 	// The hook's metadata as a payload. A webhook's says how it responds.
 	Metadata Payload `cbor:"metadata,omitempty"`
 	// Reserves the token until this time, including after the run ends.
@@ -2008,7 +1498,7 @@ type HooksGetInput struct {
 // HooksListInput is the arguments of `hooks.list`.
 type HooksListInput struct {
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 	// Whether the hooks carry their metadata.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 	// Lists only this run's hooks.
@@ -2025,57 +1515,6 @@ type HostInput struct {
 	StepsCompleted *HostInputStepsCompleted `cbor:"-"`
 	// The wait is over.
 	Woke *HostInputWoke `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its type.
-func (u HostInput) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.EffectCompleted != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*HostInputEffectCompleted
-		}{"effectCompleted", u.EffectCompleted})
-	case u.Yield != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*HostInputYield
-		}{"yield", u.Yield})
-	case u.StepsCompleted != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*HostInputStepsCompleted
-		}{"stepsCompleted", u.StepsCompleted})
-	case u.Woke != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*HostInputWoke
-		}{"woke", u.Woke})
-	}
-	return nil, errNoVariant("HostInput")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *HostInput) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = HostInput{}
-	switch tag {
-	case "effectCompleted":
-		u.EffectCompleted = new(HostInputEffectCompleted)
-		return decoding.Unmarshal(data, u.EffectCompleted)
-	case "yield":
-		u.Yield = new(HostInputYield)
-		return decoding.Unmarshal(data, u.Yield)
-	case "stepsCompleted":
-		u.StepsCompleted = new(HostInputStepsCompleted)
-		return decoding.Unmarshal(data, u.StepsCompleted)
-	case "woke":
-		u.Woke = new(HostInputWoke)
-		return decoding.Unmarshal(data, u.Woke)
-	}
-	return errUnknownVariant("HostInput", tag)
 }
 
 type HostInputEffectCompleted struct {
@@ -2164,137 +1603,6 @@ type Job struct {
 	// The run was cancelled. Workflow code sees cancellation where it
 	// awaits.
 	Cancel *JobCancel `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its type.
-func (u Job) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.StartWorkflow != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobStartWorkflow
-		}{"startWorkflow", u.StartWorkflow})
-	case u.ResolveStep != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobResolveStep
-		}{"resolveStep", u.ResolveStep})
-	case u.FireWait != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobFireWait
-		}{"fireWait", u.FireWait})
-	case u.HookCreated != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobHookCreated
-		}{"hookCreated", u.HookCreated})
-	case u.HookReceived != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobHookReceived
-		}{"hookReceived", u.HookReceived})
-	case u.HookConflict != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobHookConflict
-		}{"hookConflict", u.HookConflict})
-	case u.HookClaimed != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobHookClaimed
-		}{"hookClaimed", u.HookClaimed})
-	case u.AttributesSet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobAttributesSet
-		}{"attributesSet", u.AttributesSet})
-	case u.RateAcquired != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobRateAcquired
-		}{"rateAcquired", u.RateAcquired})
-	case u.RateFailed != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobRateFailed
-		}{"rateFailed", u.RateFailed})
-	case u.LockAcquired != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobLockAcquired
-		}{"lockAcquired", u.LockAcquired})
-	case u.LockFailed != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobLockFailed
-		}{"lockFailed", u.LockFailed})
-	case u.LockReleased != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobLockReleased
-		}{"lockReleased", u.LockReleased})
-	case u.Cancel != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*JobCancel
-		}{"cancel", u.Cancel})
-	}
-	return nil, errNoVariant("Job")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *Job) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = Job{}
-	switch tag {
-	case "startWorkflow":
-		u.StartWorkflow = new(JobStartWorkflow)
-		return decoding.Unmarshal(data, u.StartWorkflow)
-	case "resolveStep":
-		u.ResolveStep = new(JobResolveStep)
-		return decoding.Unmarshal(data, u.ResolveStep)
-	case "fireWait":
-		u.FireWait = new(JobFireWait)
-		return decoding.Unmarshal(data, u.FireWait)
-	case "hookCreated":
-		u.HookCreated = new(JobHookCreated)
-		return decoding.Unmarshal(data, u.HookCreated)
-	case "hookReceived":
-		u.HookReceived = new(JobHookReceived)
-		return decoding.Unmarshal(data, u.HookReceived)
-	case "hookConflict":
-		u.HookConflict = new(JobHookConflict)
-		return decoding.Unmarshal(data, u.HookConflict)
-	case "hookClaimed":
-		u.HookClaimed = new(JobHookClaimed)
-		return decoding.Unmarshal(data, u.HookClaimed)
-	case "attributesSet":
-		u.AttributesSet = new(JobAttributesSet)
-		return decoding.Unmarshal(data, u.AttributesSet)
-	case "rateAcquired":
-		u.RateAcquired = new(JobRateAcquired)
-		return decoding.Unmarshal(data, u.RateAcquired)
-	case "rateFailed":
-		u.RateFailed = new(JobRateFailed)
-		return decoding.Unmarshal(data, u.RateFailed)
-	case "lockAcquired":
-		u.LockAcquired = new(JobLockAcquired)
-		return decoding.Unmarshal(data, u.LockAcquired)
-	case "lockFailed":
-		u.LockFailed = new(JobLockFailed)
-		return decoding.Unmarshal(data, u.LockFailed)
-	case "lockReleased":
-		u.LockReleased = new(JobLockReleased)
-		return decoding.Unmarshal(data, u.LockReleased)
-	case "cancel":
-		u.Cancel = new(JobCancel)
-		return decoding.Unmarshal(data, u.Cancel)
-	}
-	return errUnknownVariant("Job", tag)
 }
 
 type JobStartWorkflow struct {
@@ -2497,7 +1805,7 @@ type LockCallRecord struct {
 	// How it ended, once it did.
 	Closed *LockCallClosed `cbor:"closed,omitempty"`
 	// The tag its key is partitioned by, empty for none.
-	Tag string `cbor:"tag,omitempty"`
+	Tag string `cbor:"tag"`
 }
 
 // LockClosedReason is why a lock call ended.
@@ -2559,7 +1867,7 @@ type LockEntry struct {
 	// Its position in the queue, while queued.
 	Seq *uint64 `cbor:"seq,omitempty"`
 	// Where to wake its run when it is handed a slot.
-	Wake *LockWake `cbor:"wake,omitempty"`
+	Wake *LockWake `cbor:"wake"`
 }
 
 // LockEntryStatus is where an open lock call stands.
@@ -2600,7 +1908,7 @@ type LockHandoff struct {
 	// The run's deployment.
 	DeploymentID *string `cbor:"deploymentId,omitempty"`
 	// The token the call's claim then holds.
-	FencingToken uint64 `cbor:"fencingToken,omitempty"`
+	FencingToken uint64 `cbor:"fencingToken"`
 	// The run's workflow, which names the queue its wake goes to; a run
 	// without one claims its slot at its backstop.
 	WorkflowName *string `cbor:"workflowName,omitempty"`
@@ -2611,9 +1919,9 @@ type LockKeyState struct {
 	// The open calls, in the order they were added.
 	Entries []LockEntry `cbor:"entries,omitempty"`
 	// The last queue position the key handed out.
-	LastSeq uint64 `cbor:"lastSeq,omitempty"`
+	LastSeq uint64 `cbor:"lastSeq"`
 	// The last fencing token the key handed out.
-	LastToken uint64 `cbor:"lastToken,omitempty"`
+	LastToken uint64 `cbor:"lastToken"`
 }
 
 // LockReleasedData is the data of a lock_released event.
@@ -2653,7 +1961,7 @@ type LockTickRecord struct {
 	// The key.
 	Key string `cbor:"key"`
 	// The tag the key is partitioned by, empty for none.
-	Tag string `cbor:"tag,omitempty"`
+	Tag string `cbor:"tag"`
 }
 
 // LockTickRef is a lock tick a World names.
@@ -2692,7 +2000,8 @@ type Millis int64
 type NewEvent struct {
 	// EventType names the variant, and Data's type depends on it.
 	EventType string `cbor:"eventType"`
-	Data      any    `cbor:"data,omitempty"`
+	// Data is the variant's content in CBOR, nil when it has none.
+	Data RawValue `cbor:"data,omitempty"`
 	// The spec version of the writer.
 	SpecVersion uint32 `cbor:"specVersion"`
 	// Sent with an in-band write the workflow consumed before it was
@@ -2730,65 +2039,6 @@ type Next struct {
 	Wait *NextWait `cbor:"-"`
 	// The delivery is over.
 	Done *NextDone `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its type.
-func (u Next) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.Effects != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*NextEffects
-		}{"effects", u.Effects})
-	case u.Activate != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*Activation
-		}{"activate", u.Activate})
-	case u.AwaitSteps != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*NextAwaitSteps
-		}{"awaitSteps", u.AwaitSteps})
-	case u.Wait != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*NextWait
-		}{"wait", u.Wait})
-	case u.Done != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*NextDone
-		}{"done", u.Done})
-	}
-	return nil, errNoVariant("Next")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *Next) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = Next{}
-	switch tag {
-	case "effects":
-		u.Effects = new(NextEffects)
-		return decoding.Unmarshal(data, u.Effects)
-	case "activate":
-		u.Activate = new(Activation)
-		return decoding.Unmarshal(data, u.Activate)
-	case "awaitSteps":
-		u.AwaitSteps = new(NextAwaitSteps)
-		return decoding.Unmarshal(data, u.AwaitSteps)
-	case "wait":
-		u.Wait = new(NextWait)
-		return decoding.Unmarshal(data, u.Wait)
-	case "done":
-		u.Done = new(NextDone)
-		return decoding.Unmarshal(data, u.Done)
-	}
-	return errUnknownVariant("Next", tag)
 }
 
 type NextEffects struct {
@@ -2896,7 +2146,7 @@ type QueueMeta struct {
 	MessageID string `cbor:"messageId"`
 	// The 1-based number of this delivery, not counting handoffs; zero when
 	// the World does not count.
-	Attempt uint32 `cbor:"attempt,omitempty"`
+	Attempt uint32 `cbor:"attempt"`
 	// When the message was queued, when the queue reports it.
 	CreatedAt *Timestamp `cbor:"createdAt,omitempty"`
 	// The 1-based number of this delivery, counting handoffs; zero when the
@@ -2982,15 +2232,15 @@ type RateFailedData struct {
 	// The latest the call would wait.
 	ExpiresAt *Timestamp `cbor:"expiresAt,omitempty"`
 	// The rate limit's key.
-	Key string `cbor:"key,omitempty"`
+	Key string `cbor:"key"`
 	// How often the World reserved the call again after a late wake.
 	LateWakes *uint32 `cbor:"lateWakes,omitempty"`
 	// The calls the key lets through per period.
-	Limit uint64 `cbor:"limit,omitempty"`
+	Limit uint64 `cbor:"limit"`
 	// The period, in milliseconds.
-	PeriodMs uint64 `cbor:"periodMs,omitempty"`
+	PeriodMs uint64 `cbor:"periodMs"`
 	// Why: `max_wait`.
-	Reason string `cbor:"reason,omitempty"`
+	Reason string `cbor:"reason"`
 }
 
 // RateKeyState is a rate limit key's state.
@@ -3025,7 +2275,7 @@ type ReplayDivergence struct {
 	Count uint32 `cbor:"count"`
 	// The event the replay diverged at; empty when the sender did not name
 	// it.
-	EventID string `cbor:"eventId,omitempty"`
+	EventID string `cbor:"eventId"`
 }
 
 // ResolveData is the payloads a read returns.
@@ -3090,73 +2340,6 @@ type RulesCall struct {
 	// run: deletes its data, its hooks whose token retention ran out, or
 	// the run and every record of it. Answered with `runExpired`.
 	RunsExpire *RulesCallRunsExpire `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its method.
-func (u RulesCall) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.EventsCreate != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*RulesCallEventsCreate
-		}{"events.create", u.EventsCreate})
-	case u.EventsCreateBatch != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*RulesCallEventsCreateBatch
-		}{"events.createBatch", u.EventsCreateBatch})
-	case u.LocksTick != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*RulesCallLocksTick
-		}{"locks.tick", u.LocksTick})
-	case u.RunsReclaim != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*RulesCallRunsReclaim
-		}{"runs.reclaim", u.RunsReclaim})
-	case u.RunsDeleteData != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*RulesCallRunsDeleteData
-		}{"runs.deleteData", u.RunsDeleteData})
-	case u.RunsExpire != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*RulesCallRunsExpire
-		}{"runs.expire", u.RunsExpire})
-	}
-	return nil, errNoVariant("RulesCall")
-}
-
-// UnmarshalCBOR reads the variant its method names.
-func (u *RulesCall) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "method")
-	if err != nil {
-		return err
-	}
-	*u = RulesCall{}
-	switch tag {
-	case "events.create":
-		u.EventsCreate = new(RulesCallEventsCreate)
-		return decoding.Unmarshal(data, u.EventsCreate)
-	case "events.createBatch":
-		u.EventsCreateBatch = new(RulesCallEventsCreateBatch)
-		return decoding.Unmarshal(data, u.EventsCreateBatch)
-	case "locks.tick":
-		u.LocksTick = new(RulesCallLocksTick)
-		return decoding.Unmarshal(data, u.LocksTick)
-	case "runs.reclaim":
-		u.RunsReclaim = new(RulesCallRunsReclaim)
-		return decoding.Unmarshal(data, u.RunsReclaim)
-	case "runs.deleteData":
-		u.RunsDeleteData = new(RulesCallRunsDeleteData)
-		return decoding.Unmarshal(data, u.RunsDeleteData)
-	case "runs.expire":
-		u.RunsExpire = new(RulesCallRunsExpire)
-		return decoding.Unmarshal(data, u.RunsExpire)
-	}
-	return errUnknownVariant("RulesCall", tag)
 }
 
 type RulesCallEventsCreate struct {
@@ -3262,41 +2445,6 @@ type RulesNext struct {
 	Done *RulesNextDone `cbor:"-"`
 }
 
-// MarshalCBOR writes the variant that is set, with its type.
-func (u RulesNext) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.Read != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesNextRead
-		}{"read", u.Read})
-	case u.Done != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesNextDone
-		}{"done", u.Done})
-	}
-	return nil, errNoVariant("RulesNext")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *RulesNext) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = RulesNext{}
-	switch tag {
-	case "read":
-		u.Read = new(RulesNextRead)
-		return decoding.Unmarshal(data, u.Read)
-	case "done":
-		u.Done = new(RulesNextDone)
-		return decoding.Unmarshal(data, u.Done)
-	}
-	return errUnknownVariant("RulesNext", tag)
-}
-
 type RulesNextRead struct {
 	// The reads.
 	Reads []RulesRead `cbor:"reads"`
@@ -3357,185 +2505,6 @@ type RulesRead struct {
 	// The lock key a lock tick the World named serves:
 	// RulesRecord::LockTick.
 	LockTick *RulesReadLockTick `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its type.
-func (u RulesRead) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.Run != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadRun
-		}{"run", u.Run})
-	case u.RunAnyTag != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadRunAnyTag
-		}{"runAnyTag", u.RunAnyTag})
-	case u.LastSlot != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadLastSlot
-		}{"lastSlot", u.LastSlot})
-	case u.Step != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadStep
-		}{"step", u.Step})
-	case u.Wait != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadWait
-		}{"wait", u.Wait})
-	case u.Hook != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadHook
-		}{"hook", u.Hook})
-	case u.RunHooks != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadRunHooks
-		}{"runHooks", u.RunHooks})
-	case u.Token != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadToken
-		}{"token", u.Token})
-	case u.Disposal != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadDisposal
-		}{"disposal", u.Disposal})
-	case u.Resume != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadResume
-		}{"resume", u.Resume})
-	case u.StartHookRejection != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadStartHookRejection
-		}{"startHookRejection", u.StartHookRejection})
-	case u.EventAt != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadEventAt
-		}{"eventAt", u.EventAt})
-	case u.FindEvent != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadFindEvent
-		}{"findEvent", u.FindEvent})
-	case u.CorrelationAfter != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadCorrelationAfter
-		}{"correlationAfter", u.CorrelationAfter})
-	case u.Events != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadEvents
-		}{"events", u.Events})
-	case u.LockKey != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadLockKey
-		}{"lockKey", u.LockKey})
-	case u.LockCall != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadLockCall
-		}{"lockCall", u.LockCall})
-	case u.RunLockCalls != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadRunLockCalls
-		}{"runLockCalls", u.RunLockCalls})
-	case u.RateKey != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadRateKey
-		}{"rateKey", u.RateKey})
-	case u.LockTick != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesReadLockTick
-		}{"lockTick", u.LockTick})
-	}
-	return nil, errNoVariant("RulesRead")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *RulesRead) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = RulesRead{}
-	switch tag {
-	case "run":
-		u.Run = new(RulesReadRun)
-		return decoding.Unmarshal(data, u.Run)
-	case "runAnyTag":
-		u.RunAnyTag = new(RulesReadRunAnyTag)
-		return decoding.Unmarshal(data, u.RunAnyTag)
-	case "lastSlot":
-		u.LastSlot = new(RulesReadLastSlot)
-		return decoding.Unmarshal(data, u.LastSlot)
-	case "step":
-		u.Step = new(RulesReadStep)
-		return decoding.Unmarshal(data, u.Step)
-	case "wait":
-		u.Wait = new(RulesReadWait)
-		return decoding.Unmarshal(data, u.Wait)
-	case "hook":
-		u.Hook = new(RulesReadHook)
-		return decoding.Unmarshal(data, u.Hook)
-	case "runHooks":
-		u.RunHooks = new(RulesReadRunHooks)
-		return decoding.Unmarshal(data, u.RunHooks)
-	case "token":
-		u.Token = new(RulesReadToken)
-		return decoding.Unmarshal(data, u.Token)
-	case "disposal":
-		u.Disposal = new(RulesReadDisposal)
-		return decoding.Unmarshal(data, u.Disposal)
-	case "resume":
-		u.Resume = new(RulesReadResume)
-		return decoding.Unmarshal(data, u.Resume)
-	case "startHookRejection":
-		u.StartHookRejection = new(RulesReadStartHookRejection)
-		return decoding.Unmarshal(data, u.StartHookRejection)
-	case "eventAt":
-		u.EventAt = new(RulesReadEventAt)
-		return decoding.Unmarshal(data, u.EventAt)
-	case "findEvent":
-		u.FindEvent = new(RulesReadFindEvent)
-		return decoding.Unmarshal(data, u.FindEvent)
-	case "correlationAfter":
-		u.CorrelationAfter = new(RulesReadCorrelationAfter)
-		return decoding.Unmarshal(data, u.CorrelationAfter)
-	case "events":
-		u.Events = new(RulesReadEvents)
-		return decoding.Unmarshal(data, u.Events)
-	case "lockKey":
-		u.LockKey = new(RulesReadLockKey)
-		return decoding.Unmarshal(data, u.LockKey)
-	case "lockCall":
-		u.LockCall = new(RulesReadLockCall)
-		return decoding.Unmarshal(data, u.LockCall)
-	case "runLockCalls":
-		u.RunLockCalls = new(RulesReadRunLockCalls)
-		return decoding.Unmarshal(data, u.RunLockCalls)
-	case "rateKey":
-		u.RateKey = new(RulesReadRateKey)
-		return decoding.Unmarshal(data, u.RateKey)
-	case "lockTick":
-		u.LockTick = new(RulesReadLockTick)
-		return decoding.Unmarshal(data, u.LockTick)
-	}
-	return errUnknownVariant("RulesRead", tag)
 }
 
 type RulesReadRun struct {
@@ -3702,169 +2671,6 @@ type RulesRecord struct {
 	LockTick *RulesRecordLockTick `cbor:"-"`
 }
 
-// MarshalCBOR writes the variant that is set, with its type.
-func (u RulesRecord) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.None != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordNone
-		}{"none", u.None})
-	case u.Run != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordRun
-		}{"run", u.Run})
-	case u.Slot != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordSlot
-		}{"slot", u.Slot})
-	case u.Step != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordStep
-		}{"step", u.Step})
-	case u.Wait != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordWait
-		}{"wait", u.Wait})
-	case u.Hook != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordHook
-		}{"hook", u.Hook})
-	case u.Hooks != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordHooks
-		}{"hooks", u.Hooks})
-	case u.Token != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordToken
-		}{"token", u.Token})
-	case u.Disposal != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordDisposal
-		}{"disposal", u.Disposal})
-	case u.Resume != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordResume
-		}{"resume", u.Resume})
-	case u.StartHookRejection != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordStartHookRejection
-		}{"startHookRejection", u.StartHookRejection})
-	case u.Event != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordEvent
-		}{"event", u.Event})
-	case u.Events != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordEvents
-		}{"events", u.Events})
-	case u.LockKey != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordLockKey
-		}{"lockKey", u.LockKey})
-	case u.LockCall != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordLockCall
-		}{"lockCall", u.LockCall})
-	case u.LockCalls != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordLockCalls
-		}{"lockCalls", u.LockCalls})
-	case u.RateKey != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordRateKey
-		}{"rateKey", u.RateKey})
-	case u.LockTick != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesRecordLockTick
-		}{"lockTick", u.LockTick})
-	}
-	return nil, errNoVariant("RulesRecord")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *RulesRecord) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = RulesRecord{}
-	switch tag {
-	case "none":
-		u.None = new(RulesRecordNone)
-		return decoding.Unmarshal(data, u.None)
-	case "run":
-		u.Run = new(RulesRecordRun)
-		return decoding.Unmarshal(data, u.Run)
-	case "slot":
-		u.Slot = new(RulesRecordSlot)
-		return decoding.Unmarshal(data, u.Slot)
-	case "step":
-		u.Step = new(RulesRecordStep)
-		return decoding.Unmarshal(data, u.Step)
-	case "wait":
-		u.Wait = new(RulesRecordWait)
-		return decoding.Unmarshal(data, u.Wait)
-	case "hook":
-		u.Hook = new(RulesRecordHook)
-		return decoding.Unmarshal(data, u.Hook)
-	case "hooks":
-		u.Hooks = new(RulesRecordHooks)
-		return decoding.Unmarshal(data, u.Hooks)
-	case "token":
-		u.Token = new(RulesRecordToken)
-		return decoding.Unmarshal(data, u.Token)
-	case "disposal":
-		u.Disposal = new(RulesRecordDisposal)
-		return decoding.Unmarshal(data, u.Disposal)
-	case "resume":
-		u.Resume = new(RulesRecordResume)
-		return decoding.Unmarshal(data, u.Resume)
-	case "startHookRejection":
-		u.StartHookRejection = new(RulesRecordStartHookRejection)
-		return decoding.Unmarshal(data, u.StartHookRejection)
-	case "event":
-		u.Event = new(RulesRecordEvent)
-		return decoding.Unmarshal(data, u.Event)
-	case "events":
-		u.Events = new(RulesRecordEvents)
-		return decoding.Unmarshal(data, u.Events)
-	case "lockKey":
-		u.LockKey = new(RulesRecordLockKey)
-		return decoding.Unmarshal(data, u.LockKey)
-	case "lockCall":
-		u.LockCall = new(RulesRecordLockCall)
-		return decoding.Unmarshal(data, u.LockCall)
-	case "lockCalls":
-		u.LockCalls = new(RulesRecordLockCalls)
-		return decoding.Unmarshal(data, u.LockCalls)
-	case "rateKey":
-		u.RateKey = new(RulesRecordRateKey)
-		return decoding.Unmarshal(data, u.RateKey)
-	case "lockTick":
-		u.LockTick = new(RulesRecordLockTick)
-		return decoding.Unmarshal(data, u.LockTick)
-	}
-	return errUnknownVariant("RulesRecord", tag)
-}
-
 type RulesRecordNone struct {
 }
 
@@ -4012,161 +2818,6 @@ type RulesWrite struct {
 	// such as its stream chunks, snapshot and queued messages. Lock and
 	// rate limit keys are not the run's and stay.
 	DeleteRun *RulesWriteDeleteRun `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its type.
-func (u RulesWrite) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.PutRun != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutRun
-		}{"putRun", u.PutRun})
-	case u.PutStep != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutStep
-		}{"putStep", u.PutStep})
-	case u.PutWait != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutWait
-		}{"putWait", u.PutWait})
-	case u.DeleteRunWaits != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWriteDeleteRunWaits
-		}{"deleteRunWaits", u.DeleteRunWaits})
-	case u.PutHook != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutHook
-		}{"putHook", u.PutHook})
-	case u.DeleteHook != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWriteDeleteHook
-		}{"deleteHook", u.DeleteHook})
-	case u.PutToken != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutToken
-		}{"putToken", u.PutToken})
-	case u.DeleteToken != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWriteDeleteToken
-		}{"deleteToken", u.DeleteToken})
-	case u.PutDisposal != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutDisposal
-		}{"putDisposal", u.PutDisposal})
-	case u.PutResume != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutResume
-		}{"putResume", u.PutResume})
-	case u.PutStartHookRejection != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutStartHookRejection
-		}{"putStartHookRejection", u.PutStartHookRejection})
-	case u.PutLockKey != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutLockKey
-		}{"putLockKey", u.PutLockKey})
-	case u.PutLockCall != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutLockCall
-		}{"putLockCall", u.PutLockCall})
-	case u.PutRateKey != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePutRateKey
-		}{"putRateKey", u.PutRateKey})
-	case u.PurgeRun != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePurgeRun
-		}{"purgeRun", u.PurgeRun})
-	case u.PurgeStepWrite != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWritePurgeStepWrite
-		}{"purgeStepWrite", u.PurgeStepWrite})
-	case u.DeleteRun != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*RulesWriteDeleteRun
-		}{"deleteRun", u.DeleteRun})
-	}
-	return nil, errNoVariant("RulesWrite")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *RulesWrite) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = RulesWrite{}
-	switch tag {
-	case "putRun":
-		u.PutRun = new(RulesWritePutRun)
-		return decoding.Unmarshal(data, u.PutRun)
-	case "putStep":
-		u.PutStep = new(RulesWritePutStep)
-		return decoding.Unmarshal(data, u.PutStep)
-	case "putWait":
-		u.PutWait = new(RulesWritePutWait)
-		return decoding.Unmarshal(data, u.PutWait)
-	case "deleteRunWaits":
-		u.DeleteRunWaits = new(RulesWriteDeleteRunWaits)
-		return decoding.Unmarshal(data, u.DeleteRunWaits)
-	case "putHook":
-		u.PutHook = new(RulesWritePutHook)
-		return decoding.Unmarshal(data, u.PutHook)
-	case "deleteHook":
-		u.DeleteHook = new(RulesWriteDeleteHook)
-		return decoding.Unmarshal(data, u.DeleteHook)
-	case "putToken":
-		u.PutToken = new(RulesWritePutToken)
-		return decoding.Unmarshal(data, u.PutToken)
-	case "deleteToken":
-		u.DeleteToken = new(RulesWriteDeleteToken)
-		return decoding.Unmarshal(data, u.DeleteToken)
-	case "putDisposal":
-		u.PutDisposal = new(RulesWritePutDisposal)
-		return decoding.Unmarshal(data, u.PutDisposal)
-	case "putResume":
-		u.PutResume = new(RulesWritePutResume)
-		return decoding.Unmarshal(data, u.PutResume)
-	case "putStartHookRejection":
-		u.PutStartHookRejection = new(RulesWritePutStartHookRejection)
-		return decoding.Unmarshal(data, u.PutStartHookRejection)
-	case "putLockKey":
-		u.PutLockKey = new(RulesWritePutLockKey)
-		return decoding.Unmarshal(data, u.PutLockKey)
-	case "putLockCall":
-		u.PutLockCall = new(RulesWritePutLockCall)
-		return decoding.Unmarshal(data, u.PutLockCall)
-	case "putRateKey":
-		u.PutRateKey = new(RulesWritePutRateKey)
-		return decoding.Unmarshal(data, u.PutRateKey)
-	case "purgeRun":
-		u.PurgeRun = new(RulesWritePurgeRun)
-		return decoding.Unmarshal(data, u.PurgeRun)
-	case "purgeStepWrite":
-		u.PurgeStepWrite = new(RulesWritePurgeStepWrite)
-		return decoding.Unmarshal(data, u.PurgeStepWrite)
-	case "deleteRun":
-		u.DeleteRun = new(RulesWriteDeleteRun)
-		return decoding.Unmarshal(data, u.DeleteRun)
-	}
-	return errUnknownVariant("RulesWrite", tag)
 }
 
 type RulesWritePutRun struct {
@@ -4342,7 +2993,7 @@ type RunCreatedData struct {
 	// The run's initial attributes.
 	Attributes map[string]string `cbor:"attributes,omitempty"`
 	// The deployment the run is pinned to; empty leaves it unpinned.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
+	DeploymentID string `cbor:"deploymentId"`
 	// The run's public key in base64, when its payloads are encrypted.
 	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
 	// Plain-text metadata about how the run was started, such as
@@ -4409,7 +3060,7 @@ type RunInfo struct {
 	// The first run of the run's lineage, which step code reads.
 	RootRunID RunID `cbor:"rootRunId"`
 	// The run's deployment.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
+	DeploymentID string `cbor:"deploymentId"`
 }
 
 // RunInput is a run's creation data, carried on its first orchestrator message.
@@ -4425,7 +3076,7 @@ type RunInput struct {
 	// The run's initial attributes.
 	Attributes map[string]string `cbor:"attributes,omitempty"`
 	// The deployment the run is pinned to; empty leaves it unpinned.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
+	DeploymentID string `cbor:"deploymentId"`
 	// The run's public key in base64, when its payloads are encrypted.
 	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
 	// The environment the creating client's writes are attributed to, when
@@ -4504,7 +3155,7 @@ type RunsGetInput struct {
 // RunsListInput is the arguments of `runs.list`.
 type RunsListInput struct {
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 	// Whether the runs carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 	// Lists only runs in one of these statuses. An empty list matches no
@@ -4547,11 +3198,11 @@ type Spec struct {
 	// The spec version of the runs the World creates.
 	SpecVersion uint32 `cbor:"specVersion"`
 	// The World's capabilities.
-	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
+	Capabilities *Capabilities `cbor:"capabilities"`
 	// The World's deployment when it answered.
-	DeploymentID string `cbor:"deploymentId,omitempty"`
+	DeploymentID string `cbor:"deploymentId"`
 	// The optional members the server serves.
-	Features *Features `cbor:"features,omitempty"`
+	Features *Features `cbor:"features"`
 }
 
 // StartHook is a hook created with its run, which claims its token in the same write.
@@ -4646,7 +3297,7 @@ type StepCreatedData struct {
 	CreatorMessageID string `cbor:"creatorMessageId,omitempty"`
 	// Reports that the orchestrator runs the step's attempts itself rather
 	// than handing them to step deliveries.
-	Inline bool `cbor:"inline,omitempty"`
+	Inline bool `cbor:"inline"`
 	// The step's argument list as a payload; empty when a read left
 	// payloads out or the run's data was deleted.
 	Input Payload `cbor:"input,omitempty"`
@@ -4705,41 +3356,6 @@ type StepOutcome struct {
 	Failed *StepOutcomeFailed `cbor:"-"`
 }
 
-// MarshalCBOR writes the variant that is set, with its type.
-func (u StepOutcome) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.Completed != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*StepOutcomeCompleted
-		}{"completed", u.Completed})
-	case u.Failed != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*StepOutcomeFailed
-		}{"failed", u.Failed})
-	}
-	return nil, errNoVariant("StepOutcome")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *StepOutcome) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = StepOutcome{}
-	switch tag {
-	case "completed":
-		u.Completed = new(StepOutcomeCompleted)
-		return decoding.Unmarshal(data, u.Completed)
-	case "failed":
-		u.Failed = new(StepOutcomeFailed)
-		return decoding.Unmarshal(data, u.Failed)
-	}
-	return errUnknownVariant("StepOutcome", tag)
-}
-
 type StepOutcomeCompleted struct {
 	// The return value.
 	Output EncodedValue `cbor:"output"`
@@ -4749,10 +3365,10 @@ type StepOutcomeFailed struct {
 	// The error.
 	Error EncodedValue `cbor:"error"`
 	// The error is fatal: no retry.
-	Fatal bool `cbor:"fatal,omitempty"`
+	Fatal bool `cbor:"fatal"`
 	// The error's message, which the core quotes when it fails the step
 	// for using its attempts.
-	Message string `cbor:"message,omitempty"`
+	Message string `cbor:"message"`
 	// When to retry, when the error asked for a time.
 	RetryAfter *Timestamp `cbor:"retryAfter,omitempty"`
 }
@@ -4819,7 +3435,7 @@ type StepsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination,omitempty"`
+	Pagination *Pagination `cbor:"pagination"`
 	// Whether the steps carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
@@ -4936,7 +3552,7 @@ type WaitContinuation struct {
 	// The wait's correlation ID.
 	CorrelationID string `cbor:"correlationId"`
 	// The timer's attempt.
-	Attempt uint32 `cbor:"attempt,omitempty"`
+	Attempt uint32 `cbor:"attempt"`
 	// When this hop is due, before the wait is.
 	HopAtMs *Timestamp `cbor:"hopAtMs,omitempty"`
 	// When the wait is due, on an intermediate hop.
@@ -5026,57 +3642,6 @@ type WorkflowYield struct {
 	Stopped *WorkflowYieldStopped `cbor:"-"`
 }
 
-// MarshalCBOR writes the variant that is set, with its type.
-func (u WorkflowYield) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.Blocked != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*WorkflowYieldBlocked
-		}{"blocked", u.Blocked})
-	case u.Completed != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*WorkflowYieldCompleted
-		}{"completed", u.Completed})
-	case u.Failed != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*WorkflowYieldFailed
-		}{"failed", u.Failed})
-	case u.Stopped != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"type"`
-			*WorkflowYieldStopped
-		}{"stopped", u.Stopped})
-	}
-	return nil, errNoVariant("WorkflowYield")
-}
-
-// UnmarshalCBOR reads the variant its type names.
-func (u *WorkflowYield) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "type")
-	if err != nil {
-		return err
-	}
-	*u = WorkflowYield{}
-	switch tag {
-	case "blocked":
-		u.Blocked = new(WorkflowYieldBlocked)
-		return decoding.Unmarshal(data, u.Blocked)
-	case "completed":
-		u.Completed = new(WorkflowYieldCompleted)
-		return decoding.Unmarshal(data, u.Completed)
-	case "failed":
-		u.Failed = new(WorkflowYieldFailed)
-		return decoding.Unmarshal(data, u.Failed)
-	case "stopped":
-		u.Stopped = new(WorkflowYieldStopped)
-		return decoding.Unmarshal(data, u.Stopped)
-	}
-	return errUnknownVariant("WorkflowYield", tag)
-}
-
 type WorkflowYieldBlocked struct {
 }
 
@@ -5118,105 +3683,6 @@ type WorldCall struct {
 	RunsGetEncryptionKey *WorldCallRunsGetEncryptionKey `cbor:"-"`
 	// Appends chunks to a run's stream.
 	StreamsWriteMulti *WorldCallStreamsWriteMulti `cbor:"-"`
-}
-
-// MarshalCBOR writes the variant that is set, with its method.
-func (u WorldCall) MarshalCBOR() ([]byte, error) {
-	switch {
-	case u.RunsGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallRunsGet
-		}{"runs.get", u.RunsGet})
-	case u.EventsList != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallEventsList
-		}{"events.list", u.EventsList})
-	case u.EventsGet != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallEventsGet
-		}{"events.get", u.EventsGet})
-	case u.EventsCreate != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallEventsCreate
-		}{"events.create", u.EventsCreate})
-	case u.EventsCreateBatch != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallEventsCreateBatch
-		}{"events.createBatch", u.EventsCreateBatch})
-	case u.QueueQueue != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallQueueQueue
-		}{"queue.queue", u.QueueQueue})
-	case u.QueueQueueBatch != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallQueueQueueBatch
-		}{"queue.queueBatch", u.QueueQueueBatch})
-	case u.LocksTick != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallLocksTick
-		}{"locks.tick", u.LocksTick})
-	case u.RunsGetEncryptionKey != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallRunsGetEncryptionKey
-		}{"runs.getEncryptionKey", u.RunsGetEncryptionKey})
-	case u.StreamsWriteMulti != nil:
-		return encoding.Marshal(struct {
-			Tag string `cbor:"method"`
-			*WorldCallStreamsWriteMulti
-		}{"streams.writeMulti", u.StreamsWriteMulti})
-	}
-	return nil, errNoVariant("WorldCall")
-}
-
-// UnmarshalCBOR reads the variant its method names.
-func (u *WorldCall) UnmarshalCBOR(data []byte) error {
-	tag, err := unionTag(data, "method")
-	if err != nil {
-		return err
-	}
-	*u = WorldCall{}
-	switch tag {
-	case "runs.get":
-		u.RunsGet = new(WorldCallRunsGet)
-		return decoding.Unmarshal(data, u.RunsGet)
-	case "events.list":
-		u.EventsList = new(WorldCallEventsList)
-		return decoding.Unmarshal(data, u.EventsList)
-	case "events.get":
-		u.EventsGet = new(WorldCallEventsGet)
-		return decoding.Unmarshal(data, u.EventsGet)
-	case "events.create":
-		u.EventsCreate = new(WorldCallEventsCreate)
-		return decoding.Unmarshal(data, u.EventsCreate)
-	case "events.createBatch":
-		u.EventsCreateBatch = new(WorldCallEventsCreateBatch)
-		return decoding.Unmarshal(data, u.EventsCreateBatch)
-	case "queue.queue":
-		u.QueueQueue = new(WorldCallQueueQueue)
-		return decoding.Unmarshal(data, u.QueueQueue)
-	case "queue.queueBatch":
-		u.QueueQueueBatch = new(WorldCallQueueQueueBatch)
-		return decoding.Unmarshal(data, u.QueueQueueBatch)
-	case "locks.tick":
-		u.LocksTick = new(WorldCallLocksTick)
-		return decoding.Unmarshal(data, u.LocksTick)
-	case "runs.getEncryptionKey":
-		u.RunsGetEncryptionKey = new(WorldCallRunsGetEncryptionKey)
-		return decoding.Unmarshal(data, u.RunsGetEncryptionKey)
-	case "streams.writeMulti":
-		u.StreamsWriteMulti = new(WorldCallStreamsWriteMulti)
-		return decoding.Unmarshal(data, u.StreamsWriteMulti)
-	}
-	return errUnknownVariant("WorldCall", tag)
 }
 
 type WorldCallRunsGet struct {
@@ -5337,42 +3803,6 @@ type WorldResult struct {
 	RunExpired *RunExpireResult `cbor:"runExpired,omitempty"`
 	// The result of a call with no output.
 	Done bool `cbor:"-"`
-}
-
-// MarshalCBOR writes a variant without fields as its name.
-func (u WorldResult) MarshalCBOR() ([]byte, error) {
-	if u.Done {
-		return encoding.Marshal("done")
-	}
-	if u.EncryptionKeySet {
-		return encoding.Marshal(map[string]any{"encryptionKey": u.EncryptionKey})
-	}
-	type plain WorldResult
-	return encoding.Marshal(plain(u))
-}
-
-// UnmarshalCBOR reads a variant without fields from its name.
-func (u *WorldResult) UnmarshalCBOR(data []byte) error {
-	*u = WorldResult{}
-	var unit string
-	if decoding.Unmarshal(data, &unit) == nil {
-		switch unit {
-		case "done":
-			u.Done = true
-			return nil
-		}
-		return errUnknownVariant("WorldResult", unit)
-	}
-	var raw map[string]cbor.RawMessage
-	if err := decoding.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if value, ok := raw["encryptionKey"]; ok {
-		u.EncryptionKeySet = true
-		return decoding.Unmarshal(value, &u.EncryptionKey)
-	}
-	type plain WorldResult
-	return decoding.Unmarshal(data, (*plain)(u))
 }
 
 // FieldKinds names, per type, the fields that carry bytes, times or
@@ -5626,4 +4056,29396 @@ var ContentTypes = map[string]map[string]string{
 		"lock_released":  "LockReleasedData",
 		"lock_failed":    "LockFailedData",
 	},
+}
+
+func (v *Activation) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Activation) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *Activation) encodeFields(e *encoder) {
+	e.text("jobs")
+	e.arrayHeader(len(v.Jobs))
+	for i0 := range v.Jobs {
+		v.Jobs[i0].encodeCBOR(e)
+	}
+}
+
+func (v *Activation) decodeCBOR(d *decoder) {
+	*v = Activation{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "jobs":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Job, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Job{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Jobs = list0
+			} else {
+				v.Jobs = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Activation", key)
+			return
+		}
+	}
+}
+
+func (v *Active) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Active) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *Active) encodeFields(e *encoder) {
+	e.text("active")
+	e.bool(bool(v.Active))
+}
+
+func (v *Active) decodeCBOR(d *decoder) {
+	*v = Active{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "active":
+			v.Active = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Active", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsAttributeKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsAttributeKey) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *AnalyticsAttributeKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("runCount")
+	e.uint(uint64(v.RunCount))
+	e.text("firstSeenAt")
+	e.int(int64(v.FirstSeenAt))
+	e.text("lastSeenAt")
+	e.int(int64(v.LastSeenAt))
+}
+
+func (v *AnalyticsAttributeKey) decodeCBOR(d *decoder) {
+	*v = AnalyticsAttributeKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "runCount":
+			v.RunCount = uint64(d.uint64())
+		case "firstSeenAt":
+			v.FirstSeenAt = Timestamp(d.millis())
+		case "lastSeenAt":
+			v.LastSeenAt = Timestamp(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsAttributeKey", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsAttributeKeyList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsAttributeKeyList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsAttributeKeyList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsAttributeKeyList) decodeCBOR(d *decoder) {
+	*v = AnalyticsAttributeKeyList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AnalyticsAttributeKey, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AnalyticsAttributeKey{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsAttributeKeyList", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsAttributesListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsAttributesListInput) fieldCount() int {
+	n := 1
+	if v.WorkflowName != nil {
+		n++
+	}
+	if v.StartTime != nil {
+		n++
+	}
+	if v.EndTime != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsAttributesListInput) encodeFields(e *encoder) {
+	if v.WorkflowName != nil {
+		e.text("workflowName")
+		e.text((*v.WorkflowName))
+	}
+	if v.StartTime != nil {
+		e.text("startTime")
+		e.int(int64((*v.StartTime)))
+	}
+	if v.EndTime != nil {
+		e.text("endTime")
+		e.int(int64((*v.EndTime)))
+	}
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+}
+
+func (v *AnalyticsAttributesListInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsAttributesListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "workflowName":
+			if d.null() {
+				v.WorkflowName = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowName = p0
+			}
+		case "startTime":
+			if d.null() {
+				v.StartTime = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StartTime = p0
+			}
+		case "endTime":
+			if d.null() {
+				v.EndTime = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.EndTime = p0
+			}
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsAttributesListInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsEvent) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsEvent) fieldCount() int {
+	n := 7
+	if v.CorrelationID != nil {
+		n++
+	}
+	if v.EntityID != nil {
+		n++
+	}
+	if v.StepName != nil {
+		n++
+	}
+	if v.SpecVersion != nil {
+		n++
+	}
+	if v.Region != nil {
+		n++
+	}
+	if v.VercelID != nil {
+		n++
+	}
+	if v.RequestID != nil {
+		n++
+	}
+	if v.ComputeInstanceID != nil {
+		n++
+	}
+	if v.ResumeAt != nil {
+		n++
+	}
+	if v.RetryAfter != nil {
+		n++
+	}
+	if v.ErrorCode != nil {
+		n++
+	}
+	if v.WorkflowCoreVersion != nil {
+		n++
+	}
+	if v.IsWebhook != nil {
+		n++
+	}
+	if v.IsSystem != nil {
+		n++
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsEvent) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("eventId")
+	e.text(string(v.EventID))
+	e.text("eventType")
+	e.text(string(v.EventType))
+	if v.CorrelationID != nil {
+		e.text("correlationId")
+		e.text((*v.CorrelationID))
+	}
+	if v.EntityID != nil {
+		e.text("entityId")
+		e.text((*v.EntityID))
+	}
+	if v.StepName != nil {
+		e.text("stepName")
+		e.text((*v.StepName))
+	}
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+	e.text("runCreatedAt")
+	e.int(int64(v.RunCreatedAt))
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	if v.Region != nil {
+		e.text("region")
+		e.text((*v.Region))
+	}
+	if v.VercelID != nil {
+		e.text("vercelId")
+		e.text((*v.VercelID))
+	}
+	if v.RequestID != nil {
+		e.text("requestId")
+		e.text((*v.RequestID))
+	}
+	if v.ComputeInstanceID != nil {
+		e.text("computeInstanceId")
+		e.text((*v.ComputeInstanceID))
+	}
+	if v.ResumeAt != nil {
+		e.text("resumeAt")
+		e.int(int64((*v.ResumeAt)))
+	}
+	if v.RetryAfter != nil {
+		e.text("retryAfter")
+		e.int(int64((*v.RetryAfter)))
+	}
+	if v.ErrorCode != nil {
+		e.text("errorCode")
+		e.text((*v.ErrorCode))
+	}
+	if v.WorkflowCoreVersion != nil {
+		e.text("workflowCoreVersion")
+		e.text((*v.WorkflowCoreVersion))
+	}
+	if v.IsWebhook != nil {
+		e.text("isWebhook")
+		e.bool(bool((*v.IsWebhook)))
+	}
+	if v.IsSystem != nil {
+		e.text("isSystem")
+		e.bool(bool((*v.IsSystem)))
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		e.text("workflowEncryptionEnabled")
+		e.bool(bool((*v.WorkflowEncryptionEnabled)))
+	}
+}
+
+func (v *AnalyticsEvent) decodeCBOR(d *decoder) {
+	*v = AnalyticsEvent{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "eventId":
+			v.EventID = EventID(d.text())
+		case "eventType":
+			v.EventType = EventType(d.text())
+		case "correlationId":
+			if d.null() {
+				v.CorrelationID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.CorrelationID = p0
+			}
+		case "entityId":
+			if d.null() {
+				v.EntityID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.EntityID = p0
+			}
+		case "stepName":
+			if d.null() {
+				v.StepName = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.StepName = p0
+			}
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		case "runCreatedAt":
+			v.RunCreatedAt = Timestamp(d.millis())
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "region":
+			if d.null() {
+				v.Region = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Region = p0
+			}
+		case "vercelId":
+			if d.null() {
+				v.VercelID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.VercelID = p0
+			}
+		case "requestId":
+			if d.null() {
+				v.RequestID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.RequestID = p0
+			}
+		case "computeInstanceId":
+			if d.null() {
+				v.ComputeInstanceID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ComputeInstanceID = p0
+			}
+		case "resumeAt":
+			if d.null() {
+				v.ResumeAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ResumeAt = p0
+			}
+		case "retryAfter":
+			if d.null() {
+				v.RetryAfter = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetryAfter = p0
+			}
+		case "errorCode":
+			if d.null() {
+				v.ErrorCode = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ErrorCode = p0
+			}
+		case "workflowCoreVersion":
+			if d.null() {
+				v.WorkflowCoreVersion = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowCoreVersion = p0
+			}
+		case "isWebhook":
+			if d.null() {
+				v.IsWebhook = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.IsWebhook = p0
+			}
+		case "isSystem":
+			if d.null() {
+				v.IsSystem = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.IsSystem = p0
+			}
+		case "workflowEncryptionEnabled":
+			if d.null() {
+				v.WorkflowEncryptionEnabled = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.WorkflowEncryptionEnabled = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsEvent", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsEventList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsEventList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsEventList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsEventList) decodeCBOR(d *decoder) {
+	*v = AnalyticsEventList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AnalyticsEvent, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AnalyticsEvent{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsEventList", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsEventRef) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsEventRef) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AnalyticsEventRef) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("eventId")
+	e.text(string(v.EventID))
+}
+
+func (v *AnalyticsEventRef) decodeCBOR(d *decoder) {
+	*v = AnalyticsEventRef{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "eventId":
+			v.EventID = EventID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsEventRef", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsEventsGetManyInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsEventsGetManyInput) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AnalyticsEventsGetManyInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("eventIds")
+	e.arrayHeader(len(v.EventIDs))
+	for i0 := range v.EventIDs {
+		e.text(string(v.EventIDs[i0]))
+	}
+}
+
+func (v *AnalyticsEventsGetManyInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsEventsGetManyInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "eventIds":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]EventID, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 EventID
+					value0 = EventID(d.text())
+					list0 = append(list0, value0)
+				}
+				v.EventIDs = list0
+			} else {
+				v.EventIDs = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsEventsGetManyInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsEventsListByCorrelationIDInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsEventsListByCorrelationIDInput) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *AnalyticsEventsListByCorrelationIDInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+}
+
+func (v *AnalyticsEventsListByCorrelationIDInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsEventsListByCorrelationIDInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsEventsListByCorrelationIDInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsEventsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsEventsListInput) fieldCount() int {
+	n := 2
+	if v.EventType != nil {
+		n++
+	}
+	if v.CorrelationID != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsEventsListInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.EventType != nil {
+		e.text("eventType")
+		e.text(string((*v.EventType)))
+	}
+	if v.CorrelationID != nil {
+		e.text("correlationId")
+		e.text((*v.CorrelationID))
+	}
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+}
+
+func (v *AnalyticsEventsListInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsEventsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "eventType":
+			if d.null() {
+				v.EventType = nil
+			} else {
+				p0 := new(EventType)
+				(*p0) = EventType(d.text())
+				v.EventType = p0
+			}
+		case "correlationId":
+			if d.null() {
+				v.CorrelationID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.CorrelationID = p0
+			}
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsEventsListInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsHook) fieldCount() int {
+	n := 5
+	if v.ReceivedAt != nil {
+		n++
+	}
+	if v.DisposedAt != nil {
+		n++
+	}
+	if v.IsWebhook != nil {
+		n++
+	}
+	if v.IsSystem != nil {
+		n++
+	}
+	if v.WorkflowCoreVersion != nil {
+		n++
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsHook) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("status")
+	e.text(string(v.Status))
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	e.text("updatedAt")
+	e.int(int64(v.UpdatedAt))
+	if v.ReceivedAt != nil {
+		e.text("receivedAt")
+		e.int(int64((*v.ReceivedAt)))
+	}
+	if v.DisposedAt != nil {
+		e.text("disposedAt")
+		e.int(int64((*v.DisposedAt)))
+	}
+	if v.IsWebhook != nil {
+		e.text("isWebhook")
+		e.bool(bool((*v.IsWebhook)))
+	}
+	if v.IsSystem != nil {
+		e.text("isSystem")
+		e.bool(bool((*v.IsSystem)))
+	}
+	if v.WorkflowCoreVersion != nil {
+		e.text("workflowCoreVersion")
+		e.text((*v.WorkflowCoreVersion))
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		e.text("workflowEncryptionEnabled")
+		e.bool(bool((*v.WorkflowEncryptionEnabled)))
+	}
+}
+
+func (v *AnalyticsHook) decodeCBOR(d *decoder) {
+	*v = AnalyticsHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "status":
+			v.Status = AnalyticsHookStatus(d.text())
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "updatedAt":
+			v.UpdatedAt = Timestamp(d.millis())
+		case "receivedAt":
+			if d.null() {
+				v.ReceivedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ReceivedAt = p0
+			}
+		case "disposedAt":
+			if d.null() {
+				v.DisposedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.DisposedAt = p0
+			}
+		case "isWebhook":
+			if d.null() {
+				v.IsWebhook = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.IsWebhook = p0
+			}
+		case "isSystem":
+			if d.null() {
+				v.IsSystem = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.IsSystem = p0
+			}
+		case "workflowCoreVersion":
+			if d.null() {
+				v.WorkflowCoreVersion = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowCoreVersion = p0
+			}
+		case "workflowEncryptionEnabled":
+			if d.null() {
+				v.WorkflowEncryptionEnabled = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.WorkflowEncryptionEnabled = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsHook", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsHookList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsHookList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsHookList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsHookList) decodeCBOR(d *decoder) {
+	*v = AnalyticsHookList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AnalyticsHook, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AnalyticsHook{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsHookList", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsHookRef) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsHookRef) fieldCount() int {
+	n := 1
+	if v.RunID != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsHookRef) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	if v.RunID != nil {
+		e.text("runId")
+		e.text(string((*v.RunID)))
+	}
+}
+
+func (v *AnalyticsHookRef) decodeCBOR(d *decoder) {
+	*v = AnalyticsHookRef{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "runId":
+			if d.null() {
+				v.RunID = nil
+			} else {
+				p0 := new(RunID)
+				(*p0) = RunID(d.text())
+				v.RunID = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsHookRef", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsRun) fieldCount() int {
+	n := 6
+	if v.SpecVersion != nil {
+		n++
+	}
+	if len(v.Attributes) != 0 {
+		n++
+	}
+	if v.StartedAt != nil {
+		n++
+	}
+	if v.CompletedAt != nil {
+		n++
+	}
+	if v.ErrorCode != nil {
+		n++
+	}
+	if v.WorkflowCoreVersion != nil {
+		n++
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("status")
+	e.text(string(v.Status))
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+	if len(v.Attributes) != 0 {
+		e.text("attributes")
+		e.stringMap(v.Attributes)
+	}
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	e.text("updatedAt")
+	e.int(int64(v.UpdatedAt))
+	if v.StartedAt != nil {
+		e.text("startedAt")
+		e.int(int64((*v.StartedAt)))
+	}
+	if v.CompletedAt != nil {
+		e.text("completedAt")
+		e.int(int64((*v.CompletedAt)))
+	}
+	if v.ErrorCode != nil {
+		e.text("errorCode")
+		e.text((*v.ErrorCode))
+	}
+	if v.WorkflowCoreVersion != nil {
+		e.text("workflowCoreVersion")
+		e.text((*v.WorkflowCoreVersion))
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		e.text("workflowEncryptionEnabled")
+		e.bool(bool((*v.WorkflowEncryptionEnabled)))
+	}
+}
+
+func (v *AnalyticsRun) decodeCBOR(d *decoder) {
+	*v = AnalyticsRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "status":
+			v.Status = Status(d.text())
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		case "attributes":
+			v.Attributes = d.stringMap()
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "updatedAt":
+			v.UpdatedAt = Timestamp(d.millis())
+		case "startedAt":
+			if d.null() {
+				v.StartedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StartedAt = p0
+			}
+		case "completedAt":
+			if d.null() {
+				v.CompletedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.CompletedAt = p0
+			}
+		case "errorCode":
+			if d.null() {
+				v.ErrorCode = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ErrorCode = p0
+			}
+		case "workflowCoreVersion":
+			if d.null() {
+				v.WorkflowCoreVersion = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowCoreVersion = p0
+			}
+		case "workflowEncryptionEnabled":
+			if d.null() {
+				v.WorkflowEncryptionEnabled = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.WorkflowEncryptionEnabled = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsRun", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsRunList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsRunList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsRunList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsRunList) decodeCBOR(d *decoder) {
+	*v = AnalyticsRunList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AnalyticsRun, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AnalyticsRun{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsRunList", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsRunScopedInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsRunScopedInput) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AnalyticsRunScopedInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+}
+
+func (v *AnalyticsRunScopedInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsRunScopedInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsRunScopedInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsRunsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsRunsListInput) fieldCount() int {
+	n := 1
+	if v.WorkflowName != nil {
+		n++
+	}
+	if v.Status != nil {
+		n++
+	}
+	if v.StartTime != nil {
+		n++
+	}
+	if v.EndTime != nil {
+		n++
+	}
+	if len(v.Attributes) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsRunsListInput) encodeFields(e *encoder) {
+	if v.WorkflowName != nil {
+		e.text("workflowName")
+		e.text((*v.WorkflowName))
+	}
+	if v.Status != nil {
+		e.text("status")
+		e.text(string((*v.Status)))
+	}
+	if v.StartTime != nil {
+		e.text("startTime")
+		e.int(int64((*v.StartTime)))
+	}
+	if v.EndTime != nil {
+		e.text("endTime")
+		e.int(int64((*v.EndTime)))
+	}
+	if len(v.Attributes) != 0 {
+		e.text("attributes")
+		e.stringMap(v.Attributes)
+	}
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+}
+
+func (v *AnalyticsRunsListInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsRunsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "workflowName":
+			if d.null() {
+				v.WorkflowName = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowName = p0
+			}
+		case "status":
+			if d.null() {
+				v.Status = nil
+			} else {
+				p0 := new(Status)
+				(*p0) = Status(d.text())
+				v.Status = p0
+			}
+		case "startTime":
+			if d.null() {
+				v.StartTime = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StartTime = p0
+			}
+		case "endTime":
+			if d.null() {
+				v.EndTime = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.EndTime = p0
+			}
+		case "attributes":
+			v.Attributes = d.stringMap()
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsRunsListInput", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsStep) fieldCount() int {
+	n := 5
+	if v.StepName != nil {
+		n++
+	}
+	if v.Attempt != nil {
+		n++
+	}
+	if v.StartedAt != nil {
+		n++
+	}
+	if v.CompletedAt != nil {
+		n++
+	}
+	if v.RetryAfter != nil {
+		n++
+	}
+	if v.ErrorCode != nil {
+		n++
+	}
+	if v.WorkflowCoreVersion != nil {
+		n++
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		n++
+	}
+	if v.ComputeInstanceID != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsStep) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+	if v.StepName != nil {
+		e.text("stepName")
+		e.text((*v.StepName))
+	}
+	e.text("status")
+	e.text(string(v.Status))
+	if v.Attempt != nil {
+		e.text("attempt")
+		e.uint(uint64((*v.Attempt)))
+	}
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	e.text("updatedAt")
+	e.int(int64(v.UpdatedAt))
+	if v.StartedAt != nil {
+		e.text("startedAt")
+		e.int(int64((*v.StartedAt)))
+	}
+	if v.CompletedAt != nil {
+		e.text("completedAt")
+		e.int(int64((*v.CompletedAt)))
+	}
+	if v.RetryAfter != nil {
+		e.text("retryAfter")
+		e.int(int64((*v.RetryAfter)))
+	}
+	if v.ErrorCode != nil {
+		e.text("errorCode")
+		e.text((*v.ErrorCode))
+	}
+	if v.WorkflowCoreVersion != nil {
+		e.text("workflowCoreVersion")
+		e.text((*v.WorkflowCoreVersion))
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		e.text("workflowEncryptionEnabled")
+		e.bool(bool((*v.WorkflowEncryptionEnabled)))
+	}
+	if v.ComputeInstanceID != nil {
+		e.text("computeInstanceId")
+		e.text((*v.ComputeInstanceID))
+	}
+}
+
+func (v *AnalyticsStep) decodeCBOR(d *decoder) {
+	*v = AnalyticsStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "stepName":
+			if d.null() {
+				v.StepName = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.StepName = p0
+			}
+		case "status":
+			v.Status = Status(d.text())
+		case "attempt":
+			if d.null() {
+				v.Attempt = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.Attempt = p0
+			}
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "updatedAt":
+			v.UpdatedAt = Timestamp(d.millis())
+		case "startedAt":
+			if d.null() {
+				v.StartedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StartedAt = p0
+			}
+		case "completedAt":
+			if d.null() {
+				v.CompletedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.CompletedAt = p0
+			}
+		case "retryAfter":
+			if d.null() {
+				v.RetryAfter = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetryAfter = p0
+			}
+		case "errorCode":
+			if d.null() {
+				v.ErrorCode = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ErrorCode = p0
+			}
+		case "workflowCoreVersion":
+			if d.null() {
+				v.WorkflowCoreVersion = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowCoreVersion = p0
+			}
+		case "workflowEncryptionEnabled":
+			if d.null() {
+				v.WorkflowEncryptionEnabled = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.WorkflowEncryptionEnabled = p0
+			}
+		case "computeInstanceId":
+			if d.null() {
+				v.ComputeInstanceID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ComputeInstanceID = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsStep", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsStepList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsStepList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsStepList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsStepList) decodeCBOR(d *decoder) {
+	*v = AnalyticsStepList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AnalyticsStep, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AnalyticsStep{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsStepList", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsStepRef) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsStepRef) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AnalyticsStepRef) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+}
+
+func (v *AnalyticsStepRef) decodeCBOR(d *decoder) {
+	*v = AnalyticsStepRef{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsStepRef", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsWait) fieldCount() int {
+	n := 5
+	if v.ResumeAt != nil {
+		n++
+	}
+	if v.CompletedAt != nil {
+		n++
+	}
+	if v.WorkflowCoreVersion != nil {
+		n++
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsWait) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("waitId")
+	e.text(v.WaitID)
+	e.text("status")
+	e.text(string(v.Status))
+	if v.ResumeAt != nil {
+		e.text("resumeAt")
+		e.int(int64((*v.ResumeAt)))
+	}
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	e.text("updatedAt")
+	e.int(int64(v.UpdatedAt))
+	if v.CompletedAt != nil {
+		e.text("completedAt")
+		e.int(int64((*v.CompletedAt)))
+	}
+	if v.WorkflowCoreVersion != nil {
+		e.text("workflowCoreVersion")
+		e.text((*v.WorkflowCoreVersion))
+	}
+	if v.WorkflowEncryptionEnabled != nil {
+		e.text("workflowEncryptionEnabled")
+		e.bool(bool((*v.WorkflowEncryptionEnabled)))
+	}
+}
+
+func (v *AnalyticsWait) decodeCBOR(d *decoder) {
+	*v = AnalyticsWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "waitId":
+			v.WaitID = d.text()
+		case "status":
+			v.Status = WaitStatus(d.text())
+		case "resumeAt":
+			if d.null() {
+				v.ResumeAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ResumeAt = p0
+			}
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "updatedAt":
+			v.UpdatedAt = Timestamp(d.millis())
+		case "completedAt":
+			if d.null() {
+				v.CompletedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.CompletedAt = p0
+			}
+		case "workflowCoreVersion":
+			if d.null() {
+				v.WorkflowCoreVersion = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowCoreVersion = p0
+			}
+		case "workflowEncryptionEnabled":
+			if d.null() {
+				v.WorkflowEncryptionEnabled = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.WorkflowEncryptionEnabled = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsWait", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsWaitList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsWaitList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsWaitList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *AnalyticsWaitList) decodeCBOR(d *decoder) {
+	*v = AnalyticsWaitList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AnalyticsWait, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AnalyticsWait{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsWaitList", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsWaitRef) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsWaitRef) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AnalyticsWaitRef) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("waitId")
+	e.text(v.WaitID)
+}
+
+func (v *AnalyticsWaitRef) decodeCBOR(d *decoder) {
+	*v = AnalyticsWaitRef{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "waitId":
+			v.WaitID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsWaitRef", key)
+			return
+		}
+	}
+}
+
+func (v *AnalyticsWaitsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnalyticsWaitsListInput) fieldCount() int {
+	n := 2
+	if v.Status != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AnalyticsWaitsListInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.Status != nil {
+		e.text("status")
+		e.text(string((*v.Status)))
+	}
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+}
+
+func (v *AnalyticsWaitsListInput) decodeCBOR(d *decoder) {
+	*v = AnalyticsWaitsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "status":
+			if d.null() {
+				v.Status = nil
+			} else {
+				p0 := new(WaitStatus)
+				(*p0) = WaitStatus(d.text())
+				v.Status = p0
+			}
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnalyticsWaitsListInput", key)
+			return
+		}
+	}
+}
+
+func (v *AttrSetData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AttrSetData) fieldCount() int {
+	n := 2
+	if v.AllowReservedAttributes {
+		n++
+	}
+	return n
+}
+
+func (v *AttrSetData) encodeFields(e *encoder) {
+	e.text("changes")
+	e.arrayHeader(len(v.Changes))
+	for i0 := range v.Changes {
+		v.Changes[i0].encodeCBOR(e)
+	}
+	e.text("writer")
+	v.Writer.encodeCBOR(e)
+	if v.AllowReservedAttributes {
+		e.text("allowReservedAttributes")
+		e.bool(bool(v.AllowReservedAttributes))
+	}
+}
+
+func (v *AttrSetData) decodeCBOR(d *decoder) {
+	*v = AttrSetData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "changes":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AttributeChange, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AttributeChange{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Changes = list0
+			} else {
+				v.Changes = nil
+			}
+		case "writer":
+			v.Writer.decodeCBOR(d)
+		case "allowReservedAttributes":
+			v.AllowReservedAttributes = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AttrSetData", key)
+			return
+		}
+	}
+}
+
+func (v *AttributeChange) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AttributeChange) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AttributeChange) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("value")
+	if v.Value == nil {
+		e.null()
+	} else {
+		e.text((*v.Value))
+	}
+}
+
+func (v *AttributeChange) decodeCBOR(d *decoder) {
+	*v = AttributeChange{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "value":
+			if d.null() {
+				v.Value = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Value = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AttributeChange", key)
+			return
+		}
+	}
+}
+
+func (v *AttributeWriter) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AttributeWriter) fieldCount() int {
+	n := 1
+	if v.StepID != nil {
+		n++
+	}
+	if v.Attempt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *AttributeWriter) encodeFields(e *encoder) {
+	e.text("type")
+	e.text(v.Type)
+	if v.StepID != nil {
+		e.text("stepId")
+		e.text(string((*v.StepID)))
+	}
+	if v.Attempt != nil {
+		e.text("attempt")
+		e.uint(uint64((*v.Attempt)))
+	}
+}
+
+func (v *AttributeWriter) decodeCBOR(d *decoder) {
+	*v = AttributeWriter{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "type":
+			v.Type = d.text()
+		case "stepId":
+			if d.null() {
+				v.StepID = nil
+			} else {
+				p0 := new(StepID)
+				(*p0) = StepID(d.text())
+				v.StepID = p0
+			}
+		case "attempt":
+			if d.null() {
+				v.Attempt = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.Attempt = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AttributeWriter", key)
+			return
+		}
+	}
+}
+
+func (v *Capabilities) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Capabilities) fieldCount() int {
+	n := 0
+	if v.HookRetention != nil {
+		n++
+	}
+	if v.AtomicStartHook != nil {
+		n++
+	}
+	if v.MaxConcurrency {
+		n++
+	}
+	if v.InBandFence {
+		n++
+	}
+	if v.ConsumedThrough {
+		n++
+	}
+	if v.BatchOutcomeBarrier {
+		n++
+	}
+	if v.RateLimits {
+		n++
+	}
+	if v.RateEventsInBatch {
+		n++
+	}
+	if v.Locks {
+		n++
+	}
+	if v.LockTicks {
+		n++
+	}
+	if v.HookResumeDedup {
+		n++
+	}
+	if v.ResolvedHookResume {
+		n++
+	}
+	if v.HookForceClaim {
+		n++
+	}
+	if v.DeploymentAffinity {
+		n++
+	}
+	return n
+}
+
+func (v *Capabilities) encodeFields(e *encoder) {
+	if v.HookRetention != nil {
+		e.text("hookRetention")
+		if v.HookRetention == nil {
+			e.null()
+		} else {
+			v.HookRetention.encodeCBOR(e)
+		}
+	}
+	if v.AtomicStartHook != nil {
+		e.text("atomicStartHook")
+		if v.AtomicStartHook == nil {
+			e.null()
+		} else {
+			v.AtomicStartHook.encodeCBOR(e)
+		}
+	}
+	if v.MaxConcurrency {
+		e.text("maxConcurrency")
+		e.bool(bool(v.MaxConcurrency))
+	}
+	if v.InBandFence {
+		e.text("inBandFence")
+		e.bool(bool(v.InBandFence))
+	}
+	if v.ConsumedThrough {
+		e.text("consumedThrough")
+		e.bool(bool(v.ConsumedThrough))
+	}
+	if v.BatchOutcomeBarrier {
+		e.text("batchOutcomeBarrier")
+		e.bool(bool(v.BatchOutcomeBarrier))
+	}
+	if v.RateLimits {
+		e.text("rateLimits")
+		e.bool(bool(v.RateLimits))
+	}
+	if v.RateEventsInBatch {
+		e.text("rateEventsInBatch")
+		e.bool(bool(v.RateEventsInBatch))
+	}
+	if v.Locks {
+		e.text("locks")
+		e.bool(bool(v.Locks))
+	}
+	if v.LockTicks {
+		e.text("lockTicks")
+		e.bool(bool(v.LockTicks))
+	}
+	if v.HookResumeDedup {
+		e.text("hookResumeDedup")
+		e.bool(bool(v.HookResumeDedup))
+	}
+	if v.ResolvedHookResume {
+		e.text("resolvedHookResume")
+		e.bool(bool(v.ResolvedHookResume))
+	}
+	if v.HookForceClaim {
+		e.text("hookForceClaim")
+		e.bool(bool(v.HookForceClaim))
+	}
+	if v.DeploymentAffinity {
+		e.text("deploymentAffinity")
+		e.bool(bool(v.DeploymentAffinity))
+	}
+}
+
+func (v *Capabilities) decodeCBOR(d *decoder) {
+	*v = Capabilities{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookRetention":
+			if d.null() {
+				v.HookRetention = nil
+			} else {
+				p0 := new(Active)
+				p0.decodeCBOR(d)
+				v.HookRetention = p0
+			}
+		case "atomicStartHook":
+			if d.null() {
+				v.AtomicStartHook = nil
+			} else {
+				p0 := new(Active)
+				p0.decodeCBOR(d)
+				v.AtomicStartHook = p0
+			}
+		case "maxConcurrency":
+			v.MaxConcurrency = d.boolean()
+		case "inBandFence":
+			v.InBandFence = d.boolean()
+		case "consumedThrough":
+			v.ConsumedThrough = d.boolean()
+		case "batchOutcomeBarrier":
+			v.BatchOutcomeBarrier = d.boolean()
+		case "rateLimits":
+			v.RateLimits = d.boolean()
+		case "rateEventsInBatch":
+			v.RateEventsInBatch = d.boolean()
+		case "locks":
+			v.Locks = d.boolean()
+		case "lockTicks":
+			v.LockTicks = d.boolean()
+		case "hookResumeDedup":
+			v.HookResumeDedup = d.boolean()
+		case "resolvedHookResume":
+			v.ResolvedHookResume = d.boolean()
+		case "hookForceClaim":
+			v.HookForceClaim = d.boolean()
+		case "deploymentAffinity":
+			v.DeploymentAffinity = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Capabilities", key)
+			return
+		}
+	}
+}
+
+func (u *ClientCall) encodeCBOR(e *encoder) {
+	switch {
+	case u.RunsList != nil:
+		e.mapHeader(1 + u.RunsList.fieldCount())
+		e.text("method")
+		e.text("runs.list")
+		u.RunsList.encodeFields(e)
+	case u.RunsSetAttributes != nil:
+		e.mapHeader(1 + u.RunsSetAttributes.fieldCount())
+		e.text("method")
+		e.text("runs.setAttributes")
+		u.RunsSetAttributes.encodeFields(e)
+	case u.RunsDeleteDataMany != nil:
+		e.mapHeader(1 + u.RunsDeleteDataMany.fieldCount())
+		e.text("method")
+		e.text("runs.deleteDataMany")
+		u.RunsDeleteDataMany.encodeFields(e)
+	case u.StepsGet != nil:
+		e.mapHeader(1 + u.StepsGet.fieldCount())
+		e.text("method")
+		e.text("steps.get")
+		u.StepsGet.encodeFields(e)
+	case u.StepsList != nil:
+		e.mapHeader(1 + u.StepsList.fieldCount())
+		e.text("method")
+		e.text("steps.list")
+		u.StepsList.encodeFields(e)
+	case u.EventsListByCorrelationID != nil:
+		e.mapHeader(1 + u.EventsListByCorrelationID.fieldCount())
+		e.text("method")
+		e.text("events.listByCorrelationId")
+		u.EventsListByCorrelationID.encodeFields(e)
+	case u.HooksGet != nil:
+		e.mapHeader(1 + u.HooksGet.fieldCount())
+		e.text("method")
+		e.text("hooks.get")
+		u.HooksGet.encodeFields(e)
+	case u.HooksList != nil:
+		e.mapHeader(1 + u.HooksList.fieldCount())
+		e.text("method")
+		e.text("hooks.list")
+		u.HooksList.encodeFields(e)
+	case u.StreamsClose != nil:
+		e.mapHeader(1 + u.StreamsClose.fieldCount())
+		e.text("method")
+		e.text("streams.close")
+		u.StreamsClose.encodeFields(e)
+	case u.StreamsGetChunks != nil:
+		e.mapHeader(1 + u.StreamsGetChunks.fieldCount())
+		e.text("method")
+		e.text("streams.getChunks")
+		u.StreamsGetChunks.encodeFields(e)
+	case u.StreamsGetInfo != nil:
+		e.mapHeader(1 + u.StreamsGetInfo.fieldCount())
+		e.text("method")
+		e.text("streams.getInfo")
+		u.StreamsGetInfo.encodeFields(e)
+	case u.StreamsList != nil:
+		e.mapHeader(1 + u.StreamsList.fieldCount())
+		e.text("method")
+		e.text("streams.list")
+		u.StreamsList.encodeFields(e)
+	case u.AnalyticsRunsGet != nil:
+		e.mapHeader(1 + u.AnalyticsRunsGet.fieldCount())
+		e.text("method")
+		e.text("analytics.runs.get")
+		u.AnalyticsRunsGet.encodeFields(e)
+	case u.AnalyticsRunsList != nil:
+		e.mapHeader(1 + u.AnalyticsRunsList.fieldCount())
+		e.text("method")
+		e.text("analytics.runs.list")
+		u.AnalyticsRunsList.encodeFields(e)
+	case u.AnalyticsAttributesList != nil:
+		e.mapHeader(1 + u.AnalyticsAttributesList.fieldCount())
+		e.text("method")
+		e.text("analytics.attributes.list")
+		u.AnalyticsAttributesList.encodeFields(e)
+	case u.AnalyticsStepsGet != nil:
+		e.mapHeader(1 + u.AnalyticsStepsGet.fieldCount())
+		e.text("method")
+		e.text("analytics.steps.get")
+		u.AnalyticsStepsGet.encodeFields(e)
+	case u.AnalyticsStepsList != nil:
+		e.mapHeader(1 + u.AnalyticsStepsList.fieldCount())
+		e.text("method")
+		e.text("analytics.steps.list")
+		u.AnalyticsStepsList.encodeFields(e)
+	case u.AnalyticsEventsGet != nil:
+		e.mapHeader(1 + u.AnalyticsEventsGet.fieldCount())
+		e.text("method")
+		e.text("analytics.events.get")
+		u.AnalyticsEventsGet.encodeFields(e)
+	case u.AnalyticsEventsGetMany != nil:
+		e.mapHeader(1 + u.AnalyticsEventsGetMany.fieldCount())
+		e.text("method")
+		e.text("analytics.events.getMany")
+		u.AnalyticsEventsGetMany.encodeFields(e)
+	case u.AnalyticsEventsList != nil:
+		e.mapHeader(1 + u.AnalyticsEventsList.fieldCount())
+		e.text("method")
+		e.text("analytics.events.list")
+		u.AnalyticsEventsList.encodeFields(e)
+	case u.AnalyticsEventsListByCorrelationID != nil:
+		e.mapHeader(1 + u.AnalyticsEventsListByCorrelationID.fieldCount())
+		e.text("method")
+		e.text("analytics.events.listByCorrelationId")
+		u.AnalyticsEventsListByCorrelationID.encodeFields(e)
+	case u.AnalyticsHooksGet != nil:
+		e.mapHeader(1 + u.AnalyticsHooksGet.fieldCount())
+		e.text("method")
+		e.text("analytics.hooks.get")
+		u.AnalyticsHooksGet.encodeFields(e)
+	case u.AnalyticsHooksList != nil:
+		e.mapHeader(1 + u.AnalyticsHooksList.fieldCount())
+		e.text("method")
+		e.text("analytics.hooks.list")
+		u.AnalyticsHooksList.encodeFields(e)
+	case u.AnalyticsWaitsGet != nil:
+		e.mapHeader(1 + u.AnalyticsWaitsGet.fieldCount())
+		e.text("method")
+		e.text("analytics.waits.get")
+		u.AnalyticsWaitsGet.encodeFields(e)
+	case u.AnalyticsWaitsList != nil:
+		e.mapHeader(1 + u.AnalyticsWaitsList.fieldCount())
+		e.text("method")
+		e.text("analytics.waits.list")
+		u.AnalyticsWaitsList.encodeFields(e)
+	default:
+		e.fail(errNoVariant("ClientCall"))
+	}
+}
+
+func (u *ClientCall) decodeCBOR(d *decoder) {
+	*u = ClientCall{}
+	switch tag := d.tag("method"); tag {
+	case "runs.list":
+		u.RunsList = new(ClientCallRunsList)
+		u.RunsList.decodeCBOR(d)
+	case "runs.setAttributes":
+		u.RunsSetAttributes = new(ClientCallRunsSetAttributes)
+		u.RunsSetAttributes.decodeCBOR(d)
+	case "runs.deleteDataMany":
+		u.RunsDeleteDataMany = new(ClientCallRunsDeleteDataMany)
+		u.RunsDeleteDataMany.decodeCBOR(d)
+	case "steps.get":
+		u.StepsGet = new(ClientCallStepsGet)
+		u.StepsGet.decodeCBOR(d)
+	case "steps.list":
+		u.StepsList = new(ClientCallStepsList)
+		u.StepsList.decodeCBOR(d)
+	case "events.listByCorrelationId":
+		u.EventsListByCorrelationID = new(ClientCallEventsListByCorrelationID)
+		u.EventsListByCorrelationID.decodeCBOR(d)
+	case "hooks.get":
+		u.HooksGet = new(ClientCallHooksGet)
+		u.HooksGet.decodeCBOR(d)
+	case "hooks.list":
+		u.HooksList = new(ClientCallHooksList)
+		u.HooksList.decodeCBOR(d)
+	case "streams.close":
+		u.StreamsClose = new(ClientCallStreamsClose)
+		u.StreamsClose.decodeCBOR(d)
+	case "streams.getChunks":
+		u.StreamsGetChunks = new(ClientCallStreamsGetChunks)
+		u.StreamsGetChunks.decodeCBOR(d)
+	case "streams.getInfo":
+		u.StreamsGetInfo = new(ClientCallStreamsGetInfo)
+		u.StreamsGetInfo.decodeCBOR(d)
+	case "streams.list":
+		u.StreamsList = new(ClientCallStreamsList)
+		u.StreamsList.decodeCBOR(d)
+	case "analytics.runs.get":
+		u.AnalyticsRunsGet = new(ClientCallAnalyticsRunsGet)
+		u.AnalyticsRunsGet.decodeCBOR(d)
+	case "analytics.runs.list":
+		u.AnalyticsRunsList = new(ClientCallAnalyticsRunsList)
+		u.AnalyticsRunsList.decodeCBOR(d)
+	case "analytics.attributes.list":
+		u.AnalyticsAttributesList = new(ClientCallAnalyticsAttributesList)
+		u.AnalyticsAttributesList.decodeCBOR(d)
+	case "analytics.steps.get":
+		u.AnalyticsStepsGet = new(ClientCallAnalyticsStepsGet)
+		u.AnalyticsStepsGet.decodeCBOR(d)
+	case "analytics.steps.list":
+		u.AnalyticsStepsList = new(ClientCallAnalyticsStepsList)
+		u.AnalyticsStepsList.decodeCBOR(d)
+	case "analytics.events.get":
+		u.AnalyticsEventsGet = new(ClientCallAnalyticsEventsGet)
+		u.AnalyticsEventsGet.decodeCBOR(d)
+	case "analytics.events.getMany":
+		u.AnalyticsEventsGetMany = new(ClientCallAnalyticsEventsGetMany)
+		u.AnalyticsEventsGetMany.decodeCBOR(d)
+	case "analytics.events.list":
+		u.AnalyticsEventsList = new(ClientCallAnalyticsEventsList)
+		u.AnalyticsEventsList.decodeCBOR(d)
+	case "analytics.events.listByCorrelationId":
+		u.AnalyticsEventsListByCorrelationID = new(ClientCallAnalyticsEventsListByCorrelationID)
+		u.AnalyticsEventsListByCorrelationID.decodeCBOR(d)
+	case "analytics.hooks.get":
+		u.AnalyticsHooksGet = new(ClientCallAnalyticsHooksGet)
+		u.AnalyticsHooksGet.decodeCBOR(d)
+	case "analytics.hooks.list":
+		u.AnalyticsHooksList = new(ClientCallAnalyticsHooksList)
+		u.AnalyticsHooksList.decodeCBOR(d)
+	case "analytics.waits.get":
+		u.AnalyticsWaitsGet = new(ClientCallAnalyticsWaitsGet)
+		u.AnalyticsWaitsGet.decodeCBOR(d)
+	case "analytics.waits.list":
+		u.AnalyticsWaitsList = new(ClientCallAnalyticsWaitsList)
+		u.AnalyticsWaitsList.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("ClientCall", tag))
+		}
+	}
+}
+
+func (v *ClientCallRunsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallRunsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallRunsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallRunsList) decodeCBOR(d *decoder) {
+	*v = ClientCallRunsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallRunsList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallRunsSetAttributes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallRunsSetAttributes) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallRunsSetAttributes) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallRunsSetAttributes) decodeCBOR(d *decoder) {
+	*v = ClientCallRunsSetAttributes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallRunsSetAttributes", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallRunsDeleteDataMany) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallRunsDeleteDataMany) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallRunsDeleteDataMany) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallRunsDeleteDataMany) decodeCBOR(d *decoder) {
+	*v = ClientCallRunsDeleteDataMany{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallRunsDeleteDataMany", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallStepsGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallStepsGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallStepsGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallStepsGet) decodeCBOR(d *decoder) {
+	*v = ClientCallStepsGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallStepsGet", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallStepsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallStepsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallStepsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallStepsList) decodeCBOR(d *decoder) {
+	*v = ClientCallStepsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallStepsList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallEventsListByCorrelationID) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallEventsListByCorrelationID) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallEventsListByCorrelationID) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallEventsListByCorrelationID) decodeCBOR(d *decoder) {
+	*v = ClientCallEventsListByCorrelationID{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallEventsListByCorrelationID", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallHooksGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallHooksGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallHooksGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallHooksGet) decodeCBOR(d *decoder) {
+	*v = ClientCallHooksGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallHooksGet", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallHooksList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallHooksList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallHooksList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallHooksList) decodeCBOR(d *decoder) {
+	*v = ClientCallHooksList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallHooksList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallStreamsClose) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallStreamsClose) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallStreamsClose) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallStreamsClose) decodeCBOR(d *decoder) {
+	*v = ClientCallStreamsClose{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallStreamsClose", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallStreamsGetChunks) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallStreamsGetChunks) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallStreamsGetChunks) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallStreamsGetChunks) decodeCBOR(d *decoder) {
+	*v = ClientCallStreamsGetChunks{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallStreamsGetChunks", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallStreamsGetInfo) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallStreamsGetInfo) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallStreamsGetInfo) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallStreamsGetInfo) decodeCBOR(d *decoder) {
+	*v = ClientCallStreamsGetInfo{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallStreamsGetInfo", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallStreamsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallStreamsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallStreamsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallStreamsList) decodeCBOR(d *decoder) {
+	*v = ClientCallStreamsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallStreamsList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsRunsGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsRunsGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsRunsGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsRunsGet) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsRunsGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsRunsGet", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsRunsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsRunsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsRunsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsRunsList) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsRunsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsRunsList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsAttributesList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsAttributesList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsAttributesList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsAttributesList) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsAttributesList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsAttributesList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsStepsGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsStepsGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsStepsGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsStepsGet) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsStepsGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsStepsGet", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsStepsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsStepsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsStepsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsStepsList) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsStepsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsStepsList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsEventsGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsEventsGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsEventsGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsEventsGet) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsEventsGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsEventsGet", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsEventsGetMany) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsEventsGetMany) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsEventsGetMany) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsEventsGetMany) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsEventsGetMany{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsEventsGetMany", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsEventsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsEventsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsEventsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsEventsList) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsEventsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsEventsList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsEventsListByCorrelationID) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsEventsListByCorrelationID) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsEventsListByCorrelationID) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsEventsListByCorrelationID) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsEventsListByCorrelationID{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsEventsListByCorrelationID", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsHooksGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsHooksGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsHooksGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsHooksGet) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsHooksGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsHooksGet", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsHooksList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsHooksList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsHooksList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsHooksList) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsHooksList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsHooksList", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsWaitsGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsWaitsGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsWaitsGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsWaitsGet) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsWaitsGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsWaitsGet", key)
+			return
+		}
+	}
+}
+
+func (v *ClientCallAnalyticsWaitsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ClientCallAnalyticsWaitsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ClientCallAnalyticsWaitsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *ClientCallAnalyticsWaitsList) decodeCBOR(d *decoder) {
+	*v = ClientCallAnalyticsWaitsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientCallAnalyticsWaitsList", key)
+			return
+		}
+	}
+}
+
+func (u *ClientResult) encodeCBOR(e *encoder) {
+	switch {
+	case u.Runs != nil:
+		e.mapHeader(1)
+		e.text("runs")
+		if u.Runs == nil {
+			(&RunList{}).encodeCBOR(e)
+		} else {
+			u.Runs.encodeCBOR(e)
+		}
+	case u.Attributes != nil:
+		e.mapHeader(1)
+		e.text("attributes")
+		if u.Attributes == nil {
+			e.null()
+		} else {
+			e.stringMap((*u.Attributes))
+		}
+	case u.DeletedData != nil:
+		e.mapHeader(1)
+		e.text("deletedData")
+		if u.DeletedData == nil {
+			(&DeleteDataResult{}).encodeCBOR(e)
+		} else {
+			u.DeletedData.encodeCBOR(e)
+		}
+	case u.Step != nil:
+		e.mapHeader(1)
+		e.text("step")
+		if u.Step == nil {
+			(&Step{}).encodeCBOR(e)
+		} else {
+			u.Step.encodeCBOR(e)
+		}
+	case u.Steps != nil:
+		e.mapHeader(1)
+		e.text("steps")
+		if u.Steps == nil {
+			(&StepList{}).encodeCBOR(e)
+		} else {
+			u.Steps.encodeCBOR(e)
+		}
+	case u.CorrelatedEvents != nil:
+		e.mapHeader(1)
+		e.text("correlatedEvents")
+		if u.CorrelatedEvents == nil {
+			(&EventList{}).encodeCBOR(e)
+		} else {
+			u.CorrelatedEvents.encodeCBOR(e)
+		}
+	case u.Hook != nil:
+		e.mapHeader(1)
+		e.text("hook")
+		if u.Hook == nil {
+			(&Hook{}).encodeCBOR(e)
+		} else {
+			u.Hook.encodeCBOR(e)
+		}
+	case u.Hooks != nil:
+		e.mapHeader(1)
+		e.text("hooks")
+		if u.Hooks == nil {
+			(&HookList{}).encodeCBOR(e)
+		} else {
+			u.Hooks.encodeCBOR(e)
+		}
+	case u.StreamChunks != nil:
+		e.mapHeader(1)
+		e.text("streamChunks")
+		if u.StreamChunks == nil {
+			(&StreamChunksPage{}).encodeCBOR(e)
+		} else {
+			u.StreamChunks.encodeCBOR(e)
+		}
+	case u.StreamInfo != nil:
+		e.mapHeader(1)
+		e.text("streamInfo")
+		if u.StreamInfo == nil {
+			(&StreamInfo{}).encodeCBOR(e)
+		} else {
+			u.StreamInfo.encodeCBOR(e)
+		}
+	case u.StreamNames != nil:
+		e.mapHeader(1)
+		e.text("streamNames")
+		if u.StreamNames == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len((*u.StreamNames)))
+			for _, item := range *u.StreamNames {
+				e.text(item)
+			}
+		}
+	case u.AnalyticsRun != nil:
+		e.mapHeader(1)
+		e.text("analyticsRun")
+		if u.AnalyticsRun == nil {
+			(&AnalyticsRun{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsRun.encodeCBOR(e)
+		}
+	case u.AnalyticsRuns != nil:
+		e.mapHeader(1)
+		e.text("analyticsRuns")
+		if u.AnalyticsRuns == nil {
+			(&AnalyticsRunList{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsRuns.encodeCBOR(e)
+		}
+	case u.AnalyticsAttributes != nil:
+		e.mapHeader(1)
+		e.text("analyticsAttributes")
+		if u.AnalyticsAttributes == nil {
+			(&AnalyticsAttributeKeyList{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsAttributes.encodeCBOR(e)
+		}
+	case u.AnalyticsStep != nil:
+		e.mapHeader(1)
+		e.text("analyticsStep")
+		if u.AnalyticsStep == nil {
+			(&AnalyticsStep{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsStep.encodeCBOR(e)
+		}
+	case u.AnalyticsSteps != nil:
+		e.mapHeader(1)
+		e.text("analyticsSteps")
+		if u.AnalyticsSteps == nil {
+			(&AnalyticsStepList{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsSteps.encodeCBOR(e)
+		}
+	case u.AnalyticsEvent != nil:
+		e.mapHeader(1)
+		e.text("analyticsEvent")
+		if u.AnalyticsEvent == nil {
+			(&AnalyticsEvent{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsEvent.encodeCBOR(e)
+		}
+	case u.AnalyticsEventsByIDs != nil:
+		e.mapHeader(1)
+		e.text("analyticsEventsByIds")
+		if u.AnalyticsEventsByIDs == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len((*u.AnalyticsEventsByIDs)))
+			for i0 := range *u.AnalyticsEventsByIDs {
+				(*u.AnalyticsEventsByIDs)[i0].encodeCBOR(e)
+			}
+		}
+	case u.AnalyticsEvents != nil:
+		e.mapHeader(1)
+		e.text("analyticsEvents")
+		if u.AnalyticsEvents == nil {
+			(&AnalyticsEventList{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsEvents.encodeCBOR(e)
+		}
+	case u.AnalyticsHook != nil:
+		e.mapHeader(1)
+		e.text("analyticsHook")
+		if u.AnalyticsHook == nil {
+			(&AnalyticsHook{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsHook.encodeCBOR(e)
+		}
+	case u.AnalyticsHooks != nil:
+		e.mapHeader(1)
+		e.text("analyticsHooks")
+		if u.AnalyticsHooks == nil {
+			(&AnalyticsHookList{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsHooks.encodeCBOR(e)
+		}
+	case u.AnalyticsWait != nil:
+		e.mapHeader(1)
+		e.text("analyticsWait")
+		if u.AnalyticsWait == nil {
+			(&AnalyticsWait{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsWait.encodeCBOR(e)
+		}
+	case u.AnalyticsWaits != nil:
+		e.mapHeader(1)
+		e.text("analyticsWaits")
+		if u.AnalyticsWaits == nil {
+			(&AnalyticsWaitList{}).encodeCBOR(e)
+		} else {
+			u.AnalyticsWaits.encodeCBOR(e)
+		}
+	case u.Done:
+		e.text("done")
+	default:
+		e.fail(errNoVariant("ClientResult"))
+	}
+}
+
+func (u *ClientResult) decodeCBOR(d *decoder) {
+	*u = ClientResult{}
+	if d.peek()>>5 == majorText {
+		switch unit := d.text(); unit {
+		case "done":
+			u.Done = true
+		default:
+			if d.err == nil {
+				d.fail(errUnknownVariant("ClientResult", unit))
+			}
+		}
+		return
+	}
+	n, ok := d.mapHeader()
+	if !ok {
+		if d.err == nil {
+			d.fail(errNoVariant("ClientResult"))
+		}
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runs":
+			if d.null() {
+				u.Runs = nil
+			} else {
+				p0 := new(RunList)
+				p0.decodeCBOR(d)
+				u.Runs = p0
+			}
+		case "attributes":
+			if d.null() {
+				u.Attributes = nil
+			} else {
+				p0 := new(map[string]string)
+				(*p0) = d.stringMap()
+				u.Attributes = p0
+			}
+		case "deletedData":
+			if d.null() {
+				u.DeletedData = nil
+			} else {
+				p0 := new(DeleteDataResult)
+				p0.decodeCBOR(d)
+				u.DeletedData = p0
+			}
+		case "step":
+			if d.null() {
+				u.Step = nil
+			} else {
+				p0 := new(Step)
+				p0.decodeCBOR(d)
+				u.Step = p0
+			}
+		case "steps":
+			if d.null() {
+				u.Steps = nil
+			} else {
+				p0 := new(StepList)
+				p0.decodeCBOR(d)
+				u.Steps = p0
+			}
+		case "correlatedEvents":
+			if d.null() {
+				u.CorrelatedEvents = nil
+			} else {
+				p0 := new(EventList)
+				p0.decodeCBOR(d)
+				u.CorrelatedEvents = p0
+			}
+		case "hook":
+			if d.null() {
+				u.Hook = nil
+			} else {
+				p0 := new(Hook)
+				p0.decodeCBOR(d)
+				u.Hook = p0
+			}
+		case "hooks":
+			if d.null() {
+				u.Hooks = nil
+			} else {
+				p0 := new(HookList)
+				p0.decodeCBOR(d)
+				u.Hooks = p0
+			}
+		case "streamChunks":
+			if d.null() {
+				u.StreamChunks = nil
+			} else {
+				p0 := new(StreamChunksPage)
+				p0.decodeCBOR(d)
+				u.StreamChunks = p0
+			}
+		case "streamInfo":
+			if d.null() {
+				u.StreamInfo = nil
+			} else {
+				p0 := new(StreamInfo)
+				p0.decodeCBOR(d)
+				u.StreamInfo = p0
+			}
+		case "streamNames":
+			if d.null() {
+				u.StreamNames = nil
+			} else {
+				p0 := new([]string)
+				if n1, ok := d.arrayHeader(); ok {
+					list1 := make([]string, 0, capacity(n1))
+					for d.more(&n1) {
+						var value1 string
+						value1 = d.text()
+						list1 = append(list1, value1)
+					}
+					(*p0) = list1
+				} else {
+					(*p0) = nil
+				}
+				u.StreamNames = p0
+			}
+		case "analyticsRun":
+			if d.null() {
+				u.AnalyticsRun = nil
+			} else {
+				p0 := new(AnalyticsRun)
+				p0.decodeCBOR(d)
+				u.AnalyticsRun = p0
+			}
+		case "analyticsRuns":
+			if d.null() {
+				u.AnalyticsRuns = nil
+			} else {
+				p0 := new(AnalyticsRunList)
+				p0.decodeCBOR(d)
+				u.AnalyticsRuns = p0
+			}
+		case "analyticsAttributes":
+			if d.null() {
+				u.AnalyticsAttributes = nil
+			} else {
+				p0 := new(AnalyticsAttributeKeyList)
+				p0.decodeCBOR(d)
+				u.AnalyticsAttributes = p0
+			}
+		case "analyticsStep":
+			if d.null() {
+				u.AnalyticsStep = nil
+			} else {
+				p0 := new(AnalyticsStep)
+				p0.decodeCBOR(d)
+				u.AnalyticsStep = p0
+			}
+		case "analyticsSteps":
+			if d.null() {
+				u.AnalyticsSteps = nil
+			} else {
+				p0 := new(AnalyticsStepList)
+				p0.decodeCBOR(d)
+				u.AnalyticsSteps = p0
+			}
+		case "analyticsEvent":
+			if d.null() {
+				u.AnalyticsEvent = nil
+			} else {
+				p0 := new(AnalyticsEvent)
+				p0.decodeCBOR(d)
+				u.AnalyticsEvent = p0
+			}
+		case "analyticsEventsByIds":
+			if d.null() {
+				u.AnalyticsEventsByIDs = nil
+			} else {
+				p0 := new([]AnalyticsEvent)
+				if n1, ok := d.arrayHeader(); ok {
+					list1 := make([]AnalyticsEvent, 0, capacity(n1))
+					for d.more(&n1) {
+						list1 = append(list1, AnalyticsEvent{})
+						list1[len(list1)-1].decodeCBOR(d)
+					}
+					(*p0) = list1
+				} else {
+					(*p0) = nil
+				}
+				u.AnalyticsEventsByIDs = p0
+			}
+		case "analyticsEvents":
+			if d.null() {
+				u.AnalyticsEvents = nil
+			} else {
+				p0 := new(AnalyticsEventList)
+				p0.decodeCBOR(d)
+				u.AnalyticsEvents = p0
+			}
+		case "analyticsHook":
+			if d.null() {
+				u.AnalyticsHook = nil
+			} else {
+				p0 := new(AnalyticsHook)
+				p0.decodeCBOR(d)
+				u.AnalyticsHook = p0
+			}
+		case "analyticsHooks":
+			if d.null() {
+				u.AnalyticsHooks = nil
+			} else {
+				p0 := new(AnalyticsHookList)
+				p0.decodeCBOR(d)
+				u.AnalyticsHooks = p0
+			}
+		case "analyticsWait":
+			if d.null() {
+				u.AnalyticsWait = nil
+			} else {
+				p0 := new(AnalyticsWait)
+				p0.decodeCBOR(d)
+				u.AnalyticsWait = p0
+			}
+		case "analyticsWaits":
+			if d.null() {
+				u.AnalyticsWaits = nil
+			} else {
+				p0 := new(AnalyticsWaitList)
+				p0.decodeCBOR(d)
+				u.AnalyticsWaits = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ClientResult", key)
+			return
+		}
+	}
+}
+
+func (u *Command) encodeCBOR(e *encoder) {
+	switch {
+	case u.ScheduleStep != nil:
+		e.mapHeader(1 + u.ScheduleStep.fieldCount())
+		e.text("type")
+		e.text("scheduleStep")
+		u.ScheduleStep.encodeFields(e)
+	case u.Sleep != nil:
+		e.mapHeader(1 + u.Sleep.fieldCount())
+		e.text("type")
+		e.text("sleep")
+		u.Sleep.encodeFields(e)
+	case u.CreateHook != nil:
+		e.mapHeader(1 + u.CreateHook.fieldCount())
+		e.text("type")
+		e.text("createHook")
+		u.CreateHook.encodeFields(e)
+	case u.DisposeHook != nil:
+		e.mapHeader(1 + u.DisposeHook.fieldCount())
+		e.text("type")
+		e.text("disposeHook")
+		u.DisposeHook.encodeFields(e)
+	case u.AwaitHookCreation != nil:
+		e.mapHeader(1 + u.AwaitHookCreation.fieldCount())
+		e.text("type")
+		e.text("awaitHookCreation")
+		u.AwaitHookCreation.encodeFields(e)
+	case u.SetAttributes != nil:
+		e.mapHeader(1 + u.SetAttributes.fieldCount())
+		e.text("type")
+		e.text("setAttributes")
+		u.SetAttributes.encodeFields(e)
+	case u.RateLimit != nil:
+		e.mapHeader(1 + u.RateLimit.fieldCount())
+		e.text("type")
+		e.text("rateLimit")
+		u.RateLimit.encodeFields(e)
+	case u.Lock != nil:
+		e.mapHeader(1 + u.Lock.fieldCount())
+		e.text("type")
+		e.text("lock")
+		u.Lock.encodeFields(e)
+	case u.ReleaseLock != nil:
+		e.mapHeader(1 + u.ReleaseLock.fieldCount())
+		e.text("type")
+		e.text("releaseLock")
+		u.ReleaseLock.encodeFields(e)
+	case u.Random != nil:
+		e.mapHeader(1 + u.Random.fieldCount())
+		e.text("type")
+		e.text("random")
+		u.Random.encodeFields(e)
+	case u.ULID != nil:
+		e.mapHeader(1 + u.ULID.fieldCount())
+		e.text("type")
+		e.text("ulid")
+		u.ULID.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Command"))
+	}
+}
+
+func (u *Command) decodeCBOR(d *decoder) {
+	*u = Command{}
+	switch tag := d.tag("type"); tag {
+	case "scheduleStep":
+		u.ScheduleStep = new(CommandScheduleStep)
+		u.ScheduleStep.decodeCBOR(d)
+	case "sleep":
+		u.Sleep = new(CommandSleep)
+		u.Sleep.decodeCBOR(d)
+	case "createHook":
+		u.CreateHook = new(CommandCreateHook)
+		u.CreateHook.decodeCBOR(d)
+	case "disposeHook":
+		u.DisposeHook = new(CommandDisposeHook)
+		u.DisposeHook.decodeCBOR(d)
+	case "awaitHookCreation":
+		u.AwaitHookCreation = new(CommandAwaitHookCreation)
+		u.AwaitHookCreation.decodeCBOR(d)
+	case "setAttributes":
+		u.SetAttributes = new(CommandSetAttributes)
+		u.SetAttributes.decodeCBOR(d)
+	case "rateLimit":
+		u.RateLimit = new(CommandRateLimit)
+		u.RateLimit.decodeCBOR(d)
+	case "lock":
+		u.Lock = new(CommandLock)
+		u.Lock.decodeCBOR(d)
+	case "releaseLock":
+		u.ReleaseLock = new(CommandReleaseLock)
+		u.ReleaseLock.decodeCBOR(d)
+	case "random":
+		u.Random = new(CommandRandom)
+		u.Random.decodeCBOR(d)
+	case "ulid":
+		u.ULID = new(CommandULID)
+		u.ULID.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Command", tag))
+		}
+	}
+}
+
+func (v *CommandScheduleStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandScheduleStep) fieldCount() int {
+	n := 3
+	if len(v.InputError) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *CommandScheduleStep) encodeFields(e *encoder) {
+	e.text("name")
+	e.text(v.Name)
+	e.text("input")
+	e.bytes(v.Input)
+	e.text("inline")
+	e.text(string(v.Inline))
+	if len(v.InputError) != 0 {
+		e.text("inputError")
+		if v.InputError == nil {
+			e.null()
+		} else {
+			e.bytes(v.InputError)
+		}
+	}
+}
+
+func (v *CommandScheduleStep) decodeCBOR(d *decoder) {
+	*v = CommandScheduleStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "name":
+			v.Name = d.text()
+		case "input":
+			v.Input = d.bytes()
+		case "inline":
+			v.Inline = InlinePolicy(d.text())
+		case "inputError":
+			v.InputError = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandScheduleStep", key)
+			return
+		}
+	}
+}
+
+func (v *CommandSleep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandSleep) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandSleep) encodeFields(e *encoder) {
+	e.text("until")
+	e.int(int64(v.Until))
+}
+
+func (v *CommandSleep) decodeCBOR(d *decoder) {
+	*v = CommandSleep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "until":
+			v.Until = Timestamp(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandSleep", key)
+			return
+		}
+	}
+}
+
+func (v *CommandCreateHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandCreateHook) fieldCount() int {
+	n := 3
+	if v.Token != nil {
+		n++
+	}
+	if len(v.Metadata) != 0 {
+		n++
+	}
+	if v.TokenRetentionUntil != nil {
+		n++
+	}
+	return n
+}
+
+func (v *CommandCreateHook) encodeFields(e *encoder) {
+	if v.Token != nil {
+		e.text("token")
+		e.text((*v.Token))
+	}
+	if len(v.Metadata) != 0 {
+		e.text("metadata")
+		if v.Metadata == nil {
+			e.null()
+		} else {
+			e.bytes(v.Metadata)
+		}
+	}
+	e.text("webhook")
+	e.bool(bool(v.Webhook))
+	e.text("force")
+	e.bool(bool(v.Force))
+	e.text("system")
+	e.bool(bool(v.System))
+	if v.TokenRetentionUntil != nil {
+		e.text("tokenRetentionUntil")
+		e.int(int64((*v.TokenRetentionUntil)))
+	}
+}
+
+func (v *CommandCreateHook) decodeCBOR(d *decoder) {
+	*v = CommandCreateHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			if d.null() {
+				v.Token = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Token = p0
+			}
+		case "metadata":
+			v.Metadata = d.bytes()
+		case "webhook":
+			v.Webhook = d.boolean()
+		case "force":
+			v.Force = d.boolean()
+		case "system":
+			v.System = d.boolean()
+		case "tokenRetentionUntil":
+			if d.null() {
+				v.TokenRetentionUntil = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.TokenRetentionUntil = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandCreateHook", key)
+			return
+		}
+	}
+}
+
+func (v *CommandDisposeHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandDisposeHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandDisposeHook) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *CommandDisposeHook) decodeCBOR(d *decoder) {
+	*v = CommandDisposeHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandDisposeHook", key)
+			return
+		}
+	}
+}
+
+func (v *CommandAwaitHookCreation) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandAwaitHookCreation) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandAwaitHookCreation) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *CommandAwaitHookCreation) decodeCBOR(d *decoder) {
+	*v = CommandAwaitHookCreation{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandAwaitHookCreation", key)
+			return
+		}
+	}
+}
+
+func (v *CommandSetAttributes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandSetAttributes) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *CommandSetAttributes) encodeFields(e *encoder) {
+	e.text("changes")
+	e.arrayHeader(len(v.Changes))
+	for i0 := range v.Changes {
+		v.Changes[i0].encodeCBOR(e)
+	}
+	e.text("allowReservedAttributes")
+	e.bool(bool(v.AllowReservedAttributes))
+}
+
+func (v *CommandSetAttributes) decodeCBOR(d *decoder) {
+	*v = CommandSetAttributes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "changes":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AttributeChange, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AttributeChange{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Changes = list0
+			} else {
+				v.Changes = nil
+			}
+		case "allowReservedAttributes":
+			v.AllowReservedAttributes = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandSetAttributes", key)
+			return
+		}
+	}
+}
+
+func (v *CommandRateLimit) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandRateLimit) fieldCount() int {
+	n := 5
+	if v.Burst != nil {
+		n++
+	}
+	return n
+}
+
+func (v *CommandRateLimit) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("limit")
+	e.uint(uint64(v.Limit))
+	e.text("periodMs")
+	e.uint(uint64(v.PeriodMs))
+	e.text("expiresAt")
+	e.int(int64(v.ExpiresAt))
+	if v.Burst != nil {
+		e.text("burst")
+		e.uint(uint64((*v.Burst)))
+	}
+	e.text("allowReservedKey")
+	e.bool(bool(v.AllowReservedKey))
+}
+
+func (v *CommandRateLimit) decodeCBOR(d *decoder) {
+	*v = CommandRateLimit{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "limit":
+			v.Limit = uint64(d.uint64())
+		case "periodMs":
+			v.PeriodMs = uint64(d.uint64())
+		case "expiresAt":
+			v.ExpiresAt = Timestamp(d.millis())
+		case "burst":
+			if d.null() {
+				v.Burst = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Burst = p0
+			}
+		case "allowReservedKey":
+			v.AllowReservedKey = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandRateLimit", key)
+			return
+		}
+	}
+}
+
+func (v *CommandLock) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandLock) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *CommandLock) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("concurrency")
+	e.uint(uint64(v.Concurrency))
+	e.text("leaseTtlMs")
+	e.uint(uint64(v.LeaseTtlMs))
+	e.text("allowReservedKey")
+	e.bool(bool(v.AllowReservedKey))
+}
+
+func (v *CommandLock) decodeCBOR(d *decoder) {
+	*v = CommandLock{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "concurrency":
+			v.Concurrency = uint64(d.uint64())
+		case "leaseTtlMs":
+			v.LeaseTtlMs = uint64(d.uint64())
+		case "allowReservedKey":
+			v.AllowReservedKey = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandLock", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReleaseLock) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReleaseLock) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReleaseLock) encodeFields(e *encoder) {
+	e.text("lockId")
+	e.text(v.LockID)
+}
+
+func (v *CommandReleaseLock) decodeCBOR(d *decoder) {
+	*v = CommandReleaseLock{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "lockId":
+			v.LockID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReleaseLock", key)
+			return
+		}
+	}
+}
+
+func (v *CommandRandom) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandRandom) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandRandom) encodeFields(e *encoder) {
+	e.text("count")
+	e.uint(uint64(v.Count))
+}
+
+func (v *CommandRandom) decodeCBOR(d *decoder) {
+	*v = CommandRandom{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "count":
+			v.Count = uint32(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandRandom", key)
+			return
+		}
+	}
+}
+
+func (v *CommandULID) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandULID) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *CommandULID) encodeFields(e *encoder) {
+}
+
+func (v *CommandULID) decodeCBOR(d *decoder) {
+	*v = CommandULID{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandULID", key)
+			return
+		}
+	}
+}
+
+func (u *CommandReply) encodeCBOR(e *encoder) {
+	switch {
+	case u.StepScheduled != nil:
+		e.mapHeader(1 + u.StepScheduled.fieldCount())
+		e.text("type")
+		e.text("stepScheduled")
+		u.StepScheduled.encodeFields(e)
+	case u.WaitScheduled != nil:
+		e.mapHeader(1 + u.WaitScheduled.fieldCount())
+		e.text("type")
+		e.text("waitScheduled")
+		u.WaitScheduled.encodeFields(e)
+	case u.HookCreated != nil:
+		e.mapHeader(1 + u.HookCreated.fieldCount())
+		e.text("type")
+		e.text("hookCreated")
+		u.HookCreated.encodeFields(e)
+	case u.RateScheduled != nil:
+		e.mapHeader(1 + u.RateScheduled.fieldCount())
+		e.text("type")
+		e.text("rateScheduled")
+		u.RateScheduled.encodeFields(e)
+	case u.LockScheduled != nil:
+		e.mapHeader(1 + u.LockScheduled.fieldCount())
+		e.text("type")
+		e.text("lockScheduled")
+		u.LockScheduled.encodeFields(e)
+	case u.Random != nil:
+		e.mapHeader(1 + u.Random.fieldCount())
+		e.text("type")
+		e.text("random")
+		u.Random.encodeFields(e)
+	case u.ULID != nil:
+		e.mapHeader(1 + u.ULID.fieldCount())
+		e.text("type")
+		e.text("ulid")
+		u.ULID.encodeFields(e)
+	case u.AttributesScheduled != nil:
+		e.mapHeader(1 + u.AttributesScheduled.fieldCount())
+		e.text("type")
+		e.text("attributesScheduled")
+		u.AttributesScheduled.encodeFields(e)
+	case u.Rejected != nil:
+		e.mapHeader(1 + u.Rejected.fieldCount())
+		e.text("type")
+		e.text("rejected")
+		u.Rejected.encodeFields(e)
+	case u.Call != nil:
+		e.mapHeader(1 + u.Call.fieldCount())
+		e.text("type")
+		e.text("call")
+		u.Call.encodeFields(e)
+	case u.Ok != nil:
+		e.mapHeader(1 + u.Ok.fieldCount())
+		e.text("type")
+		e.text("ok")
+		u.Ok.encodeFields(e)
+	case u.Diverged != nil:
+		e.mapHeader(1 + u.Diverged.fieldCount())
+		e.text("type")
+		e.text("diverged")
+		u.Diverged.encodeFields(e)
+	default:
+		e.fail(errNoVariant("CommandReply"))
+	}
+}
+
+func (u *CommandReply) decodeCBOR(d *decoder) {
+	*u = CommandReply{}
+	switch tag := d.tag("type"); tag {
+	case "stepScheduled":
+		u.StepScheduled = new(CommandReplyStepScheduled)
+		u.StepScheduled.decodeCBOR(d)
+	case "waitScheduled":
+		u.WaitScheduled = new(CommandReplyWaitScheduled)
+		u.WaitScheduled.decodeCBOR(d)
+	case "hookCreated":
+		u.HookCreated = new(CommandReplyHookCreated)
+		u.HookCreated.decodeCBOR(d)
+	case "rateScheduled":
+		u.RateScheduled = new(CommandReplyRateScheduled)
+		u.RateScheduled.decodeCBOR(d)
+	case "lockScheduled":
+		u.LockScheduled = new(CommandReplyLockScheduled)
+		u.LockScheduled.decodeCBOR(d)
+	case "random":
+		u.Random = new(CommandReplyRandom)
+		u.Random.decodeCBOR(d)
+	case "ulid":
+		u.ULID = new(CommandReplyULID)
+		u.ULID.decodeCBOR(d)
+	case "attributesScheduled":
+		u.AttributesScheduled = new(CommandReplyAttributesScheduled)
+		u.AttributesScheduled.decodeCBOR(d)
+	case "rejected":
+		u.Rejected = new(CommandReplyRejected)
+		u.Rejected.decodeCBOR(d)
+	case "call":
+		u.Call = new(CommandReplyCall)
+		u.Call.decodeCBOR(d)
+	case "ok":
+		u.Ok = new(CommandReplyOk)
+		u.Ok.decodeCBOR(d)
+	case "diverged":
+		u.Diverged = new(CommandReplyDiverged)
+		u.Diverged.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("CommandReply", tag))
+		}
+	}
+}
+
+func (v *CommandReplyStepScheduled) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyStepScheduled) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyStepScheduled) encodeFields(e *encoder) {
+	e.text("stepId")
+	e.text(string(v.StepID))
+}
+
+func (v *CommandReplyStepScheduled) decodeCBOR(d *decoder) {
+	*v = CommandReplyStepScheduled{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepId":
+			v.StepID = StepID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyStepScheduled", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyWaitScheduled) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyWaitScheduled) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyWaitScheduled) encodeFields(e *encoder) {
+	e.text("waitId")
+	e.text(string(v.WaitID))
+}
+
+func (v *CommandReplyWaitScheduled) decodeCBOR(d *decoder) {
+	*v = CommandReplyWaitScheduled{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "waitId":
+			v.WaitID = WaitID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyWaitScheduled", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyHookCreated) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyHookCreated) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *CommandReplyHookCreated) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("token")
+	e.text(v.Token)
+}
+
+func (v *CommandReplyHookCreated) decodeCBOR(d *decoder) {
+	*v = CommandReplyHookCreated{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "token":
+			v.Token = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyHookCreated", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyRateScheduled) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyRateScheduled) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyRateScheduled) encodeFields(e *encoder) {
+	e.text("rateId")
+	e.text(v.RateID)
+}
+
+func (v *CommandReplyRateScheduled) decodeCBOR(d *decoder) {
+	*v = CommandReplyRateScheduled{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "rateId":
+			v.RateID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyRateScheduled", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyLockScheduled) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyLockScheduled) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyLockScheduled) encodeFields(e *encoder) {
+	e.text("lockId")
+	e.text(v.LockID)
+}
+
+func (v *CommandReplyLockScheduled) decodeCBOR(d *decoder) {
+	*v = CommandReplyLockScheduled{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "lockId":
+			v.LockID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyLockScheduled", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyRandom) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyRandom) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyRandom) encodeFields(e *encoder) {
+	e.text("values")
+	e.arrayHeader(len(v.Values))
+	for i0 := range v.Values {
+		e.float(float64(v.Values[i0]))
+	}
+}
+
+func (v *CommandReplyRandom) decodeCBOR(d *decoder) {
+	*v = CommandReplyRandom{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "values":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]float64, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 float64
+					value0 = float64(d.float())
+					list0 = append(list0, value0)
+				}
+				v.Values = list0
+			} else {
+				v.Values = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyRandom", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyULID) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyULID) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyULID) encodeFields(e *encoder) {
+	e.text("ulid")
+	e.text(v.ULID)
+}
+
+func (v *CommandReplyULID) decodeCBOR(d *decoder) {
+	*v = CommandReplyULID{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "ulid":
+			v.ULID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyULID", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyAttributesScheduled) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyAttributesScheduled) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyAttributesScheduled) encodeFields(e *encoder) {
+	e.text("attributesId")
+	e.text(v.AttributesID)
+}
+
+func (v *CommandReplyAttributesScheduled) decodeCBOR(d *decoder) {
+	*v = CommandReplyAttributesScheduled{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "attributesId":
+			v.AttributesID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyAttributesScheduled", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyRejected) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyRejected) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyRejected) encodeFields(e *encoder) {
+	e.text("message")
+	e.text(v.Message)
+}
+
+func (v *CommandReplyRejected) decodeCBOR(d *decoder) {
+	*v = CommandReplyRejected{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "message":
+			v.Message = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyRejected", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyCall) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyCall) encodeFields(e *encoder) {
+	e.text("call")
+	v.Call.encodeCBOR(e)
+}
+
+func (v *CommandReplyCall) decodeCBOR(d *decoder) {
+	*v = CommandReplyCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "call":
+			v.Call.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyCall", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyOk) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyOk) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *CommandReplyOk) encodeFields(e *encoder) {
+}
+
+func (v *CommandReplyOk) decodeCBOR(d *decoder) {
+	*v = CommandReplyOk{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyOk", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyDiverged) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyDiverged) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyDiverged) encodeFields(e *encoder) {
+	e.text("reason")
+	e.text(v.Reason)
+}
+
+func (v *CommandReplyDiverged) decodeCBOR(d *decoder) {
+	*v = CommandReplyDiverged{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "reason":
+			v.Reason = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyDiverged", key)
+			return
+		}
+	}
+}
+
+func (v *DeleteDataResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeleteDataResult) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *DeleteDataResult) encodeFields(e *encoder) {
+	e.text("summary")
+	v.Summary.encodeCBOR(e)
+	e.text("results")
+	e.arrayHeader(len(v.Results))
+	for i0 := range v.Results {
+		v.Results[i0].encodeCBOR(e)
+	}
+}
+
+func (v *DeleteDataResult) decodeCBOR(d *decoder) {
+	*v = DeleteDataResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "summary":
+			v.Summary.decodeCBOR(d)
+		case "results":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]DeleteRunDataResult, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, DeleteRunDataResult{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Results = list0
+			} else {
+				v.Results = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeleteDataResult", key)
+			return
+		}
+	}
+}
+
+func (v *DeleteDataSummary) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeleteDataSummary) fieldCount() int {
+	n := 7
+	return n
+}
+
+func (v *DeleteDataSummary) encodeFields(e *encoder) {
+	e.text("requested")
+	e.uint(uint64(v.Requested))
+	e.text("deleted")
+	e.uint(uint64(v.Deleted))
+	e.text("alreadyDeleted")
+	e.uint(uint64(v.AlreadyDeleted))
+	e.text("skipped")
+	e.uint(uint64(v.Skipped))
+	e.text("notCreated")
+	e.uint(uint64(v.NotCreated))
+	e.text("notFound")
+	e.uint(uint64(v.NotFound))
+	e.text("failed")
+	e.uint(uint64(v.Failed))
+}
+
+func (v *DeleteDataSummary) decodeCBOR(d *decoder) {
+	*v = DeleteDataSummary{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "requested":
+			v.Requested = uint32(d.uint32())
+		case "deleted":
+			v.Deleted = uint32(d.uint32())
+		case "alreadyDeleted":
+			v.AlreadyDeleted = uint32(d.uint32())
+		case "skipped":
+			v.Skipped = uint32(d.uint32())
+		case "notCreated":
+			v.NotCreated = uint32(d.uint32())
+		case "notFound":
+			v.NotFound = uint32(d.uint32())
+		case "failed":
+			v.Failed = uint32(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeleteDataSummary", key)
+			return
+		}
+	}
+}
+
+func (v *DeleteRunDataResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeleteRunDataResult) fieldCount() int {
+	n := 2
+	if v.Reason != nil {
+		n++
+	}
+	if v.Status != nil {
+		n++
+	}
+	if v.Code != nil {
+		n++
+	}
+	if v.Retryable != nil {
+		n++
+	}
+	return n
+}
+
+func (v *DeleteRunDataResult) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("outcome")
+	e.text(string(v.Outcome))
+	if v.Reason != nil {
+		e.text("reason")
+		e.text((*v.Reason))
+	}
+	if v.Status != nil {
+		e.text("status")
+		e.text(string((*v.Status)))
+	}
+	if v.Code != nil {
+		e.text("code")
+		e.text((*v.Code))
+	}
+	if v.Retryable != nil {
+		e.text("retryable")
+		e.bool(bool((*v.Retryable)))
+	}
+}
+
+func (v *DeleteRunDataResult) decodeCBOR(d *decoder) {
+	*v = DeleteRunDataResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "outcome":
+			v.Outcome = DeleteDataOutcome(d.text())
+		case "reason":
+			if d.null() {
+				v.Reason = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Reason = p0
+			}
+		case "status":
+			if d.null() {
+				v.Status = nil
+			} else {
+				p0 := new(Status)
+				(*p0) = Status(d.text())
+				v.Status = p0
+			}
+		case "code":
+			if d.null() {
+				v.Code = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Code = p0
+			}
+		case "retryable":
+			if d.null() {
+				v.Retryable = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.Retryable = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeleteRunDataResult", key)
+			return
+		}
+	}
+}
+
+func (u *DeliveryOutcome) encodeCBOR(e *encoder) {
+	switch {
+	case u.Ack != nil:
+		e.mapHeader(1 + u.Ack.fieldCount())
+		e.text("type")
+		e.text("ack")
+		u.Ack.encodeFields(e)
+	case u.Redeliver != nil:
+		e.mapHeader(1 + u.Redeliver.fieldCount())
+		e.text("type")
+		e.text("redeliver")
+		u.Redeliver.encodeFields(e)
+	case u.Retry != nil:
+		e.mapHeader(1 + u.Retry.fieldCount())
+		e.text("type")
+		e.text("retry")
+		u.Retry.encodeFields(e)
+	default:
+		e.fail(errNoVariant("DeliveryOutcome"))
+	}
+}
+
+func (u *DeliveryOutcome) decodeCBOR(d *decoder) {
+	*u = DeliveryOutcome{}
+	switch tag := d.tag("type"); tag {
+	case "ack":
+		u.Ack = new(DeliveryOutcomeAck)
+		u.Ack.decodeCBOR(d)
+	case "redeliver":
+		u.Redeliver = new(DeliveryOutcomeRedeliver)
+		u.Redeliver.decodeCBOR(d)
+	case "retry":
+		u.Retry = new(DeliveryOutcomeRetry)
+		u.Retry.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("DeliveryOutcome", tag))
+		}
+	}
+}
+
+func (v *DeliveryOutcomeAck) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeliveryOutcomeAck) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *DeliveryOutcomeAck) encodeFields(e *encoder) {
+}
+
+func (v *DeliveryOutcomeAck) decodeCBOR(d *decoder) {
+	*v = DeliveryOutcomeAck{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeliveryOutcomeAck", key)
+			return
+		}
+	}
+}
+
+func (v *DeliveryOutcomeRedeliver) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeliveryOutcomeRedeliver) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *DeliveryOutcomeRedeliver) encodeFields(e *encoder) {
+	e.text("after")
+	e.int(int64(v.After))
+}
+
+func (v *DeliveryOutcomeRedeliver) decodeCBOR(d *decoder) {
+	*v = DeliveryOutcomeRedeliver{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "after":
+			v.After = Millis(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeliveryOutcomeRedeliver", key)
+			return
+		}
+	}
+}
+
+func (v *DeliveryOutcomeRetry) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeliveryOutcomeRetry) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *DeliveryOutcomeRetry) encodeFields(e *encoder) {
+	e.text("message")
+	e.text(v.Message)
+}
+
+func (v *DeliveryOutcomeRetry) decodeCBOR(d *decoder) {
+	*v = DeliveryOutcomeRetry{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "message":
+			v.Message = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeliveryOutcomeRetry", key)
+			return
+		}
+	}
+}
+
+func (v *DeliveryStart) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *DeliveryStart) fieldCount() int {
+	n := 10
+	if v.Environment != "" {
+		n++
+	}
+	return n
+}
+
+func (v *DeliveryStart) encodeFields(e *encoder) {
+	e.text("protocolVersion")
+	e.uint(uint64(v.ProtocolVersion))
+	e.text("message")
+	e.any(v.Message)
+	e.text("meta")
+	v.Meta.encodeCBOR(e)
+	e.text("now")
+	e.int(int64(v.Now))
+	e.text("entropy")
+	e.bytes(v.Entropy)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	if v.Environment != "" {
+		e.text("environment")
+		e.text(v.Environment)
+	}
+	e.text("capabilities")
+	if v.Capabilities == nil {
+		(&Capabilities{}).encodeCBOR(e)
+	} else {
+		v.Capabilities.encodeCBOR(e)
+	}
+	e.text("features")
+	if v.Features == nil {
+		(&Features{}).encodeCBOR(e)
+	} else {
+		v.Features.encodeCBOR(e)
+	}
+	e.text("registry")
+	v.Registry.encodeCBOR(e)
+	e.text("limits")
+	if v.Limits == nil {
+		(&Limits{}).encodeCBOR(e)
+	} else {
+		v.Limits.encodeCBOR(e)
+	}
+}
+
+func (v *DeliveryStart) decodeCBOR(d *decoder) {
+	*v = DeliveryStart{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "protocolVersion":
+			v.ProtocolVersion = uint32(d.uint32())
+		case "message":
+			v.Message = d.any()
+		case "meta":
+			v.Meta.decodeCBOR(d)
+		case "now":
+			v.Now = Timestamp(d.millis())
+		case "entropy":
+			v.Entropy = d.bytes()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "environment":
+			v.Environment = d.text()
+		case "capabilities":
+			if d.null() {
+				v.Capabilities = nil
+			} else {
+				p0 := new(Capabilities)
+				p0.decodeCBOR(d)
+				v.Capabilities = p0
+			}
+		case "features":
+			if d.null() {
+				v.Features = nil
+			} else {
+				p0 := new(Features)
+				p0.decodeCBOR(d)
+				v.Features = p0
+			}
+		case "registry":
+			v.Registry.decodeCBOR(d)
+		case "limits":
+			if d.null() {
+				v.Limits = nil
+			} else {
+				p0 := new(Limits)
+				p0.decodeCBOR(d)
+				v.Limits = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("DeliveryStart", key)
+			return
+		}
+	}
+}
+
+func (v *Effect) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Effect) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *Effect) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+	e.text("call")
+	v.Call.encodeCBOR(e)
+}
+
+func (v *Effect) decodeCBOR(d *decoder) {
+	*v = Effect{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = EffectID(d.uint32())
+		case "call":
+			v.Call.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Effect", key)
+			return
+		}
+	}
+}
+
+func (v *Event) encodeCBOR(e *encoder) {
+	e.indefiniteMap()
+	v.encodeFields(e)
+	e.brk()
+}
+
+func (v *Event) fieldCount() int {
+	n := 5
+	if len(v.Data) != 0 {
+		n++
+	}
+	if v.CorrelationID != "" {
+		n++
+	}
+	if v.OccurredAt != nil {
+		n++
+	}
+	if v.ResumeID != nil {
+		n++
+	}
+	if v.ConsumedThrough != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Event) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("eventId")
+	e.text(string(v.EventID))
+	e.text("eventType")
+	e.text(v.EventType)
+	if len(v.Data) != 0 {
+		e.text("data")
+		e.raw(v.Data)
+	}
+	if v.CorrelationID != "" {
+		e.text("correlationId")
+		e.text(v.CorrelationID)
+	}
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	if v.OccurredAt != nil {
+		e.text("occurredAt")
+		e.int(int64((*v.OccurredAt)))
+	}
+	if v.ResumeID != nil {
+		e.text("resumeId")
+		e.text((*v.ResumeID))
+	}
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+	if v.ConsumedThrough != nil {
+		e.text("consumedThrough")
+		e.uint(uint64((*v.ConsumedThrough)))
+	}
+}
+
+func (v *Event) decodeCBOR(d *decoder) {
+	*v = Event{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "eventId":
+			v.EventID = EventID(d.text())
+		case "eventType":
+			v.EventType = d.text()
+		case "data":
+			v.Data = d.raw()
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "occurredAt":
+			if d.null() {
+				v.OccurredAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.OccurredAt = p0
+			}
+		case "resumeId":
+			if d.null() {
+				v.ResumeID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ResumeID = p0
+			}
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		case "consumedThrough":
+			if d.null() {
+				v.ConsumedThrough = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.ConsumedThrough = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Event", key)
+			return
+		}
+	}
+}
+
+func (v *EventBatchResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventBatchResult) fieldCount() int {
+	n := 1
+	if len(v.Events) != 0 {
+		n++
+	}
+	if v.HasMore {
+		n++
+	}
+	if v.Allocated != nil {
+		n++
+	}
+	return n
+}
+
+func (v *EventBatchResult) encodeFields(e *encoder) {
+	e.text("results")
+	e.arrayHeader(len(v.Results))
+	for i0 := range v.Results {
+		v.Results[i0].encodeCBOR(e)
+	}
+	if len(v.Events) != 0 {
+		e.text("events")
+		e.arrayHeader(len(v.Events))
+		for i0 := range v.Events {
+			v.Events[i0].encodeCBOR(e)
+		}
+	}
+	if v.HasMore {
+		e.text("hasMore")
+		e.bool(bool(v.HasMore))
+	}
+	if v.Allocated != nil {
+		e.text("allocated")
+		e.uint(uint64((*v.Allocated)))
+	}
+}
+
+func (v *EventBatchResult) decodeCBOR(d *decoder) {
+	*v = EventBatchResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "results":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]ResultEventResultOrWorldError, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, ResultEventResultOrWorldError{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Results = list0
+			} else {
+				v.Results = nil
+			}
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "allocated":
+			if d.null() {
+				v.Allocated = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Allocated = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventBatchResult", key)
+			return
+		}
+	}
+}
+
+func (v *EventList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *EventList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *EventList) decodeCBOR(d *decoder) {
+	*v = EventList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventList", key)
+			return
+		}
+	}
+}
+
+func (v *EventLogSnapshot) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventLogSnapshot) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *EventLogSnapshot) encodeFields(e *encoder) {
+	e.text("seq")
+	e.uint(uint64(v.Seq))
+	e.text("seqInBand")
+	e.uint(uint64(v.SeqInBand))
+}
+
+func (v *EventLogSnapshot) decodeCBOR(d *decoder) {
+	*v = EventLogSnapshot{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "seq":
+			v.Seq = uint64(d.uint64())
+		case "seqInBand":
+			v.SeqInBand = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventLogSnapshot", key)
+			return
+		}
+	}
+}
+
+func (v *EventResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventResult) fieldCount() int {
+	n := 1
+	if len(v.Events) != 0 {
+		n++
+	}
+	if v.HasMore {
+		n++
+	}
+	if v.Run != nil {
+		n++
+	}
+	if v.Step != nil {
+		n++
+	}
+	if v.Hook != nil {
+		n++
+	}
+	if v.Wait != nil {
+		n++
+	}
+	if v.StepCreated {
+		n++
+	}
+	if v.Allocated != nil {
+		n++
+	}
+	if v.MaxEvents != nil {
+		n++
+	}
+	if len(v.LockHandoffs) != 0 {
+		n++
+	}
+	if v.LockTick != nil {
+		n++
+	}
+	return n
+}
+
+func (v *EventResult) encodeFields(e *encoder) {
+	e.text("event")
+	v.Event.encodeCBOR(e)
+	if len(v.Events) != 0 {
+		e.text("events")
+		e.arrayHeader(len(v.Events))
+		for i0 := range v.Events {
+			v.Events[i0].encodeCBOR(e)
+		}
+	}
+	if v.HasMore {
+		e.text("hasMore")
+		e.bool(bool(v.HasMore))
+	}
+	if v.Run != nil {
+		e.text("run")
+		if v.Run == nil {
+			e.null()
+		} else {
+			v.Run.encodeCBOR(e)
+		}
+	}
+	if v.Step != nil {
+		e.text("step")
+		if v.Step == nil {
+			e.null()
+		} else {
+			v.Step.encodeCBOR(e)
+		}
+	}
+	if v.Hook != nil {
+		e.text("hook")
+		if v.Hook == nil {
+			e.null()
+		} else {
+			v.Hook.encodeCBOR(e)
+		}
+	}
+	if v.Wait != nil {
+		e.text("wait")
+		if v.Wait == nil {
+			e.null()
+		} else {
+			v.Wait.encodeCBOR(e)
+		}
+	}
+	if v.StepCreated {
+		e.text("stepCreated")
+		e.bool(bool(v.StepCreated))
+	}
+	if v.Allocated != nil {
+		e.text("allocated")
+		e.uint(uint64((*v.Allocated)))
+	}
+	if v.MaxEvents != nil {
+		e.text("maxEvents")
+		e.uint(uint64((*v.MaxEvents)))
+	}
+	if len(v.LockHandoffs) != 0 {
+		e.text("lockHandoffs")
+		e.arrayHeader(len(v.LockHandoffs))
+		for i0 := range v.LockHandoffs {
+			v.LockHandoffs[i0].encodeCBOR(e)
+		}
+	}
+	if v.LockTick != nil {
+		e.text("lockTick")
+		if v.LockTick == nil {
+			e.null()
+		} else {
+			v.LockTick.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *EventResult) decodeCBOR(d *decoder) {
+	*v = EventResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "event":
+			v.Event.decodeCBOR(d)
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "run":
+			if d.null() {
+				v.Run = nil
+			} else {
+				p0 := new(Run)
+				p0.decodeCBOR(d)
+				v.Run = p0
+			}
+		case "step":
+			if d.null() {
+				v.Step = nil
+			} else {
+				p0 := new(Step)
+				p0.decodeCBOR(d)
+				v.Step = p0
+			}
+		case "hook":
+			if d.null() {
+				v.Hook = nil
+			} else {
+				p0 := new(Hook)
+				p0.decodeCBOR(d)
+				v.Hook = p0
+			}
+		case "wait":
+			if d.null() {
+				v.Wait = nil
+			} else {
+				p0 := new(Wait)
+				p0.decodeCBOR(d)
+				v.Wait = p0
+			}
+		case "stepCreated":
+			v.StepCreated = d.boolean()
+		case "allocated":
+			if d.null() {
+				v.Allocated = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Allocated = p0
+			}
+		case "maxEvents":
+			if d.null() {
+				v.MaxEvents = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxEvents = p0
+			}
+		case "lockHandoffs":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockHandoff, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockHandoff{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.LockHandoffs = list0
+			} else {
+				v.LockHandoffs = nil
+			}
+		case "lockTick":
+			if d.null() {
+				v.LockTick = nil
+			} else {
+				p0 := new(LockTickRef)
+				p0.decodeCBOR(d)
+				v.LockTick = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventResult", key)
+			return
+		}
+	}
+}
+
+func (v *EventsCreateBatchInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventsCreateBatchInput) fieldCount() int {
+	n := 2
+	if v.InBand {
+		n++
+	}
+	if v.ExpectedSeqInBand != nil {
+		n++
+	}
+	if v.EventCount != nil {
+		n++
+	}
+	return n
+}
+
+func (v *EventsCreateBatchInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.InBand {
+		e.text("inBand")
+		e.bool(bool(v.InBand))
+	}
+	if v.ExpectedSeqInBand != nil {
+		e.text("expectedSeqInBand")
+		e.uint(uint64((*v.ExpectedSeqInBand)))
+	}
+	if v.EventCount != nil {
+		e.text("eventCount")
+		e.uint(uint64((*v.EventCount)))
+	}
+	e.text("events")
+	e.arrayHeader(len(v.Events))
+	for i0 := range v.Events {
+		v.Events[i0].encodeCBOR(e)
+	}
+}
+
+func (v *EventsCreateBatchInput) decodeCBOR(d *decoder) {
+	*v = EventsCreateBatchInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "inBand":
+			v.InBand = d.boolean()
+		case "expectedSeqInBand":
+			if d.null() {
+				v.ExpectedSeqInBand = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.ExpectedSeqInBand = p0
+			}
+		case "eventCount":
+			if d.null() {
+				v.EventCount = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.EventCount = p0
+			}
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]NewEvent, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, NewEvent{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventsCreateBatchInput", key)
+			return
+		}
+	}
+}
+
+func (v *EventsCreateInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventsCreateInput) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *EventsCreateInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("event")
+	v.Event.encodeCBOR(e)
+	e.text("options")
+	if v.Options == nil {
+		(&EventsCreateOptions{}).encodeCBOR(e)
+	} else {
+		v.Options.encodeCBOR(e)
+	}
+}
+
+func (v *EventsCreateInput) decodeCBOR(d *decoder) {
+	*v = EventsCreateInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "event":
+			v.Event.decodeCBOR(d)
+		case "options":
+			if d.null() {
+				v.Options = nil
+			} else {
+				p0 := new(EventsCreateOptions)
+				p0.decodeCBOR(d)
+				v.Options = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventsCreateInput", key)
+			return
+		}
+	}
+}
+
+func (v *EventsCreateOptions) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventsCreateOptions) fieldCount() int {
+	n := 0
+	if v.EventCount != nil {
+		n++
+	}
+	if v.InBand {
+		n++
+	}
+	if v.ExpectedSeqInBand != nil {
+		n++
+	}
+	if v.ResumeID != nil {
+		n++
+	}
+	if v.ResumePayloadDigest != nil {
+		n++
+	}
+	if v.AfterStepBody {
+		n++
+	}
+	if v.StepCreatedAt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *EventsCreateOptions) encodeFields(e *encoder) {
+	if v.EventCount != nil {
+		e.text("eventCount")
+		e.uint(uint64((*v.EventCount)))
+	}
+	if v.InBand {
+		e.text("inBand")
+		e.bool(bool(v.InBand))
+	}
+	if v.ExpectedSeqInBand != nil {
+		e.text("expectedSeqInBand")
+		e.uint(uint64((*v.ExpectedSeqInBand)))
+	}
+	if v.ResumeID != nil {
+		e.text("resumeId")
+		e.text((*v.ResumeID))
+	}
+	if v.ResumePayloadDigest != nil {
+		e.text("resumePayloadDigest")
+		e.text((*v.ResumePayloadDigest))
+	}
+	if v.AfterStepBody {
+		e.text("afterStepBody")
+		e.bool(bool(v.AfterStepBody))
+	}
+	if v.StepCreatedAt != nil {
+		e.text("stepCreatedAt")
+		e.int(int64((*v.StepCreatedAt)))
+	}
+}
+
+func (v *EventsCreateOptions) decodeCBOR(d *decoder) {
+	*v = EventsCreateOptions{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "eventCount":
+			if d.null() {
+				v.EventCount = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.EventCount = p0
+			}
+		case "inBand":
+			v.InBand = d.boolean()
+		case "expectedSeqInBand":
+			if d.null() {
+				v.ExpectedSeqInBand = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.ExpectedSeqInBand = p0
+			}
+		case "resumeId":
+			if d.null() {
+				v.ResumeID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ResumeID = p0
+			}
+		case "resumePayloadDigest":
+			if d.null() {
+				v.ResumePayloadDigest = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ResumePayloadDigest = p0
+			}
+		case "afterStepBody":
+			v.AfterStepBody = d.boolean()
+		case "stepCreatedAt":
+			if d.null() {
+				v.StepCreatedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StepCreatedAt = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventsCreateOptions", key)
+			return
+		}
+	}
+}
+
+func (v *EventsGetInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventsGetInput) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *EventsGetInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("eventId")
+	e.text(string(v.EventID))
+}
+
+func (v *EventsGetInput) decodeCBOR(d *decoder) {
+	*v = EventsGetInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "eventId":
+			v.EventID = EventID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventsGetInput", key)
+			return
+		}
+	}
+}
+
+func (v *EventsListByCorrelationIDInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventsListByCorrelationIDInput) fieldCount() int {
+	n := 3
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *EventsListByCorrelationIDInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *EventsListByCorrelationIDInput) decodeCBOR(d *decoder) {
+	*v = EventsListByCorrelationIDInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventsListByCorrelationIDInput", key)
+			return
+		}
+	}
+}
+
+func (v *EventsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventsListInput) fieldCount() int {
+	n := 1
+	if v.Pagination != nil {
+		n++
+	}
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *EventsListInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
+	}
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *EventsListInput) decodeCBOR(d *decoder) {
+	*v = EventsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventsListInput", key)
+			return
+		}
+	}
+}
+
+func (v *EventsPage) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EventsPage) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.Snapshot != nil {
+		n++
+	}
+	if v.MaxEvents != nil {
+		n++
+	}
+	return n
+}
+
+func (v *EventsPage) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.Snapshot != nil {
+		e.text("snapshot")
+		if v.Snapshot == nil {
+			e.null()
+		} else {
+			v.Snapshot.encodeCBOR(e)
+		}
+	}
+	if v.MaxEvents != nil {
+		e.text("maxEvents")
+		e.uint(uint64((*v.MaxEvents)))
+	}
+}
+
+func (v *EventsPage) decodeCBOR(d *decoder) {
+	*v = EventsPage{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "snapshot":
+			if d.null() {
+				v.Snapshot = nil
+			} else {
+				p0 := new(EventLogSnapshot)
+				p0.decodeCBOR(d)
+				v.Snapshot = p0
+			}
+		case "maxEvents":
+			if d.null() {
+				v.MaxEvents = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxEvents = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EventsPage", key)
+			return
+		}
+	}
+}
+
+func (v *Features) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Features) fieldCount() int {
+	n := 0
+	if v.Analytics {
+		n++
+	}
+	if v.SetAttributes {
+		n++
+	}
+	if v.DeleteData {
+		n++
+	}
+	if v.RegionalRunIDs {
+		n++
+	}
+	if v.CreateBatch {
+		n++
+	}
+	if v.MaxQueueDelayMs != nil {
+		n++
+	}
+	if v.Manifest {
+		n++
+	}
+	if v.StreamRead {
+		n++
+	}
+	if v.Usage {
+		n++
+	}
+	return n
+}
+
+func (v *Features) encodeFields(e *encoder) {
+	if v.Analytics {
+		e.text("analytics")
+		e.bool(bool(v.Analytics))
+	}
+	if v.SetAttributes {
+		e.text("setAttributes")
+		e.bool(bool(v.SetAttributes))
+	}
+	if v.DeleteData {
+		e.text("deleteData")
+		e.bool(bool(v.DeleteData))
+	}
+	if v.RegionalRunIDs {
+		e.text("regionalRunIds")
+		e.bool(bool(v.RegionalRunIDs))
+	}
+	if v.CreateBatch {
+		e.text("createBatch")
+		e.bool(bool(v.CreateBatch))
+	}
+	if v.MaxQueueDelayMs != nil {
+		e.text("maxQueueDelayMs")
+		e.uint(uint64((*v.MaxQueueDelayMs)))
+	}
+	if v.Manifest {
+		e.text("manifest")
+		e.bool(bool(v.Manifest))
+	}
+	if v.StreamRead {
+		e.text("streamRead")
+		e.bool(bool(v.StreamRead))
+	}
+	if v.Usage {
+		e.text("usage")
+		e.bool(bool(v.Usage))
+	}
+}
+
+func (v *Features) decodeCBOR(d *decoder) {
+	*v = Features{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "analytics":
+			v.Analytics = d.boolean()
+		case "setAttributes":
+			v.SetAttributes = d.boolean()
+		case "deleteData":
+			v.DeleteData = d.boolean()
+		case "regionalRunIds":
+			v.RegionalRunIDs = d.boolean()
+		case "createBatch":
+			v.CreateBatch = d.boolean()
+		case "maxQueueDelayMs":
+			if d.null() {
+				v.MaxQueueDelayMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxQueueDelayMs = p0
+			}
+		case "manifest":
+			v.Manifest = d.boolean()
+		case "streamRead":
+			v.StreamRead = d.boolean()
+		case "usage":
+			v.Usage = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Features", key)
+			return
+		}
+	}
+}
+
+func (v *HealthCheckPayload) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HealthCheckPayload) fieldCount() int {
+	n := 2
+	if v.ProbeRunID != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HealthCheckPayload) encodeFields(e *encoder) {
+	e.text("__healthCheck")
+	e.bool(bool(v.HealthCheck))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	if v.ProbeRunID != nil {
+		e.text("probeRunId")
+		e.text((*v.ProbeRunID))
+	}
+}
+
+func (v *HealthCheckPayload) decodeCBOR(d *decoder) {
+	*v = HealthCheckPayload{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "__healthCheck":
+			v.HealthCheck = Marker(d.boolean())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "probeRunId":
+			if d.null() {
+				v.ProbeRunID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ProbeRunID = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HealthCheckPayload", key)
+			return
+		}
+	}
+}
+
+func (v *Hook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Hook) fieldCount() int {
+	n := 8
+	if len(v.Metadata) != 0 {
+		n++
+	}
+	if v.TokenRetentionUntil != nil {
+		n++
+	}
+	if v.ClaimedFrom != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Hook) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("token")
+	e.text(v.Token)
+	e.text("resumeContext")
+	v.ResumeContext.encodeCBOR(e)
+	if len(v.Metadata) != 0 {
+		e.text("metadata")
+		if v.Metadata == nil {
+			e.null()
+		} else {
+			e.bytes(v.Metadata)
+		}
+	}
+	e.text("isWebhook")
+	e.bool(bool(v.IsWebhook))
+	e.text("isSystem")
+	e.bool(bool(v.IsSystem))
+	if v.TokenRetentionUntil != nil {
+		e.text("tokenRetentionUntil")
+		e.int(int64((*v.TokenRetentionUntil)))
+	}
+	if v.ClaimedFrom != nil {
+		e.text("claimedFrom")
+		if v.ClaimedFrom == nil {
+			e.null()
+		} else {
+			v.ClaimedFrom.encodeCBOR(e)
+		}
+	}
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+}
+
+func (v *Hook) decodeCBOR(d *decoder) {
+	*v = Hook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "token":
+			v.Token = d.text()
+		case "resumeContext":
+			v.ResumeContext.decodeCBOR(d)
+		case "metadata":
+			v.Metadata = d.bytes()
+		case "isWebhook":
+			v.IsWebhook = d.boolean()
+		case "isSystem":
+			v.IsSystem = d.boolean()
+		case "tokenRetentionUntil":
+			if d.null() {
+				v.TokenRetentionUntil = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.TokenRetentionUntil = p0
+			}
+		case "claimedFrom":
+			if d.null() {
+				v.ClaimedFrom = nil
+			} else {
+				p0 := new(HookForceClaim)
+				p0.decodeCBOR(d)
+				v.ClaimedFrom = p0
+			}
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Hook", key)
+			return
+		}
+	}
+}
+
+func (v *HookConflictData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookConflictData) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *HookConflictData) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	e.text("conflictingRunId")
+	e.text(string(v.ConflictingRunID))
+}
+
+func (v *HookConflictData) decodeCBOR(d *decoder) {
+	*v = HookConflictData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "conflictingRunId":
+			v.ConflictingRunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookConflictData", key)
+			return
+		}
+	}
+}
+
+func (v *HookCreatedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookCreatedData) fieldCount() int {
+	n := 2
+	if len(v.Metadata) != 0 {
+		n++
+	}
+	if v.IsSystem {
+		n++
+	}
+	if v.TokenRetentionUntil != nil {
+		n++
+	}
+	if v.Force {
+		n++
+	}
+	if v.ForceClaimedFrom != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HookCreatedData) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	if len(v.Metadata) != 0 {
+		e.text("metadata")
+		if v.Metadata == nil {
+			e.null()
+		} else {
+			e.bytes(v.Metadata)
+		}
+	}
+	e.text("isWebhook")
+	e.bool(bool(v.IsWebhook))
+	if v.IsSystem {
+		e.text("isSystem")
+		e.bool(bool(v.IsSystem))
+	}
+	if v.TokenRetentionUntil != nil {
+		e.text("tokenRetentionUntil")
+		e.int(int64((*v.TokenRetentionUntil)))
+	}
+	if v.Force {
+		e.text("force")
+		e.bool(bool(v.Force))
+	}
+	if v.ForceClaimedFrom != nil {
+		e.text("forceClaimedFrom")
+		if v.ForceClaimedFrom == nil {
+			e.null()
+		} else {
+			v.ForceClaimedFrom.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *HookCreatedData) decodeCBOR(d *decoder) {
+	*v = HookCreatedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "metadata":
+			v.Metadata = d.bytes()
+		case "isWebhook":
+			v.IsWebhook = d.boolean()
+		case "isSystem":
+			v.IsSystem = d.boolean()
+		case "tokenRetentionUntil":
+			if d.null() {
+				v.TokenRetentionUntil = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.TokenRetentionUntil = p0
+			}
+		case "force":
+			v.Force = d.boolean()
+		case "forceClaimedFrom":
+			if d.null() {
+				v.ForceClaimedFrom = nil
+			} else {
+				p0 := new(HookForceClaim)
+				p0.decodeCBOR(d)
+				v.ForceClaimedFrom = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookCreatedData", key)
+			return
+		}
+	}
+}
+
+func (v *HookDisposal) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookDisposal) fieldCount() int {
+	n := 1
+	if v.ForceClaimedBy != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HookDisposal) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.ForceClaimedBy != nil {
+		e.text("forceClaimedBy")
+		if v.ForceClaimedBy == nil {
+			e.null()
+		} else {
+			v.ForceClaimedBy.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *HookDisposal) decodeCBOR(d *decoder) {
+	*v = HookDisposal{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "forceClaimedBy":
+			if d.null() {
+				v.ForceClaimedBy = nil
+			} else {
+				p0 := new(HookForceClaim)
+				p0.decodeCBOR(d)
+				v.ForceClaimedBy = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookDisposal", key)
+			return
+		}
+	}
+}
+
+func (v *HookDisposedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookDisposedData) fieldCount() int {
+	n := 0
+	if v.Token != "" {
+		n++
+	}
+	if v.ForceClaimedBy != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HookDisposedData) encodeFields(e *encoder) {
+	if v.Token != "" {
+		e.text("token")
+		e.text(v.Token)
+	}
+	if v.ForceClaimedBy != nil {
+		e.text("forceClaimedBy")
+		if v.ForceClaimedBy == nil {
+			e.null()
+		} else {
+			v.ForceClaimedBy.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *HookDisposedData) decodeCBOR(d *decoder) {
+	*v = HookDisposedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "forceClaimedBy":
+			if d.null() {
+				v.ForceClaimedBy = nil
+			} else {
+				p0 := new(HookForceClaim)
+				p0.decodeCBOR(d)
+				v.ForceClaimedBy = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookDisposedData", key)
+			return
+		}
+	}
+}
+
+func (v *HookForceClaim) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookForceClaim) fieldCount() int {
+	n := 2
+	if v.WorkflowName != "" {
+		n++
+	}
+	if v.DeploymentID != "" {
+		n++
+	}
+	if v.RunSpecVersion != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HookForceClaim) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("hookId")
+	e.text(string(v.HookID))
+	if v.WorkflowName != "" {
+		e.text("workflowName")
+		e.text(v.WorkflowName)
+	}
+	if v.DeploymentID != "" {
+		e.text("deploymentId")
+		e.text(v.DeploymentID)
+	}
+	if v.RunSpecVersion != nil {
+		e.text("runSpecVersion")
+		e.uint(uint64((*v.RunSpecVersion)))
+	}
+}
+
+func (v *HookForceClaim) decodeCBOR(d *decoder) {
+	*v = HookForceClaim{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "runSpecVersion":
+			if d.null() {
+				v.RunSpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.RunSpecVersion = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookForceClaim", key)
+			return
+		}
+	}
+}
+
+func (v *HookList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HookList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *HookList) decodeCBOR(d *decoder) {
+	*v = HookList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Hook, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Hook{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookList", key)
+			return
+		}
+	}
+}
+
+func (v *HookReceivedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookReceivedData) fieldCount() int {
+	n := 0
+	if len(v.Payload) != 0 {
+		n++
+	}
+	if v.WorkflowName != "" {
+		n++
+	}
+	if v.Token != "" {
+		n++
+	}
+	return n
+}
+
+func (v *HookReceivedData) encodeFields(e *encoder) {
+	if len(v.Payload) != 0 {
+		e.text("payload")
+		if v.Payload == nil {
+			e.null()
+		} else {
+			e.bytes(v.Payload)
+		}
+	}
+	if v.WorkflowName != "" {
+		e.text("workflowName")
+		e.text(v.WorkflowName)
+	}
+	if v.Token != "" {
+		e.text("token")
+		e.text(v.Token)
+	}
+}
+
+func (v *HookReceivedData) decodeCBOR(d *decoder) {
+	*v = HookReceivedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "payload":
+			v.Payload = d.bytes()
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "token":
+			v.Token = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookReceivedData", key)
+			return
+		}
+	}
+}
+
+func (v *HookResume) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookResume) fieldCount() int {
+	n := 2
+	if v.PayloadDigest != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HookResume) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+	if v.PayloadDigest != nil {
+		e.text("payloadDigest")
+		e.text((*v.PayloadDigest))
+	}
+}
+
+func (v *HookResume) decodeCBOR(d *decoder) {
+	*v = HookResume{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		case "payloadDigest":
+			if d.null() {
+				v.PayloadDigest = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.PayloadDigest = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookResume", key)
+			return
+		}
+	}
+}
+
+func (v *HookResumeContext) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookResumeContext) fieldCount() int {
+	n := 2
+	if v.DeploymentID != "" {
+		n++
+	}
+	if v.EncryptionPublicKey != "" {
+		n++
+	}
+	if v.WorkflowCoreVersion != "" {
+		n++
+	}
+	return n
+}
+
+func (v *HookResumeContext) encodeFields(e *encoder) {
+	if v.DeploymentID != "" {
+		e.text("deploymentId")
+		e.text(v.DeploymentID)
+	}
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	if v.EncryptionPublicKey != "" {
+		e.text("encryptionPublicKey")
+		e.text(v.EncryptionPublicKey)
+	}
+	e.text("runSpecVersion")
+	e.uint(uint64(v.RunSpecVersion))
+	if v.WorkflowCoreVersion != "" {
+		e.text("workflowCoreVersion")
+		e.text(v.WorkflowCoreVersion)
+	}
+}
+
+func (v *HookResumeContext) decodeCBOR(d *decoder) {
+	*v = HookResumeContext{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "encryptionPublicKey":
+			v.EncryptionPublicKey = d.text()
+		case "runSpecVersion":
+			v.RunSpecVersion = uint32(d.uint32())
+		case "workflowCoreVersion":
+			v.WorkflowCoreVersion = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookResumeContext", key)
+			return
+		}
+	}
+}
+
+func (v *HookResumeInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookResumeInput) fieldCount() int {
+	n := 5
+	if v.DeploymentID != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HookResumeInput) encodeFields(e *encoder) {
+	e.text("resumeId")
+	e.text(v.ResumeID)
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("token")
+	e.text(v.Token)
+	e.text("payload")
+	e.bytes(v.Payload)
+	e.text("payloadDigest")
+	e.text(v.PayloadDigest)
+	if v.DeploymentID != nil {
+		e.text("deploymentId")
+		e.text((*v.DeploymentID))
+	}
+}
+
+func (v *HookResumeInput) decodeCBOR(d *decoder) {
+	*v = HookResumeInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "resumeId":
+			v.ResumeID = d.text()
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "token":
+			v.Token = d.text()
+		case "payload":
+			v.Payload = d.bytes()
+		case "payloadDigest":
+			v.PayloadDigest = d.text()
+		case "deploymentId":
+			if d.null() {
+				v.DeploymentID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.DeploymentID = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookResumeInput", key)
+			return
+		}
+	}
+}
+
+func (v *HooksGetInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HooksGetInput) fieldCount() int {
+	n := 1
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *HooksGetInput) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *HooksGetInput) decodeCBOR(d *decoder) {
+	*v = HooksGetInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HooksGetInput", key)
+			return
+		}
+	}
+}
+
+func (v *HooksListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HooksListInput) fieldCount() int {
+	n := 1
+	if v.RunID != nil {
+		n++
+	}
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *HooksListInput) encodeFields(e *encoder) {
+	if v.RunID != nil {
+		e.text("runId")
+		e.text(string((*v.RunID)))
+	}
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *HooksListInput) decodeCBOR(d *decoder) {
+	*v = HooksListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			if d.null() {
+				v.RunID = nil
+			} else {
+				p0 := new(RunID)
+				(*p0) = RunID(d.text())
+				v.RunID = p0
+			}
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HooksListInput", key)
+			return
+		}
+	}
+}
+
+func (u *HostInput) encodeCBOR(e *encoder) {
+	switch {
+	case u.EffectCompleted != nil:
+		e.mapHeader(1 + u.EffectCompleted.fieldCount())
+		e.text("type")
+		e.text("effectCompleted")
+		u.EffectCompleted.encodeFields(e)
+	case u.Yield != nil:
+		e.mapHeader(1 + u.Yield.fieldCount())
+		e.text("type")
+		e.text("yield")
+		u.Yield.encodeFields(e)
+	case u.StepsCompleted != nil:
+		e.mapHeader(1 + u.StepsCompleted.fieldCount())
+		e.text("type")
+		e.text("stepsCompleted")
+		u.StepsCompleted.encodeFields(e)
+	case u.Woke != nil:
+		e.mapHeader(1 + u.Woke.fieldCount())
+		e.text("type")
+		e.text("woke")
+		u.Woke.encodeFields(e)
+	default:
+		e.fail(errNoVariant("HostInput"))
+	}
+}
+
+func (u *HostInput) decodeCBOR(d *decoder) {
+	*u = HostInput{}
+	switch tag := d.tag("type"); tag {
+	case "effectCompleted":
+		u.EffectCompleted = new(HostInputEffectCompleted)
+		u.EffectCompleted.decodeCBOR(d)
+	case "yield":
+		u.Yield = new(HostInputYield)
+		u.Yield.decodeCBOR(d)
+	case "stepsCompleted":
+		u.StepsCompleted = new(HostInputStepsCompleted)
+		u.StepsCompleted.decodeCBOR(d)
+	case "woke":
+		u.Woke = new(HostInputWoke)
+		u.Woke.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("HostInput", tag))
+		}
+	}
+}
+
+func (v *HostInputEffectCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HostInputEffectCompleted) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *HostInputEffectCompleted) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *HostInputEffectCompleted) decodeCBOR(d *decoder) {
+	*v = HostInputEffectCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = EffectID(d.uint32())
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HostInputEffectCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *HostInputYield) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HostInputYield) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *HostInputYield) encodeFields(e *encoder) {
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *HostInputYield) decodeCBOR(d *decoder) {
+	*v = HostInputYield{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HostInputYield", key)
+			return
+		}
+	}
+}
+
+func (v *HostInputStepsCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HostInputStepsCompleted) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *HostInputStepsCompleted) encodeFields(e *encoder) {
+	e.text("completed")
+	e.arrayHeader(len(v.Completed))
+	for i0 := range v.Completed {
+		v.Completed[i0].encodeCBOR(e)
+	}
+}
+
+func (v *HostInputStepsCompleted) decodeCBOR(d *decoder) {
+	*v = HostInputStepsCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "completed":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]StepCompletion, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, StepCompletion{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Completed = list0
+			} else {
+				v.Completed = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HostInputStepsCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *HostInputWoke) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HostInputWoke) fieldCount() int {
+	n := 0
+	if v.LogGrew {
+		n++
+	}
+	return n
+}
+
+func (v *HostInputWoke) encodeFields(e *encoder) {
+	if v.LogGrew {
+		e.text("logGrew")
+		e.bool(bool(v.LogGrew))
+	}
+}
+
+func (v *HostInputWoke) decodeCBOR(d *decoder) {
+	*v = HostInputWoke{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "logGrew":
+			v.LogGrew = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HostInputWoke", key)
+			return
+		}
+	}
+}
+
+func (v *HostMessage) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HostMessage) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *HostMessage) encodeFields(e *encoder) {
+	e.text("now")
+	e.int(int64(v.Now))
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *HostMessage) decodeCBOR(d *decoder) {
+	*v = HostMessage{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "now":
+			v.Now = Timestamp(d.millis())
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HostMessage", key)
+			return
+		}
+	}
+}
+
+func (u *Job) encodeCBOR(e *encoder) {
+	switch {
+	case u.StartWorkflow != nil:
+		e.mapHeader(1 + u.StartWorkflow.fieldCount())
+		e.text("type")
+		e.text("startWorkflow")
+		u.StartWorkflow.encodeFields(e)
+	case u.ResolveStep != nil:
+		e.mapHeader(1 + u.ResolveStep.fieldCount())
+		e.text("type")
+		e.text("resolveStep")
+		u.ResolveStep.encodeFields(e)
+	case u.FireWait != nil:
+		e.mapHeader(1 + u.FireWait.fieldCount())
+		e.text("type")
+		e.text("fireWait")
+		u.FireWait.encodeFields(e)
+	case u.HookCreated != nil:
+		e.mapHeader(1 + u.HookCreated.fieldCount())
+		e.text("type")
+		e.text("hookCreated")
+		u.HookCreated.encodeFields(e)
+	case u.HookReceived != nil:
+		e.mapHeader(1 + u.HookReceived.fieldCount())
+		e.text("type")
+		e.text("hookReceived")
+		u.HookReceived.encodeFields(e)
+	case u.HookConflict != nil:
+		e.mapHeader(1 + u.HookConflict.fieldCount())
+		e.text("type")
+		e.text("hookConflict")
+		u.HookConflict.encodeFields(e)
+	case u.HookClaimed != nil:
+		e.mapHeader(1 + u.HookClaimed.fieldCount())
+		e.text("type")
+		e.text("hookClaimed")
+		u.HookClaimed.encodeFields(e)
+	case u.AttributesSet != nil:
+		e.mapHeader(1 + u.AttributesSet.fieldCount())
+		e.text("type")
+		e.text("attributesSet")
+		u.AttributesSet.encodeFields(e)
+	case u.RateAcquired != nil:
+		e.mapHeader(1 + u.RateAcquired.fieldCount())
+		e.text("type")
+		e.text("rateAcquired")
+		u.RateAcquired.encodeFields(e)
+	case u.RateFailed != nil:
+		e.mapHeader(1 + u.RateFailed.fieldCount())
+		e.text("type")
+		e.text("rateFailed")
+		u.RateFailed.encodeFields(e)
+	case u.LockAcquired != nil:
+		e.mapHeader(1 + u.LockAcquired.fieldCount())
+		e.text("type")
+		e.text("lockAcquired")
+		u.LockAcquired.encodeFields(e)
+	case u.LockFailed != nil:
+		e.mapHeader(1 + u.LockFailed.fieldCount())
+		e.text("type")
+		e.text("lockFailed")
+		u.LockFailed.encodeFields(e)
+	case u.LockReleased != nil:
+		e.mapHeader(1 + u.LockReleased.fieldCount())
+		e.text("type")
+		e.text("lockReleased")
+		u.LockReleased.encodeFields(e)
+	case u.Cancel != nil:
+		e.mapHeader(1 + u.Cancel.fieldCount())
+		e.text("type")
+		e.text("cancel")
+		u.Cancel.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Job"))
+	}
+}
+
+func (u *Job) decodeCBOR(d *decoder) {
+	*u = Job{}
+	switch tag := d.tag("type"); tag {
+	case "startWorkflow":
+		u.StartWorkflow = new(JobStartWorkflow)
+		u.StartWorkflow.decodeCBOR(d)
+	case "resolveStep":
+		u.ResolveStep = new(JobResolveStep)
+		u.ResolveStep.decodeCBOR(d)
+	case "fireWait":
+		u.FireWait = new(JobFireWait)
+		u.FireWait.decodeCBOR(d)
+	case "hookCreated":
+		u.HookCreated = new(JobHookCreated)
+		u.HookCreated.decodeCBOR(d)
+	case "hookReceived":
+		u.HookReceived = new(JobHookReceived)
+		u.HookReceived.decodeCBOR(d)
+	case "hookConflict":
+		u.HookConflict = new(JobHookConflict)
+		u.HookConflict.decodeCBOR(d)
+	case "hookClaimed":
+		u.HookClaimed = new(JobHookClaimed)
+		u.HookClaimed.decodeCBOR(d)
+	case "attributesSet":
+		u.AttributesSet = new(JobAttributesSet)
+		u.AttributesSet.decodeCBOR(d)
+	case "rateAcquired":
+		u.RateAcquired = new(JobRateAcquired)
+		u.RateAcquired.decodeCBOR(d)
+	case "rateFailed":
+		u.RateFailed = new(JobRateFailed)
+		u.RateFailed.decodeCBOR(d)
+	case "lockAcquired":
+		u.LockAcquired = new(JobLockAcquired)
+		u.LockAcquired.decodeCBOR(d)
+	case "lockFailed":
+		u.LockFailed = new(JobLockFailed)
+		u.LockFailed.decodeCBOR(d)
+	case "lockReleased":
+		u.LockReleased = new(JobLockReleased)
+		u.LockReleased.decodeCBOR(d)
+	case "cancel":
+		u.Cancel = new(JobCancel)
+		u.Cancel.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Job", tag))
+		}
+	}
+}
+
+func (v *JobStartWorkflow) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobStartWorkflow) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *JobStartWorkflow) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("input")
+	e.bytes(v.Input)
+	e.text("run")
+	v.Run.encodeCBOR(e)
+}
+
+func (v *JobStartWorkflow) decodeCBOR(d *decoder) {
+	*v = JobStartWorkflow{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "input":
+			v.Input = d.bytes()
+		case "run":
+			v.Run.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobStartWorkflow", key)
+			return
+		}
+	}
+}
+
+func (v *JobResolveStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobResolveStep) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *JobResolveStep) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *JobResolveStep) decodeCBOR(d *decoder) {
+	*v = JobResolveStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobResolveStep", key)
+			return
+		}
+	}
+}
+
+func (v *JobFireWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobFireWait) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *JobFireWait) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("waitId")
+	e.text(string(v.WaitID))
+}
+
+func (v *JobFireWait) decodeCBOR(d *decoder) {
+	*v = JobFireWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "waitId":
+			v.WaitID = WaitID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobFireWait", key)
+			return
+		}
+	}
+}
+
+func (v *JobHookCreated) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobHookCreated) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *JobHookCreated) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *JobHookCreated) decodeCBOR(d *decoder) {
+	*v = JobHookCreated{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobHookCreated", key)
+			return
+		}
+	}
+}
+
+func (v *JobHookReceived) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobHookReceived) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *JobHookReceived) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("payload")
+	e.bytes(v.Payload)
+}
+
+func (v *JobHookReceived) decodeCBOR(d *decoder) {
+	*v = JobHookReceived{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "payload":
+			v.Payload = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobHookReceived", key)
+			return
+		}
+	}
+}
+
+func (v *JobHookConflict) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobHookConflict) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *JobHookConflict) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("conflictingRunId")
+	e.text(string(v.ConflictingRunID))
+}
+
+func (v *JobHookConflict) decodeCBOR(d *decoder) {
+	*v = JobHookConflict{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "conflictingRunId":
+			v.ConflictingRunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobHookConflict", key)
+			return
+		}
+	}
+}
+
+func (v *JobHookClaimed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobHookClaimed) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *JobHookClaimed) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("claimedBy")
+	v.ClaimedBy.encodeCBOR(e)
+}
+
+func (v *JobHookClaimed) decodeCBOR(d *decoder) {
+	*v = JobHookClaimed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "claimedBy":
+			v.ClaimedBy.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobHookClaimed", key)
+			return
+		}
+	}
+}
+
+func (v *JobAttributesSet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobAttributesSet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *JobAttributesSet) encodeFields(e *encoder) {
+	e.text("attributesId")
+	e.text(v.AttributesID)
+}
+
+func (v *JobAttributesSet) decodeCBOR(d *decoder) {
+	*v = JobAttributesSet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "attributesId":
+			v.AttributesID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobAttributesSet", key)
+			return
+		}
+	}
+}
+
+func (v *JobRateAcquired) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobRateAcquired) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *JobRateAcquired) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("rateId")
+	e.text(v.RateID)
+}
+
+func (v *JobRateAcquired) decodeCBOR(d *decoder) {
+	*v = JobRateAcquired{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "rateId":
+			v.RateID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobRateAcquired", key)
+			return
+		}
+	}
+}
+
+func (v *JobRateFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobRateFailed) fieldCount() int {
+	n := 2
+	if v.AcquireAt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *JobRateFailed) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("rateId")
+	e.text(v.RateID)
+	if v.AcquireAt != nil {
+		e.text("acquireAt")
+		e.int(int64((*v.AcquireAt)))
+	}
+}
+
+func (v *JobRateFailed) decodeCBOR(d *decoder) {
+	*v = JobRateFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "rateId":
+			v.RateID = d.text()
+		case "acquireAt":
+			if d.null() {
+				v.AcquireAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.AcquireAt = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobRateFailed", key)
+			return
+		}
+	}
+}
+
+func (v *JobLockAcquired) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobLockAcquired) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *JobLockAcquired) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("lockId")
+	e.text(v.LockID)
+	e.text("fencingToken")
+	e.uint(uint64(v.FencingToken))
+	e.text("leaseExpiresAt")
+	e.int(int64(v.LeaseExpiresAt))
+}
+
+func (v *JobLockAcquired) decodeCBOR(d *decoder) {
+	*v = JobLockAcquired{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "lockId":
+			v.LockID = d.text()
+		case "fencingToken":
+			v.FencingToken = uint64(d.uint64())
+		case "leaseExpiresAt":
+			v.LeaseExpiresAt = Timestamp(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobLockAcquired", key)
+			return
+		}
+	}
+}
+
+func (v *JobLockFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobLockFailed) fieldCount() int {
+	n := 3
+	if v.MaxConcurrency != nil {
+		n++
+	}
+	return n
+}
+
+func (v *JobLockFailed) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("lockId")
+	e.text(v.LockID)
+	e.text("reason")
+	e.text(v.Reason)
+	if v.MaxConcurrency != nil {
+		e.text("maxConcurrency")
+		e.uint(uint64((*v.MaxConcurrency)))
+	}
+}
+
+func (v *JobLockFailed) decodeCBOR(d *decoder) {
+	*v = JobLockFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "lockId":
+			v.LockID = d.text()
+		case "reason":
+			v.Reason = d.text()
+		case "maxConcurrency":
+			if d.null() {
+				v.MaxConcurrency = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxConcurrency = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobLockFailed", key)
+			return
+		}
+	}
+}
+
+func (v *JobLockReleased) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobLockReleased) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *JobLockReleased) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	e.text("lockId")
+	e.text(v.LockID)
+	e.text("released")
+	e.bool(bool(v.Released))
+	e.text("leaseExpired")
+	e.bool(bool(v.LeaseExpired))
+}
+
+func (v *JobLockReleased) decodeCBOR(d *decoder) {
+	*v = JobLockReleased{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "lockId":
+			v.LockID = d.text()
+		case "released":
+			v.Released = d.boolean()
+		case "leaseExpired":
+			v.LeaseExpired = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobLockReleased", key)
+			return
+		}
+	}
+}
+
+func (v *JobCancel) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobCancel) fieldCount() int {
+	n := 1
+	if v.Reason != "" {
+		n++
+	}
+	return n
+}
+
+func (v *JobCancel) encodeFields(e *encoder) {
+	e.text("at")
+	e.int(int64(v.At))
+	if v.Reason != "" {
+		e.text("reason")
+		e.text(v.Reason)
+	}
+}
+
+func (v *JobCancel) decodeCBOR(d *decoder) {
+	*v = JobCancel{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.millis())
+		case "reason":
+			v.Reason = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobCancel", key)
+			return
+		}
+	}
+}
+
+func (v *Limits) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Limits) fieldCount() int {
+	n := 0
+	if v.MaxInlineSteps != nil {
+		n++
+	}
+	if v.MaxInlineStepsDuration != nil {
+		n++
+	}
+	if v.InlineStepDeadlineMargin != nil {
+		n++
+	}
+	if v.RunAheadDepth != nil {
+		n++
+	}
+	if v.ReplayTimeout != nil {
+		n++
+	}
+	if v.MaxEvents != nil {
+		n++
+	}
+	if v.MaxDeliveries != nil {
+		n++
+	}
+	if v.DeploymentMismatchMaxRetries != nil {
+		n++
+	}
+	if v.RateWait != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Limits) encodeFields(e *encoder) {
+	if v.MaxInlineSteps != nil {
+		e.text("maxInlineSteps")
+		e.uint(uint64((*v.MaxInlineSteps)))
+	}
+	if v.MaxInlineStepsDuration != nil {
+		e.text("maxInlineStepsDuration")
+		e.int(int64((*v.MaxInlineStepsDuration)))
+	}
+	if v.InlineStepDeadlineMargin != nil {
+		e.text("inlineStepDeadlineMargin")
+		e.int(int64((*v.InlineStepDeadlineMargin)))
+	}
+	if v.RunAheadDepth != nil {
+		e.text("runAheadDepth")
+		e.uint(uint64((*v.RunAheadDepth)))
+	}
+	if v.ReplayTimeout != nil {
+		e.text("replayTimeout")
+		e.int(int64((*v.ReplayTimeout)))
+	}
+	if v.MaxEvents != nil {
+		e.text("maxEvents")
+		e.uint(uint64((*v.MaxEvents)))
+	}
+	if v.MaxDeliveries != nil {
+		e.text("maxDeliveries")
+		e.uint(uint64((*v.MaxDeliveries)))
+	}
+	if v.DeploymentMismatchMaxRetries != nil {
+		e.text("deploymentMismatchMaxRetries")
+		e.uint(uint64((*v.DeploymentMismatchMaxRetries)))
+	}
+	if v.RateWait != nil {
+		e.text("rateWait")
+		e.int(int64((*v.RateWait)))
+	}
+}
+
+func (v *Limits) decodeCBOR(d *decoder) {
+	*v = Limits{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "maxInlineSteps":
+			if d.null() {
+				v.MaxInlineSteps = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxInlineSteps = p0
+			}
+		case "maxInlineStepsDuration":
+			if d.null() {
+				v.MaxInlineStepsDuration = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.MaxInlineStepsDuration = p0
+			}
+		case "inlineStepDeadlineMargin":
+			if d.null() {
+				v.InlineStepDeadlineMargin = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.InlineStepDeadlineMargin = p0
+			}
+		case "runAheadDepth":
+			if d.null() {
+				v.RunAheadDepth = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.RunAheadDepth = p0
+			}
+		case "replayTimeout":
+			if d.null() {
+				v.ReplayTimeout = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.ReplayTimeout = p0
+			}
+		case "maxEvents":
+			if d.null() {
+				v.MaxEvents = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxEvents = p0
+			}
+		case "maxDeliveries":
+			if d.null() {
+				v.MaxDeliveries = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxDeliveries = p0
+			}
+		case "deploymentMismatchMaxRetries":
+			if d.null() {
+				v.DeploymentMismatchMaxRetries = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.DeploymentMismatchMaxRetries = p0
+			}
+		case "rateWait":
+			if d.null() {
+				v.RateWait = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.RateWait = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Limits", key)
+			return
+		}
+	}
+}
+
+func (v *LockAcquiredData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockAcquiredData) fieldCount() int {
+	n := 0
+	if v.Key != nil {
+		n++
+	}
+	if v.Concurrency != nil {
+		n++
+	}
+	if v.LeaseTtlMs != nil {
+		n++
+	}
+	if v.FencingToken != nil {
+		n++
+	}
+	if v.HeldAt != nil {
+		n++
+	}
+	if v.LeaseExpiresAt != nil {
+		n++
+	}
+	if v.CreatedSlot != nil {
+		n++
+	}
+	if v.LockTicks {
+		n++
+	}
+	return n
+}
+
+func (v *LockAcquiredData) encodeFields(e *encoder) {
+	if v.Key != nil {
+		e.text("key")
+		e.text((*v.Key))
+	}
+	if v.Concurrency != nil {
+		e.text("concurrency")
+		e.uint(uint64((*v.Concurrency)))
+	}
+	if v.LeaseTtlMs != nil {
+		e.text("leaseTtlMs")
+		e.uint(uint64((*v.LeaseTtlMs)))
+	}
+	if v.FencingToken != nil {
+		e.text("fencingToken")
+		e.uint(uint64((*v.FencingToken)))
+	}
+	if v.HeldAt != nil {
+		e.text("heldAt")
+		e.int(int64((*v.HeldAt)))
+	}
+	if v.LeaseExpiresAt != nil {
+		e.text("leaseExpiresAt")
+		e.int(int64((*v.LeaseExpiresAt)))
+	}
+	if v.CreatedSlot != nil {
+		e.text("createdSlot")
+		e.uint(uint64((*v.CreatedSlot)))
+	}
+	if v.LockTicks {
+		e.text("lockTicks")
+		e.bool(bool(v.LockTicks))
+	}
+}
+
+func (v *LockAcquiredData) decodeCBOR(d *decoder) {
+	*v = LockAcquiredData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			if d.null() {
+				v.Key = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Key = p0
+			}
+		case "concurrency":
+			if d.null() {
+				v.Concurrency = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Concurrency = p0
+			}
+		case "leaseTtlMs":
+			if d.null() {
+				v.LeaseTtlMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.LeaseTtlMs = p0
+			}
+		case "fencingToken":
+			if d.null() {
+				v.FencingToken = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.FencingToken = p0
+			}
+		case "heldAt":
+			if d.null() {
+				v.HeldAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.HeldAt = p0
+			}
+		case "leaseExpiresAt":
+			if d.null() {
+				v.LeaseExpiresAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.LeaseExpiresAt = p0
+			}
+		case "createdSlot":
+			if d.null() {
+				v.CreatedSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.CreatedSlot = p0
+			}
+		case "lockTicks":
+			v.LockTicks = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockAcquiredData", key)
+			return
+		}
+	}
+}
+
+func (v *LockCallClosed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockCallClosed) fieldCount() int {
+	n := 2
+	if v.FencingToken != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockCallClosed) encodeFields(e *encoder) {
+	e.text("reason")
+	e.text(string(v.Reason))
+	if v.FencingToken != nil {
+		e.text("fencingToken")
+		e.uint(uint64((*v.FencingToken)))
+	}
+	e.text("closedAtMs")
+	e.int(int64(v.ClosedAtMs))
+}
+
+func (v *LockCallClosed) decodeCBOR(d *decoder) {
+	*v = LockCallClosed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "reason":
+			v.Reason = LockClosedReason(d.text())
+		case "fencingToken":
+			if d.null() {
+				v.FencingToken = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.FencingToken = p0
+			}
+		case "closedAtMs":
+			v.ClosedAtMs = int64(d.int64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockCallClosed", key)
+			return
+		}
+	}
+}
+
+func (v *LockCallRecord) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockCallRecord) fieldCount() int {
+	n := 6
+	if v.Closed != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockCallRecord) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("tag")
+	e.text(v.Tag)
+	e.text("key")
+	e.text(v.Key)
+	e.text("concurrency")
+	e.uint(uint64(v.Concurrency))
+	e.text("leaseTtlMs")
+	e.uint(uint64(v.LeaseTtlMs))
+	if v.Closed != nil {
+		e.text("closed")
+		if v.Closed == nil {
+			e.null()
+		} else {
+			v.Closed.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *LockCallRecord) decodeCBOR(d *decoder) {
+	*v = LockCallRecord{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "tag":
+			v.Tag = d.text()
+		case "key":
+			v.Key = d.text()
+		case "concurrency":
+			v.Concurrency = uint64(d.uint64())
+		case "leaseTtlMs":
+			v.LeaseTtlMs = uint64(d.uint64())
+		case "closed":
+			if d.null() {
+				v.Closed = nil
+			} else {
+				p0 := new(LockCallClosed)
+				p0.decodeCBOR(d)
+				v.Closed = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockCallRecord", key)
+			return
+		}
+	}
+}
+
+func (v *LockCreatedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockCreatedData) fieldCount() int {
+	n := 3
+	if v.RetryAt != nil {
+		n++
+	}
+	if v.CreatorMessageID != "" {
+		n++
+	}
+	if v.LockTicks {
+		n++
+	}
+	if v.AllowReservedKey {
+		n++
+	}
+	return n
+}
+
+func (v *LockCreatedData) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("concurrency")
+	e.uint(uint64(v.Concurrency))
+	e.text("leaseTtlMs")
+	e.uint(uint64(v.LeaseTtlMs))
+	if v.RetryAt != nil {
+		e.text("retryAt")
+		e.int(int64((*v.RetryAt)))
+	}
+	if v.CreatorMessageID != "" {
+		e.text("creatorMessageId")
+		e.text(v.CreatorMessageID)
+	}
+	if v.LockTicks {
+		e.text("lockTicks")
+		e.bool(bool(v.LockTicks))
+	}
+	if v.AllowReservedKey {
+		e.text("allowReservedKey")
+		e.bool(bool(v.AllowReservedKey))
+	}
+}
+
+func (v *LockCreatedData) decodeCBOR(d *decoder) {
+	*v = LockCreatedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "concurrency":
+			v.Concurrency = uint64(d.uint64())
+		case "leaseTtlMs":
+			v.LeaseTtlMs = uint64(d.uint64())
+		case "retryAt":
+			if d.null() {
+				v.RetryAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetryAt = p0
+			}
+		case "creatorMessageId":
+			v.CreatorMessageID = d.text()
+		case "lockTicks":
+			v.LockTicks = d.boolean()
+		case "allowReservedKey":
+			v.AllowReservedKey = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockCreatedData", key)
+			return
+		}
+	}
+}
+
+func (v *LockEntry) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockEntry) fieldCount() int {
+	n := 6
+	if v.Seq != nil {
+		n++
+	}
+	if v.FencingToken != nil {
+		n++
+	}
+	if v.GrantedAtMs != nil {
+		n++
+	}
+	if v.HeldAtMs != nil {
+		n++
+	}
+	if v.LeaseExpiresAtMs != nil {
+		n++
+	}
+	if v.RetryAtMs != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockEntry) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("status")
+	e.text(string(v.Status))
+	e.text("concurrency")
+	e.uint(uint64(v.Concurrency))
+	e.text("leaseTtlMs")
+	e.uint(uint64(v.LeaseTtlMs))
+	e.text("wake")
+	if v.Wake == nil {
+		(&LockWake{}).encodeCBOR(e)
+	} else {
+		v.Wake.encodeCBOR(e)
+	}
+	if v.Seq != nil {
+		e.text("seq")
+		e.uint(uint64((*v.Seq)))
+	}
+	if v.FencingToken != nil {
+		e.text("fencingToken")
+		e.uint(uint64((*v.FencingToken)))
+	}
+	if v.GrantedAtMs != nil {
+		e.text("grantedAtMs")
+		e.int(int64((*v.GrantedAtMs)))
+	}
+	if v.HeldAtMs != nil {
+		e.text("heldAtMs")
+		e.int(int64((*v.HeldAtMs)))
+	}
+	if v.LeaseExpiresAtMs != nil {
+		e.text("leaseExpiresAtMs")
+		e.int(int64((*v.LeaseExpiresAtMs)))
+	}
+	if v.RetryAtMs != nil {
+		e.text("retryAtMs")
+		e.int(int64((*v.RetryAtMs)))
+	}
+}
+
+func (v *LockEntry) decodeCBOR(d *decoder) {
+	*v = LockEntry{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "status":
+			v.Status = LockEntryStatus(d.text())
+		case "concurrency":
+			v.Concurrency = uint64(d.uint64())
+		case "leaseTtlMs":
+			v.LeaseTtlMs = uint64(d.uint64())
+		case "wake":
+			if d.null() {
+				v.Wake = nil
+			} else {
+				p0 := new(LockWake)
+				p0.decodeCBOR(d)
+				v.Wake = p0
+			}
+		case "seq":
+			if d.null() {
+				v.Seq = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Seq = p0
+			}
+		case "fencingToken":
+			if d.null() {
+				v.FencingToken = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.FencingToken = p0
+			}
+		case "grantedAtMs":
+			if d.null() {
+				v.GrantedAtMs = nil
+			} else {
+				p0 := new(int64)
+				(*p0) = int64(d.int64())
+				v.GrantedAtMs = p0
+			}
+		case "heldAtMs":
+			if d.null() {
+				v.HeldAtMs = nil
+			} else {
+				p0 := new(int64)
+				(*p0) = int64(d.int64())
+				v.HeldAtMs = p0
+			}
+		case "leaseExpiresAtMs":
+			if d.null() {
+				v.LeaseExpiresAtMs = nil
+			} else {
+				p0 := new(int64)
+				(*p0) = int64(d.int64())
+				v.LeaseExpiresAtMs = p0
+			}
+		case "retryAtMs":
+			if d.null() {
+				v.RetryAtMs = nil
+			} else {
+				p0 := new(int64)
+				(*p0) = int64(d.int64())
+				v.RetryAtMs = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockEntry", key)
+			return
+		}
+	}
+}
+
+func (v *LockFailedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockFailedData) fieldCount() int {
+	n := 1
+	if v.Key != nil {
+		n++
+	}
+	if v.Concurrency != nil {
+		n++
+	}
+	if v.LeaseTtlMs != nil {
+		n++
+	}
+	if v.MaxConcurrency != nil {
+		n++
+	}
+	if v.CreatedSlot != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockFailedData) encodeFields(e *encoder) {
+	if v.Key != nil {
+		e.text("key")
+		e.text((*v.Key))
+	}
+	if v.Concurrency != nil {
+		e.text("concurrency")
+		e.uint(uint64((*v.Concurrency)))
+	}
+	if v.LeaseTtlMs != nil {
+		e.text("leaseTtlMs")
+		e.uint(uint64((*v.LeaseTtlMs)))
+	}
+	e.text("reason")
+	e.text(v.Reason)
+	if v.MaxConcurrency != nil {
+		e.text("maxConcurrency")
+		e.uint(uint64((*v.MaxConcurrency)))
+	}
+	if v.CreatedSlot != nil {
+		e.text("createdSlot")
+		e.uint(uint64((*v.CreatedSlot)))
+	}
+}
+
+func (v *LockFailedData) decodeCBOR(d *decoder) {
+	*v = LockFailedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			if d.null() {
+				v.Key = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Key = p0
+			}
+		case "concurrency":
+			if d.null() {
+				v.Concurrency = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Concurrency = p0
+			}
+		case "leaseTtlMs":
+			if d.null() {
+				v.LeaseTtlMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.LeaseTtlMs = p0
+			}
+		case "reason":
+			v.Reason = d.text()
+		case "maxConcurrency":
+			if d.null() {
+				v.MaxConcurrency = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxConcurrency = p0
+			}
+		case "createdSlot":
+			if d.null() {
+				v.CreatedSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.CreatedSlot = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockFailedData", key)
+			return
+		}
+	}
+}
+
+func (v *LockHandoff) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockHandoff) fieldCount() int {
+	n := 3
+	if v.WorkflowName != nil {
+		n++
+	}
+	if v.DeploymentID != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockHandoff) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("fencingToken")
+	e.uint(uint64(v.FencingToken))
+	if v.WorkflowName != nil {
+		e.text("workflowName")
+		e.text((*v.WorkflowName))
+	}
+	if v.DeploymentID != nil {
+		e.text("deploymentId")
+		e.text((*v.DeploymentID))
+	}
+}
+
+func (v *LockHandoff) decodeCBOR(d *decoder) {
+	*v = LockHandoff{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "fencingToken":
+			v.FencingToken = uint64(d.uint64())
+		case "workflowName":
+			if d.null() {
+				v.WorkflowName = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowName = p0
+			}
+		case "deploymentId":
+			if d.null() {
+				v.DeploymentID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.DeploymentID = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockHandoff", key)
+			return
+		}
+	}
+}
+
+func (v *LockKeyState) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockKeyState) fieldCount() int {
+	n := 2
+	if len(v.Entries) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *LockKeyState) encodeFields(e *encoder) {
+	e.text("lastToken")
+	e.uint(uint64(v.LastToken))
+	e.text("lastSeq")
+	e.uint(uint64(v.LastSeq))
+	if len(v.Entries) != 0 {
+		e.text("entries")
+		e.arrayHeader(len(v.Entries))
+		for i0 := range v.Entries {
+			v.Entries[i0].encodeCBOR(e)
+		}
+	}
+}
+
+func (v *LockKeyState) decodeCBOR(d *decoder) {
+	*v = LockKeyState{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "lastToken":
+			v.LastToken = uint64(d.uint64())
+		case "lastSeq":
+			v.LastSeq = uint64(d.uint64())
+		case "entries":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockEntry, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockEntry{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Entries = list0
+			} else {
+				v.Entries = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockKeyState", key)
+			return
+		}
+	}
+}
+
+func (v *LockReleasedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockReleasedData) fieldCount() int {
+	n := 1
+	if v.AcquiredSlot != nil {
+		n++
+	}
+	if v.Released != nil {
+		n++
+	}
+	if v.LeaseExpired != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockReleasedData) encodeFields(e *encoder) {
+	e.text("fencingToken")
+	e.uint(uint64(v.FencingToken))
+	if v.AcquiredSlot != nil {
+		e.text("acquiredSlot")
+		e.uint(uint64((*v.AcquiredSlot)))
+	}
+	if v.Released != nil {
+		e.text("released")
+		e.bool(bool((*v.Released)))
+	}
+	if v.LeaseExpired != nil {
+		e.text("leaseExpired")
+		e.bool(bool((*v.LeaseExpired)))
+	}
+}
+
+func (v *LockReleasedData) decodeCBOR(d *decoder) {
+	*v = LockReleasedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "fencingToken":
+			v.FencingToken = uint64(d.uint64())
+		case "acquiredSlot":
+			if d.null() {
+				v.AcquiredSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.AcquiredSlot = p0
+			}
+		case "released":
+			if d.null() {
+				v.Released = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.Released = p0
+			}
+		case "leaseExpired":
+			if d.null() {
+				v.LeaseExpired = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.LeaseExpired = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockReleasedData", key)
+			return
+		}
+	}
+}
+
+func (v *LockTickParams) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockTickParams) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LockTickParams) encodeFields(e *encoder) {
+	e.text("id")
+	e.text(v.ID)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+}
+
+func (v *LockTickParams) decodeCBOR(d *decoder) {
+	*v = LockTickParams{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockTickParams", key)
+			return
+		}
+	}
+}
+
+func (v *LockTickPayload) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockTickPayload) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *LockTickPayload) encodeFields(e *encoder) {
+	e.text("__lockTick")
+	e.bool(bool(v.LockTick))
+	e.text("id")
+	e.text(v.ID)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+}
+
+func (v *LockTickPayload) decodeCBOR(d *decoder) {
+	*v = LockTickPayload{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "__lockTick":
+			v.LockTick = Marker(d.boolean())
+		case "id":
+			v.ID = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockTickPayload", key)
+			return
+		}
+	}
+}
+
+func (v *LockTickRecord) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockTickRecord) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LockTickRecord) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("tag")
+	e.text(v.Tag)
+}
+
+func (v *LockTickRecord) decodeCBOR(d *decoder) {
+	*v = LockTickRecord{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "tag":
+			v.Tag = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockTickRecord", key)
+			return
+		}
+	}
+}
+
+func (v *LockTickRef) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockTickRef) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *LockTickRef) encodeFields(e *encoder) {
+	e.text("id")
+	e.text(v.ID)
+	e.text("at")
+	e.int(int64(v.At))
+}
+
+func (v *LockTickRef) decodeCBOR(d *decoder) {
+	*v = LockTickRef{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = d.text()
+		case "at":
+			v.At = Timestamp(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockTickRef", key)
+			return
+		}
+	}
+}
+
+func (v *LockTickResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockTickResult) fieldCount() int {
+	n := 0
+	if len(v.LockHandoffs) != 0 {
+		n++
+	}
+	if v.Next != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockTickResult) encodeFields(e *encoder) {
+	if len(v.LockHandoffs) != 0 {
+		e.text("lockHandoffs")
+		e.arrayHeader(len(v.LockHandoffs))
+		for i0 := range v.LockHandoffs {
+			v.LockHandoffs[i0].encodeCBOR(e)
+		}
+	}
+	if v.Next != nil {
+		e.text("next")
+		if v.Next == nil {
+			e.null()
+		} else {
+			v.Next.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *LockTickResult) decodeCBOR(d *decoder) {
+	*v = LockTickResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "lockHandoffs":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockHandoff, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockHandoff{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.LockHandoffs = list0
+			} else {
+				v.LockHandoffs = nil
+			}
+		case "next":
+			if d.null() {
+				v.Next = nil
+			} else {
+				p0 := new(LockTickRef)
+				p0.decodeCBOR(d)
+				v.Next = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockTickResult", key)
+			return
+		}
+	}
+}
+
+func (v *LockWake) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LockWake) fieldCount() int {
+	n := 0
+	if v.DeploymentID != nil {
+		n++
+	}
+	if v.WorkflowName != nil {
+		n++
+	}
+	return n
+}
+
+func (v *LockWake) encodeFields(e *encoder) {
+	if v.DeploymentID != nil {
+		e.text("deploymentId")
+		e.text((*v.DeploymentID))
+	}
+	if v.WorkflowName != nil {
+		e.text("workflowName")
+		e.text((*v.WorkflowName))
+	}
+}
+
+func (v *LockWake) decodeCBOR(d *decoder) {
+	*v = LockWake{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "deploymentId":
+			if d.null() {
+				v.DeploymentID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.DeploymentID = p0
+			}
+		case "workflowName":
+			if d.null() {
+				v.WorkflowName = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowName = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LockWake", key)
+			return
+		}
+	}
+}
+
+func (v *NewEvent) encodeCBOR(e *encoder) {
+	e.indefiniteMap()
+	v.encodeFields(e)
+	e.brk()
+}
+
+func (v *NewEvent) fieldCount() int {
+	n := 2
+	if len(v.Data) != 0 {
+		n++
+	}
+	if v.CorrelationID != "" {
+		n++
+	}
+	if v.OccurredAt != nil {
+		n++
+	}
+	if v.ConsumedThrough != nil {
+		n++
+	}
+	return n
+}
+
+func (v *NewEvent) encodeFields(e *encoder) {
+	e.text("eventType")
+	e.text(v.EventType)
+	if len(v.Data) != 0 {
+		e.text("data")
+		e.raw(v.Data)
+	}
+	if v.CorrelationID != "" {
+		e.text("correlationId")
+		e.text(v.CorrelationID)
+	}
+	if v.OccurredAt != nil {
+		e.text("occurredAt")
+		e.int(int64((*v.OccurredAt)))
+	}
+	if v.ConsumedThrough != nil {
+		e.text("consumedThrough")
+		e.uint(uint64((*v.ConsumedThrough)))
+	}
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+}
+
+func (v *NewEvent) decodeCBOR(d *decoder) {
+	*v = NewEvent{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "eventType":
+			v.EventType = d.text()
+		case "data":
+			v.Data = d.raw()
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "occurredAt":
+			if d.null() {
+				v.OccurredAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.OccurredAt = p0
+			}
+		case "consumedThrough":
+			if d.null() {
+				v.ConsumedThrough = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.ConsumedThrough = p0
+			}
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("NewEvent", key)
+			return
+		}
+	}
+}
+
+func (u *Next) encodeCBOR(e *encoder) {
+	switch {
+	case u.Effects != nil:
+		e.mapHeader(1 + u.Effects.fieldCount())
+		e.text("type")
+		e.text("effects")
+		u.Effects.encodeFields(e)
+	case u.Activate != nil:
+		e.mapHeader(1 + u.Activate.fieldCount())
+		e.text("type")
+		e.text("activate")
+		u.Activate.encodeFields(e)
+	case u.AwaitSteps != nil:
+		e.mapHeader(1 + u.AwaitSteps.fieldCount())
+		e.text("type")
+		e.text("awaitSteps")
+		u.AwaitSteps.encodeFields(e)
+	case u.Wait != nil:
+		e.mapHeader(1 + u.Wait.fieldCount())
+		e.text("type")
+		e.text("wait")
+		u.Wait.encodeFields(e)
+	case u.Done != nil:
+		e.mapHeader(1 + u.Done.fieldCount())
+		e.text("type")
+		e.text("done")
+		u.Done.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Next"))
+	}
+}
+
+func (u *Next) decodeCBOR(d *decoder) {
+	*u = Next{}
+	switch tag := d.tag("type"); tag {
+	case "effects":
+		u.Effects = new(NextEffects)
+		u.Effects.decodeCBOR(d)
+	case "activate":
+		u.Activate = new(Activation)
+		u.Activate.decodeCBOR(d)
+	case "awaitSteps":
+		u.AwaitSteps = new(NextAwaitSteps)
+		u.AwaitSteps.decodeCBOR(d)
+	case "wait":
+		u.Wait = new(NextWait)
+		u.Wait.decodeCBOR(d)
+	case "done":
+		u.Done = new(NextDone)
+		u.Done.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Next", tag))
+		}
+	}
+}
+
+func (v *NextEffects) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *NextEffects) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *NextEffects) encodeFields(e *encoder) {
+	e.text("effects")
+	e.arrayHeader(len(v.Effects))
+	for i0 := range v.Effects {
+		v.Effects[i0].encodeCBOR(e)
+	}
+}
+
+func (v *NextEffects) decodeCBOR(d *decoder) {
+	*v = NextEffects{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "effects":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Effect, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Effect{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Effects = list0
+			} else {
+				v.Effects = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("NextEffects", key)
+			return
+		}
+	}
+}
+
+func (v *NextAwaitSteps) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *NextAwaitSteps) fieldCount() int {
+	n := 1
+	if v.Until != nil {
+		n++
+	}
+	return n
+}
+
+func (v *NextAwaitSteps) encodeFields(e *encoder) {
+	e.text("start")
+	e.arrayHeader(len(v.Start))
+	for i0 := range v.Start {
+		v.Start[i0].encodeCBOR(e)
+	}
+	if v.Until != nil {
+		e.text("until")
+		e.int(int64((*v.Until)))
+	}
+}
+
+func (v *NextAwaitSteps) decodeCBOR(d *decoder) {
+	*v = NextAwaitSteps{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "start":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]StepInvocation, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, StepInvocation{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Start = list0
+			} else {
+				v.Start = nil
+			}
+		case "until":
+			if d.null() {
+				v.Until = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.Until = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("NextAwaitSteps", key)
+			return
+		}
+	}
+}
+
+func (v *NextWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *NextWait) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *NextWait) encodeFields(e *encoder) {
+	e.text("until")
+	e.int(int64(v.Until))
+}
+
+func (v *NextWait) decodeCBOR(d *decoder) {
+	*v = NextWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "until":
+			v.Until = Timestamp(d.millis())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("NextWait", key)
+			return
+		}
+	}
+}
+
+func (v *NextDone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *NextDone) fieldCount() int {
+	n := 1
+	if v.NotifyParent != nil {
+		n++
+	}
+	if v.Refusal != nil {
+		n++
+	}
+	return n
+}
+
+func (v *NextDone) encodeFields(e *encoder) {
+	e.text("outcome")
+	v.Outcome.encodeCBOR(e)
+	if v.NotifyParent != nil {
+		e.text("notifyParent")
+		if v.NotifyParent == nil {
+			e.null()
+		} else {
+			v.NotifyParent.encodeCBOR(e)
+		}
+	}
+	if v.Refusal != nil {
+		e.text("refusal")
+		e.text((*v.Refusal))
+	}
+}
+
+func (v *NextDone) decodeCBOR(d *decoder) {
+	*v = NextDone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "outcome":
+			v.Outcome.decodeCBOR(d)
+		case "notifyParent":
+			if d.null() {
+				v.NotifyParent = nil
+			} else {
+				p0 := new(ParentNotice)
+				p0.decodeCBOR(d)
+				v.NotifyParent = p0
+			}
+		case "refusal":
+			if d.null() {
+				v.Refusal = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Refusal = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("NextDone", key)
+			return
+		}
+	}
+}
+
+func (v *PageInfo) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PageInfo) fieldCount() int {
+	n := 5
+	return n
+}
+
+func (v *PageInfo) encodeFields(e *encoder) {
+	e.text("currentLookbackDays")
+	e.float(float64(v.CurrentLookbackDays))
+	e.text("maxLookbackDays")
+	e.float(float64(v.MaxLookbackDays))
+	e.text("currentWindowStart")
+	e.int(int64(v.CurrentWindowStart))
+	e.text("maxWindowStart")
+	e.int(int64(v.MaxWindowStart))
+	e.text("upgradeAvailable")
+	e.bool(bool(v.UpgradeAvailable))
+}
+
+func (v *PageInfo) decodeCBOR(d *decoder) {
+	*v = PageInfo{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "currentLookbackDays":
+			v.CurrentLookbackDays = float64(d.float())
+		case "maxLookbackDays":
+			v.MaxLookbackDays = float64(d.float())
+		case "currentWindowStart":
+			v.CurrentWindowStart = Timestamp(d.millis())
+		case "maxWindowStart":
+			v.MaxWindowStart = Timestamp(d.millis())
+		case "upgradeAvailable":
+			v.UpgradeAvailable = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PageInfo", key)
+			return
+		}
+	}
+}
+
+func (v *Pagination) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Pagination) fieldCount() int {
+	n := 0
+	if v.Cursor != nil {
+		n++
+	}
+	if v.Limit != nil {
+		n++
+	}
+	if v.SortOrder != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Pagination) encodeFields(e *encoder) {
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	if v.Limit != nil {
+		e.text("limit")
+		e.uint(uint64((*v.Limit)))
+	}
+	if v.SortOrder != nil {
+		e.text("sortOrder")
+		e.text(string((*v.SortOrder)))
+	}
+}
+
+func (v *Pagination) decodeCBOR(d *decoder) {
+	*v = Pagination{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "limit":
+			if d.null() {
+				v.Limit = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.Limit = p0
+			}
+		case "sortOrder":
+			if d.null() {
+				v.SortOrder = nil
+			} else {
+				p0 := new(SortOrder)
+				(*p0) = SortOrder(d.text())
+				v.SortOrder = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Pagination", key)
+			return
+		}
+	}
+}
+
+func (v *ParentNotice) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ParentNotice) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *ParentNotice) encodeFields(e *encoder) {
+	e.text("parentRunId")
+	e.text(string(v.ParentRunID))
+	e.text("token")
+	e.text(v.Token)
+	e.text("payload")
+	e.bytes(v.Payload)
+}
+
+func (v *ParentNotice) decodeCBOR(d *decoder) {
+	*v = ParentNotice{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "parentRunId":
+			v.ParentRunID = RunID(d.text())
+		case "token":
+			v.Token = d.text()
+		case "payload":
+			v.Payload = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ParentNotice", key)
+			return
+		}
+	}
+}
+
+func (v *QueueBatchInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *QueueBatchInput) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *QueueBatchInput) encodeFields(e *encoder) {
+	e.text("queueName")
+	e.text(v.QueueName)
+	e.text("items")
+	e.arrayHeader(len(v.Items))
+	for i0 := range v.Items {
+		v.Items[i0].encodeCBOR(e)
+	}
+}
+
+func (v *QueueBatchInput) decodeCBOR(d *decoder) {
+	*v = QueueBatchInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "queueName":
+			v.QueueName = d.text()
+		case "items":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]QueueBatchItem, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, QueueBatchItem{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Items = list0
+			} else {
+				v.Items = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("QueueBatchInput", key)
+			return
+		}
+	}
+}
+
+func (v *QueueBatchItem) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *QueueBatchItem) fieldCount() int {
+	n := 1
+	if v.Opts != nil {
+		n++
+	}
+	return n
+}
+
+func (v *QueueBatchItem) encodeFields(e *encoder) {
+	e.text("message")
+	e.any(v.Message)
+	if v.Opts != nil {
+		e.text("opts")
+		if v.Opts == nil {
+			(&QueueOptions{}).encodeCBOR(e)
+		} else {
+			v.Opts.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *QueueBatchItem) decodeCBOR(d *decoder) {
+	*v = QueueBatchItem{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "message":
+			v.Message = d.any()
+		case "opts":
+			if d.null() {
+				v.Opts = nil
+			} else {
+				p0 := new(QueueOptions)
+				p0.decodeCBOR(d)
+				v.Opts = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("QueueBatchItem", key)
+			return
+		}
+	}
+}
+
+func (v *QueueInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *QueueInput) fieldCount() int {
+	n := 2
+	if v.Opts != nil {
+		n++
+	}
+	return n
+}
+
+func (v *QueueInput) encodeFields(e *encoder) {
+	e.text("queueName")
+	e.text(v.QueueName)
+	e.text("message")
+	e.any(v.Message)
+	if v.Opts != nil {
+		e.text("opts")
+		if v.Opts == nil {
+			(&QueueOptions{}).encodeCBOR(e)
+		} else {
+			v.Opts.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *QueueInput) decodeCBOR(d *decoder) {
+	*v = QueueInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "queueName":
+			v.QueueName = d.text()
+		case "message":
+			v.Message = d.any()
+		case "opts":
+			if d.null() {
+				v.Opts = nil
+			} else {
+				p0 := new(QueueOptions)
+				p0.decodeCBOR(d)
+				v.Opts = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("QueueInput", key)
+			return
+		}
+	}
+}
+
+func (v *QueueMeta) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *QueueMeta) fieldCount() int {
+	n := 3
+	if v.DeliveryCount != 0 {
+		n++
+	}
+	if v.CreatedAt != nil {
+		n++
+	}
+	if v.DeploymentID != "" {
+		n++
+	}
+	return n
+}
+
+func (v *QueueMeta) encodeFields(e *encoder) {
+	e.text("queueName")
+	e.text(v.QueueName)
+	e.text("messageId")
+	e.text(v.MessageID)
+	e.text("attempt")
+	e.uint(uint64(v.Attempt))
+	if v.DeliveryCount != 0 {
+		e.text("deliveryCount")
+		e.uint(uint64(v.DeliveryCount))
+	}
+	if v.CreatedAt != nil {
+		e.text("createdAt")
+		e.int(int64((*v.CreatedAt)))
+	}
+	if v.DeploymentID != "" {
+		e.text("deploymentId")
+		e.text(v.DeploymentID)
+	}
+}
+
+func (v *QueueMeta) decodeCBOR(d *decoder) {
+	*v = QueueMeta{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "queueName":
+			v.QueueName = d.text()
+		case "messageId":
+			v.MessageID = d.text()
+		case "attempt":
+			v.Attempt = uint32(d.uint32())
+		case "deliveryCount":
+			v.DeliveryCount = uint32(d.uint32())
+		case "createdAt":
+			if d.null() {
+				v.CreatedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.CreatedAt = p0
+			}
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("QueueMeta", key)
+			return
+		}
+	}
+}
+
+func (v *QueueOptions) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *QueueOptions) fieldCount() int {
+	n := 0
+	if v.DeploymentID != "" {
+		n++
+	}
+	if v.IdempotencyKey != "" {
+		n++
+	}
+	if v.DelaySeconds != nil {
+		n++
+	}
+	if v.RetentionSeconds != nil {
+		n++
+	}
+	if v.SpecVersion != nil {
+		n++
+	}
+	return n
+}
+
+func (v *QueueOptions) encodeFields(e *encoder) {
+	if v.DeploymentID != "" {
+		e.text("deploymentId")
+		e.text(v.DeploymentID)
+	}
+	if v.IdempotencyKey != "" {
+		e.text("idempotencyKey")
+		e.text(v.IdempotencyKey)
+	}
+	if v.DelaySeconds != nil {
+		e.text("delaySeconds")
+		e.float(float64((*v.DelaySeconds)))
+	}
+	if v.RetentionSeconds != nil {
+		e.text("retentionSeconds")
+		e.float(float64((*v.RetentionSeconds)))
+	}
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+}
+
+func (v *QueueOptions) decodeCBOR(d *decoder) {
+	*v = QueueOptions{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "idempotencyKey":
+			v.IdempotencyKey = d.text()
+		case "delaySeconds":
+			if d.null() {
+				v.DelaySeconds = nil
+			} else {
+				p0 := new(float64)
+				(*p0) = float64(d.float())
+				v.DelaySeconds = p0
+			}
+		case "retentionSeconds":
+			if d.null() {
+				v.RetentionSeconds = nil
+			} else {
+				p0 := new(float64)
+				(*p0) = float64(d.float())
+				v.RetentionSeconds = p0
+			}
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("QueueOptions", key)
+			return
+		}
+	}
+}
+
+func (v *QueueResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *QueueResult) fieldCount() int {
+	n := 0
+	if v.MessageID != "" {
+		n++
+	}
+	return n
+}
+
+func (v *QueueResult) encodeFields(e *encoder) {
+	if v.MessageID != "" {
+		e.text("messageId")
+		e.text(v.MessageID)
+	}
+}
+
+func (v *QueueResult) decodeCBOR(d *decoder) {
+	*v = QueueResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "messageId":
+			v.MessageID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("QueueResult", key)
+			return
+		}
+	}
+}
+
+func (v *RateAcquiredData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RateAcquiredData) fieldCount() int {
+	n := 0
+	if v.Key != nil {
+		n++
+	}
+	if v.Limit != nil {
+		n++
+	}
+	if v.PeriodMs != nil {
+		n++
+	}
+	if v.ExpiresAt != nil {
+		n++
+	}
+	if v.Burst != nil {
+		n++
+	}
+	if v.AcquireAt != nil {
+		n++
+	}
+	if v.CreatedSlot != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RateAcquiredData) encodeFields(e *encoder) {
+	if v.Key != nil {
+		e.text("key")
+		e.text((*v.Key))
+	}
+	if v.Limit != nil {
+		e.text("limit")
+		e.uint(uint64((*v.Limit)))
+	}
+	if v.PeriodMs != nil {
+		e.text("periodMs")
+		e.uint(uint64((*v.PeriodMs)))
+	}
+	if v.ExpiresAt != nil {
+		e.text("expiresAt")
+		e.int(int64((*v.ExpiresAt)))
+	}
+	if v.Burst != nil {
+		e.text("burst")
+		e.uint(uint64((*v.Burst)))
+	}
+	if v.AcquireAt != nil {
+		e.text("acquireAt")
+		e.int(int64((*v.AcquireAt)))
+	}
+	if v.CreatedSlot != nil {
+		e.text("createdSlot")
+		e.uint(uint64((*v.CreatedSlot)))
+	}
+}
+
+func (v *RateAcquiredData) decodeCBOR(d *decoder) {
+	*v = RateAcquiredData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			if d.null() {
+				v.Key = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Key = p0
+			}
+		case "limit":
+			if d.null() {
+				v.Limit = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Limit = p0
+			}
+		case "periodMs":
+			if d.null() {
+				v.PeriodMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.PeriodMs = p0
+			}
+		case "expiresAt":
+			if d.null() {
+				v.ExpiresAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ExpiresAt = p0
+			}
+		case "burst":
+			if d.null() {
+				v.Burst = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Burst = p0
+			}
+		case "acquireAt":
+			if d.null() {
+				v.AcquireAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.AcquireAt = p0
+			}
+		case "createdSlot":
+			if d.null() {
+				v.CreatedSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.CreatedSlot = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RateAcquiredData", key)
+			return
+		}
+	}
+}
+
+func (v *RateCreatedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RateCreatedData) fieldCount() int {
+	n := 4
+	if v.Burst != nil {
+		n++
+	}
+	if v.AcquireAt != nil {
+		n++
+	}
+	if v.CreatorMessageID != "" {
+		n++
+	}
+	if v.LateWakes != nil {
+		n++
+	}
+	if v.AllowReservedKey {
+		n++
+	}
+	return n
+}
+
+func (v *RateCreatedData) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("limit")
+	e.uint(uint64(v.Limit))
+	e.text("periodMs")
+	e.uint(uint64(v.PeriodMs))
+	e.text("expiresAt")
+	e.int(int64(v.ExpiresAt))
+	if v.Burst != nil {
+		e.text("burst")
+		e.uint(uint64((*v.Burst)))
+	}
+	if v.AcquireAt != nil {
+		e.text("acquireAt")
+		e.int(int64((*v.AcquireAt)))
+	}
+	if v.CreatorMessageID != "" {
+		e.text("creatorMessageId")
+		e.text(v.CreatorMessageID)
+	}
+	if v.LateWakes != nil {
+		e.text("lateWakes")
+		e.uint(uint64((*v.LateWakes)))
+	}
+	if v.AllowReservedKey {
+		e.text("allowReservedKey")
+		e.bool(bool(v.AllowReservedKey))
+	}
+}
+
+func (v *RateCreatedData) decodeCBOR(d *decoder) {
+	*v = RateCreatedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "limit":
+			v.Limit = uint64(d.uint64())
+		case "periodMs":
+			v.PeriodMs = uint64(d.uint64())
+		case "expiresAt":
+			v.ExpiresAt = Timestamp(d.millis())
+		case "burst":
+			if d.null() {
+				v.Burst = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Burst = p0
+			}
+		case "acquireAt":
+			if d.null() {
+				v.AcquireAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.AcquireAt = p0
+			}
+		case "creatorMessageId":
+			v.CreatorMessageID = d.text()
+		case "lateWakes":
+			if d.null() {
+				v.LateWakes = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.LateWakes = p0
+			}
+		case "allowReservedKey":
+			v.AllowReservedKey = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RateCreatedData", key)
+			return
+		}
+	}
+}
+
+func (v *RateFailedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RateFailedData) fieldCount() int {
+	n := 4
+	if v.ExpiresAt != nil {
+		n++
+	}
+	if v.Burst != nil {
+		n++
+	}
+	if v.AcquireAt != nil {
+		n++
+	}
+	if v.LateWakes != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RateFailedData) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("limit")
+	e.uint(uint64(v.Limit))
+	e.text("periodMs")
+	e.uint(uint64(v.PeriodMs))
+	if v.ExpiresAt != nil {
+		e.text("expiresAt")
+		e.int(int64((*v.ExpiresAt)))
+	}
+	if v.Burst != nil {
+		e.text("burst")
+		e.uint(uint64((*v.Burst)))
+	}
+	e.text("reason")
+	e.text(v.Reason)
+	if v.AcquireAt != nil {
+		e.text("acquireAt")
+		e.int(int64((*v.AcquireAt)))
+	}
+	if v.LateWakes != nil {
+		e.text("lateWakes")
+		e.uint(uint64((*v.LateWakes)))
+	}
+}
+
+func (v *RateFailedData) decodeCBOR(d *decoder) {
+	*v = RateFailedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "limit":
+			v.Limit = uint64(d.uint64())
+		case "periodMs":
+			v.PeriodMs = uint64(d.uint64())
+		case "expiresAt":
+			if d.null() {
+				v.ExpiresAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ExpiresAt = p0
+			}
+		case "burst":
+			if d.null() {
+				v.Burst = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Burst = p0
+			}
+		case "reason":
+			v.Reason = d.text()
+		case "acquireAt":
+			if d.null() {
+				v.AcquireAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.AcquireAt = p0
+			}
+		case "lateWakes":
+			if d.null() {
+				v.LateWakes = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.LateWakes = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RateFailedData", key)
+			return
+		}
+	}
+}
+
+func (v *RateKeyState) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RateKeyState) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RateKeyState) encodeFields(e *encoder) {
+	e.text("tatUs")
+	e.int(int64(v.TatUs))
+}
+
+func (v *RateKeyState) decodeCBOR(d *decoder) {
+	*v = RateKeyState{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "tatUs":
+			v.TatUs = int64(d.int64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RateKeyState", key)
+			return
+		}
+	}
+}
+
+func (v *RegisteredStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RegisteredStep) fieldCount() int {
+	n := 1
+	if v.MaxRetries != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RegisteredStep) encodeFields(e *encoder) {
+	e.text("name")
+	e.text(v.Name)
+	if v.MaxRetries != nil {
+		e.text("maxRetries")
+		e.uint(uint64((*v.MaxRetries)))
+	}
+}
+
+func (v *RegisteredStep) decodeCBOR(d *decoder) {
+	*v = RegisteredStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "name":
+			v.Name = d.text()
+		case "maxRetries":
+			if d.null() {
+				v.MaxRetries = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxRetries = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RegisteredStep", key)
+			return
+		}
+	}
+}
+
+func (v *Registry) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Registry) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *Registry) encodeFields(e *encoder) {
+	e.text("workflows")
+	e.arrayHeader(len(v.Workflows))
+	for _, item := range v.Workflows {
+		e.text(item)
+	}
+	e.text("steps")
+	e.arrayHeader(len(v.Steps))
+	for i0 := range v.Steps {
+		v.Steps[i0].encodeCBOR(e)
+	}
+}
+
+func (v *Registry) decodeCBOR(d *decoder) {
+	*v = Registry{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "workflows":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.Workflows = list0
+			} else {
+				v.Workflows = nil
+			}
+		case "steps":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RegisteredStep, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RegisteredStep{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Steps = list0
+			} else {
+				v.Steps = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Registry", key)
+			return
+		}
+	}
+}
+
+func (v *ReplayDivergence) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ReplayDivergence) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *ReplayDivergence) encodeFields(e *encoder) {
+	e.text("eventId")
+	e.text(v.EventID)
+	e.text("count")
+	e.uint(uint64(v.Count))
+}
+
+func (v *ReplayDivergence) decodeCBOR(d *decoder) {
+	*v = ReplayDivergence{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "eventId":
+			v.EventID = d.text()
+		case "count":
+			v.Count = uint32(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ReplayDivergence", key)
+			return
+		}
+	}
+}
+
+func (u *ResultEncodedValueOrEncodedValue) encodeCBOR(e *encoder) {
+	switch {
+	case u.Ok != nil:
+		e.mapHeader(1)
+		e.text("ok")
+		if u.Ok == nil {
+			e.null()
+		} else {
+			e.bytes((*u.Ok))
+		}
+	case u.Err != nil:
+		e.mapHeader(1)
+		e.text("err")
+		if u.Err == nil {
+			e.null()
+		} else {
+			e.bytes((*u.Err))
+		}
+	default:
+		e.fail(errNoVariant("ResultEncodedValueOrEncodedValue"))
+	}
+}
+
+func (u *ResultEncodedValueOrEncodedValue) decodeCBOR(d *decoder) {
+	*u = ResultEncodedValueOrEncodedValue{}
+	if d.peek()>>5 == majorText {
+		switch unit := d.text(); unit {
+		default:
+			if d.err == nil {
+				d.fail(errUnknownVariant("ResultEncodedValueOrEncodedValue", unit))
+			}
+		}
+		return
+	}
+	n, ok := d.mapHeader()
+	if !ok {
+		if d.err == nil {
+			d.fail(errNoVariant("ResultEncodedValueOrEncodedValue"))
+		}
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "ok":
+			if d.null() {
+				u.Ok = nil
+			} else {
+				p0 := new(EncodedValue)
+				(*p0) = d.bytes()
+				u.Ok = p0
+			}
+		case "err":
+			if d.null() {
+				u.Err = nil
+			} else {
+				p0 := new(EncodedValue)
+				(*p0) = d.bytes()
+				u.Err = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ResultEncodedValueOrEncodedValue", key)
+			return
+		}
+	}
+}
+
+func (u *ResultEventResultOrWorldError) encodeCBOR(e *encoder) {
+	switch {
+	case u.Ok != nil:
+		e.mapHeader(1)
+		e.text("ok")
+		if u.Ok == nil {
+			(&EventResult{}).encodeCBOR(e)
+		} else {
+			u.Ok.encodeCBOR(e)
+		}
+	case u.Err != nil:
+		e.mapHeader(1)
+		e.text("err")
+		if u.Err == nil {
+			(&WorldError{}).encodeCBOR(e)
+		} else {
+			u.Err.encodeCBOR(e)
+		}
+	default:
+		e.fail(errNoVariant("ResultEventResultOrWorldError"))
+	}
+}
+
+func (u *ResultEventResultOrWorldError) decodeCBOR(d *decoder) {
+	*u = ResultEventResultOrWorldError{}
+	if d.peek()>>5 == majorText {
+		switch unit := d.text(); unit {
+		default:
+			if d.err == nil {
+				d.fail(errUnknownVariant("ResultEventResultOrWorldError", unit))
+			}
+		}
+		return
+	}
+	n, ok := d.mapHeader()
+	if !ok {
+		if d.err == nil {
+			d.fail(errNoVariant("ResultEventResultOrWorldError"))
+		}
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "ok":
+			if d.null() {
+				u.Ok = nil
+			} else {
+				p0 := new(EventResult)
+				p0.decodeCBOR(d)
+				u.Ok = p0
+			}
+		case "err":
+			if d.null() {
+				u.Err = nil
+			} else {
+				p0 := new(WorldError)
+				p0.decodeCBOR(d)
+				u.Err = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ResultEventResultOrWorldError", key)
+			return
+		}
+	}
+}
+
+func (u *ResultQueueResultOrWorldError) encodeCBOR(e *encoder) {
+	switch {
+	case u.Ok != nil:
+		e.mapHeader(1)
+		e.text("ok")
+		if u.Ok == nil {
+			(&QueueResult{}).encodeCBOR(e)
+		} else {
+			u.Ok.encodeCBOR(e)
+		}
+	case u.Err != nil:
+		e.mapHeader(1)
+		e.text("err")
+		if u.Err == nil {
+			(&WorldError{}).encodeCBOR(e)
+		} else {
+			u.Err.encodeCBOR(e)
+		}
+	default:
+		e.fail(errNoVariant("ResultQueueResultOrWorldError"))
+	}
+}
+
+func (u *ResultQueueResultOrWorldError) decodeCBOR(d *decoder) {
+	*u = ResultQueueResultOrWorldError{}
+	if d.peek()>>5 == majorText {
+		switch unit := d.text(); unit {
+		default:
+			if d.err == nil {
+				d.fail(errUnknownVariant("ResultQueueResultOrWorldError", unit))
+			}
+		}
+		return
+	}
+	n, ok := d.mapHeader()
+	if !ok {
+		if d.err == nil {
+			d.fail(errNoVariant("ResultQueueResultOrWorldError"))
+		}
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "ok":
+			if d.null() {
+				u.Ok = nil
+			} else {
+				p0 := new(QueueResult)
+				p0.decodeCBOR(d)
+				u.Ok = p0
+			}
+		case "err":
+			if d.null() {
+				u.Err = nil
+			} else {
+				p0 := new(WorldError)
+				p0.decodeCBOR(d)
+				u.Err = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ResultQueueResultOrWorldError", key)
+			return
+		}
+	}
+}
+
+func (u *ResultWorldResultOrWorldError) encodeCBOR(e *encoder) {
+	switch {
+	case u.Ok != nil:
+		e.mapHeader(1)
+		e.text("ok")
+		if u.Ok == nil {
+			(&WorldResult{}).encodeCBOR(e)
+		} else {
+			u.Ok.encodeCBOR(e)
+		}
+	case u.Err != nil:
+		e.mapHeader(1)
+		e.text("err")
+		if u.Err == nil {
+			(&WorldError{}).encodeCBOR(e)
+		} else {
+			u.Err.encodeCBOR(e)
+		}
+	default:
+		e.fail(errNoVariant("ResultWorldResultOrWorldError"))
+	}
+}
+
+func (u *ResultWorldResultOrWorldError) decodeCBOR(d *decoder) {
+	*u = ResultWorldResultOrWorldError{}
+	if d.peek()>>5 == majorText {
+		switch unit := d.text(); unit {
+		default:
+			if d.err == nil {
+				d.fail(errUnknownVariant("ResultWorldResultOrWorldError", unit))
+			}
+		}
+		return
+	}
+	n, ok := d.mapHeader()
+	if !ok {
+		if d.err == nil {
+			d.fail(errNoVariant("ResultWorldResultOrWorldError"))
+		}
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "ok":
+			if d.null() {
+				u.Ok = nil
+			} else {
+				p0 := new(WorldResult)
+				p0.decodeCBOR(d)
+				u.Ok = p0
+			}
+		case "err":
+			if d.null() {
+				u.Err = nil
+			} else {
+				p0 := new(WorldError)
+				p0.decodeCBOR(d)
+				u.Err = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ResultWorldResultOrWorldError", key)
+			return
+		}
+	}
+}
+
+func (v *RulesAnswer) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesAnswer) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesAnswer) encodeFields(e *encoder) {
+	e.text("answers")
+	e.arrayHeader(len(v.Answers))
+	for i0 := range v.Answers {
+		v.Answers[i0].encodeCBOR(e)
+	}
+}
+
+func (v *RulesAnswer) decodeCBOR(d *decoder) {
+	*v = RulesAnswer{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "answers":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesRecord, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesRecord{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Answers = list0
+			} else {
+				v.Answers = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesAnswer", key)
+			return
+		}
+	}
+}
+
+func (u *RulesCall) encodeCBOR(e *encoder) {
+	switch {
+	case u.EventsCreate != nil:
+		e.mapHeader(1 + u.EventsCreate.fieldCount())
+		e.text("method")
+		e.text("events.create")
+		u.EventsCreate.encodeFields(e)
+	case u.EventsCreateBatch != nil:
+		e.mapHeader(1 + u.EventsCreateBatch.fieldCount())
+		e.text("method")
+		e.text("events.createBatch")
+		u.EventsCreateBatch.encodeFields(e)
+	case u.LocksTick != nil:
+		e.mapHeader(1 + u.LocksTick.fieldCount())
+		e.text("method")
+		e.text("locks.tick")
+		u.LocksTick.encodeFields(e)
+	case u.RunsReclaim != nil:
+		e.mapHeader(1 + u.RunsReclaim.fieldCount())
+		e.text("method")
+		e.text("runs.reclaim")
+		u.RunsReclaim.encodeFields(e)
+	case u.RunsDeleteData != nil:
+		e.mapHeader(1 + u.RunsDeleteData.fieldCount())
+		e.text("method")
+		e.text("runs.deleteData")
+		u.RunsDeleteData.encodeFields(e)
+	case u.RunsExpire != nil:
+		e.mapHeader(1 + u.RunsExpire.fieldCount())
+		e.text("method")
+		e.text("runs.expire")
+		u.RunsExpire.encodeFields(e)
+	default:
+		e.fail(errNoVariant("RulesCall"))
+	}
+}
+
+func (u *RulesCall) decodeCBOR(d *decoder) {
+	*u = RulesCall{}
+	switch tag := d.tag("method"); tag {
+	case "events.create":
+		u.EventsCreate = new(RulesCallEventsCreate)
+		u.EventsCreate.decodeCBOR(d)
+	case "events.createBatch":
+		u.EventsCreateBatch = new(RulesCallEventsCreateBatch)
+		u.EventsCreateBatch.decodeCBOR(d)
+	case "locks.tick":
+		u.LocksTick = new(RulesCallLocksTick)
+		u.LocksTick.decodeCBOR(d)
+	case "runs.reclaim":
+		u.RunsReclaim = new(RulesCallRunsReclaim)
+		u.RunsReclaim.decodeCBOR(d)
+	case "runs.deleteData":
+		u.RunsDeleteData = new(RulesCallRunsDeleteData)
+		u.RunsDeleteData.decodeCBOR(d)
+	case "runs.expire":
+		u.RunsExpire = new(RulesCallRunsExpire)
+		u.RunsExpire.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("RulesCall", tag))
+		}
+	}
+}
+
+func (v *RulesCallEventsCreate) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesCallEventsCreate) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesCallEventsCreate) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *RulesCallEventsCreate) decodeCBOR(d *decoder) {
+	*v = RulesCallEventsCreate{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesCallEventsCreate", key)
+			return
+		}
+	}
+}
+
+func (v *RulesCallEventsCreateBatch) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesCallEventsCreateBatch) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesCallEventsCreateBatch) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *RulesCallEventsCreateBatch) decodeCBOR(d *decoder) {
+	*v = RulesCallEventsCreateBatch{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesCallEventsCreateBatch", key)
+			return
+		}
+	}
+}
+
+func (v *RulesCallLocksTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesCallLocksTick) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesCallLocksTick) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *RulesCallLocksTick) decodeCBOR(d *decoder) {
+	*v = RulesCallLocksTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesCallLocksTick", key)
+			return
+		}
+	}
+}
+
+func (v *RulesCallRunsReclaim) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesCallRunsReclaim) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesCallRunsReclaim) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *RulesCallRunsReclaim) decodeCBOR(d *decoder) {
+	*v = RulesCallRunsReclaim{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesCallRunsReclaim", key)
+			return
+		}
+	}
+}
+
+func (v *RulesCallRunsDeleteData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesCallRunsDeleteData) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesCallRunsDeleteData) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *RulesCallRunsDeleteData) decodeCBOR(d *decoder) {
+	*v = RulesCallRunsDeleteData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesCallRunsDeleteData", key)
+			return
+		}
+	}
+}
+
+func (v *RulesCallRunsExpire) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesCallRunsExpire) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesCallRunsExpire) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *RulesCallRunsExpire) decodeCBOR(d *decoder) {
+	*v = RulesCallRunsExpire{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesCallRunsExpire", key)
+			return
+		}
+	}
+}
+
+func (v *RulesDecision) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesDecision) fieldCount() int {
+	n := 0
+	if len(v.Events) != 0 {
+		n++
+	}
+	if len(v.Writes) != 0 {
+		n++
+	}
+	if v.Result != nil {
+		n++
+	}
+	if v.Error != nil {
+		n++
+	}
+	if v.ReclaimPending != nil {
+		n++
+	}
+	if len(v.LockHandoffs) != 0 {
+		n++
+	}
+	if v.ExpireAt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RulesDecision) encodeFields(e *encoder) {
+	if len(v.Events) != 0 {
+		e.text("events")
+		e.arrayHeader(len(v.Events))
+		for i0 := range v.Events {
+			v.Events[i0].encodeCBOR(e)
+		}
+	}
+	if len(v.Writes) != 0 {
+		e.text("writes")
+		e.arrayHeader(len(v.Writes))
+		for i0 := range v.Writes {
+			v.Writes[i0].encodeCBOR(e)
+		}
+	}
+	if v.Result != nil {
+		e.text("result")
+		if v.Result == nil {
+			e.null()
+		} else {
+			v.Result.encodeCBOR(e)
+		}
+	}
+	if v.Error != nil {
+		e.text("error")
+		if v.Error == nil {
+			e.null()
+		} else {
+			v.Error.encodeCBOR(e)
+		}
+	}
+	if v.ReclaimPending != nil {
+		e.text("reclaimPending")
+		e.text(string((*v.ReclaimPending)))
+	}
+	if len(v.LockHandoffs) != 0 {
+		e.text("lockHandoffs")
+		e.arrayHeader(len(v.LockHandoffs))
+		for i0 := range v.LockHandoffs {
+			v.LockHandoffs[i0].encodeCBOR(e)
+		}
+	}
+	if v.ExpireAt != nil {
+		e.text("expireAt")
+		e.int(int64((*v.ExpireAt)))
+	}
+}
+
+func (v *RulesDecision) decodeCBOR(d *decoder) {
+	*v = RulesDecision{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		case "writes":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesWrite, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesWrite{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Writes = list0
+			} else {
+				v.Writes = nil
+			}
+		case "result":
+			if d.null() {
+				v.Result = nil
+			} else {
+				p0 := new(WorldResult)
+				p0.decodeCBOR(d)
+				v.Result = p0
+			}
+		case "error":
+			if d.null() {
+				v.Error = nil
+			} else {
+				p0 := new(WorldError)
+				p0.decodeCBOR(d)
+				v.Error = p0
+			}
+		case "reclaimPending":
+			if d.null() {
+				v.ReclaimPending = nil
+			} else {
+				p0 := new(RunID)
+				(*p0) = RunID(d.text())
+				v.ReclaimPending = p0
+			}
+		case "lockHandoffs":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockHandoff, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockHandoff{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.LockHandoffs = list0
+			} else {
+				v.LockHandoffs = nil
+			}
+		case "expireAt":
+			if d.null() {
+				v.ExpireAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ExpireAt = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesDecision", key)
+			return
+		}
+	}
+}
+
+func (v *RulesLimits) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesLimits) fieldCount() int {
+	n := 2
+	if v.MaxLockWaiters != nil {
+		n++
+	}
+	if v.MaxLockConcurrency != nil {
+		n++
+	}
+	if v.MaxRunEndRecords != nil {
+		n++
+	}
+	if v.DataRetentionMs != nil {
+		n++
+	}
+	if v.MetadataRetentionMs != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RulesLimits) encodeFields(e *encoder) {
+	e.text("maxEvents")
+	e.uint(uint64(v.MaxEvents))
+	e.text("hookRetentionDays")
+	e.float(float64(v.HookRetentionDays))
+	if v.MaxLockWaiters != nil {
+		e.text("maxLockWaiters")
+		e.uint(uint64((*v.MaxLockWaiters)))
+	}
+	if v.MaxLockConcurrency != nil {
+		e.text("maxLockConcurrency")
+		e.uint(uint64((*v.MaxLockConcurrency)))
+	}
+	if v.MaxRunEndRecords != nil {
+		e.text("maxRunEndRecords")
+		e.uint(uint64((*v.MaxRunEndRecords)))
+	}
+	if v.DataRetentionMs != nil {
+		e.text("dataRetentionMs")
+		e.uint(uint64((*v.DataRetentionMs)))
+	}
+	if v.MetadataRetentionMs != nil {
+		e.text("metadataRetentionMs")
+		e.uint(uint64((*v.MetadataRetentionMs)))
+	}
+}
+
+func (v *RulesLimits) decodeCBOR(d *decoder) {
+	*v = RulesLimits{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "maxEvents":
+			v.MaxEvents = uint32(d.uint32())
+		case "hookRetentionDays":
+			v.HookRetentionDays = float64(d.float())
+		case "maxLockWaiters":
+			if d.null() {
+				v.MaxLockWaiters = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxLockWaiters = p0
+			}
+		case "maxLockConcurrency":
+			if d.null() {
+				v.MaxLockConcurrency = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MaxLockConcurrency = p0
+			}
+		case "maxRunEndRecords":
+			if d.null() {
+				v.MaxRunEndRecords = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.MaxRunEndRecords = p0
+			}
+		case "dataRetentionMs":
+			if d.null() {
+				v.DataRetentionMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.DataRetentionMs = p0
+			}
+		case "metadataRetentionMs":
+			if d.null() {
+				v.MetadataRetentionMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.MetadataRetentionMs = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesLimits", key)
+			return
+		}
+	}
+}
+
+func (u *RulesNext) encodeCBOR(e *encoder) {
+	switch {
+	case u.Read != nil:
+		e.mapHeader(1 + u.Read.fieldCount())
+		e.text("type")
+		e.text("read")
+		u.Read.encodeFields(e)
+	case u.Done != nil:
+		e.mapHeader(1 + u.Done.fieldCount())
+		e.text("type")
+		e.text("done")
+		u.Done.encodeFields(e)
+	default:
+		e.fail(errNoVariant("RulesNext"))
+	}
+}
+
+func (u *RulesNext) decodeCBOR(d *decoder) {
+	*u = RulesNext{}
+	switch tag := d.tag("type"); tag {
+	case "read":
+		u.Read = new(RulesNextRead)
+		u.Read.decodeCBOR(d)
+	case "done":
+		u.Done = new(RulesNextDone)
+		u.Done.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("RulesNext", tag))
+		}
+	}
+}
+
+func (v *RulesNextRead) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesNextRead) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesNextRead) encodeFields(e *encoder) {
+	e.text("reads")
+	e.arrayHeader(len(v.Reads))
+	for i0 := range v.Reads {
+		v.Reads[i0].encodeCBOR(e)
+	}
+}
+
+func (v *RulesNextRead) decodeCBOR(d *decoder) {
+	*v = RulesNextRead{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "reads":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesRead, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesRead{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Reads = list0
+			} else {
+				v.Reads = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesNextRead", key)
+			return
+		}
+	}
+}
+
+func (v *RulesNextDone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesNextDone) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesNextDone) encodeFields(e *encoder) {
+	e.text("decision")
+	v.Decision.encodeCBOR(e)
+}
+
+func (v *RulesNextDone) decodeCBOR(d *decoder) {
+	*v = RulesNextDone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "decision":
+			v.Decision.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesNextDone", key)
+			return
+		}
+	}
+}
+
+func (u *RulesRead) encodeCBOR(e *encoder) {
+	switch {
+	case u.Run != nil:
+		e.mapHeader(1 + u.Run.fieldCount())
+		e.text("type")
+		e.text("run")
+		u.Run.encodeFields(e)
+	case u.RunAnyTag != nil:
+		e.mapHeader(1 + u.RunAnyTag.fieldCount())
+		e.text("type")
+		e.text("runAnyTag")
+		u.RunAnyTag.encodeFields(e)
+	case u.LastSlot != nil:
+		e.mapHeader(1 + u.LastSlot.fieldCount())
+		e.text("type")
+		e.text("lastSlot")
+		u.LastSlot.encodeFields(e)
+	case u.Step != nil:
+		e.mapHeader(1 + u.Step.fieldCount())
+		e.text("type")
+		e.text("step")
+		u.Step.encodeFields(e)
+	case u.Wait != nil:
+		e.mapHeader(1 + u.Wait.fieldCount())
+		e.text("type")
+		e.text("wait")
+		u.Wait.encodeFields(e)
+	case u.Hook != nil:
+		e.mapHeader(1 + u.Hook.fieldCount())
+		e.text("type")
+		e.text("hook")
+		u.Hook.encodeFields(e)
+	case u.RunHooks != nil:
+		e.mapHeader(1 + u.RunHooks.fieldCount())
+		e.text("type")
+		e.text("runHooks")
+		u.RunHooks.encodeFields(e)
+	case u.Token != nil:
+		e.mapHeader(1 + u.Token.fieldCount())
+		e.text("type")
+		e.text("token")
+		u.Token.encodeFields(e)
+	case u.Disposal != nil:
+		e.mapHeader(1 + u.Disposal.fieldCount())
+		e.text("type")
+		e.text("disposal")
+		u.Disposal.encodeFields(e)
+	case u.Resume != nil:
+		e.mapHeader(1 + u.Resume.fieldCount())
+		e.text("type")
+		e.text("resume")
+		u.Resume.encodeFields(e)
+	case u.StartHookRejection != nil:
+		e.mapHeader(1 + u.StartHookRejection.fieldCount())
+		e.text("type")
+		e.text("startHookRejection")
+		u.StartHookRejection.encodeFields(e)
+	case u.EventAt != nil:
+		e.mapHeader(1 + u.EventAt.fieldCount())
+		e.text("type")
+		e.text("eventAt")
+		u.EventAt.encodeFields(e)
+	case u.FindEvent != nil:
+		e.mapHeader(1 + u.FindEvent.fieldCount())
+		e.text("type")
+		e.text("findEvent")
+		u.FindEvent.encodeFields(e)
+	case u.CorrelationAfter != nil:
+		e.mapHeader(1 + u.CorrelationAfter.fieldCount())
+		e.text("type")
+		e.text("correlationAfter")
+		u.CorrelationAfter.encodeFields(e)
+	case u.Events != nil:
+		e.mapHeader(1 + u.Events.fieldCount())
+		e.text("type")
+		e.text("events")
+		u.Events.encodeFields(e)
+	case u.LockKey != nil:
+		e.mapHeader(1 + u.LockKey.fieldCount())
+		e.text("type")
+		e.text("lockKey")
+		u.LockKey.encodeFields(e)
+	case u.LockCall != nil:
+		e.mapHeader(1 + u.LockCall.fieldCount())
+		e.text("type")
+		e.text("lockCall")
+		u.LockCall.encodeFields(e)
+	case u.RunLockCalls != nil:
+		e.mapHeader(1 + u.RunLockCalls.fieldCount())
+		e.text("type")
+		e.text("runLockCalls")
+		u.RunLockCalls.encodeFields(e)
+	case u.RateKey != nil:
+		e.mapHeader(1 + u.RateKey.fieldCount())
+		e.text("type")
+		e.text("rateKey")
+		u.RateKey.encodeFields(e)
+	case u.LockTick != nil:
+		e.mapHeader(1 + u.LockTick.fieldCount())
+		e.text("type")
+		e.text("lockTick")
+		u.LockTick.encodeFields(e)
+	default:
+		e.fail(errNoVariant("RulesRead"))
+	}
+}
+
+func (u *RulesRead) decodeCBOR(d *decoder) {
+	*u = RulesRead{}
+	switch tag := d.tag("type"); tag {
+	case "run":
+		u.Run = new(RulesReadRun)
+		u.Run.decodeCBOR(d)
+	case "runAnyTag":
+		u.RunAnyTag = new(RulesReadRunAnyTag)
+		u.RunAnyTag.decodeCBOR(d)
+	case "lastSlot":
+		u.LastSlot = new(RulesReadLastSlot)
+		u.LastSlot.decodeCBOR(d)
+	case "step":
+		u.Step = new(RulesReadStep)
+		u.Step.decodeCBOR(d)
+	case "wait":
+		u.Wait = new(RulesReadWait)
+		u.Wait.decodeCBOR(d)
+	case "hook":
+		u.Hook = new(RulesReadHook)
+		u.Hook.decodeCBOR(d)
+	case "runHooks":
+		u.RunHooks = new(RulesReadRunHooks)
+		u.RunHooks.decodeCBOR(d)
+	case "token":
+		u.Token = new(RulesReadToken)
+		u.Token.decodeCBOR(d)
+	case "disposal":
+		u.Disposal = new(RulesReadDisposal)
+		u.Disposal.decodeCBOR(d)
+	case "resume":
+		u.Resume = new(RulesReadResume)
+		u.Resume.decodeCBOR(d)
+	case "startHookRejection":
+		u.StartHookRejection = new(RulesReadStartHookRejection)
+		u.StartHookRejection.decodeCBOR(d)
+	case "eventAt":
+		u.EventAt = new(RulesReadEventAt)
+		u.EventAt.decodeCBOR(d)
+	case "findEvent":
+		u.FindEvent = new(RulesReadFindEvent)
+		u.FindEvent.decodeCBOR(d)
+	case "correlationAfter":
+		u.CorrelationAfter = new(RulesReadCorrelationAfter)
+		u.CorrelationAfter.decodeCBOR(d)
+	case "events":
+		u.Events = new(RulesReadEvents)
+		u.Events.decodeCBOR(d)
+	case "lockKey":
+		u.LockKey = new(RulesReadLockKey)
+		u.LockKey.decodeCBOR(d)
+	case "lockCall":
+		u.LockCall = new(RulesReadLockCall)
+		u.LockCall.decodeCBOR(d)
+	case "runLockCalls":
+		u.RunLockCalls = new(RulesReadRunLockCalls)
+		u.RunLockCalls.decodeCBOR(d)
+	case "rateKey":
+		u.RateKey = new(RulesReadRateKey)
+		u.RateKey.decodeCBOR(d)
+	case "lockTick":
+		u.LockTick = new(RulesReadLockTick)
+		u.LockTick.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("RulesRead", tag))
+		}
+	}
+}
+
+func (v *RulesReadRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesReadRun) decodeCBOR(d *decoder) {
+	*v = RulesReadRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadRun", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadRunAnyTag) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadRunAnyTag) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadRunAnyTag) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesReadRunAnyTag) decodeCBOR(d *decoder) {
+	*v = RulesReadRunAnyTag{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadRunAnyTag", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadLastSlot) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadLastSlot) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadLastSlot) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesReadLastSlot) decodeCBOR(d *decoder) {
+	*v = RulesReadLastSlot{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadLastSlot", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadStep) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesReadStep) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+}
+
+func (v *RulesReadStep) decodeCBOR(d *decoder) {
+	*v = RulesReadStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadStep", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadWait) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesReadWait) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+}
+
+func (v *RulesReadWait) decodeCBOR(d *decoder) {
+	*v = RulesReadWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadWait", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadHook) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *RulesReadHook) decodeCBOR(d *decoder) {
+	*v = RulesReadHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadHook", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadRunHooks) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadRunHooks) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadRunHooks) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesReadRunHooks) decodeCBOR(d *decoder) {
+	*v = RulesReadRunHooks{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadRunHooks", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadToken) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadToken) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+}
+
+func (v *RulesReadToken) decodeCBOR(d *decoder) {
+	*v = RulesReadToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadToken", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadDisposal) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadDisposal) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadDisposal) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *RulesReadDisposal) decodeCBOR(d *decoder) {
+	*v = RulesReadDisposal{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadDisposal", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadResume) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadResume) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesReadResume) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("resumeId")
+	e.text(v.ResumeID)
+}
+
+func (v *RulesReadResume) decodeCBOR(d *decoder) {
+	*v = RulesReadResume{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "resumeId":
+			v.ResumeID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadResume", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadStartHookRejection) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadStartHookRejection) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadStartHookRejection) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesReadStartHookRejection) decodeCBOR(d *decoder) {
+	*v = RulesReadStartHookRejection{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadStartHookRejection", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadEventAt) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadEventAt) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesReadEventAt) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+}
+
+func (v *RulesReadEventAt) decodeCBOR(d *decoder) {
+	*v = RulesReadEventAt{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadEventAt", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadFindEvent) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadFindEvent) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *RulesReadFindEvent) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("eventType")
+	e.text(string(v.EventType))
+}
+
+func (v *RulesReadFindEvent) decodeCBOR(d *decoder) {
+	*v = RulesReadFindEvent{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "eventType":
+			v.EventType = EventType(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadFindEvent", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadCorrelationAfter) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadCorrelationAfter) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *RulesReadCorrelationAfter) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("after")
+	e.uint(uint64(v.After))
+}
+
+func (v *RulesReadCorrelationAfter) decodeCBOR(d *decoder) {
+	*v = RulesReadCorrelationAfter{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "after":
+			v.After = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadCorrelationAfter", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadEvents) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadEvents) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *RulesReadEvents) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("after")
+	e.uint(uint64(v.After))
+	e.text("before")
+	e.uint(uint64(v.Before))
+}
+
+func (v *RulesReadEvents) decodeCBOR(d *decoder) {
+	*v = RulesReadEvents{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "after":
+			v.After = uint64(d.uint64())
+		case "before":
+			v.Before = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadEvents", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadLockKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadLockKey) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesReadLockKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("tag")
+	e.text(v.Tag)
+}
+
+func (v *RulesReadLockKey) decodeCBOR(d *decoder) {
+	*v = RulesReadLockKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "tag":
+			v.Tag = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadLockKey", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadLockCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadLockCall) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesReadLockCall) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+}
+
+func (v *RulesReadLockCall) decodeCBOR(d *decoder) {
+	*v = RulesReadLockCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "correlationId":
+			v.CorrelationID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadLockCall", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadRunLockCalls) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadRunLockCalls) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadRunLockCalls) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesReadRunLockCalls) decodeCBOR(d *decoder) {
+	*v = RulesReadRunLockCalls{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadRunLockCalls", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadRateKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadRateKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadRateKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+}
+
+func (v *RulesReadRateKey) decodeCBOR(d *decoder) {
+	*v = RulesReadRateKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadRateKey", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadLockTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadLockTick) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadLockTick) encodeFields(e *encoder) {
+	e.text("id")
+	e.text(v.ID)
+}
+
+func (v *RulesReadLockTick) decodeCBOR(d *decoder) {
+	*v = RulesReadLockTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadLockTick", key)
+			return
+		}
+	}
+}
+
+func (u *RulesRecord) encodeCBOR(e *encoder) {
+	switch {
+	case u.None != nil:
+		e.mapHeader(1 + u.None.fieldCount())
+		e.text("type")
+		e.text("none")
+		u.None.encodeFields(e)
+	case u.Run != nil:
+		e.mapHeader(1 + u.Run.fieldCount())
+		e.text("type")
+		e.text("run")
+		u.Run.encodeFields(e)
+	case u.Slot != nil:
+		e.mapHeader(1 + u.Slot.fieldCount())
+		e.text("type")
+		e.text("slot")
+		u.Slot.encodeFields(e)
+	case u.Step != nil:
+		e.mapHeader(1 + u.Step.fieldCount())
+		e.text("type")
+		e.text("step")
+		u.Step.encodeFields(e)
+	case u.Wait != nil:
+		e.mapHeader(1 + u.Wait.fieldCount())
+		e.text("type")
+		e.text("wait")
+		u.Wait.encodeFields(e)
+	case u.Hook != nil:
+		e.mapHeader(1 + u.Hook.fieldCount())
+		e.text("type")
+		e.text("hook")
+		u.Hook.encodeFields(e)
+	case u.Hooks != nil:
+		e.mapHeader(1 + u.Hooks.fieldCount())
+		e.text("type")
+		e.text("hooks")
+		u.Hooks.encodeFields(e)
+	case u.Token != nil:
+		e.mapHeader(1 + u.Token.fieldCount())
+		e.text("type")
+		e.text("token")
+		u.Token.encodeFields(e)
+	case u.Disposal != nil:
+		e.mapHeader(1 + u.Disposal.fieldCount())
+		e.text("type")
+		e.text("disposal")
+		u.Disposal.encodeFields(e)
+	case u.Resume != nil:
+		e.mapHeader(1 + u.Resume.fieldCount())
+		e.text("type")
+		e.text("resume")
+		u.Resume.encodeFields(e)
+	case u.StartHookRejection != nil:
+		e.mapHeader(1 + u.StartHookRejection.fieldCount())
+		e.text("type")
+		e.text("startHookRejection")
+		u.StartHookRejection.encodeFields(e)
+	case u.Event != nil:
+		e.mapHeader(1 + u.Event.fieldCount())
+		e.text("type")
+		e.text("event")
+		u.Event.encodeFields(e)
+	case u.Events != nil:
+		e.mapHeader(1 + u.Events.fieldCount())
+		e.text("type")
+		e.text("events")
+		u.Events.encodeFields(e)
+	case u.LockKey != nil:
+		e.mapHeader(1 + u.LockKey.fieldCount())
+		e.text("type")
+		e.text("lockKey")
+		u.LockKey.encodeFields(e)
+	case u.LockCall != nil:
+		e.mapHeader(1 + u.LockCall.fieldCount())
+		e.text("type")
+		e.text("lockCall")
+		u.LockCall.encodeFields(e)
+	case u.LockCalls != nil:
+		e.mapHeader(1 + u.LockCalls.fieldCount())
+		e.text("type")
+		e.text("lockCalls")
+		u.LockCalls.encodeFields(e)
+	case u.RateKey != nil:
+		e.mapHeader(1 + u.RateKey.fieldCount())
+		e.text("type")
+		e.text("rateKey")
+		u.RateKey.encodeFields(e)
+	case u.LockTick != nil:
+		e.mapHeader(1 + u.LockTick.fieldCount())
+		e.text("type")
+		e.text("lockTick")
+		u.LockTick.encodeFields(e)
+	default:
+		e.fail(errNoVariant("RulesRecord"))
+	}
+}
+
+func (u *RulesRecord) decodeCBOR(d *decoder) {
+	*u = RulesRecord{}
+	switch tag := d.tag("type"); tag {
+	case "none":
+		u.None = new(RulesRecordNone)
+		u.None.decodeCBOR(d)
+	case "run":
+		u.Run = new(RulesRecordRun)
+		u.Run.decodeCBOR(d)
+	case "slot":
+		u.Slot = new(RulesRecordSlot)
+		u.Slot.decodeCBOR(d)
+	case "step":
+		u.Step = new(RulesRecordStep)
+		u.Step.decodeCBOR(d)
+	case "wait":
+		u.Wait = new(RulesRecordWait)
+		u.Wait.decodeCBOR(d)
+	case "hook":
+		u.Hook = new(RulesRecordHook)
+		u.Hook.decodeCBOR(d)
+	case "hooks":
+		u.Hooks = new(RulesRecordHooks)
+		u.Hooks.decodeCBOR(d)
+	case "token":
+		u.Token = new(RulesRecordToken)
+		u.Token.decodeCBOR(d)
+	case "disposal":
+		u.Disposal = new(RulesRecordDisposal)
+		u.Disposal.decodeCBOR(d)
+	case "resume":
+		u.Resume = new(RulesRecordResume)
+		u.Resume.decodeCBOR(d)
+	case "startHookRejection":
+		u.StartHookRejection = new(RulesRecordStartHookRejection)
+		u.StartHookRejection.decodeCBOR(d)
+	case "event":
+		u.Event = new(RulesRecordEvent)
+		u.Event.decodeCBOR(d)
+	case "events":
+		u.Events = new(RulesRecordEvents)
+		u.Events.decodeCBOR(d)
+	case "lockKey":
+		u.LockKey = new(RulesRecordLockKey)
+		u.LockKey.decodeCBOR(d)
+	case "lockCall":
+		u.LockCall = new(RulesRecordLockCall)
+		u.LockCall.decodeCBOR(d)
+	case "lockCalls":
+		u.LockCalls = new(RulesRecordLockCalls)
+		u.LockCalls.decodeCBOR(d)
+	case "rateKey":
+		u.RateKey = new(RulesRecordRateKey)
+		u.RateKey.decodeCBOR(d)
+	case "lockTick":
+		u.LockTick = new(RulesRecordLockTick)
+		u.LockTick.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("RulesRecord", tag))
+		}
+	}
+}
+
+func (v *RulesRecordNone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordNone) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *RulesRecordNone) encodeFields(e *encoder) {
+}
+
+func (v *RulesRecordNone) decodeCBOR(d *decoder) {
+	*v = RulesRecordNone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordNone", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordRun) encodeFields(e *encoder) {
+	e.text("record")
+	v.Record.encodeCBOR(e)
+}
+
+func (v *RulesRecordRun) decodeCBOR(d *decoder) {
+	*v = RulesRecordRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "record":
+			v.Record.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordRun", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordSlot) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordSlot) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordSlot) encodeFields(e *encoder) {
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+}
+
+func (v *RulesRecordSlot) decodeCBOR(d *decoder) {
+	*v = RulesRecordSlot{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordSlot", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordStep) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordStep) encodeFields(e *encoder) {
+	e.text("step")
+	v.Step.encodeCBOR(e)
+}
+
+func (v *RulesRecordStep) decodeCBOR(d *decoder) {
+	*v = RulesRecordStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "step":
+			v.Step.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordStep", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordWait) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordWait) encodeFields(e *encoder) {
+	e.text("wait")
+	v.Wait.encodeCBOR(e)
+}
+
+func (v *RulesRecordWait) decodeCBOR(d *decoder) {
+	*v = RulesRecordWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "wait":
+			v.Wait.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordWait", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordHook) encodeFields(e *encoder) {
+	e.text("hook")
+	v.Hook.encodeCBOR(e)
+}
+
+func (v *RulesRecordHook) decodeCBOR(d *decoder) {
+	*v = RulesRecordHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hook":
+			v.Hook.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordHook", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordHooks) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordHooks) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordHooks) encodeFields(e *encoder) {
+	e.text("hooks")
+	e.arrayHeader(len(v.Hooks))
+	for i0 := range v.Hooks {
+		v.Hooks[i0].encodeCBOR(e)
+	}
+}
+
+func (v *RulesRecordHooks) decodeCBOR(d *decoder) {
+	*v = RulesRecordHooks{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hooks":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Hook, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Hook{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Hooks = list0
+			} else {
+				v.Hooks = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordHooks", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordToken) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordToken) encodeFields(e *encoder) {
+	e.text("owner")
+	v.Owner.encodeCBOR(e)
+}
+
+func (v *RulesRecordToken) decodeCBOR(d *decoder) {
+	*v = RulesRecordToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "owner":
+			v.Owner.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordToken", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordDisposal) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordDisposal) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordDisposal) encodeFields(e *encoder) {
+	e.text("disposal")
+	v.Disposal.encodeCBOR(e)
+}
+
+func (v *RulesRecordDisposal) decodeCBOR(d *decoder) {
+	*v = RulesRecordDisposal{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "disposal":
+			v.Disposal.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordDisposal", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordResume) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordResume) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordResume) encodeFields(e *encoder) {
+	e.text("resume")
+	v.Resume.encodeCBOR(e)
+}
+
+func (v *RulesRecordResume) decodeCBOR(d *decoder) {
+	*v = RulesRecordResume{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "resume":
+			v.Resume.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordResume", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordStartHookRejection) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordStartHookRejection) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordStartHookRejection) encodeFields(e *encoder) {
+	e.text("rejection")
+	v.Rejection.encodeCBOR(e)
+}
+
+func (v *RulesRecordStartHookRejection) decodeCBOR(d *decoder) {
+	*v = RulesRecordStartHookRejection{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "rejection":
+			v.Rejection.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordStartHookRejection", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordEvent) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordEvent) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordEvent) encodeFields(e *encoder) {
+	e.text("event")
+	v.Event.encodeCBOR(e)
+}
+
+func (v *RulesRecordEvent) decodeCBOR(d *decoder) {
+	*v = RulesRecordEvent{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "event":
+			v.Event.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordEvent", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordEvents) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordEvents) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordEvents) encodeFields(e *encoder) {
+	e.text("events")
+	e.arrayHeader(len(v.Events))
+	for i0 := range v.Events {
+		v.Events[i0].encodeCBOR(e)
+	}
+}
+
+func (v *RulesRecordEvents) decodeCBOR(d *decoder) {
+	*v = RulesRecordEvents{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordEvents", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordLockKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordLockKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordLockKey) encodeFields(e *encoder) {
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *RulesRecordLockKey) decodeCBOR(d *decoder) {
+	*v = RulesRecordLockKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordLockKey", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordLockCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordLockCall) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordLockCall) encodeFields(e *encoder) {
+	e.text("call")
+	v.Call.encodeCBOR(e)
+}
+
+func (v *RulesRecordLockCall) decodeCBOR(d *decoder) {
+	*v = RulesRecordLockCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "call":
+			v.Call.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordLockCall", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordLockCalls) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordLockCalls) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordLockCalls) encodeFields(e *encoder) {
+	e.text("calls")
+	e.arrayHeader(len(v.Calls))
+	for i0 := range v.Calls {
+		v.Calls[i0].encodeCBOR(e)
+	}
+}
+
+func (v *RulesRecordLockCalls) decodeCBOR(d *decoder) {
+	*v = RulesRecordLockCalls{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "calls":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockCallRecord, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockCallRecord{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Calls = list0
+			} else {
+				v.Calls = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordLockCalls", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordRateKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordRateKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordRateKey) encodeFields(e *encoder) {
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *RulesRecordRateKey) decodeCBOR(d *decoder) {
+	*v = RulesRecordRateKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordRateKey", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordLockTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordLockTick) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesRecordLockTick) encodeFields(e *encoder) {
+	e.text("tick")
+	v.Tick.encodeCBOR(e)
+}
+
+func (v *RulesRecordLockTick) decodeCBOR(d *decoder) {
+	*v = RulesRecordLockTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "tick":
+			v.Tick.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordLockTick", key)
+			return
+		}
+	}
+}
+
+func (v *RulesStart) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesStart) fieldCount() int {
+	n := 3
+	if v.Tag != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RulesStart) encodeFields(e *encoder) {
+	e.text("call")
+	v.Call.encodeCBOR(e)
+	e.text("now")
+	e.int(int64(v.Now))
+	e.text("limits")
+	v.Limits.encodeCBOR(e)
+	if v.Tag != nil {
+		e.text("tag")
+		e.text((*v.Tag))
+	}
+}
+
+func (v *RulesStart) decodeCBOR(d *decoder) {
+	*v = RulesStart{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "call":
+			v.Call.decodeCBOR(d)
+		case "now":
+			v.Now = Timestamp(d.millis())
+		case "limits":
+			v.Limits.decodeCBOR(d)
+		case "tag":
+			if d.null() {
+				v.Tag = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Tag = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesStart", key)
+			return
+		}
+	}
+}
+
+func (u *RulesWrite) encodeCBOR(e *encoder) {
+	switch {
+	case u.PutRun != nil:
+		e.mapHeader(1 + u.PutRun.fieldCount())
+		e.text("type")
+		e.text("putRun")
+		u.PutRun.encodeFields(e)
+	case u.PutStep != nil:
+		e.mapHeader(1 + u.PutStep.fieldCount())
+		e.text("type")
+		e.text("putStep")
+		u.PutStep.encodeFields(e)
+	case u.PutWait != nil:
+		e.mapHeader(1 + u.PutWait.fieldCount())
+		e.text("type")
+		e.text("putWait")
+		u.PutWait.encodeFields(e)
+	case u.DeleteRunWaits != nil:
+		e.mapHeader(1 + u.DeleteRunWaits.fieldCount())
+		e.text("type")
+		e.text("deleteRunWaits")
+		u.DeleteRunWaits.encodeFields(e)
+	case u.PutHook != nil:
+		e.mapHeader(1 + u.PutHook.fieldCount())
+		e.text("type")
+		e.text("putHook")
+		u.PutHook.encodeFields(e)
+	case u.DeleteHook != nil:
+		e.mapHeader(1 + u.DeleteHook.fieldCount())
+		e.text("type")
+		e.text("deleteHook")
+		u.DeleteHook.encodeFields(e)
+	case u.PutToken != nil:
+		e.mapHeader(1 + u.PutToken.fieldCount())
+		e.text("type")
+		e.text("putToken")
+		u.PutToken.encodeFields(e)
+	case u.DeleteToken != nil:
+		e.mapHeader(1 + u.DeleteToken.fieldCount())
+		e.text("type")
+		e.text("deleteToken")
+		u.DeleteToken.encodeFields(e)
+	case u.PutDisposal != nil:
+		e.mapHeader(1 + u.PutDisposal.fieldCount())
+		e.text("type")
+		e.text("putDisposal")
+		u.PutDisposal.encodeFields(e)
+	case u.PutResume != nil:
+		e.mapHeader(1 + u.PutResume.fieldCount())
+		e.text("type")
+		e.text("putResume")
+		u.PutResume.encodeFields(e)
+	case u.PutStartHookRejection != nil:
+		e.mapHeader(1 + u.PutStartHookRejection.fieldCount())
+		e.text("type")
+		e.text("putStartHookRejection")
+		u.PutStartHookRejection.encodeFields(e)
+	case u.PutLockKey != nil:
+		e.mapHeader(1 + u.PutLockKey.fieldCount())
+		e.text("type")
+		e.text("putLockKey")
+		u.PutLockKey.encodeFields(e)
+	case u.PutLockCall != nil:
+		e.mapHeader(1 + u.PutLockCall.fieldCount())
+		e.text("type")
+		e.text("putLockCall")
+		u.PutLockCall.encodeFields(e)
+	case u.PutRateKey != nil:
+		e.mapHeader(1 + u.PutRateKey.fieldCount())
+		e.text("type")
+		e.text("putRateKey")
+		u.PutRateKey.encodeFields(e)
+	case u.PurgeRun != nil:
+		e.mapHeader(1 + u.PurgeRun.fieldCount())
+		e.text("type")
+		e.text("purgeRun")
+		u.PurgeRun.encodeFields(e)
+	case u.PurgeStepWrite != nil:
+		e.mapHeader(1 + u.PurgeStepWrite.fieldCount())
+		e.text("type")
+		e.text("purgeStepWrite")
+		u.PurgeStepWrite.encodeFields(e)
+	case u.DeleteRun != nil:
+		e.mapHeader(1 + u.DeleteRun.fieldCount())
+		e.text("type")
+		e.text("deleteRun")
+		u.DeleteRun.encodeFields(e)
+	default:
+		e.fail(errNoVariant("RulesWrite"))
+	}
+}
+
+func (u *RulesWrite) decodeCBOR(d *decoder) {
+	*u = RulesWrite{}
+	switch tag := d.tag("type"); tag {
+	case "putRun":
+		u.PutRun = new(RulesWritePutRun)
+		u.PutRun.decodeCBOR(d)
+	case "putStep":
+		u.PutStep = new(RulesWritePutStep)
+		u.PutStep.decodeCBOR(d)
+	case "putWait":
+		u.PutWait = new(RulesWritePutWait)
+		u.PutWait.decodeCBOR(d)
+	case "deleteRunWaits":
+		u.DeleteRunWaits = new(RulesWriteDeleteRunWaits)
+		u.DeleteRunWaits.decodeCBOR(d)
+	case "putHook":
+		u.PutHook = new(RulesWritePutHook)
+		u.PutHook.decodeCBOR(d)
+	case "deleteHook":
+		u.DeleteHook = new(RulesWriteDeleteHook)
+		u.DeleteHook.decodeCBOR(d)
+	case "putToken":
+		u.PutToken = new(RulesWritePutToken)
+		u.PutToken.decodeCBOR(d)
+	case "deleteToken":
+		u.DeleteToken = new(RulesWriteDeleteToken)
+		u.DeleteToken.decodeCBOR(d)
+	case "putDisposal":
+		u.PutDisposal = new(RulesWritePutDisposal)
+		u.PutDisposal.decodeCBOR(d)
+	case "putResume":
+		u.PutResume = new(RulesWritePutResume)
+		u.PutResume.decodeCBOR(d)
+	case "putStartHookRejection":
+		u.PutStartHookRejection = new(RulesWritePutStartHookRejection)
+		u.PutStartHookRejection.decodeCBOR(d)
+	case "putLockKey":
+		u.PutLockKey = new(RulesWritePutLockKey)
+		u.PutLockKey.decodeCBOR(d)
+	case "putLockCall":
+		u.PutLockCall = new(RulesWritePutLockCall)
+		u.PutLockCall.decodeCBOR(d)
+	case "putRateKey":
+		u.PutRateKey = new(RulesWritePutRateKey)
+		u.PutRateKey.decodeCBOR(d)
+	case "purgeRun":
+		u.PurgeRun = new(RulesWritePurgeRun)
+		u.PurgeRun.decodeCBOR(d)
+	case "purgeStepWrite":
+		u.PurgeStepWrite = new(RulesWritePurgeStepWrite)
+		u.PurgeStepWrite.decodeCBOR(d)
+	case "deleteRun":
+		u.DeleteRun = new(RulesWriteDeleteRun)
+		u.DeleteRun.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("RulesWrite", tag))
+		}
+	}
+}
+
+func (v *RulesWritePutRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWritePutRun) encodeFields(e *encoder) {
+	e.text("record")
+	v.Record.encodeCBOR(e)
+}
+
+func (v *RulesWritePutRun) decodeCBOR(d *decoder) {
+	*v = RulesWritePutRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "record":
+			v.Record.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutRun", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutStep) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWritePutStep) encodeFields(e *encoder) {
+	e.text("step")
+	v.Step.encodeCBOR(e)
+}
+
+func (v *RulesWritePutStep) decodeCBOR(d *decoder) {
+	*v = RulesWritePutStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "step":
+			v.Step.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutStep", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutWait) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesWritePutWait) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("wait")
+	v.Wait.encodeCBOR(e)
+}
+
+func (v *RulesWritePutWait) decodeCBOR(d *decoder) {
+	*v = RulesWritePutWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "wait":
+			v.Wait.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutWait", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWriteDeleteRunWaits) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWriteDeleteRunWaits) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWriteDeleteRunWaits) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesWriteDeleteRunWaits) decodeCBOR(d *decoder) {
+	*v = RulesWriteDeleteRunWaits{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWriteDeleteRunWaits", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWritePutHook) encodeFields(e *encoder) {
+	e.text("hook")
+	v.Hook.encodeCBOR(e)
+}
+
+func (v *RulesWritePutHook) decodeCBOR(d *decoder) {
+	*v = RulesWritePutHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hook":
+			v.Hook.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutHook", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWriteDeleteHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWriteDeleteHook) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWriteDeleteHook) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *RulesWriteDeleteHook) decodeCBOR(d *decoder) {
+	*v = RulesWriteDeleteHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWriteDeleteHook", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutToken) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesWritePutToken) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	e.text("owner")
+	v.Owner.encodeCBOR(e)
+}
+
+func (v *RulesWritePutToken) decodeCBOR(d *decoder) {
+	*v = RulesWritePutToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "owner":
+			v.Owner.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutToken", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWriteDeleteToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWriteDeleteToken) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWriteDeleteToken) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+}
+
+func (v *RulesWriteDeleteToken) decodeCBOR(d *decoder) {
+	*v = RulesWriteDeleteToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWriteDeleteToken", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutDisposal) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutDisposal) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesWritePutDisposal) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("disposal")
+	v.Disposal.encodeCBOR(e)
+}
+
+func (v *RulesWritePutDisposal) decodeCBOR(d *decoder) {
+	*v = RulesWritePutDisposal{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "disposal":
+			v.Disposal.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutDisposal", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutResume) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutResume) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *RulesWritePutResume) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("resumeId")
+	e.text(v.ResumeID)
+	e.text("resume")
+	v.Resume.encodeCBOR(e)
+}
+
+func (v *RulesWritePutResume) decodeCBOR(d *decoder) {
+	*v = RulesWritePutResume{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "resumeId":
+			v.ResumeID = d.text()
+		case "resume":
+			v.Resume.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutResume", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutStartHookRejection) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutStartHookRejection) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesWritePutStartHookRejection) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("rejection")
+	v.Rejection.encodeCBOR(e)
+}
+
+func (v *RulesWritePutStartHookRejection) decodeCBOR(d *decoder) {
+	*v = RulesWritePutStartHookRejection{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "rejection":
+			v.Rejection.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutStartHookRejection", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutLockKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutLockKey) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *RulesWritePutLockKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("tag")
+	e.text(v.Tag)
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *RulesWritePutLockKey) decodeCBOR(d *decoder) {
+	*v = RulesWritePutLockKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "tag":
+			v.Tag = d.text()
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutLockKey", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutLockCall) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutLockCall) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWritePutLockCall) encodeFields(e *encoder) {
+	e.text("call")
+	v.Call.encodeCBOR(e)
+}
+
+func (v *RulesWritePutLockCall) decodeCBOR(d *decoder) {
+	*v = RulesWritePutLockCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "call":
+			v.Call.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutLockCall", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePutRateKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutRateKey) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesWritePutRateKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.text(v.Key)
+	e.text("state")
+	v.State.encodeCBOR(e)
+}
+
+func (v *RulesWritePutRateKey) decodeCBOR(d *decoder) {
+	*v = RulesWritePutRateKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.text()
+		case "state":
+			v.State.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutRateKey", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePurgeRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePurgeRun) fieldCount() int {
+	n := 1
+	if v.PurgedBefore {
+		n++
+	}
+	return n
+}
+
+func (v *RulesWritePurgeRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.PurgedBefore {
+		e.text("purgedBefore")
+		e.bool(bool(v.PurgedBefore))
+	}
+}
+
+func (v *RulesWritePurgeRun) decodeCBOR(d *decoder) {
+	*v = RulesWritePurgeRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "purgedBefore":
+			v.PurgedBefore = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePurgeRun", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWritePurgeStepWrite) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePurgeStepWrite) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *RulesWritePurgeStepWrite) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("slot")
+	e.uint(uint64(v.Slot))
+}
+
+func (v *RulesWritePurgeStepWrite) decodeCBOR(d *decoder) {
+	*v = RulesWritePurgeStepWrite{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "slot":
+			v.Slot = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePurgeStepWrite", key)
+			return
+		}
+	}
+}
+
+func (v *RulesWriteDeleteRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWriteDeleteRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesWriteDeleteRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesWriteDeleteRun) decodeCBOR(d *decoder) {
+	*v = RulesWriteDeleteRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWriteDeleteRun", key)
+			return
+		}
+	}
+}
+
+func (v *Run) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Run) fieldCount() int {
+	n := 6
+	if len(v.Input) != 0 {
+		n++
+	}
+	if len(v.Output) != 0 {
+		n++
+	}
+	if len(v.Error) != 0 {
+		n++
+	}
+	if v.ErrorCode != "" {
+		n++
+	}
+	if len(v.Attributes) != 0 {
+		n++
+	}
+	if v.DeploymentID != "" {
+		n++
+	}
+	if v.EncryptionPublicKey != "" {
+		n++
+	}
+	if v.StartedAt != nil {
+		n++
+	}
+	if v.CompletedAt != nil {
+		n++
+	}
+	if len(v.ExecutionContext) != 0 {
+		n++
+	}
+	if v.ExpiredAt != nil {
+		n++
+	}
+	if v.StartHook != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Run) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	e.text("status")
+	e.text(string(v.Status))
+	if len(v.Input) != 0 {
+		e.text("input")
+		if v.Input == nil {
+			e.null()
+		} else {
+			e.bytes(v.Input)
+		}
+	}
+	if len(v.Output) != 0 {
+		e.text("output")
+		if v.Output == nil {
+			e.null()
+		} else {
+			e.bytes(v.Output)
+		}
+	}
+	if len(v.Error) != 0 {
+		e.text("error")
+		if v.Error == nil {
+			e.null()
+		} else {
+			e.bytes(v.Error)
+		}
+	}
+	if v.ErrorCode != "" {
+		e.text("errorCode")
+		e.text(v.ErrorCode)
+	}
+	if len(v.Attributes) != 0 {
+		e.text("attributes")
+		e.stringMap(v.Attributes)
+	}
+	if v.DeploymentID != "" {
+		e.text("deploymentId")
+		e.text(v.DeploymentID)
+	}
+	if v.EncryptionPublicKey != "" {
+		e.text("encryptionPublicKey")
+		e.text(v.EncryptionPublicKey)
+	}
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	e.text("updatedAt")
+	e.int(int64(v.UpdatedAt))
+	if v.StartedAt != nil {
+		e.text("startedAt")
+		e.int(int64((*v.StartedAt)))
+	}
+	if v.CompletedAt != nil {
+		e.text("completedAt")
+		e.int(int64((*v.CompletedAt)))
+	}
+	if len(v.ExecutionContext) != 0 {
+		e.text("executionContext")
+		e.anyMap(v.ExecutionContext)
+	}
+	if v.ExpiredAt != nil {
+		e.text("expiredAt")
+		e.int(int64((*v.ExpiredAt)))
+	}
+	if v.StartHook != nil {
+		e.text("startHook")
+		if v.StartHook == nil {
+			e.null()
+		} else {
+			v.StartHook.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *Run) decodeCBOR(d *decoder) {
+	*v = Run{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "status":
+			v.Status = Status(d.text())
+		case "input":
+			v.Input = d.bytes()
+		case "output":
+			v.Output = d.bytes()
+		case "error":
+			v.Error = d.bytes()
+		case "errorCode":
+			v.ErrorCode = d.text()
+		case "attributes":
+			v.Attributes = d.stringMap()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "encryptionPublicKey":
+			v.EncryptionPublicKey = d.text()
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "updatedAt":
+			v.UpdatedAt = Timestamp(d.millis())
+		case "startedAt":
+			if d.null() {
+				v.StartedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StartedAt = p0
+			}
+		case "completedAt":
+			if d.null() {
+				v.CompletedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.CompletedAt = p0
+			}
+		case "executionContext":
+			v.ExecutionContext = d.anyMap()
+		case "expiredAt":
+			if d.null() {
+				v.ExpiredAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ExpiredAt = p0
+			}
+		case "startHook":
+			if d.null() {
+				v.StartHook = nil
+			} else {
+				p0 := new(StartHook)
+				p0.decodeCBOR(d)
+				v.StartHook = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Run", key)
+			return
+		}
+	}
+}
+
+func (v *RunCancelledData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunCancelledData) fieldCount() int {
+	n := 0
+	if v.CancelReason != "" {
+		n++
+	}
+	return n
+}
+
+func (v *RunCancelledData) encodeFields(e *encoder) {
+	if v.CancelReason != "" {
+		e.text("cancelReason")
+		e.text(v.CancelReason)
+	}
+}
+
+func (v *RunCancelledData) decodeCBOR(d *decoder) {
+	*v = RunCancelledData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "cancelReason":
+			v.CancelReason = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunCancelledData", key)
+			return
+		}
+	}
+}
+
+func (v *RunCompletedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunCompletedData) fieldCount() int {
+	n := 0
+	if len(v.Output) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *RunCompletedData) encodeFields(e *encoder) {
+	if len(v.Output) != 0 {
+		e.text("output")
+		if v.Output == nil {
+			e.null()
+		} else {
+			e.bytes(v.Output)
+		}
+	}
+}
+
+func (v *RunCompletedData) decodeCBOR(d *decoder) {
+	*v = RunCompletedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "output":
+			v.Output = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunCompletedData", key)
+			return
+		}
+	}
+}
+
+func (v *RunCreatedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunCreatedData) fieldCount() int {
+	n := 2
+	if len(v.Input) != 0 {
+		n++
+	}
+	if len(v.Attributes) != 0 {
+		n++
+	}
+	if v.EncryptionPublicKey != "" {
+		n++
+	}
+	if len(v.ExecutionContext) != 0 {
+		n++
+	}
+	if v.StartHook != nil {
+		n++
+	}
+	if v.AllowReservedAttributes {
+		n++
+	}
+	return n
+}
+
+func (v *RunCreatedData) encodeFields(e *encoder) {
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	if len(v.Input) != 0 {
+		e.text("input")
+		e.bytes(v.Input)
+	}
+	if len(v.Attributes) != 0 {
+		e.text("attributes")
+		e.stringMap(v.Attributes)
+	}
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	if v.EncryptionPublicKey != "" {
+		e.text("encryptionPublicKey")
+		e.text(v.EncryptionPublicKey)
+	}
+	if len(v.ExecutionContext) != 0 {
+		e.text("executionContext")
+		e.anyMap(v.ExecutionContext)
+	}
+	if v.StartHook != nil {
+		e.text("startHook")
+		if v.StartHook == nil {
+			e.null()
+		} else {
+			v.StartHook.encodeCBOR(e)
+		}
+	}
+	if v.AllowReservedAttributes {
+		e.text("allowReservedAttributes")
+		e.bool(bool(v.AllowReservedAttributes))
+	}
+}
+
+func (v *RunCreatedData) decodeCBOR(d *decoder) {
+	*v = RunCreatedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "input":
+			v.Input = d.bytes()
+		case "attributes":
+			v.Attributes = d.stringMap()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "encryptionPublicKey":
+			v.EncryptionPublicKey = d.text()
+		case "executionContext":
+			v.ExecutionContext = d.anyMap()
+		case "startHook":
+			if d.null() {
+				v.StartHook = nil
+			} else {
+				p0 := new(StartHook)
+				p0.decodeCBOR(d)
+				v.StartHook = p0
+			}
+		case "allowReservedAttributes":
+			v.AllowReservedAttributes = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunCreatedData", key)
+			return
+		}
+	}
+}
+
+func (v *RunDispatchContext) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunDispatchContext) fieldCount() int {
+	n := 3
+	if v.StartedAt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RunDispatchContext) encodeFields(e *encoder) {
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+	if v.StartedAt != nil {
+		e.text("startedAt")
+		e.int(int64((*v.StartedAt)))
+	}
+	e.text("rootRunId")
+	e.text(v.RootRunID)
+}
+
+func (v *RunDispatchContext) decodeCBOR(d *decoder) {
+	*v = RunDispatchContext{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		case "startedAt":
+			if d.null() {
+				v.StartedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StartedAt = p0
+			}
+		case "rootRunId":
+			v.RootRunID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunDispatchContext", key)
+			return
+		}
+	}
+}
+
+func (v *RunExpireResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunExpireResult) fieldCount() int {
+	n := 0
+	if v.Purged {
+		n++
+	}
+	if v.HooksDeleted != 0 {
+		n++
+	}
+	if v.Deleted {
+		n++
+	}
+	if v.NextAt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RunExpireResult) encodeFields(e *encoder) {
+	if v.Purged {
+		e.text("purged")
+		e.bool(bool(v.Purged))
+	}
+	if v.HooksDeleted != 0 {
+		e.text("hooksDeleted")
+		e.uint(uint64(v.HooksDeleted))
+	}
+	if v.Deleted {
+		e.text("deleted")
+		e.bool(bool(v.Deleted))
+	}
+	if v.NextAt != nil {
+		e.text("nextAt")
+		e.int(int64((*v.NextAt)))
+	}
+}
+
+func (v *RunExpireResult) decodeCBOR(d *decoder) {
+	*v = RunExpireResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "purged":
+			v.Purged = d.boolean()
+		case "hooksDeleted":
+			v.HooksDeleted = uint32(d.uint32())
+		case "deleted":
+			v.Deleted = d.boolean()
+		case "nextAt":
+			if d.null() {
+				v.NextAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.NextAt = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunExpireResult", key)
+			return
+		}
+	}
+}
+
+func (v *RunFailedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunFailedData) fieldCount() int {
+	n := 0
+	if len(v.Error) != 0 {
+		n++
+	}
+	if v.ErrorCode != "" {
+		n++
+	}
+	return n
+}
+
+func (v *RunFailedData) encodeFields(e *encoder) {
+	if len(v.Error) != 0 {
+		e.text("error")
+		if v.Error == nil {
+			e.null()
+		} else {
+			e.bytes(v.Error)
+		}
+	}
+	if v.ErrorCode != "" {
+		e.text("errorCode")
+		e.text(v.ErrorCode)
+	}
+}
+
+func (v *RunFailedData) decodeCBOR(d *decoder) {
+	*v = RunFailedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error = d.bytes()
+		case "errorCode":
+			v.ErrorCode = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunFailedData", key)
+			return
+		}
+	}
+}
+
+func (v *RunInfo) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunInfo) fieldCount() int {
+	n := 5
+	return n
+}
+
+func (v *RunInfo) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	e.text("startedAt")
+	e.int(int64(v.StartedAt))
+	e.text("rootRunId")
+	e.text(string(v.RootRunID))
+}
+
+func (v *RunInfo) decodeCBOR(d *decoder) {
+	*v = RunInfo{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "startedAt":
+			v.StartedAt = Timestamp(d.millis())
+		case "rootRunId":
+			v.RootRunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunInfo", key)
+			return
+		}
+	}
+}
+
+func (v *RunInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunInput) fieldCount() int {
+	n := 4
+	if len(v.ExecutionContext) != 0 {
+		n++
+	}
+	if len(v.Attributes) != 0 {
+		n++
+	}
+	if v.AllowReservedAttributes {
+		n++
+	}
+	if v.EncryptionPublicKey != "" {
+		n++
+	}
+	if v.StartHook != nil {
+		n++
+	}
+	if v.Environment != "" {
+		n++
+	}
+	return n
+}
+
+func (v *RunInput) encodeFields(e *encoder) {
+	e.text("input")
+	e.bytes(v.Input)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+	if len(v.ExecutionContext) != 0 {
+		e.text("executionContext")
+		e.anyMap(v.ExecutionContext)
+	}
+	if len(v.Attributes) != 0 {
+		e.text("attributes")
+		e.stringMap(v.Attributes)
+	}
+	if v.AllowReservedAttributes {
+		e.text("allowReservedAttributes")
+		e.bool(bool(v.AllowReservedAttributes))
+	}
+	if v.EncryptionPublicKey != "" {
+		e.text("encryptionPublicKey")
+		e.text(v.EncryptionPublicKey)
+	}
+	if v.StartHook != nil {
+		e.text("startHook")
+		if v.StartHook == nil {
+			e.null()
+		} else {
+			v.StartHook.encodeCBOR(e)
+		}
+	}
+	if v.Environment != "" {
+		e.text("environment")
+		e.text(v.Environment)
+	}
+}
+
+func (v *RunInput) decodeCBOR(d *decoder) {
+	*v = RunInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input = d.bytes()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		case "executionContext":
+			v.ExecutionContext = d.anyMap()
+		case "attributes":
+			v.Attributes = d.stringMap()
+		case "allowReservedAttributes":
+			v.AllowReservedAttributes = d.boolean()
+		case "encryptionPublicKey":
+			v.EncryptionPublicKey = d.text()
+		case "startHook":
+			if d.null() {
+				v.StartHook = nil
+			} else {
+				p0 := new(StartHook)
+				p0.decodeCBOR(d)
+				v.StartHook = p0
+			}
+		case "environment":
+			v.Environment = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunInput", key)
+			return
+		}
+	}
+}
+
+func (v *RunList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *RunList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *RunList) decodeCBOR(d *decoder) {
+	*v = RunList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Run, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Run{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunList", key)
+			return
+		}
+	}
+}
+
+func (v *RunRecord) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunRecord) fieldCount() int {
+	n := 3
+	if v.DataPurged {
+		n++
+	}
+	return n
+}
+
+func (v *RunRecord) encodeFields(e *encoder) {
+	e.text("run")
+	v.Run.encodeCBOR(e)
+	e.text("eventCount")
+	e.uint(uint64(v.EventCount))
+	e.text("seqInBand")
+	e.uint(uint64(v.SeqInBand))
+	if v.DataPurged {
+		e.text("dataPurged")
+		e.bool(bool(v.DataPurged))
+	}
+}
+
+func (v *RunRecord) decodeCBOR(d *decoder) {
+	*v = RunRecord{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "run":
+			v.Run.decodeCBOR(d)
+		case "eventCount":
+			v.EventCount = uint64(d.uint64())
+		case "seqInBand":
+			v.SeqInBand = uint64(d.uint64())
+		case "dataPurged":
+			v.DataPurged = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunRecord", key)
+			return
+		}
+	}
+}
+
+func (v *RunRef) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunRef) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RunRef) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RunRef) decodeCBOR(d *decoder) {
+	*v = RunRef{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunRef", key)
+			return
+		}
+	}
+}
+
+func (v *RunsDeleteDataManyInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsDeleteDataManyInput) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RunsDeleteDataManyInput) encodeFields(e *encoder) {
+	e.text("runIds")
+	e.arrayHeader(len(v.RunIDs))
+	for i0 := range v.RunIDs {
+		e.text(string(v.RunIDs[i0]))
+	}
+}
+
+func (v *RunsDeleteDataManyInput) decodeCBOR(d *decoder) {
+	*v = RunsDeleteDataManyInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runIds":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RunID, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 RunID
+					value0 = RunID(d.text())
+					list0 = append(list0, value0)
+				}
+				v.RunIDs = list0
+			} else {
+				v.RunIDs = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsDeleteDataManyInput", key)
+			return
+		}
+	}
+}
+
+func (v *RunsDeleteDataParams) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsDeleteDataParams) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RunsDeleteDataParams) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RunsDeleteDataParams) decodeCBOR(d *decoder) {
+	*v = RunsDeleteDataParams{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsDeleteDataParams", key)
+			return
+		}
+	}
+}
+
+func (v *RunsExpireParams) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsExpireParams) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RunsExpireParams) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RunsExpireParams) decodeCBOR(d *decoder) {
+	*v = RunsExpireParams{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsExpireParams", key)
+			return
+		}
+	}
+}
+
+func (v *RunsGetEncryptionKeyInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsGetEncryptionKeyInput) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RunsGetEncryptionKeyInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+}
+
+func (v *RunsGetEncryptionKeyInput) decodeCBOR(d *decoder) {
+	*v = RunsGetEncryptionKeyInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsGetEncryptionKeyInput", key)
+			return
+		}
+	}
+}
+
+func (v *RunsGetInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsGetInput) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RunsGetInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RunsGetInput) decodeCBOR(d *decoder) {
+	*v = RunsGetInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsGetInput", key)
+			return
+		}
+	}
+}
+
+func (v *RunsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsListInput) fieldCount() int {
+	n := 1
+	if v.WorkflowName != nil {
+		n++
+	}
+	if len(v.Status) != 0 {
+		n++
+	}
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *RunsListInput) encodeFields(e *encoder) {
+	if v.WorkflowName != nil {
+		e.text("workflowName")
+		e.text((*v.WorkflowName))
+	}
+	if len(v.Status) != 0 {
+		e.text("status")
+		if v.Status == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len(v.Status))
+			for i0 := range v.Status {
+				e.text(string(v.Status[i0]))
+			}
+		}
+	}
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *RunsListInput) decodeCBOR(d *decoder) {
+	*v = RunsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "workflowName":
+			if d.null() {
+				v.WorkflowName = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowName = p0
+			}
+		case "status":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Status, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 Status
+					value0 = Status(d.text())
+					list0 = append(list0, value0)
+				}
+				v.Status = list0
+			} else {
+				v.Status = nil
+			}
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsListInput", key)
+			return
+		}
+	}
+}
+
+func (v *RunsReclaimParams) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsReclaimParams) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RunsReclaimParams) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RunsReclaimParams) decodeCBOR(d *decoder) {
+	*v = RunsReclaimParams{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsReclaimParams", key)
+			return
+		}
+	}
+}
+
+func (v *RunsSetAttributesInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunsSetAttributesInput) fieldCount() int {
+	n := 2
+	if v.AllowReservedAttributes {
+		n++
+	}
+	return n
+}
+
+func (v *RunsSetAttributesInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("changes")
+	e.arrayHeader(len(v.Changes))
+	for i0 := range v.Changes {
+		v.Changes[i0].encodeCBOR(e)
+	}
+	if v.AllowReservedAttributes {
+		e.text("allowReservedAttributes")
+		e.bool(bool(v.AllowReservedAttributes))
+	}
+}
+
+func (v *RunsSetAttributesInput) decodeCBOR(d *decoder) {
+	*v = RunsSetAttributesInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "changes":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AttributeChange, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AttributeChange{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Changes = list0
+			} else {
+				v.Changes = nil
+			}
+		case "allowReservedAttributes":
+			v.AllowReservedAttributes = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunsSetAttributesInput", key)
+			return
+		}
+	}
+}
+
+func (v *Spec) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Spec) fieldCount() int {
+	n := 5
+	return n
+}
+
+func (v *Spec) encodeFields(e *encoder) {
+	e.text("rpcVersion")
+	e.uint(uint64(v.RpcVersion))
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+	e.text("capabilities")
+	if v.Capabilities == nil {
+		(&Capabilities{}).encodeCBOR(e)
+	} else {
+		v.Capabilities.encodeCBOR(e)
+	}
+	e.text("features")
+	if v.Features == nil {
+		(&Features{}).encodeCBOR(e)
+	} else {
+		v.Features.encodeCBOR(e)
+	}
+}
+
+func (v *Spec) decodeCBOR(d *decoder) {
+	*v = Spec{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "rpcVersion":
+			v.RpcVersion = uint32(d.uint32())
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		case "capabilities":
+			if d.null() {
+				v.Capabilities = nil
+			} else {
+				p0 := new(Capabilities)
+				p0.decodeCBOR(d)
+				v.Capabilities = p0
+			}
+		case "features":
+			if d.null() {
+				v.Features = nil
+			} else {
+				p0 := new(Features)
+				p0.decodeCBOR(d)
+				v.Features = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Spec", key)
+			return
+		}
+	}
+}
+
+func (v *StartHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StartHook) fieldCount() int {
+	n := 1
+	if v.HookID != nil {
+		n++
+	}
+	if v.TokenRetentionUntil != nil {
+		n++
+	}
+	if len(v.Metadata) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *StartHook) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	if v.HookID != nil {
+		e.text("hookId")
+		e.text(string((*v.HookID)))
+	}
+	if v.TokenRetentionUntil != nil {
+		e.text("tokenRetentionUntil")
+		e.int(int64((*v.TokenRetentionUntil)))
+	}
+	if len(v.Metadata) != 0 {
+		e.text("metadata")
+		if v.Metadata == nil {
+			e.null()
+		} else {
+			e.bytes(v.Metadata)
+		}
+	}
+}
+
+func (v *StartHook) decodeCBOR(d *decoder) {
+	*v = StartHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "hookId":
+			if d.null() {
+				v.HookID = nil
+			} else {
+				p0 := new(HookID)
+				(*p0) = HookID(d.text())
+				v.HookID = p0
+			}
+		case "tokenRetentionUntil":
+			if d.null() {
+				v.TokenRetentionUntil = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.TokenRetentionUntil = p0
+			}
+		case "metadata":
+			v.Metadata = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StartHook", key)
+			return
+		}
+	}
+}
+
+func (v *StartHookRejection) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StartHookRejection) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *StartHookRejection) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	e.text("conflictingRunId")
+	e.text(string(v.ConflictingRunID))
+}
+
+func (v *StartHookRejection) decodeCBOR(d *decoder) {
+	*v = StartHookRejection{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "conflictingRunId":
+			v.ConflictingRunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StartHookRejection", key)
+			return
+		}
+	}
+}
+
+func (v *Step) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Step) fieldCount() int {
+	n := 8
+	if len(v.Input) != 0 {
+		n++
+	}
+	if len(v.Output) != 0 {
+		n++
+	}
+	if len(v.Error) != 0 {
+		n++
+	}
+	if v.StartedAt != nil {
+		n++
+	}
+	if v.CompletedAt != nil {
+		n++
+	}
+	if v.RetryAfter != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Step) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("stepName")
+	e.text(v.StepName)
+	e.text("status")
+	e.text(string(v.Status))
+	if len(v.Input) != 0 {
+		e.text("input")
+		if v.Input == nil {
+			e.null()
+		} else {
+			e.bytes(v.Input)
+		}
+	}
+	if len(v.Output) != 0 {
+		e.text("output")
+		if v.Output == nil {
+			e.null()
+		} else {
+			e.bytes(v.Output)
+		}
+	}
+	if len(v.Error) != 0 {
+		e.text("error")
+		if v.Error == nil {
+			e.null()
+		} else {
+			e.bytes(v.Error)
+		}
+	}
+	e.text("attempt")
+	e.uint(uint64(v.Attempt))
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	e.text("updatedAt")
+	e.int(int64(v.UpdatedAt))
+	if v.StartedAt != nil {
+		e.text("startedAt")
+		e.int(int64((*v.StartedAt)))
+	}
+	if v.CompletedAt != nil {
+		e.text("completedAt")
+		e.int(int64((*v.CompletedAt)))
+	}
+	if v.RetryAfter != nil {
+		e.text("retryAfter")
+		e.int(int64((*v.RetryAfter)))
+	}
+}
+
+func (v *Step) decodeCBOR(d *decoder) {
+	*v = Step{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "stepName":
+			v.StepName = d.text()
+		case "status":
+			v.Status = Status(d.text())
+		case "input":
+			v.Input = d.bytes()
+		case "output":
+			v.Output = d.bytes()
+		case "error":
+			v.Error = d.bytes()
+		case "attempt":
+			v.Attempt = uint32(d.uint32())
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "updatedAt":
+			v.UpdatedAt = Timestamp(d.millis())
+		case "startedAt":
+			if d.null() {
+				v.StartedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StartedAt = p0
+			}
+		case "completedAt":
+			if d.null() {
+				v.CompletedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.CompletedAt = p0
+			}
+		case "retryAfter":
+			if d.null() {
+				v.RetryAfter = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetryAfter = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Step", key)
+			return
+		}
+	}
+}
+
+func (v *StepCommand) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepCommand) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *StepCommand) encodeFields(e *encoder) {
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("command")
+	v.Command.encodeCBOR(e)
+}
+
+func (v *StepCommand) decodeCBOR(d *decoder) {
+	*v = StepCommand{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "command":
+			v.Command.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepCommand", key)
+			return
+		}
+	}
+}
+
+func (v *StepCompletion) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepCompletion) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *StepCompletion) encodeFields(e *encoder) {
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("outcome")
+	v.Outcome.encodeCBOR(e)
+}
+
+func (v *StepCompletion) decodeCBOR(d *decoder) {
+	*v = StepCompletion{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "outcome":
+			v.Outcome.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepCompletion", key)
+			return
+		}
+	}
+}
+
+func (v *StepCreatedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepCreatedData) fieldCount() int {
+	n := 2
+	if v.WorkflowName != "" {
+		n++
+	}
+	if len(v.Input) != 0 {
+		n++
+	}
+	if v.CreatorMessageID != "" {
+		n++
+	}
+	return n
+}
+
+func (v *StepCreatedData) encodeFields(e *encoder) {
+	e.text("stepName")
+	e.text(v.StepName)
+	if v.WorkflowName != "" {
+		e.text("workflowName")
+		e.text(v.WorkflowName)
+	}
+	if len(v.Input) != 0 {
+		e.text("input")
+		e.bytes(v.Input)
+	}
+	e.text("inline")
+	e.bool(bool(v.Inline))
+	if v.CreatorMessageID != "" {
+		e.text("creatorMessageId")
+		e.text(v.CreatorMessageID)
+	}
+}
+
+func (v *StepCreatedData) decodeCBOR(d *decoder) {
+	*v = StepCreatedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepName":
+			v.StepName = d.text()
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "input":
+			v.Input = d.bytes()
+		case "inline":
+			v.Inline = d.boolean()
+		case "creatorMessageId":
+			v.CreatorMessageID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepCreatedData", key)
+			return
+		}
+	}
+}
+
+func (v *StepDispatchInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepDispatchInput) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *StepDispatchInput) encodeFields(e *encoder) {
+	e.text("input")
+	e.bytes(v.Input)
+}
+
+func (v *StepDispatchInput) decodeCBOR(d *decoder) {
+	*v = StepDispatchInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepDispatchInput", key)
+			return
+		}
+	}
+}
+
+func (v *StepInvocation) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepInvocation) fieldCount() int {
+	n := 8
+	return n
+}
+
+func (v *StepInvocation) encodeFields(e *encoder) {
+	e.text("run")
+	v.Run.encodeCBOR(e)
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("stepName")
+	e.text(v.StepName)
+	e.text("input")
+	e.bytes(v.Input)
+	e.text("attempt")
+	e.uint(uint64(v.Attempt))
+	e.text("maxAttempts")
+	e.uint(uint64(v.MaxAttempts))
+	e.text("startedAt")
+	e.int(int64(v.StartedAt))
+	e.text("inline")
+	e.bool(bool(v.Inline))
+}
+
+func (v *StepInvocation) decodeCBOR(d *decoder) {
+	*v = StepInvocation{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "run":
+			v.Run.decodeCBOR(d)
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "stepName":
+			v.StepName = d.text()
+		case "input":
+			v.Input = d.bytes()
+		case "attempt":
+			v.Attempt = uint32(d.uint32())
+		case "maxAttempts":
+			v.MaxAttempts = uint32(d.uint32())
+		case "startedAt":
+			v.StartedAt = Timestamp(d.millis())
+		case "inline":
+			v.Inline = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepInvocation", key)
+			return
+		}
+	}
+}
+
+func (v *StepList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepList) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.PageInfo != nil {
+		n++
+	}
+	return n
+}
+
+func (v *StepList) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	if v.PageInfo != nil {
+		e.text("pageInfo")
+		if v.PageInfo == nil {
+			e.null()
+		} else {
+			v.PageInfo.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *StepList) decodeCBOR(d *decoder) {
+	*v = StepList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Step, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Step{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "pageInfo":
+			if d.null() {
+				v.PageInfo = nil
+			} else {
+				p0 := new(PageInfo)
+				p0.decodeCBOR(d)
+				v.PageInfo = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepList", key)
+			return
+		}
+	}
+}
+
+func (u *StepOutcome) encodeCBOR(e *encoder) {
+	switch {
+	case u.Completed != nil:
+		e.mapHeader(1 + u.Completed.fieldCount())
+		e.text("type")
+		e.text("completed")
+		u.Completed.encodeFields(e)
+	case u.Failed != nil:
+		e.mapHeader(1 + u.Failed.fieldCount())
+		e.text("type")
+		e.text("failed")
+		u.Failed.encodeFields(e)
+	default:
+		e.fail(errNoVariant("StepOutcome"))
+	}
+}
+
+func (u *StepOutcome) decodeCBOR(d *decoder) {
+	*u = StepOutcome{}
+	switch tag := d.tag("type"); tag {
+	case "completed":
+		u.Completed = new(StepOutcomeCompleted)
+		u.Completed.decodeCBOR(d)
+	case "failed":
+		u.Failed = new(StepOutcomeFailed)
+		u.Failed.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("StepOutcome", tag))
+		}
+	}
+}
+
+func (v *StepOutcomeCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepOutcomeCompleted) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *StepOutcomeCompleted) encodeFields(e *encoder) {
+	e.text("output")
+	e.bytes(v.Output)
+}
+
+func (v *StepOutcomeCompleted) decodeCBOR(d *decoder) {
+	*v = StepOutcomeCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "output":
+			v.Output = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepOutcomeCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *StepOutcomeFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepOutcomeFailed) fieldCount() int {
+	n := 3
+	if v.RetryAfter != nil {
+		n++
+	}
+	return n
+}
+
+func (v *StepOutcomeFailed) encodeFields(e *encoder) {
+	e.text("error")
+	e.bytes(v.Error)
+	e.text("message")
+	e.text(v.Message)
+	e.text("fatal")
+	e.bool(bool(v.Fatal))
+	if v.RetryAfter != nil {
+		e.text("retryAfter")
+		e.int(int64((*v.RetryAfter)))
+	}
+}
+
+func (v *StepOutcomeFailed) decodeCBOR(d *decoder) {
+	*v = StepOutcomeFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error = d.bytes()
+		case "message":
+			v.Message = d.text()
+		case "fatal":
+			v.Fatal = d.boolean()
+		case "retryAfter":
+			if d.null() {
+				v.RetryAfter = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetryAfter = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepOutcomeFailed", key)
+			return
+		}
+	}
+}
+
+func (v *StepResultData) encodeCBOR(e *encoder) {
+	e.indefiniteMap()
+	v.encodeFields(e)
+	e.brk()
+}
+
+func (v *StepResultData) fieldCount() int {
+	n := 0
+	if v.StepName != "" {
+		n++
+	}
+	if v.WorkflowName != "" {
+		n++
+	}
+	if v.Attempt != 0 {
+		n++
+	}
+	if len(v.Result) != 0 {
+		n++
+	}
+	if len(v.Error) != 0 {
+		n++
+	}
+	if v.RetryAfter != nil {
+		n++
+	}
+	if v.CreatorMessageID != "" {
+		n++
+	}
+	if v.Ttfs != nil {
+		n++
+	}
+	if v.Stso != nil {
+		n++
+	}
+	if v.StepCount != nil {
+		n++
+	}
+	if v.EventCount != nil {
+		n++
+	}
+	if v.Rsfs != nil {
+		n++
+	}
+	if v.FinalSchedulingReplay != nil {
+		n++
+	}
+	if len(v.Optimizations) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *StepResultData) encodeFields(e *encoder) {
+	if v.StepName != "" {
+		e.text("stepName")
+		e.text(v.StepName)
+	}
+	if v.WorkflowName != "" {
+		e.text("workflowName")
+		e.text(v.WorkflowName)
+	}
+	if v.Attempt != 0 {
+		e.text("attempt")
+		e.uint(uint64(v.Attempt))
+	}
+	if len(v.Result) != 0 {
+		e.text("result")
+		if v.Result == nil {
+			e.null()
+		} else {
+			e.bytes(v.Result)
+		}
+	}
+	if len(v.Error) != 0 {
+		e.text("error")
+		if v.Error == nil {
+			e.null()
+		} else {
+			e.bytes(v.Error)
+		}
+	}
+	if v.RetryAfter != nil {
+		e.text("retryAfter")
+		e.int(int64((*v.RetryAfter)))
+	}
+	if v.CreatorMessageID != "" {
+		e.text("creatorMessageId")
+		e.text(v.CreatorMessageID)
+	}
+	if v.Ttfs != nil {
+		e.text("ttfs")
+		e.float(float64((*v.Ttfs)))
+	}
+	if v.Stso != nil {
+		e.text("stso")
+		e.float(float64((*v.Stso)))
+	}
+	if v.StepCount != nil {
+		e.text("stepCount")
+		e.uint(uint64((*v.StepCount)))
+	}
+	if v.EventCount != nil {
+		e.text("eventCount")
+		e.uint(uint64((*v.EventCount)))
+	}
+	if v.Rsfs != nil {
+		e.text("rsfs")
+		e.float(float64((*v.Rsfs)))
+	}
+	if v.FinalSchedulingReplay != nil {
+		e.text("finalSchedulingReplay")
+		e.float(float64((*v.FinalSchedulingReplay)))
+	}
+	if len(v.Optimizations) != 0 {
+		e.text("optimizations")
+		e.arrayHeader(len(v.Optimizations))
+		for _, item := range v.Optimizations {
+			e.text(item)
+		}
+	}
+}
+
+func (v *StepResultData) decodeCBOR(d *decoder) {
+	*v = StepResultData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepName":
+			v.StepName = d.text()
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "attempt":
+			v.Attempt = uint32(d.uint32())
+		case "result":
+			v.Result = d.bytes()
+		case "error":
+			v.Error = d.bytes()
+		case "retryAfter":
+			if d.null() {
+				v.RetryAfter = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetryAfter = p0
+			}
+		case "creatorMessageId":
+			v.CreatorMessageID = d.text()
+		case "ttfs":
+			if d.null() {
+				v.Ttfs = nil
+			} else {
+				p0 := new(float64)
+				(*p0) = float64(d.float())
+				v.Ttfs = p0
+			}
+		case "stso":
+			if d.null() {
+				v.Stso = nil
+			} else {
+				p0 := new(float64)
+				(*p0) = float64(d.float())
+				v.Stso = p0
+			}
+		case "stepCount":
+			if d.null() {
+				v.StepCount = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.StepCount = p0
+			}
+		case "eventCount":
+			if d.null() {
+				v.EventCount = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.EventCount = p0
+			}
+		case "rsfs":
+			if d.null() {
+				v.Rsfs = nil
+			} else {
+				p0 := new(float64)
+				(*p0) = float64(d.float())
+				v.Rsfs = p0
+			}
+		case "finalSchedulingReplay":
+			if d.null() {
+				v.FinalSchedulingReplay = nil
+			} else {
+				p0 := new(float64)
+				(*p0) = float64(d.float())
+				v.FinalSchedulingReplay = p0
+			}
+		case "optimizations":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.Optimizations = list0
+			} else {
+				v.Optimizations = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepResultData", key)
+			return
+		}
+	}
+}
+
+func (v *StepStartedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepStartedData) fieldCount() int {
+	n := 0
+	if v.StepName != "" {
+		n++
+	}
+	if v.Attempt != 0 {
+		n++
+	}
+	if v.WorkflowName != "" {
+		n++
+	}
+	if len(v.Input) != 0 {
+		n++
+	}
+	if v.Inline {
+		n++
+	}
+	return n
+}
+
+func (v *StepStartedData) encodeFields(e *encoder) {
+	if v.StepName != "" {
+		e.text("stepName")
+		e.text(v.StepName)
+	}
+	if v.Attempt != 0 {
+		e.text("attempt")
+		e.uint(uint64(v.Attempt))
+	}
+	if v.WorkflowName != "" {
+		e.text("workflowName")
+		e.text(v.WorkflowName)
+	}
+	if len(v.Input) != 0 {
+		e.text("input")
+		if v.Input == nil {
+			e.null()
+		} else {
+			e.bytes(v.Input)
+		}
+	}
+	if v.Inline {
+		e.text("inline")
+		e.bool(bool(v.Inline))
+	}
+}
+
+func (v *StepStartedData) decodeCBOR(d *decoder) {
+	*v = StepStartedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepName":
+			v.StepName = d.text()
+		case "attempt":
+			v.Attempt = uint32(d.uint32())
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "input":
+			v.Input = d.bytes()
+		case "inline":
+			v.Inline = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepStartedData", key)
+			return
+		}
+	}
+}
+
+func (v *StepsGetInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepsGetInput) fieldCount() int {
+	n := 2
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *StepsGetInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *StepsGetInput) decodeCBOR(d *decoder) {
+	*v = StepsGetInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepsGetInput", key)
+			return
+		}
+	}
+}
+
+func (v *StepsListInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StepsListInput) fieldCount() int {
+	n := 2
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *StepsListInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("pagination")
+	if v.Pagination == nil {
+		(&Pagination{}).encodeCBOR(e)
+	} else {
+		v.Pagination.encodeCBOR(e)
+	}
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *StepsListInput) decodeCBOR(d *decoder) {
+	*v = StepsListInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "pagination":
+			if d.null() {
+				v.Pagination = nil
+			} else {
+				p0 := new(Pagination)
+				p0.decodeCBOR(d)
+				v.Pagination = p0
+			}
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StepsListInput", key)
+			return
+		}
+	}
+}
+
+func (v *StreamChunk) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamChunk) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *StreamChunk) encodeFields(e *encoder) {
+	e.text("index")
+	e.uint(uint64(v.Index))
+	e.text("data")
+	e.bytes(v.Data)
+}
+
+func (v *StreamChunk) decodeCBOR(d *decoder) {
+	*v = StreamChunk{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "index":
+			v.Index = uint64(d.uint64())
+		case "data":
+			v.Data = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamChunk", key)
+			return
+		}
+	}
+}
+
+func (v *StreamChunksPage) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamChunksPage) fieldCount() int {
+	n := 3
+	if v.Cursor != nil {
+		n++
+	}
+	return n
+}
+
+func (v *StreamChunksPage) encodeFields(e *encoder) {
+	e.text("data")
+	e.arrayHeader(len(v.Data))
+	for i0 := range v.Data {
+		v.Data[i0].encodeCBOR(e)
+	}
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	e.text("hasMore")
+	e.bool(bool(v.HasMore))
+	e.text("done")
+	e.bool(bool(v.Done))
+}
+
+func (v *StreamChunksPage) decodeCBOR(d *decoder) {
+	*v = StreamChunksPage{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "data":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]StreamChunk, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, StreamChunk{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Data = list0
+			} else {
+				v.Data = nil
+			}
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "hasMore":
+			v.HasMore = d.boolean()
+		case "done":
+			v.Done = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamChunksPage", key)
+			return
+		}
+	}
+}
+
+func (v *StreamInfo) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamInfo) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *StreamInfo) encodeFields(e *encoder) {
+	e.text("tailIndex")
+	e.int(int64(v.TailIndex))
+	e.text("done")
+	e.bool(bool(v.Done))
+}
+
+func (v *StreamInfo) decodeCBOR(d *decoder) {
+	*v = StreamInfo{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "tailIndex":
+			v.TailIndex = int64(d.int64())
+		case "done":
+			v.Done = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamInfo", key)
+			return
+		}
+	}
+}
+
+func (v *StreamRef) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamRef) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *StreamRef) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("name")
+	e.text(v.Name)
+}
+
+func (v *StreamRef) decodeCBOR(d *decoder) {
+	*v = StreamRef{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "name":
+			v.Name = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamRef", key)
+			return
+		}
+	}
+}
+
+func (v *StreamsGetChunksInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamsGetChunksInput) fieldCount() int {
+	n := 2
+	if v.Cursor != nil {
+		n++
+	}
+	if v.StartIndex != nil {
+		n++
+	}
+	if v.Limit != nil {
+		n++
+	}
+	if v.Wait != nil {
+		n++
+	}
+	return n
+}
+
+func (v *StreamsGetChunksInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("name")
+	e.text(v.Name)
+	if v.Cursor != nil {
+		e.text("cursor")
+		e.text((*v.Cursor))
+	}
+	if v.StartIndex != nil {
+		e.text("startIndex")
+		e.int(int64((*v.StartIndex)))
+	}
+	if v.Limit != nil {
+		e.text("limit")
+		e.uint(uint64((*v.Limit)))
+	}
+	if v.Wait != nil {
+		e.text("wait")
+		e.int(int64((*v.Wait)))
+	}
+}
+
+func (v *StreamsGetChunksInput) decodeCBOR(d *decoder) {
+	*v = StreamsGetChunksInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "name":
+			v.Name = d.text()
+		case "cursor":
+			if d.null() {
+				v.Cursor = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cursor = p0
+			}
+		case "startIndex":
+			if d.null() {
+				v.StartIndex = nil
+			} else {
+				p0 := new(int64)
+				(*p0) = int64(d.int64())
+				v.StartIndex = p0
+			}
+		case "limit":
+			if d.null() {
+				v.Limit = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.Limit = p0
+			}
+		case "wait":
+			if d.null() {
+				v.Wait = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.Wait = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamsGetChunksInput", key)
+			return
+		}
+	}
+}
+
+func (v *StreamsWriteMultiInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StreamsWriteMultiInput) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *StreamsWriteMultiInput) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("name")
+	e.text(v.Name)
+	e.text("chunks")
+	e.arrayHeader(len(v.Chunks))
+	for i0 := range v.Chunks {
+		e.bytes(v.Chunks[i0])
+	}
+}
+
+func (v *StreamsWriteMultiInput) decodeCBOR(d *decoder) {
+	*v = StreamsWriteMultiInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "name":
+			v.Name = d.text()
+		case "chunks":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Payload, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 Payload
+					value0 = d.bytes()
+					list0 = append(list0, value0)
+				}
+				v.Chunks = list0
+			} else {
+				v.Chunks = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StreamsWriteMultiInput", key)
+			return
+		}
+	}
+}
+
+func (v *TokenOwner) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *TokenOwner) fieldCount() int {
+	n := 2
+	if v.RetentionUntil != nil {
+		n++
+	}
+	return n
+}
+
+func (v *TokenOwner) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.RetentionUntil != nil {
+		e.text("retentionUntil")
+		e.int(int64((*v.RetentionUntil)))
+	}
+}
+
+func (v *TokenOwner) decodeCBOR(d *decoder) {
+	*v = TokenOwner{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "retentionUntil":
+			if d.null() {
+				v.RetentionUntil = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetentionUntil = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("TokenOwner", key)
+			return
+		}
+	}
+}
+
+func (v *Wait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Wait) fieldCount() int {
+	n := 6
+	if v.ResumeAt != nil {
+		n++
+	}
+	if v.CompletedAt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *Wait) encodeFields(e *encoder) {
+	e.text("waitId")
+	e.text(v.WaitID)
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("status")
+	e.text(string(v.Status))
+	if v.ResumeAt != nil {
+		e.text("resumeAt")
+		e.int(int64((*v.ResumeAt)))
+	}
+	if v.CompletedAt != nil {
+		e.text("completedAt")
+		e.int(int64((*v.CompletedAt)))
+	}
+	e.text("createdAt")
+	e.int(int64(v.CreatedAt))
+	e.text("updatedAt")
+	e.int(int64(v.UpdatedAt))
+	e.text("specVersion")
+	e.uint(uint64(v.SpecVersion))
+}
+
+func (v *Wait) decodeCBOR(d *decoder) {
+	*v = Wait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "waitId":
+			v.WaitID = d.text()
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "status":
+			v.Status = WaitStatus(d.text())
+		case "resumeAt":
+			if d.null() {
+				v.ResumeAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ResumeAt = p0
+			}
+		case "completedAt":
+			if d.null() {
+				v.CompletedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.CompletedAt = p0
+			}
+		case "createdAt":
+			v.CreatedAt = Timestamp(d.millis())
+		case "updatedAt":
+			v.UpdatedAt = Timestamp(d.millis())
+		case "specVersion":
+			v.SpecVersion = uint32(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Wait", key)
+			return
+		}
+	}
+}
+
+func (v *WaitCompletedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WaitCompletedData) fieldCount() int {
+	n := 0
+	if v.ResumeAt != nil {
+		n++
+	}
+	return n
+}
+
+func (v *WaitCompletedData) encodeFields(e *encoder) {
+	if v.ResumeAt != nil {
+		e.text("resumeAt")
+		e.int(int64((*v.ResumeAt)))
+	}
+}
+
+func (v *WaitCompletedData) decodeCBOR(d *decoder) {
+	*v = WaitCompletedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "resumeAt":
+			if d.null() {
+				v.ResumeAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ResumeAt = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WaitCompletedData", key)
+			return
+		}
+	}
+}
+
+func (v *WaitContinuation) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WaitContinuation) fieldCount() int {
+	n := 2
+	if v.ResumeAtMs != nil {
+		n++
+	}
+	if v.HopAtMs != nil {
+		n++
+	}
+	return n
+}
+
+func (v *WaitContinuation) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("attempt")
+	e.uint(uint64(v.Attempt))
+	if v.ResumeAtMs != nil {
+		e.text("resumeAtMs")
+		e.int(int64((*v.ResumeAtMs)))
+	}
+	if v.HopAtMs != nil {
+		e.text("hopAtMs")
+		e.int(int64((*v.HopAtMs)))
+	}
+}
+
+func (v *WaitContinuation) decodeCBOR(d *decoder) {
+	*v = WaitContinuation{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "attempt":
+			v.Attempt = uint32(d.uint32())
+		case "resumeAtMs":
+			if d.null() {
+				v.ResumeAtMs = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.ResumeAtMs = p0
+			}
+		case "hopAtMs":
+			if d.null() {
+				v.HopAtMs = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.HopAtMs = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WaitContinuation", key)
+			return
+		}
+	}
+}
+
+func (v *WaitCreatedData) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WaitCreatedData) fieldCount() int {
+	n := 1
+	if v.CreatorMessageID != "" {
+		n++
+	}
+	return n
+}
+
+func (v *WaitCreatedData) encodeFields(e *encoder) {
+	e.text("resumeAt")
+	e.int(int64(v.ResumeAt))
+	if v.CreatorMessageID != "" {
+		e.text("creatorMessageId")
+		e.text(v.CreatorMessageID)
+	}
+}
+
+func (v *WaitCreatedData) decodeCBOR(d *decoder) {
+	*v = WaitCreatedData{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "resumeAt":
+			v.ResumeAt = Timestamp(d.millis())
+		case "creatorMessageId":
+			v.CreatorMessageID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WaitCreatedData", key)
+			return
+		}
+	}
+}
+
+func (v *WorkflowInvokePayload) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorkflowInvokePayload) fieldCount() int {
+	n := 1
+	if v.RunSpecVersion != 0 {
+		n++
+	}
+	if v.Recovery {
+		n++
+	}
+	if len(v.TraceCarrier) != 0 {
+		n++
+	}
+	if v.ReplayDivergence != nil {
+		n++
+	}
+	if v.DeploymentMismatchRetryCount != 0 {
+		n++
+	}
+	if v.WaitContinuation != nil {
+		n++
+	}
+	if len(v.CompleteWaits) != 0 {
+		n++
+	}
+	if v.StepID != nil {
+		n++
+	}
+	if v.StepName != "" {
+		n++
+	}
+	if v.StepAttempt != nil {
+		n++
+	}
+	if v.StepResent {
+		n++
+	}
+	if v.StepCreatedEventID != nil {
+		n++
+	}
+	if v.StepCreatedAt != nil {
+		n++
+	}
+	if v.RunInput != nil {
+		n++
+	}
+	if v.HookInput != nil {
+		n++
+	}
+	if v.StepInput != nil {
+		n++
+	}
+	if v.RunContext != nil {
+		n++
+	}
+	return n
+}
+
+func (v *WorkflowInvokePayload) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.RunSpecVersion != 0 {
+		e.text("runSpecVersion")
+		e.uint(uint64(v.RunSpecVersion))
+	}
+	if v.Recovery {
+		e.text("recovery")
+		e.bool(bool(v.Recovery))
+	}
+	if len(v.TraceCarrier) != 0 {
+		e.text("traceCarrier")
+		if v.TraceCarrier == nil {
+			e.null()
+		} else {
+			e.stringMap(v.TraceCarrier)
+		}
+	}
+	if v.ReplayDivergence != nil {
+		e.text("replayDivergence")
+		if v.ReplayDivergence == nil {
+			e.null()
+		} else {
+			v.ReplayDivergence.encodeCBOR(e)
+		}
+	}
+	if v.DeploymentMismatchRetryCount != 0 {
+		e.text("deploymentMismatchRetryCount")
+		e.uint(uint64(v.DeploymentMismatchRetryCount))
+	}
+	if v.WaitContinuation != nil {
+		e.text("waitContinuation")
+		if v.WaitContinuation == nil {
+			e.null()
+		} else {
+			v.WaitContinuation.encodeCBOR(e)
+		}
+	}
+	if len(v.CompleteWaits) != 0 {
+		e.text("completeWaits")
+		e.arrayHeader(len(v.CompleteWaits))
+		for _, item := range v.CompleteWaits {
+			e.text(item)
+		}
+	}
+	if v.StepID != nil {
+		e.text("stepId")
+		e.text(string((*v.StepID)))
+	}
+	if v.StepName != "" {
+		e.text("stepName")
+		e.text(v.StepName)
+	}
+	if v.StepAttempt != nil {
+		e.text("stepAttempt")
+		e.uint(uint64((*v.StepAttempt)))
+	}
+	if v.StepResent {
+		e.text("stepResent")
+		e.bool(bool(v.StepResent))
+	}
+	if v.StepCreatedEventID != nil {
+		e.text("stepCreatedEventId")
+		e.text(string((*v.StepCreatedEventID)))
+	}
+	if v.StepCreatedAt != nil {
+		e.text("stepCreatedAt")
+		e.int(int64((*v.StepCreatedAt)))
+	}
+	if v.RunInput != nil {
+		e.text("runInput")
+		if v.RunInput == nil {
+			e.null()
+		} else {
+			v.RunInput.encodeCBOR(e)
+		}
+	}
+	if v.HookInput != nil {
+		e.text("hookInput")
+		if v.HookInput == nil {
+			e.null()
+		} else {
+			v.HookInput.encodeCBOR(e)
+		}
+	}
+	if v.StepInput != nil {
+		e.text("stepInput")
+		if v.StepInput == nil {
+			e.null()
+		} else {
+			v.StepInput.encodeCBOR(e)
+		}
+	}
+	if v.RunContext != nil {
+		e.text("runContext")
+		if v.RunContext == nil {
+			e.null()
+		} else {
+			v.RunContext.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *WorkflowInvokePayload) decodeCBOR(d *decoder) {
+	*v = WorkflowInvokePayload{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "runSpecVersion":
+			v.RunSpecVersion = uint32(d.uint32())
+		case "recovery":
+			v.Recovery = d.boolean()
+		case "traceCarrier":
+			v.TraceCarrier = d.stringMap()
+		case "replayDivergence":
+			if d.null() {
+				v.ReplayDivergence = nil
+			} else {
+				p0 := new(ReplayDivergence)
+				p0.decodeCBOR(d)
+				v.ReplayDivergence = p0
+			}
+		case "deploymentMismatchRetryCount":
+			v.DeploymentMismatchRetryCount = uint32(d.uint32())
+		case "waitContinuation":
+			if d.null() {
+				v.WaitContinuation = nil
+			} else {
+				p0 := new(WaitContinuation)
+				p0.decodeCBOR(d)
+				v.WaitContinuation = p0
+			}
+		case "completeWaits":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.CompleteWaits = list0
+			} else {
+				v.CompleteWaits = nil
+			}
+		case "stepId":
+			if d.null() {
+				v.StepID = nil
+			} else {
+				p0 := new(StepID)
+				(*p0) = StepID(d.text())
+				v.StepID = p0
+			}
+		case "stepName":
+			v.StepName = d.text()
+		case "stepAttempt":
+			if d.null() {
+				v.StepAttempt = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.StepAttempt = p0
+			}
+		case "stepResent":
+			v.StepResent = d.boolean()
+		case "stepCreatedEventId":
+			if d.null() {
+				v.StepCreatedEventID = nil
+			} else {
+				p0 := new(EventID)
+				(*p0) = EventID(d.text())
+				v.StepCreatedEventID = p0
+			}
+		case "stepCreatedAt":
+			if d.null() {
+				v.StepCreatedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.StepCreatedAt = p0
+			}
+		case "runInput":
+			if d.null() {
+				v.RunInput = nil
+			} else {
+				p0 := new(RunInput)
+				p0.decodeCBOR(d)
+				v.RunInput = p0
+			}
+		case "hookInput":
+			if d.null() {
+				v.HookInput = nil
+			} else {
+				p0 := new(HookResumeInput)
+				p0.decodeCBOR(d)
+				v.HookInput = p0
+			}
+		case "stepInput":
+			if d.null() {
+				v.StepInput = nil
+			} else {
+				p0 := new(StepDispatchInput)
+				p0.decodeCBOR(d)
+				v.StepInput = p0
+			}
+		case "runContext":
+			if d.null() {
+				v.RunContext = nil
+			} else {
+				p0 := new(RunDispatchContext)
+				p0.decodeCBOR(d)
+				v.RunContext = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorkflowInvokePayload", key)
+			return
+		}
+	}
+}
+
+func (u *WorkflowYield) encodeCBOR(e *encoder) {
+	switch {
+	case u.Blocked != nil:
+		e.mapHeader(1 + u.Blocked.fieldCount())
+		e.text("type")
+		e.text("blocked")
+		u.Blocked.encodeFields(e)
+	case u.Completed != nil:
+		e.mapHeader(1 + u.Completed.fieldCount())
+		e.text("type")
+		e.text("completed")
+		u.Completed.encodeFields(e)
+	case u.Failed != nil:
+		e.mapHeader(1 + u.Failed.fieldCount())
+		e.text("type")
+		e.text("failed")
+		u.Failed.encodeFields(e)
+	case u.Stopped != nil:
+		e.mapHeader(1 + u.Stopped.fieldCount())
+		e.text("type")
+		e.text("stopped")
+		u.Stopped.encodeFields(e)
+	default:
+		e.fail(errNoVariant("WorkflowYield"))
+	}
+}
+
+func (u *WorkflowYield) decodeCBOR(d *decoder) {
+	*u = WorkflowYield{}
+	switch tag := d.tag("type"); tag {
+	case "blocked":
+		u.Blocked = new(WorkflowYieldBlocked)
+		u.Blocked.decodeCBOR(d)
+	case "completed":
+		u.Completed = new(WorkflowYieldCompleted)
+		u.Completed.decodeCBOR(d)
+	case "failed":
+		u.Failed = new(WorkflowYieldFailed)
+		u.Failed.decodeCBOR(d)
+	case "stopped":
+		u.Stopped = new(WorkflowYieldStopped)
+		u.Stopped.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("WorkflowYield", tag))
+		}
+	}
+}
+
+func (v *WorkflowYieldBlocked) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorkflowYieldBlocked) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *WorkflowYieldBlocked) encodeFields(e *encoder) {
+}
+
+func (v *WorkflowYieldBlocked) decodeCBOR(d *decoder) {
+	*v = WorkflowYieldBlocked{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorkflowYieldBlocked", key)
+			return
+		}
+	}
+}
+
+func (v *WorkflowYieldCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorkflowYieldCompleted) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorkflowYieldCompleted) encodeFields(e *encoder) {
+	e.text("output")
+	e.bytes(v.Output)
+}
+
+func (v *WorkflowYieldCompleted) decodeCBOR(d *decoder) {
+	*v = WorkflowYieldCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "output":
+			v.Output = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorkflowYieldCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *WorkflowYieldFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorkflowYieldFailed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorkflowYieldFailed) encodeFields(e *encoder) {
+	e.text("error")
+	e.bytes(v.Error)
+}
+
+func (v *WorkflowYieldFailed) decodeCBOR(d *decoder) {
+	*v = WorkflowYieldFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorkflowYieldFailed", key)
+			return
+		}
+	}
+}
+
+func (v *WorkflowYieldStopped) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorkflowYieldStopped) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *WorkflowYieldStopped) encodeFields(e *encoder) {
+}
+
+func (v *WorkflowYieldStopped) decodeCBOR(d *decoder) {
+	*v = WorkflowYieldStopped{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorkflowYieldStopped", key)
+			return
+		}
+	}
+}
+
+func (u *WorldCall) encodeCBOR(e *encoder) {
+	switch {
+	case u.RunsGet != nil:
+		e.mapHeader(1 + u.RunsGet.fieldCount())
+		e.text("method")
+		e.text("runs.get")
+		u.RunsGet.encodeFields(e)
+	case u.EventsList != nil:
+		e.mapHeader(1 + u.EventsList.fieldCount())
+		e.text("method")
+		e.text("events.list")
+		u.EventsList.encodeFields(e)
+	case u.EventsGet != nil:
+		e.mapHeader(1 + u.EventsGet.fieldCount())
+		e.text("method")
+		e.text("events.get")
+		u.EventsGet.encodeFields(e)
+	case u.EventsCreate != nil:
+		e.mapHeader(1 + u.EventsCreate.fieldCount())
+		e.text("method")
+		e.text("events.create")
+		u.EventsCreate.encodeFields(e)
+	case u.EventsCreateBatch != nil:
+		e.mapHeader(1 + u.EventsCreateBatch.fieldCount())
+		e.text("method")
+		e.text("events.createBatch")
+		u.EventsCreateBatch.encodeFields(e)
+	case u.QueueQueue != nil:
+		e.mapHeader(1 + u.QueueQueue.fieldCount())
+		e.text("method")
+		e.text("queue.queue")
+		u.QueueQueue.encodeFields(e)
+	case u.QueueQueueBatch != nil:
+		e.mapHeader(1 + u.QueueQueueBatch.fieldCount())
+		e.text("method")
+		e.text("queue.queueBatch")
+		u.QueueQueueBatch.encodeFields(e)
+	case u.LocksTick != nil:
+		e.mapHeader(1 + u.LocksTick.fieldCount())
+		e.text("method")
+		e.text("locks.tick")
+		u.LocksTick.encodeFields(e)
+	case u.RunsGetEncryptionKey != nil:
+		e.mapHeader(1 + u.RunsGetEncryptionKey.fieldCount())
+		e.text("method")
+		e.text("runs.getEncryptionKey")
+		u.RunsGetEncryptionKey.encodeFields(e)
+	case u.StreamsWriteMulti != nil:
+		e.mapHeader(1 + u.StreamsWriteMulti.fieldCount())
+		e.text("method")
+		e.text("streams.writeMulti")
+		u.StreamsWriteMulti.encodeFields(e)
+	default:
+		e.fail(errNoVariant("WorldCall"))
+	}
+}
+
+func (u *WorldCall) decodeCBOR(d *decoder) {
+	*u = WorldCall{}
+	switch tag := d.tag("method"); tag {
+	case "runs.get":
+		u.RunsGet = new(WorldCallRunsGet)
+		u.RunsGet.decodeCBOR(d)
+	case "events.list":
+		u.EventsList = new(WorldCallEventsList)
+		u.EventsList.decodeCBOR(d)
+	case "events.get":
+		u.EventsGet = new(WorldCallEventsGet)
+		u.EventsGet.decodeCBOR(d)
+	case "events.create":
+		u.EventsCreate = new(WorldCallEventsCreate)
+		u.EventsCreate.decodeCBOR(d)
+	case "events.createBatch":
+		u.EventsCreateBatch = new(WorldCallEventsCreateBatch)
+		u.EventsCreateBatch.decodeCBOR(d)
+	case "queue.queue":
+		u.QueueQueue = new(WorldCallQueueQueue)
+		u.QueueQueue.decodeCBOR(d)
+	case "queue.queueBatch":
+		u.QueueQueueBatch = new(WorldCallQueueQueueBatch)
+		u.QueueQueueBatch.decodeCBOR(d)
+	case "locks.tick":
+		u.LocksTick = new(WorldCallLocksTick)
+		u.LocksTick.decodeCBOR(d)
+	case "runs.getEncryptionKey":
+		u.RunsGetEncryptionKey = new(WorldCallRunsGetEncryptionKey)
+		u.RunsGetEncryptionKey.decodeCBOR(d)
+	case "streams.writeMulti":
+		u.StreamsWriteMulti = new(WorldCallStreamsWriteMulti)
+		u.StreamsWriteMulti.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("WorldCall", tag))
+		}
+	}
+}
+
+func (v *WorldCallRunsGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallRunsGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallRunsGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallRunsGet) decodeCBOR(d *decoder) {
+	*v = WorldCallRunsGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallRunsGet", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallEventsList) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallEventsList) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallEventsList) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallEventsList) decodeCBOR(d *decoder) {
+	*v = WorldCallEventsList{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallEventsList", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallEventsGet) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallEventsGet) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallEventsGet) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallEventsGet) decodeCBOR(d *decoder) {
+	*v = WorldCallEventsGet{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallEventsGet", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallEventsCreate) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallEventsCreate) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallEventsCreate) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallEventsCreate) decodeCBOR(d *decoder) {
+	*v = WorldCallEventsCreate{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallEventsCreate", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallEventsCreateBatch) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallEventsCreateBatch) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallEventsCreateBatch) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallEventsCreateBatch) decodeCBOR(d *decoder) {
+	*v = WorldCallEventsCreateBatch{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallEventsCreateBatch", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallQueueQueue) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallQueueQueue) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallQueueQueue) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallQueueQueue) decodeCBOR(d *decoder) {
+	*v = WorldCallQueueQueue{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallQueueQueue", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallQueueQueueBatch) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallQueueQueueBatch) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallQueueQueueBatch) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallQueueQueueBatch) decodeCBOR(d *decoder) {
+	*v = WorldCallQueueQueueBatch{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallQueueQueueBatch", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallLocksTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallLocksTick) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallLocksTick) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallLocksTick) decodeCBOR(d *decoder) {
+	*v = WorldCallLocksTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallLocksTick", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallRunsGetEncryptionKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallRunsGetEncryptionKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallRunsGetEncryptionKey) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallRunsGetEncryptionKey) decodeCBOR(d *decoder) {
+	*v = WorldCallRunsGetEncryptionKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallRunsGetEncryptionKey", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallStreamsWriteMulti) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallStreamsWriteMulti) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallStreamsWriteMulti) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallStreamsWriteMulti) decodeCBOR(d *decoder) {
+	*v = WorldCallStreamsWriteMulti{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallStreamsWriteMulti", key)
+			return
+		}
+	}
+}
+
+func (v *WorldError) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldError) fieldCount() int {
+	n := 2
+	if v.Sentinel != "" {
+		n++
+	}
+	if v.ConflictingRunID != nil {
+		n++
+	}
+	if v.RetryAfter != nil {
+		n++
+	}
+	if v.StepID != nil {
+		n++
+	}
+	if v.Name != nil {
+		n++
+	}
+	if v.RetryAt != nil {
+		n++
+	}
+	if v.LockTick != nil {
+		n++
+	}
+	if len(v.LockHandoffs) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *WorldError) encodeFields(e *encoder) {
+	e.text("code")
+	e.text(string(v.Code))
+	e.text("message")
+	e.text(v.Message)
+	if v.Sentinel != "" {
+		e.text("sentinel")
+		e.text(v.Sentinel)
+	}
+	if v.ConflictingRunID != nil {
+		e.text("conflictingRunId")
+		e.text(string((*v.ConflictingRunID)))
+	}
+	if v.RetryAfter != nil {
+		e.text("retryAfter")
+		e.int(int64((*v.RetryAfter)))
+	}
+	if v.StepID != nil {
+		e.text("stepId")
+		e.text(string((*v.StepID)))
+	}
+	if v.Name != nil {
+		e.text("name")
+		e.text((*v.Name))
+	}
+	if v.RetryAt != nil {
+		e.text("retryAt")
+		e.int(int64((*v.RetryAt)))
+	}
+	if v.LockTick != nil {
+		e.text("lockTick")
+		if v.LockTick == nil {
+			e.null()
+		} else {
+			v.LockTick.encodeCBOR(e)
+		}
+	}
+	if len(v.LockHandoffs) != 0 {
+		e.text("lockHandoffs")
+		e.arrayHeader(len(v.LockHandoffs))
+		for i0 := range v.LockHandoffs {
+			v.LockHandoffs[i0].encodeCBOR(e)
+		}
+	}
+}
+
+func (v *WorldError) decodeCBOR(d *decoder) {
+	*v = WorldError{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "code":
+			v.Code = WorldErrorCode(d.text())
+		case "message":
+			v.Message = d.text()
+		case "sentinel":
+			v.Sentinel = d.text()
+		case "conflictingRunId":
+			if d.null() {
+				v.ConflictingRunID = nil
+			} else {
+				p0 := new(RunID)
+				(*p0) = RunID(d.text())
+				v.ConflictingRunID = p0
+			}
+		case "retryAfter":
+			if d.null() {
+				v.RetryAfter = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.RetryAfter = p0
+			}
+		case "stepId":
+			if d.null() {
+				v.StepID = nil
+			} else {
+				p0 := new(StepID)
+				(*p0) = StepID(d.text())
+				v.StepID = p0
+			}
+		case "name":
+			if d.null() {
+				v.Name = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Name = p0
+			}
+		case "retryAt":
+			if d.null() {
+				v.RetryAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.millis())
+				v.RetryAt = p0
+			}
+		case "lockTick":
+			if d.null() {
+				v.LockTick = nil
+			} else {
+				p0 := new(LockTickRef)
+				p0.decodeCBOR(d)
+				v.LockTick = p0
+			}
+		case "lockHandoffs":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockHandoff, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockHandoff{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.LockHandoffs = list0
+			} else {
+				v.LockHandoffs = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldError", key)
+			return
+		}
+	}
+}
+
+func (u *WorldResult) encodeCBOR(e *encoder) {
+	switch {
+	case u.Run != nil:
+		e.mapHeader(1)
+		e.text("run")
+		if u.Run == nil {
+			(&Run{}).encodeCBOR(e)
+		} else {
+			u.Run.encodeCBOR(e)
+		}
+	case u.Events != nil:
+		e.mapHeader(1)
+		e.text("events")
+		if u.Events == nil {
+			(&EventsPage{}).encodeCBOR(e)
+		} else {
+			u.Events.encodeCBOR(e)
+		}
+	case u.Event != nil:
+		e.mapHeader(1)
+		e.text("event")
+		if u.Event == nil {
+			(&EventResult{}).encodeCBOR(e)
+		} else {
+			u.Event.encodeCBOR(e)
+		}
+	case u.EventBatch != nil:
+		e.mapHeader(1)
+		e.text("eventBatch")
+		if u.EventBatch == nil {
+			(&EventBatchResult{}).encodeCBOR(e)
+		} else {
+			u.EventBatch.encodeCBOR(e)
+		}
+	case u.Queued != nil:
+		e.mapHeader(1)
+		e.text("queued")
+		if u.Queued == nil {
+			(&QueueResult{}).encodeCBOR(e)
+		} else {
+			u.Queued.encodeCBOR(e)
+		}
+	case u.QueuedBatch != nil:
+		e.mapHeader(1)
+		e.text("queuedBatch")
+		if u.QueuedBatch == nil {
+			e.null()
+		} else {
+			e.arrayHeader(len((*u.QueuedBatch)))
+			for i0 := range *u.QueuedBatch {
+				(*u.QueuedBatch)[i0].encodeCBOR(e)
+			}
+		}
+	case u.EncryptionKeySet:
+		e.mapHeader(1)
+		e.text("encryptionKey")
+		if u.EncryptionKey == nil {
+			e.null()
+		} else {
+			e.bytes(u.EncryptionKey)
+		}
+	case u.LockTick != nil:
+		e.mapHeader(1)
+		e.text("lockTick")
+		if u.LockTick == nil {
+			(&LockTickResult{}).encodeCBOR(e)
+		} else {
+			u.LockTick.encodeCBOR(e)
+		}
+	case u.RunDataDeleted != nil:
+		e.mapHeader(1)
+		e.text("runDataDeleted")
+		if u.RunDataDeleted == nil {
+			(&DeleteRunDataResult{}).encodeCBOR(e)
+		} else {
+			u.RunDataDeleted.encodeCBOR(e)
+		}
+	case u.RunExpired != nil:
+		e.mapHeader(1)
+		e.text("runExpired")
+		if u.RunExpired == nil {
+			(&RunExpireResult{}).encodeCBOR(e)
+		} else {
+			u.RunExpired.encodeCBOR(e)
+		}
+	case u.Done:
+		e.text("done")
+	default:
+		e.fail(errNoVariant("WorldResult"))
+	}
+}
+
+func (u *WorldResult) decodeCBOR(d *decoder) {
+	*u = WorldResult{}
+	if d.peek()>>5 == majorText {
+		switch unit := d.text(); unit {
+		case "done":
+			u.Done = true
+		default:
+			if d.err == nil {
+				d.fail(errUnknownVariant("WorldResult", unit))
+			}
+		}
+		return
+	}
+	n, ok := d.mapHeader()
+	if !ok {
+		if d.err == nil {
+			d.fail(errNoVariant("WorldResult"))
+		}
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "run":
+			if d.null() {
+				u.Run = nil
+			} else {
+				p0 := new(Run)
+				p0.decodeCBOR(d)
+				u.Run = p0
+			}
+		case "events":
+			if d.null() {
+				u.Events = nil
+			} else {
+				p0 := new(EventsPage)
+				p0.decodeCBOR(d)
+				u.Events = p0
+			}
+		case "event":
+			if d.null() {
+				u.Event = nil
+			} else {
+				p0 := new(EventResult)
+				p0.decodeCBOR(d)
+				u.Event = p0
+			}
+		case "eventBatch":
+			if d.null() {
+				u.EventBatch = nil
+			} else {
+				p0 := new(EventBatchResult)
+				p0.decodeCBOR(d)
+				u.EventBatch = p0
+			}
+		case "queued":
+			if d.null() {
+				u.Queued = nil
+			} else {
+				p0 := new(QueueResult)
+				p0.decodeCBOR(d)
+				u.Queued = p0
+			}
+		case "queuedBatch":
+			if d.null() {
+				u.QueuedBatch = nil
+			} else {
+				p0 := new([]ResultQueueResultOrWorldError)
+				if n1, ok := d.arrayHeader(); ok {
+					list1 := make([]ResultQueueResultOrWorldError, 0, capacity(n1))
+					for d.more(&n1) {
+						list1 = append(list1, ResultQueueResultOrWorldError{})
+						list1[len(list1)-1].decodeCBOR(d)
+					}
+					(*p0) = list1
+				} else {
+					(*p0) = nil
+				}
+				u.QueuedBatch = p0
+			}
+		case "encryptionKey":
+			u.EncryptionKeySet = true
+			u.EncryptionKey = d.bytes()
+		case "lockTick":
+			if d.null() {
+				u.LockTick = nil
+			} else {
+				p0 := new(LockTickResult)
+				p0.decodeCBOR(d)
+				u.LockTick = p0
+			}
+		case "runDataDeleted":
+			if d.null() {
+				u.RunDataDeleted = nil
+			} else {
+				p0 := new(DeleteRunDataResult)
+				p0.decodeCBOR(d)
+				u.RunDataDeleted = p0
+			}
+		case "runExpired":
+			if d.null() {
+				u.RunExpired = nil
+			} else {
+				p0 := new(RunExpireResult)
+				p0.decodeCBOR(d)
+				u.RunExpired = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldResult", key)
+			return
+		}
+	}
+}
+
+// encodeGenerated writes a value of a protocol type, and reports false
+// for a value of another type.
+func encodeGenerated(e *encoder, value any) bool {
+	switch v := value.(type) {
+	case Activation:
+		v.encodeCBOR(e)
+	case *Activation:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Active:
+		v.encodeCBOR(e)
+	case *Active:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsAttributeKey:
+		v.encodeCBOR(e)
+	case *AnalyticsAttributeKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsAttributeKeyList:
+		v.encodeCBOR(e)
+	case *AnalyticsAttributeKeyList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsAttributesListInput:
+		v.encodeCBOR(e)
+	case *AnalyticsAttributesListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsEvent:
+		v.encodeCBOR(e)
+	case *AnalyticsEvent:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsEventList:
+		v.encodeCBOR(e)
+	case *AnalyticsEventList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsEventRef:
+		v.encodeCBOR(e)
+	case *AnalyticsEventRef:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsEventsGetManyInput:
+		v.encodeCBOR(e)
+	case *AnalyticsEventsGetManyInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsEventsListByCorrelationIDInput:
+		v.encodeCBOR(e)
+	case *AnalyticsEventsListByCorrelationIDInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsEventsListInput:
+		v.encodeCBOR(e)
+	case *AnalyticsEventsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsHook:
+		v.encodeCBOR(e)
+	case *AnalyticsHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsHookList:
+		v.encodeCBOR(e)
+	case *AnalyticsHookList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsHookRef:
+		v.encodeCBOR(e)
+	case *AnalyticsHookRef:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsHookStatus:
+		e.text(string(v))
+	case AnalyticsRun:
+		v.encodeCBOR(e)
+	case *AnalyticsRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsRunList:
+		v.encodeCBOR(e)
+	case *AnalyticsRunList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsRunScopedInput:
+		v.encodeCBOR(e)
+	case *AnalyticsRunScopedInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsRunsListInput:
+		v.encodeCBOR(e)
+	case *AnalyticsRunsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsStep:
+		v.encodeCBOR(e)
+	case *AnalyticsStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsStepList:
+		v.encodeCBOR(e)
+	case *AnalyticsStepList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsStepRef:
+		v.encodeCBOR(e)
+	case *AnalyticsStepRef:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsWait:
+		v.encodeCBOR(e)
+	case *AnalyticsWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsWaitList:
+		v.encodeCBOR(e)
+	case *AnalyticsWaitList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsWaitRef:
+		v.encodeCBOR(e)
+	case *AnalyticsWaitRef:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnalyticsWaitsListInput:
+		v.encodeCBOR(e)
+	case *AnalyticsWaitsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AttrSetData:
+		v.encodeCBOR(e)
+	case *AttrSetData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AttributeChange:
+		v.encodeCBOR(e)
+	case *AttributeChange:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AttributeWriter:
+		v.encodeCBOR(e)
+	case *AttributeWriter:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Capabilities:
+		v.encodeCBOR(e)
+	case *Capabilities:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCall:
+		v.encodeCBOR(e)
+	case *ClientCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsAttributesList:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsAttributesList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsEventsGet:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsEventsGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsEventsGetMany:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsEventsGetMany:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsEventsList:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsEventsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsEventsListByCorrelationID:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsEventsListByCorrelationID:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsHooksGet:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsHooksGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsHooksList:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsHooksList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsRunsGet:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsRunsGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsRunsList:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsRunsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsStepsGet:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsStepsGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsStepsList:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsStepsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsWaitsGet:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsWaitsGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallAnalyticsWaitsList:
+		v.encodeCBOR(e)
+	case *ClientCallAnalyticsWaitsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallEventsListByCorrelationID:
+		v.encodeCBOR(e)
+	case *ClientCallEventsListByCorrelationID:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallHooksGet:
+		v.encodeCBOR(e)
+	case *ClientCallHooksGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallHooksList:
+		v.encodeCBOR(e)
+	case *ClientCallHooksList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallRunsDeleteDataMany:
+		v.encodeCBOR(e)
+	case *ClientCallRunsDeleteDataMany:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallRunsList:
+		v.encodeCBOR(e)
+	case *ClientCallRunsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallRunsSetAttributes:
+		v.encodeCBOR(e)
+	case *ClientCallRunsSetAttributes:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallStepsGet:
+		v.encodeCBOR(e)
+	case *ClientCallStepsGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallStepsList:
+		v.encodeCBOR(e)
+	case *ClientCallStepsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallStreamsClose:
+		v.encodeCBOR(e)
+	case *ClientCallStreamsClose:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallStreamsGetChunks:
+		v.encodeCBOR(e)
+	case *ClientCallStreamsGetChunks:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallStreamsGetInfo:
+		v.encodeCBOR(e)
+	case *ClientCallStreamsGetInfo:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientCallStreamsList:
+		v.encodeCBOR(e)
+	case *ClientCallStreamsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ClientResult:
+		v.encodeCBOR(e)
+	case *ClientResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Command:
+		v.encodeCBOR(e)
+	case *Command:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandAwaitHookCreation:
+		v.encodeCBOR(e)
+	case *CommandAwaitHookCreation:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandCreateHook:
+		v.encodeCBOR(e)
+	case *CommandCreateHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandDisposeHook:
+		v.encodeCBOR(e)
+	case *CommandDisposeHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandLock:
+		v.encodeCBOR(e)
+	case *CommandLock:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandRandom:
+		v.encodeCBOR(e)
+	case *CommandRandom:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandRateLimit:
+		v.encodeCBOR(e)
+	case *CommandRateLimit:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReleaseLock:
+		v.encodeCBOR(e)
+	case *CommandReleaseLock:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReply:
+		v.encodeCBOR(e)
+	case *CommandReply:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyAttributesScheduled:
+		v.encodeCBOR(e)
+	case *CommandReplyAttributesScheduled:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyCall:
+		v.encodeCBOR(e)
+	case *CommandReplyCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyDiverged:
+		v.encodeCBOR(e)
+	case *CommandReplyDiverged:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyHookCreated:
+		v.encodeCBOR(e)
+	case *CommandReplyHookCreated:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyLockScheduled:
+		v.encodeCBOR(e)
+	case *CommandReplyLockScheduled:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyOk:
+		v.encodeCBOR(e)
+	case *CommandReplyOk:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyRandom:
+		v.encodeCBOR(e)
+	case *CommandReplyRandom:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyRateScheduled:
+		v.encodeCBOR(e)
+	case *CommandReplyRateScheduled:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyRejected:
+		v.encodeCBOR(e)
+	case *CommandReplyRejected:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyStepScheduled:
+		v.encodeCBOR(e)
+	case *CommandReplyStepScheduled:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyULID:
+		v.encodeCBOR(e)
+	case *CommandReplyULID:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyWaitScheduled:
+		v.encodeCBOR(e)
+	case *CommandReplyWaitScheduled:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandScheduleStep:
+		v.encodeCBOR(e)
+	case *CommandScheduleStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandSetAttributes:
+		v.encodeCBOR(e)
+	case *CommandSetAttributes:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandSleep:
+		v.encodeCBOR(e)
+	case *CommandSleep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandULID:
+		v.encodeCBOR(e)
+	case *CommandULID:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeleteDataOutcome:
+		e.text(string(v))
+	case DeleteDataResult:
+		v.encodeCBOR(e)
+	case *DeleteDataResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeleteDataSummary:
+		v.encodeCBOR(e)
+	case *DeleteDataSummary:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeleteRunDataResult:
+		v.encodeCBOR(e)
+	case *DeleteRunDataResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeliveryOutcome:
+		v.encodeCBOR(e)
+	case *DeliveryOutcome:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeliveryOutcomeAck:
+		v.encodeCBOR(e)
+	case *DeliveryOutcomeAck:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeliveryOutcomeRedeliver:
+		v.encodeCBOR(e)
+	case *DeliveryOutcomeRedeliver:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeliveryOutcomeRetry:
+		v.encodeCBOR(e)
+	case *DeliveryOutcomeRetry:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case DeliveryStart:
+		v.encodeCBOR(e)
+	case *DeliveryStart:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Effect:
+		v.encodeCBOR(e)
+	case *Effect:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EffectID:
+		e.uint(uint64(v))
+	case EncodedValue:
+		e.bytes(v)
+	case Event:
+		v.encodeCBOR(e)
+	case *Event:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventBatchResult:
+		v.encodeCBOR(e)
+	case *EventBatchResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventID:
+		e.text(string(v))
+	case EventList:
+		v.encodeCBOR(e)
+	case *EventList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventLogSnapshot:
+		v.encodeCBOR(e)
+	case *EventLogSnapshot:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventResult:
+		v.encodeCBOR(e)
+	case *EventResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventType:
+		e.text(string(v))
+	case EventsCreateBatchInput:
+		v.encodeCBOR(e)
+	case *EventsCreateBatchInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventsCreateInput:
+		v.encodeCBOR(e)
+	case *EventsCreateInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventsCreateOptions:
+		v.encodeCBOR(e)
+	case *EventsCreateOptions:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventsGetInput:
+		v.encodeCBOR(e)
+	case *EventsGetInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventsListByCorrelationIDInput:
+		v.encodeCBOR(e)
+	case *EventsListByCorrelationIDInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventsListInput:
+		v.encodeCBOR(e)
+	case *EventsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case EventsPage:
+		v.encodeCBOR(e)
+	case *EventsPage:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Features:
+		v.encodeCBOR(e)
+	case *Features:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HealthCheckPayload:
+		v.encodeCBOR(e)
+	case *HealthCheckPayload:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Hook:
+		v.encodeCBOR(e)
+	case *Hook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookConflictData:
+		v.encodeCBOR(e)
+	case *HookConflictData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookCreatedData:
+		v.encodeCBOR(e)
+	case *HookCreatedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookDisposal:
+		v.encodeCBOR(e)
+	case *HookDisposal:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookDisposedData:
+		v.encodeCBOR(e)
+	case *HookDisposedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookForceClaim:
+		v.encodeCBOR(e)
+	case *HookForceClaim:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookID:
+		e.text(string(v))
+	case HookList:
+		v.encodeCBOR(e)
+	case *HookList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookReceivedData:
+		v.encodeCBOR(e)
+	case *HookReceivedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookResume:
+		v.encodeCBOR(e)
+	case *HookResume:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookResumeContext:
+		v.encodeCBOR(e)
+	case *HookResumeContext:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HookResumeInput:
+		v.encodeCBOR(e)
+	case *HookResumeInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HooksGetInput:
+		v.encodeCBOR(e)
+	case *HooksGetInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HooksListInput:
+		v.encodeCBOR(e)
+	case *HooksListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HostInput:
+		v.encodeCBOR(e)
+	case *HostInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HostInputEffectCompleted:
+		v.encodeCBOR(e)
+	case *HostInputEffectCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HostInputStepsCompleted:
+		v.encodeCBOR(e)
+	case *HostInputStepsCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HostInputWoke:
+		v.encodeCBOR(e)
+	case *HostInputWoke:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HostInputYield:
+		v.encodeCBOR(e)
+	case *HostInputYield:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HostMessage:
+		v.encodeCBOR(e)
+	case *HostMessage:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case InlinePolicy:
+		e.text(string(v))
+	case Job:
+		v.encodeCBOR(e)
+	case *Job:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobAttributesSet:
+		v.encodeCBOR(e)
+	case *JobAttributesSet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobCancel:
+		v.encodeCBOR(e)
+	case *JobCancel:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobFireWait:
+		v.encodeCBOR(e)
+	case *JobFireWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobHookClaimed:
+		v.encodeCBOR(e)
+	case *JobHookClaimed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobHookConflict:
+		v.encodeCBOR(e)
+	case *JobHookConflict:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobHookCreated:
+		v.encodeCBOR(e)
+	case *JobHookCreated:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobHookReceived:
+		v.encodeCBOR(e)
+	case *JobHookReceived:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobLockAcquired:
+		v.encodeCBOR(e)
+	case *JobLockAcquired:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobLockFailed:
+		v.encodeCBOR(e)
+	case *JobLockFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobLockReleased:
+		v.encodeCBOR(e)
+	case *JobLockReleased:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobRateAcquired:
+		v.encodeCBOR(e)
+	case *JobRateAcquired:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobRateFailed:
+		v.encodeCBOR(e)
+	case *JobRateFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobResolveStep:
+		v.encodeCBOR(e)
+	case *JobResolveStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobStartWorkflow:
+		v.encodeCBOR(e)
+	case *JobStartWorkflow:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Limits:
+		v.encodeCBOR(e)
+	case *Limits:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockAcquiredData:
+		v.encodeCBOR(e)
+	case *LockAcquiredData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockCallClosed:
+		v.encodeCBOR(e)
+	case *LockCallClosed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockCallRecord:
+		v.encodeCBOR(e)
+	case *LockCallRecord:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockClosedReason:
+		e.text(string(v))
+	case LockCreatedData:
+		v.encodeCBOR(e)
+	case *LockCreatedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockEntry:
+		v.encodeCBOR(e)
+	case *LockEntry:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockEntryStatus:
+		e.text(string(v))
+	case LockFailedData:
+		v.encodeCBOR(e)
+	case *LockFailedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockHandoff:
+		v.encodeCBOR(e)
+	case *LockHandoff:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockKeyState:
+		v.encodeCBOR(e)
+	case *LockKeyState:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockReleasedData:
+		v.encodeCBOR(e)
+	case *LockReleasedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockTickParams:
+		v.encodeCBOR(e)
+	case *LockTickParams:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockTickPayload:
+		v.encodeCBOR(e)
+	case *LockTickPayload:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockTickRecord:
+		v.encodeCBOR(e)
+	case *LockTickRecord:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockTickRef:
+		v.encodeCBOR(e)
+	case *LockTickRef:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockTickResult:
+		v.encodeCBOR(e)
+	case *LockTickResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case LockWake:
+		v.encodeCBOR(e)
+	case *LockWake:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Marker:
+		e.bool(bool(v))
+	case Millis:
+		e.int(int64(v))
+	case NewEvent:
+		v.encodeCBOR(e)
+	case *NewEvent:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Next:
+		v.encodeCBOR(e)
+	case *Next:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case NextAwaitSteps:
+		v.encodeCBOR(e)
+	case *NextAwaitSteps:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case NextDone:
+		v.encodeCBOR(e)
+	case *NextDone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case NextEffects:
+		v.encodeCBOR(e)
+	case *NextEffects:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case NextWait:
+		v.encodeCBOR(e)
+	case *NextWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PageInfo:
+		v.encodeCBOR(e)
+	case *PageInfo:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Pagination:
+		v.encodeCBOR(e)
+	case *Pagination:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ParentNotice:
+		v.encodeCBOR(e)
+	case *ParentNotice:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Payload:
+		e.bytes(v)
+	case QueueBatchInput:
+		v.encodeCBOR(e)
+	case *QueueBatchInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case QueueBatchItem:
+		v.encodeCBOR(e)
+	case *QueueBatchItem:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case QueueInput:
+		v.encodeCBOR(e)
+	case *QueueInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case QueueMeta:
+		v.encodeCBOR(e)
+	case *QueueMeta:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case QueueOptions:
+		v.encodeCBOR(e)
+	case *QueueOptions:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case QueueResult:
+		v.encodeCBOR(e)
+	case *QueueResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RateAcquiredData:
+		v.encodeCBOR(e)
+	case *RateAcquiredData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RateCreatedData:
+		v.encodeCBOR(e)
+	case *RateCreatedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RateFailedData:
+		v.encodeCBOR(e)
+	case *RateFailedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RateKeyState:
+		v.encodeCBOR(e)
+	case *RateKeyState:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RegisteredStep:
+		v.encodeCBOR(e)
+	case *RegisteredStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Registry:
+		v.encodeCBOR(e)
+	case *Registry:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ReplayDivergence:
+		v.encodeCBOR(e)
+	case *ReplayDivergence:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ResolveData:
+		e.text(string(v))
+	case ResultEncodedValueOrEncodedValue:
+		v.encodeCBOR(e)
+	case *ResultEncodedValueOrEncodedValue:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ResultEventResultOrWorldError:
+		v.encodeCBOR(e)
+	case *ResultEventResultOrWorldError:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ResultQueueResultOrWorldError:
+		v.encodeCBOR(e)
+	case *ResultQueueResultOrWorldError:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ResultWorldResultOrWorldError:
+		v.encodeCBOR(e)
+	case *ResultWorldResultOrWorldError:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesAnswer:
+		v.encodeCBOR(e)
+	case *RulesAnswer:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesCall:
+		v.encodeCBOR(e)
+	case *RulesCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesCallEventsCreate:
+		v.encodeCBOR(e)
+	case *RulesCallEventsCreate:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesCallEventsCreateBatch:
+		v.encodeCBOR(e)
+	case *RulesCallEventsCreateBatch:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesCallLocksTick:
+		v.encodeCBOR(e)
+	case *RulesCallLocksTick:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesCallRunsDeleteData:
+		v.encodeCBOR(e)
+	case *RulesCallRunsDeleteData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesCallRunsExpire:
+		v.encodeCBOR(e)
+	case *RulesCallRunsExpire:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesCallRunsReclaim:
+		v.encodeCBOR(e)
+	case *RulesCallRunsReclaim:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesDecision:
+		v.encodeCBOR(e)
+	case *RulesDecision:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesLimits:
+		v.encodeCBOR(e)
+	case *RulesLimits:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesNext:
+		v.encodeCBOR(e)
+	case *RulesNext:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesNextDone:
+		v.encodeCBOR(e)
+	case *RulesNextDone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesNextRead:
+		v.encodeCBOR(e)
+	case *RulesNextRead:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRead:
+		v.encodeCBOR(e)
+	case *RulesRead:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadCorrelationAfter:
+		v.encodeCBOR(e)
+	case *RulesReadCorrelationAfter:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadDisposal:
+		v.encodeCBOR(e)
+	case *RulesReadDisposal:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadEventAt:
+		v.encodeCBOR(e)
+	case *RulesReadEventAt:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadEvents:
+		v.encodeCBOR(e)
+	case *RulesReadEvents:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadFindEvent:
+		v.encodeCBOR(e)
+	case *RulesReadFindEvent:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadHook:
+		v.encodeCBOR(e)
+	case *RulesReadHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadLastSlot:
+		v.encodeCBOR(e)
+	case *RulesReadLastSlot:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadLockCall:
+		v.encodeCBOR(e)
+	case *RulesReadLockCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadLockKey:
+		v.encodeCBOR(e)
+	case *RulesReadLockKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadLockTick:
+		v.encodeCBOR(e)
+	case *RulesReadLockTick:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadRateKey:
+		v.encodeCBOR(e)
+	case *RulesReadRateKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadResume:
+		v.encodeCBOR(e)
+	case *RulesReadResume:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadRun:
+		v.encodeCBOR(e)
+	case *RulesReadRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadRunAnyTag:
+		v.encodeCBOR(e)
+	case *RulesReadRunAnyTag:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadRunHooks:
+		v.encodeCBOR(e)
+	case *RulesReadRunHooks:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadRunLockCalls:
+		v.encodeCBOR(e)
+	case *RulesReadRunLockCalls:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadStartHookRejection:
+		v.encodeCBOR(e)
+	case *RulesReadStartHookRejection:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadStep:
+		v.encodeCBOR(e)
+	case *RulesReadStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadToken:
+		v.encodeCBOR(e)
+	case *RulesReadToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadWait:
+		v.encodeCBOR(e)
+	case *RulesReadWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecord:
+		v.encodeCBOR(e)
+	case *RulesRecord:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordDisposal:
+		v.encodeCBOR(e)
+	case *RulesRecordDisposal:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordEvent:
+		v.encodeCBOR(e)
+	case *RulesRecordEvent:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordEvents:
+		v.encodeCBOR(e)
+	case *RulesRecordEvents:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordHook:
+		v.encodeCBOR(e)
+	case *RulesRecordHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordHooks:
+		v.encodeCBOR(e)
+	case *RulesRecordHooks:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordLockCall:
+		v.encodeCBOR(e)
+	case *RulesRecordLockCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordLockCalls:
+		v.encodeCBOR(e)
+	case *RulesRecordLockCalls:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordLockKey:
+		v.encodeCBOR(e)
+	case *RulesRecordLockKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordLockTick:
+		v.encodeCBOR(e)
+	case *RulesRecordLockTick:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordNone:
+		v.encodeCBOR(e)
+	case *RulesRecordNone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordRateKey:
+		v.encodeCBOR(e)
+	case *RulesRecordRateKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordResume:
+		v.encodeCBOR(e)
+	case *RulesRecordResume:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordRun:
+		v.encodeCBOR(e)
+	case *RulesRecordRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordSlot:
+		v.encodeCBOR(e)
+	case *RulesRecordSlot:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordStartHookRejection:
+		v.encodeCBOR(e)
+	case *RulesRecordStartHookRejection:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordStep:
+		v.encodeCBOR(e)
+	case *RulesRecordStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordToken:
+		v.encodeCBOR(e)
+	case *RulesRecordToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesRecordWait:
+		v.encodeCBOR(e)
+	case *RulesRecordWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesStart:
+		v.encodeCBOR(e)
+	case *RulesStart:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWrite:
+		v.encodeCBOR(e)
+	case *RulesWrite:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWriteDeleteHook:
+		v.encodeCBOR(e)
+	case *RulesWriteDeleteHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWriteDeleteRun:
+		v.encodeCBOR(e)
+	case *RulesWriteDeleteRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWriteDeleteRunWaits:
+		v.encodeCBOR(e)
+	case *RulesWriteDeleteRunWaits:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWriteDeleteToken:
+		v.encodeCBOR(e)
+	case *RulesWriteDeleteToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePurgeRun:
+		v.encodeCBOR(e)
+	case *RulesWritePurgeRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePurgeStepWrite:
+		v.encodeCBOR(e)
+	case *RulesWritePurgeStepWrite:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutDisposal:
+		v.encodeCBOR(e)
+	case *RulesWritePutDisposal:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutHook:
+		v.encodeCBOR(e)
+	case *RulesWritePutHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutLockCall:
+		v.encodeCBOR(e)
+	case *RulesWritePutLockCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutLockKey:
+		v.encodeCBOR(e)
+	case *RulesWritePutLockKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutRateKey:
+		v.encodeCBOR(e)
+	case *RulesWritePutRateKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutResume:
+		v.encodeCBOR(e)
+	case *RulesWritePutResume:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutRun:
+		v.encodeCBOR(e)
+	case *RulesWritePutRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutStartHookRejection:
+		v.encodeCBOR(e)
+	case *RulesWritePutStartHookRejection:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutStep:
+		v.encodeCBOR(e)
+	case *RulesWritePutStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutToken:
+		v.encodeCBOR(e)
+	case *RulesWritePutToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutWait:
+		v.encodeCBOR(e)
+	case *RulesWritePutWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Run:
+		v.encodeCBOR(e)
+	case *Run:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunCancelledData:
+		v.encodeCBOR(e)
+	case *RunCancelledData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunCompletedData:
+		v.encodeCBOR(e)
+	case *RunCompletedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunCreatedData:
+		v.encodeCBOR(e)
+	case *RunCreatedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunDispatchContext:
+		v.encodeCBOR(e)
+	case *RunDispatchContext:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunExpireResult:
+		v.encodeCBOR(e)
+	case *RunExpireResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunFailedData:
+		v.encodeCBOR(e)
+	case *RunFailedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunID:
+		e.text(string(v))
+	case RunInfo:
+		v.encodeCBOR(e)
+	case *RunInfo:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunInput:
+		v.encodeCBOR(e)
+	case *RunInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunList:
+		v.encodeCBOR(e)
+	case *RunList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunRecord:
+		v.encodeCBOR(e)
+	case *RunRecord:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunRef:
+		v.encodeCBOR(e)
+	case *RunRef:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsDeleteDataManyInput:
+		v.encodeCBOR(e)
+	case *RunsDeleteDataManyInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsDeleteDataParams:
+		v.encodeCBOR(e)
+	case *RunsDeleteDataParams:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsExpireParams:
+		v.encodeCBOR(e)
+	case *RunsExpireParams:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsGetEncryptionKeyInput:
+		v.encodeCBOR(e)
+	case *RunsGetEncryptionKeyInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsGetInput:
+		v.encodeCBOR(e)
+	case *RunsGetInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsListInput:
+		v.encodeCBOR(e)
+	case *RunsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsReclaimParams:
+		v.encodeCBOR(e)
+	case *RunsReclaimParams:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunsSetAttributesInput:
+		v.encodeCBOR(e)
+	case *RunsSetAttributesInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SortOrder:
+		e.text(string(v))
+	case Spec:
+		v.encodeCBOR(e)
+	case *Spec:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StartHook:
+		v.encodeCBOR(e)
+	case *StartHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StartHookRejection:
+		v.encodeCBOR(e)
+	case *StartHookRejection:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Status:
+		e.text(string(v))
+	case Step:
+		v.encodeCBOR(e)
+	case *Step:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepCommand:
+		v.encodeCBOR(e)
+	case *StepCommand:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepCompletion:
+		v.encodeCBOR(e)
+	case *StepCompletion:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepCreatedData:
+		v.encodeCBOR(e)
+	case *StepCreatedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepDispatchInput:
+		v.encodeCBOR(e)
+	case *StepDispatchInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepID:
+		e.text(string(v))
+	case StepInvocation:
+		v.encodeCBOR(e)
+	case *StepInvocation:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepList:
+		v.encodeCBOR(e)
+	case *StepList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepOutcome:
+		v.encodeCBOR(e)
+	case *StepOutcome:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepOutcomeCompleted:
+		v.encodeCBOR(e)
+	case *StepOutcomeCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepOutcomeFailed:
+		v.encodeCBOR(e)
+	case *StepOutcomeFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepResultData:
+		v.encodeCBOR(e)
+	case *StepResultData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepStartedData:
+		v.encodeCBOR(e)
+	case *StepStartedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepsGetInput:
+		v.encodeCBOR(e)
+	case *StepsGetInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StepsListInput:
+		v.encodeCBOR(e)
+	case *StepsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamChunk:
+		v.encodeCBOR(e)
+	case *StreamChunk:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamChunksPage:
+		v.encodeCBOR(e)
+	case *StreamChunksPage:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamInfo:
+		v.encodeCBOR(e)
+	case *StreamInfo:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamRef:
+		v.encodeCBOR(e)
+	case *StreamRef:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamsGetChunksInput:
+		v.encodeCBOR(e)
+	case *StreamsGetChunksInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StreamsWriteMultiInput:
+		v.encodeCBOR(e)
+	case *StreamsWriteMultiInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Timestamp:
+		e.int(int64(v))
+	case TokenOwner:
+		v.encodeCBOR(e)
+	case *TokenOwner:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Wait:
+		v.encodeCBOR(e)
+	case *Wait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WaitCompletedData:
+		v.encodeCBOR(e)
+	case *WaitCompletedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WaitContinuation:
+		v.encodeCBOR(e)
+	case *WaitContinuation:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WaitCreatedData:
+		v.encodeCBOR(e)
+	case *WaitCreatedData:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WaitID:
+		e.text(string(v))
+	case WaitStatus:
+		e.text(string(v))
+	case WorkflowInvokePayload:
+		v.encodeCBOR(e)
+	case *WorkflowInvokePayload:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorkflowYield:
+		v.encodeCBOR(e)
+	case *WorkflowYield:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorkflowYieldBlocked:
+		v.encodeCBOR(e)
+	case *WorkflowYieldBlocked:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorkflowYieldCompleted:
+		v.encodeCBOR(e)
+	case *WorkflowYieldCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorkflowYieldFailed:
+		v.encodeCBOR(e)
+	case *WorkflowYieldFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorkflowYieldStopped:
+		v.encodeCBOR(e)
+	case *WorkflowYieldStopped:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCall:
+		v.encodeCBOR(e)
+	case *WorldCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallEventsCreate:
+		v.encodeCBOR(e)
+	case *WorldCallEventsCreate:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallEventsCreateBatch:
+		v.encodeCBOR(e)
+	case *WorldCallEventsCreateBatch:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallEventsGet:
+		v.encodeCBOR(e)
+	case *WorldCallEventsGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallEventsList:
+		v.encodeCBOR(e)
+	case *WorldCallEventsList:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallLocksTick:
+		v.encodeCBOR(e)
+	case *WorldCallLocksTick:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallQueueQueue:
+		v.encodeCBOR(e)
+	case *WorldCallQueueQueue:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallQueueQueueBatch:
+		v.encodeCBOR(e)
+	case *WorldCallQueueQueueBatch:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallRunsGet:
+		v.encodeCBOR(e)
+	case *WorldCallRunsGet:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallRunsGetEncryptionKey:
+		v.encodeCBOR(e)
+	case *WorldCallRunsGetEncryptionKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallStreamsWriteMulti:
+		v.encodeCBOR(e)
+	case *WorldCallStreamsWriteMulti:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldError:
+		v.encodeCBOR(e)
+	case *WorldError:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldErrorCode:
+		e.text(string(v))
+	case WorldResult:
+		v.encodeCBOR(e)
+	case *WorldResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// decodeGenerated reads into a pointer to a protocol type, and reports
+// false for a pointer to another type.
+func decodeGenerated(d *decoder, value any) bool {
+	switch v := value.(type) {
+	case *Activation:
+		v.decodeCBOR(d)
+	case *Active:
+		v.decodeCBOR(d)
+	case *AnalyticsAttributeKey:
+		v.decodeCBOR(d)
+	case *AnalyticsAttributeKeyList:
+		v.decodeCBOR(d)
+	case *AnalyticsAttributesListInput:
+		v.decodeCBOR(d)
+	case *AnalyticsEvent:
+		v.decodeCBOR(d)
+	case *AnalyticsEventList:
+		v.decodeCBOR(d)
+	case *AnalyticsEventRef:
+		v.decodeCBOR(d)
+	case *AnalyticsEventsGetManyInput:
+		v.decodeCBOR(d)
+	case *AnalyticsEventsListByCorrelationIDInput:
+		v.decodeCBOR(d)
+	case *AnalyticsEventsListInput:
+		v.decodeCBOR(d)
+	case *AnalyticsHook:
+		v.decodeCBOR(d)
+	case *AnalyticsHookList:
+		v.decodeCBOR(d)
+	case *AnalyticsHookRef:
+		v.decodeCBOR(d)
+	case *AnalyticsHookStatus:
+		*v = AnalyticsHookStatus(d.text())
+	case *AnalyticsRun:
+		v.decodeCBOR(d)
+	case *AnalyticsRunList:
+		v.decodeCBOR(d)
+	case *AnalyticsRunScopedInput:
+		v.decodeCBOR(d)
+	case *AnalyticsRunsListInput:
+		v.decodeCBOR(d)
+	case *AnalyticsStep:
+		v.decodeCBOR(d)
+	case *AnalyticsStepList:
+		v.decodeCBOR(d)
+	case *AnalyticsStepRef:
+		v.decodeCBOR(d)
+	case *AnalyticsWait:
+		v.decodeCBOR(d)
+	case *AnalyticsWaitList:
+		v.decodeCBOR(d)
+	case *AnalyticsWaitRef:
+		v.decodeCBOR(d)
+	case *AnalyticsWaitsListInput:
+		v.decodeCBOR(d)
+	case *AttrSetData:
+		v.decodeCBOR(d)
+	case *AttributeChange:
+		v.decodeCBOR(d)
+	case *AttributeWriter:
+		v.decodeCBOR(d)
+	case *Capabilities:
+		v.decodeCBOR(d)
+	case *ClientCall:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsAttributesList:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsEventsGet:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsEventsGetMany:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsEventsList:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsEventsListByCorrelationID:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsHooksGet:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsHooksList:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsRunsGet:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsRunsList:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsStepsGet:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsStepsList:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsWaitsGet:
+		v.decodeCBOR(d)
+	case *ClientCallAnalyticsWaitsList:
+		v.decodeCBOR(d)
+	case *ClientCallEventsListByCorrelationID:
+		v.decodeCBOR(d)
+	case *ClientCallHooksGet:
+		v.decodeCBOR(d)
+	case *ClientCallHooksList:
+		v.decodeCBOR(d)
+	case *ClientCallRunsDeleteDataMany:
+		v.decodeCBOR(d)
+	case *ClientCallRunsList:
+		v.decodeCBOR(d)
+	case *ClientCallRunsSetAttributes:
+		v.decodeCBOR(d)
+	case *ClientCallStepsGet:
+		v.decodeCBOR(d)
+	case *ClientCallStepsList:
+		v.decodeCBOR(d)
+	case *ClientCallStreamsClose:
+		v.decodeCBOR(d)
+	case *ClientCallStreamsGetChunks:
+		v.decodeCBOR(d)
+	case *ClientCallStreamsGetInfo:
+		v.decodeCBOR(d)
+	case *ClientCallStreamsList:
+		v.decodeCBOR(d)
+	case *ClientResult:
+		v.decodeCBOR(d)
+	case *Command:
+		v.decodeCBOR(d)
+	case *CommandAwaitHookCreation:
+		v.decodeCBOR(d)
+	case *CommandCreateHook:
+		v.decodeCBOR(d)
+	case *CommandDisposeHook:
+		v.decodeCBOR(d)
+	case *CommandLock:
+		v.decodeCBOR(d)
+	case *CommandRandom:
+		v.decodeCBOR(d)
+	case *CommandRateLimit:
+		v.decodeCBOR(d)
+	case *CommandReleaseLock:
+		v.decodeCBOR(d)
+	case *CommandReply:
+		v.decodeCBOR(d)
+	case *CommandReplyAttributesScheduled:
+		v.decodeCBOR(d)
+	case *CommandReplyCall:
+		v.decodeCBOR(d)
+	case *CommandReplyDiverged:
+		v.decodeCBOR(d)
+	case *CommandReplyHookCreated:
+		v.decodeCBOR(d)
+	case *CommandReplyLockScheduled:
+		v.decodeCBOR(d)
+	case *CommandReplyOk:
+		v.decodeCBOR(d)
+	case *CommandReplyRandom:
+		v.decodeCBOR(d)
+	case *CommandReplyRateScheduled:
+		v.decodeCBOR(d)
+	case *CommandReplyRejected:
+		v.decodeCBOR(d)
+	case *CommandReplyStepScheduled:
+		v.decodeCBOR(d)
+	case *CommandReplyULID:
+		v.decodeCBOR(d)
+	case *CommandReplyWaitScheduled:
+		v.decodeCBOR(d)
+	case *CommandScheduleStep:
+		v.decodeCBOR(d)
+	case *CommandSetAttributes:
+		v.decodeCBOR(d)
+	case *CommandSleep:
+		v.decodeCBOR(d)
+	case *CommandULID:
+		v.decodeCBOR(d)
+	case *DeleteDataOutcome:
+		*v = DeleteDataOutcome(d.text())
+	case *DeleteDataResult:
+		v.decodeCBOR(d)
+	case *DeleteDataSummary:
+		v.decodeCBOR(d)
+	case *DeleteRunDataResult:
+		v.decodeCBOR(d)
+	case *DeliveryOutcome:
+		v.decodeCBOR(d)
+	case *DeliveryOutcomeAck:
+		v.decodeCBOR(d)
+	case *DeliveryOutcomeRedeliver:
+		v.decodeCBOR(d)
+	case *DeliveryOutcomeRetry:
+		v.decodeCBOR(d)
+	case *DeliveryStart:
+		v.decodeCBOR(d)
+	case *Effect:
+		v.decodeCBOR(d)
+	case *EffectID:
+		*v = EffectID(d.uint32())
+	case *EncodedValue:
+		*v = d.bytes()
+	case *Event:
+		v.decodeCBOR(d)
+	case *EventBatchResult:
+		v.decodeCBOR(d)
+	case *EventID:
+		*v = EventID(d.text())
+	case *EventList:
+		v.decodeCBOR(d)
+	case *EventLogSnapshot:
+		v.decodeCBOR(d)
+	case *EventResult:
+		v.decodeCBOR(d)
+	case *EventType:
+		*v = EventType(d.text())
+	case *EventsCreateBatchInput:
+		v.decodeCBOR(d)
+	case *EventsCreateInput:
+		v.decodeCBOR(d)
+	case *EventsCreateOptions:
+		v.decodeCBOR(d)
+	case *EventsGetInput:
+		v.decodeCBOR(d)
+	case *EventsListByCorrelationIDInput:
+		v.decodeCBOR(d)
+	case *EventsListInput:
+		v.decodeCBOR(d)
+	case *EventsPage:
+		v.decodeCBOR(d)
+	case *Features:
+		v.decodeCBOR(d)
+	case *HealthCheckPayload:
+		v.decodeCBOR(d)
+	case *Hook:
+		v.decodeCBOR(d)
+	case *HookConflictData:
+		v.decodeCBOR(d)
+	case *HookCreatedData:
+		v.decodeCBOR(d)
+	case *HookDisposal:
+		v.decodeCBOR(d)
+	case *HookDisposedData:
+		v.decodeCBOR(d)
+	case *HookForceClaim:
+		v.decodeCBOR(d)
+	case *HookID:
+		*v = HookID(d.text())
+	case *HookList:
+		v.decodeCBOR(d)
+	case *HookReceivedData:
+		v.decodeCBOR(d)
+	case *HookResume:
+		v.decodeCBOR(d)
+	case *HookResumeContext:
+		v.decodeCBOR(d)
+	case *HookResumeInput:
+		v.decodeCBOR(d)
+	case *HooksGetInput:
+		v.decodeCBOR(d)
+	case *HooksListInput:
+		v.decodeCBOR(d)
+	case *HostInput:
+		v.decodeCBOR(d)
+	case *HostInputEffectCompleted:
+		v.decodeCBOR(d)
+	case *HostInputStepsCompleted:
+		v.decodeCBOR(d)
+	case *HostInputWoke:
+		v.decodeCBOR(d)
+	case *HostInputYield:
+		v.decodeCBOR(d)
+	case *HostMessage:
+		v.decodeCBOR(d)
+	case *InlinePolicy:
+		*v = InlinePolicy(d.text())
+	case *Job:
+		v.decodeCBOR(d)
+	case *JobAttributesSet:
+		v.decodeCBOR(d)
+	case *JobCancel:
+		v.decodeCBOR(d)
+	case *JobFireWait:
+		v.decodeCBOR(d)
+	case *JobHookClaimed:
+		v.decodeCBOR(d)
+	case *JobHookConflict:
+		v.decodeCBOR(d)
+	case *JobHookCreated:
+		v.decodeCBOR(d)
+	case *JobHookReceived:
+		v.decodeCBOR(d)
+	case *JobLockAcquired:
+		v.decodeCBOR(d)
+	case *JobLockFailed:
+		v.decodeCBOR(d)
+	case *JobLockReleased:
+		v.decodeCBOR(d)
+	case *JobRateAcquired:
+		v.decodeCBOR(d)
+	case *JobRateFailed:
+		v.decodeCBOR(d)
+	case *JobResolveStep:
+		v.decodeCBOR(d)
+	case *JobStartWorkflow:
+		v.decodeCBOR(d)
+	case *Limits:
+		v.decodeCBOR(d)
+	case *LockAcquiredData:
+		v.decodeCBOR(d)
+	case *LockCallClosed:
+		v.decodeCBOR(d)
+	case *LockCallRecord:
+		v.decodeCBOR(d)
+	case *LockClosedReason:
+		*v = LockClosedReason(d.text())
+	case *LockCreatedData:
+		v.decodeCBOR(d)
+	case *LockEntry:
+		v.decodeCBOR(d)
+	case *LockEntryStatus:
+		*v = LockEntryStatus(d.text())
+	case *LockFailedData:
+		v.decodeCBOR(d)
+	case *LockHandoff:
+		v.decodeCBOR(d)
+	case *LockKeyState:
+		v.decodeCBOR(d)
+	case *LockReleasedData:
+		v.decodeCBOR(d)
+	case *LockTickParams:
+		v.decodeCBOR(d)
+	case *LockTickPayload:
+		v.decodeCBOR(d)
+	case *LockTickRecord:
+		v.decodeCBOR(d)
+	case *LockTickRef:
+		v.decodeCBOR(d)
+	case *LockTickResult:
+		v.decodeCBOR(d)
+	case *LockWake:
+		v.decodeCBOR(d)
+	case *Marker:
+		*v = Marker(d.boolean())
+	case *Millis:
+		*v = Millis(d.millis())
+	case *NewEvent:
+		v.decodeCBOR(d)
+	case *Next:
+		v.decodeCBOR(d)
+	case *NextAwaitSteps:
+		v.decodeCBOR(d)
+	case *NextDone:
+		v.decodeCBOR(d)
+	case *NextEffects:
+		v.decodeCBOR(d)
+	case *NextWait:
+		v.decodeCBOR(d)
+	case *PageInfo:
+		v.decodeCBOR(d)
+	case *Pagination:
+		v.decodeCBOR(d)
+	case *ParentNotice:
+		v.decodeCBOR(d)
+	case *Payload:
+		*v = d.bytes()
+	case *QueueBatchInput:
+		v.decodeCBOR(d)
+	case *QueueBatchItem:
+		v.decodeCBOR(d)
+	case *QueueInput:
+		v.decodeCBOR(d)
+	case *QueueMeta:
+		v.decodeCBOR(d)
+	case *QueueOptions:
+		v.decodeCBOR(d)
+	case *QueueResult:
+		v.decodeCBOR(d)
+	case *RateAcquiredData:
+		v.decodeCBOR(d)
+	case *RateCreatedData:
+		v.decodeCBOR(d)
+	case *RateFailedData:
+		v.decodeCBOR(d)
+	case *RateKeyState:
+		v.decodeCBOR(d)
+	case *RawValue:
+		*v = d.raw()
+	case *RegisteredStep:
+		v.decodeCBOR(d)
+	case *Registry:
+		v.decodeCBOR(d)
+	case *ReplayDivergence:
+		v.decodeCBOR(d)
+	case *ResolveData:
+		*v = ResolveData(d.text())
+	case *ResultEncodedValueOrEncodedValue:
+		v.decodeCBOR(d)
+	case *ResultEventResultOrWorldError:
+		v.decodeCBOR(d)
+	case *ResultQueueResultOrWorldError:
+		v.decodeCBOR(d)
+	case *ResultWorldResultOrWorldError:
+		v.decodeCBOR(d)
+	case *RulesAnswer:
+		v.decodeCBOR(d)
+	case *RulesCall:
+		v.decodeCBOR(d)
+	case *RulesCallEventsCreate:
+		v.decodeCBOR(d)
+	case *RulesCallEventsCreateBatch:
+		v.decodeCBOR(d)
+	case *RulesCallLocksTick:
+		v.decodeCBOR(d)
+	case *RulesCallRunsDeleteData:
+		v.decodeCBOR(d)
+	case *RulesCallRunsExpire:
+		v.decodeCBOR(d)
+	case *RulesCallRunsReclaim:
+		v.decodeCBOR(d)
+	case *RulesDecision:
+		v.decodeCBOR(d)
+	case *RulesLimits:
+		v.decodeCBOR(d)
+	case *RulesNext:
+		v.decodeCBOR(d)
+	case *RulesNextDone:
+		v.decodeCBOR(d)
+	case *RulesNextRead:
+		v.decodeCBOR(d)
+	case *RulesRead:
+		v.decodeCBOR(d)
+	case *RulesReadCorrelationAfter:
+		v.decodeCBOR(d)
+	case *RulesReadDisposal:
+		v.decodeCBOR(d)
+	case *RulesReadEventAt:
+		v.decodeCBOR(d)
+	case *RulesReadEvents:
+		v.decodeCBOR(d)
+	case *RulesReadFindEvent:
+		v.decodeCBOR(d)
+	case *RulesReadHook:
+		v.decodeCBOR(d)
+	case *RulesReadLastSlot:
+		v.decodeCBOR(d)
+	case *RulesReadLockCall:
+		v.decodeCBOR(d)
+	case *RulesReadLockKey:
+		v.decodeCBOR(d)
+	case *RulesReadLockTick:
+		v.decodeCBOR(d)
+	case *RulesReadRateKey:
+		v.decodeCBOR(d)
+	case *RulesReadResume:
+		v.decodeCBOR(d)
+	case *RulesReadRun:
+		v.decodeCBOR(d)
+	case *RulesReadRunAnyTag:
+		v.decodeCBOR(d)
+	case *RulesReadRunHooks:
+		v.decodeCBOR(d)
+	case *RulesReadRunLockCalls:
+		v.decodeCBOR(d)
+	case *RulesReadStartHookRejection:
+		v.decodeCBOR(d)
+	case *RulesReadStep:
+		v.decodeCBOR(d)
+	case *RulesReadToken:
+		v.decodeCBOR(d)
+	case *RulesReadWait:
+		v.decodeCBOR(d)
+	case *RulesRecord:
+		v.decodeCBOR(d)
+	case *RulesRecordDisposal:
+		v.decodeCBOR(d)
+	case *RulesRecordEvent:
+		v.decodeCBOR(d)
+	case *RulesRecordEvents:
+		v.decodeCBOR(d)
+	case *RulesRecordHook:
+		v.decodeCBOR(d)
+	case *RulesRecordHooks:
+		v.decodeCBOR(d)
+	case *RulesRecordLockCall:
+		v.decodeCBOR(d)
+	case *RulesRecordLockCalls:
+		v.decodeCBOR(d)
+	case *RulesRecordLockKey:
+		v.decodeCBOR(d)
+	case *RulesRecordLockTick:
+		v.decodeCBOR(d)
+	case *RulesRecordNone:
+		v.decodeCBOR(d)
+	case *RulesRecordRateKey:
+		v.decodeCBOR(d)
+	case *RulesRecordResume:
+		v.decodeCBOR(d)
+	case *RulesRecordRun:
+		v.decodeCBOR(d)
+	case *RulesRecordSlot:
+		v.decodeCBOR(d)
+	case *RulesRecordStartHookRejection:
+		v.decodeCBOR(d)
+	case *RulesRecordStep:
+		v.decodeCBOR(d)
+	case *RulesRecordToken:
+		v.decodeCBOR(d)
+	case *RulesRecordWait:
+		v.decodeCBOR(d)
+	case *RulesStart:
+		v.decodeCBOR(d)
+	case *RulesWrite:
+		v.decodeCBOR(d)
+	case *RulesWriteDeleteHook:
+		v.decodeCBOR(d)
+	case *RulesWriteDeleteRun:
+		v.decodeCBOR(d)
+	case *RulesWriteDeleteRunWaits:
+		v.decodeCBOR(d)
+	case *RulesWriteDeleteToken:
+		v.decodeCBOR(d)
+	case *RulesWritePurgeRun:
+		v.decodeCBOR(d)
+	case *RulesWritePurgeStepWrite:
+		v.decodeCBOR(d)
+	case *RulesWritePutDisposal:
+		v.decodeCBOR(d)
+	case *RulesWritePutHook:
+		v.decodeCBOR(d)
+	case *RulesWritePutLockCall:
+		v.decodeCBOR(d)
+	case *RulesWritePutLockKey:
+		v.decodeCBOR(d)
+	case *RulesWritePutRateKey:
+		v.decodeCBOR(d)
+	case *RulesWritePutResume:
+		v.decodeCBOR(d)
+	case *RulesWritePutRun:
+		v.decodeCBOR(d)
+	case *RulesWritePutStartHookRejection:
+		v.decodeCBOR(d)
+	case *RulesWritePutStep:
+		v.decodeCBOR(d)
+	case *RulesWritePutToken:
+		v.decodeCBOR(d)
+	case *RulesWritePutWait:
+		v.decodeCBOR(d)
+	case *Run:
+		v.decodeCBOR(d)
+	case *RunCancelledData:
+		v.decodeCBOR(d)
+	case *RunCompletedData:
+		v.decodeCBOR(d)
+	case *RunCreatedData:
+		v.decodeCBOR(d)
+	case *RunDispatchContext:
+		v.decodeCBOR(d)
+	case *RunExpireResult:
+		v.decodeCBOR(d)
+	case *RunFailedData:
+		v.decodeCBOR(d)
+	case *RunID:
+		*v = RunID(d.text())
+	case *RunInfo:
+		v.decodeCBOR(d)
+	case *RunInput:
+		v.decodeCBOR(d)
+	case *RunList:
+		v.decodeCBOR(d)
+	case *RunRecord:
+		v.decodeCBOR(d)
+	case *RunRef:
+		v.decodeCBOR(d)
+	case *RunsDeleteDataManyInput:
+		v.decodeCBOR(d)
+	case *RunsDeleteDataParams:
+		v.decodeCBOR(d)
+	case *RunsExpireParams:
+		v.decodeCBOR(d)
+	case *RunsGetEncryptionKeyInput:
+		v.decodeCBOR(d)
+	case *RunsGetInput:
+		v.decodeCBOR(d)
+	case *RunsListInput:
+		v.decodeCBOR(d)
+	case *RunsReclaimParams:
+		v.decodeCBOR(d)
+	case *RunsSetAttributesInput:
+		v.decodeCBOR(d)
+	case *SortOrder:
+		*v = SortOrder(d.text())
+	case *Spec:
+		v.decodeCBOR(d)
+	case *StartHook:
+		v.decodeCBOR(d)
+	case *StartHookRejection:
+		v.decodeCBOR(d)
+	case *Status:
+		*v = Status(d.text())
+	case *Step:
+		v.decodeCBOR(d)
+	case *StepCommand:
+		v.decodeCBOR(d)
+	case *StepCompletion:
+		v.decodeCBOR(d)
+	case *StepCreatedData:
+		v.decodeCBOR(d)
+	case *StepDispatchInput:
+		v.decodeCBOR(d)
+	case *StepID:
+		*v = StepID(d.text())
+	case *StepInvocation:
+		v.decodeCBOR(d)
+	case *StepList:
+		v.decodeCBOR(d)
+	case *StepOutcome:
+		v.decodeCBOR(d)
+	case *StepOutcomeCompleted:
+		v.decodeCBOR(d)
+	case *StepOutcomeFailed:
+		v.decodeCBOR(d)
+	case *StepResultData:
+		v.decodeCBOR(d)
+	case *StepStartedData:
+		v.decodeCBOR(d)
+	case *StepsGetInput:
+		v.decodeCBOR(d)
+	case *StepsListInput:
+		v.decodeCBOR(d)
+	case *StreamChunk:
+		v.decodeCBOR(d)
+	case *StreamChunksPage:
+		v.decodeCBOR(d)
+	case *StreamInfo:
+		v.decodeCBOR(d)
+	case *StreamRef:
+		v.decodeCBOR(d)
+	case *StreamsGetChunksInput:
+		v.decodeCBOR(d)
+	case *StreamsWriteMultiInput:
+		v.decodeCBOR(d)
+	case *Timestamp:
+		*v = Timestamp(d.millis())
+	case *TokenOwner:
+		v.decodeCBOR(d)
+	case *Wait:
+		v.decodeCBOR(d)
+	case *WaitCompletedData:
+		v.decodeCBOR(d)
+	case *WaitContinuation:
+		v.decodeCBOR(d)
+	case *WaitCreatedData:
+		v.decodeCBOR(d)
+	case *WaitID:
+		*v = WaitID(d.text())
+	case *WaitStatus:
+		*v = WaitStatus(d.text())
+	case *WorkflowInvokePayload:
+		v.decodeCBOR(d)
+	case *WorkflowYield:
+		v.decodeCBOR(d)
+	case *WorkflowYieldBlocked:
+		v.decodeCBOR(d)
+	case *WorkflowYieldCompleted:
+		v.decodeCBOR(d)
+	case *WorkflowYieldFailed:
+		v.decodeCBOR(d)
+	case *WorkflowYieldStopped:
+		v.decodeCBOR(d)
+	case *WorldCall:
+		v.decodeCBOR(d)
+	case *WorldCallEventsCreate:
+		v.decodeCBOR(d)
+	case *WorldCallEventsCreateBatch:
+		v.decodeCBOR(d)
+	case *WorldCallEventsGet:
+		v.decodeCBOR(d)
+	case *WorldCallEventsList:
+		v.decodeCBOR(d)
+	case *WorldCallLocksTick:
+		v.decodeCBOR(d)
+	case *WorldCallQueueQueue:
+		v.decodeCBOR(d)
+	case *WorldCallQueueQueueBatch:
+		v.decodeCBOR(d)
+	case *WorldCallRunsGet:
+		v.decodeCBOR(d)
+	case *WorldCallRunsGetEncryptionKey:
+		v.decodeCBOR(d)
+	case *WorldCallStreamsWriteMulti:
+		v.decodeCBOR(d)
+	case *WorldError:
+		v.decodeCBOR(d)
+	case *WorldErrorCode:
+		*v = WorldErrorCode(d.text())
+	case *WorldResult:
+		v.decodeCBOR(d)
+	default:
+		return false
+	}
+	return true
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Activation) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Activation) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Active) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Active) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsAttributeKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsAttributeKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsAttributeKeyList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsAttributeKeyList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsAttributesListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsAttributesListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsEvent) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsEvent) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsEventList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsEventList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsEventRef) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsEventRef) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsEventsGetManyInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsEventsGetManyInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsEventsListByCorrelationIDInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsEventsListByCorrelationIDInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsEventsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsEventsListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsHookList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsHookList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsHookRef) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsHookRef) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsRunList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsRunList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsRunScopedInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsRunScopedInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsRunsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsRunsListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsStepList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsStepList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsStepRef) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsStepRef) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsWaitList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsWaitList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsWaitRef) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsWaitRef) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnalyticsWaitsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnalyticsWaitsListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AttrSetData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AttrSetData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AttributeChange) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AttributeChange) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AttributeWriter) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AttributeWriter) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Capabilities) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Capabilities) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallRunsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallRunsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallRunsSetAttributes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallRunsSetAttributes) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallRunsDeleteDataMany) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallRunsDeleteDataMany) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallStepsGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallStepsGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallStepsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallStepsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallEventsListByCorrelationID) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallEventsListByCorrelationID) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallHooksGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallHooksGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallHooksList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallHooksList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallStreamsClose) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallStreamsClose) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallStreamsGetChunks) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallStreamsGetChunks) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallStreamsGetInfo) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallStreamsGetInfo) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallStreamsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallStreamsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsRunsGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsRunsGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsRunsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsRunsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsAttributesList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsAttributesList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsStepsGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsStepsGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsStepsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsStepsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsEventsGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsEventsGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsEventsGetMany) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsEventsGetMany) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsEventsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsEventsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsEventsListByCorrelationID) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsEventsListByCorrelationID) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsHooksGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsHooksGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsHooksList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsHooksList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsWaitsGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsWaitsGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientCallAnalyticsWaitsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientCallAnalyticsWaitsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ClientResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ClientResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Command) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Command) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandScheduleStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandScheduleStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandSleep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandSleep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandCreateHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandCreateHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandDisposeHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandDisposeHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandAwaitHookCreation) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandAwaitHookCreation) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandSetAttributes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandSetAttributes) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandRateLimit) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandRateLimit) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandLock) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandLock) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReleaseLock) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReleaseLock) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandRandom) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandRandom) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandULID) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandULID) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReply) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReply) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyStepScheduled) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyStepScheduled) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyWaitScheduled) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyWaitScheduled) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyHookCreated) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyHookCreated) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyRateScheduled) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyRateScheduled) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyLockScheduled) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyLockScheduled) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyRandom) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyRandom) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyULID) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyULID) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyAttributesScheduled) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyAttributesScheduled) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyRejected) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyRejected) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyOk) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyOk) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyDiverged) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyDiverged) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeleteDataResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeleteDataResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeleteDataSummary) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeleteDataSummary) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeleteRunDataResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeleteRunDataResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeliveryOutcome) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeliveryOutcome) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeliveryOutcomeAck) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeliveryOutcomeAck) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeliveryOutcomeRedeliver) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeliveryOutcomeRedeliver) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeliveryOutcomeRetry) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeliveryOutcomeRetry) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v DeliveryStart) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *DeliveryStart) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Effect) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Effect) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Event) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Event) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventBatchResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventBatchResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventLogSnapshot) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventLogSnapshot) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventsCreateBatchInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventsCreateBatchInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventsCreateInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventsCreateInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventsCreateOptions) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventsCreateOptions) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventsGetInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventsGetInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventsListByCorrelationIDInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventsListByCorrelationIDInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventsListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EventsPage) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EventsPage) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Features) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Features) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HealthCheckPayload) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HealthCheckPayload) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Hook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Hook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookConflictData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookConflictData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookCreatedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookCreatedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookDisposal) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookDisposal) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookDisposedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookDisposedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookForceClaim) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookForceClaim) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookReceivedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookReceivedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookResume) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookResume) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookResumeContext) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookResumeContext) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookResumeInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookResumeInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HooksGetInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HooksGetInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HooksListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HooksListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HostInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HostInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HostInputEffectCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HostInputEffectCompleted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HostInputYield) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HostInputYield) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HostInputStepsCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HostInputStepsCompleted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HostInputWoke) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HostInputWoke) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HostMessage) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HostMessage) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Job) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Job) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobStartWorkflow) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobStartWorkflow) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobResolveStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobResolveStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobFireWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobFireWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobHookCreated) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobHookCreated) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobHookReceived) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobHookReceived) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobHookConflict) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobHookConflict) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobHookClaimed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobHookClaimed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobAttributesSet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobAttributesSet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobRateAcquired) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobRateAcquired) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobRateFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobRateFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobLockAcquired) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobLockAcquired) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobLockFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobLockFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobLockReleased) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobLockReleased) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobCancel) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobCancel) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Limits) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Limits) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockAcquiredData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockAcquiredData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockCallClosed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockCallClosed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockCallRecord) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockCallRecord) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockCreatedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockCreatedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockEntry) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockEntry) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockFailedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockFailedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockHandoff) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockHandoff) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockKeyState) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockKeyState) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockReleasedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockReleasedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockTickParams) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockTickParams) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockTickPayload) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockTickPayload) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockTickRecord) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockTickRecord) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockTickRef) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockTickRef) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockTickResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockTickResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LockWake) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LockWake) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v NewEvent) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *NewEvent) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Next) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Next) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v NextEffects) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *NextEffects) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v NextAwaitSteps) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *NextAwaitSteps) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v NextWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *NextWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v NextDone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *NextDone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PageInfo) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PageInfo) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Pagination) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Pagination) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ParentNotice) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ParentNotice) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v QueueBatchInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *QueueBatchInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v QueueBatchItem) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *QueueBatchItem) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v QueueInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *QueueInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v QueueMeta) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *QueueMeta) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v QueueOptions) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *QueueOptions) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v QueueResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *QueueResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RateAcquiredData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RateAcquiredData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RateCreatedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RateCreatedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RateFailedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RateFailedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RateKeyState) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RateKeyState) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RegisteredStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RegisteredStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Registry) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Registry) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ReplayDivergence) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ReplayDivergence) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ResultEncodedValueOrEncodedValue) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ResultEncodedValueOrEncodedValue) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ResultEventResultOrWorldError) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ResultEventResultOrWorldError) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ResultQueueResultOrWorldError) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ResultQueueResultOrWorldError) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ResultWorldResultOrWorldError) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ResultWorldResultOrWorldError) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesAnswer) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesAnswer) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesCallEventsCreate) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesCallEventsCreate) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesCallEventsCreateBatch) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesCallEventsCreateBatch) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesCallLocksTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesCallLocksTick) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesCallRunsReclaim) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesCallRunsReclaim) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesCallRunsDeleteData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesCallRunsDeleteData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesCallRunsExpire) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesCallRunsExpire) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesDecision) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesDecision) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesLimits) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesLimits) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesNext) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesNext) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesNextRead) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesNextRead) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesNextDone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesNextDone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRead) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRead) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadRunAnyTag) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadRunAnyTag) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadLastSlot) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadLastSlot) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadRunHooks) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadRunHooks) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadDisposal) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadDisposal) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadResume) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadResume) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadStartHookRejection) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadStartHookRejection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadEventAt) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadEventAt) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadFindEvent) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadFindEvent) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadCorrelationAfter) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadCorrelationAfter) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadEvents) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadEvents) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadLockKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadLockKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadLockCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadLockCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadRunLockCalls) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadRunLockCalls) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadRateKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadRateKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadLockTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadLockTick) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecord) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecord) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordNone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordNone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordSlot) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordSlot) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordHooks) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordHooks) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordDisposal) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordDisposal) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordResume) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordResume) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordStartHookRejection) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordStartHookRejection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordEvent) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordEvent) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordEvents) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordEvents) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordLockKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordLockKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordLockCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordLockCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordLockCalls) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordLockCalls) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordRateKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordRateKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordLockTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordLockTick) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesStart) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesStart) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWrite) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWrite) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWriteDeleteRunWaits) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWriteDeleteRunWaits) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWriteDeleteHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWriteDeleteHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWriteDeleteToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWriteDeleteToken) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutDisposal) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutDisposal) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutResume) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutResume) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutStartHookRejection) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutStartHookRejection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutLockKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutLockKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutLockCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutLockCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutRateKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutRateKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePurgeRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePurgeRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePurgeStepWrite) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePurgeStepWrite) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWriteDeleteRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWriteDeleteRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Run) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Run) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunCancelledData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunCancelledData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunCompletedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunCompletedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunCreatedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunCreatedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunDispatchContext) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunDispatchContext) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunExpireResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunExpireResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunFailedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunFailedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunInfo) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunInfo) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunRecord) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunRecord) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunRef) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunRef) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsDeleteDataManyInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsDeleteDataManyInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsDeleteDataParams) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsDeleteDataParams) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsExpireParams) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsExpireParams) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsGetEncryptionKeyInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsGetEncryptionKeyInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsGetInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsGetInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsReclaimParams) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsReclaimParams) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunsSetAttributesInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunsSetAttributesInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Spec) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Spec) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StartHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StartHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StartHookRejection) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StartHookRejection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Step) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Step) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepCommand) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepCommand) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepCompletion) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepCompletion) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepCreatedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepCreatedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepDispatchInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepDispatchInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepInvocation) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepInvocation) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepOutcome) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepOutcome) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepOutcomeCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepOutcomeCompleted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepOutcomeFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepOutcomeFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepResultData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepResultData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepStartedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepStartedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepsGetInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepsGetInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StepsListInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StepsListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamChunk) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamChunk) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamChunksPage) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamChunksPage) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamInfo) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamInfo) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamRef) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamRef) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamsGetChunksInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamsGetChunksInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StreamsWriteMultiInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StreamsWriteMultiInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v TokenOwner) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *TokenOwner) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Wait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Wait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WaitCompletedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WaitCompletedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WaitContinuation) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WaitContinuation) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WaitCreatedData) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WaitCreatedData) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorkflowInvokePayload) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorkflowInvokePayload) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorkflowYield) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorkflowYield) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorkflowYieldBlocked) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorkflowYieldBlocked) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorkflowYieldCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorkflowYieldCompleted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorkflowYieldFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorkflowYieldFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorkflowYieldStopped) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorkflowYieldStopped) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallRunsGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallRunsGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallEventsList) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallEventsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallEventsGet) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallEventsGet) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallEventsCreate) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallEventsCreate) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallEventsCreateBatch) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallEventsCreateBatch) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallQueueQueue) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallQueueQueue) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallQueueQueueBatch) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallQueueQueueBatch) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallLocksTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallLocksTick) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallRunsGetEncryptionKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallRunsGetEncryptionKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallStreamsWriteMulti) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallStreamsWriteMulti) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldError) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldError) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+func (v *Activation) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Jobs {
+		{
+			ok, err := v.Jobs[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *ClientResult) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Runs != nil {
+		ok, err := v.Runs.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Step != nil {
+		ok, err := v.Step.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Steps != nil {
+		ok, err := v.Steps.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.CorrelatedEvents != nil {
+		ok, err := v.CorrelatedEvents.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Hook != nil {
+		ok, err := v.Hook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Hooks != nil {
+		ok, err := v.Hooks.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.StreamChunks != nil {
+		ok, err := v.StreamChunks.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *Command) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.ScheduleStep != nil {
+		ok, err := v.ScheduleStep.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.CreateHook != nil {
+		ok, err := v.CreateHook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *CommandScheduleStep) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	if replaced, ok, err := change(v.InputError); err != nil {
+		return false, err
+	} else if ok {
+		v.InputError, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *CommandCreateHook) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Metadata); err != nil {
+		return false, err
+	} else if ok {
+		v.Metadata, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *CommandReply) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Call != nil {
+		ok, err := v.Call.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *CommandReplyCall) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Call.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *DeliveryStart) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := walkAny(v.Message, change); err != nil {
+		return false, err
+	} else if ok {
+		v.Message, changed = replaced, true
+	}
+	if replaced, ok, err := change(v.Entropy); err != nil {
+		return false, err
+	} else if ok {
+		v.Entropy, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *Effect) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Call.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *Event) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := walkRaw(v.Data, change); err != nil {
+		return false, err
+	} else if ok {
+		v.Data, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *EventBatchResult) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Results {
+		{
+			ok, err := v.Results[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	for i0 := range v.Events {
+		{
+			ok, err := v.Events[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *EventList) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Data {
+		{
+			ok, err := v.Data[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *EventResult) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Event.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	for i0 := range v.Events {
+		{
+			ok, err := v.Events[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	if v.Run != nil {
+		ok, err := v.Run.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Step != nil {
+		ok, err := v.Step.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Hook != nil {
+		ok, err := v.Hook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *EventsCreateBatchInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Events {
+		{
+			ok, err := v.Events[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *EventsCreateInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Event.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *EventsPage) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Data {
+		{
+			ok, err := v.Data[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *Hook) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Metadata); err != nil {
+		return false, err
+	} else if ok {
+		v.Metadata, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *HookCreatedData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Metadata); err != nil {
+		return false, err
+	} else if ok {
+		v.Metadata, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *HookList) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Data {
+		{
+			ok, err := v.Data[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *HookReceivedData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Payload); err != nil {
+		return false, err
+	} else if ok {
+		v.Payload, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *HookResumeInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Payload); err != nil {
+		return false, err
+	} else if ok {
+		v.Payload, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *HostInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.EffectCompleted != nil {
+		ok, err := v.EffectCompleted.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Yield != nil {
+		ok, err := v.Yield.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.StepsCompleted != nil {
+		ok, err := v.StepsCompleted.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *HostInputEffectCompleted) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Result.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *HostInputYield) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Result.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *HostInputStepsCompleted) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Completed {
+		{
+			ok, err := v.Completed[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *HostMessage) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *Job) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.StartWorkflow != nil {
+		ok, err := v.StartWorkflow.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.ResolveStep != nil {
+		ok, err := v.ResolveStep.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.HookReceived != nil {
+		ok, err := v.HookReceived.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *JobStartWorkflow) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *JobResolveStep) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Result.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *JobHookReceived) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Payload); err != nil {
+		return false, err
+	} else if ok {
+		v.Payload, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *NewEvent) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := walkRaw(v.Data, change); err != nil {
+		return false, err
+	} else if ok {
+		v.Data, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *Next) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Effects != nil {
+		ok, err := v.Effects.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Activate != nil {
+		ok, err := v.Activate.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.AwaitSteps != nil {
+		ok, err := v.AwaitSteps.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Done != nil {
+		ok, err := v.Done.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *NextEffects) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Effects {
+		{
+			ok, err := v.Effects[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *NextAwaitSteps) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Start {
+		{
+			ok, err := v.Start[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *NextDone) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.NotifyParent != nil {
+		ok, err := v.NotifyParent.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *ParentNotice) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Payload); err != nil {
+		return false, err
+	} else if ok {
+		v.Payload, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *QueueBatchInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Items {
+		{
+			ok, err := v.Items[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *QueueBatchItem) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := walkAny(v.Message, change); err != nil {
+		return false, err
+	} else if ok {
+		v.Message, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *QueueInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := walkAny(v.Message, change); err != nil {
+		return false, err
+	} else if ok {
+		v.Message, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *ResultEncodedValueOrEncodedValue) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Ok != nil {
+		if replaced, ok, err := change((*v.Ok)); err != nil {
+			return false, err
+		} else if ok {
+			(*v.Ok), changed = replaced, true
+		}
+	}
+	if v.Err != nil {
+		if replaced, ok, err := change((*v.Err)); err != nil {
+			return false, err
+		} else if ok {
+			(*v.Err), changed = replaced, true
+		}
+	}
+	return changed, nil
+}
+
+func (v *ResultEventResultOrWorldError) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Ok != nil {
+		ok, err := v.Ok.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *ResultWorldResultOrWorldError) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Ok != nil {
+		ok, err := v.Ok.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesAnswer) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Answers {
+		{
+			ok, err := v.Answers[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *RulesCall) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.EventsCreate != nil {
+		ok, err := v.EventsCreate.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.EventsCreateBatch != nil {
+		ok, err := v.EventsCreateBatch.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesCallEventsCreate) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesCallEventsCreateBatch) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesDecision) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Events {
+		{
+			ok, err := v.Events[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	for i0 := range v.Writes {
+		{
+			ok, err := v.Writes[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	if v.Result != nil {
+		ok, err := v.Result.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesNext) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Done != nil {
+		ok, err := v.Done.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesNextDone) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Decision.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesRecord) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Run != nil {
+		ok, err := v.Run.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Step != nil {
+		ok, err := v.Step.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Hook != nil {
+		ok, err := v.Hook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Hooks != nil {
+		ok, err := v.Hooks.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Event != nil {
+		ok, err := v.Event.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Events != nil {
+		ok, err := v.Events.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesRecordRun) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Record.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesRecordStep) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Step.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesRecordHook) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Hook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesRecordHooks) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Hooks {
+		{
+			ok, err := v.Hooks[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *RulesRecordEvent) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Event.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesRecordEvents) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Events {
+		{
+			ok, err := v.Events[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *RulesStart) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Call.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesWrite) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.PutRun != nil {
+		ok, err := v.PutRun.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.PutStep != nil {
+		ok, err := v.PutStep.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.PutHook != nil {
+		ok, err := v.PutHook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesWritePutRun) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Record.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesWritePutStep) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Step.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RulesWritePutHook) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Hook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *Run) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	if replaced, ok, err := change(v.Output); err != nil {
+		return false, err
+	} else if ok {
+		v.Output, changed = replaced, true
+	}
+	if replaced, ok, err := change(v.Error); err != nil {
+		return false, err
+	} else if ok {
+		v.Error, changed = replaced, true
+	}
+	for k0, item0 := range v.ExecutionContext {
+		replaced, ok, err := walkAny(item0, change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+		if ok {
+			v.ExecutionContext[k0] = replaced
+		}
+	}
+	if v.StartHook != nil {
+		ok, err := v.StartHook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RunCompletedData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Output); err != nil {
+		return false, err
+	} else if ok {
+		v.Output, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *RunCreatedData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	for k0, item0 := range v.ExecutionContext {
+		replaced, ok, err := walkAny(item0, change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+		if ok {
+			v.ExecutionContext[k0] = replaced
+		}
+	}
+	if v.StartHook != nil {
+		ok, err := v.StartHook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RunFailedData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Error); err != nil {
+		return false, err
+	} else if ok {
+		v.Error, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *RunInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	for k0, item0 := range v.ExecutionContext {
+		replaced, ok, err := walkAny(item0, change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+		if ok {
+			v.ExecutionContext[k0] = replaced
+		}
+	}
+	if v.StartHook != nil {
+		ok, err := v.StartHook.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *RunList) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Data {
+		{
+			ok, err := v.Data[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *RunRecord) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Run.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *StartHook) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Metadata); err != nil {
+		return false, err
+	} else if ok {
+		v.Metadata, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *Step) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	if replaced, ok, err := change(v.Output); err != nil {
+		return false, err
+	} else if ok {
+		v.Output, changed = replaced, true
+	}
+	if replaced, ok, err := change(v.Error); err != nil {
+		return false, err
+	} else if ok {
+		v.Error, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StepCommand) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Command.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *StepCompletion) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Outcome.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *StepCreatedData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StepDispatchInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StepInvocation) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StepList) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Data {
+		{
+			ok, err := v.Data[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *StepOutcome) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Completed != nil {
+		ok, err := v.Completed.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Failed != nil {
+		ok, err := v.Failed.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *StepOutcomeCompleted) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Output); err != nil {
+		return false, err
+	} else if ok {
+		v.Output, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StepOutcomeFailed) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Error); err != nil {
+		return false, err
+	} else if ok {
+		v.Error, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StepResultData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Result); err != nil {
+		return false, err
+	} else if ok {
+		v.Result, changed = replaced, true
+	}
+	if replaced, ok, err := change(v.Error); err != nil {
+		return false, err
+	} else if ok {
+		v.Error, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StepStartedData) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Input); err != nil {
+		return false, err
+	} else if ok {
+		v.Input, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StreamChunk) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Data); err != nil {
+		return false, err
+	} else if ok {
+		v.Data, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *StreamChunksPage) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Data {
+		{
+			ok, err := v.Data[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
+		}
+	}
+	return changed, nil
+}
+
+func (v *StreamsWriteMultiInput) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	for i0 := range v.Chunks {
+		if replaced, ok, err := change(v.Chunks[i0]); err != nil {
+			return false, err
+		} else if ok {
+			v.Chunks[i0], changed = replaced, true
+		}
+	}
+	return changed, nil
+}
+
+func (v *WorkflowInvokePayload) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.RunInput != nil {
+		ok, err := v.RunInput.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.HookInput != nil {
+		ok, err := v.HookInput.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.StepInput != nil {
+		ok, err := v.StepInput.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorkflowYield) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Completed != nil {
+		ok, err := v.Completed.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Failed != nil {
+		ok, err := v.Failed.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorkflowYieldCompleted) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Output); err != nil {
+		return false, err
+	} else if ok {
+		v.Output, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *WorkflowYieldFailed) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if replaced, ok, err := change(v.Error); err != nil {
+		return false, err
+	} else if ok {
+		v.Error, changed = replaced, true
+	}
+	return changed, nil
+}
+
+func (v *WorldCall) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.EventsCreate != nil {
+		ok, err := v.EventsCreate.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.EventsCreateBatch != nil {
+		ok, err := v.EventsCreateBatch.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.QueueQueue != nil {
+		ok, err := v.QueueQueue.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.QueueQueueBatch != nil {
+		ok, err := v.QueueQueueBatch.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.StreamsWriteMulti != nil {
+		ok, err := v.StreamsWriteMulti.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorldCallEventsCreate) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorldCallEventsCreateBatch) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorldCallQueueQueue) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorldCallQueueQueueBatch) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorldCallStreamsWriteMulti) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Input.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
+func (v *WorldResult) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	if v.Run != nil {
+		ok, err := v.Run.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Events != nil {
+		ok, err := v.Events.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.Event != nil {
+		ok, err := v.Event.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if v.EventBatch != nil {
+		ok, err := v.EventBatch.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	if replaced, ok, err := change(v.EncryptionKey); err != nil {
+		return false, err
+	} else if ok {
+		v.EncryptionKey, changed = replaced, true
+	}
+	return changed, nil
+}
+
+// walkGenerated walks the payloads of a protocol value held in an
+// interface, and returns the value to put back.
+func walkGenerated(value any, change payloadChange) (any, bool, error) {
+	switch v := value.(type) {
+	case Activation:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Activation:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case ClientResult:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *ClientResult:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Command:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Command:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case CommandScheduleStep:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *CommandScheduleStep:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case CommandCreateHook:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *CommandCreateHook:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case CommandReply:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *CommandReply:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case CommandReplyCall:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *CommandReplyCall:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case DeliveryStart:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *DeliveryStart:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Effect:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Effect:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Event:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Event:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case EventBatchResult:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *EventBatchResult:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case EventList:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *EventList:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case EventResult:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *EventResult:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case EventsCreateBatchInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *EventsCreateBatchInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case EventsCreateInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *EventsCreateInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case EventsPage:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *EventsPage:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Hook:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Hook:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HookCreatedData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HookCreatedData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HookList:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HookList:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HookReceivedData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HookReceivedData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HookResumeInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HookResumeInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HostInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HostInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HostInputEffectCompleted:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HostInputEffectCompleted:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HostInputYield:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HostInputYield:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HostInputStepsCompleted:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HostInputStepsCompleted:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case HostMessage:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *HostMessage:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Job:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Job:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case JobStartWorkflow:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *JobStartWorkflow:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case JobResolveStep:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *JobResolveStep:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case JobHookReceived:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *JobHookReceived:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case NewEvent:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *NewEvent:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Next:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Next:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case NextEffects:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *NextEffects:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case NextAwaitSteps:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *NextAwaitSteps:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case NextDone:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *NextDone:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case ParentNotice:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *ParentNotice:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case QueueBatchInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *QueueBatchInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case QueueBatchItem:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *QueueBatchItem:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case QueueInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *QueueInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case ResultEncodedValueOrEncodedValue:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *ResultEncodedValueOrEncodedValue:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case ResultEventResultOrWorldError:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *ResultEventResultOrWorldError:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case ResultWorldResultOrWorldError:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *ResultWorldResultOrWorldError:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesAnswer:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesAnswer:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesCall:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesCall:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesCallEventsCreate:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesCallEventsCreate:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesCallEventsCreateBatch:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesCallEventsCreateBatch:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesDecision:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesDecision:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesNext:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesNext:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesNextDone:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesNextDone:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesRecord:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesRecord:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesRecordRun:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesRecordRun:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesRecordStep:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesRecordStep:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesRecordHook:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesRecordHook:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesRecordHooks:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesRecordHooks:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesRecordEvent:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesRecordEvent:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesRecordEvents:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesRecordEvents:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesStart:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesStart:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesWrite:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesWrite:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesWritePutRun:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesWritePutRun:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesWritePutStep:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesWritePutStep:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RulesWritePutHook:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RulesWritePutHook:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Run:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Run:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RunCompletedData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RunCompletedData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RunCreatedData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RunCreatedData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RunFailedData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RunFailedData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RunInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RunInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RunList:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RunList:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case RunRecord:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *RunRecord:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StartHook:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StartHook:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case Step:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *Step:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepCommand:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepCommand:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepCompletion:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepCompletion:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepCreatedData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepCreatedData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepDispatchInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepDispatchInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepInvocation:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepInvocation:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepList:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepList:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepOutcome:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepOutcome:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepOutcomeCompleted:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepOutcomeCompleted:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepOutcomeFailed:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepOutcomeFailed:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepResultData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepResultData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StepStartedData:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StepStartedData:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StreamChunk:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StreamChunk:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StreamChunksPage:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StreamChunksPage:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case StreamsWriteMultiInput:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *StreamsWriteMultiInput:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorkflowInvokePayload:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorkflowInvokePayload:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorkflowYield:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorkflowYield:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorkflowYieldCompleted:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorkflowYieldCompleted:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorkflowYieldFailed:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorkflowYieldFailed:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorldCall:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorldCall:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorldCallEventsCreate:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorldCallEventsCreate:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorldCallEventsCreateBatch:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorldCallEventsCreateBatch:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorldCallQueueQueue:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorldCallQueueQueue:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorldCallQueueQueueBatch:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorldCallQueueQueueBatch:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorldCallStreamsWriteMulti:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorldCallStreamsWriteMulti:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case WorldResult:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *WorldResult:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	}
+	return nil, false, nil
 }
