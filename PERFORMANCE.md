@@ -114,7 +114,19 @@ Compiling the module for wazero takes 820 ms. `go/core` caches the
 compiled module on disk, so a process's first delivery (compiling,
 instantiating and deciding a run's first two writes) takes 27.5 ms when
 another process compiled it before, against 820 ms without the cache
-(`BenchmarkFirstDelivery`).
+(`BenchmarkFirstDelivery`). A cache directory the process can't write to is
+read from only when it holds a compiled module: a read-only one holding it
+loads in 30 ms, and one holding none costs one compile, not a failed cached
+compile and a second one (1.4 s against 2.2 s).
+
+An instance's memory starts at 1.25 MiB and only grows: the module's
+allocator (Rust's default for `wasm32-unknown-unknown`, dlmalloc) reuses
+memory freed in it, but WebAssembly memory is never given back. A delivery
+grows it to five to nine times the payload bytes it holds: a delivery of a
+thousand steps of small payloads to 3.3 MiB, of ten steps of 100 KiB to
+5.3 MiB, of one step of 1 MiB to 9.2 MiB and of one of 4 MiB to 26 MiB.
+`Instance.MemorySize` reports it, so a host can close an instance that grew
+instead of keeping it for reuse.
 
 What they show:
 

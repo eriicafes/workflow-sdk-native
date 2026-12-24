@@ -244,20 +244,28 @@ impl OrchestratorDelivery {
     /// Has the host start the attempts whose start is written and wait for
     /// one of its running attempts to return, the next wait of the run to
     /// fall due, or another writer's event, as the SDK's
-    /// `awaitInlineProgress` waits. Their time is not replay work.
+    /// `awaitInlineProgress` waits. Their time is not replay work. When a
+    /// write reported another writer's event the workflow hasn't seen, or
+    /// the log lacks a write, the wait ends now, so the attempts start and
+    /// the delivery reads or replays the log without waiting for them.
     pub(super) fn wait_inline(&mut self, now: Timestamp) -> Action {
         self.pause_budget(now);
         let starting = std::mem::take(&mut self.starting);
         let start = starting.iter().map(|run| self.invocation(run)).collect();
         self.running.extend(starting);
-        let until = self.next_due(now);
+        let until = if self.unseen_events || self.reload_log {
+            Some(now)
+        } else {
+            self.next_due(now)
+        };
         self.state = State::AwaitingInline { until };
         Action::AwaitSteps { start, until }
     }
 
     /// Goes on after the host woke the orchestrator while inline attempts
-    /// run: reads the log again when it grew, replays once a wait is due,
-    /// and otherwise waits on.
+    /// run: reads the log again when it grew or lacks a write the World
+    /// held, replays once a wait is due or a write reported an event the
+    /// workflow hasn't seen, and otherwise waits on.
     pub(super) fn woke_inline(
         &mut self,
         now: Timestamp,
@@ -268,10 +276,10 @@ impl OrchestratorDelivery {
             return self.drain_wait();
         }
         self.resume_budget(now);
-        if log_grew {
+        if log_grew || std::mem::take(&mut self.reload_log) {
             return self.read_run();
         }
-        if until.is_some_and(|until| now.0 >= until.0) {
+        if self.unseen_events || until.is_some_and(|until| now.0 >= until.0) {
             return self.begin_pass(now);
         }
         self.wait_inline(now)

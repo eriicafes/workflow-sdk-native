@@ -283,9 +283,10 @@ writer.
       (see Step messages).
    4. Run the inline steps (see Inline steps), one attempt at a time,
       replaying from step 6 after each result is written.
-   5. When a wait is due by now, such as one created already due, go back
-      to step 6 and replay again. Otherwise arm the timers the delivery owns
-      and end with `Ack`.
+   5. When a wait is due by now, such as one created already due, or a
+      write reported another writer's event (see below), go back to step
+      6 and replay again. Otherwise arm the timers the delivery owns and
+      end with `Ack`.
 9. When it yields `Completed` or `Failed`, append `run_completed` or
    `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
    declared but never awaited are recorded first, as the SDK records them,
@@ -297,8 +298,14 @@ Every in-band write carries `inBand`, the fence (`expectedSeqInBand`) and
 the log's length, and each event its `occurredAt`, the host's `now`. An
 accepted write advances the fence by the slots it allocated: the World's
 `allocated`, or, when it reports none, one for each written event the log did
-not hold before the write, as the SDK's in-band writer infers it. A write the World refuses during the
-replay (steps 6 to 9) ends the delivery as the SDK's replay does:
+not hold before the write, as the SDK's in-band writer infers it. The
+events a write reports from the slots it skipped (`events`) are other
+writers': the core adds those the log lacks, and since the workflow hasn't
+seen them, it replays before it waits on its inline steps or ends, as the
+SDK wakes on any event that isn't its own. A report the World marks
+incomplete (`hasMore`) has the core read the log again first. A write the
+World refuses during the replay (steps 6 to 9) ends the delivery as the
+SDK's replay does:
 
 - Another orchestrator wrote first (`in_band_superseded`): `Redeliver{after:
   1000}`, without retrying the write.
@@ -395,7 +402,10 @@ when the run's next wait falls due. The host answers `Woke` at `until`, or
 with `logGrew` as soon as it learns another writer added to the run's log
 (a hook payload, a cancellation). The core then reads the log again when it
 grew and replays with the steps still running; that pass may complete the
-run or start more steps. A step that returns while the machine is not
+run or start more steps. When a write before the wait reported another
+writer's event, such as one in a slot a step's `step_started` skipped,
+`until` is `now`: the host starts the steps and wakes the core at once,
+and it replays with them running. A step that returns while the machine is not
 awaiting is held for the next `AwaitSteps`. The core writes each outcome as a step delivery does (see Step
 deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
 `step_retrying` with the orchestrator's message ID as `creatorMessageId`.

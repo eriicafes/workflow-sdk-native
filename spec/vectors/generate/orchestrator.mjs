@@ -2380,3 +2380,51 @@ const argumentsError = async () => {
   queue(v, [stepMessage(s)]);
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/spec9/deadline.js (mayStartInlineStep, WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS default 60s)`);
 }
+
+// Another writer's events that a write reports from the slots it skipped reach the workflow.
+const skippedBatchResult = (own, skipped) => ok({ eventBatch: { results: [{ ok: { event: own, allocated: 1 } }], events: skipped } });
+{
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-inline-hook-skipped', "a hook payload in a slot an inline step's start skipped is replayed as soon as the step starts, without waiting for the step", inlineStart());
+  read(v, {}, [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })], 3);
+  v.expect(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s);
+  const [b] = v.effects(call.batch([started], 3, 3));
+  const received = hookReceived(h, t, '[5]', NOW - 5);
+  v.reply(b, skippedBatchResult(inlineStarted(s), [received]));
+  v.expect({ ...runStep(s, 1, NOW), until: NOW });
+  v.woke(NOW);
+  v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW - 5, hookId: h, payload: b64('[5]') }));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'completed', output: b64('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
+  const [e] = v.effects(call.create(end, 5, 4));
+  v.reply(e, eventResult(event('run_completed', end.data, NOW)));
+  v.expect({ type: 'awaitSteps', start: [] });
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s), 6, 5);
+  v.done({ type: 'ack' });
+  v.write(`${INLINE_SOURCE} (awaitInlineProgress: a body's step_started joins the log only once it settles (pendingAbsorbs), so another writer's event in a slot it skipped reaches the delivery through the live feed as an event that isn't its own, which wakes it)`);
+}
+{
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-hook-skipped', 'a hook payload in a slot the declarations skipped is replayed before the delivery acknowledges', deliveryStart());
+  read(v, {}, [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })], 3);
+  v.expect(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  const [b] = v.effects(call.batch([newEvent('step_created', stepCreatedData(STEP, true), s)], 3, 3));
+  const received = hookReceived(h, t, '[5]', NOW - 5);
+  v.reply(b, skippedBatchResult(stepCreated(s, NOW, STEP, true), [received]));
+  queue(v, [stepMessage(s)]);
+  v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW - 5, hookId: h, payload: b64('[5]') }));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  completeRun(v, 5, 4);
+  v.write(`${SPEC9} > runWorkflowDelivery (suspend: an event that landed after the VM decided is replayed now, rather than left to its own wake)`);
+}

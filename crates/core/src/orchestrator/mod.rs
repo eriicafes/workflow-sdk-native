@@ -182,6 +182,11 @@ pub(crate) struct OrchestratorDelivery {
     /// The World held a write the log lacks, so the next pass reads the
     /// log again.
     reload_log: bool,
+    /// A write reported other writers' events, from the slots it skipped,
+    /// since the last replay began. The workflow has not seen them, so the
+    /// delivery replays again before it waits or ends, as the SDK wakes on
+    /// any event that isn't its own.
+    unseen_events: bool,
     /// Time charged to the replay budget so far, and since when it is being
     /// charged; `None` while an inline step runs.
     budget_spent: i64,
@@ -397,6 +402,7 @@ impl OrchestratorDelivery {
             stopped_at_limit: false,
             wrote_attributes: false,
             reload_log: false,
+            unseen_events: false,
             budget_spent: 0,
             budget_since: Some(start.now),
             batch_attributes: Vec::new(),
@@ -1074,6 +1080,7 @@ impl OrchestratorDelivery {
             start_hook_bound: false,
             divergence: None,
         });
+        self.unseen_events = false;
         self.state = State::Replaying;
         Action::Activate(activation)
     }
@@ -1717,9 +1724,13 @@ impl OrchestratorDelivery {
                 .sum()
         });
         self.in_band += allocated;
-        for event in batch.events {
-            self.log.merge(event);
-        }
+        let own: HashSet<EventId> = batch
+            .results
+            .iter()
+            .flatten()
+            .map(|result| result.event.event_id.clone())
+            .collect();
+        self.merge_reported(batch.events, batch.has_more, |id| own.contains(id));
         let attributes = std::mem::take(&mut self.batch_attributes);
         let mut refusal = None;
         for (index, result) in batch.results.into_iter().enumerate() {
@@ -1806,10 +1817,33 @@ impl OrchestratorDelivery {
         }
         self.take_handoffs(&result.lock_handoffs);
         self.take_tick(result.lock_tick.as_ref());
-        for event in result.events {
-            self.log.merge(event);
-        }
+        let own = result.event.event_id.clone();
+        self.merge_reported(result.events, result.has_more, |id| *id == own);
         self.log.merge(result.event);
+    }
+
+    /// Merges the events a write reported from the slots it skipped, which
+    /// `own` doesn't name: other writers' events. One the log didn't hold
+    /// marks the log as holding events the workflow hasn't seen, and a
+    /// report the World says is incomplete has the next pass read the log.
+    fn merge_reported(
+        &mut self,
+        events: Vec<Event>,
+        has_more: bool,
+        own: impl Fn(&EventId) -> bool,
+    ) {
+        if has_more {
+            self.reload_log = true;
+        }
+        for event in events {
+            if own(&event.event_id) || self.log.holds(&event) {
+                continue;
+            }
+            if !matches!(event.kind, EventKind::Noop) {
+                self.unseen_events = true;
+            }
+            self.log.push(event);
+        }
     }
 
     fn wrap(&mut self, text: &[u8]) -> Payload {

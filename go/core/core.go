@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -55,8 +56,10 @@ func WithoutCache() Option {
 // under os.UserCacheDir, or in the directory WithCacheDir names.
 // WithoutCache turns the cache off. Processes share a cache directory
 // safely: each writes the compiled module to a temporary file and renames
-// it into place. When the directory can't be used, Load compiles without
-// it.
+// it into place. A directory Load can't write to is read from only when
+// it holds compiled modules, so a read-only cache serves the module it
+// holds and an empty one costs no failed write. When the directory can't
+// be used, Load compiles without it.
 func Load(ctx context.Context, module []byte, opts ...Option) (*Core, error) {
 	var o options
 	for _, opt := range opts {
@@ -68,14 +71,39 @@ func Load(ctx context.Context, module []byte, opts ...Option) (*Core, error) {
 		}
 		if o.cacheDir != "" {
 			if cache, err := wazero.NewCompilationCacheWithDir(o.cacheDir); err == nil {
-				if core, err := compile(ctx, module, cache); err == nil {
-					return core, nil
+				if cacheUsable(o.cacheDir) {
+					if core, err := compile(ctx, module, cache); err == nil {
+						return core, nil
+					}
 				}
 				cache.Close(ctx)
 			}
 		}
 	}
 	return compile(ctx, module, nil)
+}
+
+// cacheUsable reports whether Load compiles with the cache in dir: when
+// it can create a file in dir, or when dir holds a compiled module for
+// this platform. wazero writes a module it compiles to the cache and
+// fails the compile when the write fails, so a directory it can't write to
+// is used only to read a module already there.
+func cacheUsable(dir string) bool {
+	if file, err := os.CreateTemp(dir, ".probe-*"); err == nil {
+		file.Close()
+		os.Remove(file.Name())
+		return true
+	}
+	platforms, _ := filepath.Glob(filepath.Join(dir, "wazero-*-"+goruntime.GOARCH+"-"+goruntime.GOOS))
+	for _, platform := range platforms {
+		entries, _ := os.ReadDir(platform)
+		for _, entry := range entries {
+			if entry.Type().IsRegular() && filepath.Ext(entry.Name()) != ".tmp" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // compile compiles module in a new runtime, with cache when it isn't nil.
@@ -209,6 +237,14 @@ func (i *Instance) StartRules(ctx context.Context, start []byte) (*RulesSession,
 		return nil, nil, err
 	}
 	return session, next, nil
+}
+
+// MemorySize returns the size of the instance's memory in bytes. The
+// memory grows to hold what the core holds at once and never shrinks: the
+// core's allocator reuses memory freed in it, but WebAssembly memory can't
+// be given back, so the size is the instance's high-water mark.
+func (i *Instance) MemorySize() uint32 {
+	return i.memory.Size()
 }
 
 // Close releases the instance.

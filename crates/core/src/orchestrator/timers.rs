@@ -202,10 +202,10 @@ impl OrchestratorDelivery {
 
     /// Ends a pass whose workflow blocked: reads the log again when the
     /// World held a write the log lacks, replays again when it wrote
-    /// attributes or a wait is due by now, such as one the pass created
-    /// already due, waits in the delivery for a rate limit slot due in a
-    /// moment, and otherwise arms the timers the delivery owns and
-    /// acknowledges. A rate limit call due by now is left to its timer, as
+    /// attributes, a write reported another writer's event, or a wait is
+    /// due by now, such as one the pass created already due, waits in the
+    /// delivery for a rate limit slot due in a moment, and otherwise arms
+    /// the timers the delivery owns and acknowledges. A rate limit call due by now is left to its timer, as
     /// the SDK's suspend leaves it: its claim was refused as too early.
     pub(super) fn after_pass(&mut self, now: Timestamp) -> Action {
         if std::mem::take(&mut self.reload_log) {
@@ -215,7 +215,7 @@ impl OrchestratorDelivery {
             .due_waits(now)
             .iter()
             .any(|wait| wait.kind != WaitKind::Rate);
-        if self.wrote_attributes || due {
+        if self.wrote_attributes || self.unseen_events || due {
             return self.begin_pass(now);
         }
         let timers = self.arm_timers(now);
