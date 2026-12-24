@@ -2,8 +2,11 @@ import type { Capabilities, Features, WorldCall, WorldError, WorldResult } from 
 
 /**
  * Makes a World call against a Workflow SDK World (`@workflow/world`'s
- * `Storage`) and answers it in the protocol's form. Calls the World has no
- * method for answer `unimplemented`.
+ * `World`) and answers it in the protocol's form. Calls the World has no
+ * method for answer `unimplemented`, except `queue.queueBatch`, which
+ * queues one message at a time without `queueBatch`, and
+ * `runs.getEncryptionKey`, which answers no key without
+ * `getEncryptionKeyForRun`.
  */
 export declare function callWorld(world: object, call: WorldCall): Promise<{ ok: WorldResult } | { err: WorldError }>;
 

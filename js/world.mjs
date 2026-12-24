@@ -1,5 +1,5 @@
 // Answers the worker protocol's World calls with a Workflow SDK World
-// (`@workflow/world`'s `Storage`), converting between the protocol's types
+// (`@workflow/world`'s `World`), converting between the protocol's types
 // and the World's: times as Unix milliseconds and `Date`s, where the SDK
 // keeps a time as a `Date`, event data as `data` and `eventData`, and the
 // World's errors as `WorldError`s.
@@ -7,9 +7,13 @@ import { shapes } from "./shapes.mjs";
 
 /**
  * Makes a World call against a World and answers it as the protocol's
- * `{ok: WorldResult}` or `{err: WorldError}`.
+ * `{ok: WorldResult}` or `{err: WorldError}`. Calls the World has no method
+ * for answer `unimplemented`, except `queue.queueBatch`, which queues one
+ * message at a time without `queueBatch`, as the SDK does, and
+ * `runs.getEncryptionKey`, which answers no key without
+ * `getEncryptionKeyForRun`.
  *
- * @param {object} world The World: an object with the SDK's `runs` and `events`.
+ * @param {object} world The World: an object with the SDK's `runs`, `events` and `queue`.
  * @param {{method: string, input: any}} call The World call.
  */
 export async function callWorld(world, call) {
@@ -209,13 +213,12 @@ async function answer(world, { method, input }) {
       return { event: { event: toProtocol(event, "Event") } };
     }
     case "events.create": {
-      const { data, ...rest } = toWorld(input.event, "NewEvent");
-      const event = data === undefined || data === null ? rest : { ...rest, eventData: data };
-      const { occurredAt, ...fields } = event;
+      const { occurredAt, consumedThrough, ...fields } = worldEvent(input.event);
       const opts = input.options ?? {};
       const params = { skipPreload: true };
       if (opts.inBand) Object.assign(params, { inBand: true, expectedSeqInBand: opts.expectedSeqInBand });
       if (occurredAt) params.occurredAt = occurredAt;
+      if (consumedThrough !== undefined && consumedThrough !== null) params.consumedThrough = consumedThrough;
       if (opts.eventCount !== undefined && opts.eventCount !== null) params.eventCount = opts.eventCount;
       if (opts.resumeId) params.resumeId = opts.resumeId;
       if (opts.resumePayloadDigest) params.resumePayloadDigest = opts.resumePayloadDigest;
@@ -223,6 +226,23 @@ async function answer(world, { method, input }) {
       if (opts.stepCreatedAt !== undefined && opts.stepCreatedAt !== null) params.stepCreatedAt = opts.stepCreatedAt;
       // An empty run ID asks the World to generate one for a run_created.
       return { event: await create(world, input.runId || null, fields, params) };
+    }
+    case "events.createBatch":
+      return { eventBatch: await createBatch(world, input) };
+    case "queue.queue": {
+      const queued = await world.queue(input.queueName, queueMessage(input.message), queueOptions(input.opts));
+      return { queued: queueResult(queued) };
+    }
+    case "queue.queueBatch": {
+      const items = input.items.map((item) => ({ message: queueMessage(item.message), opts: queueOptions(item.opts) }));
+      return { queuedBatch: await queueBatch(world, input.queueName, items) };
+    }
+    case "runs.getEncryptionKey": {
+      // A World without keys stores its runs unencrypted.
+      if (typeof world.getEncryptionKeyForRun !== "function") return { encryptionKey: null };
+      const context = input.deploymentId ? { deploymentId: input.deploymentId } : undefined;
+      const key = await world.getEncryptionKeyForRun(input.runId, context);
+      return { encryptionKey: key ?? null };
     }
     case "locks.tick": {
       // Only a World that runs lock ticks has `locks`.
@@ -254,6 +274,104 @@ async function create(world, runId, event, params) {
   }
   if (result.events && result.hasMore) out.hasMore = true;
   return toProtocol(out, "EventResult");
+}
+
+// Appends a batch of events with the World's `events.createBatch` and
+// answers its EventBatchResult. A World without it declares no
+// `features.createBatch`, so the core writes one event at a time instead.
+async function createBatch(world, input) {
+  if (typeof world.events.createBatch !== "function") throw unimplemented("events.createBatch is not implemented");
+  const requests = input.events.map((event) => {
+    const { occurredAt, consumedThrough, ...fields } = worldEvent(event);
+    const request = { event: fields };
+    if (occurredAt) request.occurredAt = occurredAt;
+    if (consumedThrough !== undefined && consumedThrough !== null) request.consumedThrough = consumedThrough;
+    return request;
+  });
+  const params = {};
+  if (input.inBand) Object.assign(params, { inBand: true, expectedSeqInBand: input.expectedSeqInBand });
+  if (input.eventCount !== undefined && input.eventCount !== null) params.eventCount = input.eventCount;
+  const batch = await world.events.createBatch(input.runId, requests, params);
+  const out = {
+    results: batch.results.map((item) => {
+      if (!item.event) {
+        const error = Object.assign(new Error(item.message ?? item.error), { status: item.status, code: item.error });
+        return { err: worldError(error) };
+      }
+      const result = { event: item.event };
+      for (const key of ["run", "step", "wait"]) {
+        if (item[key] !== undefined) result[key] = item[key];
+      }
+      return { ok: toProtocol(result, "EventResult") };
+    }),
+  };
+  if (batch.events) out.events = batch.events.map((event) => toProtocol(event, "Event"));
+  if (batch.hasMore) out.hasMore = true;
+  if (typeof batch.allocated === "number") out.allocated = batch.allocated;
+  return out;
+}
+
+// A NewEvent in the World's form: its data as `eventData`.
+function worldEvent(event) {
+  const { data, ...rest } = toWorld(event, "NewEvent");
+  return data === undefined || data === null ? rest : { ...rest, eventData: data };
+}
+
+// Queues messages with the World's `queueBatch`, or one at a time with
+// `queue`, as the SDK does on a World without it, and answers each item's
+// outcome.
+async function queueBatch(world, queueName, items) {
+  if (typeof world.queueBatch !== "function") {
+    return Promise.all(
+      items.map(async ({ message, opts }) => {
+        try {
+          return { ok: queueResult(await world.queue(queueName, message, opts)) };
+        } catch (error) {
+          return { err: worldError(error) };
+        }
+      }),
+    );
+  }
+  const results = await world.queueBatch(queueName, items);
+  if (!Array.isArray(results) || results.length !== items.length) {
+    // An omitted result can't be told from a message never queued.
+    throw new Error(`queueBatch answered ${results?.length} results for ${items.length} messages`);
+  }
+  return results.map((result) => {
+    if (result.error === undefined || result.error === null) return { ok: queueResult(result) };
+    // A retryable failure may pass if the batch is queued again.
+    return { err: { code: result.retryable ? "internal" : "invalid_argument", message: String(result.error) } };
+  });
+}
+
+// A protocol queue message in the World's form, without the nulls the SDK's
+// schemas refuse.
+function queueMessage(message) {
+  return toWorld(withoutNulls(message), "QueuePayload");
+}
+
+// Protocol queue options in the World's form, without their nulls.
+function queueOptions(opts) {
+  if (!opts) return undefined;
+  const out = {};
+  for (const [key, value] of Object.entries(opts)) {
+    if (value !== null && value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+function queueResult(queued) {
+  return queued?.messageId ? { messageId: String(queued.messageId) } : {};
+}
+
+function withoutNulls(value) {
+  if (Array.isArray(value)) return value.map(withoutNulls);
+  if (value === null || typeof value !== "object" || value instanceof Uint8Array) return value;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item !== null && item !== undefined) out[key] = withoutNulls(item);
+  }
+  return out;
 }
 
 function unimplemented(message) {
