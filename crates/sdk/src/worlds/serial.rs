@@ -5,9 +5,10 @@
 //! only refuses a second delivery's writes; it can't stop that delivery
 //! from running again, beside the first, an inline step the first still
 //! runs, which it reads as left by a delivery that stopped. Vercel Queues
-//! serializes a run's orchestrator messages under its concurrency key, and
-//! world-local and world-postgres gate them per run, as these keys gate
-//! them in the in-process Worlds.
+//! serializes a run's orchestrator messages under its concurrency key,
+//! world-local gates them per run, as these keys gate them in the Local
+//! World, and world-postgres, like the Postgres World, with run delivery
+//! leases.
 
 use workflow_native_core::protocol::queue::QueuePayload;
 

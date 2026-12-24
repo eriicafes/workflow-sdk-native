@@ -44,6 +44,8 @@ remote = ["dep:reqwest", "dep:tokio-tungstenite", "handlers"]
 postgres = [
     "dep:sqlx",
     "dep:graphile_worker",
+    "dep:graphile_worker_queries",
+    "dep:reqwest",
     "dep:time",
     "dep:hkdf",
     "handlers",
@@ -67,6 +69,7 @@ ciborium = { workspace = true, optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = "0.3"
 graphile_worker = { version = "0.15", optional = true }
+graphile_worker_queries = { version = "0.3", optional = true }
 hkdf = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 opentelemetry = { version = "0.31", default-features = false, features = ["trace", "metrics", "futures"], optional = true }

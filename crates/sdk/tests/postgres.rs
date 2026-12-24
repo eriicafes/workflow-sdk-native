@@ -13,8 +13,11 @@ use workflow::worlds::postgres::{
     Config, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, PostgresWorld, RootKey, derive_run_key,
 };
 use workflow::worlds::{
-    BoxFuture, Executor, QueueHandlerResult, QueueInput, QueueMeta, QueueOptions, QueuePayload,
-    Runtime, World,
+    AnalyticsAttributesListInput, AnalyticsEventsGetManyInput, AnalyticsEventsListInput,
+    AnalyticsRunScopedInput, AnalyticsRunsListInput, AnalyticsStepRef, AnalyticsWaitsListInput,
+    BoxFuture, EventsSubscribeInput, Executor, Pagination, QueueHandlerResult, QueueInput,
+    QueueMeta, QueueOptions, QueuePayload, ResolveData, RunRef, RunsGetManyInput,
+    RunsWaitForTerminalStatusInput, Runtime, World,
 };
 use workflow::{Client, Registry, RunStatus, step, workflow};
 use workflow_native_core::protocol::ids::RunId;
@@ -133,8 +136,9 @@ async fn races_a_step(value: u32) -> Result<u32, workflow::Error> {
     Ok(step.await)
 }
 
-/// The timer's delivery waits for the run's delivery, which still runs the
-/// step, rather than running the step again beside it.
+/// The timer's delivery leaves its wake on the run's delivery lease, which
+/// the delivery still running the step takes after it, rather than running
+/// the step again beside it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_raced_against_a_sleep_runs_once() {
     let Some(config) = config("raced") else {
@@ -189,8 +193,9 @@ async fn messages_are_jobs_in_world_postgres_shape() {
     assert!(message_id.starts_with("msg_"), "{payload}");
     assert_eq!(row.get::<Option<String>, _>(2).as_deref(), Some(message_id));
     assert_eq!(row.get::<i16, _>(3), 73);
-    // A run's orchestrator jobs run one at a time in its Graphile queue.
-    assert_eq!(row.get::<Option<String>, _>(4).as_deref(), Some(run.id()));
+    // As in world-postgres, a run's orchestrator jobs are in no Graphile
+    // queue: the run's delivery lease serializes them.
+    assert_eq!(row.get::<Option<String>, _>(4), None);
     use base64::Engine;
     let data = base64::engine::general_purpose::STANDARD
         .decode(payload["data"].as_str().unwrap())
@@ -697,6 +702,664 @@ async fn a_key_function_resolves_run_keys() {
     .err()
     .expect("refused");
     assert!(both.to_string().contains("not both"), "{both}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deployments_have_their_own_tasks_and_route_pinned_messages() {
+    let Some(config) = config("deployments") else {
+        return;
+    };
+    let graphile = config.graphile_schema.clone();
+    let world = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            deployment_id: Some("v1".into()),
+            ..config
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    assert!(world.capabilities().deployment_affinity);
+    assert_eq!(world.deployment_id(), "v1");
+    for (key, deployment) in [("own", ""), ("other", "v2"), ("unpinned", "postgres")] {
+        world
+            .queue(QueueInput {
+                queue_name: "__wkf_workflow_greet".into(),
+                message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                    run_id: RunId(format!("wrun_{key}")),
+                    ..WorkflowInvokePayload::default()
+                })),
+                opts: QueueOptions {
+                    deployment_id: deployment.into(),
+                    idempotency_key: key.into(),
+                    ..QueueOptions::default()
+                },
+            })
+            .await
+            .unwrap();
+    }
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT t.identifier, j.key FROM {graphile}._private_jobs j JOIN {graphile}._private_tasks t ON t.id = j.task_id ORDER BY j.key"
+    )))
+    .fetch_all(world.pool())
+    .await
+    .unwrap();
+    let tasks: Vec<(String, String)> = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
+    assert_eq!(
+        tasks,
+        [
+            ("workflow_v2_flows".to_owned(), "other".to_owned()),
+            ("workflow_v1_flows".to_owned(), "own".to_owned()),
+            ("workflow_flows".to_owned(), "unpinned".to_owned()),
+        ]
+    );
+    // A deployment whose prefix would pass Graphile's limit is refused.
+    let long = PostgresWorld::open(
+        Config {
+            deployment_id: Some("d".repeat(80)),
+            skip_workers: true,
+            ..world.config().clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .err()
+    .expect("refused");
+    assert!(long.to_string().contains("deployment"), "{long}");
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn analytics_reads_runs_steps_events_and_waits() {
+    let Some(config) = config("analytics") else {
+        return;
+    };
+    let schema = config.schema.clone();
+    let world = PostgresWorld::open(config, Registry::registered())
+        .await
+        .unwrap();
+    assert!(world.features().analytics);
+    let client = Client::new(world.clone());
+    let run = client.start(greet, "an".to_owned()).await.unwrap();
+    timeout(run.result()).await.unwrap();
+    let other = client.start(greet, "al".to_owned()).await.unwrap();
+    timeout(other.result()).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE {schema}.workflow_runs SET attributes = '{{\"team\": \"a\"}}' WHERE id = '{}'",
+        run.id()
+    )))
+    .execute(world.pool())
+    .await
+    .unwrap();
+    let analytics = world.analytics().expect("analytics");
+    let run_id = RunId(run.id().to_owned());
+
+    let got = analytics
+        .runs()
+        .get(RunRef {
+            run_id: run_id.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        got.status,
+        workflow_native_core::protocol::status::Status::Completed
+    );
+    assert!(got.workflow_name.ends_with("greet"));
+    assert_eq!(got.attributes.get("team").map(String::as_str), Some("a"));
+    let missing = analytics
+        .runs()
+        .get(RunRef {
+            run_id: RunId("wrun_missing".into()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code, workflow::worlds::WorldErrorCode::NotFound);
+
+    // Runs, newest first, a page at a time.
+    let first = analytics
+        .runs()
+        .list(AnalyticsRunsListInput {
+            pagination: Pagination {
+                limit: Some(1),
+                ..Pagination::default()
+            },
+            ..AnalyticsRunsListInput::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(first.data[0].run_id.0, other.id());
+    assert!(first.has_more);
+    let second = analytics
+        .runs()
+        .list(AnalyticsRunsListInput {
+            pagination: Pagination {
+                limit: Some(1),
+                cursor: first.cursor.clone(),
+                ..Pagination::default()
+            },
+            ..AnalyticsRunsListInput::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(second.data[0].run_id, run_id);
+    assert!(!second.has_more);
+    let filtered = analytics
+        .runs()
+        .list(AnalyticsRunsListInput {
+            attributes: [("team".to_owned(), "a".to_owned())].into(),
+            ..AnalyticsRunsListInput::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(filtered.data.len(), 1);
+    let refused = analytics
+        .runs()
+        .list(AnalyticsRunsListInput {
+            pagination: Pagination {
+                limit: Some(101),
+                ..Pagination::default()
+            },
+            ..AnalyticsRunsListInput::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(refused.message.contains("pagination.limit"), "{refused:?}");
+
+    let keys = analytics
+        .attributes()
+        .list(AnalyticsAttributesListInput::default())
+        .await
+        .unwrap();
+    assert_eq!(keys.data.len(), 1);
+    assert_eq!(keys.data[0].key, "team");
+    assert_eq!(keys.data[0].run_count, 1);
+
+    let steps = analytics
+        .steps()
+        .list(AnalyticsRunScopedInput {
+            run_id: run_id.clone(),
+            pagination: Pagination::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(steps.data.len(), 1);
+    let step = analytics
+        .steps()
+        .get(AnalyticsStepRef {
+            run_id: run_id.clone(),
+            step_id: steps.data[0].step_id.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(step.attempt, Some(1));
+
+    let events = analytics
+        .events()
+        .list(AnalyticsEventsListInput {
+            run_id: run_id.clone(),
+            event_type: None,
+            correlation_id: None,
+            pagination: Pagination {
+                limit: Some(2),
+                ..Pagination::default()
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(events.data.len(), 2);
+    assert!(events.has_more);
+    assert_eq!(events.data[0].event_type.as_str(), "run_created");
+    let rest = analytics
+        .events()
+        .list(AnalyticsEventsListInput {
+            run_id: run_id.clone(),
+            event_type: None,
+            correlation_id: None,
+            pagination: Pagination {
+                cursor: events.cursor.clone(),
+                ..Pagination::default()
+            },
+        })
+        .await
+        .unwrap();
+    assert!(!rest.has_more);
+    let completed = rest
+        .data
+        .iter()
+        .find(|event| event.event_type.as_str() == "step_completed")
+        .expect("a step_completed event");
+    assert!(completed.step_name.as_deref().unwrap().ends_with("shout"));
+    let by_ids = analytics
+        .events()
+        .get_many(AnalyticsEventsGetManyInput {
+            run_id: run_id.clone(),
+            event_ids: vec![
+                events.data[1].event_id.clone(),
+                events.data[0].event_id.clone(),
+            ],
+        })
+        .await
+        .unwrap();
+    assert_eq!(by_ids.len(), 2);
+
+    let waits = analytics
+        .waits()
+        .list(AnalyticsWaitsListInput {
+            run_id: run_id.clone(),
+            status: None,
+            pagination: Pagination::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(waits.data.len(), 1);
+    assert_eq!(
+        waits.data[0].status,
+        workflow_native_core::protocol::status::WaitStatus::Completed
+    );
+    let hooks = analytics
+        .hooks()
+        .list(AnalyticsRunScopedInput {
+            run_id: run_id.clone(),
+            pagination: Pagination::default(),
+        })
+        .await
+        .unwrap();
+    assert!(hooks.data.is_empty());
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_are_read_together_and_waited_on() {
+    let Some(config) = config("waited") else {
+        return;
+    };
+    let world = PostgresWorld::open(config, Registry::registered())
+        .await
+        .unwrap();
+    let client = Client::new(world.clone());
+    let run = client.start(greet, "wa".to_owned()).await.unwrap();
+    let ended = timeout(
+        world
+            .runs()
+            .wait_for_terminal_status(RunsWaitForTerminalStatusInput {
+                run_id: RunId(run.id().to_owned()),
+                timeout: Duration::from_secs(30),
+                resolve_data: ResolveData::All,
+            }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ended.status,
+        workflow_native_core::protocol::status::Status::Completed
+    );
+    let runs = world
+        .runs()
+        .get_many(RunsGetManyInput {
+            run_ids: vec![RunId("wrun_missing".into()), RunId(run.id().to_owned())],
+            resolve_data: ResolveData::None,
+        })
+        .await
+        .unwrap();
+    assert!(runs[0].is_none());
+    let got = runs[1].as_ref().unwrap();
+    assert_eq!(got.run_id.0, run.id());
+    assert!(got.output.is_none(), "data is left out");
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_feed_delivers_a_runs_events_in_order() {
+    let Some(config) = config("feed") else {
+        return;
+    };
+    let world = PostgresWorld::open(config, Registry::registered())
+        .await
+        .unwrap();
+    let client = Client::new(world.clone());
+    let run = client.start(greet, "fe".to_owned()).await.unwrap();
+    let mut feed = timeout(world.events().subscribe(EventsSubscribeInput {
+        run_id: RunId(run.id().to_owned()),
+        after_slot: 0,
+    }))
+    .await
+    .unwrap()
+    .expect("a feed");
+    let mut types = Vec::new();
+    while let Some(event) = timeout(futures_util::StreamExt::next(&mut feed)).await {
+        let event = event.unwrap();
+        let kind = event.kind.event_type();
+        types.push(kind.as_str().to_owned());
+        if kind.as_str() == "run_completed" {
+            break;
+        }
+    }
+    assert_eq!(types.first().map(String::as_str), Some("run_created"));
+    assert_eq!(types.last().map(String::as_str), Some("run_completed"));
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_world_without_workers_starts_none_and_recovers_nothing() {
+    let Some(config) = config("idle") else {
+        return;
+    };
+    let schema = config.schema.clone();
+    let graphile = config.graphile_schema.clone();
+    let idle = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    assert!(idle.worker_ids().await.is_empty());
+    let run = Client::new(idle.clone())
+        .start(greet, "id".to_owned())
+        .await
+        .unwrap();
+    // A run's wake stays pending until an orchestrator delivery completes.
+    let pending = |world: PostgresWorld, run: String| {
+        let schema = schema.clone();
+        async move {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "SELECT wake_pending FROM {schema}.workflow_runs WHERE id = '{run}'"
+            )))
+            .fetch_one(world.pool())
+            .await
+            .unwrap()
+            .get::<bool, _>(0)
+        }
+    };
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {graphile}._private_jobs"
+    )))
+    .execute(idle.pool())
+    .await
+    .unwrap();
+    idle.start().await.unwrap();
+    let jobs = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM {graphile}._private_jobs"
+    )))
+    .fetch_one(idle.pool())
+    .await
+    .unwrap()
+    .get::<i64, _>(0);
+    assert_eq!(jobs, 0, "a process without workers recovers nothing");
+
+    // A run of another job prefix is not recovered by this one.
+    let other = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            job_prefix: "other_".into(),
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let foreign = Client::new(other.clone())
+        .start(greet, "fo".to_owned())
+        .await
+        .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {graphile}._private_jobs"
+    )))
+    .execute(idle.pool())
+    .await
+    .unwrap();
+
+    let world = PostgresWorld::open(config, Registry::registered())
+        .await
+        .unwrap();
+    assert_eq!(world.worker_ids().await.len(), 8);
+    let run = Client::new(world.clone()).run::<String>(run.id());
+    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO ID!");
+    // The delivery that ended the run clears its wake once it completes.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while pending(world.clone(), run.id().to_owned()).await {
+        assert!(Instant::now() < deadline, "the wake stays pending");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let foreign_jobs = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM {graphile}._private_jobs j JOIN {graphile}._private_tasks t ON t.id = j.task_id WHERE t.identifier = 'other_flows'"
+    )))
+    .fetch_one(world.pool())
+    .await
+    .unwrap()
+    .get::<i64, _>(0);
+    assert_eq!(foreign_jobs, 0, "{} is another prefix's", foreign.id());
+    world.close().await;
+    assert!(world.worker_ids().await.is_empty());
+    assert!(world.pool().is_closed());
+    idle.close().await;
+    other.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_are_recovered_onto_their_recorded_namespace() {
+    let Some(config) = config("namespaced") else {
+        return;
+    };
+    let graphile = config.graphile_schema.clone();
+    let idle = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let run = Client::new(idle.clone())
+        .start(greet, "ns".to_owned())
+        .namespace("eve")
+        .await
+        .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {graphile}._private_jobs"
+    )))
+    .execute(idle.pool())
+    .await
+    .unwrap();
+    // Recovery queues the run's wake on the namespace it recorded, and
+    // stamps the job with that queue prefix.
+    let (executor, mut delivered) = Recorder::new();
+    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let (run_id, _, meta) = timeout(delivered.recv()).await.unwrap();
+    assert_eq!(run_id, run.id());
+    assert!(
+        meta.queue_name.starts_with("__eve_wkf_workflow_"),
+        "{}",
+        meta.queue_name
+    );
+    world.close().await;
+    idle.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parked_runs_are_recovered_only_while_their_delivery_runs() {
+    let Some(config) = config("parked") else {
+        return;
+    };
+    let schema = config.schema.clone();
+    let graphile = config.graphile_schema.clone();
+    let idle = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let client = Client::new(idle.clone());
+    let parked = client.start(greet, "pa".to_owned()).await.unwrap();
+    let delivering = client.start(greet, "de".to_owned()).await.unwrap();
+    // Both runs wait on a wait due in an hour, with no wake pending.
+    for run in [parked.id(), delivering.id()] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "UPDATE {schema}.workflow_runs SET status = 'running', wake_pending = false WHERE id = '{run}';
+             INSERT INTO {schema}.workflow_waits (wait_id, run_id, status, resume_at) VALUES ('wait_{run}', '{run}', 'waiting', now() + interval '1 hour')"
+        )))
+        .execute(idle.pool())
+        .await
+        .unwrap();
+    }
+    // The runs' jobs are gone, but a worker of another process is
+    // delivering the second run's orchestrator message.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {graphile}._private_jobs"
+    )))
+    .execute(idle.pool())
+    .await
+    .unwrap();
+    idle.queue(QueueInput {
+        queue_name: "__wkf_workflow_greet".into(),
+        message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+            run_id: RunId(delivering.id().to_owned()),
+            ..WorkflowInvokePayload::default()
+        })),
+        opts: QueueOptions::default(),
+    })
+    .await
+    .unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE {graphile}._private_jobs SET locked_at = now(), locked_by = 'elsewhere'"
+    )))
+    .execute(idle.pool())
+    .await
+    .unwrap();
+
+    let (executor, mut delivered) = Recorder::new();
+    let world = PostgresWorld::open(config, executor).await.unwrap();
+    let (run_id, _, _) = timeout(delivered.recv()).await.unwrap();
+    assert_eq!(run_id, delivering.id());
+    let keys: Vec<String> = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT key FROM {graphile}._private_jobs WHERE key LIKE 'startup-recovery:%'"
+    )))
+    .fetch_all(world.pool())
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get(0))
+    .collect();
+    assert!(
+        keys.iter().all(|key| key.ends_with(delivering.id())),
+        "only the delivering run is recovered: {keys:?}"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        delivered.try_recv().is_err(),
+        "the parked run is left parked"
+    );
+    world.close().await;
+    idle.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_are_posted_to_the_flow_route_over_http() {
+    let Some(config) = config("http") else {
+        return;
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, mut received) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let Ok(read) = socket.read(&mut buffer).await else {
+                        return;
+                    };
+                    if read == 0 {
+                        return;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    let text = String::from_utf8_lossy(&request).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())?
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            let _ = sender.send(text);
+                            let _ = socket
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                                )
+                                .await;
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let world = PostgresWorld::open(
+        Config {
+            base_url: Some(base.clone()),
+            deliver_over_http: true,
+            routes: [("__app_wkf_workflow_".to_owned(), "/app-flow".to_owned())].into(),
+            ..config
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(world.base_url(), base);
+    for queue_name in ["__wkf_workflow_greet", "__app_wkf_workflow_greet"] {
+        world
+            .queue(QueueInput {
+                queue_name: queue_name.into(),
+                message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                    run_id: RunId("wrun_http".into()),
+                    ..WorkflowInvokePayload::default()
+                })),
+                opts: QueueOptions::default(),
+            })
+            .await
+            .unwrap();
+    }
+    let mut requests = vec![
+        timeout(received.recv()).await.unwrap(),
+        timeout(received.recv()).await.unwrap(),
+    ];
+    requests.sort();
+    let flow = requests
+        .iter()
+        .find(|request| request.starts_with("POST /.well-known/workflow/v1/flow "))
+        .expect("the flow route");
+    assert!(
+        flow.contains("x-vqs-queue-name: __wkf_workflow_greet"),
+        "{flow}"
+    );
+    assert!(flow.contains("x-vqs-message-attempt: 1"), "{flow}");
+    assert!(flow.contains("x-vqs-message-id: msg_"), "{flow}");
+    assert!(flow.contains("wrun_http"), "{flow}");
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.starts_with("POST /app-flow ")),
+        "{requests:?}"
+    );
+    world.close().await;
+    server.abort();
 }
 
 /// A configuration on the database `DATABASE_URL` names, in schemas no

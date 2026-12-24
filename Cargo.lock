@@ -3701,6 +3701,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "graphile_worker",
+ "graphile_worker_queries",
  "hex",
  "hkdf 0.12.4",
  "http",

@@ -371,6 +371,10 @@ world.close().await;
 | `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS` | | How long an ended run is kept. |
 | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
 | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | | Root keys encrypting runs' payloads, as world-postgres reads them; read when the World opens unless `Config::encryption_keys` is set. |
+| `WORKFLOW_POSTGRES_JOB_PREFIX` | `workflow_` | The prefix of the World's Graphile tasks. |
+| `WORKFLOW_POSTGRES_DEPLOYMENT_ID` | | The deployment this process serves: its jobs get their own tasks. |
+| `WORKFLOW_QUEUE_NAMESPACE` | | The queue namespace the World's runs are delivered on. |
+| `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS` | | How long a job's lock may go unrenewed: unset renews and releases the locks of jobs holding a run's lease after 300 seconds, `0` renews none, any other value every job's. |
 
 With a retention set, Graphile Worker's cron sweeps every 5 minutes; a
 run the sweep deleted refuses later writes as an ended run does.
@@ -379,8 +383,7 @@ The World runs lock ticks: a lock call that waits arms its key's tick,
 which hands on slots whose lease ran out or whose run ended, instead of
 waiting for the call's own retry. A tick waits as one Graphile job, keyed
 `lock-tick:<id>` in its own Graphile queue, so it never piles up or runs
-twice at once. A run's orchestrator jobs run in the Graphile queue named
-by the run's ID, so its deliveries go one at a time across processes. `Config::max_lock_waiters`, `max_lock_concurrency` and
+twice at once. `Config::max_lock_waiters`, `max_lock_concurrency` and
 `max_run_end_records` set the World rules' limits of those names, unset by
 default as in world-postgres.
 
@@ -407,8 +410,50 @@ let config = Config {
 };
 ```
 
-The World has no per-deployment tasks or job prefixes, no invoke mode, no
-run delivery leases and no analytics. See
+Jobs are tasks of the job prefix: `workflow_flows` and
+`workflow_retention_sweep` by default. With a deployment ID the prefix
+gains it (`workflow_v1_flows` for `v1`), each deployment's workers run only
+their own tasks, and the World declares deployment affinity: a message
+pinned to another deployment goes to that deployment's task, and one
+pinned to `postgres` to the unpinned task. `postgres::job_prefix_of` gives a
+prefix, and `Config::deployment_task` the task a deployment's messages go
+to.
+
+The worker takes jobs of its tasks directly, each slot as its own Graphile
+worker, woken by Graphile's `NOTIFY`. As world-postgres does, it:
+
+- serializes each run's orchestrator deliveries with a run delivery lease
+  (`workflow_run_delivery_leases`): a delivery of a run another job is
+  delivering leaves its wake on the lease, which the owner runs next or
+  re-adds when it lets the lease go, and leases whose owner died are
+  recovered every minute. The lease is what runs a run's orchestrator
+  deliveries one at a time, so an inline step a delivery still runs is
+  never run again beside it;
+- renews the locks of the jobs it runs and releases stale ones, as
+  `jobLockStaleSeconds` sets, and completes a job only while it still
+  holds its lock;
+- skips a job whose idempotency key this process already delivered;
+- with `Config::deliver_over_http`, posts each job to the app's flow route
+  under `Config::base_url` (or the route `Config::routes` registers for
+  its queue prefix) with world-postgres's `x-vqs-*` headers, instead of
+  running it in process.
+
+`PostgresWorld::start` starts the worker and queues again the runs of the
+World's job prefix that have not ended, on the namespace each run
+recorded, except runs parked on a hook or wait with nothing due and no
+delivery running; with `skip_workers` it does neither. `stop` stops the
+worker, waiting `shutdown_grace` for running deliveries, and `close` also
+closes the pool the World opened. `worker_ids` lists the worker's slots.
+
+The World serves `runs.getMany` in one query, waits for a run's end over
+`LISTEN`, feeds a running delivery the run's new events over `LISTEN`
+(`events.subscribe`), and serves analytics: run, step and event metadata
+from their tables, attribute keys, and hooks and waits rebuilt from their
+events.
+
+The World has no invoke mode or executor lane, which need the invocation
+mailbox the Rust runtime does not have, and does not move the jobs of
+world-postgres's older per-run Graphile queues. See
 [`examples/postgres.rs`](examples/postgres.rs).
 
 ## On Vercel

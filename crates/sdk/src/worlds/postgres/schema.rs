@@ -5,8 +5,7 @@
 //!
 //! - There are no deprecated `jsonb` twins of the `Cbor` columns, and no
 //!   tables or columns for what the Rust SDK has no use for: invocations,
-//!   snapshots, dynamic workflow code, run delivery leases, job lock
-//!   holders, and a run's `wake_pending`.
+//!   snapshots and dynamic workflow code.
 //! - `workflow_events.occurred_at` keeps an event's `occurredAt`, which
 //!   world-postgres stores as the event's `created_at`.
 //! - `workflow_events` has no `workflow_events_entity_creation_unique`: the
@@ -50,6 +49,7 @@ CREATE TABLE workflow.workflow_runs (
 	encryption_public_key varchar,
 	job_prefix varchar,
 	app_prefix varchar,
+	wake_pending boolean NOT NULL DEFAULT false,
 	start_hook_cbor bytea,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	updated_at timestamptz NOT NULL DEFAULT now(),
@@ -199,6 +199,20 @@ CREATE INDEX workflow_stream_chunks_run_id_index ON workflow.workflow_stream_chu
 CREATE TABLE workflow.workflow_swept_runs (
 	run_id varchar PRIMARY KEY,
 	swept_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE workflow.workflow_run_delivery_leases (
+	run_id varchar PRIMARY KEY,
+	owner_job_id bigint NOT NULL,
+	wake jsonb,
+	wake_resume boolean NOT NULL DEFAULT false,
+	deferred jsonb NOT NULL DEFAULT '[]'::jsonb,
+	claimed_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE workflow.workflow_job_lock_holders (
+	worker_id text PRIMARY KEY,
+	renewed_at timestamptz NOT NULL DEFAULT now()
 );
 "#];
 
