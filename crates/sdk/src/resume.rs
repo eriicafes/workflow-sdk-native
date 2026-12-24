@@ -507,11 +507,13 @@ mod world_tests {
             SPEC_VERSION
         }
 
-        fn features(&self) -> Features {
+        crate::worlds::namespace_accessors!();
+    }
+
+    impl Scripted {
+        fn base_features(&self) -> Features {
             Features::default()
         }
-
-        crate::worlds::namespace_accessors!();
     }
 
     crate::worlds::serve_namespaces!(Scripted);

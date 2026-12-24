@@ -67,7 +67,7 @@ pub struct Options {
 }
 
 /// Returns the routes that serve `world` over World Remote: `POST /rpc`,
-/// `GET /runs/{runId}/streams/{name}` and
+/// `GET /runs/{runId}/streams/{name}`, `GET /runs/{runId}/events` and
 /// `GET /websockets/v1/runs/{runId}/streams/{name}`. Mount them under the
 /// prefix clients use as their base URL, such as `/v1/workflow`. They
 /// execute no deliveries.
@@ -122,6 +122,7 @@ fn client_routes(world: Arc<dyn World>, options: Options) -> Router {
         .with_state(rpc.clone());
     let streams = Router::new()
         .route("/runs/{run_id}/streams/{name}", routing::get(streams::read))
+        .route("/runs/{run_id}/events", routing::get(streams::events))
         .route(
             "/websockets/v1/runs/{run_id}/streams/{name}",
             routing::get(streams::socket),

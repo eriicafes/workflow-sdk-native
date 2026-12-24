@@ -50,6 +50,7 @@ The conformance vectors are in [`vectors/world-remote/`](vectors/world-remote/).
 | `POST {base}/rpc` | The RPC. |
 | `GET {base}/runs/{runId}/streams/{name}` | A stream read, when the handshake's `features.streamRead` is set. |
 | `GET {base}/websockets/v1/runs/{runId}/streams/{name}` | The stream socket for a writer, which is optional. |
+| `GET {base}/runs/{runId}/events` | A run's event feed, when the handshake's `features.eventsFeed` is set. |
 
 The server sends a run's deliveries to the client's app, which serves them at
 its flow route (see Deliveries). Webhooks are the app's too (see Webhooks).
@@ -214,6 +215,9 @@ world.spec() -> {
     createBatch: bool,
     manifest: bool,
     streamRead: bool,
+    getMany: bool,
+    cancelMany: bool,
+    eventsFeed: bool,
     maxQueueDelayMs?: uint,
   },
 }
@@ -243,6 +247,17 @@ world.spec() -> {
     `events.createBatch`. A server sets it.
   - `manifest`: `client.manifest`.
   - `streamRead`: the stream read route and the stream socket.
+  - `getMany`: `runs.getMany`. Without it the client reads the runs one at
+    a time with `runs.get`.
+  - `cancelMany`: `runs.cancelMany`. Without it the client cancels the runs
+    one at a time.
+  - `eventsFeed`: the event feed route. Without it the client's World has
+    no live feed of a run's events.
+
+  A server sets `getMany`, `cancelMany` and `eventsFeed` only when its World
+  has the method itself, and refuses an unset one's method as an unknown
+  method. A client chooses by the flags alone, never from an error: a server
+  that sets one and then refuses its call fails the call.
   - `maxQueueDelayMs`: the furthest ahead the World's queue accepts a
     message; absent or 0 for no limit.
 
@@ -264,9 +279,9 @@ those of the records under Records.
 | --- | --- | --- |
 | `runs.get` | `{runId, resolveData}` | `Run` |
 | `runs.list` | `{workflowName, status: [text], pagination, resolveData}` | `Page<Run>` |
-| `runs.getMany` | `{runIds: [text], resolveData}` | `[Run or null]` |
+| `runs.getMany` | `{runIds: [text], resolveData}` | `[Run or null]`, with `features.getMany` |
 | `runs.waitForTerminalStatus` | `{runId, timeout: duration, resolveData}` | `Run` |
-| `runs.cancelMany` | `{runIds: [text], cancelReason?}` | `{summary, results}` |
+| `runs.cancelMany` | `{runIds: [text], cancelReason?}` | `{summary, results}`, with `features.cancelMany` |
 | `runs.setAttributes` | `{runId, changes: [{key, value?}], writer?: {type, stepId?, attempt?}, allowReservedAttributes}` | `{}` |
 | `runs.deleteDataMany` | `{runIds: [text]}` | `{summary, results}` |
 | `runs.getEncryptionKey` | `{runId, deploymentId}` | bytes, or null when the run is not encrypted |
@@ -278,13 +293,13 @@ or `"none"`, which leaves out payloads; empty is `"all"`.
 
 `runs.getMany` answers one entry per ID, in their order, null for an ID
 of no run. `runs.cancelMany` writes `run_cancelled` for up to 500 distinct
-runs and does not notify their parents; a server whose World cancels one
-run at a time refuses it as unimplemented, and the caller then cancels each
-run. Its `summary` counts `requested`, `cancelled`, `alreadyCancelled`,
-`notCancellable`, `notFound` and `failed`, and each of its `results` is
-`{runId, outcome, status?, code?, retryable?}`, in the order of `runIds`. A
-client learns that an older server serves neither method from the unknown
-method error, and reads the runs with `runs.get`.
+runs and does not notify their parents: the caller resumes the completion
+hook of each cancelled run's parent, once. Its `summary` counts
+`requested`, `cancelled`, `alreadyCancelled`, `notCancellable`, `notFound`
+and `failed`, and each of its `results` is `{runId, outcome, status?,
+code?, retryable?}`, in the order of `runIds`. Without `features.getMany`
+a client reads the runs with `runs.get`, and without `features.cancelMany`
+it cancels each run as `client.runs.cancel` does.
 
 `deleteDataMany`'s `summary` counts `requested`, `deleted`,
 `alreadyDeleted`, `skipped`, `notCreated`, `notFound` and `failed`, and each
@@ -561,6 +576,26 @@ reads. A body that ends without `end` or `error` was cut off: the reader
 reads again with `startIndex` one past the last chunk it received. Without
 `features.streamRead`, a reader calls `streams.getChunks` with a `wait` in a
 loop.
+
+## The event feed
+
+With `features.eventsFeed`, a run's events are followed with
+`GET {base}/runs/{runId}/events?afterSlot=N`, the run ID percent-encoded,
+with the RPC's authentication. `afterSlot` defaults to 0. The server answers
+200 and a body of frames in the stream read's encoding:
+
+| Meta | Body | Meaning |
+| --- | --- | --- |
+| `{type: "events"}` | a CBOR array of `Event` records | the run's next events, in slot order, each once |
+| `{type: "ping"}` | empty | sent while no event arrives, at most 15 seconds apart |
+| `{type: "error", error: RPCError}` | empty | the feed failed; the body ends |
+| `{type: "end"}` | empty | the World's feed ended; the body ends |
+
+The first `events` frame starts after slot `afterSlot`. A body that ends
+without `end` or `error` was cut off. The feed is best effort: a reader
+does not read again, and reads the run's log for what the feed did not
+carry. A server whose World has no feed answers the route with an `error`
+frame of an `unsupported` error.
 
 ## The stream socket
 

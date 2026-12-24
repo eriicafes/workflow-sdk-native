@@ -584,6 +584,18 @@ pub struct Features {
     /// `usage.*`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub usage: bool,
+    /// `runs.getMany`: the World reads several runs in one operation.
+    /// Without it they are read one at a time with `runs.get`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub get_many: bool,
+    /// `runs.cancelMany`: the World cancels several runs in one operation.
+    /// Without it they are cancelled one at a time.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cancel_many: bool,
+    /// A live feed of a run's events, `events.subscribe`. Without it
+    /// readers read the log.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub events_feed: bool,
 }
 
 /// The input of `locks.tick`.

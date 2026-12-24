@@ -15,6 +15,7 @@
 //! ```
 
 mod client;
+mod feed;
 
 use std::sync::Arc;
 
@@ -23,6 +24,8 @@ use bytes::Bytes;
 pub use client::{Config, RemoteWorld};
 #[cfg(all(test, feature = "server"))]
 pub(crate) use client::{End, StreamRead};
+#[cfg(all(test, feature = "server"))]
+pub(crate) use feed::FeedRead;
 
 use crate::client::queue_prefix;
 use crate::wire::delivery::{self, has_bearer};

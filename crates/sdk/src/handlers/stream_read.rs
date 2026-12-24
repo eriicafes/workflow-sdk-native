@@ -57,18 +57,23 @@ pub(crate) fn read(
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-accel-buffering", "no")
-        .body(StreamReadBody { receiver })
+        .body(StreamReadBody::new(receiver))
         .expect("a valid response")
 }
 
-/// The body of a stream read: a stream of its frames' bytes, which ends
-/// with the read. Dropping it stops the read.
+/// The body of a stream read or an event feed: a stream of its frames'
+/// bytes, which ends with the read. Dropping it stops the read.
 pub struct StreamReadBody {
     receiver: mpsc::Receiver<Bytes>,
 }
 
 impl StreamReadBody {
-    fn once(bytes: Bytes) -> Self {
+    /// Returns the body of the frames `receiver` gets.
+    pub(crate) fn new(receiver: mpsc::Receiver<Bytes>) -> Self {
+        StreamReadBody { receiver }
+    }
+
+    pub(crate) fn once(bytes: Bytes) -> Self {
         let (sender, receiver) = mpsc::channel(1);
         sender.try_send(bytes).expect("an empty channel");
         StreamReadBody { receiver }

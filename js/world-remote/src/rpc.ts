@@ -42,6 +42,12 @@ export namespace RPC {
 		manifest: boolean;
 		/** Stream reads at `GET {url}/runs/{runId}/streams/{name}`. */
 		streamRead: boolean;
+		/** `runs.getMany`. */
+		getMany: boolean;
+		/** `runs.cancelMany`. */
+		cancelMany: boolean;
+		/** The event feed at `GET {url}/runs/{runId}/events`. */
+		eventsFeed: boolean;
 		/** The furthest ahead in milliseconds the World's queue accepts a message, or zero for no limit. */
 		maxQueueDelayMs: number;
 	};

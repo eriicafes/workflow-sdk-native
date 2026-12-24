@@ -153,7 +153,7 @@ export async function getStreamChunks(client: RPCClient, input: RPC.GetStreamChu
 
 // takeFrame returns the first whole frame of buffer and what follows it, or
 // undefined when buffer does not hold a whole frame yet.
-function takeFrame(buffer: Uint8Array): { meta: unknown; body: Uint8Array; rest: Uint8Array } | undefined {
+export function takeFrame(buffer: Uint8Array): { meta: unknown; body: Uint8Array; rest: Uint8Array } | undefined {
 	if (buffer.byteLength < 4) return undefined;
 	const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 	const metaEnd = 4 + view.getUint32(0);
@@ -176,7 +176,7 @@ function splitChunks(body: Uint8Array): Uint8Array[] {
 	return chunks;
 }
 
-function concat(head: Uint8Array, tail: Uint8Array): Uint8Array {
+export function concat(head: Uint8Array, tail: Uint8Array): Uint8Array {
 	if (head.byteLength === 0) return tail;
 	const joined = new Uint8Array(head.byteLength + tail.byteLength);
 	joined.set(head);

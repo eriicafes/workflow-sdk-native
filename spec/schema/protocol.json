@@ -4087,6 +4087,18 @@
         "usage": {
           "type": "boolean",
           "description": "`usage.*`."
+        },
+        "getMany": {
+          "type": "boolean",
+          "description": "`runs.getMany`: the World reads several runs in one operation.\nWithout it they are read one at a time with `runs.get`."
+        },
+        "cancelMany": {
+          "type": "boolean",
+          "description": "`runs.cancelMany`: the World cancels several runs in one operation.\nWithout it they are cancelled one at a time."
+        },
+        "eventsFeed": {
+          "type": "boolean",
+          "description": "A live feed of a run's events, `events.subscribe`. Without it\nreaders read the log."
         }
       },
       "description": "The optional World members that are not capabilities. Each is off when\nunset."

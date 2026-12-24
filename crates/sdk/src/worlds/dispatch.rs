@@ -210,6 +210,13 @@ pub(crate) async fn client_call(
 /// (`Runs::wait_for_terminal_status`), `cancel_many` (`Runs::cancel_many`)
 /// and `subscribe` (`Events::subscribe`), such as
 /// `serve_namespaces!(MyWorld, wait_for_terminal_status = wait_run)`.
+///
+/// Naming `get_many`, `cancel_many` or `subscribe` sets the matching flag
+/// of the World's features, `get_many`, `cancel_many` or `events_feed`,
+/// which [`namespace_accessors`] reports. A World that serves the member
+/// only when its backend does, as the Remote World does, names it with
+/// `if listed`, such as `get_many = get_runs if listed`: the flag is then
+/// the one its `base_features` report.
 #[cfg(any(
     feature = "local",
     feature = "vercel",
@@ -220,11 +227,32 @@ macro_rules! serve_namespaces {
     (
         $world:ty
         $(, write_session = $write_session:ident)?
-        $(, get_many = $get_many:ident)?
+        $(, get_many = $get_many:ident $(if $get_many_listed:ident)?)?
         $(, wait_for_terminal_status = $wait_for_terminal_status:ident)?
-        $(, cancel_many = $cancel_many:ident)?
-        $(, subscribe = $subscribe:ident)?
+        $(, cancel_many = $cancel_many:ident $(if $cancel_many_listed:ident)?)?
+        $(, subscribe = $subscribe:ident $(if $subscribe_listed:ident)?)?
     ) => {
+        impl $world {
+            /// `features` with the flags of the batch and feed members this
+            /// World's namespaces serve.
+            fn served_features(
+                &self,
+                features: crate::worlds::Features,
+            ) -> crate::worlds::Features {
+                crate::worlds::Features {
+                    get_many: crate::worlds::served_flag!(
+                        $($get_many $(if $get_many_listed, features.get_many)?)?
+                    ),
+                    cancel_many: crate::worlds::served_flag!(
+                        $($cancel_many $(if $cancel_many_listed, features.cancel_many)?)?
+                    ),
+                    events_feed: crate::worlds::served_flag!(
+                        $($subscribe $(if $subscribe_listed, features.events_feed)?)?
+                    ),
+                    ..features
+                }
+            }
+        }
         impl crate::worlds::Runs for $world {
             $(
                 fn get_many(
@@ -911,8 +939,38 @@ macro_rules! serve_namespaces {
 ))]
 pub(crate) use serve_namespaces;
 
-/// The namespace accessors and queue calls of a World whose type serves
-/// them with [`serve_namespaces`].
+/// The flag of a batch or feed member [`serve_namespaces`] was given: off
+/// when it was not named, on when it was, and the given flag when it was
+/// named `if listed`.
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
+macro_rules! served_flag {
+    () => {
+        false
+    };
+    ($method:ident) => {
+        true
+    };
+    ($method:ident if $listed:ident, $flag:expr) => {
+        $flag
+    };
+}
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
+pub(crate) use served_flag;
+
+/// The namespace accessors, queue calls and features of a World whose type
+/// serves them with [`serve_namespaces`]. Its features are those of its
+/// inherent `base_features()`, with the flags of the batch and feed members
+/// its namespaces serve, so a World can't serve one without listing it.
 #[cfg(any(
     feature = "local",
     feature = "vercel",
@@ -921,6 +979,9 @@ pub(crate) use serve_namespaces;
 ))]
 macro_rules! namespace_accessors {
     () => {
+        fn features(&self) -> crate::worlds::Features {
+            self.served_features(self.base_features())
+        }
         fn runs(&self) -> &dyn crate::worlds::Runs {
             self
         }

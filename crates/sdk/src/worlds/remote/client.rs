@@ -13,7 +13,6 @@ use workflow_native_core::protocol::client::{
     ClientCall, ClientResult, Page, StreamChunk, StreamChunksPage, StreamsGetChunksInput,
 };
 use workflow_native_core::protocol::entities::{Hook, Run};
-use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::QueueResult;
 use workflow_native_core::protocol::world::{
@@ -406,10 +405,6 @@ impl World for RemoteWorld {
             .unwrap_or_else(|| self.inner.spec.deployment_id.clone())
     }
 
-    fn features(&self) -> Features {
-        self.inner.spec.features.clone()
-    }
-
     /// The configured base URL, else
     /// [`default_base_url`](crate::worlds::default_base_url)'s.
     fn base_url(&self) -> String {
@@ -458,6 +453,11 @@ impl World for RemoteWorld {
 }
 
 impl RemoteWorld {
+    /// The features the server listed.
+    fn base_features(&self) -> Features {
+        self.inner.spec.features.clone()
+    }
+
     /// Returns a writer that sends a stream's writes over the server's
     /// stream socket, when the server serves it (`streamRead`), writing
     /// through the RPC while the socket opens and when it is declined or
@@ -521,13 +521,16 @@ impl RemoteWorld {
 }
 
 impl RemoteWorld {
-    /// `runs.getMany` on the server. A server that does not know the
-    /// method is asked for each run with `runs.get`.
+    /// `runs.getMany` on the server when it lists it, and otherwise each
+    /// run with `runs.get`.
     fn get_runs(
         &self,
         input: crate::worlds::RunsGetManyInput,
     ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
         Box::pin(async move {
+            if !self.inner.spec.features.get_many {
+                return crate::worlds::get_each(self, input).await;
+            }
             let wire = map(vec![
                 (
                     "runIds",
@@ -550,28 +553,9 @@ impl RemoteWorld {
                     })
                     .collect(),
                 Ok(_) => Err(transport("runs.getMany answered no list")),
-                Err(error) if unknown_method(&error) => {
-                    let mut runs = Vec::with_capacity(input.run_ids.len());
-                    for run_id in input.run_ids {
-                        match self.read_run(&run_id, input.resolve_data).await {
-                            Ok(run) => runs.push(Some(run)),
-                            Err(error) if error.code == WorldErrorCode::NotFound => runs.push(None),
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    Ok(runs)
-                }
                 Err(error) => Err(error),
             }
         })
-    }
-
-    async fn read_run(&self, run_id: &RunId, resolve: ResolveData) -> Result<Run, WorldError> {
-        let input = map(vec![
-            ("runId", Value::Text(run_id.0.clone())),
-            ("resolveData", Value::Text(resolve_name(resolve))),
-        ]);
-        read(fill_run(self.rpc("runs.get", input).await?))
     }
 
     /// `runs.waitForTerminalStatus` on the server, called again while the
@@ -603,12 +587,51 @@ impl RemoteWorld {
         })
     }
 
-    /// `runs.cancelMany` on the server, which answers it as its World does.
+    /// `runs.cancelMany` on the server when it lists it, which answers it
+    /// as its World does. Unsupported otherwise, as on a World without it.
     fn cancel_runs(
         &self,
         input: crate::worlds::RunsCancelManyInput,
     ) -> BoxFuture<'_, Result<crate::worlds::CancelManyResult, WorldError>> {
-        Box::pin(async move { read(self.rpc("runs.cancelMany", to_wire(&input)).await?) })
+        Box::pin(async move {
+            if !self.inner.spec.features.cancel_many {
+                return Err(unsupported("runs.cancelMany"));
+            }
+            read(self.rpc("runs.cancelMany", to_wire(&input)).await?)
+        })
+    }
+
+    /// The server's event feed of the run, when it lists `eventsFeed`, and
+    /// no feed otherwise.
+    fn subscribe_events(
+        &self,
+        input: crate::worlds::EventsSubscribeInput,
+    ) -> BoxFuture<'_, Result<Option<crate::worlds::EventFeed>, WorldError>> {
+        Box::pin(async move {
+            if !self.inner.spec.features.events_feed {
+                return Ok(None);
+            }
+            let url = format!(
+                "{}/runs/{}/events?afterSlot={}",
+                self.inner.transport.base,
+                encode_segment(&input.run_id.0),
+                input.after_slot
+            );
+            let response = self
+                .inner
+                .transport
+                .request(reqwest::Method::GET, url)
+                .send()
+                .await
+                .map_err(|error| transport(format!("event feed: {error}")))?;
+            if !response.status().is_success() {
+                return Err(transport(format!(
+                    "event feed answered {}",
+                    response.status()
+                )));
+            }
+            Ok(Some(super::feed::event_feed(response)))
+        })
     }
 }
 
@@ -620,17 +643,13 @@ fn resolve_name(resolve: ResolveData) -> String {
     if resolve.is_none() { "none" } else { "all" }.to_owned()
 }
 
-/// Whether the server refused a call as a method it does not serve.
-fn unknown_method(error: &WorldError) -> bool {
-    error.code == WorldErrorCode::InvalidArgument && error.message.contains("unknown method")
-}
-
 crate::worlds::serve_namespaces!(
     RemoteWorld,
     write_session = write_session,
-    get_many = get_runs,
+    get_many = get_runs if listed,
     wait_for_terminal_status = wait_run,
-    cancel_many = cancel_runs
+    cancel_many = cancel_runs if listed,
+    subscribe = subscribe_events if listed
 );
 
 /// The cursor of a read through the stream read route: the index of the
@@ -928,7 +947,7 @@ fn fill_hook(mut hook: Value) -> Value {
     hook
 }
 
-fn fill_event(mut event: Value) -> Value {
+pub(super) fn fill_event(mut event: Value) -> Value {
     zero(
         &mut event,
         &["runId", "eventId"],
@@ -957,12 +976,12 @@ fn zero(value: &mut Value, texts: &[&str], numbers: &[&str]) {
     }
 }
 
-fn read<T: DeserializeOwned>(value: Value) -> Result<T, WorldError> {
+pub(super) fn read<T: DeserializeOwned>(value: Value) -> Result<T, WorldError> {
     from_wire(value)
         .map_err(|error| transport(format!("the server's answer does not decode: {error}")))
 }
 
-fn transport(message: impl Into<String>) -> WorldError {
+pub(super) fn transport(message: impl Into<String>) -> WorldError {
     world_error(
         WorldErrorCode::Internal,
         format!("world-remote: {}", message.into()),

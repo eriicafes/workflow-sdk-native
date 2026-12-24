@@ -1,4 +1,4 @@
-//! Stream reads and the stream socket.
+//! Stream reads, the event feed and the stream socket.
 
 use std::sync::Arc;
 
@@ -28,6 +28,16 @@ pub(crate) async fn read(
 ) -> Response {
     crate::handlers::stream_read::read(server.world.clone(), &run_id, &name, &uri)
         .map(Body::from_stream)
+}
+
+/// `GET /runs/{runId}/events?afterSlot=N`: the run's events after the
+/// slot as they commit, in frames.
+pub(crate) async fn events(
+    State(server): State<Arc<Server>>,
+    Path(run_id): Path<String>,
+    uri: Uri,
+) -> Response {
+    crate::handlers::events_feed::feed(server.world.clone(), &run_id, &uri).map(Body::from_stream)
 }
 
 /// `GET /websockets/v1/runs/{runId}/streams/{name}?writerId=`: a writer's

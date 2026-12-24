@@ -32,8 +32,10 @@ const world = await createWorld({
 ```
 
 `createWorld` makes the handshake, and the World has the optional members,
-such as `analytics`, usage and `getManifest`, only for the features the
-server serves.
+such as `analytics`, usage, `getManifest`, `runs.getMany`,
+`runs.cancelMany` and `events.subscribe`, only for the features the server
+serves. Without the batches the Workflow SDK reads and cancels runs one at
+a time, and without the event feed it polls a run's log.
 
 ## Deliveries
 

@@ -16,7 +16,7 @@ use workflow_native_core::protocol::world::WorldErrorCode;
 
 use super::delivery::{has_bearer, outcome_response, read_delivery};
 use super::{from_wire, incoming};
-use crate::worlds::remote::{End, StreamRead};
+use crate::worlds::remote::{End, FeedRead, StreamRead};
 
 #[test]
 fn wire_vectors() {
@@ -169,6 +169,67 @@ fn stream_read_vectors() {
             "error" => {
                 assert_eq!(read.end, Some(End::Error), "{name}");
                 let error = error.expect("the read failed");
+                let expected = &expect["error"];
+                assert_eq!(
+                    super::code_name(error.code),
+                    expected["code"].as_str().unwrap()
+                );
+                assert_eq!(
+                    super::rpc_sentinel(&error.sentinel),
+                    expected["sentinel"].as_str().unwrap()
+                );
+            }
+            other => panic!("{name}: end {other}"),
+        }
+        count += 1;
+    }
+    assert_eq!(count, 3);
+}
+
+#[test]
+fn events_feed_vectors() {
+    let mut count = 0;
+    for vector in vectors("remoteEventsFeed") {
+        let name = vector["name"].as_str().unwrap();
+        let mut read = FeedRead::default();
+        let mut events = Vec::new();
+        let mut error = None;
+        for bytes in reads(&vector["reads"]) {
+            for item in read.push(&bytes) {
+                match item {
+                    Ok(event) => events.push(event),
+                    Err(failure) => error = Some(failure),
+                }
+            }
+        }
+        let expect = &vector["expect"];
+        let expected: Vec<(String, String)> = expect["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| {
+                (
+                    event["eventId"].as_str().unwrap().to_owned(),
+                    event["eventType"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        let got: Vec<(String, String)> = events
+            .iter()
+            .map(|event| {
+                (
+                    event.event_id.0.clone(),
+                    event.kind.event_type().as_str().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(got, expected, "{name}");
+        match expect["end"].as_str().unwrap() {
+            "end" => assert_eq!(read.end, Some(End::End), "{name}"),
+            "cutOff" => assert_eq!(read.end, None, "{name}"),
+            "error" => {
+                assert_eq!(read.end, Some(End::Error), "{name}");
+                let error = error.expect("the feed failed");
                 let expected = &expect["error"];
                 assert_eq!(
                     super::code_name(error.code),

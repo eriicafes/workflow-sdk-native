@@ -608,7 +608,8 @@ async fn the_optional_run_members_are_forwarded() {
     assert!(!waited.status.is_terminal());
     assert!(started.elapsed() >= Duration::from_millis(250));
 
-    // The Local World cancels one run at a time, which the server passes on.
+    // The Local World cancels one run at a time, so the server doesn't list
+    // runs.cancelMany and the client has none.
     let error = world
         .runs()
         .cancel_many(RunsCancelManyInput {

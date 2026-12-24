@@ -720,7 +720,12 @@ impl World for PostgresWorld {
         })
     }
 
-    fn features(&self) -> Features {
+    crate::worlds::namespace_accessors!();
+}
+
+impl PostgresWorld {
+    /// The World's features apart from its batch reads and event feed.
+    fn base_features(&self) -> Features {
         Features {
             set_attributes: true,
             delete_data: true,
@@ -729,10 +734,6 @@ impl World for PostgresWorld {
         }
     }
 
-    crate::worlds::namespace_accessors!();
-}
-
-impl PostgresWorld {
     pub(crate) fn dispatch(
         &self,
         call: WorldCall,

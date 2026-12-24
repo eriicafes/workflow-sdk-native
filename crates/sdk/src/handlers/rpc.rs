@@ -41,8 +41,9 @@ pub(crate) const MAX_BODY: usize = 8 << 20;
 pub(crate) struct Server {
     pub(crate) world: Arc<dyn World>,
     pub(crate) manifest: Option<Value>,
-    /// Whether stream reads and the stream socket are served beside the
-    /// RPC, which `world.spec` announces as `streamRead`.
+    /// Whether stream reads, the stream socket and, on a World with a feed,
+    /// the event feed are served beside the RPC, which `world.spec`
+    /// announces as `streamRead` and `eventsFeed`.
     stream_read: bool,
 }
 
@@ -102,7 +103,7 @@ impl Server {
                 };
                 Ok(to_wire(&world.runs().wait_for_terminal_status(wait).await?))
             }
-            "runs.getMany" => {
+            "runs.getMany" if world.features().get_many => {
                 let input = incoming(input, None);
                 let run_ids = run_ids(&input)?;
                 let many = RunsGetManyInput {
@@ -120,7 +121,7 @@ impl Server {
                         .collect(),
                 ))
             }
-            "runs.cancelMany" => {
+            "runs.cancelMany" if world.features().cancel_many => {
                 let input: RunsCancelManyInput = decode(incoming(input, None))?;
                 Ok(to_wire(&world.runs().cancel_many(input).await?))
             }
@@ -331,6 +332,8 @@ impl Server {
         features.usage = true;
         features.manifest = self.manifest.is_some();
         features.stream_read = self.stream_read;
+        // The event feed is served beside the stream reads.
+        features.events_feed &= self.stream_read;
         to_wire(&Spec {
             rpc_version: wire::RPC_VERSION as u32,
             spec_version: self.world.spec_version(),

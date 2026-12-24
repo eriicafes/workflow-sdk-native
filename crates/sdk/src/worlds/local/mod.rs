@@ -426,15 +426,6 @@ impl World for LocalWorld {
         self.inner.spec_version
     }
 
-    fn features(&self) -> Features {
-        Features {
-            analytics: self.inner.analytics,
-            set_attributes: true,
-            delete_data: true,
-            ..Features::default()
-        }
-    }
-
     /// The configured base URL, else `WORKFLOW_LOCAL_BASE_URL` as it is
     /// now, else [`default_base_url`]'s, as world-local resolves it.
     fn base_url(&self) -> String {
@@ -467,6 +458,16 @@ impl World for LocalWorld {
 }
 
 impl LocalWorld {
+    /// The World's features apart from its event feed.
+    fn base_features(&self) -> Features {
+        Features {
+            analytics: self.inner.analytics,
+            set_attributes: true,
+            delete_data: true,
+            ..Features::default()
+        }
+    }
+
     pub(crate) fn dispatch(
         &self,
         call: WorldCall,
