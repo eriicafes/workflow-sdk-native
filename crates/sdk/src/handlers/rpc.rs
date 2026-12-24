@@ -11,9 +11,7 @@ use workflow_native_core::protocol::client::{
     ClientCall, ClientResult, StreamChunksPage, StreamsGetChunksInput,
 };
 use workflow_native_core::protocol::entities::{self, Hook};
-use workflow_native_core::protocol::event::{
-    EventKind, EventType, NewEvent, RunCancelledData, RunCreatedData,
-};
+use workflow_native_core::protocol::event::{EventType, RunCreatedData};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{
@@ -35,8 +33,8 @@ use crate::wire::{
 use crate::worlds::{
     EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput,
     HooksGetByTokenInput, LockTickParams, Pagination, ResolveData, RunsGetEncryptionKeyInput,
-    RunsGetInput, StreamsWriteMultiInput, World, WorldError, WorldErrorCode, unsupported,
-    world_error,
+    RunsGetInput, RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World, WorldError,
+    WorldErrorCode, unsupported, world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -103,20 +101,16 @@ impl Server {
                 let input = incoming(input, None);
                 let run_id = run_id(&input)?;
                 let timeout = integer(&input, "timeout").unwrap_or(0).max(0) as u64;
-                let deadline =
-                    tokio::time::Instant::now() + Duration::from_millis(timeout).min(MAX_WAIT);
-                let mut run = loop {
-                    let run = self.run(&run_id).await?;
-                    if is_terminal(run.status) || tokio::time::Instant::now() >= deadline {
-                        break run;
-                    }
-                    tokio::time::sleep_until((tokio::time::Instant::now() + POLL).min(deadline))
-                        .await;
+                let wait = RunsWaitForTerminalStatusInput {
+                    run_id,
+                    timeout: Duration::from_millis(timeout).min(MAX_WAIT),
+                    resolve_data: if resolve_none(&input) {
+                        ResolveData::None
+                    } else {
+                        ResolveData::All
+                    },
                 };
-                if resolve_none(&input) {
-                    run.strip_data();
-                }
-                Ok(to_wire(&run))
+                Ok(to_wire(&world.runs().wait_for_terminal_status(wait).await?))
             }
             "runs.setAttributes" => {
                 let input = incoming(input, None);
@@ -266,24 +260,8 @@ impl Server {
             "client.runs.create" => self.create_run(incoming(input, None)).await,
             "client.runs.cancel" => {
                 let input = incoming(input, None);
-                let reason = text(&input, "reason").unwrap_or_default().to_owned();
-                let event = NewEvent {
-                    kind: EventKind::RunCancelled((!reason.is_empty()).then_some(
-                        RunCancelledData {
-                            cancel_reason: reason,
-                        },
-                    )),
-                    correlation_id: String::new(),
-                    occurred_at: None,
-                    consumed_through: None,
-                    spec_version: SPEC_VERSION,
-                };
-                let create = EventsCreateInput {
-                    run_id: run_id(&input)?,
-                    event,
-                    options: EventsCreateOptions::default(),
-                };
-                world.events().create(create).await?;
+                let reason = text(&input, "reason").map(str::to_owned);
+                crate::runs::cancel_run(world, &run_id(&input)?, reason).await?;
                 Ok(empty())
             }
             "client.runs.wake" => {

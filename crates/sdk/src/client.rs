@@ -4,8 +4,8 @@ use std::marker::PhantomData;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
@@ -20,7 +20,8 @@ use workflow_native_core::protocol::world::{
 };
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
-use crate::registry::Workflow;
+use crate::builtin_steps::{self, BUILTIN_STEPS};
+use crate::registry::{StepEntry, Workflow};
 use crate::start::Start;
 use crate::worlds::{HooksGetByTokenInput, World, world_error};
 use crate::{Error, executor};
@@ -210,7 +211,8 @@ pub(crate) enum RunOutcome {
 }
 
 /// Where a run is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RunStatus {
     /// Queued, not started.
     Pending,
@@ -232,10 +234,8 @@ impl<T: DeserializeOwned> Run<T> {
 
     /// Reads the run's status; in workflow code, in a step.
     pub async fn status(&self) -> Result<RunStatus, Error> {
-        if executor::in_workflow() {
-            return crate::children::status(&self.id).await;
-        }
-        self.read_status().await
+        let client = Client::from_arc(self.world.clone());
+        builtin_steps::client_call(&RUN_STATUS, &client, self.id.0.clone(), run_status).await
     }
 
     /// Waits for the run to end and returns its result: what the workflow
@@ -269,12 +269,18 @@ impl<T> Run<T> {
         Ok(status(&self.read().await?))
     }
 
-    /// Waits for the run to end and returns how it ended.
+    /// Waits for the run to end and returns how it ended. A run whose data
+    /// is gone, deleted or past its retention, ends in a `RunExpiredError`,
+    /// whatever its status, as the Workflow SDK's `returnValue` does.
     pub(crate) async fn outcome(&self) -> Result<RunOutcome, Error> {
         let mut delay = Duration::from_millis(50);
         loop {
             match self.read().await {
                 Ok(run) => match status(&run) {
+                    RunStatus::Pending | RunStatus::Running => {}
+                    _ if run.expired_at.is_some_and(|at| at <= crate::runtime::now()) => {
+                        return Ok(RunOutcome::Failed(expired(&run)));
+                    }
                     RunStatus::Completed => {
                         let text = self.open(run.output.as_ref(), &run).await?;
                         return Ok(RunOutcome::Completed(
@@ -294,7 +300,6 @@ impl<T> Run<T> {
                             format!("run {} was cancelled", self.id),
                         )));
                     }
-                    RunStatus::Pending | RunStatus::Running => {}
                 },
                 // A run whose creation did not land yet.
                 Err(error) if error.name() == "WorkflowRunNotFoundError" => {}
@@ -339,6 +344,18 @@ impl<T> Run<T> {
     }
 }
 
+#[linkme::distributed_slice(BUILTIN_STEPS)]
+static RUN_STATUS: StepEntry = StepEntry {
+    name: "step//workflow//run_status",
+    max_retries: None,
+    run: |input| Box::pin(builtin_steps::run(input, run_status)),
+};
+
+/// Reads a run's status.
+async fn run_status(client: Client, run_id: String) -> Result<RunStatus, Error> {
+    client.run::<()>(run_id).read_status().await
+}
+
 /// Returns a handle to the run `run_id`, as the Workflow SDK's `getRun`
 /// does: in workflow code a run of the World the workflow runs in, and
 /// elsewhere one of the default World, as [`start`](crate::start()) picks it.
@@ -380,6 +397,23 @@ pub(crate) fn default_client() -> Result<Client, Error> {
     default.clone().map(Client::from_arc).ok_or_else(|| {
         Error::new("no World is set: call workflow::set_world or create a World with an executor")
     })
+}
+
+/// The error of a finished run whose data is gone, as the Workflow SDK's
+/// `RunExpiredError` describes it.
+fn expired(run: &entities::Run) -> Error {
+    let status = match run.status {
+        Status::Completed => "completed",
+        Status::Failed => "is failed",
+        _ => "is cancelled",
+    };
+    Error::named(
+        "RunExpiredError",
+        format!(
+            "Run \"{}\" {status}, but its data expired and is no longer readable.",
+            run.run_id
+        ),
+    )
 }
 
 fn status(run: &entities::Run) -> RunStatus {

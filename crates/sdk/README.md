@@ -219,6 +219,25 @@ project's newest ready deployment in its environment, on
 none of these, so the same code starts runs in production and in previews.
 Worlds without deployments start them on the current deployment.
 
+## Writing a World
+
+A World implements `workflow::worlds::World` and its namespaces, as
+`@workflow/world` defines them. The members `@workflow/world` marks
+optional have defaults a World overrides when its backend does better:
+
+| Member | Default |
+| --- | --- |
+| `Runs::get_many` | Reads each run with `get`, `None` for a missing one. |
+| `Runs::wait_for_terminal_status` | Reads the run until it ends or the timeout passes. |
+| `Runs::cancel_many` | Unsupported: callers cancel one run at a time. |
+| `Events::subscribe` | No live feed: deliveries read the log. |
+| `World::start`, `World::close` | Nothing. |
+| `World::base_url` | `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
+
+`base_url` is the app's absolute public URL, which webhook URLs are made
+under; `workflow::worlds::normalize_base_url` checks one a World is
+configured with.
+
 ## World Remote
 
 World Remote serves a World to another process over HTTP (see

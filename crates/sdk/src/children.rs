@@ -31,7 +31,8 @@ use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy};
 
 use crate::Error;
-use crate::client::{Client, RunOutcome, RunStatus};
+use crate::builtin_steps::{BUILTIN_STEPS, schedule};
+use crate::client::{Client, RunOutcome};
 use crate::executor::{Key, Replay, encoded, text, with_replay};
 use crate::registry::{StepEntry, StepReturn};
 use crate::start::{DeploymentId, Retention, StartHook, StartOptions};
@@ -46,39 +47,25 @@ pub(crate) const PARENT_RUN_ID_ATTRIBUTE: &str = "$parentRunId";
 /// The attribute naming the first run of a child run's lineage.
 pub(crate) const ROOT_RUN_ID_ATTRIBUTE: &str = "$rootRunId";
 
-/// The steps the SDK's own calls schedule, which every [`Registry`]
-/// runs.
-///
-/// [`Registry`]: crate::Registry
-pub(crate) static STEPS: [&StepEntry; 4] = [
-    &START_CHILD,
-    &READ_FINISHED_RUNS,
-    &WAIT_FOR_RUN,
-    &RUN_STATUS,
-];
-
+#[linkme::distributed_slice(BUILTIN_STEPS)]
 static START_CHILD: StepEntry = StepEntry {
     name: "step//workflow//start_child",
     max_retries: None,
     run: |input| Box::pin(start_child_step(input)),
 };
 
+#[linkme::distributed_slice(BUILTIN_STEPS)]
 static READ_FINISHED_RUNS: StepEntry = StepEntry {
     name: "step//workflow//read_finished_runs",
     max_retries: None,
     run: |input| Box::pin(read_finished_runs_step(input)),
 };
 
+#[linkme::distributed_slice(BUILTIN_STEPS)]
 static WAIT_FOR_RUN: StepEntry = StepEntry {
     name: "step//workflow//wait_for_run",
     max_retries: None,
     run: |input| Box::pin(wait_for_run_step(input)),
-};
-
-static RUN_STATUS: StepEntry = StepEntry {
-    name: "step//workflow//run_status",
-    max_retries: None,
-    run: |input| Box::pin(run_status_step(input)),
 };
 
 /// A child run's start, as the start step takes it.
@@ -174,80 +161,6 @@ pub(crate) async fn wait(run_id: &RunId, child: bool) -> Result<String, Error> {
         .await;
     }
     schedule(WAIT_FOR_RUN.name, &run_id.0).await
-}
-
-/// Reads a run's status in a step, so a replay reads the same one.
-pub(crate) async fn status(run_id: &RunId) -> Result<RunStatus, Error> {
-    let output = schedule(RUN_STATUS.name, &run_id.0).await?;
-    let status: String = crate::devalue::from_str(&output)?;
-    Ok(match status.as_str() {
-        "pending" => RunStatus::Pending,
-        "running" => RunStatus::Running,
-        "completed" => RunStatus::Completed,
-        "failed" => RunStatus::Failed,
-        _ => RunStatus::Cancelled,
-    })
-}
-
-async fn run_status_step(input: String) -> StepReturn {
-    let returned = async {
-        let run_id: String = crate::devalue::from_str(&input)?;
-        let world = crate::step::world()
-            .ok_or_else(|| Error::new("the status step runs outside a step"))?;
-        Client::from_arc(world)
-            .run::<()>(run_id)
-            .read_status()
-            .await
-    }
-    .await;
-    match returned {
-        Ok(status) => crate::__private::step_ok(match status {
-            RunStatus::Pending => "pending",
-            RunStatus::Running => "running",
-            RunStatus::Completed => "completed",
-            RunStatus::Failed => "failed",
-            RunStatus::Cancelled => "cancelled",
-        }),
-        Err(error) => StepReturn::Err(error),
-    }
-}
-
-/// Schedules one of the SDK's steps inline and waits for its output.
-async fn schedule<T: Serialize + ?Sized>(name: &str, input: &T) -> Result<String, Error> {
-    let command = Command::ScheduleStep {
-        name: name.to_owned(),
-        input: encoded(crate::devalue::to_string(input)?),
-        inline: InlinePolicy::Always,
-        input_error: None,
-    };
-    let step = with_replay(|replay| {
-        if let Some(lost) = replay.lease_lost() {
-            return Some(Err(lost));
-        }
-        match replay.command(command) {
-            Some(CommandReply::StepScheduled { step_id }) => Some(Ok(step_id)),
-            _ => None,
-        }
-    })
-    .flatten();
-    let step = match step {
-        Some(Ok(step)) => step,
-        Some(Err(lost)) => return Err(lost),
-        None => {
-            crate::api::halt().await;
-            unreachable!("a halted replay never resumes")
-        }
-    };
-    let result = std::future::poll_fn(|cx| {
-        match with_replay(|replay| replay.step_result(&step, cx)).flatten() {
-            Some(result) => Poll::Ready(result),
-            None => Poll::Pending,
-        }
-    })
-    .await;
-    result
-        .map(|output| text(&output))
-        .map_err(|error| Error::from_devalue(&text(&error)))
 }
 
 /// Creates a child run, with the ID its step's ID gives it, so every

@@ -5,6 +5,14 @@
 //! `world.events().list(..)`. Its queue hands each delivery to an
 //! [`Executor`], bound to a [`Runtime`] of the World.
 //!
+//! The members `@workflow/world` marks optional have defaults a World
+//! overrides when it does better: [`Runs::get_many`] reads each run,
+//! [`Runs::wait_for_terminal_status`] reads the run until it ends,
+//! [`Runs::cancel_many`] is unsupported, so callers cancel one run at a
+//! time, [`Events::subscribe`] offers no feed, [`World::start`] and
+//! [`World::close`] do nothing, and [`World::base_url`] is
+//! [`default_base_url`]'s.
+//!
 //! The SDK's Worlds are its submodules, each behind its feature:
 //! [`local`] (the Workflow SDK's Local World), [`postgres`] (the Workflow
 //! SDK's Postgres World), [`vercel`] (Vercel's World) and [`remote`] (a
@@ -20,8 +28,10 @@ pub mod remote;
 pub mod vercel;
 
 mod analytics;
+mod base_url;
 mod dispatch;
 mod errors;
+mod inputs;
 mod locks;
 mod streams;
 mod world;
@@ -59,6 +69,7 @@ pub use self::analytics::{
     Analytics, AnalyticsAttributes, AnalyticsEvents, AnalyticsHooks, AnalyticsRuns, AnalyticsSteps,
     AnalyticsWaits,
 };
+pub use self::base_url::{default_base_url, normalize_base_url};
 pub(crate) use self::dispatch::{call, client_call, queue_each};
 #[cfg(any(
     feature = "local",
@@ -75,6 +86,11 @@ pub(crate) use self::dispatch::{namespace_accessors, serve_namespaces};
 ))]
 pub(crate) use self::errors::unexpected;
 pub use self::errors::{unsupported, world_error};
+pub use self::inputs::{
+    CANCEL_MANY_MAX_RUN_IDS, CancelManyResult, CancelManySummary, CancelOutcome, CancelRunResult,
+    EventFeed, EventsSubscribeInput, RunsCancelManyInput, RunsGetManyInput,
+    RunsWaitForTerminalStatusInput,
+};
 pub use self::locks::Locks;
 #[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use self::streams::direct_write_session;

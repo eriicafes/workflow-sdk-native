@@ -202,6 +202,14 @@ pub(crate) async fn client_call(
 /// Serves a World's namespaces from a type's protocol calls: its inherent
 /// `dispatch(WorldCall)`, `dispatch_client(ClientCall)` and
 /// `hook_by_token(HooksGetByTokenInput)`.
+///
+/// The optional members keep their defaults unless named, in this order,
+/// each with an inherent method of the member's signature that serves it:
+/// `write_session` (a plain function, `Streams::create_write_session`),
+/// `get_many` (`Runs::get_many`), `wait_for_terminal_status`
+/// (`Runs::wait_for_terminal_status`), `cancel_many` (`Runs::cancel_many`)
+/// and `subscribe` (`Events::subscribe`), such as
+/// `serve_namespaces!(MyWorld, wait_for_terminal_status = wait_run)`.
 #[cfg(any(
     feature = "local",
     feature = "vercel",
@@ -209,8 +217,48 @@ pub(crate) async fn client_call(
     feature = "postgres"
 ))]
 macro_rules! serve_namespaces {
-    ($world:ty $(, write_session = $write_session:ident)?) => {
+    (
+        $world:ty
+        $(, write_session = $write_session:ident)?
+        $(, get_many = $get_many:ident)?
+        $(, wait_for_terminal_status = $wait_for_terminal_status:ident)?
+        $(, cancel_many = $cancel_many:ident)?
+        $(, subscribe = $subscribe:ident)?
+    ) => {
         impl crate::worlds::Runs for $world {
+            $(
+                fn get_many(
+                    &self,
+                    input: crate::worlds::RunsGetManyInput,
+                ) -> crate::worlds::BoxFuture<
+                    '_,
+                    Result<Vec<Option<crate::worlds::Run>>, crate::worlds::WorldError>,
+                > {
+                    self.$get_many(input)
+                }
+            )?
+            $(
+                fn wait_for_terminal_status(
+                    &self,
+                    input: crate::worlds::RunsWaitForTerminalStatusInput,
+                ) -> crate::worlds::BoxFuture<
+                    '_,
+                    Result<crate::worlds::Run, crate::worlds::WorldError>,
+                > {
+                    self.$wait_for_terminal_status(input)
+                }
+            )?
+            $(
+                fn cancel_many(
+                    &self,
+                    input: crate::worlds::RunsCancelManyInput,
+                ) -> crate::worlds::BoxFuture<
+                    '_,
+                    Result<crate::worlds::CancelManyResult, crate::worlds::WorldError>,
+                > {
+                    self.$cancel_many(input)
+                }
+            )?
             fn get(
                 &self,
                 input: crate::worlds::RunsGetInput,
@@ -330,6 +378,17 @@ macro_rules! serve_namespaces {
             }
         }
         impl crate::worlds::Events for $world {
+            $(
+                fn subscribe(
+                    &self,
+                    input: crate::worlds::EventsSubscribeInput,
+                ) -> crate::worlds::BoxFuture<
+                    '_,
+                    Result<Option<crate::worlds::EventFeed>, crate::worlds::WorldError>,
+                > {
+                    self.$subscribe(input)
+                }
+            )?
             fn create(
                 &self,
                 input: crate::worlds::EventsCreateInput,

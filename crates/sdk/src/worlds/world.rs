@@ -1,5 +1,7 @@
 //! The World trait and its storage namespaces.
 
+use std::time::Duration;
+
 use super::*;
 
 /// A World: runs, their event logs, hooks and streams, and a queue.
@@ -29,6 +31,27 @@ pub trait World: Send + Sync + 'static {
     /// when it has environments.
     fn environment(&self) -> String {
         String::new()
+    }
+
+    /// The app's base URL: its absolute public URL, its origin and any base
+    /// path, without a trailing slash, which webhook URLs and a workflow's
+    /// metadata are made under. By default [`default_base_url`]'s.
+    fn base_url(&self) -> String {
+        default_base_url()
+    }
+
+    /// Starts the World's background work, such as its queue's workers, as
+    /// the Workflow SDK's `World.start` does. Nothing by default.
+    fn start(&self) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    /// Releases what the World holds, such as its workers, connection pools
+    /// and listeners, once its work in flight is done, as the Workflow
+    /// SDK's `World.close` does. The World is not used after. Nothing by
+    /// default.
+    fn close(&self) -> BoxFuture<'_, Result<(), WorldError>> {
+        Box::pin(std::future::ready(Ok(())))
     }
 
     /// Resolves the newest deployment in the same environment as the
@@ -121,6 +144,18 @@ impl<W: World + ?Sized> World for Arc<W> {
         (**self).environment()
     }
 
+    fn base_url(&self) -> String {
+        (**self).base_url()
+    }
+
+    fn start(&self) -> BoxFuture<'_, Result<(), WorldError>> {
+        (**self).start()
+    }
+
+    fn close(&self) -> BoxFuture<'_, Result<(), WorldError>> {
+        (**self).close()
+    }
+
     fn resolve_latest_deployment_id(&self) -> Option<BoxFuture<'_, Result<String, WorldError>>> {
         (**self).resolve_latest_deployment_id()
     }
@@ -180,6 +215,78 @@ pub trait Runs: Send + Sync {
 
     /// Lists runs, newest first unless the pagination says otherwise.
     fn list(&self, input: RunsListInput) -> BoxFuture<'_, Result<Page<Run>, WorldError>>;
+
+    /// Reads several runs: one per ID, in their order, `None` for an ID of
+    /// no run. By default it reads each with [`get`](Self::get).
+    fn get_many(
+        &self,
+        input: RunsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
+        Box::pin(async move {
+            let reads = input
+                .run_ids
+                .into_iter()
+                .map(|run_id| self.get(RunsGetInput { run_id }));
+            let mut runs = Vec::new();
+            for read in futures_util::future::join_all(reads).await {
+                match read {
+                    Ok(mut run) => {
+                        if input.resolve_data.is_none() {
+                            run.strip_data();
+                        }
+                        runs.push(Some(run));
+                    }
+                    Err(error) if error.code == WorldErrorCode::NotFound => runs.push(None),
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(runs)
+        })
+    }
+
+    /// Waits for a run to be completed, failed or cancelled and returns it,
+    /// or returns it as it is once the input's timeout passes; a World may
+    /// return earlier with a run still going. It fails as
+    /// [`get`](Self::get) does. By default it reads the run with `get`
+    /// until then, every 50 ms at first, doubling up to a second.
+    fn wait_for_terminal_status(
+        &self,
+        input: RunsWaitForTerminalStatusInput,
+    ) -> BoxFuture<'_, Result<Run, WorldError>> {
+        Box::pin(async move {
+            let deadline = tokio::time::Instant::now() + input.timeout;
+            let mut delay = Duration::from_millis(50);
+            let mut run = loop {
+                let get = RunsGetInput {
+                    run_id: input.run_id.clone(),
+                };
+                let run = self.get(get).await?;
+                let now = tokio::time::Instant::now();
+                if run.status.is_terminal() || now >= deadline {
+                    break run;
+                }
+                tokio::time::sleep_until((now + delay).min(deadline)).await;
+                delay = (delay * 2).min(Duration::from_secs(1));
+            };
+            if input.resolve_data.is_none() {
+                run.strip_data();
+            }
+            Ok(run)
+        })
+    }
+
+    /// Cancels several runs in one call and returns each one's outcome, in
+    /// their order. It writes each run's `run_cancelled` only: the caller
+    /// resumes the completion hooks of the parents of the runs it
+    /// cancelled. Unsupported by default, where callers cancel the runs one
+    /// at a time.
+    fn cancel_many(
+        &self,
+        input: RunsCancelManyInput,
+    ) -> BoxFuture<'_, Result<CancelManyResult, WorldError>> {
+        let _ = input;
+        Box::pin(std::future::ready(Err(unsupported("runs.cancelMany"))))
+    }
 
     /// Resolves the 32-byte key the run's payloads are encrypted with, or `None` when they are not encrypted.
     fn get_encryption_key(
@@ -244,6 +351,18 @@ pub trait Events: Send + Sync {
         &self,
         input: EventsListByCorrelationIdInput,
     ) -> BoxFuture<'_, Result<Page<Event>, WorldError>>;
+
+    /// Subscribes to a live feed of a run's events after a slot, which a
+    /// running delivery reads to learn of events other writers commit
+    /// without reading the log again. `None`, the default, when the World
+    /// has no feed: readers then read the log.
+    fn subscribe(
+        &self,
+        input: EventsSubscribeInput,
+    ) -> BoxFuture<'_, Result<Option<EventFeed>, WorldError>> {
+        let _ = input;
+        Box::pin(std::future::ready(Ok(None)))
+    }
 }
 
 /// A World's hooks.

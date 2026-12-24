@@ -19,12 +19,12 @@ use workflow_native_core::protocol::worker::{
     DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Next, ParentNotice, StepCompletion,
     StepInvocation, StepOutcome,
 };
-use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldErrorCode, WorldResult};
+use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
 use crate::error::timestamp;
 use crate::registry::Registry;
 use crate::worlds::{BoxFuture, StreamRef, World};
-use crate::{Client, Error, executor, step};
+use crate::{Error, executor, step};
 
 /// Executes each message a World's queue delivers, as a queue handler.
 /// [`Registry`] executes it with the workflows and steps it lists on a
@@ -311,46 +311,9 @@ impl Runtime {
     }
 
     /// Resumes the child-run completion hook of the run that started the
-    /// run this delivery ended. A hook or run that is gone ends it, a
-    /// conflict or retryable failure is tried again, and any other failure
-    /// is logged: the delivery never fails for it.
+    /// run this delivery ended. The delivery never fails for it.
     async fn notify_parent(&self, notice: ParentNotice) {
-        const DELAYS: [u64; 4] = [250, 1000, 3000, 6000];
-        let client = Client::from_arc(self.world.clone());
-        let payload = executor::text(&notice.payload);
-        let mut delays = DELAYS.iter();
-        loop {
-            let error = match client
-                .resume_hook_text(&notice.token, payload.clone())
-                .await
-            {
-                Ok(()) => return,
-                Err(error) => error,
-            };
-            let gone =
-                matches!(error.code, WorldErrorCode::NotFound) || error.sentinel == "run_expired";
-            let retryable = matches!(
-                error.code,
-                WorldErrorCode::Conflict
-                    | WorldErrorCode::Internal
-                    | WorldErrorCode::DeadlineExceeded
-                    | WorldErrorCode::ResourceExhausted
-                    | WorldErrorCode::Cancelled
-            );
-            if gone {
-                return;
-            }
-            let delay = delays.next().filter(|_| retryable);
-            let Some(delay) = delay else {
-                tracing::error!(
-                    parent_run_id = %notice.parent_run_id,
-                    error = %error.message,
-                    "Failed to resume the parent workflow's child-run completion hook"
-                );
-                return;
-            };
-            tokio::time::sleep(Duration::from_millis(*delay)).await;
-        }
+        crate::runs::resume_parent(&self.world, notice).await;
     }
 }
 

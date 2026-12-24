@@ -102,7 +102,7 @@ impl Registry {
             );
         }
         let mut registry = Self::default();
-        for entry in crate::children::STEPS {
+        for entry in crate::builtin_steps::BUILTIN_STEPS.iter() {
             registry.add_step(entry);
         }
         registry

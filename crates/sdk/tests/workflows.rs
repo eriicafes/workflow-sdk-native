@@ -241,6 +241,28 @@ async fn writes_in_workflow() -> Result<(), workflow::Error> {
     workflow::step::writer("").await.map(|_| ())
 }
 
+/// Starts a child that never ends by itself and reports how its wait
+/// ended.
+#[workflow]
+async fn awaits_cancelled_child() -> Result<String, workflow::Error> {
+    let child = workflow::start(waits_forever, ()).await?;
+    match child.result().await {
+        Ok(()) => Err(workflow::Error::new("the child returned")),
+        Err(error) => Ok(error.name().to_owned()),
+    }
+}
+
+/// Waits on a hook nobody resumes.
+#[workflow]
+async fn waits_forever() -> Result<(), workflow::Error> {
+    workflow::create_hook_with::<bool>(workflow::HookOptions {
+        token: Some("forever".to_owned()),
+        ..Default::default()
+    })
+    .await?;
+    Ok(())
+}
+
 fn worker() -> (LocalWorld, Client) {
     let world = LocalWorld::open_temp(Registry::registered());
     let client = Client::new(world.clone());
@@ -371,6 +393,95 @@ async fn a_failed_child_fails_its_wait() {
         .await
         .unwrap_err();
     assert_eq!(error.message(), "child: the workflow failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_child_over_rpc_ends_its_parents_wait() {
+    use ciborium::value::Value;
+    use workflow::worlds::{EventsListInput, HooksGetByTokenInput, World};
+    use workflow_native_core::protocol::event::EventType;
+    use workflow_native_core::protocol::ids::RunId;
+
+    let (world, client) = worker();
+    let run = client.start(awaits_cancelled_child, ()).await.unwrap();
+    let child = loop {
+        let input = HooksGetByTokenInput {
+            token: "forever".to_owned(),
+            ..Default::default()
+        };
+        match world.hooks().get_by_token(input).await {
+            Ok(hook) => break hook.run_id,
+            Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    };
+    // The parent parks on its completion hook once it has read its child,
+    // behind a safety timer minutes away.
+    loop {
+        let input = EventsListInput {
+            run_id: RunId(run.id().to_owned()),
+            ..Default::default()
+        };
+        let events = world.events().list(input).await.unwrap().data;
+        if events
+            .iter()
+            .any(|event| event.kind.event_type() == EventType::WaitCreated)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let call = Value::Map(vec![
+        (
+            Value::Text("method".into()),
+            Value::Text("client.runs.cancel".into()),
+        ),
+        (
+            Value::Text("input".into()),
+            Value::Map(vec![(Value::Text("runId".into()), Value::Text(child.0))]),
+        ),
+    ]);
+    let mut body = Vec::new();
+    ciborium::into_writer(&call, &mut body).unwrap();
+    let request = http::Request::post("/rpc")
+        .header("content-type", "application/cbor")
+        .body(bytes::Bytes::from(body))
+        .unwrap();
+    let response = workflow::handlers::RpcHandler::new(world.clone())
+        .handle(request)
+        .await;
+    let answer: Value = ciborium::from_reader(response.body().as_ref()).unwrap();
+    let Value::Map(answer) = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        answer
+            .iter()
+            .all(|(key, _)| key != &Value::Text("error".into())),
+        "{answer:?}"
+    );
+
+    let name = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the parent's wait ended")
+        .unwrap();
+    assert_eq!(name, "WorkflowRunCancelledError");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn results_of_runs_whose_data_was_deleted_are_expired() {
+    use workflow::worlds::{RunsDeleteDataManyInput, World};
+    use workflow_native_core::protocol::ids::RunId;
+
+    let (world, client) = worker();
+    let run = client.start(sum, (2, 3)).await.unwrap();
+    assert_eq!(run.result().await.unwrap(), 13);
+    let input = RunsDeleteDataManyInput {
+        run_ids: vec![RunId(run.id().to_owned())],
+    };
+    world.runs().delete_data_many(input).await.unwrap();
+    let error = run.result().await.unwrap_err();
+    assert_eq!(error.name(), "RunExpiredError", "{error:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

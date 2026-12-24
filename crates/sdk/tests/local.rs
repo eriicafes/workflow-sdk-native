@@ -470,6 +470,74 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
     world.close();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn optional_world_members_have_their_defaults() {
+    use workflow::worlds::{
+        EventsSubscribeInput, ResolveData, RunsCancelManyInput, RunsGetManyInput,
+        RunsWaitForTerminalStatusInput, World, WorldErrorCode,
+    };
+    use workflow_native_core::protocol::ids::RunId;
+    use workflow_native_core::protocol::status::Status;
+
+    let world = LocalWorld::open_temp(Registry::registered());
+    let client = Client::new(world.clone());
+    let run = client.start(greet, "ada".to_owned()).await.unwrap();
+    let id = RunId(run.id().to_owned());
+
+    // A wait that times out returns the run as it is.
+    let wait = |timeout| RunsWaitForTerminalStatusInput {
+        run_id: id.clone(),
+        timeout,
+        resolve_data: ResolveData::None,
+    };
+    let going = world
+        .runs()
+        .wait_for_terminal_status(wait(Duration::ZERO))
+        .await
+        .unwrap();
+    assert!(!going.status.is_terminal());
+    let ended = world
+        .runs()
+        .wait_for_terminal_status(wait(Duration::from_secs(30)))
+        .await
+        .unwrap();
+    assert_eq!(ended.status, Status::Completed);
+    assert_eq!(ended.output, None);
+
+    let runs = world
+        .runs()
+        .get_many(RunsGetManyInput {
+            run_ids: vec![RunId("wrun_missing".into()), id.clone()],
+            resolve_data: ResolveData::All,
+        })
+        .await
+        .unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(runs[0].is_none());
+    assert!(runs[1].as_ref().unwrap().output.is_some());
+
+    let error = world
+        .runs()
+        .cancel_many(RunsCancelManyInput {
+            run_ids: vec![id.clone()],
+            cancel_reason: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, WorldErrorCode::Unimplemented);
+    let feed = world
+        .events()
+        .subscribe(EventsSubscribeInput {
+            run_id: id,
+            after_slot: 0,
+        })
+        .await
+        .unwrap();
+    assert!(feed.is_none());
+    assert!(world.base_url().starts_with("http"));
+    World::start(&world).await.unwrap();
+}
+
 fn data_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "workflow-sdk-rs-local-{name}-{}",
