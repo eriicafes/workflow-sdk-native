@@ -98,6 +98,14 @@ fn has(span: &SpanData, key: &str, value: impl Into<Value>) -> bool {
 
 /// The finished spans of the run `run_id`, once one named `last` ended.
 async fn spans_of(run_id: &str, last: &str) -> Vec<SpanData> {
+    spans_until(run_id, |spans| {
+        spans.iter().any(|span| span.name.starts_with(last))
+    })
+    .await
+}
+
+/// The finished spans of a run once `done` holds for them.
+async fn spans_until(run_id: &str, done: impl Fn(&[SpanData]) -> bool) -> Vec<SpanData> {
     for _ in 0..500 {
         let all = telemetry().spans.get_finished_spans().unwrap();
         let mine: Vec<SpanData> = all
@@ -105,12 +113,12 @@ async fn spans_of(run_id: &str, last: &str) -> Vec<SpanData> {
             .filter(|span| has(span, "workflow.run.id", run_id.to_owned()))
             .cloned()
             .collect();
-        if mine.iter().any(|span| span.name.starts_with(last)) {
+        if done(&mine) {
             return mine;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("run {run_id} recorded no span {last}");
+    panic!("run {run_id} did not record the spans looked for");
 }
 
 /// Reports whether two span contexts name the same span, wherever each was
@@ -315,7 +323,11 @@ async fn hook_resumes_record_the_hook_they_reach() {
     resumed.unwrap();
     assert!(run.result().await.unwrap());
 
-    let spans = spans_of(run.id(), "hook.resume").await;
+    // The resumed delivery's span ends after the run's last write.
+    let spans = spans_until(run.id(), |spans| {
+        !named(spans, "hook.resume").is_empty() && named(spans, "workflow.execute waits").len() >= 2
+    })
+    .await;
     let resume = named(&spans, "hook.resume")
         .into_iter()
         .find(|span| has(span, "workflow.hook.found", true))
