@@ -121,6 +121,16 @@ pub(crate) async fn resume_text(
     text: &str,
     resume_id: Option<String>,
 ) -> Result<Hook, WorldError> {
+    crate::telemetry::hook_resume(token, resume_traced(client, token, text, resume_id)).await
+}
+
+/// Resumes a hook, in the resume's `hook.resume` span.
+async fn resume_traced(
+    client: &Client,
+    token: &str,
+    text: &str,
+    resume_id: Option<String>,
+) -> Result<Hook, WorldError> {
     let resume_id = resume_id.unwrap_or_else(ulid);
     let mut target: Option<Hook> = None;
     let mut redirects = 0;

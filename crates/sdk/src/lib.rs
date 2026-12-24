@@ -128,6 +128,7 @@ mod children;
 mod client;
 mod error;
 mod executor;
+mod lifecycle;
 mod limits;
 mod locks;
 #[cfg(feature = "local")]
@@ -141,6 +142,8 @@ mod start;
 mod stream;
 #[cfg(any(feature = "vercel", feature = "remote"))]
 mod stream_socket;
+mod telemetry;
+mod warnings;
 #[cfg(feature = "handlers")]
 mod wire;
 
@@ -159,6 +162,10 @@ pub use api::{
 };
 pub use client::{Client, Run, RunStatus, get_run, resume_hook, set_world};
 pub use error::{Error, fatal, retry_after};
+pub use lifecycle::{
+    LifecycleHooks, LifecycleRegistration, RunCompletedHookParams, RunFailedHookParams,
+    register_lifecycle_hooks,
+};
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
 };
