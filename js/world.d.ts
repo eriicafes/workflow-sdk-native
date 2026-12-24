@@ -1,4 +1,4 @@
-import type { Capabilities, WorldCall, WorldError, WorldResult } from "./protocol.js";
+import type { Capabilities, Features, WorldCall, WorldError, WorldResult } from "./protocol.js";
 
 /**
  * Makes a World call against a Workflow SDK World (`@workflow/world`'s
@@ -8,11 +8,19 @@ import type { Capabilities, WorldCall, WorldError, WorldResult } from "./protoco
 export declare function callWorld(world: object, call: WorldCall): Promise<{ ok: WorldResult } | { err: WorldError }>;
 
 /**
- * Returns the protocol's `Capabilities` of a Workflow SDK World: the SDK
- * capabilities the core reads, from `world.capabilities`, and `batch` when
- * the World has `events.createBatch`.
+ * Returns the protocol's `Capabilities` of a Workflow SDK World, read from
+ * its `world.capabilities`: `hookRetention` and `atomicStartHook` as
+ * `{active}` when the World declares them, and every other capability as a
+ * boolean.
  */
 export declare function capabilities(world: object): Capabilities;
+
+/**
+ * Returns the protocol's `Features` of a Workflow SDK World: the optional
+ * members it has, such as `events.createBatch` for `createBatch`, and the
+ * queue's maximum delay, which is the SDK's 23 hours for every World.
+ */
+export declare function features(world: object): Features;
 
 /**
  * Returns the environment a Workflow SDK World writes in, for

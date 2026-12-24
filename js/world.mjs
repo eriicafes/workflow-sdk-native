@@ -21,21 +21,47 @@ export async function callWorld(world, call) {
 }
 
 /**
- * Returns the protocol's `Capabilities` of a World: the SDK capabilities the
- * core reads, from `world.capabilities`, and `batch` when the World has
- * `events.createBatch`, as the SDK tells batch support.
+ * Returns the protocol's `Capabilities` of a World, read from the SDK's
+ * `world.capabilities`: `hookRetention` and `atomicStartHook` as `{active}`
+ * when the World declares them, and every other capability as a boolean.
  *
  * @param {any} world
  */
 export function capabilities(world) {
   const declared = world?.capabilities ?? {};
+  const out = {};
+  for (const key of ACTIVE_CAPABILITIES) {
+    const value = declared[key];
+    if (value !== null && typeof value === "object") out[key] = { active: value.active === true };
+  }
+  for (const key of FLAG_CAPABILITIES) out[key] = declared[key] === true;
+  return out;
+}
+
+/**
+ * Returns the protocol's `Features` of a World: the optional members it
+ * has, and the queue's maximum delay, which is the SDK's 23 hours for
+ * every World.
+ *
+ * @param {any} world
+ */
+export function features(world) {
+  const runs = world?.runs ?? {};
+  const events = world?.events ?? {};
   return {
-    inBandFence: declared.inBandFence === true,
-    batch: typeof world?.events?.createBatch === "function",
-    deploymentAffinity: declared.deploymentAffinity === true,
-    hookRetention: declared.hookRetention?.active === true,
-    hookForceClaim: declared.hookForceClaim === true,
-    lockTicks: declared.lockTicks === true,
+    analytics: world?.analytics != null,
+    setAttributes: typeof runs.experimentalSetAttributes === "function",
+    deleteData: typeof runs.deleteDataMany === "function",
+    regionalRunIds: typeof world?.regionForRunId === "function",
+    createBatch: typeof events.createBatch === "function",
+    maxQueueDelayMs: MAX_QUEUE_DELAY_MS,
+    // `getManifest` is `@workflow/world-remote`'s; the SDK's Worlds have none.
+    manifest: typeof world?.getManifest === "function",
+    streamRead: typeof world?.streams?.get === "function",
+    usage: world?.experimental_usage != null || world?.analytics?.usage != null,
+    getMany: typeof runs.getMany === "function",
+    cancelMany: typeof runs.cancelMany === "function",
+    eventsFeed: typeof events.subscribe === "function",
   };
 }
 
@@ -111,6 +137,29 @@ export function toProtocol(value, name) {
 export function toWorld(value, name) {
   return worldConverter(name)(value);
 }
+
+// The capabilities the SDK declares as `{active}`.
+const ACTIVE_CAPABILITIES = ["hookRetention", "atomicStartHook"];
+
+// The capabilities the SDK declares as booleans, of those the protocol has.
+const FLAG_CAPABILITIES = [
+  "maxConcurrency",
+  "inBandFence",
+  "consumedThrough",
+  "batchOutcomeBarrier",
+  "rateLimits",
+  "rateEventsInBatch",
+  "locks",
+  "lockTicks",
+  "hookResumeDedup",
+  "resolvedHookResume",
+  "hookForceClaim",
+  "deploymentAffinity",
+];
+
+// The furthest ahead the SDK queues a timer: its 23 hour hops
+// (`WAIT_CONTINUATION_MAX_DELAY_SECONDS`), which it takes on every World.
+const MAX_QUEUE_DELAY_MS = 82_800_000;
 
 // The protocol times the SDK keeps as Unix milliseconds, by the type that
 // holds them.

@@ -327,7 +327,7 @@ writer.
    2. Append the new steps' `step_created`, or an inline step's first
       `step_started`, then the new waits' `wait_created`, in-band, in
       batches of at most 64 events and 512 KiB (counting 1 KiB for each
-      event besides its input). On a World without the `batch` capability
+      event besides its input). On a World without the `createBatch` feature
       each event is its own write (`events.create`), as the SDK writes on a
       World with no `events.createBatch`.
    3. Queue a message for each new step that doesn't run inline
@@ -544,7 +544,7 @@ replay's; a `wait_completed` that names another `resumeAt` than its
 
 A wait is armed by a timer: an orchestrator message `notBefore` the wait's
 `resumeAt`, with a `waitContinuation` naming the wait. A wait further ahead
-than the World's `maxQueueDelay` is reached in hops anchored on its
+than the World's `maxQueueDelayMs` is reached in hops anchored on its
 deadline: the last hop is due with the wait and each earlier one a maximum
 delay before the next, and a sender sends the earliest hop still ahead of
 it. Every hop but the last carries the wait's `resumeAt` and its own
@@ -1005,24 +1005,33 @@ failed to serialize.
 ## World capabilities
 
 `DeliveryStart.capabilities` tells the core what the World supports. It
-uses the names of the SDK's `WorldCapabilities` for the ones the core
-reads, and, as there, an unset capability is unsupported:
+has the SDK's `WorldCapabilities` in their names and shapes
+(`hookRetention` and `atomicStartHook` are `{active}`, the others
+booleans), and, as there, an unset capability is unsupported. Those the
+core reads:
 
 | Capability | What it changes |
 |---|---|
 | `inBandFence` | Orchestrators of runs of spec version 9 or later write only with it (see Orchestrator deliveries). |
-| `batch` | The orchestrator writes its events in batches (`events.createBatch`), else one at a time. The SDK tells it by the World having the method. |
 | `deploymentAffinity` | Runs replay only on their deployment (see Deployment affinity). |
-| `hookRetention`, `hookForceClaim` | Hooks may retain their token and take it from another run (see Hooks). The SDK's `hookRetention` is `{active}`; the protocol's is its `active`. |
+| `hookRetention`, `hookForceClaim` | Hooks may retain their token and take it from another run (see Hooks). |
 | `lockTicks` | Lock calls may wait for a tick (see Rate limits and locks). |
-| `maxQueueDelay` | Not the SDK's: how far ahead the queue takes a message, so later timers go in hops (see Waits). |
+
+`DeliveryStart.features` names the World's optional members, each off when
+unset. Those the core reads:
+
+| Feature | What it changes |
+|---|---|
+| `createBatch` | The orchestrator writes its events in batches (`events.createBatch`), else one at a time. The SDK tells it by the World having the method. |
+| `maxQueueDelayMs` | How far ahead the queue takes a message, so later timers go in hops (see Waits). The SDK hops every 23 hours on every World. |
 
 A host declares its World's: the JavaScript package reads a Workflow SDK
-World's with `capabilities`, and the Rust SDK's Worlds declare their own
-(Vercel's through `workflow::worlds::vercel::VercelWorld`). The SDK's other capabilities govern what the core doesn't
-do: `start()` with a hook, rate limit and lock admission at `start()`,
-run-ahead (`batchOutcomeBarrier`, `consumedThrough`), rate events in
-batches, and the queue's concurrency.
+World's with `capabilities` and `features`, and the Rust SDK's Worlds
+declare their own (Vercel's through `workflow::worlds::vercel::VercelWorld`).
+The SDK's other capabilities govern what the core doesn't do: `start()`
+with a hook, rate limit and lock admission at `start()`, run-ahead
+(`batchOutcomeBarrier`, `consumedThrough`), rate events in batches, and the
+queue's concurrency.
 
 ## What a binding implements
 
