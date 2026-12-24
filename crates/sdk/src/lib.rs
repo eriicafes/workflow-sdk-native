@@ -124,8 +124,10 @@ pub mod worlds;
 
 mod api;
 mod builtin_steps;
+mod cancel;
 mod children;
 mod client;
+mod define_hook;
 mod error;
 mod executor;
 mod limits;
@@ -152,10 +154,13 @@ pub mod server;
 pub mod __private;
 
 pub use api::{
-    Hook, HookOptions, Sleep, WorkflowMetadata, create_hook, create_hook_with, metadata, now,
-    random, random_bytes, set_attributes, sleep, sleep_until, uuid,
+    Hook, HookOptions, SetAttributesOptions, Sleep, WorkflowFeatures, WorkflowMetadata,
+    create_hook, create_hook_with, metadata, now, random, random_bytes, set_attributes,
+    set_attributes_with, sleep, sleep_until, uuid,
 };
+pub use cancel::{AbortController, AbortSignal, Aborted, abort_scope};
 pub use client::{Client, Run, RunStatus, get_run, resume_hook, set_world};
+pub use define_hook::{TypedHook, define_hook};
 pub use error::{Error, fatal, retry_after};
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
