@@ -251,10 +251,39 @@ impl RulesSession {
 
 pub(crate) fn decode<T: DeserializeOwned>(format: Format, input: &[u8]) -> Result<T, String> {
     match format {
-        Format::Cbor => cbor4ii::serde::from_slice(input).map_err(|error| error.to_string()),
+        Format::Cbor => cbor4ii::serde::from_slice(input).map_err(cbor_error),
         #[cfg(feature = "json")]
         Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
     }
+}
+
+/// Describes a CBOR decoding error in words: the message of a value the
+/// protocol's types refuse, or what makes the input malformed CBOR.
+fn cbor_error<E: std::fmt::Debug>(error: cbor4ii::serde::DecodeError<E>) -> String {
+    use cbor4ii::core::error::DecodeError as Malformed;
+    let error = match error {
+        cbor4ii::serde::DecodeError::Custom(message) => return message.into(),
+        cbor4ii::serde::DecodeError::Core(error) => error,
+    };
+    let (reason, name) = match error {
+        Malformed::Eof { name, .. } => ("the input ends early".to_string(), name),
+        Malformed::Mismatch { name, found } => {
+            (format!("unexpected initial byte {found:#04x}"), name)
+        }
+        Malformed::Unsupported { name, found } => {
+            (format!("unsupported initial byte {found:#04x}"), name)
+        }
+        Malformed::LengthOverflow { name, .. } | Malformed::CastOverflow { name } => {
+            ("a length is longer than the input".to_string(), name)
+        }
+        Malformed::RequireLength { name, .. } => {
+            ("an indefinite length is not allowed here".to_string(), name)
+        }
+        Malformed::RequireUtf8 { name } => ("a text string is not UTF-8".to_string(), name),
+        Malformed::DepthOverflow { name } => ("the input nests too deep".to_string(), name),
+        other => return format!("not valid CBOR: {other:?}"),
+    };
+    format!("not valid CBOR: {reason} (reading {name})")
 }
 
 pub(crate) fn encode<T: Serialize>(

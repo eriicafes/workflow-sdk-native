@@ -207,6 +207,24 @@ fn errors_leave_their_message_in_the_output() {
 }
 
 #[test]
+fn cbor_errors_are_described_in_words() {
+    let mut session = Session::new(Format::Cbor);
+    // A JSON object read as CBOR: a text string, not a map.
+    assert_eq!(session.start(br#"{"stepName":"x"}"#), Status::Decode);
+    assert_eq!(
+        text(&session),
+        "not valid CBOR: unexpected initial byte 0x7b (reading map)"
+    );
+    // A map missing a field its type needs.
+    assert_eq!(session.start(&cbor(&serde_json::json!({}))), Status::Decode);
+    assert!(
+        text(&session).starts_with("missing field"),
+        "{}",
+        text(&session)
+    );
+}
+
+#[test]
 fn invalid_arguments_are_refused() {
     assert!(wfn_delivery_new(7).is_null());
     #[cfg(not(feature = "json"))]
