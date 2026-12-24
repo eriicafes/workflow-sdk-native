@@ -111,6 +111,72 @@ async fn report(total: u32) -> Result<(), workflow::Error> {
 }
 ```
 
+`run.reader::<T>(options)` reads a run's stream, as the SDK's
+`run.getReadable({ namespace, startIndex })` does: each value written,
+decoded into `T` (`workflow::devalue::Value` for any, `Uint8Array` for
+bytes). `ReaderOptions::start_index` starts at a chunk, negative to count
+back from the end, and `tail_index()` is the SDK's `getTailIndex()`, the
+index of the last chunk, so a client that reconnects resumes after the last
+one it got. `next` waits until a value is written and returns `None` once
+the stream is closed; `into_stream()` is a `futures::Stream` of the values.
+Steps read their own run's streams with `workflow::step::reader(options)`.
+Readers and writers refuse workflow code, which replays.
+
+```rust
+let mut progress = run.reader::<u32>(ReaderOptions::namespace("progress"))?;
+while let Some(done) = progress.next().await? {
+    println!("{done} done");
+}
+```
+
+`run.writer(namespace)` writes a run's stream from outside it, as the SDK's
+`run.getWritable()` does: its frames are sealed to the run's public key, so
+the writer needs no access to the run's key. A run that doesn't exist fails
+it with a fatal `EncryptionKeyLookupError`. Outside a step nothing closes
+it: call `close` to leave the stream open or `close_stream` to end it.
+
+Streams pass between workflow code and steps as values, as the SDK's
+`ReadableStream` and `WritableStream` do, written as the SDK writes them.
+`workflow::writable(namespace)` is `getWritable()` in workflow code: a
+`WritableStream` handle of the run's stream that a step writes with
+`handle.writer()`; `run.writable(namespace)` is one of another run's
+stream, sealed to it. `workflow::step::readable_stream()` returns a writer
+of a new stream of the step's run and its `ReadableStream` handle, closed
+when the step returns, which the step returns for workflow code to pass to
+other steps, which read it with `handle.reader()`, or to return to a
+client, which reads it with `run.reader_of(&handle)`. A `ReadableStream`
+of bytes (`type: 'bytes'`, raw or `framed-v1`) or of a body held in memory
+(`bodyInit`) reads as bytes.
+
+```rust
+#[step]
+async fn numbers(count: u32) -> Result<ReadableStream<u32>, workflow::Error> {
+    let (writer, numbers) = workflow::step::readable_stream::<u32>().await?;
+    for n in 1..=count {
+        writer.write_value(&n).await?;
+    }
+    Ok(numbers)
+}
+
+#[step]
+async fn totals(numbers: ReadableStream<u32>, out: WritableStream) -> Result<u32, workflow::Error> {
+    let (mut numbers, out) = (numbers.reader()?, out.writer().await?);
+    let mut total = 0;
+    while let Some(n) = numbers.next().await? {
+        total += n;
+        out.write_value(&total).await?;
+    }
+    out.close_stream().await?;
+    Ok(total)
+}
+
+#[workflow]
+async fn running_total(count: u32) -> Result<u32, workflow::Error> {
+    let numbers = numbers(count).await?;
+    totals(numbers, workflow::writable("totals")?).await
+}
+```
+
 Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`.
@@ -318,6 +384,8 @@ the Workflow SDK's names:
 | `step.execute <step>` | A step attempt, with `step.name`, `step.id`, `step.attempt`, `step.status` and the error and retry attributes, around a `step.execute` span of the step's own code. |
 | `world.<namespace>.<method>`, `queue.publish` | Each World call a delivery makes, such as `world.events.create run_completed`; a message it queues is a producer span. |
 | `hook.resume` | A hook resume, with `workflow.hook.token`, `workflow.hook.found` and the hook it reached. |
+| `workflow.stream.flush`, `workflow.stream.close` | A writer's store of its buffered chunks, with their count, bytes and buffer dwell, and a close of a stream: client spans with `workflow.run.id` and `workflow.stream.name`. |
+| `workflow.stream.read`, `workflow.stream.read.resolve_key`, `workflow.stream.read.complete` | A reader's wait for its first chunk, its lookup of the run's key, and its whole read once it reached the end, with the chunks and bytes it read. |
 
 The histogram `workflow.step.execute.duration` records how long each
 step's code ran, in milliseconds, with `workflow.step.status` `ok` or

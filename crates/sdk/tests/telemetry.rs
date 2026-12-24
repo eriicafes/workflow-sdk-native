@@ -53,6 +53,20 @@ async fn waits(token: String) -> Result<bool, workflow::Error> {
     .await
 }
 
+#[step]
+async fn log_lines(count: u32) -> Result<(), workflow::Error> {
+    let log = workflow::step::writer("log").await?;
+    for line in 0..count {
+        log.write_value(&line).await?;
+    }
+    log.close_stream().await
+}
+
+#[workflow]
+async fn logs(count: u32) -> Result<(), workflow::Error> {
+    log_lines(count).await
+}
+
 struct Telemetry {
     spans: InMemorySpanExporter,
     metrics: InMemoryMetricExporter,
@@ -233,6 +247,56 @@ async fn a_step_run_records_its_spans_and_the_step_duration() {
 /// The workflow's registered name, read from the run.
 async fn sum_name<T>(run: &workflow::Run<T>) -> String {
     run.workflow_name().await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_writes_and_reads_record_client_spans() {
+    telemetry();
+    let world = LocalWorld::open_temp(Registry::registered());
+    let client = Client::new(world.clone());
+    let run = client.start(logs, 3).await.unwrap();
+    run.result().await.unwrap();
+    let lines = run
+        .reader::<u32>(workflow::ReaderOptions::namespace("log").start_index(1))
+        .unwrap()
+        .read_all()
+        .await
+        .unwrap();
+    assert_eq!(lines, [1, 2]);
+    let spans = spans_of(run.id(), "workflow.stream.read.complete").await;
+    let stream = format!("{}_user_bG9n", run.id().replacen("wrun_", "strm_", 1));
+    let flushes = named(&spans, "workflow.stream.flush");
+    assert!(!flushes.is_empty(), "{:?}", names(&spans));
+    let chunks: i64 = flushes
+        .iter()
+        .map(
+            |span| match attribute(span, "workflow.stream.flush.chunks") {
+                Some(Value::I64(chunks)) => *chunks,
+                other => panic!("{other:?}"),
+            },
+        )
+        .sum();
+    assert_eq!(chunks, 3);
+    for name in [
+        "workflow.stream.flush",
+        "workflow.stream.close",
+        "workflow.stream.read",
+        "workflow.stream.read.complete",
+    ] {
+        let span = one(&spans, name);
+        assert_eq!(span.span_kind, SpanKind::Client, "{name}");
+        assert!(has(span, "workflow.stream.name", stream.clone()), "{name}");
+    }
+    assert!(has(
+        one(&spans, "workflow.stream.close"),
+        "workflow.stream.operation",
+        "close"
+    ));
+    let read = one(&spans, "workflow.stream.read");
+    assert!(has(read, "workflow.stream.start_index", 1i64));
+    let complete = one(&spans, "workflow.stream.read.complete");
+    assert!(has(complete, "workflow.stream.read.chunks", 2i64));
+    assert!(has(complete, "workflow.stream.operation", "read_complete"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

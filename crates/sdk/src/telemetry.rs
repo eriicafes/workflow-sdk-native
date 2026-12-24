@@ -14,7 +14,13 @@
 //!   `workflow.step.execute.duration` in milliseconds;
 //! - `world.<namespace>.<method>` for each World call a delivery makes, and
 //!   `queue.publish`, a producer span, for each message it queues;
-//! - `hook.resume` for each hook resume.
+//! - `hook.resume` for each hook resume;
+//! - client spans of stream reads and writes: `workflow.stream.flush` for
+//!   each store of a writer's buffered chunks, `workflow.stream.close` for
+//!   each close of a stream, `workflow.stream.read` from a reader's first
+//!   read to its first chunk, `workflow.stream.read.resolve_key` for each
+//!   lookup of the run's key, and `workflow.stream.read.complete` once a
+//!   reader reaches the end.
 //!
 //! `WORKFLOW_TRACE_MODE` sets how a delivery's span relates to the trace
 //! its run was started in: `linked`, the default, makes each delivery its
@@ -48,7 +54,16 @@ pub(crate) fn current_carrier() -> BTreeMap<String, String> {
     BTreeMap::new()
 }
 
-pub(crate) use imp::{DeliveryTrace, RunSpan, hook_resume, step_code, workflow_start};
+pub(crate) use imp::{DeliveryTrace, RunSpan, hook_resume, step_code, stream_span, workflow_start};
+
+/// The value of a stream span's attribute.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "opentelemetry"), allow(dead_code))]
+pub(crate) enum SpanValue {
+    Int(i64),
+    Bool(bool),
+    Text(&'static str),
+}
 
 #[cfg(feature = "opentelemetry")]
 mod imp {
@@ -758,6 +773,37 @@ mod imp {
         result
     }
 
+    /// Records the client span `name` of the stream `stream` of the run
+    /// `run_id`, from `started` until now, with `attributes`, as the
+    /// Workflow SDK's `recordElapsedSpan` records its stream spans.
+    pub(crate) fn stream_span(
+        name: &'static str,
+        started: std::time::SystemTime,
+        run_id: &str,
+        stream: &str,
+        attributes: &[(&'static str, super::SpanValue)],
+    ) {
+        use super::SpanValue;
+        let mut values: Vec<KeyValue> = attributes
+            .iter()
+            .map(|(key, value)| match *value {
+                SpanValue::Int(value) => KeyValue::new(*key, value),
+                SpanValue::Bool(value) => KeyValue::new(*key, value),
+                SpanValue::Text(value) => KeyValue::new(*key, value),
+            })
+            .collect();
+        values.push(KeyValue::new("workflow.run.id", run_id.to_owned()));
+        values.push(KeyValue::new("workflow.stream.name", stream.to_owned()));
+        let tracer = tracer();
+        let mut span = tracer
+            .span_builder(name)
+            .with_kind(SpanKind::Client)
+            .with_start_time(started)
+            .with_attributes(values)
+            .start_with_context(&tracer, &Context::current());
+        opentelemetry::trace::Span::end(&mut span);
+    }
+
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         mutex
             .lock()
@@ -853,6 +899,15 @@ mod imp {
         F: Future<Output = Result<RunId, Error>>,
     {
         start.await
+    }
+
+    pub(crate) fn stream_span(
+        _: &'static str,
+        _: std::time::SystemTime,
+        _: &str,
+        _: &str,
+        _: &[(&'static str, super::SpanValue)],
+    ) {
     }
 
     pub(crate) async fn hook_resume<F>(_: &str, resume: F) -> Result<Hook, WorldError>

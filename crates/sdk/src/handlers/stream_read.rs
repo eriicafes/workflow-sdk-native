@@ -10,11 +10,10 @@ use bytes::Bytes;
 use ciborium::value::Value;
 use http::{StatusCode, Uri, header};
 use tokio::sync::mpsc;
-use workflow_native_core::protocol::client::{StreamChunk, StreamsGetChunksInput};
+use workflow_native_core::protocol::client::StreamChunk;
 use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::time::Millis;
 
-use crate::handlers::rpc::get_chunks;
+use crate::reader::Pager;
 use crate::wire::{self, Failure, Frame, int, join_chunks, map};
 use crate::worlds::World;
 
@@ -93,19 +92,10 @@ async fn send_stream(
     start_index: i64,
     sender: mpsc::Sender<Bytes>,
 ) {
-    let mut cursor: Option<String> = None;
-    let mut next = start_index;
+    let mut pager = Pager::new(world, run_id, name, start_index);
     loop {
-        let input = StreamsGetChunksInput {
-            run_id: run_id.clone(),
-            name: name.clone(),
-            cursor: cursor.clone(),
-            start_index: cursor.is_none().then_some(next),
-            limit: None,
-            wait: Some(Millis(PING_INTERVAL.as_millis() as u64)),
-        };
-        let page = match get_chunks(world.as_ref(), input).await {
-            Ok(page) => page,
+        let data = match pager.next_page(PING_INTERVAL).await {
+            Ok(data) => data,
             Err(error) => {
                 let meta = map(vec![
                     ("type", Value::Text("error".into())),
@@ -115,28 +105,19 @@ async fn send_stream(
                 return;
             }
         };
-        let mut frames = chunk_frames(&page.data);
-        if let Some(last) = page.data.last() {
-            next = last.index as i64 + 1;
-        }
-        let ended = page.done && !page.has_more;
+        let mut frames = chunk_frames(&data);
+        let ended = pager.ended();
         if ended {
             frames.push(Frame::meta(map(vec![("type", Value::Text("end".into()))])));
-        } else if page.data.is_empty() {
+        } else if data.is_empty() {
             frames.push(Frame::meta(map(vec![("type", Value::Text("ping".into()))])));
         }
         // A page's frames go in one write, so a reader sees the end with
         // the last chunks.
         let bytes: Vec<u8> = frames.iter().flat_map(Frame::encode).collect();
-        if sender.send(bytes.into()).await.is_err() {
+        if sender.send(bytes.into()).await.is_err() || ended {
             return;
         }
-        if ended {
-            return;
-        }
-        // A World's cursor continues the read; without one, the next index
-        // does.
-        cursor = page.cursor.filter(|cursor| !cursor.is_empty());
     }
 }
 

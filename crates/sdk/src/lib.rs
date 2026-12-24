@@ -85,6 +85,16 @@
 //! format the Workflow SDK stores values in, so they must be owned types
 //! that implement `Serialize` and `DeserializeOwned`.
 //!
+//! # Streams
+//!
+//! Steps write their run's streams with [`step::writer`] and read them with
+//! [`step::reader`]; code outside the run reads them with [`Run::reader`]
+//! and writes them, sealed to the run, with [`Run::writer`]. Streams pass
+//! between workflow code and steps as [`ReadableStream`] and
+//! [`WritableStream`] values: [`writable`] in workflow code names the run's
+//! stream for a step to write, and [`step::readable_stream`] makes a new
+//! stream a step returns for others to read.
+//!
 //! # Rate limits and locks
 //!
 //! [`rate_limit`] waits for a slot under a rate shared by every run, and
@@ -135,6 +145,7 @@ mod limits;
 mod locks;
 #[cfg(feature = "local")]
 mod queue;
+mod reader;
 mod registry;
 mod resume;
 mod runs;
@@ -174,9 +185,11 @@ pub use lifecycle::{
 pub use locks::{
     LockOptions, LockRelease, LockSlot, RateLimitOptions, lock, rate_limit, with_lock,
 };
+pub use reader::{ReadChunk, ReadableStream, ReaderOptions, StreamReader};
 pub use registry::{Registry, StepEntry, Workflow};
 pub use runs_api::{StopSleepOptions, StopSleepResult, cancel_runs, delete_runs, get_hook};
 pub use runtime::{BoundExecutor, Executor, Runtime};
 pub use start::{DeploymentId, Retention, Start, StartHook, StartOptions, start};
+pub use stream::{StreamWriter, WritableStream, writable};
 pub use workflow_native_core::protocol::worker::Limits;
 pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};

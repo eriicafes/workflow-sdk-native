@@ -43,6 +43,7 @@ pub struct StepMetadata {
     pub root_run_id: String,
 }
 
+pub use crate::reader::{readable_stream, reader};
 pub use crate::stream::{StreamWriter, writer};
 
 /// Returns the running step's ID, or an empty string outside a step.
