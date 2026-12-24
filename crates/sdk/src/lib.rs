@@ -132,6 +132,7 @@ mod error;
 mod executor;
 mod lifecycle;
 mod limits;
+mod live_feed;
 mod locks;
 #[cfg(feature = "local")]
 mod queue;

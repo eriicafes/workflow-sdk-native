@@ -31,6 +31,7 @@ mod meta;
 mod queue;
 mod run_id;
 mod runs;
+mod step_ids;
 mod storage;
 #[cfg(test)]
 mod testing;
@@ -114,8 +115,11 @@ impl QueueHandler {
     /// Handles a delivery Vercel Queues pushed: executes its message, then
     /// acknowledges it, delivers it again or retries it, as the Workflow
     /// SDK's queue handler does. The answer is the push's response.
+    /// The response names the steps an orchestrator message ran, at most
+    /// ten, in `x-vercel-internal-workflow-step-ids`, as world-vercel's
+    /// handler does.
     pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
-        self.world.handle(&self.executor, request).await
+        step_ids::collect(self.world.handle(&self.executor, request)).await
     }
 }
 
@@ -367,6 +371,7 @@ impl VercelWorld {
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| self.inner.options.deployment_id.clone());
         let message = envelope.payload;
+        step_ids::collect_for(message.invoke().is_some_and(|run| run.step_id.is_some()));
         let single = message
             .invoke()
             .is_some_and(|run| queue::is_single_orchestrator(run) && queue::is_orchestrator(run));
@@ -937,6 +942,12 @@ impl World for VercelWorld {
         id.strip_prefix("wrun_")
             .and_then(|ulid| run_id::encode(ulid, region, run_id::CURRENT_VERSION))
             .map_or(id.clone(), |tagged| format!("wrun_{tagged}"))
+    }
+
+    /// Collects the step for the flow route's response when it runs in
+    /// the handling of an orchestrator message the route was pushed.
+    fn record_step_execution(&self, step_id: &str) {
+        step_ids::record(step_id);
     }
 
     crate::worlds::namespace_accessors!();

@@ -24,6 +24,7 @@ use workflow_native_core::protocol::worker::{
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
 use crate::error::timestamp;
+use crate::live_feed::{Intervals, LogTail, Seen};
 use crate::registry::Registry;
 use crate::warnings::RunLog;
 use crate::worlds::{BoxFuture, StreamRef, World};
@@ -217,6 +218,15 @@ impl Runtime {
             .invoke()
             .map(|message| message.run_id.clone())
             .unwrap_or_default();
+        // An orchestrator delivery watches its run's log while it waits, so
+        // another writer's event wakes the core with `logGrew`.
+        let mut tail = LogTail::new(
+            message
+                .invoke()
+                .filter(|message| message.step_id.is_none())
+                .map(|message| message.run_id.clone()),
+            Intervals::from_env(),
+        );
         let mut entropy = vec![0u8; 32];
         getrandom::fill(&mut entropy).expect("the system has no randomness");
         let start = DeliveryStart {
@@ -246,17 +256,21 @@ impl Runtime {
             let inputs = match next {
                 Next::Effects { effects } => {
                     let results = join_all(effects.into_iter().map(|effect| async move {
-                        (effect.id, self.call(watch, effect.call).await)
+                        let seen = Seen::of(&effect.call);
+                        (effect.id, seen, self.call(watch, effect.call).await)
                     }))
                     .await;
-                    if results.iter().any(|(_, result)| {
+                    if results.iter().any(|(_, _, result)| {
                         matches!(result, Ok(WorldResult::EncryptionKey(Some(_))))
                     }) {
                         encrypted.store(true, Ordering::SeqCst);
                     }
+                    for (_, seen, result) in &results {
+                        tail.observe(seen, result);
+                    }
                     results
                         .into_iter()
-                        .map(|(id, result)| HostInput::EffectCompleted { id, result })
+                        .map(|(id, _, result)| HostInput::EffectCompleted { id, result })
                         .collect()
                 }
                 Next::Activate(activation) => {
@@ -292,23 +306,35 @@ impl Runtime {
                             completed_tx.clone(),
                         );
                     }
-                    if held.is_empty() {
-                        let first = match until {
-                            Some(until) => {
-                                tokio::time::timeout(until_duration(until), completed_rx.recv())
-                                    .await
-                                    .ok()
-                                    .flatten()
+                    // Returns once a step returns, `until` passes or another
+                    // writer adds to the run's log, as the Workflow SDK's
+                    // `awaitInlineProgress` waits.
+                    tail.watch(&self.world);
+                    if held.is_empty() && !tail.has_grown() {
+                        let completed = async {
+                            match until {
+                                Some(until) => {
+                                    tokio::time::timeout(until_duration(until), completed_rx.recv())
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                }
+                                None => completed_rx.recv().await,
                             }
-                            None => completed_rx.recv().await,
                         };
-                        held.extend(first);
+                        tokio::select! {
+                            biased;
+                            first = completed => held.extend(first),
+                            () = tail.grown() => {}
+                        }
                     }
                     while let Ok(completion) = completed_rx.try_recv() {
                         held.push_back(completion);
                     }
                     if held.is_empty() {
-                        vec![HostInput::Woke { log_grew: false }]
+                        vec![HostInput::Woke {
+                            log_grew: tail.take_grown(),
+                        }]
                     } else {
                         vec![HostInput::StepsCompleted {
                             completed: held.drain(..).collect(),
@@ -316,8 +342,15 @@ impl Runtime {
                     }
                 }
                 Next::Wait { until } => {
-                    tokio::time::sleep(until_duration(until)).await;
-                    vec![HostInput::Woke { log_grew: false }]
+                    tail.watch(&self.world);
+                    let grown = tokio::select! {
+                        biased;
+                        () = tokio::time::sleep(until_duration(until)) => false,
+                        () = tail.grown() => true,
+                    };
+                    vec![HostInput::Woke {
+                        log_grew: grown && tail.take_grown(),
+                    }]
                 }
                 Next::Done {
                     outcome,
@@ -370,6 +403,7 @@ impl Runtime {
             });
             return;
         };
+        self.world.record_step_execution(&step_id.0);
         let world = self.world.clone();
         let delivery = delivery.clone();
         let span = trace.step(&invocation);

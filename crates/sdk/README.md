@@ -263,6 +263,26 @@ Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 | `WORKFLOW_REPLAY_TIMEOUT_MS` | 240 seconds | How long one replay may run, from 30 seconds to 13 minutes. |
 | `WORKFLOW_MAX_EVENTS_OVERRIDE` | the World's | The most events a run may record. It only lowers the World's limit. |
 
+## Live event feed
+
+While an orchestrator delivery waits on the steps it runs inline, or on a
+rate limit slot, it reads the events other writers append to its run, as
+the Workflow SDK's `LiveLogFeed` does: a hook resume, a cancellation or a
+background step's outcome reaches the workflow at once instead of after the
+inline step returns. It takes them from the World's push
+(`Events::subscribe`) when the World has one, and polls the log's tail
+besides, so a push that fails, ends or skips an event, or a World without
+one, still delivers every event.
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` | 2 seconds | How often the tail is polled while no push covers the run, backing off to 10 seconds while it finds nothing. `0` turns the poll off. |
+| `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` | 10 seconds | How often it is polled while the push is up, backing off to twice that; never less than the interval without one. |
+
+The Local World pushes every event. The Postgres World's push stops at a
+hook resume, as world-postgres's does, so the poll brings the resume, and
+Vercel's reads the backend's events socket. The Remote World has no push.
+
 ## Features
 
 | Feature | What it adds |
@@ -502,7 +522,10 @@ socket, except through the API proxy or with
 read on the backend; `runs.cancelMany` cancels up to 500 runs in one
 request. `Options::base_url` sets the app's base URL, `https://$VERCEL_URL`
 by default, and run usage is served when
-`WORKFLOW_EXPERIMENTAL_VERCEL_USAGE` is `1` or `true`. Serve the
+`WORKFLOW_EXPERIMENTAL_VERCEL_USAGE` is `1` or `true`. The flow route's
+response to an orchestrator message names the steps it ran, at most ten, in
+`x-vercel-internal-workflow-step-ids`, as world-vercel's
+`recordStepExecution` does. Serve the
 route with the handler
 `workflow::worlds::vercel::queue` returns, which takes and returns `http` types,
 from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
@@ -572,7 +595,8 @@ optional have defaults a World overrides when its backend does better:
 | `Runs::get_many` | Reads each run with `get`, `None` for a missing one. |
 | `Runs::wait_for_terminal_status` | Reads the run until it ends or the timeout passes. |
 | `Runs::cancel_many` | Unsupported: callers cancel one run at a time. |
-| `Events::subscribe` | No live feed: deliveries read the log. |
+| `Events::subscribe` | No live feed: deliveries poll the log's tail. |
+| `World::record_step_execution` | Nothing. Called before each step attempt runs, in the delivery's task. |
 | `World::start`, `World::close` | Nothing. |
 | `World::base_url` | `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
 

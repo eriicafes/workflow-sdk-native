@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::vercel::{Options, QueueHandler, VercelWorld};
-use workflow::worlds::{HooksGetByTokenInput, World};
+use workflow::worlds::{HooksGetByTokenInput, StepsListInput, World};
 use workflow::{Client, Registry, step, workflow};
 use workflow_native_core::protocol::event::{EventType, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
@@ -107,6 +107,21 @@ async fn steps_run_and_join() {
     assert!(!stored.encryption_public_key.is_empty());
     fake.settle().await;
     fake.check();
+    // The flow route's responses name the steps it ran inline.
+    let steps = fake
+        .state
+        .store
+        .steps()
+        .list(StepsListInput {
+            run_id: RunId(id),
+            ..StepsListInput::default()
+        })
+        .await
+        .unwrap();
+    let ran: BTreeSet<String> = steps.data.into_iter().map(|step| step.step_id.0).collect();
+    let named: BTreeSet<String> = lock(&fake.state.step_ids).concat().into_iter().collect();
+    assert_eq!(ran.len(), 3);
+    assert_eq!(named, ran);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -419,6 +434,8 @@ struct State {
     problems: Mutex<Vec<String>>,
     stats: Mutex<Stats>,
     pusher: OnceLock<QueueHandler>,
+    /// The steps each push's response named.
+    step_ids: Mutex<Vec<Vec<String>>>,
 }
 
 impl State {
@@ -430,6 +447,7 @@ impl State {
             problems: Mutex::default(),
             stats: Mutex::default(),
             pusher: OnceLock::new(),
+            step_ids: Mutex::default(),
         }
     }
 }
@@ -555,6 +573,13 @@ async fn dispatch(state: Arc<State>) {
             tokio::spawn(async move {
                 let flow = state.pusher.get().unwrap();
                 let response = flow.handle(request).await;
+                if let Some(ids) = response
+                    .headers()
+                    .get("x-vercel-internal-workflow-step-ids")
+                {
+                    let ids = serde_json::from_slice(ids.as_bytes()).unwrap();
+                    lock(&state.step_ids).push(ids);
+                }
                 if response.status() != 200 {
                     state.problem(format!(
                         "push of message {id} answered {}: {:?}",
@@ -751,6 +776,11 @@ async fn route(state: &State, request: HttpRequest) -> HttpResponse {
             Some(write_stream(state, run, name, &request))
         }
         ("GET", ["api", "v2", "hooks", "by-token"]) => Some(hook(state, &request).await),
+        // The runs' live event feed is declined, so a delivery reads the
+        // log's tail instead.
+        ("GET", ["api", "websockets", "v1", "runs", _]) => {
+            Some(HttpResponse::json(404, "{}".into()))
+        }
         ("GET", ["v1", "workflow", "resolve-latest-deployment", "dpl_test"])
             if request.header("authorization") == Some("Bearer oidc-1") =>
         {
