@@ -47,9 +47,10 @@
 //! tasks (`WORKFLOW_POSTGRES_DEPLOYMENT_ID`) and job prefixes
 //! (`WORKFLOW_POSTGRES_JOB_PREFIX`), since Graphile Worker for Rust names
 //! tasks at compile time; its invoke mode and executor lane; its run
-//! delivery leases, which serialize a spec 9 run's orchestrator
-//! deliveries, since the Rust SDK's runtime relies on the in-band fence as
-//! the Local World does; HTTP delivery to a flow route; and analytics.
+//! delivery leases, in whose place a run's orchestrator jobs run one at a
+//! time in the Graphile queue named by the run's ID, so a world-postgres
+//! process sharing the database does not serialize its deliveries with
+//! this one's; HTTP delivery to a flow route; and analytics.
 
 mod client;
 mod codec;

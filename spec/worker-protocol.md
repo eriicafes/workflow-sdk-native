@@ -480,7 +480,12 @@ leaves the delivery's end as it was. Then it returns `Done`.
 A step the log shows started inline, without a result and never retried (a
 stopped delivery left it), runs again in the next orchestrator: the core
 writes its next `step_started` and runs that attempt. Each step runs at most
-once per delivery.
+once per delivery. The World's queue delivers a run's orchestrator messages
+one at a time (a concurrency key per run, as Vercel Queues has, or a gate per
+run, as world-local and world-postgres have), so a step a live delivery runs
+is never taken for one a stopped delivery left: the in-band fence refuses a
+second delivery's writes, but its `step_started` lands before the first
+delivery's next write and its attempt runs beside the live one.
 
 ### Unserializable step arguments
 

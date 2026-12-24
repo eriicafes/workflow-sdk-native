@@ -10,10 +10,10 @@
 //! - **Concurrency.** At most [`QueueConfig::concurrency`] deliveries run at
 //!   once.
 //! - **One orchestrator per run.** The orchestrator messages of a run are
-//!   delivered one at a time, in the order they became due, so the World
-//!   declares `maxConcurrency`. A step message, an intermediate hop of a
-//!   long wait's timer and a message of a run older than spec 9 are not held
-//!   back. An orchestrator message waiting behind its run's delivery that
+//!   delivered one at a time, in the order they became due, under the keys
+//!   [`crate::worlds::serial`] gives, so the World declares
+//!   `maxConcurrency`. A step message and an intermediate hop of a long
+//!   wait's timer are not held back. An orchestrator message waiting behind its run's delivery that
 //!   carries nothing the run's log does not hold is coalesced into it: the
 //!   running delivery, once acknowledged, runs again instead of delivering
 //!   it, up to [`MAX_COALESCED_RERUNS`] times. Lock ticks are delivered one
@@ -32,13 +32,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{Notify, Semaphore, oneshot, watch};
-use workflow_native_core::protocol::SPEC_VERSION;
 use workflow_native_core::protocol::queue::{
-    QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult, queue_prefix,
+    QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult,
 };
 use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::runtime::{BoundExecutor, now};
+use crate::worlds::serial::{coalescible, gate_key};
 
 /// The deliveries that run at once unless `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`
 /// says otherwise.
@@ -284,7 +284,7 @@ impl MemoryQueue {
         if !self.sleep(wait).await {
             return;
         }
-        let gate = gate_key(&message.meta.queue_name, &message.message);
+        let gate = gate_key(&message.message);
         let coalescible = coalescible(&message.message);
         let mut hold = Hold::default();
         let (mut deliveries, mut handoffs, mut reruns, mut failed, mut reruns_this_hold) =
@@ -430,59 +430,6 @@ struct Hold {
     /// slot, so a waiter is not granted the gate while the slot is held.
     slot: Option<tokio::sync::OwnedSemaphorePermit>,
     lease: Option<Lease>,
-}
-
-/// The gate a message takes, or `None` for one that takes none: an
-/// orchestrator message of a run of spec 9 or later, or of no known spec,
-/// takes its run's, and a lock tick its tick's.
-fn gate_key(queue_name: &str, message: &QueuePayload) -> Option<String> {
-    match message {
-        QueuePayload::LockTick(tick) => Some(format!("lock-tick:{}", tick.id)),
-        QueuePayload::HealthCheck(_) => None,
-        QueuePayload::Invoke(invoke) => {
-            let intermediate = invoke
-                .wait_continuation
-                .as_ref()
-                .is_some_and(|wait| wait.resume_at_ms.is_some());
-            let spec = [
-                invoke
-                    .run_input
-                    .as_ref()
-                    .map_or(0, |input| input.spec_version),
-                invoke
-                    .run_context
-                    .as_ref()
-                    .map_or(0, |context| context.spec_version),
-                invoke.run_spec_version,
-            ]
-            .into_iter()
-            .find(|spec| *spec > 0);
-            let serialized = invoke.step_id.is_none()
-                && !intermediate
-                && spec.is_none_or(|spec| spec >= SPEC_VERSION);
-            serialized.then(|| {
-                format!(
-                    "{}{}",
-                    queue_prefix(queue_name).unwrap_or_default(),
-                    invoke.run_id
-                )
-            })
-        }
-    }
-}
-
-/// Reports whether an orchestrator message may be coalesced into its run's
-/// running delivery: it carries nothing the run's log does not hold. A
-/// run's first message carries its creation, a legacy resume its payload,
-/// a wake the waits it completes, and a recovery message asks its delivery
-/// to send again what the queue lost, so those are never coalesced.
-fn coalescible(message: &QueuePayload) -> bool {
-    message.invoke().is_some_and(|invoke| {
-        invoke.run_input.is_none()
-            && invoke.hook_input.is_none()
-            && invoke.complete_waits.is_empty()
-            && !invoke.recovery
-    })
 }
 
 /// Lets one message of a key be delivered at a time, in the order they
@@ -671,7 +618,7 @@ mod tests {
             queue_name: "__wkf_workflow_test".into(),
             message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
                 run_id: RunId(run.into()),
-                run_spec_version: SPEC_VERSION,
+                run_spec_version: workflow_native_core::protocol::SPEC_VERSION,
                 ..WorkflowInvokePayload::default()
             })),
             opts: QueueOptions {

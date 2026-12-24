@@ -168,6 +168,88 @@ async fn plot(point: Instance<Point>) -> Result<(), workflow::Error> {
 }
 ```
 
+## Hooks, attributes and metadata
+
+`workflow::create_hook_with(HookOptions)` takes the Workflow SDK's hook
+options: `token`, `force` (`experimental_force`), `webhook`,
+`min_retention`, which keeps the token for at least that long from the
+hook's creation even after the run ends, and metadata, set with
+`HookOptions::with_metadata`, which a caller reads from the hook by its
+token. `workflow::define_hook::<T>()` is the SDK's `defineHook()`: one typed
+definition that workflow code creates the hook from and callers resume it
+through, with an optional check of each payload.
+
+```rust
+static APPROVAL: workflow::TypedHook<Approval> = workflow::define_hook::<Approval>().validate(|approval| {
+    if approval.by.is_empty() {
+        return Err(workflow::Error::new("who approved?"));
+    }
+    Ok(())
+});
+
+#[workflow]
+async fn review(id: String) -> Result<Approval, workflow::Error> {
+    APPROVAL
+        .create_with(workflow::HookOptions {
+            token: Some(format!("approval:{id}")),
+            min_retention: Some(Duration::from_secs(7 * 24 * 60 * 60)),
+            ..Default::default()
+        })
+        .await
+}
+
+// In a request handler:
+APPROVAL.resume("approval:42", &approval).await?;
+```
+
+`workflow::set_attributes_with` sets attributes with the reserved `$`
+prefix when `SetAttributesOptions::allow_reserved_attributes` allows it.
+`workflow::metadata()` describes the run in workflow and step code: its ID,
+workflow, start time, the app's base URL (`url`, the World's `base_url`)
+and `features.encryption`.
+
+## Cancellation
+
+`workflow::AbortController` and `workflow::AbortSignal` are the Workflow
+SDK's `AbortController` and `AbortSignal`. In workflow code a controller is
+durable: it creates a system hook, and `abort()` records the abort, so a
+step that took its signal stops while it runs, and every replay sees the
+abort at the same point. A step aborts a controller it was handed, which the
+workflow sees before the step's result. A step that returns an `AbortError`
+fails for good, with `FatalError("Aborted: <message>")`.
+
+```rust
+#[step]
+async fn search(engine: String, query: String, signal: workflow::AbortSignal) -> Result<String, workflow::Error> {
+    signal.run(engines::search(&engine, &query)).await?
+}
+
+#[workflow]
+async fn fastest(query: String) -> Result<String, workflow::Error> {
+    // The first answer wins; the scope aborts its signal, stopping the other search.
+    workflow::abort_scope(|signal| {
+        workflow::future::race([
+            search("a".into(), query.clone(), signal.clone()),
+            search("b".into(), query, signal),
+        ])
+    })
+    .await
+}
+```
+
+`signal.aborted()` waits for the abort and returns its reason,
+`signal.run(future)` runs a future until the signal aborts, and
+`signal.check()` is the SDK's `throwIfAborted()`. `AbortSignal::any`
+follows several signals, `AbortSignal::abort(reason)` is aborted from the
+start, and `AbortSignal::timeout(duration)` aborts with a `TimeoutError`:
+in workflow code on a durable timer, which the Workflow SDK refuses there.
+`workflow::future::timeout(duration, future)` waits on a future for at most
+a duration, and `race` and `any` are `Promise.race` and `Promise.any`; a
+future they drop stops waiting, and a step it awaits stops only through an
+abort signal it took. A run's own cancellation never reaches workflow code:
+the World refuses the cancelled run's writes and the delivery drops the
+workflow.
+
 ## Limits
 
 Each delivery reads its execution limits from the environment, as the
@@ -267,7 +349,8 @@ The World runs lock ticks: a lock call that waits arms its key's tick,
 which hands on slots whose lease ran out or whose run ended, instead of
 waiting for the call's own retry. A tick waits as one Graphile job, keyed
 `lock-tick:<id>` in its own Graphile queue, so it never piles up or runs
-twice at once. `Config::max_lock_waiters`, `max_lock_concurrency` and
+twice at once. A run's orchestrator jobs run in the Graphile queue named
+by the run's ID, so its deliveries go one at a time across processes. `Config::max_lock_waiters`, `max_lock_concurrency` and
 `max_run_end_records` set the World rules' limits of those names, unset by
 default as in world-postgres.
 
@@ -392,6 +475,12 @@ many runs at once, waits on the backend, cancels many runs and has a live
 feed; the Remote World forwards the run members to its server. `base_url`
 is the app's absolute public URL, which webhook URLs are made under; `workflow::worlds::normalize_base_url` checks one a World is
 configured with.
+
+A World's queue delivers a run's orchestrator messages one at a time, as
+Vercel Queues does under the run's concurrency key and the Local and
+Postgres Worlds do with a gate per run; step messages run beside them. The
+in-band fence refuses a second delivery's writes, but can't stop it from
+running again an inline step the first delivery still runs.
 
 ## World Remote
 

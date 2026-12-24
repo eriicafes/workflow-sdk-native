@@ -77,6 +77,13 @@ pub(crate) struct StepScope {
     pub(crate) delivery: Arc<Mutex<Delivery>>,
     /// The stream writers the attempt opened, closed when it returns.
     pub(crate) writers: Mutex<Vec<crate::stream::StreamWriter>>,
+    /// Whether the run's data is encrypted.
+    pub(crate) encrypted: bool,
+    /// The writes the attempt's aborts make, finished before its outcome.
+    pub(crate) pending: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// The readers of the streams its abort signals follow, stopped when it
+    /// returns.
+    pub(crate) readers: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 tokio::task_local! {
@@ -100,6 +107,7 @@ pub(crate) async fn run(
     invocation: StepInvocation,
     world: Arc<dyn World>,
     delivery: Arc<Mutex<Delivery>>,
+    encrypted: bool,
 ) -> StepOutcome {
     let input = text(&invocation.input);
     let scope = Arc::new(StepScope {
@@ -107,11 +115,34 @@ pub(crate) async fn run(
         world,
         delivery,
         writers: Mutex::default(),
+        encrypted,
+        pending: Mutex::default(),
+        readers: Mutex::default(),
     });
     let mut returned = STEP
         .scope(scope.clone(), CatchUnwind((entry.run)(input)))
         .await
         .unwrap_or_else(|panic| StepReturn::Err(Error::new(panic)));
+    for reader in std::mem::take(&mut *lock(&scope.readers)) {
+        reader.abort();
+    }
+    // The aborts the attempt made are recorded before its outcome, so the
+    // workflow sees them first.
+    let pending = std::mem::take(&mut *lock(&scope.pending));
+    for pending in pending {
+        let _ = pending.await;
+    }
+    // A step that returns an `AbortError` fails for good, as the Workflow
+    // SDK's `promoteAbortErrorToFatal` makes it a `FatalError`.
+    if let StepReturn::Err(error) = &returned
+        && error.name() == "AbortError"
+    {
+        let mut fatal = Error::named("FatalError", format!("Aborted: {}", error.message()));
+        if let Some(cause) = error.cause() {
+            fatal = fatal.with_cause(cause.clone());
+        }
+        returned = StepReturn::Err(fatal.into_fatal());
+    }
     // A completed step's chunks are stored before its result is recorded.
     let writers = std::mem::take(
         &mut *scope
@@ -171,6 +202,12 @@ pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
         CommandReply::Ok => Ok(()),
         other => Err(Error::new(format!("unexpected reply {other:?}"))),
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Catches a panic of the future it polls.
