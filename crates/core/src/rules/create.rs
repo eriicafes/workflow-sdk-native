@@ -211,11 +211,14 @@ fn create_in_transaction(
             .into());
         }
         check_attributes(&seed.attributes, None, seed.allow_reserved_attributes)?;
-        let created = build_run(run_id, seed, spec_version, at);
+        // The run is created at the World's clock, as a run_created is: the
+        // writer's occurredAt dates its run_started, which starts the run no
+        // earlier than its creation.
+        let created = build_run(run_id, seed, spec_version, tx.now);
         let write = |tx: &mut Tx<'_>| -> Result<Option<Event>> {
             tx.insert_run(created.clone());
             write_start_hook(tx, &created);
-            tx.append(run_created_event(&created, seed, at))?;
+            tx.append(run_created_event(&created, seed, tx.now))?;
             Ok(None)
         };
         match &seed.start_hook {
