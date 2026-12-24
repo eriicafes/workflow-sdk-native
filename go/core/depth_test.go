@@ -128,7 +128,7 @@ func TestRulesNestedEventData(t *testing.T) {
 		t.Fatalf("deepest accepted nesting %d, want just under %d", deepest, maxCBORDepth/2)
 	}
 	var status *core.StatusError
-	if !errors.As(refusal, &status) || !strings.Contains(status.Message, "DepthOverflow") {
+	if !errors.As(refusal, &status) || !strings.Contains(status.Message, "nests too deep") {
 		t.Fatalf("data nested %d deep: %v, want a depth refusal", deepest+1, refusal)
 	}
 	decision, err := decideRunCreated(ctx, instance, nestedArrays(deepest))
