@@ -430,6 +430,18 @@ impl Client {
         options: StartOptions,
         lineage: Option<Lineage>,
     ) -> Result<RunId, Error> {
+        crate::telemetry::workflow_start(name, self.start_traced(name, text, options, lineage))
+            .await
+    }
+
+    /// Starts a run, in the start's `workflow.start` span.
+    async fn start_traced(
+        &self,
+        name: &str,
+        text: String,
+        options: StartOptions,
+        lineage: Option<Lineage>,
+    ) -> Result<RunId, Error> {
         let hook = options.hook.map(StartHook::settle).transpose()?;
         if hook.is_some() && self.world.capabilities().atomic_start_hook.is_none() {
             return Err(Error::new(
@@ -764,16 +776,7 @@ fn retryable(error: &WorldError) -> bool {
 /// propagator writes it, and empty outside a trace or without the
 /// `opentelemetry` feature.
 fn trace_carrier() -> BTreeMap<String, String> {
-    #[cfg(feature = "opentelemetry")]
-    {
-        let mut carrier = std::collections::HashMap::new();
-        opentelemetry::global::get_text_map_propagator(|propagator| {
-            propagator.inject_context(&opentelemetry::Context::current(), &mut carrier)
-        });
-        carrier.into_iter().collect()
-    }
-    #[cfg(not(feature = "opentelemetry"))]
-    BTreeMap::new()
+    crate::telemetry::current_carrier()
 }
 
 fn invalid_start_options(message: String) -> Error {

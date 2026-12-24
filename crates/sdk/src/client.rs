@@ -110,6 +110,7 @@ impl Client {
     /// hook's `hook_received`, deduplicated by `resume_id` when the World
     /// deduplicates resumes, and queues its run's orchestrator. See
     /// [`crate::resume::deliver`].
+    #[cfg(feature = "handlers")]
     pub(crate) async fn resume(
         &self,
         hook: &entities::Hook,

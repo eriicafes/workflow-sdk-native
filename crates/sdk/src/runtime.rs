@@ -14,18 +14,20 @@ use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{
     HealthCheckPayload, QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
+    queue_workflow_name,
 };
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Next, ParentNotice, StepCompletion,
-    StepInvocation, StepOutcome,
+    DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Job, Next, ParentNotice,
+    StepCompletion, StepInvocation, StepOutcome, WorkflowYield,
 };
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
 use crate::error::timestamp;
 use crate::registry::Registry;
+use crate::warnings::RunLog;
 use crate::worlds::{BoxFuture, StreamRef, World};
-use crate::{Error, executor, step};
+use crate::{Error, executor, lifecycle, step, telemetry};
 
 /// Executes each message a World's queue delivers, as a queue handler.
 /// [`Registry`] executes it with the workflows and steps it lists on a
@@ -145,12 +147,71 @@ impl BoundExecutor {
     }
 }
 
+/// What a delivery records as it runs: its spans, the run's log it read
+/// and the run ends it wrote.
+struct Watch {
+    trace: telemetry::DeliveryTrace,
+    /// The `workflow.run` span of the workflow the delivery holds.
+    run_span: Mutex<Option<telemetry::RunSpan>>,
+    log: Mutex<RunLog>,
+    ends: Mutex<Vec<lifecycle::RunEnd>>,
+}
+
+impl Watch {
+    /// Records what a World call returned. `created` reports that the call
+    /// appended events.
+    fn observe(&self, created: bool, result: &WorldResult) {
+        self.trace.observe(result);
+        lock(&self.log).observe(result);
+        if created {
+            lifecycle::observe(&mut lock(&self.ends), result);
+        }
+    }
+
+    /// Ends the span of the workflow the delivery holds, with its result
+    /// when it returned or failed.
+    fn end_workflow(&self, result: Option<&WorkflowYield>) {
+        if let Some(span) = lock(&self.run_span).take() {
+            span.end(result, lock(&self.log).count());
+        }
+    }
+}
+
 impl Runtime {
+    /// Runs a delivery, then ends its spans, logs the warnings its run's log
+    /// calls for and hands the run ends it wrote to the lifecycle hooks.
     async fn deliver(
         &self,
         registry: &Registry,
         message: QueuePayload,
         meta: QueueMeta,
+    ) -> DeliveryOutcome {
+        let queue_name = meta.queue_name.clone();
+        let watch = Watch {
+            trace: telemetry::DeliveryTrace::start(&message, &meta),
+            run_span: Mutex::new(None),
+            log: Mutex::default(),
+            ends: Mutex::default(),
+        };
+        let outcome = watch
+            .trace
+            .instrument(self.drive(registry, message, meta, &watch))
+            .await;
+        watch.end_workflow(None);
+        let workflow_name = queue_workflow_name(&queue_name).unwrap_or_default();
+        lock(&watch.log).warn(registry, workflow_name);
+        let ends = std::mem::take(&mut *lock(&watch.ends));
+        lifecycle::dispatch(&self.world, &queue_name, ends);
+        watch.trace.end(&outcome);
+        outcome
+    }
+
+    async fn drive(
+        &self,
+        registry: &Registry,
+        message: QueuePayload,
+        meta: QueueMeta,
+        watch: &Watch,
     ) -> DeliveryOutcome {
         let run_id = message
             .invoke()
@@ -184,11 +245,10 @@ impl Runtime {
             let next = lock(&delivery).next();
             let inputs = match next {
                 Next::Effects { effects } => {
-                    let results =
-                        join_all(effects.into_iter().map(|effect| async move {
-                            (effect.id, self.call(effect.call).await)
-                        }))
-                        .await;
+                    let results = join_all(effects.into_iter().map(|effect| async move {
+                        (effect.id, self.call(watch, effect.call).await)
+                    }))
+                    .await;
                     if results.iter().any(|(_, result)| {
                         matches!(result, Ok(WorldResult::EncryptionKey(Some(_))))
                     }) {
@@ -200,6 +260,14 @@ impl Runtime {
                         .collect()
                 }
                 Next::Activate(activation) => {
+                    if let Some(Job::StartWorkflow { run, .. }) = activation.jobs.first() {
+                        // A fresh replay discards the workflow held before.
+                        watch.end_workflow(None);
+                        *lock(&watch.run_span) = Some(watch.trace.workflow_run(run));
+                    }
+                    if let Some(span) = lock(&watch.run_span).as_mut() {
+                        span.activated(activation.jobs.len());
+                    }
                     let workflow = workflow.get_or_insert_with(|| {
                         executor::Workflow::new(&self.world, &delivery, &encrypted)
                     });
@@ -208,6 +276,9 @@ impl Runtime {
                             message: "the workflow's thread ended".to_owned(),
                         };
                     };
+                    if !matches!(result, WorkflowYield::Blocked) {
+                        watch.end_workflow(Some(&result));
+                    }
                     vec![HostInput::Yield { result }]
                 }
                 Next::AwaitSteps { start, until } => {
@@ -217,6 +288,7 @@ impl Runtime {
                             invocation,
                             &delivery,
                             encrypted.load(Ordering::SeqCst),
+                            &watch.trace,
                             completed_tx.clone(),
                         );
                     }
@@ -278,6 +350,7 @@ impl Runtime {
         invocation: StepInvocation,
         delivery: &Arc<Mutex<Machine>>,
         encrypted: bool,
+        trace: &telemetry::DeliveryTrace,
         completed: mpsc::UnboundedSender<StepCompletion>,
     ) {
         let step_id = invocation.step_id.clone();
@@ -299,16 +372,38 @@ impl Runtime {
         };
         let world = self.world.clone();
         let delivery = delivery.clone();
+        let span = trace.step(&invocation);
         tokio::spawn(async move {
-            let outcome = step::run(entry, invocation, world, delivery, encrypted).await;
+            let outcome = span
+                .instrument(step::run(entry, invocation, world, delivery, encrypted))
+                .await;
+            span.end(&outcome);
             let _ = completed.send(StepCompletion { step_id, outcome });
         });
+    }
+
+    /// Makes a World call of a delivery in its span: the run messages it
+    /// queues carry the delivery's trace context, and the delivery records
+    /// what it returned.
+    async fn call(&self, watch: &Watch, mut call: WorldCall) -> Result<WorldResult, WorldError> {
+        watch.trace.prepare(&mut call);
+        let created = matches!(
+            call,
+            WorldCall::EventsCreate(_) | WorldCall::EventsCreateBatch(_)
+        );
+        let span = watch.trace.call(&call);
+        let result = span.instrument(self.call_world(call)).await;
+        span.end(&result);
+        if let Ok(result) = &result {
+            watch.observe(created, result);
+        }
+        result
     }
 
     /// Makes a World call, skipping a near-due timer this process already
     /// sent, as the Workflow SDK's `sendNearDueTimerOnce` does: the queue
     /// would drop the repeat by its key anyway.
-    async fn call(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
+    async fn call_world(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
         let key = match &call {
             WorldCall::Queue(input) if near_due_key(&input.opts.idempotency_key) => {
                 Some(input.opts.idempotency_key.clone())

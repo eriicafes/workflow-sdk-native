@@ -50,8 +50,9 @@ postgres = [
 ]
 # Conversions for anyhow's errors.
 anyhow = ["dep:anyhow"]
-# Records the current OpenTelemetry context on the runs a process starts,
-# as the global propagator writes it.
+# OpenTelemetry spans and metrics, recorded with the global tracer and
+# meter `workflow` as the Workflow SDK records them, and the trace context
+# carried on each run's messages.
 opentelemetry = ["dep:opentelemetry"]
 
 [dependencies]
@@ -68,7 +69,7 @@ getrandom = "0.3"
 graphile_worker = { version = "0.15", optional = true }
 hkdf = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
-opentelemetry = { version = "0.31", default-features = false, features = ["trace"], optional = true }
+opentelemetry = { version = "0.31", default-features = false, features = ["trace", "metrics", "futures"], optional = true }
 http = { version = "1", optional = true }
 linkme = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
@@ -82,7 +83,9 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["c
 tracing = "0.1"
 
 [dev-dependencies]
-workflow-sdk-rs = { path = ".", features = ["local", "vercel", "server", "remote"] }
+workflow-sdk-rs = { path = ".", features = ["local", "vercel", "server", "remote", "opentelemetry"] }
+opentelemetry = { version = "0.31", default-features = false, features = ["trace", "metrics"] }
+opentelemetry_sdk = { version = "0.31", default-features = false, features = ["trace", "metrics", "testing"] }
 ciborium.workspace = true
 serde_bytes = "0.11"
 hex.workspace = true

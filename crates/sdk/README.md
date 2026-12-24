@@ -275,7 +275,68 @@ Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 | `remote` | A World a World Remote server serves, and the app's flow route. |
 | `client` | Builds that only start workflows: `#[workflow]` keeps each workflow's name and signature, not its code. |
 | `anyhow` | Conversions for anyhow's errors. |
-| `opentelemetry` | Records the current OpenTelemetry context on the runs a process starts, as the global propagator writes it. |
+| `opentelemetry` | OpenTelemetry spans and metrics, as the Workflow SDK records them; see [Telemetry](#telemetry). |
+
+## Lifecycle hooks
+
+`register_lifecycle_hooks` registers handlers of runs finishing, as the
+Workflow SDK's `registerLifecycleHooks` does: `on_run_completed` gets the
+run's workflow name and a `Run` handle, and `on_run_failed` also the error
+the run failed with and its error code, such as `USER_ERROR`. Register them
+at startup, never in workflow or step code.
+
+```rust
+let hooks = workflow::LifecycleHooks::new()
+    .on_run_completed(|params| async move {
+        println!("{} completed", params.run.id());
+    })
+    .on_run_failed(|params| async move {
+        eprintln!("{} failed ({}): {}", params.workflow_name, params.error_code, params.error);
+    });
+let registration = workflow::register_lifecycle_hooks(hooks)?;
+// registration.unregister() removes them.
+```
+
+A hook is called only by the process whose delivery wrote the run's
+`run_completed` or `run_failed`, once per run: a run cancelled or ended
+elsewhere calls none, and a replay or redelivery of a run that has ended
+calls none. Hooks run after the delivery on a task of their own, one after
+the other in registration order; a hook that panics is logged and the next
+one runs. They are not retried, so the run's events remain its record.
+
+## Telemetry
+
+With the `opentelemetry` feature the SDK records spans and metrics with
+the global OpenTelemetry tracer and meter, both named `workflow`, under
+the Workflow SDK's names:
+
+| Span | Covers |
+| --- | --- |
+| `workflow.start <workflow>` | A start of a run. The run records it as the trace it was started in. |
+| `workflow.execute <workflow>` | A delivery: a consumer span with `workflow.run.id`, `workflow.name`, `workflow.delivery.attempt` and the message's `messaging.*` attributes. |
+| `workflow.run <workflow name>` | A workflow a delivery holds, from the activation that starts it until it returns, fails or is discarded, with `workflow.run.status` and `workflow.events.count`. |
+| `step.execute <step>` | A step attempt, with `step.name`, `step.id`, `step.attempt`, `step.status` and the error and retry attributes, around a `step.execute` span of the step's own code. |
+| `world.<namespace>.<method>`, `queue.publish` | Each World call a delivery makes, such as `world.events.create run_completed`; a message it queues is a producer span. |
+| `hook.resume` | A hook resume, with `workflow.hook.token`, `workflow.hook.found` and the hook it reached. |
+
+The histogram `workflow.step.execute.duration` records how long each
+step's code ran, in milliseconds, with `workflow.step.status` `ok` or
+`error`. Step code runs in its span's context, so spans it starts are
+children of the step's.
+
+`WORKFLOW_TRACE_MODE` sets how a delivery relates to the trace its run was
+started in. `linked`, the default, makes each delivery its own trace,
+linked to the run's start; `continuous` makes the start the parent of
+every delivery's span. The messages a delivery queues carry the trace
+context, as the SDK's do.
+
+A delivery also logs the Workflow SDK's warnings about its run's log, with
+`tracing`, once per process: a step the run keeps repeating
+(`WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD`, 100 by default, warned at 1, 5
+and 10 times it), a step that keeps running out of retries
+(`WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD`, 10 by default), and a run
+at 50, 80 and 95% of its event limit. A threshold of 0 turns its warning
+off.
 
 ## On Postgres
 

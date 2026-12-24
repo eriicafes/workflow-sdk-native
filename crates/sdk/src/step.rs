@@ -119,10 +119,14 @@ pub(crate) async fn run(
         pending: Mutex::default(),
         readers: Mutex::default(),
     });
-    let mut returned = STEP
-        .scope(scope.clone(), CatchUnwind((entry.run)(input)))
-        .await
-        .unwrap_or_else(|panic| StepReturn::Err(Error::new(panic)));
+    let code = STEP.scope(scope.clone(), CatchUnwind((entry.run)(input)));
+    let mut returned = crate::telemetry::step_code(code, |returned| match returned {
+        Ok(StepReturn::Ok(_)) => None,
+        Ok(StepReturn::Err(error)) => Some(error.to_string()),
+        Err(panic) => Some(panic.clone()),
+    })
+    .await
+    .unwrap_or_else(|panic| StepReturn::Err(Error::new(panic)));
     for reader in std::mem::take(&mut *lock(&scope.readers)) {
         reader.abort();
     }
