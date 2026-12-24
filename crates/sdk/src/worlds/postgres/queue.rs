@@ -16,6 +16,14 @@
 //! attempt and goes ahead of other work, any other one counts as the next
 //! attempt. A delivery that fails fails its job, which Graphile Worker
 //! retries with its backoff, up to [`MAX_JOB_ATTEMPTS`].
+//!
+//! A lock tick's message is a job keyed `lock-tick:<id>` in place of its
+//! idempotency key, `lock-tick:<id>:<gridMs>`, and in the Graphile queue of
+//! the same name, due at the grid point the key names. Every arm of a tick while its job waits is
+//! that one job, due at the earliest time any of them asked for, so a tick
+//! has at most one job waiting; an arm from the tick's own delivery, whose
+//! job is taken, adds the next. The queue runs one of its jobs at a time,
+//! so two workers never run one tick at once.
 
 use std::fmt;
 use std::sync::Arc;
@@ -27,6 +35,7 @@ use graphile_worker::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use sqlx::PgPool;
 use workflow_native_core::protocol::queue::{
     QueueHandlerResult, QueueInput, QueueMeta, QueuePayload, QueueResult,
 };
@@ -56,6 +65,9 @@ pub const MAX_JOB_ATTEMPTS: i16 = 73;
 
 /// The Graphile priority of a handoff's job: ahead of the default 0.
 const HANDOFF_PRIORITY: i16 = -1;
+
+/// The start of a lock tick's job key and Graphile queue name.
+pub(super) const LOCK_TICK_JOB_PREFIX: &str = "lock-tick:";
 
 /// The spec version from which a run's orchestrator messages are
 /// serialized: a `{ timeoutSeconds: 0 }` is a handoff.
@@ -134,43 +146,74 @@ impl MessageData {
 pub(super) struct NewJob {
     pub(super) data: MessageData,
     pub(super) delay_seconds: Option<f64>,
+    /// When the job is due, in epoch milliseconds, in place of its delay.
+    pub(super) run_at_ms: Option<i64>,
     pub(super) job_key: String,
     pub(super) mode: JobKeyMode,
     pub(super) priority: Option<i16>,
     pub(super) max_attempts: i16,
+    /// The Graphile queue the job runs in, one job at a time.
+    pub(super) queue_name: Option<String>,
+    /// Moves a waiting job of the same key to the job's due time when it is
+    /// earlier.
+    pub(super) earliest: bool,
 }
 
 /// The queue's side of the database: adding jobs.
 #[derive(Clone)]
 pub(super) struct Jobs {
     pub(super) utils: Arc<WorkerUtils>,
+    pub(super) pool: PgPool,
+    /// The schema of Graphile Worker's tables.
+    pub(super) graphile_schema: String,
 }
 
 impl Jobs {
     /// Adds a job.
     pub(super) async fn add(&self, job: NewJob) -> Result<(), String> {
-        let run_at = job
-            .delay_seconds
-            .filter(|delay| *delay > 0.0 && delay.is_finite())
-            .map(|delay| {
-                time::OffsetDateTime::now_utc()
-                    + time::Duration::milliseconds((delay * 1000.0).ceil() as i64)
-            });
+        let run_at = match job.run_at_ms {
+            Some(ms) => {
+                time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()
+            }
+            None => job
+                .delay_seconds
+                .filter(|delay| *delay > 0.0 && delay.is_finite())
+                .map(|delay| {
+                    time::OffsetDateTime::now_utc()
+                        + time::Duration::milliseconds((delay * 1000.0).ceil() as i64)
+                }),
+        };
         let spec = JobSpec {
-            queue_name: None,
+            queue_name: job.queue_name,
             run_at,
             max_attempts: Some(job.max_attempts),
-            job_key: Some(job.job_key),
+            job_key: Some(job.job_key.clone()),
             job_key_mode: Some(job.mode),
             priority: job.priority,
             flags: None,
         };
         let payload = serde_json::to_value(&job.data).map_err(|error| error.to_string())?;
-        self.utils
+        let added = self
+            .utils
             .add_raw_job(FLOWS_TASK, payload, spec)
             .await
-            .map(|_| ())
-            .map_err(|error| format!("adding a Graphile Worker job: {error}"))
+            .map_err(|error| format!("adding a Graphile Worker job: {error}"))?;
+        if job.earliest {
+            // `preserve_run_at` kept the waiting job's due time: take this
+            // job's when it is earlier. The job is the waiting one only while
+            // no worker has taken it.
+            let run_at = run_at.unwrap_or_else(time::OffsetDateTime::now_utc);
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {}._private_jobs SET run_at = $1 WHERE id = $2 AND locked_at IS NULL AND run_at > $1",
+                super::schema::ident(&self.graphile_schema)
+            )))
+            .bind(run_at)
+            .bind(*added.id())
+            .execute(&self.pool)
+            .await
+            .map_err(|error| format!("moving a lock tick's job: {error}"))?;
+        }
+        Ok(())
     }
 
     /// Queues a message, as world-postgres's `queue`. `job_key` replaces
@@ -195,7 +238,23 @@ impl Jobs {
         let data = STANDARD.encode(serde_json::to_vec(&json).unwrap_or_default());
         let message_id = format!("msg_{}", crate::client::ulid());
         let idempotency_key = Some(opts.idempotency_key).filter(|key| !key.is_empty());
-        let mode = if idempotency_key.is_some()
+        let tick = match &message {
+            QueuePayload::LockTick(tick) => Some(format!("{LOCK_TICK_JOB_PREFIX}{}", tick.id)),
+            _ => None,
+        };
+        // The grid point a tick's arm names.
+        let run_at_ms = tick.as_ref().and_then(|key| {
+            idempotency_key
+                .as_deref()?
+                .strip_prefix(key.as_str())?
+                .strip_prefix(':')?
+                .parse::<i64>()
+                .ok()
+        });
+        let job_key = job_key.or_else(|| tick.clone());
+        let mode = if tick.is_some() {
+            JobKeyMode::PreserveRunAt
+        } else if idempotency_key.is_some()
             && (is_single_orchestrator(&message) || is_step(&message))
         {
             JobKeyMode::UnsafeDedupe
@@ -219,10 +278,13 @@ impl Jobs {
                 ..MessageData::default()
             },
             delay_seconds: opts.delay_seconds,
+            run_at_ms,
             job_key: key,
             mode,
             priority: None,
             max_attempts: MAX_JOB_ATTEMPTS,
+            earliest: tick.is_some(),
+            queue_name: tick,
         })
         .await
         .map_err(workflow_native_core::rules::errors::internal)?;
@@ -311,6 +373,7 @@ async fn deliver(delivery: &Delivery, data: MessageData, attempts: u32) -> Resul
             let handoff = seconds == 0.0 && is_single_orchestrator(&message);
             let counted = !handoff && is_single_orchestrator(&message);
             let job_key = data.follow_up_key();
+            let queue_name = matches!(message, QueuePayload::LockTick(_)).then(|| job_key.clone());
             delivery
                 .jobs
                 .add(NewJob {
@@ -327,10 +390,13 @@ async fn deliver(delivery: &Delivery, data: MessageData, attempts: u32) -> Resul
                         ..data
                     },
                     delay_seconds: Some(seconds),
+                    run_at_ms: None,
                     job_key,
                     mode: JobKeyMode::PreserveRunAt,
                     priority: handoff.then_some(HANDOFF_PRIORITY),
                     max_attempts: MAX_JOB_ATTEMPTS,
+                    queue_name,
+                    earliest: false,
                 })
                 .await
         }

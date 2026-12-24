@@ -513,16 +513,32 @@ result's run, step and hook leave out, since its records are read without
 them. A deadlock, serialization failure or unique violation decides the
 call again. Disposals and resumes are its `hook_disposed` and
 `hook_received` events; a start hook rejection is a
-`workflow_start_hook_admissions` row. It runs no lock ticks and sets only
-`metadataRetentionMs` of the optional limits: its retention sweep deletes
+`workflow_start_hook_admissions` row. It runs lock ticks as go-workflow's
+Postgres World does: a lock call that asks for them (`lockTicks`) and
+leaves calls of its run's deployment waiting on its key names the tick
+`lk:` and the hex of the first 20 bytes of the SHA-256 of the scope, the
+deployment and the key, records it in `workflow_lock_ticks`, which answers
+`LockTick`, and returns it due at the rules' `next_tick_at`, on its result
+or on a `too_early` refusal. `locks.tick` decides again at once while the
+decision wrote and names its next tick at now, so a tick past
+`maxRunEndRecords` closes everything in one call. Each tick's arm is one
+Graphile job, keyed `lock-tick:<id>` in a Graphile queue of the same name,
+due at the earliest grid point any arm named. `maxLockWaiters`,
+`maxLockConcurrency` and `maxRunEndRecords` are set from its `Config`,
+unset by default as in world-postgres, and `metadataRetentionMs` from its
+retention. It sets no `dataRetentionMs`: its retention sweep deletes
 the data of runs that ended `dataRetention` ago with `runs.deleteData`,
 then calls `runs.expire` for runs due by `metadataRetentionMs` or a hook's
-token retention. `deleteRun` leaves the run's ID in
+token retention, and stamps a run's `expiredAt` only when it deletes the
+run's data, as world-postgres's sweep does. `deleteRun` leaves the run's ID in
 `workflow_swept_runs`, and a later call to that run is refused as
 world-postgres refuses it: `run_expired` for a `run_started`, a
 `hook_received` and a `step_started` that does not create its step, a
-conflict otherwise. Vercel's World has no rules of its own: its server
-decides.
+conflict otherwise. It answers `runs.getEncryptionKey` with
+world-postgres's run keys: HKDF-SHA256 of the root key of the newest
+configured entry whose time is at or before the time of the run ID's ULID,
+with a zero salt and the info `workflow-postgres|<runId>`. Vercel's World
+has no rules of its own: its server decides.
 
 ## Conformance
 

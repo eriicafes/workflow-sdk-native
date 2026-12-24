@@ -145,11 +145,44 @@ world.close().await;
 | `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS` | | How long an ended run's data is kept. |
 | `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS` | | How long an ended run is kept. |
 | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
+| `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | | Root keys encrypting runs' payloads, as world-postgres reads them; read when the World opens unless `Config::encryption_keys` is set. |
 
 With a retention set, Graphile Worker's cron sweeps every 5 minutes; a
-run the sweep deleted refuses later writes as an ended run does. The World
-has no per-deployment tasks or job prefixes, no invoke mode, no run
-delivery leases, no encryption and no analytics. See
+run the sweep deleted refuses later writes as an ended run does.
+
+The World runs lock ticks: a lock call that waits arms its key's tick,
+which hands on slots whose lease ran out or whose run ended, instead of
+waiting for the call's own retry. A tick waits as one Graphile job, keyed
+`lock-tick:<id>` in its own Graphile queue, so it never piles up or runs
+twice at once. `Config::max_lock_waiters`, `max_lock_concurrency` and
+`max_run_end_records` set the World rules' limits of those names, unset by
+default as in world-postgres.
+
+Runs are encrypted when keys are configured, with world-postgres's keys:
+`Config::encryption_keys` or `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` holds a
+JSON list of `{"id", "from", "key"}` entries (`from` an ISO 8601 time or
+epoch milliseconds, `key` 32 bytes in base64 or `null`), and each run uses
+the newest entry from before its ID's ULID time, through HKDF-SHA256 with
+the info `workflow-postgres|<runId>`. A run created before the oldest
+entry, or under a `null` key, is stored unencrypted.
+`Config::get_encryption_key_for_run` resolves keys some other way; it
+can't be combined with a key list.
+
+```rust
+use workflow::worlds::postgres::{Config, EncryptionKeyEntry, KeyFrom, RootKey};
+
+let config = Config {
+    encryption_keys: Some(vec![EncryptionKeyEntry {
+        id: "2027-01".into(),
+        from: KeyFrom::Time("2027-01-01T00:00:00Z".into()),
+        key: Some(RootKey::Base64(root_key_base64)),
+    }]),
+    ..Config::from_env()?
+};
+```
+
+The World has no per-deployment tasks or job prefixes, no invoke mode, no
+run delivery leases and no analytics. See
 [`examples/postgres.rs`](examples/postgres.rs).
 
 ## On Vercel

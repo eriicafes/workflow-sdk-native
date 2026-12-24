@@ -14,6 +14,9 @@
 //!   whatever its correlation ID, which that index would refuse. It has an
 //!   index on `(run_id, correlation_id, id)` for the reads of a run's events
 //!   by correlation ID.
+//! - `workflow_lock_ticks` names the lock key and deployment each lock
+//!   tick the World named serves, which world-postgres, running no lock
+//!   ticks, lacks.
 //! - `workflow_schema_migrations` records which of [`MIGRATIONS`] are
 //!   applied, where world-postgres's Drizzle migrator keeps its own journal.
 //!
@@ -110,6 +113,13 @@ CREATE TABLE workflow.workflow_lock_calls (
 	fencing_token bigint,
 	closed_at_ms bigint,
 	PRIMARY KEY (run_id, correlation_id)
+);
+
+CREATE TABLE workflow.workflow_lock_ticks (
+	id varchar PRIMARY KEY,
+	scope varchar NOT NULL,
+	key varchar NOT NULL,
+	deployment_id varchar NOT NULL
 );
 
 CREATE TABLE workflow.workflow_start_hook_admissions (

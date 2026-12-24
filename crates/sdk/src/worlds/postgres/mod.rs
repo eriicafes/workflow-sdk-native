@@ -20,6 +20,19 @@
 //! data, then the records, of runs that ended longer ago than that. A run
 //! the sweep deleted refuses its late writes as an ended run does.
 //!
+//! The World runs lock ticks, which world-postgres doesn't: a lock call
+//! that waits is answered with the tick that serves its key's queue for its
+//! deployment, which the runtime arms as a job of [`FLOWS_TASK`] on the
+//! lock tick queue. Each tick is one Graphile job, keyed `lock-tick:<id>`
+//! in its own Graphile queue, so a tick has at most one job waiting, due
+//! at the earliest time any arm asked for, and two workers never run it at
+//! once. Its delivery runs `locks.tick` through the World rules, wakes the
+//! runs it handed slots to, and arms the next tick while calls wait.
+//!
+//! With [`Config::encryption_keys`] (or `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`)
+//! or [`Config::get_encryption_key_for_run`], runs are encrypted with keys
+//! resolved as world-postgres resolves them: see [`EncryptionKeyEntry`].
+//!
 //! ```ignore
 //! let world = workflow::worlds::postgres::PostgresWorld::open_default(
 //!     workflow::Registry::registered(),
@@ -36,11 +49,11 @@
 //! tasks at compile time; its invoke mode and executor lane; its run
 //! delivery leases, which serialize a spec 9 run's orchestrator
 //! deliveries, since the Rust SDK's runtime relies on the in-band fence as
-//! the Local World does; payload encryption; HTTP delivery to a flow route;
-//! and analytics.
+//! the Local World does; HTTP delivery to a flow route; and analytics.
 
 mod client;
 mod codec;
+mod keys;
 mod queue;
 mod retention;
 mod rules;
@@ -59,6 +72,7 @@ use sqlx::postgres::PgPoolOptions;
 use workflow_native_core::protocol::SPEC_VERSION_LOCKS;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
 use workflow_native_core::protocol::entities::Hook;
+use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WORKFLOW_QUEUE_PREFIX, WorkflowInvokePayload,
     workflow_queue_name,
@@ -67,11 +81,16 @@ use workflow_native_core::protocol::rules::{RulesCall, RulesLimits};
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::Active;
 use workflow_native_core::protocol::world::{
-    Capabilities, EventsGetInput, Features, RunsGetInput, StreamsWriteMultiInput, WorldCall,
-    WorldError, WorldErrorCode, WorldResult,
+    Capabilities, EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput,
+    StreamsWriteMultiInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use workflow_native_core::rules::errors;
 
+use self::keys::Keys;
+pub use self::keys::{
+    ENCRYPTION_KEYS_ENV, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, KeyList, RootKey,
+    derive_run_key, parse_encryption_keys_env,
+};
 use self::queue::{Delivery, FlowsJob, Jobs, RetentionSweepJob};
 pub use self::queue::{FLOWS_TASK, MAX_JOB_ATTEMPTS, RETENTION_SWEEP_TASK};
 use self::retention::Retention;
@@ -142,6 +161,32 @@ pub struct Config {
     pub max_events: u32,
     /// The longest a hook's token is kept past its run, in days.
     pub hook_retention_limit_days: f64,
+    /// The most calls that may wait on one lock key; a call that would wait
+    /// beyond it fails with `lock_failed` reason `waitlist_full`. `None`
+    /// allows the Workflow SDK's 100,000, as world-postgres does.
+    pub max_lock_waiters: Option<u64>,
+    /// The most concurrency a lock call may ask for; a call asking for more
+    /// fails with `lock_failed` reason `concurrency_too_high`. `None` sets
+    /// no maximum, as world-postgres does.
+    pub max_lock_concurrency: Option<u64>,
+    /// The most lock calls closed, lock key states, hooks and tokens one
+    /// transaction releases when a run ends, or a lock tick closes; the
+    /// World releases the rest in transactions of their own right after.
+    /// `None` releases everything in the run's end, as world-postgres does.
+    pub max_run_end_records: Option<u32>,
+    /// Root keys for the encryption of runs' payloads, each from the time
+    /// it applies. `None` falls back to `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`
+    /// when the World opens, as world-postgres's `encryptionKeys` does; with
+    /// neither, and no
+    /// [`get_encryption_key_for_run`](Self::get_encryption_key_for_run),
+    /// runs are stored unencrypted. Can't be combined with
+    /// `get_encryption_key_for_run`.
+    pub encryption_keys: Option<Vec<EncryptionKeyEntry>>,
+    /// Resolves each run's key, for key schemes
+    /// [`encryption_keys`](Self::encryption_keys) doesn't cover. Can't be
+    /// combined with `encryption_keys` or
+    /// `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`.
+    pub get_encryption_key_for_run: Option<EncryptionKeyFn>,
 }
 
 impl Default for Config {
@@ -161,6 +206,11 @@ impl Default for Config {
             spec_version: SPEC_VERSION_LOCKS,
             max_events: DEFAULT_MAX_EVENTS,
             hook_retention_limit_days: DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
+            max_lock_waiters: None,
+            max_lock_concurrency: None,
+            max_run_end_records: None,
+            encryption_keys: None,
+            get_encryption_key_for_run: None,
         }
     }
 }
@@ -177,6 +227,8 @@ impl Config {
     /// `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, `WORKFLOW_SPEC_VERSION`
     /// and `WORKFLOW_MAX_EVENTS`. A retention that is not a positive number
     /// of days is an error, as in world-postgres.
+    /// `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` is read when the World opens,
+    /// unless [`Config::encryption_keys`] is set.
     pub fn from_env() -> Result<Self, Error> {
         let var = |name: &str| {
             std::env::var(name)
@@ -245,12 +297,18 @@ pub(crate) struct Storage {
     db: Db,
     notifications: streams::Notifications,
     retention: Retention,
+    keys: Keys,
 }
 
 impl Storage {
     /// Connects to the database `config` names and migrates the World's
     /// tables.
     async fn connect(config: &Config) -> Result<Self, Error> {
+        // Before anything connects, so a bad key list fails fast.
+        let keys = Keys::configure(
+            config.encryption_keys.as_deref(),
+            config.get_encryption_key_for_run.as_ref(),
+        )?;
         let pool = match &config.pool {
             Some(pool) => pool.clone(),
             None => PgPoolOptions::new()
@@ -275,14 +333,19 @@ impl Storage {
                 limits: RulesLimits {
                     max_events: config.max_events,
                     hook_retention_days: config.hook_retention_limit_days,
-                    max_lock_waiters: None,
-                    max_lock_concurrency: None,
-                    max_run_end_records: None,
+                    max_lock_waiters: config.max_lock_waiters,
+                    max_lock_concurrency: config.max_lock_concurrency,
+                    max_run_end_records: config.max_run_end_records,
+                    // The sweep deletes the data of runs that ended
+                    // `dataRetention` ago and stamps their `expired_at`
+                    // then, as world-postgres's does, so a run's end
+                    // leaves its `expired_at` unset.
                     data_retention_ms: None,
                     metadata_retention_ms: retention.metadata_ms,
                 },
             },
             retention,
+            keys,
         })
     }
 
@@ -311,6 +374,20 @@ impl Storage {
                     .create(now, RulesCall::EventsCreateBatch(input))
                     .await
             }
+            WorldCall::LocksTick(params) => {
+                self.db.tick(now, params).await.map(WorldResult::LockTick)
+            }
+            WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
+                run_id,
+                deployment_id,
+            }) => match self.keys.run_key(&run_id.0, &deployment_id).await {
+                Ok(key) => Ok(WorldResult::EncryptionKey(
+                    key.map(|key| Payload::from(key.to_vec())),
+                )),
+                Err(error) => Err(errors::internal(format!(
+                    "world-postgres: resolving the encryption key of run {run_id}: {error}"
+                ))),
+            },
             WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
                 run_id,
                 name,
@@ -439,6 +516,8 @@ impl PostgresWorld {
         })?;
         let jobs = Jobs {
             utils: Arc::new(utils),
+            pool: pool.clone(),
+            graphile_schema: config.graphile_schema.clone(),
         };
         let world = PostgresWorld {
             inner: Arc::new(Inner {
@@ -450,6 +529,7 @@ impl PostgresWorld {
                     batch_outcome_barrier: true,
                     rate_limits: true,
                     locks: true,
+                    lock_ticks: true,
                     hook_resume_dedup: true,
                     hook_force_claim: true,
                     ..Capabilities::default()
@@ -587,7 +667,6 @@ impl PostgresWorld {
                     }
                     Ok(WorldResult::QueuedBatch(results))
                 }
-                WorldCall::RunsGetEncryptionKey(_) => Ok(WorldResult::EncryptionKey(None)),
                 call => self.inner.storage.call(now(), call).await,
             }
         })
