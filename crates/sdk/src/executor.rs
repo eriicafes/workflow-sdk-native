@@ -106,6 +106,16 @@ impl Workflow {
             reply,
         };
         self.requests.as_ref()?.send(request).ok()?;
+        // A paused Tokio clock advances once every task waits, and would
+        // while the workflow's thread runs: waiting on a blocking task
+        // holds it back, as Tokio holds it while one runs.
+        #[cfg(feature = "testing")]
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return tokio::task::spawn_blocking(move || answer.blocking_recv().ok())
+                .await
+                .ok()
+                .flatten();
+        }
         answer.await.ok()
     }
 }

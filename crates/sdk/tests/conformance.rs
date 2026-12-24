@@ -1,0 +1,194 @@
+//! The World conformance suite, `workflow::worlds::conformance`, played
+//! against the Local World and, when `DATABASE_URL` names a database, the
+//! Postgres World, as a third-party World's tests play it.
+
+#![cfg(all(feature = "conformance", feature = "local", not(feature = "client")))]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use workflow::worlds::conformance::{Divergences, Vectors, world_vectors};
+use workflow::worlds::local::{Config, LocalWorld};
+use workflow::worlds::{BoxFuture, Executor, QueueHandlerResult, QueueMeta, QueuePayload, Runtime};
+
+/// Acknowledges every delivery: the vectors' queue calls only queue.
+struct Ack;
+
+impl Executor for Ack {
+    fn execute<'a>(
+        &'a self,
+        _: &'a Runtime,
+        _: QueuePayload,
+        _: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, workflow::Error>> {
+        Box::pin(std::future::ready(Ok(QueueHandlerResult::default())))
+    }
+}
+
+fn vectors() -> Vectors {
+    Vectors::locate()
+        .unwrap()
+        .expect("this checkout's spec/vectors")
+}
+
+/// The calls the Local World answers otherwise than the vectors' reference
+/// (world-sim for `spec/vectors/world`, world-local for
+/// `spec/vectors/world-local`), and why.
+fn local_divergences() -> Divergences {
+    Divergences::new()
+        .call(
+            "calls the reference World does not serve",
+            0,
+            "the World answers runs.getEncryptionKey with no key, its runs' data not being encrypted",
+        )
+        .call(
+            "world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served",
+            4,
+            "the World serves no locks namespace, so it refuses locks.tick with the `unsupported` sentinel",
+        )
+        .call(
+            "a log is read a page at a time",
+            10,
+            "world-local answers an event that does not exist with not_found, where world-sim answers internal",
+        )
+        .call(
+            "an in-band write is stamped with its occurredAt",
+            1,
+            "world-local sets the run's lifecycle times from the write's occurredAt",
+        )
+        .call(
+            "calls on a run that does not exist",
+            1,
+            "world-local refuses a run_started of a run that does not exist",
+        )
+        .call(
+            "a hook is created, receives and is disposed",
+            4,
+            "world-local answers a hook_received without its hook",
+        )
+        .call(
+            "a hook whose token another run holds records hook_conflict",
+            5,
+            "world-local answers a hook_conflict without the run",
+        )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_local_world_conforms() {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = std::env::temp_dir().join(format!("world-conformance-{}", std::process::id()));
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let played = world_vectors(&vectors(), &local_divergences(), |clock| {
+        let dir = root.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        dirs.push(dir.clone());
+        let config = Config {
+            clock,
+            // The vectors' runs are single-orchestrator runs.
+            spec_version: 9,
+            recover_active_runs: false,
+            ..Config::new(dir)
+        };
+        std::future::ready(LocalWorld::open_with(config, Ack).unwrap())
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(&root);
+    let played = played.unwrap();
+    assert_eq!(played, dirs.len());
+    assert!(played > 40, "{played}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_world_that_answers_otherwise_fails() {
+    // A divergence the Local World does not have, and a vector that does
+    // not exist, both fail the suite.
+    let divergences = local_divergences()
+        .call(
+            "calls on a run that does not exist",
+            0,
+            "listed though the World answers it",
+        )
+        .call("no such vector", 0, "a typo");
+    let root = std::env::temp_dir().join(format!("world-conformance-fail-{}", std::process::id()));
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let failures = world_vectors(&vectors(), &divergences, |clock| {
+        let dir = root.join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+        let config = Config {
+            clock,
+            spec_version: 9,
+            recover_active_runs: false,
+            ..Config::new(dir)
+        };
+        std::future::ready(LocalWorld::open_with(config, Ack).unwrap())
+    })
+    .await
+    .unwrap_err();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(failures.messages.len(), 2, "{failures}");
+    assert!(
+        failures.messages[0].contains("is listed as diverging"),
+        "{failures}"
+    );
+    assert!(
+        failures.messages[1].contains("\"no such vector\""),
+        "{failures}"
+    );
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_postgres_world_conforms() {
+    use std::sync::{Arc, Mutex};
+
+    use workflow::worlds::postgres::{Config, PostgresWorld};
+
+    let Some(url) = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+    else {
+        eprintln!("DATABASE_URL is not set: skipping the Postgres World's conformance");
+        return;
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let schemas = Arc::new(Mutex::new(Vec::new()));
+    let divergences = local_divergences().call(
+        "world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served",
+        4,
+        "the World runs lock ticks, and refuses a tick it did not name",
+    );
+    let played = world_vectors(&vectors(), &divergences, |clock| {
+        let id = format!(
+            "{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let config = Config {
+            connection_string: url.clone(),
+            max_pool_size: 4,
+            schema: format!("wc_{id}"),
+            graphile_schema: format!("wcg_{id}"),
+            skip_workers: true,
+            // The vectors' runs are single-orchestrator runs.
+            spec_version: 9,
+            clock,
+            ..Config::default()
+        };
+        schemas
+            .lock()
+            .unwrap()
+            .extend([config.schema.clone(), config.graphile_schema.clone()]);
+        async move { PostgresWorld::open(config, Ack).await.unwrap() }
+    })
+    .await;
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let dropped: Vec<String> = schemas.lock().unwrap().drain(..).collect();
+    for schema in dropped {
+        let sql = format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    pool.close().await;
+    assert!(played.unwrap() > 40);
+}

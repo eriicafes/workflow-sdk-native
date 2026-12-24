@@ -118,7 +118,10 @@
 //! [`worlds::vercel::VercelWorld`], which runs workflows on Vercel. The `server`
 //! feature adds [`server`], which serves any World over World Remote, and
 //! the `remote` feature [`worlds::remote::RemoteWorld`], a World such a server
-//! serves.
+//! serves. The `testing` feature adds `workflow::testing`, which tests
+//! workflows end to end on a temporary Local World and makes the SDK's time
+//! follow a paused Tokio clock, and the `conformance` feature the World
+//! conformance suite, `workflow::worlds::conformance`.
 //!
 //! # Client builds
 //!
@@ -130,6 +133,8 @@
 pub mod devalue;
 pub mod future;
 pub mod step;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod worlds;
 
 mod api;
@@ -137,6 +142,7 @@ mod builtin_steps;
 mod cancel;
 mod children;
 mod client;
+mod clock;
 mod define_hook;
 mod error;
 mod executor;

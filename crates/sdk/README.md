@@ -364,6 +364,84 @@ abort signal it took. A run's own cancellation never reaches workflow code:
 the World refuses the cancelled run's writes and the delivery drops the
 workflow.
 
+## Testing
+
+The `testing` feature adds `workflow::testing`, the Rust counterpart of the
+Workflow SDK's `@workflow/vitest`. A `TestWorld` is a Local World in a
+temporary directory with a `Client` of it, which it dereferences to: every
+delivery runs in the test's process, and the directory is removed once the
+World is dropped. Start a run and await it as in production:
+
+```rust
+use workflow::testing::{TestWorld, wait_for_hook, wait_for_sleep};
+use workflow::StopSleepOptions;
+
+#[tokio::test]
+async fn places_an_order() {
+    let world = TestWorld::new(); // every workflow and step in the binary
+    let run = world.start(place_order, ("order_1".into(), 100)).await.unwrap();
+    assert_eq!(run.result().await.unwrap(), "charged");
+}
+
+#[tokio::test]
+async fn an_approved_order_ships() {
+    let world = TestWorld::new();
+    let run = world.start(review_order, "42".into()).await.unwrap();
+
+    // Wait until the run is parked on its hook, then resume it.
+    let hook = wait_for_hook(&run).await.unwrap();
+    world.resume_hook(&hook.token, &Approval { approved: true }).await.unwrap();
+
+    // Wake its sleep early instead of waiting it out.
+    let sleep = wait_for_sleep(&run).await.unwrap();
+    run.wake_up_with(StopSleepOptions { correlation_ids: vec![sleep], ..Default::default() })
+        .await
+        .unwrap();
+    assert!(run.result().await.unwrap());
+}
+```
+
+| Helper | What it does |
+| --- | --- |
+| `TestWorld::new`, `with_executor`, `from_world` | A temporary Local World executing the binary's workflows and steps, an executor's, or the helpers of a Local World opened with a `Config` of its own. |
+| `TestWorld::run(workflow, args)` | Starts a run and waits for its result. |
+| `wait_for_sleep(&run)` | Waits until the run has a pending sleep and returns its correlation ID, skipping a sleep a `wake_up` is already completing, as `waitForSleep` does. |
+| `wait_for_hook(&run)`, `wait_for_hook_with` | Waits until the run has a hook that hasn't received a payload and returns it, optionally the one with a token or other than a hook seen before, as `waitForHook` does. |
+| `TestWorld::resume_webhook(token, request)` | Sends a webhook an `http::Request` in process and returns its response. |
+| `events(&run)` | The run's event log, oldest first, with its data. |
+
+The wait helpers give up after 30 seconds, reading the run every 100 ms;
+`WaitOptions` changes both. Steps are plain async functions: test them by
+calling them.
+
+With the feature on, the SDK's time follows Tokio's clock, as go-workflow's
+tests run on `testing/synctest`'s. On a runtime whose time is paused, a
+sleep, a retry delay or a timeout of any length ends as soon as everything
+else waits, and `workflow::now()` in steps and in the test reads the same
+virtual time:
+
+```rust
+#[tokio::test(start_paused = true)]
+async fn bills_a_month_apart() {
+    let world = TestWorld::new();
+    let run = world.start(monthly, "c_1".into()).await.unwrap();
+    // Returns at once: the paused clock moves to the run's timer.
+    tokio::time::sleep(Duration::from_secs(30 * 86_400 + 60)).await;
+    assert_eq!(run.result().await.unwrap(), 2);
+}
+```
+
+A call that waits on the World, such as `run.result()`, checks every
+100 ms for another process's writes, so while it waits the paused clock
+moves in 100 ms steps: sleep the test past a long sleep before waiting on
+the run. The paused clock covers the Local World; a World reached over the
+network lets it run ahead while it waits for answers.
+
+The Local and Postgres Worlds decide their calls (the time an event is
+recorded at, when a lease runs out) by `Config::clock`, a
+`workflow::worlds::Clock`: the system time unless a test sets another with
+`Clock::from_fn`, as go-workflow's `Config.Now`.
+
 ## Limits
 
 Each delivery reads its execution limits from the environment, as the
@@ -388,6 +466,8 @@ Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 | `server` | Serves any World over World Remote on axum, and each World's `http` routes. |
 | `remote` | A World a World Remote server serves, and the app's flow route. |
 | `client` | Builds that only start workflows: `#[workflow]` keeps each workflow's name and signature, not its code. |
+| `testing` | `workflow::testing`, the helpers for testing workflows on a temporary Local World, and the SDK's time following a paused Tokio clock; see [Testing](#testing). |
+| `conformance` | `workflow::worlds::conformance`, the World conformance suite; see [Writing a World](#writing-a-world). |
 | `anyhow` | Conversions for anyhow's errors. |
 | `opentelemetry` | OpenTelemetry spans and metrics, as the Workflow SDK records them; see [Telemetry](#telemetry). |
 
@@ -703,6 +783,39 @@ Vercel Queues does under the run's concurrency key and the Local and
 Postgres Worlds do with a gate per run; step messages run beside them. The
 in-band fence refuses a second delivery's writes, but can't stop it from
 running again an inline step the first delivery still runs.
+
+The `conformance` feature adds the World conformance suite,
+`workflow::worlds::conformance`, as go-workflow's
+`workflowtest.WorldVectors`. It plays the World vectors of this
+repository's `spec/vectors` against a new World per vector, made with a
+`Clock` that reads each call's time, and compares each answer with the
+reference World's. A World crate runs it from its own tests:
+
+```rust
+use workflow::worlds::conformance::{Divergences, Vectors, world_vectors};
+
+#[tokio::test]
+async fn my_world_conforms() {
+    // `WORLD_VECTORS`, or the `spec/vectors` of a workflow-sdk-native
+    // checkout holding or beside the working directory.
+    let Some(vectors) = Vectors::locate().unwrap() else { return };
+    let divergences = Divergences::new().call(
+        "calls the reference World does not serve",
+        0,
+        "the World answers runs.getEncryptionKey with no key",
+    );
+    world_vectors(&vectors, &divergences, |clock| async move {
+        MyWorld::connect(MyConfig { clock, ..MyConfig::default() }).await
+    })
+    .await
+    .unwrap();
+}
+```
+
+`Divergences` lists the calls a World answers otherwise, with why; a
+listed call that answers as the vector does fails the suite, so the list
+stays current. The Local and Postgres Worlds run the suite in
+`tests/conformance.rs`.
 
 ## World Remote
 

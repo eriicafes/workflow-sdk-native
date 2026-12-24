@@ -25,6 +25,9 @@
 //!   message is dropped after [`MAX_DELIVERIES`] deliveries.
 //! - **Close.** [`MemoryQueue::close`] stops every delivery that has not
 //!   started and waits for those running.
+//! - **Time.** Due times are the system time and delays are Tokio timers,
+//!   which a paused Tokio clock advances with the `testing` feature
+//!   ([`crate::clock`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};

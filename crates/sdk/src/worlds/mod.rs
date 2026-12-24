@@ -18,6 +18,8 @@
 //! SDK's Postgres World), [`vercel`] (Vercel's World) and [`remote`] (a
 //! World a World Remote server serves).
 
+#[cfg(feature = "conformance")]
+pub mod conformance;
 #[cfg(feature = "local")]
 pub mod local;
 #[cfg(feature = "postgres")]
@@ -103,6 +105,7 @@ pub use self::streams::{
     StreamWriteSession, Streams, StreamsCreateWriteSessionInput, create_write_session,
 };
 pub use self::world::{Events, Hooks, Runs, Steps, World};
+pub use crate::clock::Clock;
 pub use crate::runtime::{BoundExecutor, Executor, Runtime};
 
 /// A boxed future a [`World`] returns.

@@ -49,6 +49,12 @@ postgres = [
     "dep:hkdf",
     "handlers",
 ]
+# Helpers for testing workflows on a Local World in a temporary directory
+# (`workflow::testing`), and the SDK's time following a paused Tokio clock.
+testing = ["local", "tokio/test-util"]
+# The World conformance suite (`workflow::worlds::conformance`), which a
+# World's own tests run.
+conformance = ["handlers"]
 # Conversions for anyhow's errors.
 anyhow = ["dep:anyhow"]
 # OpenTelemetry spans and metrics, recorded with the global tracer and
@@ -85,7 +91,7 @@ tokio-tungstenite = { version = "0.29", default-features = false, features = ["c
 tracing = "0.1"
 
 [dev-dependencies]
-workflow-sdk-rs = { path = ".", features = ["local", "vercel", "server", "remote", "opentelemetry"] }
+workflow-sdk-rs = { path = ".", features = ["local", "vercel", "server", "remote", "opentelemetry", "testing", "conformance"] }
 opentelemetry = { version = "0.31", default-features = false, features = ["trace", "metrics"] }
 opentelemetry_sdk = { version = "0.31", default-features = false, features = ["trace", "metrics", "testing"] }
 ciborium.workspace = true
@@ -122,7 +128,7 @@ name = "remote"
 required-features = ["server", "remote", "local"]
 
 [package.metadata.docs.rs]
-features = ["local", "vercel", "remote", "postgres"]
+features = ["local", "vercel", "remote", "postgres", "testing", "conformance"]
 
 [lints]
 workspace = true
