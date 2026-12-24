@@ -35,21 +35,21 @@ export type Active = {
  */
 export type AnalyticsAttributeKey = {
   /**
-   * When the first of them was created.
-   */
-  firstSeenAt: Timestamp;
-  /**
    * The key.
    */
   key: string;
   /**
-   * When the last of them changed.
-   */
-  lastSeenAt: Timestamp;
-  /**
    * The runs that carry it.
    */
   runCount: number;
+  /**
+   * When the first of them was created.
+   */
+  firstSeenAt: Timestamp;
+  /**
+   * When the last of them changed.
+   */
+  lastSeenAt: Timestamp;
 };
 
 /**
@@ -57,14 +57,14 @@ export type AnalyticsAttributeKey = {
  */
 export type AnalyticsAttributeKeyList = {
   /**
+   * The items.
+   */
+  data: AnalyticsAttributeKey[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: AnalyticsAttributeKey[];
   /**
    * Reports that more items follow.
    */
@@ -80,6 +80,14 @@ export type AnalyticsAttributeKeyList = {
  */
 export type AnalyticsAttributesListInput = {
   /**
+   * Counts only runs of this workflow.
+   */
+  workflowName?: string | null;
+  /**
+   * Counts only runs that were active at or after this time.
+   */
+  startTime?: Timestamp | null;
+  /**
    * Counts only runs created at or before this time.
    */
   endTime?: Timestamp | null;
@@ -87,14 +95,6 @@ export type AnalyticsAttributesListInput = {
    * The page to read.
    */
   pagination?: Pagination;
-  /**
-   * Counts only runs that were active at or after this time.
-   */
-  startTime?: Timestamp | null;
-  /**
-   * Counts only runs of this workflow.
-   */
-  workflowName?: string | null;
 };
 
 /**
@@ -102,29 +102,9 @@ export type AnalyticsAttributesListInput = {
  */
 export type AnalyticsEvent = {
   /**
-   * The instance that wrote the event.
+   * The event's run.
    */
-  computeInstanceId?: string | null;
-  /**
-   * The step, hook or wait the event belongs to.
-   */
-  correlationId?: string | null;
-  /**
-   * When the event was appended.
-   */
-  createdAt: Timestamp;
-  /**
-   * The deployment of the event's run.
-   */
-  deploymentId?: string;
-  /**
-   * The entity the event belongs to.
-   */
-  entityId?: string | null;
-  /**
-   * Classifies a failure the runtime caused.
-   */
-  errorCode?: string | null;
+  runId: RunId;
   /**
    * The event's ID.
    */
@@ -134,21 +114,53 @@ export type AnalyticsEvent = {
    */
   eventType: EventType;
   /**
-   * A hook_created's system flag.
+   * The step, hook or wait the event belongs to.
    */
-  isSystem?: boolean | null;
+  correlationId?: string | null;
   /**
-   * A hook_created's webhook flag.
+   * The entity the event belongs to.
    */
-  isWebhook?: boolean | null;
+  entityId?: string | null;
+  /**
+   * The name of the event's step.
+   */
+  stepName?: string | null;
+  /**
+   * The workflow of the event's run.
+   */
+  workflowName: string;
+  /**
+   * The deployment of the event's run.
+   */
+  deploymentId?: string;
+  /**
+   * The spec version of the writer.
+   */
+  specVersion?: number | null;
+  /**
+   * When the event's run was created.
+   */
+  runCreatedAt: Timestamp;
+  /**
+   * When the event was appended.
+   */
+  createdAt: Timestamp;
   /**
    * The region that wrote the event.
    */
   region?: string | null;
   /**
+   * The platform's ID of the request that wrote the event.
+   */
+  vercelId?: string | null;
+  /**
    * The ID of the request that wrote the event.
    */
   requestId?: string | null;
+  /**
+   * The instance that wrote the event.
+   */
+  computeInstanceId?: string | null;
   /**
    * When a wait_created's wait is due.
    */
@@ -158,37 +170,25 @@ export type AnalyticsEvent = {
    */
   retryAfter?: Timestamp | null;
   /**
-   * When the event's run was created.
+   * Classifies a failure the runtime caused.
    */
-  runCreatedAt: Timestamp;
-  /**
-   * The event's run.
-   */
-  runId: RunId;
-  /**
-   * The spec version of the writer.
-   */
-  specVersion?: number | null;
-  /**
-   * The name of the event's step.
-   */
-  stepName?: string | null;
-  /**
-   * The platform's ID of the request that wrote the event.
-   */
-  vercelId?: string | null;
+  errorCode?: string | null;
   /**
    * The version of the Workflow SDK core that started the run.
    */
   workflowCoreVersion?: string | null;
   /**
+   * A hook_created's webhook flag.
+   */
+  isWebhook?: boolean | null;
+  /**
+   * A hook_created's system flag.
+   */
+  isSystem?: boolean | null;
+  /**
    * Reports whether the run's payloads are encrypted.
    */
   workflowEncryptionEnabled?: boolean | null;
-  /**
-   * The workflow of the event's run.
-   */
-  workflowName: string;
 };
 
 /**
@@ -196,14 +196,14 @@ export type AnalyticsEvent = {
  */
 export type AnalyticsEventList = {
   /**
+   * The items.
+   */
+  data: AnalyticsEvent[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: AnalyticsEvent[];
   /**
    * Reports that more items follow.
    */
@@ -219,13 +219,13 @@ export type AnalyticsEventList = {
  */
 export type AnalyticsEventRef = {
   /**
-   * The event.
-   */
-  eventId: EventId;
-  /**
    * The event's run.
    */
   runId: RunId;
+  /**
+   * The event.
+   */
+  eventId: EventId;
 };
 
 /**
@@ -233,19 +233,23 @@ export type AnalyticsEventRef = {
  */
 export type AnalyticsEventsGetManyInput = {
   /**
-   * The events, at most 100 distinct IDs.
-   */
-  eventIds: EventId[];
-  /**
    * The events' run.
    */
   runId: RunId;
+  /**
+   * The events, at most 100 distinct IDs.
+   */
+  eventIds: EventId[];
 };
 
 /**
  * The arguments of `analytics.events.listByCorrelationId`.
  */
 export type AnalyticsEventsListByCorrelationIdInput = {
+  /**
+   * The run the correlation ID belongs to.
+   */
+  runId: RunId;
   /**
    * The step, hook or wait.
    */
@@ -254,10 +258,6 @@ export type AnalyticsEventsListByCorrelationIdInput = {
    * The page to read.
    */
   pagination?: Pagination;
-  /**
-   * The run the correlation ID belongs to.
-   */
-  runId: RunId;
 };
 
 /**
@@ -265,21 +265,21 @@ export type AnalyticsEventsListByCorrelationIdInput = {
  */
 export type AnalyticsEventsListInput = {
   /**
-   * Lists only events of this step, hook or wait.
+   * The run.
    */
-  correlationId?: string | null;
+  runId: RunId;
   /**
    * Lists only events of this type.
    */
   eventType?: EventType | null;
   /**
+   * Lists only events of this step, hook or wait.
+   */
+  correlationId?: string | null;
+  /**
    * The page to read.
    */
   pagination?: Pagination;
-  /**
-   * The run.
-   */
-  runId: RunId;
 };
 
 /**
@@ -287,41 +287,41 @@ export type AnalyticsEventsListInput = {
  */
 export type AnalyticsHook = {
   /**
-   * When the hook was created.
+   * The hook's run.
    */
-  createdAt: Timestamp;
-  /**
-   * When the hook was disposed of.
-   */
-  disposedAt?: Timestamp | null;
+  runId: RunId;
   /**
    * The hook's ID.
    */
   hookId: HookId;
   /**
-   * Reports that the framework created the hook for its own use.
+   * The hook's state, from its latest event.
    */
-  isSystem?: boolean | null;
+  status: AnalyticsHookStatus;
   /**
-   * Reports that HTTP requests to the hook's URL resume it.
+   * When the hook was created.
    */
-  isWebhook?: boolean | null;
+  createdAt: Timestamp;
+  /**
+   * When the hook last changed.
+   */
+  updatedAt: Timestamp;
   /**
    * When the hook last received a payload.
    */
   receivedAt?: Timestamp | null;
   /**
-   * The hook's run.
+   * When the hook was disposed of.
    */
-  runId: RunId;
+  disposedAt?: Timestamp | null;
   /**
-   * The hook's state, from its latest event.
+   * Reports that HTTP requests to the hook's URL resume it.
    */
-  status: AnalyticsHookStatus;
+  isWebhook?: boolean | null;
   /**
-   * When the hook last changed.
+   * Reports that the framework created the hook for its own use.
    */
-  updatedAt: Timestamp;
+  isSystem?: boolean | null;
   /**
    * The version of the Workflow SDK core that started the run.
    */
@@ -337,14 +337,14 @@ export type AnalyticsHook = {
  */
 export type AnalyticsHookList = {
   /**
+   * The items.
+   */
+  data: AnalyticsHook[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: AnalyticsHook[];
   /**
    * Reports that more items follow.
    */
@@ -379,45 +379,49 @@ export type AnalyticsHookStatus = "created" | "received" | "disposed" | "conflic
  */
 export type AnalyticsRun = {
   /**
-   * The run's attributes.
-   */
-  attributes?: { [key: string]: string };
-  /**
-   * When the run reached a terminal status.
-   */
-  completedAt?: Timestamp | null;
-  /**
-   * When the run was created.
-   */
-  createdAt: Timestamp;
-  /**
-   * The deployment the run is pinned to.
-   */
-  deploymentId?: string;
-  /**
-   * Classifies a failure the runtime caused.
-   */
-  errorCode?: string | null;
-  /**
    * The run's ID.
    */
   runId: RunId;
-  /**
-   * The spec version the run was created with.
-   */
-  specVersion?: number | null;
-  /**
-   * When an orchestrator first started the run.
-   */
-  startedAt?: Timestamp | null;
   /**
    * The run's status.
    */
   status: Status;
   /**
+   * The deployment the run is pinned to.
+   */
+  deploymentId?: string;
+  /**
+   * The workflow the run executes.
+   */
+  workflowName: string;
+  /**
+   * The spec version the run was created with.
+   */
+  specVersion?: number | null;
+  /**
+   * The run's attributes.
+   */
+  attributes?: { [key: string]: string };
+  /**
+   * When the run was created.
+   */
+  createdAt: Timestamp;
+  /**
    * When the run last changed.
    */
   updatedAt: Timestamp;
+  /**
+   * When an orchestrator first started the run.
+   */
+  startedAt?: Timestamp | null;
+  /**
+   * When the run reached a terminal status.
+   */
+  completedAt?: Timestamp | null;
+  /**
+   * Classifies a failure the runtime caused.
+   */
+  errorCode?: string | null;
   /**
    * The version of the Workflow SDK core that started the run.
    */
@@ -426,10 +430,6 @@ export type AnalyticsRun = {
    * Reports whether the run's payloads are encrypted.
    */
   workflowEncryptionEnabled?: boolean | null;
-  /**
-   * The workflow the run executes.
-   */
-  workflowName: string;
 };
 
 /**
@@ -437,14 +437,14 @@ export type AnalyticsRun = {
  */
 export type AnalyticsRunList = {
   /**
+   * The items.
+   */
+  data: AnalyticsRun[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: AnalyticsRun[];
   /**
    * Reports that more items follow.
    */
@@ -460,13 +460,13 @@ export type AnalyticsRunList = {
  */
 export type AnalyticsRunScopedInput = {
   /**
-   * The page to read.
-   */
-  pagination?: Pagination;
-  /**
    * The run.
    */
   runId: RunId;
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
 };
 
 /**
@@ -474,29 +474,29 @@ export type AnalyticsRunScopedInput = {
  */
 export type AnalyticsRunsListInput = {
   /**
-   * Lists only runs that carry every one of these attributes, at most 8.
+   * Lists only runs of this workflow.
    */
-  attributes?: { [key: string]: string };
-  /**
-   * Lists only runs created at or before this time.
-   */
-  endTime?: Timestamp | null;
-  /**
-   * The page to read.
-   */
-  pagination?: Pagination;
-  /**
-   * Lists only runs that were active at or after this time.
-   */
-  startTime?: Timestamp | null;
+  workflowName?: string | null;
   /**
    * Lists only runs in this status.
    */
   status?: Status | null;
   /**
-   * Lists only runs of this workflow.
+   * Lists only runs that were active at or after this time.
    */
-  workflowName?: string | null;
+  startTime?: Timestamp | null;
+  /**
+   * Lists only runs created at or before this time.
+   */
+  endTime?: Timestamp | null;
+  /**
+   * Lists only runs that carry every one of these attributes, at most 8.
+   */
+  attributes?: { [key: string]: string };
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
 };
 
 /**
@@ -504,41 +504,9 @@ export type AnalyticsRunsListInput = {
  */
 export type AnalyticsStep = {
   /**
-   * The number of attempts started.
-   */
-  attempt?: number | null;
-  /**
-   * When the step finished.
-   */
-  completedAt?: Timestamp | null;
-  /**
-   * The instance that ran the step's last attempt.
-   */
-  computeInstanceId?: string | null;
-  /**
-   * When the step was created.
-   */
-  createdAt: Timestamp;
-  /**
-   * Classifies a failure the runtime caused.
-   */
-  errorCode?: string | null;
-  /**
-   * When the step's next attempt may start.
-   */
-  retryAfter?: Timestamp | null;
-  /**
    * The step's run.
    */
   runId: RunId;
-  /**
-   * When the step's first attempt started.
-   */
-  startedAt?: Timestamp | null;
-  /**
-   * The step's status.
-   */
-  status: Status;
   /**
    * The step's ID.
    */
@@ -548,9 +516,37 @@ export type AnalyticsStep = {
    */
   stepName?: string | null;
   /**
+   * The step's status.
+   */
+  status: Status;
+  /**
+   * The number of attempts started.
+   */
+  attempt?: number | null;
+  /**
+   * When the step was created.
+   */
+  createdAt: Timestamp;
+  /**
    * When the step last changed.
    */
   updatedAt: Timestamp;
+  /**
+   * When the step's first attempt started.
+   */
+  startedAt?: Timestamp | null;
+  /**
+   * When the step finished.
+   */
+  completedAt?: Timestamp | null;
+  /**
+   * When the step's next attempt may start.
+   */
+  retryAfter?: Timestamp | null;
+  /**
+   * Classifies a failure the runtime caused.
+   */
+  errorCode?: string | null;
   /**
    * The version of the Workflow SDK core that started the run.
    */
@@ -559,6 +555,10 @@ export type AnalyticsStep = {
    * Reports whether the run's payloads are encrypted.
    */
   workflowEncryptionEnabled?: boolean | null;
+  /**
+   * The instance that ran the step's last attempt.
+   */
+  computeInstanceId?: string | null;
 };
 
 /**
@@ -566,14 +566,14 @@ export type AnalyticsStep = {
  */
 export type AnalyticsStepList = {
   /**
+   * The items.
+   */
+  data: AnalyticsStep[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: AnalyticsStep[];
   /**
    * Reports that more items follow.
    */
@@ -603,33 +603,33 @@ export type AnalyticsStepRef = {
  */
 export type AnalyticsWait = {
   /**
-   * When the wait completed.
-   */
-  completedAt?: Timestamp | null;
-  /**
-   * When the wait was created.
-   */
-  createdAt: Timestamp;
-  /**
-   * When the wait is due.
-   */
-  resumeAt?: Timestamp | null;
-  /**
    * The wait's run.
    */
   runId: RunId;
+  /**
+   * The wait's correlation ID.
+   */
+  waitId: string;
   /**
    * The wait's status.
    */
   status: WaitStatus;
   /**
+   * When the wait is due.
+   */
+  resumeAt?: Timestamp | null;
+  /**
+   * When the wait was created.
+   */
+  createdAt: Timestamp;
+  /**
    * When the wait last changed.
    */
   updatedAt: Timestamp;
   /**
-   * The wait's correlation ID.
+   * When the wait completed.
    */
-  waitId: string;
+  completedAt?: Timestamp | null;
   /**
    * The version of the Workflow SDK core that started the run.
    */
@@ -645,14 +645,14 @@ export type AnalyticsWait = {
  */
 export type AnalyticsWaitList = {
   /**
+   * The items.
+   */
+  data: AnalyticsWait[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: AnalyticsWait[];
   /**
    * Reports that more items follow.
    */
@@ -682,10 +682,6 @@ export type AnalyticsWaitRef = {
  */
 export type AnalyticsWaitsListInput = {
   /**
-   * The page to read.
-   */
-  pagination?: Pagination;
-  /**
    * The run.
    */
   runId: RunId;
@@ -693,16 +689,16 @@ export type AnalyticsWaitsListInput = {
    * Lists only waits in this status.
    */
   status?: WaitStatus | null;
+  /**
+   * The page to read.
+   */
+  pagination?: Pagination;
 };
 
 /**
  * The data of an attr_set event.
  */
 export type AttrSetData = {
-  /**
-   * Permits keys with the reserved `$` prefix.
-   */
-  allowReservedAttributes?: boolean;
   /**
    * The changes, applied in order.
    */
@@ -711,6 +707,10 @@ export type AttrSetData = {
    * What wrote them.
    */
   writer: AttributeWriter;
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedAttributes?: boolean;
 };
 
 /**
@@ -732,17 +732,17 @@ export type AttributeChange = {
  */
 export type AttributeWriter = {
   /**
-   * The step's attempt, for a step's write.
+   * `workflow` or `step`.
    */
-  attempt?: number | null;
+  type: string;
   /**
    * The step, for a step's write.
    */
   stepId?: StepId | null;
   /**
-   * `workflow` or `step`.
+   * The step's attempt, for a step's write.
    */
-  type: string;
+  attempt?: number | null;
 };
 
 /**
@@ -752,38 +752,18 @@ export type AttributeWriter = {
  */
 export type Capabilities = {
   /**
-   * A run_created creates a run's start hook with the run.
-   */
-  atomicStartHook?: Active | null;
-  /**
-   * `events.createBatch` reports every item's outcome before any later
-   * write of the run is admitted.
-   */
-  batchOutcomeBarrier?: boolean;
-  /**
-   * An in-band write's answer reports the slots it consumed.
-   */
-  consumedThrough?: boolean;
-  /**
-   * Deliveries can be addressed to a deployment, and runs replay only on
-   * the deployment they are pinned to.
-   */
-  deploymentAffinity?: boolean;
-  /**
-   * A hook created with `force` can take its token from the run that
-   * holds it.
-   */
-  hookForceClaim?: boolean;
-  /**
-   * A hook resume names itself, and the World writes its `hook_received`
-   * once.
-   */
-  hookResumeDedup?: boolean;
-  /**
    * The World keeps a hook's token past the hook's end, until its
    * `tokenRetentionUntil`.
    */
   hookRetention?: Active | null;
+  /**
+   * A run_created creates a run's start hook with the run.
+   */
+  atomicStartHook?: Active | null;
+  /**
+   * The World enforces a step's `maxConcurrency`.
+   */
+  maxConcurrency?: boolean;
   /**
    * The World fences in-band writes: its `events.list` reports the run's
    * in-band count and it refuses a stale in-band write as
@@ -792,110 +772,130 @@ export type Capabilities = {
    */
   inBandFence?: boolean;
   /**
-   * The World runs lock ticks with `locks.tick`: it may answer a waiting
-   * lock call with a tick instead of a retry time.
+   * An in-band write's answer reports the slots it consumed.
    */
-  lockTicks?: boolean;
+  consumedThrough?: boolean;
   /**
-   * The World admits lock events.
+   * `events.createBatch` reports every item's outcome before any later
+   * write of the run is admitted.
    */
-  locks?: boolean;
-  /**
-   * The World enforces a step's `maxConcurrency`.
-   */
-  maxConcurrency?: boolean;
-  /**
-   * Rate limit events may be written in `events.createBatch`.
-   */
-  rateEventsInBatch?: boolean;
+  batchOutcomeBarrier?: boolean;
   /**
    * The World admits rate limit events.
    */
   rateLimits?: boolean;
   /**
+   * Rate limit events may be written in `events.createBatch`.
+   */
+  rateEventsInBatch?: boolean;
+  /**
+   * The World admits lock events.
+   */
+  locks?: boolean;
+  /**
+   * The World runs lock ticks with `locks.tick`: it may answer a waiting
+   * lock call with a tick instead of a retry time.
+   */
+  lockTicks?: boolean;
+  /**
+   * A hook resume names itself, and the World writes its `hook_received`
+   * once.
+   */
+  hookResumeDedup?: boolean;
+  /**
    * A hook resume returns the hook it resolved.
    */
   resolvedHookResume?: boolean;
+  /**
+   * A hook created with `force` can take its token from the run that
+   * holds it.
+   */
+  hookForceClaim?: boolean;
+  /**
+   * Deliveries can be addressed to a deployment, and runs replay only on
+   * the deployment they are pinned to.
+   */
+  deploymentAffinity?: boolean;
 };
 
 /**
  * A World call a tool or client makes.
  */
 export type ClientCall = {
-  input: RunsListInput;
   method: "runs.list";
+  input: RunsListInput;
 } | {
-  input: RunsSetAttributesInput;
   method: "runs.setAttributes";
+  input: RunsSetAttributesInput;
 } | {
-  input: RunsDeleteDataManyInput;
   method: "runs.deleteDataMany";
+  input: RunsDeleteDataManyInput;
 } | {
-  input: StepsGetInput;
   method: "steps.get";
+  input: StepsGetInput;
 } | {
-  input: StepsListInput;
   method: "steps.list";
+  input: StepsListInput;
 } | {
-  input: EventsListByCorrelationIdInput;
   method: "events.listByCorrelationId";
+  input: EventsListByCorrelationIdInput;
 } | {
-  input: HooksGetInput;
   method: "hooks.get";
+  input: HooksGetInput;
 } | {
-  input: HooksListInput;
   method: "hooks.list";
+  input: HooksListInput;
 } | {
-  input: StreamRef;
   method: "streams.close";
-} | {
-  input: StreamsGetChunksInput;
-  method: "streams.getChunks";
-} | {
   input: StreamRef;
+} | {
+  method: "streams.getChunks";
+  input: StreamsGetChunksInput;
+} | {
   method: "streams.getInfo";
+  input: StreamRef;
 } | {
-  input: RunRef;
   method: "streams.list";
-} | {
   input: RunRef;
+} | {
   method: "analytics.runs.get";
+  input: RunRef;
 } | {
-  input: AnalyticsRunsListInput;
   method: "analytics.runs.list";
+  input: AnalyticsRunsListInput;
 } | {
-  input: AnalyticsAttributesListInput;
   method: "analytics.attributes.list";
+  input: AnalyticsAttributesListInput;
 } | {
-  input: AnalyticsStepRef;
   method: "analytics.steps.get";
+  input: AnalyticsStepRef;
 } | {
-  input: AnalyticsRunScopedInput;
   method: "analytics.steps.list";
-} | {
-  input: AnalyticsEventRef;
-  method: "analytics.events.get";
-} | {
-  input: AnalyticsEventsGetManyInput;
-  method: "analytics.events.getMany";
-} | {
-  input: AnalyticsEventsListInput;
-  method: "analytics.events.list";
-} | {
-  input: AnalyticsEventsListByCorrelationIdInput;
-  method: "analytics.events.listByCorrelationId";
-} | {
-  input: AnalyticsHookRef;
-  method: "analytics.hooks.get";
-} | {
   input: AnalyticsRunScopedInput;
+} | {
+  method: "analytics.events.get";
+  input: AnalyticsEventRef;
+} | {
+  method: "analytics.events.getMany";
+  input: AnalyticsEventsGetManyInput;
+} | {
+  method: "analytics.events.list";
+  input: AnalyticsEventsListInput;
+} | {
+  method: "analytics.events.listByCorrelationId";
+  input: AnalyticsEventsListByCorrelationIdInput;
+} | {
+  method: "analytics.hooks.get";
+  input: AnalyticsHookRef;
+} | {
   method: "analytics.hooks.list";
+  input: AnalyticsRunScopedInput;
 } | {
-  input: AnalyticsWaitRef;
   method: "analytics.waits.get";
+  input: AnalyticsWaitRef;
 } | {
-  input: AnalyticsWaitsListInput;
   method: "analytics.waits.list";
+  input: AnalyticsWaitsListInput;
 };
 
 /**
@@ -956,25 +956,25 @@ export type ClientResult = {
  * log.
  */
 export type Command = {
+  type: "scheduleStep";
   /**
-   * Whether the orchestrator may run the step itself.
+   * The step's registered name.
    */
-  inline?: InlinePolicy;
+  name: string;
   /**
    * The step's argument list.
    */
   input: EncodedValue;
+  /**
+   * Whether the orchestrator may run the step itself.
+   */
+  inline?: InlinePolicy;
   /**
    * The `SerializationError` the step's arguments failed to
    * serialize with, as devalue text. The core then records the step
    * as failed with it, as the SDK does, and doesn't read `input`.
    */
   inputError?: EncodedValue | null;
-  /**
-   * The step's registered name.
-   */
-  name: string;
-  type: "scheduleStep";
 } | {
   type: "sleep";
   /**
@@ -983,69 +983,57 @@ export type Command = {
    */
   until: Timestamp;
 } | {
-  /**
-   * Take the token from the run that holds it.
-   */
-  force?: boolean;
-  /**
-   * The hook's metadata.
-   */
-  metadata?: EncodedValue | null;
-  /**
-   * The SDK made the hook for itself, such as an abort signal's or a
-   * parent's child-run completion hook: written as `isSystem`.
-   */
-  system?: boolean;
+  type: "createHook";
   /**
    * The token to claim; the machine draws one from the run's seed
    * when unset.
    */
   token?: string | null;
   /**
-   * Reserve the token until this time.
+   * The hook's metadata.
    */
-  tokenRetentionUntil?: Timestamp | null;
-  type: "createHook";
+  metadata?: EncodedValue | null;
   /**
    * HTTP requests to the hook's URL resume it.
    */
   webhook?: boolean;
-} | {
   /**
-   * The hook.
+   * Take the token from the run that holds it.
    */
-  hookId: HookId;
+  force?: boolean;
+  /**
+   * The SDK made the hook for itself, such as an abort signal's or a
+   * parent's child-run completion hook: written as `isSystem`.
+   */
+  system?: boolean;
+  /**
+   * Reserve the token until this time.
+   */
+  tokenRetentionUntil?: Timestamp | null;
+} | {
   type: "disposeHook";
-} | {
   /**
    * The hook.
    */
   hookId: HookId;
-  type: "awaitHookCreation";
 } | {
+  type: "awaitHookCreation";
   /**
-   * Permits keys with the reserved `$` prefix.
+   * The hook.
    */
-  allowReservedAttributes?: boolean;
+  hookId: HookId;
+} | {
+  type: "setAttributes";
   /**
    * The changes, applied in order.
    */
   changes: AttributeChange[];
-  type: "setAttributes";
-} | {
   /**
    * Permits keys with the reserved `$` prefix.
    */
-  allowReservedKey?: boolean;
-  /**
-   * The calls the key may save up.
-   */
-  burst?: number | null;
-  /**
-   * The latest the call waits: the replay clock plus its longest
-   * wait, at most 30 days.
-   */
-  expiresAt: Timestamp;
+  allowReservedAttributes?: boolean;
+} | {
+  type: "rateLimit";
   /**
    * The rate limit's key.
    */
@@ -1058,37 +1046,49 @@ export type Command = {
    * The period, in milliseconds.
    */
   periodMs: number;
-  type: "rateLimit";
-} | {
+  /**
+   * The latest the call waits: the replay clock plus its longest
+   * wait, at most 30 days.
+   */
+  expiresAt: Timestamp;
+  /**
+   * The calls the key may save up.
+   */
+  burst?: number | null;
   /**
    * Permits keys with the reserved `$` prefix.
    */
   allowReservedKey?: boolean;
-  /**
-   * How many calls may hold the key at once.
-   */
-  concurrency?: number;
+} | {
+  type: "lock";
   /**
    * The lock's key.
    */
   key: string;
   /**
+   * How many calls may hold the key at once.
+   */
+  concurrency?: number;
+  /**
    * How long a held slot lasts, in milliseconds.
    */
   leaseTtlMs?: number;
-  type: "lock";
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedKey?: boolean;
 } | {
+  type: "releaseLock";
   /**
    * The call.
    */
   lockId: string;
-  type: "releaseLock";
 } | {
+  type: "random";
   /**
    * How many values.
    */
   count: number;
-  type: "random";
 } | {
   type: "ulid";
 };
@@ -1097,11 +1097,11 @@ export type Command = {
  * The machine's answer to a [`Command`].
  */
 export type CommandReply = {
+  type: "stepScheduled";
   /**
    * The step.
    */
   stepId: StepId;
-  type: "stepScheduled";
 } | {
   type: "waitScheduled";
   /**
@@ -1109,6 +1109,7 @@ export type CommandReply = {
    */
   waitId: WaitId;
 } | {
+  type: "hookCreated";
   /**
    * The hook.
    */
@@ -1117,19 +1118,18 @@ export type CommandReply = {
    * Its token.
    */
   token: string;
-  type: "hookCreated";
 } | {
+  type: "rateScheduled";
   /**
    * The call.
    */
   rateId: string;
-  type: "rateScheduled";
 } | {
+  type: "lockScheduled";
   /**
    * The call.
    */
   lockId: string;
-  type: "lockScheduled";
 } | {
   type: "random";
   /**
@@ -1143,31 +1143,31 @@ export type CommandReply = {
    */
   ulid: string;
 } | {
+  type: "attributesScheduled";
   /**
    * The write.
    */
   attributesId: string;
-  type: "attributesScheduled";
 } | {
+  type: "rejected";
   /**
    * Why.
    */
   message: string;
-  type: "rejected";
 } | {
+  type: "call";
   /**
    * The call.
    */
   call: WorldCall;
-  type: "call";
 } | {
   type: "ok";
 } | {
+  type: "diverged";
   /**
    * What the log recorded and what the replay reached.
    */
   reason: string;
-  type: "diverged";
 };
 
 /**
@@ -1182,13 +1182,13 @@ export type DeleteDataOutcome = "deleted" | "already_deleted" | "skipped" | "not
  */
 export type DeleteDataResult = {
   /**
-   * The outcome of each run.
-   */
-  results: DeleteRunDataResult[];
-  /**
    * The count of each outcome.
    */
   summary: DeleteDataSummary;
+  /**
+   * The outcome of each run.
+   */
+  results: DeleteRunDataResult[];
 };
 
 /**
@@ -1196,17 +1196,21 @@ export type DeleteDataResult = {
  */
 export type DeleteDataSummary = {
   /**
-   * Runs whose data was already gone.
+   * The runs asked for.
    */
-  alreadyDeleted: number;
+  requested: number;
   /**
    * Runs whose data this call deleted.
    */
   deleted: number;
   /**
-   * Runs whose deletion failed.
+   * Runs whose data was already gone.
    */
-  failed: number;
+  alreadyDeleted: number;
+  /**
+   * Runs that have not finished.
+   */
+  skipped: number;
   /**
    * Runs cancelled before they were created.
    */
@@ -1216,13 +1220,9 @@ export type DeleteDataSummary = {
    */
   notFound: number;
   /**
-   * The runs asked for.
+   * Runs whose deletion failed.
    */
-  requested: number;
-  /**
-   * Runs that have not finished.
-   */
-  skipped: number;
+  failed: number;
 };
 
 /**
@@ -1230,9 +1230,9 @@ export type DeleteDataSummary = {
  */
 export type DeleteRunDataResult = {
   /**
-   * The error code of a failed deletion.
+   * The run.
    */
-  code?: string | null;
+  runId: RunId;
   /**
    * What happened.
    */
@@ -1242,17 +1242,17 @@ export type DeleteRunDataResult = {
    */
   reason?: string | null;
   /**
-   * Reports whether retrying a failed deletion may succeed.
-   */
-  retryable?: boolean | null;
-  /**
-   * The run.
-   */
-  runId: RunId;
-  /**
    * The status of a skipped run.
    */
   status?: Status | null;
+  /**
+   * The error code of a failed deletion.
+   */
+  code?: string | null;
+  /**
+   * Reports whether retrying a failed deletion may succeed.
+   */
+  retryable?: boolean | null;
 };
 
 /**
@@ -1261,17 +1261,17 @@ export type DeleteRunDataResult = {
 export type DeliveryOutcome = {
   type: "ack";
 } | {
+  type: "redeliver";
   /**
    * The delay.
    */
   after: Millis;
-  type: "redeliver";
 } | {
+  type: "retry";
   /**
    * Why.
    */
   message: string;
-  type: "retry";
 };
 
 /**
@@ -1279,35 +1279,10 @@ export type DeliveryOutcome = {
  */
 export type DeliveryStart = {
   /**
-   * What the World supports.
+   * The worker protocol version the host speaks; the core refuses
+   * another.
    */
-  capabilities?: Capabilities;
-  /**
-   * The deployment whose code the host runs; empty when the World has no
-   * deployments.
-   */
-  deploymentId?: string;
-  /**
-   * 32 random bytes from the host, which seed the core's nonces and
-   * ephemeral keys when it encrypts payloads. Workflow code never sees
-   * them: its randomness comes from the run's seed.
-   */
-  entropy: Payload;
-  /**
-   * The environment the host's World writes in, such as Vercel's
-   * `production` or `preview`; empty when the World has no environments.
-   * A run's first message from a client in another environment is
-   * acknowledged without running it, so the run isn't created twice.
-   */
-  environment?: string;
-  /**
-   * The optional World members the World has.
-   */
-  features?: Features;
-  /**
-   * Execution limits; defaults apply to unset fields.
-   */
-  limits?: Limits;
+  protocolVersion: number;
   /**
    * The delivered message: a run's or a lock tick. The host answers a
    * health check itself.
@@ -1323,15 +1298,40 @@ export type DeliveryStart = {
    */
   now: Timestamp;
   /**
-   * The worker protocol version the host speaks; the core refuses
-   * another.
+   * 32 random bytes from the host, which seed the core's nonces and
+   * ephemeral keys when it encrypts payloads. Workflow code never sees
+   * them: its randomness comes from the run's seed.
    */
-  protocolVersion: number;
+  entropy: Payload;
+  /**
+   * The deployment whose code the host runs; empty when the World has no
+   * deployments.
+   */
+  deploymentId?: string;
+  /**
+   * The environment the host's World writes in, such as Vercel's
+   * `production` or `preview`; empty when the World has no environments.
+   * A run's first message from a client in another environment is
+   * acknowledged without running it, so the run isn't created twice.
+   */
+  environment?: string;
+  /**
+   * What the World supports.
+   */
+  capabilities?: Capabilities;
+  /**
+   * The optional World members the World has.
+   */
+  features?: Features;
   /**
    * What the SDK has registered, so the core fails a run or step that
    * names something unknown without activating the SDK.
    */
   registry: Registry;
+  /**
+   * Execution limits; defaults apply to unset fields.
+   */
+  limits?: Limits;
 };
 
 /**
@@ -1339,13 +1339,13 @@ export type DeliveryStart = {
  */
 export type Effect = {
   /**
-   * The call.
-   */
-  call: WorldCall;
-  /**
    * Identifies the call in its answer.
    */
   id: EffectId;
+  /**
+   * The call.
+   */
+  call: WorldCall;
 };
 
 /**
@@ -1363,11 +1363,13 @@ export type EncodedValue = Uint8Array;
  */
 export type Event = {
   /**
-   * For a write the SDK's orchestrator made running ahead: the highest
-   * slot its log held when the workflow consumed this event. It orders
-   * the events another writer committed below it after it on replay.
+   * The run the event belongs to.
    */
-  consumedThrough?: number | null;
+  runId: RunId;
+  /**
+   * The event's ID, which orders it in the log.
+   */
+  eventId: EventId;
   /**
    * The step, hook or wait the event belongs to; empty for run events.
    */
@@ -1378,10 +1380,6 @@ export type Event = {
    */
   createdAt: Timestamp;
   /**
-   * The event's ID, which orders it in the log.
-   */
-  eventId: EventId;
-  /**
    * When the writer decided the event, when it said.
    */
   occurredAt?: Timestamp | null;
@@ -1390,87 +1388,89 @@ export type Event = {
    */
   resumeId?: string | null;
   /**
-   * The run the event belongs to.
-   */
-  runId: RunId;
-  /**
    * The spec version of the writer.
    */
   specVersion: number;
+  /**
+   * For a write the SDK's orchestrator made running ahead: the highest
+   * slot its log held when the workflow consumed this event. It orders
+   * the events another writer committed below it after it on replay.
+   */
+  consumedThrough?: number | null;
 } & ({
-  data: RunCreatedData;
   eventType: "run_created";
+  data: RunCreatedData;
 } | {
-  data: RunCreatedData | null;
   eventType: "run_started";
+  data: RunCreatedData | null;
 } | {
-  data: RunCompletedData;
   eventType: "run_completed";
+  data: RunCompletedData;
 } | {
-  data: RunFailedData;
   eventType: "run_failed";
+  data: RunFailedData;
 } | {
-  data: RunCancelledData | null;
   eventType: "run_cancelled";
+  data: RunCancelledData | null;
 } | {
-  data: AttrSetData;
   eventType: "attr_set";
+  data: AttrSetData;
 } | {
-  data: StepCreatedData;
   eventType: "step_created";
+  data: StepCreatedData;
 } | {
-  data: StepStartedData;
   eventType: "step_started";
+  data: StepStartedData;
 } | {
-  data: StepResultData;
   eventType: "step_completed";
-} | {
   data: StepResultData;
+} | {
   eventType: "step_failed";
-} | {
   data: StepResultData;
+} | {
   eventType: "step_retrying";
+  data: StepResultData;
 } | {
-  data: HookCreatedData;
   eventType: "hook_created";
+  data: HookCreatedData;
 } | {
-  data: HookReceivedData;
   eventType: "hook_received";
+  data: HookReceivedData;
 } | {
-  data: HookDisposedData | null;
   eventType: "hook_disposed";
+  data: HookDisposedData | null;
 } | {
-  data: HookConflictData;
   eventType: "hook_conflict";
+  data: HookConflictData;
 } | {
-  data: WaitCreatedData;
   eventType: "wait_created";
+  data: WaitCreatedData;
 } | {
-  data: WaitCompletedData | null;
   eventType: "wait_completed";
+  data: WaitCompletedData | null;
 } | {
   eventType: "noop";
 } | {
-  data: RateCreatedData;
   eventType: "rate_created";
+  data: RateCreatedData;
 } | {
-  data: RateAcquiredData;
   eventType: "rate_acquired";
+  data: RateAcquiredData;
 } | {
-  data: RateFailedData;
   eventType: "rate_failed";
+  data: RateFailedData;
 } | {
-  data: LockCreatedData;
   eventType: "lock_created";
+  data: LockCreatedData;
 } | {
-  data: LockAcquiredData;
   eventType: "lock_acquired";
+  data: LockAcquiredData;
 } | {
-  data: LockReleasedData;
   eventType: "lock_released";
+  data: LockReleasedData;
 } | {
-  data: LockFailedData;
   eventType: "lock_failed";
+  data: LockFailedData;
 });
 
 /**
@@ -1478,10 +1478,9 @@ export type Event = {
  */
 export type EventBatchResult = {
   /**
-   * The slots the batch allocated, as one block. When absent, the writer
-   * infers it.
+   * One result per event, in order.
    */
-  allocated?: number | null;
+  results: Result_EventResult_or_WorldError[];
   /**
    * The events in the slots an in-band batch skipped.
    */
@@ -1491,9 +1490,10 @@ export type EventBatchResult = {
    */
   hasMore?: boolean;
   /**
-   * One result per event, in order.
+   * The slots the batch allocated, as one block. When absent, the writer
+   * infers it.
    */
-  results: Result_EventResult_or_WorldError[];
+  allocated?: number | null;
 };
 
 /**
@@ -1507,14 +1507,14 @@ export type EventId = string;
  */
 export type EventList = {
   /**
+   * The items.
+   */
+  data: Event[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: Event[];
   /**
    * Reports that more items follow.
    */
@@ -1544,12 +1544,6 @@ export type EventLogSnapshot = {
  */
 export type EventResult = {
   /**
-   * The slots the write allocated: 1 for an appended event, 0 for one
-   * that converged on an event the log held. When absent, the writer
-   * infers it.
-   */
-  allocated?: number | null;
-  /**
    * The appended event, or the one already admitted for the same write.
    */
   event: Event;
@@ -1563,9 +1557,36 @@ export type EventResult = {
    */
   hasMore?: boolean;
   /**
+   * The run after the write, when the World answers with it.
+   */
+  run?: Run | null;
+  /**
+   * The step a step event created or changed.
+   */
+  step?: Step | null;
+  /**
    * The hook a hook event created or changed.
    */
   hook?: Hook | null;
+  /**
+   * The wait a wait event created or completed.
+   */
+  wait?: Wait | null;
+  /**
+   * Reports that this call created the step of a step_created.
+   */
+  stepCreated?: boolean;
+  /**
+   * The slots the write allocated: 1 for an appended event, 0 for one
+   * that converged on an event the log held. When absent, the writer
+   * infers it.
+   */
+  allocated?: number | null;
+  /**
+   * The most events the World lets the run record, on a write of the
+   * run's lifecycle such as `run_started`.
+   */
+  maxEvents?: number | null;
   /**
    * The waiting lock calls a lock write handed a slot to. The writer
    * wakes each one's run so it claims the slot; the World never stores
@@ -1577,27 +1598,6 @@ export type EventResult = {
    * that serves the key's queue, which the writer arms.
    */
   lockTick?: LockTickRef | null;
-  /**
-   * The most events the World lets the run record, on a write of the
-   * run's lifecycle such as `run_started`.
-   */
-  maxEvents?: number | null;
-  /**
-   * The run after the write, when the World answers with it.
-   */
-  run?: Run | null;
-  /**
-   * The step a step event created or changed.
-   */
-  step?: Step | null;
-  /**
-   * Reports that this call created the step of a step_created.
-   */
-  stepCreated?: boolean;
-  /**
-   * The wait a wait event created or completed.
-   */
-  wait?: Wait | null;
 };
 
 /**
@@ -1610,6 +1610,18 @@ export type EventType = "run_created" | "run_started" | "run_completed" | "run_f
  */
 export type EventsCreateBatchInput = {
   /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * Makes the whole batch one in-band write.
+   */
+  inBand?: boolean;
+  /**
+   * Fences the in-band batch, as `EventsCreateOptions` does.
+   */
+  expectedSeqInBand?: number | null;
+  /**
    * The number of events the writer holds.
    */
   eventCount?: number | null;
@@ -1617,24 +1629,16 @@ export type EventsCreateBatchInput = {
    * The events, in order.
    */
   events: NewEvent[];
-  /**
-   * Fences the in-band batch, as `EventsCreateOptions` does.
-   */
-  expectedSeqInBand?: number | null;
-  /**
-   * Makes the whole batch one in-band write.
-   */
-  inBand?: boolean;
-  /**
-   * The run.
-   */
-  runId: RunId;
 };
 
 /**
  * The arguments of `events.create`.
  */
 export type EventsCreateInput = {
+  /**
+   * The run. Empty for a run_created creates the run under a new ID.
+   */
+  runId?: RunId;
   /**
    * The event to append.
    */
@@ -1643,10 +1647,6 @@ export type EventsCreateInput = {
    * How the write is fenced and what it returns.
    */
   options?: EventsCreateOptions;
-  /**
-   * The run. Empty for a run_created creates the run under a new ID.
-   */
-  runId?: RunId;
 };
 
 /**
@@ -1654,28 +1654,23 @@ export type EventsCreateInput = {
  */
 export type EventsCreateOptions = {
   /**
-   * Marks a step_failed recording the failure of a step function that
-   * ran. Advisory.
-   */
-  afterStepBody?: boolean;
-  /**
    * The number of events the writer holds. The result then carries every
    * event after it, so the writer catches up without another read; for an
    * in-band write, the events in the slots it skipped.
    */
   eventCount?: number | null;
   /**
-   * The orchestrator's count of in-band positions, required with
-   * `in_band`: the World appends only while the run's count equals it, so
-   * of two overlapping orchestrators only one writes.
-   */
-  expectedSeqInBand?: number | null;
-  /**
    * Makes the write in-band: one the run's orchestrator makes, which the
    * World fences with `expected_seq_in_band`. An out-of-band write is
    * never refused.
    */
   inBand?: boolean;
+  /**
+   * The orchestrator's count of in-band positions, required with
+   * `in_band`: the World appends only while the run's count equals it, so
+   * of two overlapping orchestrators only one writes.
+   */
+  expectedSeqInBand?: number | null;
   /**
    * Names one logical resume of a hook, for deduplication.
    */
@@ -1684,6 +1679,11 @@ export type EventsCreateOptions = {
    * The hex SHA-256 of the resume's payload.
    */
   resumePayloadDigest?: string | null;
+  /**
+   * Marks a step_failed recording the failure of a step function that
+   * ran. Advisory.
+   */
+  afterStepBody?: boolean;
   /**
    * When the step a first step_started starts was created. Telemetry.
    */
@@ -1695,19 +1695,23 @@ export type EventsCreateOptions = {
  */
 export type EventsGetInput = {
   /**
-   * The event.
-   */
-  eventId: EventId;
-  /**
    * The run.
    */
   runId: RunId;
+  /**
+   * The event.
+   */
+  eventId: EventId;
 };
 
 /**
  * The arguments of `events.listByCorrelationId`.
  */
 export type EventsListByCorrelationIdInput = {
+  /**
+   * The run the correlation ID belongs to.
+   */
+  runId: RunId;
   /**
    * The step, hook or wait.
    */
@@ -1720,16 +1724,16 @@ export type EventsListByCorrelationIdInput = {
    * Whether the events carry their payloads.
    */
   resolveData?: ResolveData;
-  /**
-   * The run the correlation ID belongs to.
-   */
-  runId: RunId;
 };
 
 /**
  * The arguments of `events.list`.
  */
 export type EventsListInput = {
+  /**
+   * The run.
+   */
+  runId: RunId;
   /**
    * The page to read. Without a limit, the World's own.
    */
@@ -1738,10 +1742,6 @@ export type EventsListInput = {
    * Whether the events carry their payloads.
    */
   resolveData?: ResolveData;
-  /**
-   * The run.
-   */
-  runId: RunId;
 };
 
 /**
@@ -1749,26 +1749,26 @@ export type EventsListInput = {
  */
 export type EventsPage = {
   /**
-   * Continues with the next page.
-   */
-  cursor?: string | null;
-  /**
    * The events.
    */
   data: Event[];
+  /**
+   * Continues with the next page.
+   */
+  cursor?: string | null;
   /**
    * Reports that more events follow.
    */
   hasMore: boolean;
   /**
-   * The most events the World lets the run record, when it reports it.
-   */
-  maxEvents?: number | null;
-  /**
    * The log's counts as of the read, from a World that fences in-band
    * writes.
    */
   snapshot?: EventLogSnapshot | null;
+  /**
+   * The most events the World lets the run record, when it reports it.
+   */
+  maxEvents?: number | null;
 };
 
 /**
@@ -1781,31 +1781,31 @@ export type Features = {
    */
   analytics?: boolean;
   /**
-   * `events.createBatch`. Without it events are written one at a time
-   * with `events.create`.
+   * `runs.setAttributes`.
    */
-  createBatch?: boolean;
+  setAttributes?: boolean;
   /**
    * `runs.deleteDataMany`.
    */
   deleteData?: boolean;
   /**
-   * `deployments.manifest`.
+   * Run IDs carry the region that created them.
    */
-  manifest?: boolean;
+  regionalRunIds?: boolean;
+  /**
+   * `events.createBatch`. Without it events are written one at a time
+   * with `events.create`.
+   */
+  createBatch?: boolean;
   /**
    * The furthest ahead the queue accepts a message, in milliseconds;
    * later timers are reached in hops. `None` means no limit.
    */
   maxQueueDelayMs?: number | null;
   /**
-   * Run IDs carry the region that created them.
+   * `deployments.manifest`.
    */
-  regionalRunIds?: boolean;
-  /**
-   * `runs.setAttributes`.
-   */
-  setAttributes?: boolean;
+  manifest?: boolean;
   /**
    * The stream read calls.
    */
@@ -1844,49 +1844,49 @@ export type HealthCheckPayload = {
  */
 export type Hook = {
   /**
-   * The hook a forced claim took the token from.
+   * The hook's run.
    */
-  claimedFrom?: HookForceClaim | null;
-  /**
-   * When the hook was created.
-   */
-  createdAt: Timestamp;
+  runId: RunId;
   /**
    * The hook's ID.
    */
   hookId: HookId;
   /**
-   * Reports that the framework created the hook for its own use.
+   * The token that resumes the hook.
    */
-  isSystem?: boolean;
-  /**
-   * Reports that HTTP requests to the hook's URL resume it.
-   */
-  isWebhook: boolean;
-  /**
-   * The hook's metadata payload.
-   */
-  metadata?: Payload | null;
+  token: string;
   /**
    * What a resume needs to address the hook's run without reading it.
    */
   resumeContext: HookResumeContext;
   /**
-   * The hook's run.
+   * The hook's metadata payload.
    */
-  runId: RunId;
+  metadata?: Payload | null;
+  /**
+   * Reports that HTTP requests to the hook's URL resume it.
+   */
+  isWebhook: boolean;
+  /**
+   * Reports that the framework created the hook for its own use.
+   */
+  isSystem?: boolean;
+  /**
+   * The earliest time cleanup of a finished run may release the token.
+   */
+  tokenRetentionUntil?: Timestamp | null;
+  /**
+   * The hook a forced claim took the token from.
+   */
+  claimedFrom?: HookForceClaim | null;
   /**
    * The spec version of the hook's creation.
    */
   specVersion: number;
   /**
-   * The token that resumes the hook.
+   * When the hook was created.
    */
-  token: string;
-  /**
-   * The earliest time cleanup of a finished run may release the token.
-   */
-  tokenRetentionUntil?: Timestamp | null;
+  createdAt: Timestamp;
 };
 
 /**
@@ -1894,19 +1894,40 @@ export type Hook = {
  */
 export type HookConflictData = {
   /**
-   * The run that holds it.
-   */
-  conflictingRunId: RunId;
-  /**
    * The token the hook asked for.
    */
   token: string;
+  /**
+   * The run that holds it.
+   */
+  conflictingRunId: RunId;
 };
 
 /**
  * The data of a hook_created event.
  */
 export type HookCreatedData = {
+  /**
+   * The token the hook claims.
+   */
+  token: string;
+  /**
+   * The hook's metadata as a payload. A webhook's says how it responds.
+   */
+  metadata?: Payload | null;
+  /**
+   * Reports that HTTP requests to the hook's URL resume it. Data without
+   * it reads as a webhook's.
+   */
+  isWebhook?: boolean;
+  /**
+   * Reports that the framework created the hook for its own use.
+   */
+  isSystem?: boolean;
+  /**
+   * Reserves the token until this time, including after the run ends.
+   */
+  tokenRetentionUntil?: Timestamp | null;
   /**
    * Takes the token from the run that holds it.
    */
@@ -1915,27 +1936,6 @@ export type HookCreatedData = {
    * The hook a forced claim took the token from.
    */
   forceClaimedFrom?: HookForceClaim | null;
-  /**
-   * Reports that the framework created the hook for its own use.
-   */
-  isSystem?: boolean;
-  /**
-   * Reports that HTTP requests to the hook's URL resume it. Data without
-   * it reads as a webhook's.
-   */
-  isWebhook?: boolean;
-  /**
-   * The hook's metadata as a payload. A webhook's says how it responds.
-   */
-  metadata?: Payload | null;
-  /**
-   * The token the hook claims.
-   */
-  token: string;
-  /**
-   * Reserves the token until this time, including after the run ends.
-   */
-  tokenRetentionUntil?: Timestamp | null;
 };
 
 /**
@@ -1943,14 +1943,14 @@ export type HookCreatedData = {
  */
 export type HookDisposal = {
   /**
+   * The hook's run.
+   */
+  runId: RunId;
+  /**
    * The hook that took the token, when a forced claim disposed it. Only
    * its run and hook IDs are kept.
    */
   forceClaimedBy?: HookForceClaim | null;
-  /**
-   * The hook's run.
-   */
-  runId: RunId;
 };
 
 /**
@@ -1958,13 +1958,13 @@ export type HookDisposal = {
  */
 export type HookDisposedData = {
   /**
-   * The hook that took the token with a forced claim.
-   */
-  forceClaimedBy?: HookForceClaim | null;
-  /**
    * The token the hook released.
    */
   token?: string;
+  /**
+   * The hook that took the token with a forced claim.
+   */
+  forceClaimedBy?: HookForceClaim | null;
 };
 
 /**
@@ -1972,25 +1972,25 @@ export type HookDisposedData = {
  */
 export type HookForceClaim = {
   /**
-   * The run's deployment.
+   * The hook's run.
    */
-  deploymentId?: string;
+  runId: RunId;
   /**
    * The hook.
    */
   hookId: HookId;
   /**
-   * The hook's run.
+   * The run's workflow, so the claimant wakes it without reading it.
    */
-  runId: RunId;
+  workflowName?: string;
+  /**
+   * The run's deployment.
+   */
+  deploymentId?: string;
   /**
    * The run's spec version.
    */
   runSpecVersion?: number | null;
-  /**
-   * The run's workflow, so the claimant wakes it without reading it.
-   */
-  workflowName?: string;
 };
 
 /**
@@ -2003,14 +2003,14 @@ export type HookId = string;
  */
 export type HookList = {
   /**
+   * The items.
+   */
+  data: Hook[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: Hook[];
   /**
    * Reports that more items follow.
    */
@@ -2031,13 +2031,13 @@ export type HookReceivedData = {
    */
   payload?: Payload | null;
   /**
-   * The token the payload was sent to.
-   */
-  token?: string;
-  /**
    * The workflow of the hook's run.
    */
   workflowName?: string;
+  /**
+   * The token the payload was sent to.
+   */
+  token?: string;
 };
 
 /**
@@ -2049,13 +2049,13 @@ export type HookResume = {
    */
   hookId: HookId;
   /**
-   * The hex SHA-256 of the resume's payload, when the writer gave one.
-   */
-  payloadDigest?: string | null;
-  /**
    * The slot of its `hook_received`.
    */
   slot: number;
+  /**
+   * The hex SHA-256 of the resume's payload, when the writer gave one.
+   */
+  payloadDigest?: string | null;
 };
 
 /**
@@ -2066,6 +2066,10 @@ export type HookResumeContext = {
    * The run's deployment.
    */
   deploymentId?: string;
+  /**
+   * The run's workflow.
+   */
+  workflowName: string;
   /**
    * The run's public key in base64, which payloads sent to the hook are
    * sealed to; empty when the run is not encrypted.
@@ -2079,10 +2083,6 @@ export type HookResumeContext = {
    * The `workflowCoreVersion` the run's execution context records.
    */
   workflowCoreVersion?: string;
-  /**
-   * The run's workflow.
-   */
-  workflowName: string;
 };
 
 /**
@@ -2090,13 +2090,18 @@ export type HookResumeContext = {
  */
 export type HookResumeInput = {
   /**
-   * The deployment of the hook's run, when the resume knew it.
+   * Names the resume, so its `hook_received` is written once. A ULID,
+   * whose time is when the resume happened.
    */
-  deploymentId?: string | null;
+  resumeId: string;
   /**
    * The hook resumed.
    */
   hookId: HookId;
+  /**
+   * The hook's token.
+   */
+  token: string;
   /**
    * The resume's payload, as the resume wrote it.
    */
@@ -2106,14 +2111,9 @@ export type HookResumeInput = {
    */
   payloadDigest: string;
   /**
-   * Names the resume, so its `hook_received` is written once. A ULID,
-   * whose time is when the resume happened.
+   * The deployment of the hook's run, when the resume knew it.
    */
-  resumeId: string;
-  /**
-   * The hook's token.
-   */
-  token: string;
+  deploymentId?: string | null;
 };
 
 /**
@@ -2135,6 +2135,10 @@ export type HooksGetInput = {
  */
 export type HooksListInput = {
   /**
+   * Lists only this run's hooks.
+   */
+  runId?: RunId | null;
+  /**
    * The page to read.
    */
   pagination?: Pagination;
@@ -2142,16 +2146,13 @@ export type HooksListInput = {
    * Whether the hooks carry their metadata.
    */
   resolveData?: ResolveData;
-  /**
-   * Lists only this run's hooks.
-   */
-  runId?: RunId | null;
 };
 
 /**
  * The host's answer to [`Next`].
  */
 export type HostInput = {
+  type: "effectCompleted";
   /**
    * The effect.
    */
@@ -2160,26 +2161,25 @@ export type HostInput = {
    * Its result.
    */
   result: Result_WorldResult_or_WorldError;
-  type: "effectCompleted";
 } | {
+  type: "yield";
   /**
    * Where it stopped.
    */
   result: WorkflowYield;
-  type: "yield";
 } | {
+  type: "stepsCompleted";
   /**
    * The steps that returned since the last answer, at least one.
    */
   completed: StepCompletion[];
-  type: "stepsCompleted";
 } | {
+  type: "woke";
   /**
    * The host woke the machine early because another writer appended
    * to the run's log, which the machine then reads again.
    */
   logGrew?: boolean;
-  type: "woke";
 };
 
 /**
@@ -2187,13 +2187,13 @@ export type HostInput = {
  */
 export type HostMessage = {
   /**
-   * The message.
-   */
-  input: HostInput;
-  /**
    * The host's current time.
    */
   now: Timestamp;
+  /**
+   * The message.
+   */
+  input: HostInput;
 };
 
 /**
@@ -2207,6 +2207,7 @@ export type InlinePolicy = "auto" | "always" | "never";
  * replay reads the same times.
  */
 export type Job = {
+  type: "startWorkflow";
   /**
    * The replay clock: the run's creation time.
    */
@@ -2219,32 +2220,32 @@ export type Job = {
    * The run.
    */
   run: RunInfo;
-  type: "startWorkflow";
 } | {
+  type: "resolveStep";
   /**
    * The replay clock.
    */
   at: Timestamp;
-  /**
-   * Its return value, or its error.
-   */
-  result: Result_EncodedValue_or_EncodedValue;
   /**
    * The step.
    */
   stepId: StepId;
-  type: "resolveStep";
+  /**
+   * Its return value, or its error.
+   */
+  result: Result_EncodedValue_or_EncodedValue;
 } | {
+  type: "fireWait";
   /**
    * The replay clock.
    */
   at: Timestamp;
-  type: "fireWait";
   /**
    * The wait.
    */
   waitId: WaitId;
 } | {
+  type: "hookCreated";
   /**
    * The replay clock.
    */
@@ -2253,8 +2254,8 @@ export type Job = {
    * The hook.
    */
   hookId: HookId;
-  type: "hookCreated";
 } | {
+  type: "hookReceived";
   /**
    * The replay clock.
    */
@@ -2267,42 +2268,42 @@ export type Job = {
    * The payload; a webhook's is its request.
    */
   payload: EncodedValue;
-  type: "hookReceived";
 } | {
+  type: "hookConflict";
   /**
    * The replay clock.
    */
   at: Timestamp;
+  /**
+   * The hook.
+   */
+  hookId: HookId;
   /**
    * The run that holds the token.
    */
   conflictingRunId: RunId;
-  /**
-   * The hook.
-   */
-  hookId: HookId;
-  type: "hookConflict";
 } | {
+  type: "hookClaimed";
   /**
    * The replay clock.
    */
   at: Timestamp;
+  /**
+   * The hook.
+   */
+  hookId: HookId;
   /**
    * The hook that took the token.
    */
   claimedBy: HookForceClaim;
-  /**
-   * The hook.
-   */
-  hookId: HookId;
-  type: "hookClaimed";
 } | {
+  type: "attributesSet";
   /**
    * The write.
    */
   attributesId: string;
-  type: "attributesSet";
 } | {
+  type: "rateAcquired";
   /**
    * The replay clock.
    */
@@ -2311,12 +2312,22 @@ export type Job = {
    * The call.
    */
   rateId: string;
-  type: "rateAcquired";
 } | {
+  type: "rateFailed";
+  /**
+   * The replay clock.
+   */
+  at: Timestamp;
+  /**
+   * The call.
+   */
+  rateId: string;
   /**
    * The slot that was too late, when the World said.
    */
   acquireAt?: Timestamp | null;
+} | {
+  type: "lockAcquired";
   /**
    * The replay clock.
    */
@@ -2324,13 +2335,7 @@ export type Job = {
   /**
    * The call.
    */
-  rateId: string;
-  type: "rateFailed";
-} | {
-  /**
-   * The replay clock.
-   */
-  at: Timestamp;
+  lockId: string;
   /**
    * The slot's fencing token.
    */
@@ -2339,12 +2344,8 @@ export type Job = {
    * When the slot's lease runs out.
    */
   leaseExpiresAt: Timestamp;
-  /**
-   * The call.
-   */
-  lockId: string;
-  type: "lockAcquired";
 } | {
+  type: "lockFailed";
   /**
    * The replay clock.
    */
@@ -2353,25 +2354,21 @@ export type Job = {
    * The call.
    */
   lockId: string;
+  /**
+   * Why, as the World recorded it.
+   */
+  reason: string;
   /**
    * The most concurrency the World accepts, with
    * `concurrency_too_high`.
    */
   maxConcurrency?: number | null;
-  /**
-   * Why, as the World recorded it.
-   */
-  reason: string;
-  type: "lockFailed";
 } | {
+  type: "lockReleased";
   /**
    * The replay clock.
    */
   at: Timestamp;
-  /**
-   * Whether its lease had run out.
-   */
-  leaseExpired: boolean;
   /**
    * The call.
    */
@@ -2380,8 +2377,12 @@ export type Job = {
    * Whether the slot was still held.
    */
   released: boolean;
-  type: "lockReleased";
+  /**
+   * Whether its lease had run out.
+   */
+  leaseExpired: boolean;
 } | {
+  type: "cancel";
   /**
    * The replay clock.
    */
@@ -2390,35 +2391,12 @@ export type Job = {
    * Why, when the canceller said.
    */
   reason?: string;
-  type: "cancel";
 };
 
 /**
  * Execution limits.
  */
 export type Limits = {
-  /**
-   * How many times a delivery that reached a deployment other than its
-   * run's queues its message again before the run fails: 3 by default.
-   */
-  deploymentMismatchMaxRetries?: number | null;
-  /**
-   * How long before the end of `max_inline_steps_duration` an
-   * orchestrator stops starting steps inline, so the steps it started can
-   * finish within it.
-   */
-  inlineStepDeadlineMargin?: Millis | null;
-  /**
-   * The most deliveries of a message before the core gives up on it: 48,
-   * and a lower value only lowers it.
-   */
-  maxDeliveries?: number | null;
-  /**
-   * The most events a run may record. It only lowers the World's own
-   * ceiling, the `maxEvents` of a log page or a `run_started` write, and
-   * applies alone when the World reports none.
-   */
-  maxEvents?: number | null;
   /**
    * The most steps an orchestrator runs inline before handing the rest to
    * step deliveries.
@@ -2429,21 +2407,43 @@ export type Limits = {
    */
   maxInlineStepsDuration?: Millis | null;
   /**
+   * How long before the end of `max_inline_steps_duration` an
+   * orchestrator stops starting steps inline, so the steps it started can
+   * finish within it.
+   */
+  inlineStepDeadlineMargin?: Millis | null;
+  /**
+   * How many inline results an orchestrator hands to the workflow ahead of
+   * their writes.
+   */
+  runAheadDepth?: number | null;
+  /**
+   * How long one replay may run before the delivery gives up.
+   */
+  replayTimeout?: Millis | null;
+  /**
+   * The most events a run may record. It only lowers the World's own
+   * ceiling, the `maxEvents` of a log page or a `run_started` write, and
+   * applies alone when the World reports none.
+   */
+  maxEvents?: number | null;
+  /**
+   * The most deliveries of a message before the core gives up on it: 48,
+   * and a lower value only lowers it.
+   */
+  maxDeliveries?: number | null;
+  /**
+   * How many times a delivery that reached a deployment other than its
+   * run's queues its message again before the run fails: 3 by default.
+   */
+  deploymentMismatchMaxRetries?: number | null;
+  /**
    * How far ahead a rate limit call's slot may be for an orchestrator to
    * wait for it in the delivery with [`Next::Wait`] instead of ending and
    * leaving it to the call's timer: 5 seconds by default, as the Workflow
    * SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
    */
   rateWait?: Millis | null;
-  /**
-   * How long one replay may run before the delivery gives up.
-   */
-  replayTimeout?: Millis | null;
-  /**
-   * How many inline results an orchestrator hands to the workflow ahead of
-   * their writes.
-   */
-  runAheadDepth?: number | null;
 };
 
 /**
@@ -2452,13 +2452,17 @@ export type Limits = {
  */
 export type LockAcquiredData = {
   /**
+   * The lock's key.
+   */
+  key?: string | null;
+  /**
    * How many calls may hold the key at once.
    */
   concurrency?: number | null;
   /**
-   * The slot of the lock_created whose wait this ends.
+   * How long the slot lasts, in milliseconds.
    */
-  createdSlot?: number | null;
+  leaseTtlMs?: number | null;
   /**
    * The slot's fencing token.
    */
@@ -2468,17 +2472,13 @@ export type LockAcquiredData = {
    */
   heldAt?: Timestamp | null;
   /**
-   * The lock's key.
-   */
-  key?: string | null;
-  /**
    * When the slot's lease runs out.
    */
   leaseExpiresAt?: Timestamp | null;
   /**
-   * How long the slot lasts, in milliseconds.
+   * The slot of the lock_created whose wait this ends.
    */
-  leaseTtlMs?: number | null;
+  createdSlot?: number | null;
   /**
    * The writer arms the lock ticks the World names.
    */
@@ -2490,17 +2490,17 @@ export type LockAcquiredData = {
  */
 export type LockCallClosed = {
   /**
-   * When it ended, in epoch milliseconds.
+   * Why it ended.
    */
-  closedAtMs: number;
+  reason: LockClosedReason;
   /**
    * The fencing token it held, if any.
    */
   fencingToken?: number | null;
   /**
-   * Why it ended.
+   * When it ended, in epoch milliseconds.
    */
-  reason: LockClosedReason;
+  closedAtMs: number;
 };
 
 /**
@@ -2508,33 +2508,33 @@ export type LockCallClosed = {
  */
 export type LockCallRecord = {
   /**
-   * How it ended, once it did.
+   * The call's run.
    */
-  closed?: LockCallClosed | null;
-  /**
-   * The concurrency it asked for.
-   */
-  concurrency: number;
+  runId: RunId;
   /**
    * The call.
    */
   correlationId: string;
   /**
+   * The tag its key is partitioned by, empty for none.
+   */
+  tag?: string;
+  /**
    * The key.
    */
   key: string;
+  /**
+   * The concurrency it asked for.
+   */
+  concurrency: number;
   /**
    * The lease it asked for, in milliseconds.
    */
   leaseTtlMs: number;
   /**
-   * The call's run.
+   * How it ended, once it did.
    */
-  runId: RunId;
-  /**
-   * The tag its key is partitioned by, empty for none.
-   */
-  tag?: string;
+  closed?: LockCallClosed | null;
 };
 
 /**
@@ -2548,34 +2548,34 @@ export type LockClosedReason = "released" | "expired" | "reclaimed" | "withdrawn
  */
 export type LockCreatedData = {
   /**
-   * Permits keys with the reserved `$` prefix.
+   * The lock's key.
    */
-  allowReservedKey?: boolean;
+  key: string;
   /**
    * How many calls may hold the key at once.
    */
   concurrency: number;
   /**
-   * The queued message of the orchestrator that made the call.
-   */
-  creatorMessageId?: string;
-  /**
-   * The lock's key.
-   */
-  key: string;
-  /**
    * How long a held slot lasts, in milliseconds.
    */
   leaseTtlMs: number;
-  /**
-   * The writer arms the lock ticks the World names.
-   */
-  lockTicks?: boolean;
   /**
    * When the call asks again for its slot; set by the World on a
    * committed event.
    */
   retryAt?: Timestamp | null;
+  /**
+   * The queued message of the orchestrator that made the call.
+   */
+  creatorMessageId?: string;
+  /**
+   * The writer arms the lock ticks the World names.
+   */
+  lockTicks?: boolean;
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedKey?: boolean;
 };
 
 /**
@@ -2583,13 +2583,33 @@ export type LockCreatedData = {
  */
 export type LockEntry = {
   /**
-   * The concurrency it asked for.
+   * The call's run.
    */
-  concurrency: number;
+  runId: RunId;
   /**
    * The call.
    */
   correlationId: string;
+  /**
+   * Where the call stands.
+   */
+  status: LockEntryStatus;
+  /**
+   * The concurrency it asked for.
+   */
+  concurrency: number;
+  /**
+   * The lease it asked for, in milliseconds.
+   */
+  leaseTtlMs: number;
+  /**
+   * Where to wake its run when it is handed a slot.
+   */
+  wake?: LockWake;
+  /**
+   * Its position in the queue, while queued.
+   */
+  seq?: number | null;
   /**
    * Its fencing token, once granted.
    */
@@ -2607,29 +2627,9 @@ export type LockEntry = {
    */
   leaseExpiresAtMs?: number | null;
   /**
-   * The lease it asked for, in milliseconds.
-   */
-  leaseTtlMs: number;
-  /**
    * When it asks again, in epoch milliseconds, while queued.
    */
   retryAtMs?: number | null;
-  /**
-   * The call's run.
-   */
-  runId: RunId;
-  /**
-   * Its position in the queue, while queued.
-   */
-  seq?: number | null;
-  /**
-   * Where the call stands.
-   */
-  status: LockEntryStatus;
-  /**
-   * Where to wake its run when it is handed a slot.
-   */
-  wake?: LockWake;
 };
 
 /**
@@ -2642,30 +2642,30 @@ export type LockEntryStatus = "queued" | "granted" | "held";
  */
 export type LockFailedData = {
   /**
-   * How many calls may hold the key at once.
-   */
-  concurrency?: number | null;
-  /**
-   * The slot of the call's lock_created, when it failed after waiting.
-   */
-  createdSlot?: number | null;
-  /**
    * The lock's key.
    */
   key?: string | null;
+  /**
+   * How many calls may hold the key at once.
+   */
+  concurrency?: number | null;
   /**
    * How long a held slot lasts, in milliseconds.
    */
   leaseTtlMs?: number | null;
   /**
-   * The most concurrency the World accepts, with `concurrency_too_high`.
-   */
-  maxConcurrency?: number | null;
-  /**
    * Why: `waitlist_full`, `concurrency_too_high`, `expired`,
    * `reclaimed`, `released` or `withdrawn`, or a reason of a newer World.
    */
   reason: string;
+  /**
+   * The most concurrency the World accepts, with `concurrency_too_high`.
+   */
+  maxConcurrency?: number | null;
+  /**
+   * The slot of the call's lock_created, when it failed after waiting.
+   */
+  createdSlot?: number | null;
 };
 
 /**
@@ -2673,26 +2673,26 @@ export type LockFailedData = {
  */
 export type LockHandoff = {
   /**
+   * The waiting call's run.
+   */
+  runId: RunId;
+  /**
    * The waiting call.
    */
   correlationId: string;
-  /**
-   * The run's deployment.
-   */
-  deploymentId?: string | null;
   /**
    * The token the call's claim then holds.
    */
   fencingToken?: number;
   /**
-   * The waiting call's run.
-   */
-  runId: RunId;
-  /**
    * The run's workflow, which names the queue its wake goes to; a run
    * without one claims its slot at its backstop.
    */
   workflowName?: string | null;
+  /**
+   * The run's deployment.
+   */
+  deploymentId?: string | null;
 };
 
 /**
@@ -2700,17 +2700,17 @@ export type LockHandoff = {
  */
 export type LockKeyState = {
   /**
-   * The open calls, in the order they were added.
+   * The last fencing token the key handed out.
    */
-  entries?: LockEntry[];
+  lastToken?: number;
   /**
    * The last queue position the key handed out.
    */
   lastSeq?: number;
   /**
-   * The last fencing token the key handed out.
+   * The open calls, in the order they were added.
    */
-  lastToken?: number;
+  entries?: LockEntry[];
 };
 
 /**
@@ -2718,21 +2718,21 @@ export type LockKeyState = {
  */
 export type LockReleasedData = {
   /**
-   * The slot of the slot's lock_acquired.
-   */
-  acquiredSlot?: number | null;
-  /**
    * The token of the slot given back.
    */
   fencingToken: number;
   /**
-   * Whether the slot's lease had run out; set by the World.
+   * The slot of the slot's lock_acquired.
    */
-  leaseExpired?: boolean | null;
+  acquiredSlot?: number | null;
   /**
    * Whether the slot was still held; set by the World.
    */
   released?: boolean | null;
+  /**
+   * Whether the slot's lease had run out; set by the World.
+   */
+  leaseExpired?: boolean | null;
 };
 
 /**
@@ -2740,13 +2740,13 @@ export type LockReleasedData = {
  */
 export type LockTickParams = {
   /**
-   * The deployment the tick runs on.
-   */
-  deploymentId: string;
-  /**
    * The tick, as the World named it.
    */
   id: string;
+  /**
+   * The deployment the tick runs on.
+   */
+  deploymentId: string;
 };
 
 /**
@@ -2759,13 +2759,13 @@ export type LockTickPayload = {
    */
   __lockTick: Marker;
   /**
-   * The deployment the tick runs on.
-   */
-  deploymentId: string;
-  /**
    * The tick, as the World named it.
    */
   id: string;
+  /**
+   * The deployment the tick runs on.
+   */
+  deploymentId: string;
 };
 
 /**
@@ -2788,13 +2788,13 @@ export type LockTickRecord = {
  */
 export type LockTickRef = {
   /**
-   * When the tick should run.
-   */
-  at: Timestamp;
-  /**
    * The tick, chosen by the World.
    */
   id: string;
+  /**
+   * When the tick should run.
+   */
+  at: Timestamp;
 };
 
 /**
@@ -2839,13 +2839,6 @@ export type Millis = number;
  */
 export type NewEvent = {
   /**
-   * Sent with an in-band write the workflow consumed before it was
-   * committed: the highest slot of the log the writer held when the
-   * workflow consumed it. A World that declares `consumedThrough` stores
-   * it on the event as it is.
-   */
-  consumedThrough?: number | null;
-  /**
    * The step, hook or wait the event belongs to; empty for run events.
    */
   correlationId?: string;
@@ -2855,102 +2848,109 @@ export type NewEvent = {
    */
   occurredAt?: Timestamp | null;
   /**
+   * Sent with an in-band write the workflow consumed before it was
+   * committed: the highest slot of the log the writer held when the
+   * workflow consumed it. A World that declares `consumedThrough` stores
+   * it on the event as it is.
+   */
+  consumedThrough?: number | null;
+  /**
    * The spec version of the writer.
    */
   specVersion: number;
 } & ({
-  data: RunCreatedData;
   eventType: "run_created";
+  data: RunCreatedData;
 } | {
-  data: RunCreatedData | null;
   eventType: "run_started";
+  data: RunCreatedData | null;
 } | {
-  data: RunCompletedData;
   eventType: "run_completed";
+  data: RunCompletedData;
 } | {
-  data: RunFailedData;
   eventType: "run_failed";
+  data: RunFailedData;
 } | {
-  data: RunCancelledData | null;
   eventType: "run_cancelled";
+  data: RunCancelledData | null;
 } | {
-  data: AttrSetData;
   eventType: "attr_set";
+  data: AttrSetData;
 } | {
-  data: StepCreatedData;
   eventType: "step_created";
+  data: StepCreatedData;
 } | {
-  data: StepStartedData;
   eventType: "step_started";
+  data: StepStartedData;
 } | {
-  data: StepResultData;
   eventType: "step_completed";
-} | {
   data: StepResultData;
+} | {
   eventType: "step_failed";
-} | {
   data: StepResultData;
+} | {
   eventType: "step_retrying";
+  data: StepResultData;
 } | {
-  data: HookCreatedData;
   eventType: "hook_created";
+  data: HookCreatedData;
 } | {
-  data: HookReceivedData;
   eventType: "hook_received";
+  data: HookReceivedData;
 } | {
-  data: HookDisposedData | null;
   eventType: "hook_disposed";
+  data: HookDisposedData | null;
 } | {
-  data: HookConflictData;
   eventType: "hook_conflict";
+  data: HookConflictData;
 } | {
-  data: WaitCreatedData;
   eventType: "wait_created";
+  data: WaitCreatedData;
 } | {
-  data: WaitCompletedData | null;
   eventType: "wait_completed";
+  data: WaitCompletedData | null;
 } | {
   eventType: "noop";
 } | {
-  data: RateCreatedData;
   eventType: "rate_created";
+  data: RateCreatedData;
 } | {
-  data: RateAcquiredData;
   eventType: "rate_acquired";
+  data: RateAcquiredData;
 } | {
-  data: RateFailedData;
   eventType: "rate_failed";
+  data: RateFailedData;
 } | {
-  data: LockCreatedData;
   eventType: "lock_created";
+  data: LockCreatedData;
 } | {
-  data: LockAcquiredData;
   eventType: "lock_acquired";
+  data: LockAcquiredData;
 } | {
-  data: LockReleasedData;
   eventType: "lock_released";
+  data: LockReleasedData;
 } | {
-  data: LockFailedData;
   eventType: "lock_failed";
+  data: LockFailedData;
 });
 
 /**
  * What the machine needs next.
  */
 export type Next = {
+  type: "effects";
   /**
    * The calls.
    */
   effects: Effect[];
-  type: "effects";
 } | Activation & {
   type: "activate";
 } | {
+  type: "awaitSteps";
   /**
    * The steps to start.
    */
   start: StepInvocation[];
-  type: "awaitSteps";
   /**
    * When the machine goes on without a step returning, if ever.
    */
@@ -2962,21 +2962,21 @@ export type Next = {
    */
   until: Timestamp;
 } | {
+  type: "done";
+  /**
+   * What to do with the message.
+   */
+  outcome: DeliveryOutcome;
   /**
    * The resume the host makes before it acknowledges, when this
    * delivery ended a run another workflow started.
    */
   notifyParent?: ParentNotice | null;
   /**
-   * What to do with the message.
-   */
-  outcome: DeliveryOutcome;
-  /**
    * Why the delivery discarded its message without running it, which
    * the host logs as an error.
    */
   refusal?: string | null;
-  type: "done";
 };
 
 /**
@@ -2989,13 +2989,13 @@ export type PageInfo = {
    */
   currentLookbackDays: number;
   /**
-   * The start of the window searched.
-   */
-  currentWindowStart: Timestamp;
-  /**
    * The most days the World searches.
    */
   maxLookbackDays: number;
+  /**
+   * The start of the window searched.
+   */
+  currentWindowStart: Timestamp;
   /**
    * The start of the widest window the World searches.
    */
@@ -3038,13 +3038,13 @@ export type ParentNotice = {
    */
   parentRunId: RunId;
   /**
-   * The hook's payload, `{ runId, status }`.
-   */
-  payload: EncodedValue;
-  /**
    * The token of the parent's child-run completion hook.
    */
   token: string;
+  /**
+   * The hook's payload, `{ runId, status }`.
+   */
+  payload: EncodedValue;
 };
 
 /**
@@ -3057,13 +3057,13 @@ export type Payload = Uint8Array;
  */
 export type QueueBatchInput = {
   /**
-   * The messages, in order.
-   */
-  items: QueueBatchItem[];
-  /**
    * The queue.
    */
   queueName: string;
+  /**
+   * The messages, in order.
+   */
+  items: QueueBatchItem[];
 };
 
 /**
@@ -3085,6 +3085,10 @@ export type QueueBatchItem = {
  */
 export type QueueInput = {
   /**
+   * The queue: the workflow's, or the lock tick queue.
+   */
+  queueName: string;
+  /**
    * The message.
    */
   message: QueuePayload;
@@ -3092,10 +3096,6 @@ export type QueueInput = {
    * What the queue keeps outside the message.
    */
   opts?: QueueOptions;
-  /**
-   * The queue: the workflow's, or the lock tick queue.
-   */
-  queueName: string;
 };
 
 /**
@@ -3103,42 +3103,38 @@ export type QueueInput = {
  */
 export type QueueMeta = {
   /**
+   * The queue the message was sent to.
+   */
+  queueName: string;
+  /**
+   * The message's ID, the same on every delivery of it.
+   */
+  messageId: string;
+  /**
    * The 1-based number of this delivery, not counting handoffs; zero when
    * the World does not count.
    */
   attempt?: number;
-  /**
-   * When the message was queued, when the queue reports it.
-   */
-  createdAt?: Timestamp | null;
   /**
    * The 1-based number of this delivery, counting handoffs; zero when the
    * World does not count.
    */
   deliveryCount?: number;
   /**
+   * When the message was queued, when the queue reports it.
+   */
+  createdAt?: Timestamp | null;
+  /**
    * The deployment the message was addressed to, when the sender named
    * one.
    */
   deploymentId?: string;
-  /**
-   * The message's ID, the same on every delivery of it.
-   */
-  messageId: string;
-  /**
-   * The queue the message was sent to.
-   */
-  queueName: string;
 };
 
 /**
  * What the queue keeps outside a message.
  */
 export type QueueOptions = {
-  /**
-   * How long to wait before delivering the message, in seconds.
-   */
-  delaySeconds?: number | null;
   /**
    * The deployment the message is addressed to.
    */
@@ -3148,6 +3144,10 @@ export type QueueOptions = {
    * one message.
    */
   idempotencyKey?: string;
+  /**
+   * How long to wait before delivering the message, in seconds.
+   */
+  delaySeconds?: number | null;
   /**
    * How long the message may live, redeliveries included, in seconds.
    */
@@ -3179,22 +3179,6 @@ export type QueueResult = {
  */
 export type RateAcquiredData = {
   /**
-   * The call's slot.
-   */
-  acquireAt?: Timestamp | null;
-  /**
-   * The calls the key may save up.
-   */
-  burst?: number | null;
-  /**
-   * The slot of the rate_created whose wait this ends.
-   */
-  createdSlot?: number | null;
-  /**
-   * The latest the call waited for its slot.
-   */
-  expiresAt?: Timestamp | null;
-  /**
    * The rate limit's key.
    */
   key?: string | null;
@@ -3206,6 +3190,22 @@ export type RateAcquiredData = {
    * The period, in milliseconds.
    */
   periodMs?: number | null;
+  /**
+   * The latest the call waited for its slot.
+   */
+  expiresAt?: Timestamp | null;
+  /**
+   * The calls the key may save up.
+   */
+  burst?: number | null;
+  /**
+   * The call's slot.
+   */
+  acquireAt?: Timestamp | null;
+  /**
+   * The slot of the rate_created whose wait this ends.
+   */
+  createdSlot?: number | null;
 };
 
 /**
@@ -3214,33 +3214,9 @@ export type RateAcquiredData = {
  */
 export type RateCreatedData = {
   /**
-   * When the call's slot comes; set by the World on a committed event.
-   */
-  acquireAt?: Timestamp | null;
-  /**
-   * Permits keys with the reserved `$` prefix.
-   */
-  allowReservedKey?: boolean;
-  /**
-   * The calls the key may save up, when more than 1.
-   */
-  burst?: number | null;
-  /**
-   * The queued message of the orchestrator that made the call.
-   */
-  creatorMessageId?: string;
-  /**
-   * The latest the call waits for its slot.
-   */
-  expiresAt: Timestamp;
-  /**
    * The rate limit's key.
    */
   key: string;
-  /**
-   * How often the World reserved the call again after a late wake.
-   */
-  lateWakes?: number | null;
   /**
    * The calls the key lets through per period.
    */
@@ -3249,6 +3225,30 @@ export type RateCreatedData = {
    * The period, in milliseconds.
    */
   periodMs: number;
+  /**
+   * The latest the call waits for its slot.
+   */
+  expiresAt: Timestamp;
+  /**
+   * The calls the key may save up, when more than 1.
+   */
+  burst?: number | null;
+  /**
+   * When the call's slot comes; set by the World on a committed event.
+   */
+  acquireAt?: Timestamp | null;
+  /**
+   * The queued message of the orchestrator that made the call.
+   */
+  creatorMessageId?: string;
+  /**
+   * How often the World reserved the call again after a late wake.
+   */
+  lateWakes?: number | null;
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedKey?: boolean;
 };
 
 /**
@@ -3256,25 +3256,9 @@ export type RateCreatedData = {
  */
 export type RateFailedData = {
   /**
-   * The slot that was past the call's longest wait.
-   */
-  acquireAt?: Timestamp | null;
-  /**
-   * The calls the key may save up.
-   */
-  burst?: number | null;
-  /**
-   * The latest the call would wait.
-   */
-  expiresAt?: Timestamp | null;
-  /**
    * The rate limit's key.
    */
   key?: string;
-  /**
-   * How often the World reserved the call again after a late wake.
-   */
-  lateWakes?: number | null;
   /**
    * The calls the key lets through per period.
    */
@@ -3284,9 +3268,25 @@ export type RateFailedData = {
    */
   periodMs?: number;
   /**
+   * The latest the call would wait.
+   */
+  expiresAt?: Timestamp | null;
+  /**
+   * The calls the key may save up.
+   */
+  burst?: number | null;
+  /**
    * Why: `max_wait`.
    */
   reason?: string;
+  /**
+   * The slot that was past the call's longest wait.
+   */
+  acquireAt?: Timestamp | null;
+  /**
+   * How often the World reserved the call again after a late wake.
+   */
+  lateWakes?: number | null;
 };
 
 /**
@@ -3305,15 +3305,15 @@ export type RateKeyState = {
  */
 export type RegisteredStep = {
   /**
+   * The step's name.
+   */
+  name: string;
+  /**
    * Retries after the first attempt; 3 when unset, as in the Workflow
    * SDK. A step's retries come from its registration, never from the
    * call that scheduled it.
    */
   maxRetries?: number | null;
-  /**
-   * The step's name.
-   */
-  name: string;
 };
 
 /**
@@ -3321,14 +3321,14 @@ export type RegisteredStep = {
  */
 export type Registry = {
   /**
+   * Workflow names.
+   */
+  workflows: string[];
+  /**
    * Steps. A step delivery runs a step by its name alone, without
    * replaying its workflow, as the Workflow SDK does.
    */
   steps: RegisteredStep[];
-  /**
-   * Workflow names.
-   */
-  workflows: string[];
 };
 
 /**
@@ -3336,14 +3336,14 @@ export type Registry = {
  */
 export type ReplayDivergence = {
   /**
-   * How many recovery deliveries were queued.
-   */
-  count: number;
-  /**
    * The event the replay diverged at; empty when the sender did not name
    * it.
    */
   eventId?: string;
+  /**
+   * How many recovery deliveries were queued.
+   */
+  count: number;
 };
 
 /**
@@ -3390,23 +3390,23 @@ export type RulesAnswer = {
  * A World call the rules decide.
  */
 export type RulesCall = {
-  input: EventsCreateInput;
   method: "events.create";
+  input: EventsCreateInput;
 } | {
-  input: EventsCreateBatchInput;
   method: "events.createBatch";
+  input: EventsCreateBatchInput;
 } | {
-  input: LockTickParams;
   method: "locks.tick";
+  input: LockTickParams;
 } | {
-  input: RunsReclaimParams;
   method: "runs.reclaim";
+  input: RunsReclaimParams;
 } | {
-  input: RunsDeleteDataParams;
   method: "runs.deleteData";
+  input: RunsDeleteDataParams;
 } | {
-  input: RunsExpireParams;
   method: "runs.expire";
+  input: RunsExpireParams;
 };
 
 /**
@@ -3414,15 +3414,37 @@ export type RulesCall = {
  */
 export type RulesDecision = {
   /**
+   * The events to append, in order, each with its event ID: the next
+   * slots of its run's log.
+   */
+  events?: Event[];
+  /**
+   * The record writes, applied in order after the events are appended.
+   */
+  writes?: RulesWrite[];
+  /**
+   * The call's answer: an `event` for `events.create`, an `eventBatch`
+   * for `events.createBatch`. `None` when `error` is set.
+   */
+  result?: WorldResult | null;
+  /**
    * The call's refusal, answered instead of `result`. The events and
    * writes still commit: they record the refusal.
    */
   error?: WorldError | null;
   /**
-   * The events to append, in order, each with its event ID: the next
-   * slots of its run's log.
+   * A run this decision ended, or continued the release of, that still
+   * holds records to release: once the decision commits, the World calls
+   * `runs.reclaim` for it, and again while that call's decision names it.
    */
-  events?: Event[];
+  reclaimPending?: RunId | null;
+  /**
+   * With `runs.reclaim`: the waiting lock calls its release handed slots
+   * to. The World wakes their runs, as it would a lock write's handoffs,
+   * for instance by adding them to the answer of the call that ended the
+   * run.
+   */
+  lockHandoffs?: LockHandoff[];
   /**
    * With a decision that ends a run (`run_completed`, `run_failed`,
    * `run_cancelled`): when `runs.expire` first has something to do for
@@ -3435,28 +3457,6 @@ export type RulesDecision = {
    * expiry, such as with a queue, schedules the first at this time.
    */
   expireAt?: Timestamp | null;
-  /**
-   * With `runs.reclaim`: the waiting lock calls its release handed slots
-   * to. The World wakes their runs, as it would a lock write's handoffs,
-   * for instance by adding them to the answer of the call that ended the
-   * run.
-   */
-  lockHandoffs?: LockHandoff[];
-  /**
-   * A run this decision ended, or continued the release of, that still
-   * holds records to release: once the decision commits, the World calls
-   * `runs.reclaim` for it, and again while that call's decision names it.
-   */
-  reclaimPending?: RunId | null;
-  /**
-   * The call's answer: an `event` for `events.create`, an `eventBatch`
-   * for `events.createBatch`. `None` when `error` is set.
-   */
-  result?: WorldResult | null;
-  /**
-   * The record writes, applied in order after the events are appended.
-   */
-  writes?: RulesWrite[];
 };
 
 /**
@@ -3464,33 +3464,26 @@ export type RulesDecision = {
  */
 export type RulesLimits = {
   /**
-   * How long after a run ends its data is deleted, in milliseconds: the
-   * write that ends a run sets its `expiredAt` that long after its end,
-   * and `runs.expire` deletes its data once that has passed. `None`
-   * keeps a run's data.
+   * The most events a run records, reported as `maxEvents`.
    */
-  dataRetentionMs?: number | null;
+  maxEvents: number;
   /**
    * The longest a hook's token is kept past its run, in days. Read from
    * an integer or a float.
    */
   hookRetentionDays: number;
   /**
-   * The most events a run records, reported as `maxEvents`.
+   * The most calls that may wait on one lock key. A call that would wait
+   * beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
+   * the Workflow SDK's 100,000.
    */
-  maxEvents: number;
+  maxLockWaiters?: number | null;
   /**
    * The most concurrency a lock call may ask for. A call asking for more
    * fails with `lock_failed` reason `concurrency_too_high`, carrying
    * `maxConcurrency`. `None` for no maximum.
    */
   maxLockConcurrency?: number | null;
-  /**
-   * The most calls that may wait on one lock key. A call that would wait
-   * beyond it fails with `lock_failed` reason `waitlist_full`. `None` for
-   * the Workflow SDK's 100,000.
-   */
-  maxLockWaiters?: number | null;
   /**
    * The most record writes the release of an ended run adds to one
    * decision: its lock calls closed with their keys' states, and its
@@ -3501,6 +3494,13 @@ export type RulesLimits = {
    * with the run's end, and a tick closes every ended run's call.
    */
   maxRunEndRecords?: number | null;
+  /**
+   * How long after a run ends its data is deleted, in milliseconds: the
+   * write that ends a run sets its `expiredAt` that long after its end,
+   * and `runs.expire` deletes its data once that has passed. `None`
+   * keeps a run's data.
+   */
+  dataRetentionMs?: number | null;
   /**
    * How long after a run ends the run and every record of it are
    * deleted, in milliseconds, by `runs.expire`. A hook's token retention
@@ -3515,41 +3515,42 @@ export type RulesLimits = {
  * What the machine needs next.
  */
 export type RulesNext = {
+  type: "read";
   /**
    * The reads.
    */
   reads: RulesRead[];
-  type: "read";
 } | {
+  type: "done";
   /**
    * What to commit and answer.
    */
   decision: RulesDecision;
-  type: "done";
 };
 
 /**
  * A record the machine reads, named by its key.
  */
 export type RulesRead = {
-  /**
-   * The run.
-   */
-  runId: RunId;
   type: "run";
-} | {
   /**
    * The run.
    */
   runId: RunId;
+} | {
   type: "runAnyTag";
-} | {
   /**
    * The run.
    */
   runId: RunId;
-  type: "lastSlot";
 } | {
+  type: "lastSlot";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "step";
   /**
    * The step's run.
    */
@@ -3558,58 +3559,58 @@ export type RulesRead = {
    * The step.
    */
   stepId: StepId;
-  type: "step";
 } | {
-  /**
-   * The wait's correlation ID.
-   */
-  correlationId: string;
+  type: "wait";
   /**
    * The wait's run.
    */
   runId: RunId;
-  type: "wait";
+  /**
+   * The wait's correlation ID.
+   */
+  correlationId: string;
 } | {
+  type: "hook";
   /**
    * The hook.
    */
   hookId: HookId;
-  type: "hook";
 } | {
+  type: "runHooks";
   /**
    * The run.
    */
   runId: RunId;
-  type: "runHooks";
 } | {
+  type: "token";
   /**
    * The token.
    */
   token: string;
-  type: "token";
 } | {
+  type: "disposal";
   /**
    * The hook.
    */
   hookId: HookId;
-  type: "disposal";
 } | {
-  /**
-   * The resume's ID.
-   */
-  resumeId: string;
+  type: "resume";
   /**
    * The resumed hook's run.
    */
   runId: RunId;
-  type: "resume";
+  /**
+   * The resume's ID.
+   */
+  resumeId: string;
 } | {
+  type: "startHookRejection";
   /**
    * The refused run.
    */
   runId: RunId;
-  type: "startHookRejection";
 } | {
+  type: "eventAt";
   /**
    * The run.
    */
@@ -3618,8 +3619,12 @@ export type RulesRead = {
    * The slot.
    */
   slot: number;
-  type: "eventAt";
 } | {
+  type: "findEvent";
+  /**
+   * The run.
+   */
+  runId: RunId;
   /**
    * The correlation ID.
    */
@@ -3628,26 +3633,26 @@ export type RulesRead = {
    * The event type.
    */
   eventType: EventType;
+} | {
+  type: "correlationAfter";
   /**
    * The run.
    */
   runId: RunId;
-  type: "findEvent";
-} | {
-  /**
-   * The slot the search starts after.
-   */
-  after: number;
   /**
    * The correlation ID.
    */
   correlationId: string;
   /**
+   * The slot the search starts after.
+   */
+  after: number;
+} | {
+  type: "events";
+  /**
    * The run.
    */
   runId: RunId;
-  type: "correlationAfter";
-} | {
   /**
    * The slot before the first.
    */
@@ -3656,12 +3661,8 @@ export type RulesRead = {
    * The slot after the last.
    */
   before: number;
-  /**
-   * The run.
-   */
-  runId: RunId;
-  type: "events";
 } | {
+  type: "lockKey";
   /**
    * The key.
    */
@@ -3670,35 +3671,34 @@ export type RulesRead = {
    * The tag the key is partitioned by, empty for none.
    */
   tag: string;
-  type: "lockKey";
 } | {
-  /**
-   * The call.
-   */
-  correlationId: string;
+  type: "lockCall";
   /**
    * The call's run.
    */
   runId: RunId;
-  type: "lockCall";
+  /**
+   * The call.
+   */
+  correlationId: string;
 } | {
+  type: "runLockCalls";
   /**
    * The run.
    */
   runId: RunId;
-  type: "runLockCalls";
 } | {
+  type: "rateKey";
   /**
    * The key.
    */
   key: string;
-  type: "rateKey";
 } | {
+  type: "lockTick";
   /**
    * The tick's ID.
    */
   id: string;
-  type: "lockTick";
 };
 
 /**
@@ -3707,23 +3707,23 @@ export type RulesRead = {
 export type RulesRecord = {
   type: "none";
 } | {
+  type: "run";
   /**
    * The run's record.
    */
   record: RunRecord;
-  type: "run";
 } | {
+  type: "slot";
   /**
    * The slot.
    */
   slot: number;
-  type: "slot";
 } | {
+  type: "step";
   /**
    * The step.
    */
   step: Step;
-  type: "step";
 } | {
   type: "wait";
   /**
@@ -3731,83 +3731,83 @@ export type RulesRecord = {
    */
   wait: Wait;
 } | {
+  type: "hook";
   /**
    * The hook.
    */
   hook: Hook;
-  type: "hook";
 } | {
+  type: "hooks";
   /**
    * The hooks.
    */
   hooks: Hook[];
-  type: "hooks";
 } | {
+  type: "token";
   /**
    * The owner.
    */
   owner: TokenOwner;
-  type: "token";
 } | {
+  type: "disposal";
   /**
    * The disposal.
    */
   disposal: HookDisposal;
-  type: "disposal";
 } | {
+  type: "resume";
   /**
    * The resume.
    */
   resume: HookResume;
-  type: "resume";
 } | {
+  type: "startHookRejection";
   /**
    * The refusal.
    */
   rejection: StartHookRejection;
-  type: "startHookRejection";
 } | {
+  type: "event";
   /**
    * The event.
    */
   event: Event;
-  type: "event";
 } | {
+  type: "events";
   /**
    * The events.
    */
   events: Event[];
-  type: "events";
 } | {
+  type: "lockKey";
   /**
    * The state.
    */
   state: LockKeyState;
-  type: "lockKey";
 } | {
+  type: "lockCall";
   /**
    * The call.
    */
   call: LockCallRecord;
-  type: "lockCall";
 } | {
+  type: "lockCalls";
   /**
    * The calls.
    */
   calls: LockCallRecord[];
-  type: "lockCalls";
 } | {
+  type: "rateKey";
   /**
    * The state.
    */
   state: RateKeyState;
-  type: "rateKey";
 } | {
+  type: "lockTick";
   /**
    * The tick.
    */
   tick: LockTickRecord;
-  type: "lockTick";
 };
 
 /**
@@ -3819,13 +3819,13 @@ export type RulesStart = {
    */
   call: RulesCall;
   /**
-   * What the World is configured with.
-   */
-  limits: RulesLimits;
-  /**
    * The World's clock when it takes the call.
    */
   now: Timestamp;
+  /**
+   * What the World is configured with.
+   */
+  limits: RulesLimits;
   /**
    * The World's tag, which partitions its lock keys: lock calls record
    * it, so a run's end reclaims them under it. `None` for an untagged
@@ -3838,116 +3838,117 @@ export type RulesStart = {
  * A record write. Each replaces or deletes one record, except the purges.
  */
 export type RulesWrite = {
+  type: "putRun";
   /**
    * The run's record.
    */
   record: RunRecord;
-  type: "putRun";
 } | {
+  type: "putStep";
   /**
    * The step.
    */
   step: Step;
-  type: "putStep";
 } | {
+  type: "putWait";
   /**
    * The wait's correlation ID.
    */
   correlationId: string;
-  type: "putWait";
   /**
    * The wait.
    */
   wait: Wait;
 } | {
+  type: "deleteRunWaits";
   /**
    * The run.
    */
   runId: RunId;
-  type: "deleteRunWaits";
 } | {
+  type: "putHook";
   /**
    * The hook.
    */
   hook: Hook;
-  type: "putHook";
 } | {
+  type: "deleteHook";
   /**
    * The hook.
    */
   hookId: HookId;
-  type: "deleteHook";
 } | {
+  type: "putToken";
+  /**
+   * The token.
+   */
+  token: string;
   /**
    * The owner.
    */
   owner: TokenOwner;
-  /**
-   * The token.
-   */
-  token: string;
-  type: "putToken";
 } | {
-  /**
-   * The token.
-   */
-  token: string;
   type: "deleteToken";
-} | {
   /**
-   * The disposal.
+   * The token.
    */
-  disposal: HookDisposal;
+  token: string;
+} | {
+  type: "putDisposal";
   /**
    * The hook.
    */
   hookId: HookId;
-  type: "putDisposal";
-} | {
   /**
-   * The resume.
+   * The disposal.
    */
-  resume: HookResume;
+  disposal: HookDisposal;
+} | {
+  type: "putResume";
+  /**
+   * The resumed hook's run.
+   */
+  runId: RunId;
   /**
    * The resume's ID.
    */
   resumeId: string;
   /**
-   * The resumed hook's run.
+   * The resume.
    */
-  runId: RunId;
-  type: "putResume";
+  resume: HookResume;
 } | {
-  /**
-   * The refusal.
-   */
-  rejection: StartHookRejection;
+  type: "putStartHookRejection";
   /**
    * The refused run.
    */
   runId: RunId;
-  type: "putStartHookRejection";
+  /**
+   * The refusal.
+   */
+  rejection: StartHookRejection;
 } | {
+  type: "putLockKey";
   /**
    * The key.
    */
   key: string;
   /**
-   * The state.
-   */
-  state: LockKeyState;
-  /**
    * The tag the key is partitioned by, empty for none.
    */
   tag: string;
-  type: "putLockKey";
+  /**
+   * The state.
+   */
+  state: LockKeyState;
 } | {
+  type: "putLockCall";
   /**
    * The call.
    */
   call: LockCallRecord;
-  type: "putLockCall";
 } | {
+  type: "putRateKey";
   /**
    * The key.
    */
@@ -3956,39 +3957,38 @@ export type RulesWrite = {
    * The state.
    */
   state: RateKeyState;
-  type: "putRateKey";
 } | {
+  type: "purgeRun";
+  /**
+   * The run.
+   */
+  runId: RunId;
   /**
    * Reports that the run's data was deleted before, so what its
    * records hold now is not what it wrote: world-local saves no
    * usage sizes from them.
    */
   purgedBefore?: boolean;
-  /**
-   * The run.
-   */
-  runId: RunId;
-  type: "purgeRun";
 } | {
+  type: "purgeStepWrite";
   /**
    * The run.
    */
   runId: RunId;
-  /**
-   * The slot of the step's event.
-   */
-  slot: number;
   /**
    * The step.
    */
   stepId: StepId;
-  type: "purgeStepWrite";
+  /**
+   * The slot of the step's event.
+   */
+  slot: number;
 } | {
+  type: "deleteRun";
   /**
    * The run.
    */
   runId: RunId;
-  type: "deleteRun";
 };
 
 /**
@@ -3996,41 +3996,17 @@ export type RulesWrite = {
  */
 export type Run = {
   /**
-   * The run's attributes.
+   * The run's ID.
    */
-  attributes?: { [key: string]: string };
+  runId: RunId;
   /**
-   * When the run reached a terminal status.
+   * The workflow the run executes.
    */
-  completedAt?: Timestamp | null;
+  workflowName: string;
   /**
-   * When the run was created.
+   * The run's status.
    */
-  createdAt: Timestamp;
-  /**
-   * The deployment the run is pinned to.
-   */
-  deploymentId?: string;
-  /**
-   * The run's public key in base64, when its payloads are encrypted.
-   */
-  encryptionPublicKey?: string;
-  /**
-   * The run's error, from run_failed.
-   */
-  error?: Payload | null;
-  /**
-   * Classifies a failure the runtime caused.
-   */
-  errorCode?: string;
-  /**
-   * Plain-text metadata about how the run was started.
-   */
-  executionContext?: { [key: string]: Value };
-  /**
-   * When the run's data was deleted.
-   */
-  expiredAt?: Timestamp | null;
+  status: Status;
   /**
    * The run's argument list, from run_created, unless data was not
    * resolved.
@@ -4041,33 +4017,57 @@ export type Run = {
    */
   output?: Payload | null;
   /**
-   * The run's ID.
+   * The run's error, from run_failed.
    */
-  runId: RunId;
+  error?: Payload | null;
+  /**
+   * Classifies a failure the runtime caused.
+   */
+  errorCode?: string;
+  /**
+   * The run's attributes.
+   */
+  attributes?: { [key: string]: string };
+  /**
+   * The deployment the run is pinned to.
+   */
+  deploymentId?: string;
+  /**
+   * The run's public key in base64, when its payloads are encrypted.
+   */
+  encryptionPublicKey?: string;
   /**
    * The spec version the run was created with.
    */
   specVersion: number;
   /**
-   * The run's start hook, without its metadata.
+   * When the run was created.
    */
-  startHook?: StartHook | null;
-  /**
-   * When an orchestrator first started the run.
-   */
-  startedAt?: Timestamp | null;
-  /**
-   * The run's status.
-   */
-  status: Status;
+  createdAt: Timestamp;
   /**
    * When the run last changed.
    */
   updatedAt: Timestamp;
   /**
-   * The workflow the run executes.
+   * When an orchestrator first started the run.
    */
-  workflowName: string;
+  startedAt?: Timestamp | null;
+  /**
+   * When the run reached a terminal status.
+   */
+  completedAt?: Timestamp | null;
+  /**
+   * Plain-text metadata about how the run was started.
+   */
+  executionContext?: { [key: string]: Value };
+  /**
+   * When the run's data was deleted.
+   */
+  expiredAt?: Timestamp | null;
+  /**
+   * The run's start hook, without its metadata.
+   */
+  startHook?: StartHook | null;
 };
 
 /**
@@ -4095,9 +4095,14 @@ export type RunCompletedData = {
  */
 export type RunCreatedData = {
   /**
-   * Permits attribute keys with the reserved `$` prefix.
+   * The workflow the run executes.
    */
-  allowReservedAttributes?: boolean;
+  workflowName: string;
+  /**
+   * The run's argument list, `[input]`, as a payload; empty when a read
+   * left payloads out or the run's data was deleted.
+   */
+  input?: Payload;
   /**
    * The run's initial attributes.
    */
@@ -4116,18 +4121,13 @@ export type RunCreatedData = {
    */
   executionContext?: { [key: string]: Value };
   /**
-   * The run's argument list, `[input]`, as a payload; empty when a read
-   * left payloads out or the run's data was deleted.
-   */
-  input?: Payload;
-  /**
    * The run's start hook, created with the run.
    */
   startHook?: StartHook | null;
   /**
-   * The workflow the run executes.
+   * Permits attribute keys with the reserved `$` prefix.
    */
-  workflowName: string;
+  allowReservedAttributes?: boolean;
 };
 
 /**
@@ -4139,11 +4139,6 @@ export type RunDispatchContext = {
    */
   deploymentId: string;
   /**
-   * The first run of the run's lineage: its `$rootRunId` attribute, or
-   * the run itself.
-   */
-  rootRunId: string;
-  /**
    * The run's spec version.
    */
   specVersion: number;
@@ -4151,6 +4146,11 @@ export type RunDispatchContext = {
    * When an orchestrator first started the run, when the sender knew it.
    */
   startedAt?: Timestamp | null;
+  /**
+   * The first run of the run's lineage: its `$rootRunId` attribute, or
+   * the run itself.
+   */
+  rootRunId: string;
 };
 
 /**
@@ -4158,14 +4158,18 @@ export type RunDispatchContext = {
  */
 export type RunExpireResult = {
   /**
-   * Reports that the decision deletes the run and every record of it
-   * (`deleteRun`).
+   * Reports that the decision deletes the run's data (`purgeRun`).
    */
-  deleted?: boolean;
+  purged?: boolean;
   /**
    * The run's hooks the decision deletes, with their tokens.
    */
   hooksDeleted?: number;
+  /**
+   * Reports that the decision deletes the run and every record of it
+   * (`deleteRun`).
+   */
+  deleted?: boolean;
   /**
    * When the run next has something due, once this decision commits:
    * its data's deletion, a hook's token retention ending, or the
@@ -4174,10 +4178,6 @@ export type RunExpireResult = {
    * again once the release named in `reclaimPending` is done.
    */
   nextAt?: Timestamp | null;
-  /**
-   * Reports that the decision deletes the run's data (`purgeRun`).
-   */
-  purged?: boolean;
 };
 
 /**
@@ -4205,26 +4205,26 @@ export type RunId = string;
  */
 export type RunInfo = {
   /**
-   * The run's deployment.
-   */
-  deploymentId?: string;
-  /**
-   * The first run of the run's lineage, which step code reads.
-   */
-  rootRunId: RunId;
-  /**
    * The run's ID.
    */
   runId: RunId;
+  /**
+   * The run's workflow.
+   */
+  workflowName: string;
+  /**
+   * The run's deployment.
+   */
+  deploymentId?: string;
   /**
    * When the run started, which workflow and step code read as
    * `workflowStartedAt`.
    */
   startedAt: Timestamp;
   /**
-   * The run's workflow.
+   * The first run of the run's lineage, which step code reads.
    */
-  workflowName: string;
+  rootRunId: RunId;
 };
 
 /**
@@ -4232,46 +4232,46 @@ export type RunInfo = {
  */
 export type RunInput = {
   /**
-   * Permits attribute keys with the reserved `$` prefix.
+   * The run's argument list, `[input]`, as a payload.
    */
-  allowReservedAttributes?: boolean;
-  /**
-   * The run's initial attributes.
-   */
-  attributes?: { [key: string]: string };
+  input: Payload;
   /**
    * The deployment the run is pinned to; empty leaves it unpinned.
    */
   deploymentId?: string;
   /**
-   * The run's public key in base64, when its payloads are encrypted.
+   * The workflow the run executes.
    */
-  encryptionPublicKey?: string;
-  /**
-   * The environment the creating client's writes are attributed to, when
-   * its World has one.
-   */
-  environment?: string;
-  /**
-   * Plain-text metadata about how the run was started.
-   */
-  executionContext?: { [key: string]: Value };
-  /**
-   * The run's argument list, `[input]`, as a payload.
-   */
-  input: Payload;
+  workflowName: string;
   /**
    * The run's spec version.
    */
   specVersion: number;
   /**
+   * Plain-text metadata about how the run was started.
+   */
+  executionContext?: { [key: string]: Value };
+  /**
+   * The run's initial attributes.
+   */
+  attributes?: { [key: string]: string };
+  /**
+   * Permits attribute keys with the reserved `$` prefix.
+   */
+  allowReservedAttributes?: boolean;
+  /**
+   * The run's public key in base64, when its payloads are encrypted.
+   */
+  encryptionPublicKey?: string;
+  /**
    * The run's start hook, created with the run.
    */
   startHook?: StartHook | null;
   /**
-   * The workflow the run executes.
+   * The environment the creating client's writes are attributed to, when
+   * its World has one.
    */
-  workflowName: string;
+  environment?: string;
 };
 
 /**
@@ -4279,14 +4279,14 @@ export type RunInput = {
  */
 export type RunList = {
   /**
+   * The items.
+   */
+  data: Run[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: Run[];
   /**
    * Reports that more items follow.
    */
@@ -4302,22 +4302,22 @@ export type RunList = {
  */
 export type RunRecord = {
   /**
-   * Reports that the run's data was deleted (`purgeRun`): what its
-   * `expiredAt` deadline asked for is done.
+   * The run.
    */
-  dataPurged?: boolean;
+  run: Run;
   /**
    * The highest slot of the run's log.
    */
   eventCount: number;
   /**
-   * The run.
-   */
-  run: Run;
-  /**
    * The slots allocated to in-band writes, `run_created` included.
    */
   seqInBand: number;
+  /**
+   * Reports that the run's data was deleted (`purgeRun`): what its
+   * `expiredAt` deadline asked for is done.
+   */
+  dataPurged?: boolean;
 };
 
 /**
@@ -4365,13 +4365,13 @@ export type RunsExpireParams = {
  */
 export type RunsGetEncryptionKeyInput = {
   /**
-   * The run's deployment.
-   */
-  deploymentId: string;
-  /**
    * The run.
    */
   runId: RunId;
+  /**
+   * The run's deployment.
+   */
+  deploymentId: string;
 };
 
 /**
@@ -4389,6 +4389,15 @@ export type RunsGetInput = {
  */
 export type RunsListInput = {
   /**
+   * Lists only runs of this workflow.
+   */
+  workflowName?: string | null;
+  /**
+   * Lists only runs in one of these statuses. An empty list matches no
+   * run; `None` leaves the filter unset.
+   */
+  status?: Status[] | null;
+  /**
    * The page to read.
    */
   pagination?: Pagination;
@@ -4396,15 +4405,6 @@ export type RunsListInput = {
    * Whether the runs carry their payloads.
    */
   resolveData?: ResolveData;
-  /**
-   * Lists only runs in one of these statuses. An empty list matches no
-   * run; `None` leaves the filter unset.
-   */
-  status?: Status[] | null;
-  /**
-   * Lists only runs of this workflow.
-   */
-  workflowName?: string | null;
 };
 
 /**
@@ -4422,17 +4422,17 @@ export type RunsReclaimParams = {
  */
 export type RunsSetAttributesInput = {
   /**
-   * Permits keys with the reserved `$` prefix.
+   * The run.
    */
-  allowReservedAttributes?: boolean;
+  runId: RunId;
   /**
    * The changes, applied in order.
    */
   changes: AttributeChange[];
   /**
-   * The run.
+   * Permits keys with the reserved `$` prefix.
    */
-  runId: RunId;
+  allowReservedAttributes?: boolean;
 };
 
 /**
@@ -4445,18 +4445,6 @@ export type SortOrder = "asc" | "desc";
  */
 export type Spec = {
   /**
-   * The World's capabilities.
-   */
-  capabilities?: Capabilities;
-  /**
-   * The World's deployment when it answered.
-   */
-  deploymentId?: string;
-  /**
-   * The optional members the server serves.
-   */
-  features?: Features;
-  /**
    * The RPC version the server speaks.
    */
   rpcVersion: number;
@@ -4464,6 +4452,18 @@ export type Spec = {
    * The spec version of the runs the World creates.
    */
   specVersion: number;
+  /**
+   * The World's deployment when it answered.
+   */
+  deploymentId?: string;
+  /**
+   * The World's capabilities.
+   */
+  capabilities?: Capabilities;
+  /**
+   * The optional members the server serves.
+   */
+  features?: Features;
 };
 
 /**
@@ -4471,21 +4471,21 @@ export type Spec = {
  */
 export type StartHook = {
   /**
-   * The hook's ID.
-   */
-  hookId?: HookId | null;
-  /**
-   * The hook's metadata payload.
-   */
-  metadata?: Payload | null;
-  /**
    * The token the hook claims.
    */
   token: string;
   /**
+   * The hook's ID.
+   */
+  hookId?: HookId | null;
+  /**
    * Reserves the token until this time.
    */
   tokenRetentionUntil?: Timestamp | null;
+  /**
+   * The hook's metadata payload.
+   */
+  metadata?: Payload | null;
 };
 
 /**
@@ -4493,13 +4493,13 @@ export type StartHook = {
  */
 export type StartHookRejection = {
   /**
-   * The run that held the token.
-   */
-  conflictingRunId: RunId;
-  /**
    * The start hook's token.
    */
   token: string;
+  /**
+   * The run that held the token.
+   */
+  conflictingRunId: RunId;
 };
 
 /**
@@ -4512,49 +4512,9 @@ export type Status = "pending" | "running" | "completed" | "failed" | "cancelled
  */
 export type Step = {
   /**
-   * The number of attempts started.
-   */
-  attempt: number;
-  /**
-   * When the step finished.
-   */
-  completedAt?: Timestamp | null;
-  /**
-   * When the step was created.
-   */
-  createdAt: Timestamp;
-  /**
-   * The step's last error.
-   */
-  error?: Payload | null;
-  /**
-   * The step's argument list.
-   */
-  input?: Payload | null;
-  /**
-   * The step's output.
-   */
-  output?: Payload | null;
-  /**
-   * When the step's next attempt may start.
-   */
-  retryAfter?: Timestamp | null;
-  /**
    * The step's run.
    */
   runId: RunId;
-  /**
-   * The spec version of the step's creation.
-   */
-  specVersion: number;
-  /**
-   * When the step's first attempt started.
-   */
-  startedAt?: Timestamp | null;
-  /**
-   * The step's status.
-   */
-  status: Status;
   /**
    * The step's ID.
    */
@@ -4564,9 +4524,49 @@ export type Step = {
    */
   stepName: string;
   /**
+   * The step's status.
+   */
+  status: Status;
+  /**
+   * The step's argument list.
+   */
+  input?: Payload | null;
+  /**
+   * The step's output.
+   */
+  output?: Payload | null;
+  /**
+   * The step's last error.
+   */
+  error?: Payload | null;
+  /**
+   * The number of attempts started.
+   */
+  attempt: number;
+  /**
+   * The spec version of the step's creation.
+   */
+  specVersion: number;
+  /**
+   * When the step was created.
+   */
+  createdAt: Timestamp;
+  /**
    * When the step last changed.
    */
   updatedAt: Timestamp;
+  /**
+   * When the step's first attempt started.
+   */
+  startedAt?: Timestamp | null;
+  /**
+   * When the step finished.
+   */
+  completedAt?: Timestamp | null;
+  /**
+   * When the step's next attempt may start.
+   */
+  retryAfter?: Timestamp | null;
 };
 
 /**
@@ -4574,13 +4574,13 @@ export type Step = {
  */
 export type StepCommand = {
   /**
-   * The command.
-   */
-  command: Command;
-  /**
    * The running step.
    */
   stepId: StepId;
+  /**
+   * The command.
+   */
+  command: Command;
 };
 
 /**
@@ -4588,33 +4588,19 @@ export type StepCommand = {
  */
 export type StepCompletion = {
   /**
-   * How the attempt ended.
-   */
-  outcome: StepOutcome;
-  /**
    * The step.
    */
   stepId: StepId;
+  /**
+   * How the attempt ended.
+   */
+  outcome: StepOutcome;
 };
 
 /**
  * The data of a step_created event.
  */
 export type StepCreatedData = {
-  /**
-   * The queued message of the orchestrator that created the step.
-   */
-  creatorMessageId?: string;
-  /**
-   * Reports that the orchestrator runs the step's attempts itself rather
-   * than handing them to step deliveries.
-   */
-  inline?: boolean;
-  /**
-   * The step's argument list as a payload; empty when a read left
-   * payloads out or the run's data was deleted.
-   */
-  input?: Payload;
   /**
    * The step's registered name, which step deliveries look it up by.
    */
@@ -4623,6 +4609,20 @@ export type StepCreatedData = {
    * The workflow of the step's run.
    */
   workflowName?: string;
+  /**
+   * The step's argument list as a payload; empty when a read left
+   * payloads out or the run's data was deleted.
+   */
+  input?: Payload;
+  /**
+   * Reports that the orchestrator runs the step's attempts itself rather
+   * than handing them to step deliveries.
+   */
+  inline?: boolean;
+  /**
+   * The queued message of the orchestrator that created the step.
+   */
+  creatorMessageId?: string;
 };
 
 /**
@@ -4645,30 +4645,9 @@ export type StepId = string;
  */
 export type StepInvocation = {
   /**
-   * This attempt, from 1.
-   */
-  attempt: number;
-  /**
-   * Reports that the orchestrator runs the attempt inline.
-   */
-  inline: boolean;
-  /**
-   * The step's argument list, as recorded: an inline attempt runs with the
-   * recorded input too, never the workflow's own value.
-   */
-  input: EncodedValue;
-  /**
-   * The most attempts the step gets.
-   */
-  maxAttempts: number;
-  /**
    * The run.
    */
   run: RunInfo;
-  /**
-   * When the step's first attempt started.
-   */
-  startedAt: Timestamp;
   /**
    * The step.
    */
@@ -4677,6 +4656,27 @@ export type StepInvocation = {
    * The step's registered name.
    */
   stepName: string;
+  /**
+   * The step's argument list, as recorded: an inline attempt runs with the
+   * recorded input too, never the workflow's own value.
+   */
+  input: EncodedValue;
+  /**
+   * This attempt, from 1.
+   */
+  attempt: number;
+  /**
+   * The most attempts the step gets.
+   */
+  maxAttempts: number;
+  /**
+   * When the step's first attempt started.
+   */
+  startedAt: Timestamp;
+  /**
+   * Reports that the orchestrator runs the attempt inline.
+   */
+  inline: boolean;
 };
 
 /**
@@ -4684,14 +4684,14 @@ export type StepInvocation = {
  */
 export type StepList = {
   /**
+   * The items.
+   */
+  data: Step[];
+  /**
    * Continues with the next page. Some Worlds return one on the last page
    * too, which reads an empty page.
    */
   cursor?: string | null;
-  /**
-   * The items.
-   */
-  data: Step[];
   /**
    * Reports that more items follow.
    */
@@ -4706,30 +4706,30 @@ export type StepList = {
  * How a step attempt ended.
  */
 export type StepOutcome = {
+  type: "completed";
   /**
    * The return value.
    */
   output: EncodedValue;
-  type: "completed";
 } | {
+  type: "failed";
   /**
    * The error.
    */
   error: EncodedValue;
-  /**
-   * The error is fatal: no retry.
-   */
-  fatal?: boolean;
   /**
    * The error's message, which the core quotes when it fails the step
    * for using its attempts.
    */
   message?: string;
   /**
+   * The error is fatal: no retry.
+   */
+  fatal?: boolean;
+  /**
    * When to retry, when the error asked for a time.
    */
   retryAfter?: Timestamp | null;
-  type: "failed";
 };
 
 /**
@@ -4737,21 +4737,53 @@ export type StepOutcome = {
  */
 export type StepResultData = {
   /**
+   * The step's name.
+   */
+  stepName?: string;
+  /**
+   * The workflow of the step's run.
+   */
+  workflowName?: string;
+  /**
    * The attempt the result belongs to.
    */
   attempt?: number;
   /**
-   * The queued message of the orchestrator that ran an inline attempt.
+   * The step's return value, on step_completed.
    */
-  creatorMessageId?: string;
+  result?: Payload | null;
   /**
    * The step's error, on step_failed and step_retrying.
    */
   error?: Payload | null;
   /**
+   * When the next attempt may start, on step_retrying.
+   */
+  retryAfter?: Timestamp | null;
+  /**
+   * The queued message of the orchestrator that ran an inline attempt.
+   */
+  creatorMessageId?: string;
+  /**
+   * Time to first step: from the run's start to the step's.
+   */
+  ttfs?: number | null;
+  /**
+   * Step-to-step overhead.
+   */
+  stso?: number | null;
+  /**
+   * Steps the run had recorded.
+   */
+  stepCount?: number | null;
+  /**
    * Events the run had recorded.
    */
   eventCount?: number | null;
+  /**
+   * Replay start to first step.
+   */
+  rsfs?: number | null;
   /**
    * The final scheduling replay's duration.
    */
@@ -4760,38 +4792,6 @@ export type StepResultData = {
    * The optimizations the delivery used, such as inline execution.
    */
   optimizations?: string[];
-  /**
-   * The step's return value, on step_completed.
-   */
-  result?: Payload | null;
-  /**
-   * When the next attempt may start, on step_retrying.
-   */
-  retryAfter?: Timestamp | null;
-  /**
-   * Replay start to first step.
-   */
-  rsfs?: number | null;
-  /**
-   * Steps the run had recorded.
-   */
-  stepCount?: number | null;
-  /**
-   * The step's name.
-   */
-  stepName?: string;
-  /**
-   * Step-to-step overhead.
-   */
-  stso?: number | null;
-  /**
-   * Time to first step: from the run's start to the step's.
-   */
-  ttfs?: number | null;
-  /**
-   * The workflow of the step's run.
-   */
-  workflowName?: string;
 };
 
 /**
@@ -4799,36 +4799,32 @@ export type StepResultData = {
  */
 export type StepStartedData = {
   /**
+   * The step's name.
+   */
+  stepName?: string;
+  /**
    * The attempt this start begins, from 1.
    */
   attempt?: number;
   /**
-   * Marks an inline step's first start.
+   * The workflow of the step's run, on an inline step's first start.
    */
-  inline?: boolean;
+  workflowName?: string;
   /**
    * The step's input, on an inline step's first start, which creates the
    * step without a step_created.
    */
   input?: Payload | null;
   /**
-   * The step's name.
+   * Marks an inline step's first start.
    */
-  stepName?: string;
-  /**
-   * The workflow of the step's run, on an inline step's first start.
-   */
-  workflowName?: string;
+  inline?: boolean;
 };
 
 /**
  * The arguments of `steps.get`.
  */
 export type StepsGetInput = {
-  /**
-   * Whether the step carries its payloads.
-   */
-  resolveData?: ResolveData;
   /**
    * The step's run.
    */
@@ -4837,12 +4833,20 @@ export type StepsGetInput = {
    * The step.
    */
   stepId: StepId;
+  /**
+   * Whether the step carries its payloads.
+   */
+  resolveData?: ResolveData;
 };
 
 /**
  * The arguments of `steps.list`.
  */
 export type StepsListInput = {
+  /**
+   * The run.
+   */
+  runId: RunId;
   /**
    * The page to read.
    */
@@ -4851,10 +4855,6 @@ export type StepsListInput = {
    * Whether the steps carry their payloads.
    */
   resolveData?: ResolveData;
-  /**
-   * The run.
-   */
-  runId: RunId;
 };
 
 /**
@@ -4862,13 +4862,13 @@ export type StepsListInput = {
  */
 export type StreamChunk = {
   /**
-   * The chunk's bytes.
-   */
-  data: Payload;
-  /**
    * The chunk's index, from 0.
    */
   index: number;
+  /**
+   * The chunk's bytes.
+   */
+  data: Payload;
 };
 
 /**
@@ -4876,21 +4876,21 @@ export type StreamChunk = {
  */
 export type StreamChunksPage = {
   /**
-   * Continues with the next page.
-   */
-  cursor?: string | null;
-  /**
    * The chunks, in index order.
    */
   data: StreamChunk[];
   /**
-   * Reports that the stream is closed and this page holds its last chunk.
+   * Continues with the next page.
    */
-  done: boolean;
+  cursor?: string | null;
   /**
    * Reports that more chunks are already written.
    */
   hasMore: boolean;
+  /**
+   * Reports that the stream is closed and this page holds its last chunk.
+   */
+  done: boolean;
 };
 
 /**
@@ -4898,13 +4898,13 @@ export type StreamChunksPage = {
  */
 export type StreamInfo = {
   /**
-   * Reports that the stream is closed.
-   */
-  done: boolean;
-  /**
    * The index of the last chunk, or -1 for a stream without chunks.
    */
   tailIndex: number;
+  /**
+   * Reports that the stream is closed.
+   */
+  done: boolean;
 };
 
 /**
@@ -4912,13 +4912,13 @@ export type StreamInfo = {
  */
 export type StreamRef = {
   /**
-   * The stream's name.
-   */
-  name: string;
-  /**
    * The run.
    */
   runId: RunId;
+  /**
+   * The stream's name.
+   */
+  name: string;
 };
 
 /**
@@ -4926,26 +4926,26 @@ export type StreamRef = {
  */
 export type StreamsGetChunksInput = {
   /**
-   * Continues after the page that returned it.
+   * The run.
    */
-  cursor?: string | null;
-  /**
-   * The most chunks to return; the World's default when unset.
-   */
-  limit?: number | null;
+  runId: RunId;
   /**
    * The stream's name.
    */
   name: string;
   /**
-   * The run.
+   * Continues after the page that returned it.
    */
-  runId: RunId;
+  cursor?: string | null;
   /**
    * Without a cursor, the first chunk to read. A negative index counts
    * back from the stream's end.
    */
   startIndex?: number | null;
+  /**
+   * The most chunks to return; the World's default when unset.
+   */
+  limit?: number | null;
   /**
    * How long to wait for a chunk when there is none to read yet and the
    * stream is open. A World that cannot wait answers at once.
@@ -4958,17 +4958,17 @@ export type StreamsGetChunksInput = {
  */
 export type StreamsWriteMultiInput = {
   /**
-   * The chunks, in order.
+   * The run.
    */
-  chunks: Payload[];
+  runId: RunId;
   /**
    * The stream's name.
    */
   name: string;
   /**
-   * The run.
+   * The chunks, in order.
    */
-  runId: RunId;
+  chunks: Payload[];
 };
 
 /**
@@ -4985,13 +4985,13 @@ export type TokenOwner = {
    */
   hookId: HookId;
   /**
-   * When the token is released after its run ends, if it is kept.
-   */
-  retentionUntil?: Timestamp | null;
-  /**
    * The hook's run.
    */
   runId: RunId;
+  /**
+   * When the token is released after its run ends, if it is kept.
+   */
+  retentionUntil?: Timestamp | null;
 };
 
 /**
@@ -5004,6 +5004,22 @@ export type Value = null | boolean | number | number | string | Value[] | { [key
  */
 export type Wait = {
   /**
+   * The run's ID and the wait's correlation ID joined by a hyphen.
+   */
+  waitId: string;
+  /**
+   * The wait's run.
+   */
+  runId: RunId;
+  /**
+   * The wait's status.
+   */
+  status: WaitStatus;
+  /**
+   * When the wait is due.
+   */
+  resumeAt?: Timestamp | null;
+  /**
    * When the wait completed.
    */
   completedAt?: Timestamp | null;
@@ -5012,29 +5028,13 @@ export type Wait = {
    */
   createdAt: Timestamp;
   /**
-   * When the wait is due.
-   */
-  resumeAt?: Timestamp | null;
-  /**
-   * The wait's run.
-   */
-  runId: RunId;
-  /**
-   * The spec version of the wait's creation.
-   */
-  specVersion: number;
-  /**
-   * The wait's status.
-   */
-  status: WaitStatus;
-  /**
    * When the wait last changed.
    */
   updatedAt: Timestamp;
   /**
-   * The run's ID and the wait's correlation ID joined by a hyphen.
+   * The spec version of the wait's creation.
    */
-  waitId: string;
+  specVersion: number;
 };
 
 /**
@@ -5053,21 +5053,21 @@ export type WaitCompletedData = {
  */
 export type WaitContinuation = {
   /**
-   * The timer's attempt.
-   */
-  attempt?: number;
-  /**
    * The wait's correlation ID.
    */
   correlationId: string;
   /**
-   * When this hop is due, before the wait is.
+   * The timer's attempt.
    */
-  hopAtMs?: Timestamp | null;
+  attempt?: number;
   /**
    * When the wait is due, on an intermediate hop.
    */
   resumeAtMs?: Timestamp | null;
+  /**
+   * When this hop is due, before the wait is.
+   */
+  hopAtMs?: Timestamp | null;
 };
 
 /**
@@ -5075,14 +5075,14 @@ export type WaitContinuation = {
  */
 export type WaitCreatedData = {
   /**
+   * When the wait is due.
+   */
+  resumeAt: Timestamp;
+  /**
    * The queued message of the orchestrator that created the wait, whose
    * chain of timer messages arms it.
    */
   creatorMessageId?: string;
-  /**
-   * When the wait is due.
-   */
-  resumeAt: Timestamp;
 };
 
 /**
@@ -5100,36 +5100,63 @@ export type WaitStatus = "waiting" | "completed";
  */
 export type WorkflowInvokePayload = {
   /**
-   * Waits an orchestrator that wakes the run completes first, due or not.
+   * The run the message belongs to.
    */
-  completeWaits?: string[];
+  runId: RunId;
   /**
-   * Re-routes of this message to its run's deployment so far.
+   * The spec version of the message's run.
    */
-  deploymentMismatchRetryCount?: number;
-  /**
-   * A resume of a hook carried on an orchestrator message, as older
-   * producers send it: the orchestrator appends its `hook_received` when the
-   * log lacks it.
-   */
-  hookInput?: HookResumeInput | null;
+  runSpecVersion?: number;
   /**
    * Marks an orchestrator a World queued after it lost the messages it held.
    */
   recovery?: boolean;
   /**
+   * The trace context the message was sent in.
+   */
+  traceCarrier?: { [key: string]: string } | null;
+  /**
    * The recovery deliveries queued after this message's replay diverged.
    */
   replayDivergence?: ReplayDivergence | null;
   /**
-   * The run's immutable identity, on a step message, so its delivery
-   * starts the step without reading the run.
+   * Re-routes of this message to its run's deployment so far.
    */
-  runContext?: RunDispatchContext | null;
+  deploymentMismatchRetryCount?: number;
   /**
-   * The run the message belongs to.
+   * Marks a timer message of a wait.
    */
-  runId: RunId;
+  waitContinuation?: WaitContinuation | null;
+  /**
+   * Waits an orchestrator that wakes the run completes first, due or not.
+   */
+  completeWaits?: string[];
+  /**
+   * The step a step message runs; `None` makes it an orchestrator message.
+   */
+  stepId?: StepId | null;
+  /**
+   * The step's registered name, on a step message.
+   */
+  stepName?: string;
+  /**
+   * The attempt a step message is queued for, when above 1.
+   */
+  stepAttempt?: number | null;
+  /**
+   * Marks a step message sent again by an orchestrator that could not tell
+   * whether the first was sent; its delivery reads the log before it runs.
+   */
+  stepResent?: boolean;
+  /**
+   * The `step_created` event of a step message's step, which its
+   * delivery reads the input from when the message does not carry it.
+   */
+  stepCreatedEventId?: EventId | null;
+  /**
+   * When the step was created, on its first attempt's message.
+   */
+  stepCreatedAt?: Timestamp | null;
   /**
    * The run's creation data, on the run's first orchestrator message only.
    * When the run's `run_created` never landed, the orchestrator creates
@@ -5137,48 +5164,21 @@ export type WorkflowInvokePayload = {
    */
   runInput?: RunInput | null;
   /**
-   * The spec version of the message's run.
+   * A resume of a hook carried on an orchestrator message, as older
+   * producers send it: the orchestrator appends its `hook_received` when the
+   * log lacks it.
    */
-  runSpecVersion?: number;
-  /**
-   * The attempt a step message is queued for, when above 1.
-   */
-  stepAttempt?: number | null;
-  /**
-   * When the step was created, on its first attempt's message.
-   */
-  stepCreatedAt?: Timestamp | null;
-  /**
-   * The `step_created` event of a step message's step, which its
-   * delivery reads the input from when the message does not carry it.
-   */
-  stepCreatedEventId?: EventId | null;
-  /**
-   * The step a step message runs; `None` makes it an orchestrator message.
-   */
-  stepId?: StepId | null;
+  hookInput?: HookResumeInput | null;
   /**
    * The step's input, on a step message of a run whose spec carries it
    * when it fits [`MAX_STEP_MESSAGE_INPUT_BYTES`].
    */
   stepInput?: StepDispatchInput | null;
   /**
-   * The step's registered name, on a step message.
+   * The run's immutable identity, on a step message, so its delivery
+   * starts the step without reading the run.
    */
-  stepName?: string;
-  /**
-   * Marks a step message sent again by an orchestrator that could not tell
-   * whether the first was sent; its delivery reads the log before it runs.
-   */
-  stepResent?: boolean;
-  /**
-   * The trace context the message was sent in.
-   */
-  traceCarrier?: { [key: string]: string } | null;
-  /**
-   * Marks a timer message of a wait.
-   */
-  waitContinuation?: WaitContinuation | null;
+  runContext?: RunDispatchContext | null;
 };
 
 /**
@@ -5187,17 +5187,17 @@ export type WorkflowInvokePayload = {
 export type WorkflowYield = {
   type: "blocked";
 } | {
+  type: "completed";
   /**
    * The return value.
    */
   output: EncodedValue;
-  type: "completed";
 } | {
+  type: "failed";
   /**
    * The error.
    */
   error: EncodedValue;
-  type: "failed";
 } | {
   type: "stopped";
 };
@@ -5206,35 +5206,35 @@ export type WorkflowYield = {
  * A World call.
  */
 export type WorldCall = {
-  input: RunsGetInput;
   method: "runs.get";
+  input: RunsGetInput;
 } | {
-  input: EventsListInput;
   method: "events.list";
+  input: EventsListInput;
 } | {
-  input: EventsGetInput;
   method: "events.get";
+  input: EventsGetInput;
 } | {
-  input: EventsCreateInput;
   method: "events.create";
+  input: EventsCreateInput;
 } | {
-  input: EventsCreateBatchInput;
   method: "events.createBatch";
+  input: EventsCreateBatchInput;
 } | {
-  input: QueueInput;
   method: "queue.queue";
+  input: QueueInput;
 } | {
-  input: QueueBatchInput;
   method: "queue.queueBatch";
+  input: QueueBatchInput;
 } | {
-  input: LockTickParams;
   method: "locks.tick";
+  input: LockTickParams;
 } | {
-  input: RunsGetEncryptionKeyInput;
   method: "runs.getEncryptionKey";
+  input: RunsGetEncryptionKeyInput;
 } | {
-  input: StreamsWriteMultiInput;
   method: "streams.writeMulti";
+  input: StreamsWriteMultiInput;
 };
 
 /**
@@ -5246,44 +5246,44 @@ export type WorldError = {
    */
   code: WorldErrorCode;
   /**
-   * The run holding a hook token, for `hook_conflict`.
-   */
-  conflictingRunId?: RunId | null;
-  /**
-   * With `too_early` on a lock claim: slots the refused write handed to
-   * waiting calls all the same.
-   */
-  lockHandoffs?: LockHandoff[];
-  /**
-   * With `too_early` on a lock claim: the tick that wakes the call.
-   */
-  lockTick?: LockTickRef | null;
-  /**
    * A description for people.
    */
   message: string;
-  /**
-   * The SDK's class of the error, such as `AttributeValidationError`,
-   * when the World names one. A run the error fails records it.
-   */
-  name?: string | null;
-  /**
-   * How long a throttled or too-early call asks the caller to wait.
-   */
-  retryAfter?: Millis | null;
-  /**
-   * With `too_early` on a lock claim: when the call asks again.
-   */
-  retryAt?: Timestamp | null;
   /**
    * The specific error, such as `run_not_found`, `in_band_superseded`,
    * `hook_conflict` or `step_not_startable`, which the core branches on.
    */
   sentinel?: string;
   /**
+   * The run holding a hook token, for `hook_conflict`.
+   */
+  conflictingRunId?: RunId | null;
+  /**
+   * How long a throttled or too-early call asks the caller to wait.
+   */
+  retryAfter?: Millis | null;
+  /**
    * The step a step error names.
    */
   stepId?: StepId | null;
+  /**
+   * The SDK's class of the error, such as `AttributeValidationError`,
+   * when the World names one. A run the error fails records it.
+   */
+  name?: string | null;
+  /**
+   * With `too_early` on a lock claim: when the call asks again.
+   */
+  retryAt?: Timestamp | null;
+  /**
+   * With `too_early` on a lock claim: the tick that wakes the call.
+   */
+  lockTick?: LockTickRef | null;
+  /**
+   * With `too_early` on a lock claim: slots the refused write handed to
+   * waiting calls all the same.
+   */
+  lockHandoffs?: LockHandoff[];
 };
 
 /**

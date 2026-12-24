@@ -1,0 +1,9 @@
+{
+  "name": "StepCommand messages",
+  "source": "crates/core/tests/wire_vectors.rs",
+  "kind": "wire",
+  "type": "StepCommand",
+  "messages": [
+    {"cbor":"a266737465704964781f737465705f30314a51385a354b334d46594350434d3348334450514a32414567636f6d6d616e64a364747970656d73657441747472696275746573676368616e67657382a2636b657966726567696f6e6576616c7565626575a2636b657964706c616e6576616c7565f677616c6c6f77526573657276656441747472696275746573f4","json":{"command":{"allowReservedAttributes":false,"changes":[{"key":"region","value":"eu"},{"key":"plan","value":null}],"type":"setAttributes"},"stepId":"step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE"}}
+  ]
+}
