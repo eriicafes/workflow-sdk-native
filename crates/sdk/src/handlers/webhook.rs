@@ -2,6 +2,8 @@
 //! that holds the token with a Workflow SDK `Request`, and answers as its
 //! metadata says.
 
+use std::sync::Arc;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
@@ -18,7 +20,7 @@ use crate::Error;
 use crate::client::{Client, world_failure};
 use crate::devalue::Node;
 use crate::devalue::node;
-use crate::webhook::{FRAMING, read_byte_stream, read_first_frame};
+use crate::reader::{FRAMED_V1, read_byte_stream, read_first_frame};
 use crate::worlds::HooksGetByTokenInput;
 
 /// The largest webhook request body.
@@ -128,7 +130,7 @@ pub(crate) async fn resume(
             Error::new("workflow: webhook request body is too large"),
         ));
     }
-    let world = client.world.as_ref();
+    let world = &client.world;
     let body_stream = if body.is_empty() {
         None
     } else {
@@ -288,7 +290,7 @@ fn request_node(
             Box::new(Node::Object(vec![
                 ("name".into(), Node::String(name.to_owned())),
                 ("type".into(), Node::String("bytes".into())),
-                ("framing".into(), Node::String(FRAMING.into())),
+                ("framing".into(), Node::String(FRAMED_V1.into())),
             ])),
         )
     });
@@ -317,16 +319,16 @@ fn request_node(
 /// Waits for the first `Response` written to a manual webhook request's
 /// response stream.
 async fn read_response(
-    world: &dyn crate::worlds::World,
+    world: &Arc<dyn crate::worlds::World>,
     run_id: &RunId,
     name: &str,
     keys: Option<&RunKeys>,
 ) -> Result<Node, Refusal> {
     let decode =
         |error: String| Refusal::internal(format!("workflow: decode webhook response: {error}"));
-    let Some(payload) = read_first_frame(world, run_id, name)
+    let Some(payload) = read_first_frame(world.clone(), run_id.clone(), name.to_owned())
         .await
-        .map_err(Refusal::internal)?
+        .map_err(|error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error))?
     else {
         return Err(Refusal::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -342,7 +344,7 @@ async fn read_response(
 
 /// Answers with a `Response` value: its status, headers and body.
 async fn write_response(
-    world: &dyn crate::worlds::World,
+    world: &Arc<dyn crate::worlds::World>,
     run_id: &RunId,
     response: &Node,
 ) -> Result<Response, Refusal> {
@@ -354,7 +356,7 @@ async fn write_response(
         Some(Node::Typed(name, value)) if name == "ReadableStream" => {
             read_body(world, run_id, value)
                 .await
-                .map_err(Refusal::internal)?
+                .map_err(|error| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, error))?
         }
         _ => Vec::new(),
     };
@@ -375,14 +377,15 @@ async fn write_response(
 /// Reads a `ReadableStream`'s bytes: its `bodyInit`, or the whole of the run's
 /// byte stream it names, once closed.
 async fn read_body(
-    world: &dyn crate::worlds::World,
+    world: &Arc<dyn crate::worlds::World>,
     run_id: &RunId,
     stream: &Node,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Error> {
     match field(stream, "name") {
         Some(Node::String(name)) if !name.is_empty() => {
-            let framed = matches!(field(stream, "framing"), Some(Node::String(f)) if f == FRAMING);
-            read_byte_stream(world, run_id, name, framed).await
+            let framed =
+                matches!(field(stream, "framing"), Some(Node::String(f)) if f == FRAMED_V1);
+            read_byte_stream(world.clone(), run_id.clone(), name.clone(), framed).await
         }
         _ => Ok(match field(stream, "bodyInit") {
             Some(Node::String(text)) => text.clone().into_bytes(),

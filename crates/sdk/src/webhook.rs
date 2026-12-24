@@ -11,39 +11,25 @@
 
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
-use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope::{Compression, Encryption};
-use workflow_native_core::protocol::client::{StreamRef, StreamsGetChunksInput};
-use workflow_native_core::protocol::ids::RunId;
+use workflow_native_core::protocol::client::StreamRef;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{StreamsWriteMultiInput, WorldErrorCode};
 
+use crate::ReadableStream;
 use crate::api::{Hook, HookOptions, create_hook_with};
 use crate::client::{Client, wrap_compressed};
-use crate::devalue::{Headers, Request, Response, Value};
-use crate::worlds::World;
+use crate::devalue::{Headers, Request, Response, Uint8Array, Value};
 use crate::{Error, executor};
 
 /// The path, under an app's base URL, that the Workflow SDK makes webhook
 /// URLs with, followed by the hook token.
 pub const WEBHOOK_PATH: &str = "/.well-known/workflow/v1/webhook/";
-
-/// The framing of a byte stream whose chunks are each prefixed with their
-/// big-endian u32 length.
-pub(crate) const FRAMING: &str = "framed-v1";
-
-/// How long one read of a stream waits for a chunk.
-const POLL_WAIT: Duration = Duration::from_secs(1);
-
-/// How long a read waits before it reads again a World that answered at
-/// once with no chunk.
-const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// How a webhook answers its requests, as the Workflow SDK's `respondWith`
 /// option says.
@@ -246,9 +232,17 @@ impl WebhookRequest {
         let step = step_scope("body")?;
         match &self.request.body {
             None | Some(Value::Null | Value::Undefined) => Ok(Vec::new()),
-            Some(stream) => read_readable(step.world.as_ref(), &step.invocation.run.run_id, stream)
-                .await
-                .map_err(Error::new),
+            Some(stream) => {
+                let stream: ReadableStream<Uint8Array> = crate::devalue::from_value(stream.clone())
+                    .map_err(|error| {
+                        Error::new(format!(
+                            "workflow: the body is not a ReadableStream: {error}"
+                        ))
+                    })?;
+                stream
+                    .read_bytes(step.world.clone(), step.invocation.run.run_id.clone())
+                    .await
+            }
         }
     }
 
@@ -368,136 +362,6 @@ fn body_init(init: Value) -> Value {
     )
 }
 
-/// Reads a `ReadableStream`'s bytes: its `bodyInit`, or the whole of the
-/// run's byte stream it names, once closed.
-async fn read_readable(
-    world: &dyn World,
-    run_id: &RunId,
-    stream: &Value,
-) -> Result<Vec<u8>, String> {
-    let Value::Typed(kind, value) = stream else {
-        return Err(format!(
-            "workflow: the body is not a ReadableStream: {stream:?}"
-        ));
-    };
-    if kind != "ReadableStream" {
-        return Err(format!(
-            "workflow: the body is a {kind}, not a ReadableStream"
-        ));
-    }
-    match value.get("name").and_then(Value::as_str) {
-        Some(name) if !name.is_empty() => {
-            let framed = value.get("framing").and_then(Value::as_str) == Some(FRAMING);
-            read_byte_stream(world, run_id, name, framed).await
-        }
-        _ => Ok(match value.get("bodyInit") {
-            Some(Value::String(text)) => text.clone().into_bytes(),
-            Some(Value::Typed(kind, data)) if kind == "Uint8Array" => data
-                .as_str()
-                .and_then(|data| STANDARD.decode(data).ok())
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        }),
-    }
-}
-
-/// Reads the whole of a run's byte stream once it is closed, unframing a
-/// framed one.
-pub(crate) async fn read_byte_stream(
-    world: &dyn World,
-    run_id: &RunId,
-    name: &str,
-    framed: bool,
-) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    read_stream(world, run_id, name, |chunk| {
-        if framed {
-            for frame in frames(chunk)? {
-                out.extend_from_slice(frame);
-            }
-        } else {
-            out.extend_from_slice(chunk);
-        }
-        Ok(false)
-    })
-    .await?;
-    Ok(out)
-}
-
-/// Reads the first frame of a run's stream: `None` when it closes with
-/// none.
-#[cfg(feature = "handlers")]
-pub(crate) async fn read_first_frame(
-    world: &dyn World,
-    run_id: &RunId,
-    name: &str,
-) -> Result<Option<Vec<u8>>, String> {
-    let mut first = None;
-    read_stream(world, run_id, name, |chunk| {
-        first = frames(chunk)?.into_iter().next().map(<[u8]>::to_vec);
-        Ok(first.is_some())
-    })
-    .await?;
-    Ok(first)
-}
-
-/// Reads a run's stream chunk by chunk until `chunk` reports it has read
-/// enough or the stream is closed and read.
-async fn read_stream(
-    world: &dyn World,
-    run_id: &RunId,
-    name: &str,
-    mut chunk: impl FnMut(&[u8]) -> Result<bool, String>,
-) -> Result<(), String> {
-    let mut cursor = None;
-    loop {
-        let input = StreamsGetChunksInput {
-            run_id: run_id.clone(),
-            name: name.to_owned(),
-            cursor: cursor.clone(),
-            wait: Some(Millis(POLL_WAIT.as_millis() as u64)),
-            ..StreamsGetChunksInput::default()
-        };
-        let page = world
-            .streams()
-            .get_chunks(input)
-            .await
-            .map_err(|error| error.message)?;
-        for data in &page.data {
-            if chunk(&data.data.0)? {
-                return Ok(());
-            }
-        }
-        if page.done && !page.has_more {
-            return Ok(());
-        }
-        if page.data.is_empty() {
-            // A World that cannot wait answers at once.
-            tokio::time::sleep(POLL_INTERVAL).await;
-        }
-        if page.cursor.is_some() {
-            cursor = page.cursor;
-        }
-    }
-}
-
-/// Splits a chunk into the frames it holds.
-pub(crate) fn frames(mut chunk: &[u8]) -> Result<Vec<&[u8]>, String> {
-    let mut frames = Vec::new();
-    while !chunk.is_empty() {
-        let length = chunk
-            .get(..4)
-            .map(|bytes| u32::from_be_bytes(bytes.try_into().expect("four bytes")) as usize)
-            .ok_or("a stream frame is cut off")?;
-        let frame = chunk
-            .get(4..4 + length)
-            .ok_or("a stream frame is cut off")?;
-        frames.push(frame);
-        chunk = &chunk[4 + length..];
-    }
-    Ok(frames)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,13 +389,6 @@ mod tests {
         let response: Response =
             crate::devalue::from_value(metadata.get("respondWith").unwrap().clone()).unwrap();
         assert_eq!(response.status, 204);
-    }
-
-    #[test]
-    fn frames_split_and_refuse_cut_chunks() {
-        let chunk = [0, 0, 0, 2, b'h', b'i', 0, 0, 0, 0];
-        assert_eq!(frames(&chunk).unwrap(), vec![&b"hi"[..], &b""[..]]);
-        assert!(frames(&[0, 0, 0, 3, b'x']).is_err());
     }
 
     #[test]

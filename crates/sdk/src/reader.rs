@@ -32,7 +32,7 @@ const READ_WAIT: Duration = Duration::from_secs(10);
 
 /// The framing of a byte stream whose chunks are each prefixed with their
 /// big-endian u32 length.
-const FRAMED_V1: &str = "framed-v1";
+pub(crate) const FRAMED_V1: &str = "framed-v1";
 
 /// Reads a page of a stream's chunks, holding the call up to its `wait`,
 /// at most 30 seconds, while there is no chunk and the stream is open. A
@@ -631,6 +631,49 @@ pub(crate) fn split_frames(mut chunk: &[u8]) -> Result<Vec<&[u8]>, Error> {
     Ok(frames)
 }
 
+/// Reads the whole of run `run_id`'s byte stream `name` once it is
+/// closed, unframing a `framed-v1` one.
+pub(crate) async fn read_byte_stream(
+    world: Arc<dyn World>,
+    run_id: RunId,
+    name: String,
+    framed: bool,
+) -> Result<Vec<u8>, Error> {
+    let mut pager = Pager::new(world, run_id, name, 0);
+    let mut out = Vec::new();
+    while !pager.ended() {
+        for chunk in pager.next_page(READ_WAIT).await.map_err(world_failure)? {
+            if framed {
+                for frame in split_frames(&chunk.data.0)? {
+                    out.extend_from_slice(frame);
+                }
+            } else {
+                out.extend_from_slice(&chunk.data.0);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Reads the first frame of run `run_id`'s stream `name`, waiting until
+/// one is written: `None` when the stream closes with none.
+#[cfg(feature = "handlers")]
+pub(crate) async fn read_first_frame(
+    world: Arc<dyn World>,
+    run_id: RunId,
+    name: String,
+) -> Result<Option<Vec<u8>>, Error> {
+    let mut pager = Pager::new(world, run_id, name, 0);
+    while !pager.ended() {
+        for chunk in pager.next_page(READ_WAIT).await.map_err(world_failure)? {
+            if let Some(frame) = split_frames(&chunk.data.0)?.first() {
+                return Ok(Some(frame.to_vec()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Decodes bytes into `T` as a `Uint8Array` of them.
 fn bytes_value<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
     let text = crate::devalue::to_string(&Uint8Array(bytes.to_vec()))?;
@@ -704,6 +747,23 @@ impl<T> ReadableStream<T> {
             run.run_id.clone(),
             Some(run.deployment_id.clone()),
         ))
+    }
+
+    /// Reads the whole of a byte stream's bytes once it is closed, as a
+    /// webhook's request and response bodies are read: its `bodyInit`, or
+    /// the stream of run `run_id` it names.
+    pub(crate) async fn read_bytes(
+        &self,
+        world: Arc<dyn World>,
+        run_id: RunId,
+    ) -> Result<Vec<u8>, Error> {
+        match &self.name {
+            Some(name) => {
+                let framed = self.framing.as_deref() == Some(FRAMED_V1);
+                read_byte_stream(world, run_id, name.clone(), framed).await
+            }
+            None => Ok(body_bytes(self.body_init.as_ref())),
+        }
     }
 
     fn reader_in(
