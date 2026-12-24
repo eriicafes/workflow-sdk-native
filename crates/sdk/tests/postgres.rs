@@ -9,14 +9,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sqlx::Row;
-use workflow::worlds::postgres::{Config, PostgresWorld};
+use workflow::worlds::postgres::{
+    Config, EncryptionKeyEntry, EncryptionKeyFn, KeyFrom, PostgresWorld, RootKey, derive_run_key,
+};
 use workflow::worlds::{
     BoxFuture, Executor, QueueHandlerResult, QueueInput, QueueMeta, QueueOptions, QueuePayload,
     Runtime, World,
 };
 use workflow::{Client, Registry, RunStatus, step, workflow};
 use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::WorkflowInvokePayload;
+use workflow_native_core::protocol::queue::{LockTickPayload, WorkflowInvokePayload};
 
 #[step]
 async fn shout(text: String) -> String {
@@ -345,6 +347,313 @@ async fn the_sweep_deletes_the_data_of_ended_runs() {
     );
     assert_eq!(run.status().await.unwrap(), RunStatus::Completed);
     world.close().await;
+}
+
+/// A lock tick's arm for the grid point `grid`, as the runtime queues it.
+fn tick_arm(id: &str, grid: i64) -> QueueInput {
+    QueueInput {
+        queue_name: "__wkf_workflow_$lock-ticks".into(),
+        message: QueuePayload::LockTick(LockTickPayload {
+            id: id.into(),
+            deployment_id: String::new(),
+            ..LockTickPayload::default()
+        }),
+        opts: QueueOptions {
+            idempotency_key: format!("lock-tick:{id}:{grid}"),
+            delay_seconds: Some(1.0),
+            ..QueueOptions::default()
+        },
+    }
+}
+
+/// The waiting jobs of lock ticks: each one's key, due time in epoch
+/// milliseconds, and Graphile queue.
+async fn tick_jobs(world: &PostgresWorld, graphile: &str) -> Vec<(String, i64, Option<String>)> {
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT j.key, (extract(epoch FROM j.run_at) * 1000)::int8, q.queue_name FROM {graphile}._private_jobs j LEFT JOIN {graphile}._private_job_queues q ON q.id = j.job_queue_id WHERE j.key LIKE 'lock-tick:%' AND j.locked_at IS NULL ORDER BY j.key"
+    )))
+    .fetch_all(world.pool())
+    .await
+    .unwrap();
+    rows.iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2)))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_tick_waits_as_one_job_at_its_earliest_grid_point() {
+    let Some(config) = config("tick_jobs") else {
+        return;
+    };
+    let graphile = config.graphile_schema.clone();
+    let world = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            ..config
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let grid = (now_millis() / 5_000 + 12) * 5_000;
+    for at in [grid + 10_000, grid, grid + 5_000, grid + 15_000] {
+        world.queue(tick_arm("lk:a", at)).await.unwrap();
+    }
+    world.queue(tick_arm("lk:b", grid + 20_000)).await.unwrap();
+    assert_eq!(
+        tick_jobs(&world, &graphile).await,
+        [
+            (
+                "lock-tick:lk:a".to_owned(),
+                grid,
+                Some("lock-tick:lk:a".to_owned())
+            ),
+            (
+                "lock-tick:lk:b".to_owned(),
+                grid + 20_000,
+                Some("lock-tick:lk:b".to_owned())
+            ),
+        ]
+    );
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_runs_arm_their_lock_tick_on_the_grid() {
+    let Some(config) = config("tick_armed") else {
+        return;
+    };
+    let graphile = config.graphile_schema.clone();
+    let one = PostgresWorld::open(config.clone(), Registry::registered())
+        .await
+        .unwrap();
+    let two = PostgresWorld::open(config, Registry::registered())
+        .await
+        .unwrap();
+    let mut runs = Vec::new();
+    for i in 0..4 {
+        let world = if i % 2 == 0 { &one } else { &two };
+        runs.push(
+            Client::new(world.clone())
+                .start(exclusive, format!("t{i}"))
+                .await
+                .unwrap(),
+        );
+    }
+    for run in runs {
+        let (_, released, expired) = timeout(run.result()).await.unwrap();
+        assert!(released && !expired);
+    }
+    // The runs that waited armed the key's tick: one job, waiting on the
+    // grid, in its own Graphile queue.
+    let jobs = tick_jobs(&one, &graphile).await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    let (key, at, queue) = &jobs[0];
+    assert!(key.starts_with("lock-tick:lk:"), "{key}");
+    assert_eq!(at % 5_000, 0, "{at}");
+    assert_eq!(queue.as_ref(), Some(key));
+    one.close().await;
+    two.close().await;
+}
+
+/// The time now, in epoch milliseconds.
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// 32 random bytes in base64: a root key for one test.
+fn test_root_key() -> String {
+    use base64::Engine;
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(key)
+}
+
+/// Whether the run's input and output are stored encrypted (`encr`).
+async fn stored_encrypted(world: &PostgresWorld, schema: &str, run_id: &str) -> (bool, bool) {
+    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT position('\\x656e6372'::bytea in input_cbor) > 0, position('\\x656e6372'::bytea in output_cbor) > 0 FROM {schema}.workflow_runs WHERE id = '{run_id}'"
+    )))
+    .fetch_one(world.pool())
+    .await
+    .unwrap();
+    (row.get(0), row.get(1))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_are_encrypted_with_keys_from_the_key_list() {
+    let Some(config) = config("encrypted") else {
+        return;
+    };
+    let schema = config.schema.clone();
+    let key = test_root_key();
+    let keys = vec![EncryptionKeyEntry {
+        id: "k1".into(),
+        from: KeyFrom::Millis(0.0),
+        key: Some(RootKey::Base64(key.clone())),
+    }];
+    let world = PostgresWorld::open(
+        Config {
+            encryption_keys: Some(keys.clone()),
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let client = Client::new(world.clone());
+    let run = client.start(greet, "eve".to_owned()).await.unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO EVE!");
+    assert_eq!(
+        stored_encrypted(&world, &schema, run.id()).await,
+        (true, true)
+    );
+    // The World answers the run's key: HKDF of the root key.
+    let answered = world
+        .runs()
+        .get_encryption_key(workflow::worlds::RunsGetEncryptionKeyInput {
+            run_id: RunId(run.id().to_owned()),
+            deployment_id: String::new(),
+        })
+        .await
+        .unwrap()
+        .expect("a key");
+    use base64::Engine;
+    let root: [u8; 32] = base64::engine::general_purpose::STANDARD
+        .decode(&key)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        answered.as_bytes(),
+        derive_run_key(&root, run.id()).as_slice()
+    );
+    world.close().await;
+
+    // A rotation: a newer entry applies to runs created from its time,
+    // and runs before it keep the older key.
+    let rotated = PostgresWorld::open(
+        Config {
+            encryption_keys: Some(vec![
+                EncryptionKeyEntry {
+                    id: "k2".into(),
+                    from: KeyFrom::Millis(now_millis() as f64),
+                    key: Some(RootKey::Base64(test_root_key())),
+                },
+                keys[0].clone(),
+            ]),
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let client = Client::new(rotated.clone());
+    let old = client.run::<String>(run.id());
+    assert_eq!(old.result().await.unwrap(), "HELLO EVE!");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let new = client.start(greet, "ivy".to_owned()).await.unwrap();
+    assert_eq!(timeout(new.result()).await.unwrap(), "HELLO IVY!");
+    assert_eq!(
+        stored_encrypted(&rotated, &schema, new.id()).await,
+        (true, true)
+    );
+    rotated.close().await;
+
+    // Without the key, the run's payloads can't be read.
+    let keyless = PostgresWorld::open(
+        Config {
+            skip_workers: true,
+            encryption_keys: Some(Vec::new()),
+            ..config
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let error = Client::new(keyless.clone())
+        .run::<String>(run.id())
+        .result()
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("no run key"), "{error}");
+    keyless.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_are_stored_unencrypted_without_keys() {
+    let Some(config) = config("plain") else {
+        return;
+    };
+    let schema = config.schema.clone();
+    let world = PostgresWorld::open(
+        Config {
+            encryption_keys: Some(Vec::new()),
+            ..config
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let run = Client::new(world.clone())
+        .start(greet, "max".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO MAX!");
+    assert_eq!(
+        stored_encrypted(&world, &schema, run.id()).await,
+        (false, false)
+    );
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_function_resolves_run_keys() {
+    let Some(config) = config("key_fn") else {
+        return;
+    };
+    let schema = config.schema.clone();
+    let calls = Arc::new(AtomicU32::new(0));
+    let counted = calls.clone();
+    let world = PostgresWorld::open(
+        Config {
+            get_encryption_key_for_run: Some(EncryptionKeyFn::new(move |_run, _deployment| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                async { Ok(Some([9u8; 32])) }
+            })),
+            ..config.clone()
+        },
+        Registry::registered(),
+    )
+    .await
+    .unwrap();
+    let run = Client::new(world.clone())
+        .start(greet, "fn".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), "HELLO FN!");
+    assert!(calls.load(Ordering::Relaxed) > 0);
+    assert_eq!(
+        stored_encrypted(&world, &schema, run.id()).await,
+        (true, true)
+    );
+    world.close().await;
+    // A function and a key list together are refused.
+    let both = PostgresWorld::open(
+        Config {
+            encryption_keys: Some(Vec::new()),
+            get_encryption_key_for_run: Some(EncryptionKeyFn::new(|_, _| async { Ok(None) })),
+            ..config
+        },
+        Registry::registered(),
+    )
+    .await
+    .err()
+    .expect("refused");
+    assert!(both.to_string().contains("not both"), "{both}");
 }
 
 /// A configuration on the database `DATABASE_URL` names, in schemas no

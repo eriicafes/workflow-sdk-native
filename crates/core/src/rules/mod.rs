@@ -45,6 +45,7 @@ use crate::protocol::world::{
 };
 
 use self::create::{Params, create};
+pub use self::locks::{has_waiters, next_tick_at};
 use self::tx::{Fail, Overlay, Tx};
 
 /// The newest spec version the rules store runs of.

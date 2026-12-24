@@ -17,22 +17,32 @@
 //! events, steps, waits, resumes, start hook admission and lock calls; a
 //! hook's (`h`) covers it and its disposal; a token's (`t`) its owner; a
 //! lock key's (`l`) and a rate limit key's (`q`) their state.
+//!
+//! A lock write that asks for lock ticks (`lockTicks` on its
+//! `lock_created` or `lock_acquired`) and leaves calls of its run's
+//! deployment waiting on the key is answered with the tick that serves the
+//! key's queue for that deployment: its ID, recorded with the key in
+//! `workflow_lock_ticks` by the write's transaction, and when the key's
+//! state next changes without a write ([`next_tick_at`]).
 
 use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value as Json;
+use sha2::{Digest, Sha256};
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row};
-use workflow_native_core::rules::{Rules, errors};
+use workflow_native_core::rules::{Rules, errors, has_waiters, next_tick_at};
 use workflow_native_protocol::entities::Hook;
 use workflow_native_protocol::event::{Event, EventKind};
 use workflow_native_protocol::rules::{
-    HookDisposal, HookResume, RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext,
-    RulesRead, RulesRecord, RulesStart, RulesWrite, StartHookRejection, TokenOwner,
+    HookDisposal, HookResume, LockTickRecord, RulesAnswer, RulesCall, RulesDecision, RulesLimits,
+    RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite, StartHookRejection, TokenOwner,
 };
 use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{WorldError, WorldResult};
+use workflow_native_protocol::world::{
+    LockTickParams, LockTickRef, LockTickResult, WorldError, WorldResult,
+};
 
 use super::codec::{self, Sql};
 use super::sql;
@@ -40,6 +50,13 @@ use super::sql;
 /// How many times a call is decided again after a deadlock, a
 /// serialization failure or a unique violation before it fails.
 const MAX_ATTEMPTS: usize = 16;
+
+/// The start of the ID of every lock tick the World names.
+const LOCK_TICK_PREFIX: &str = "lk:";
+
+/// The most decisions one `locks.tick` makes while the rules name the next
+/// tick at now.
+const MAX_TICK_ROUNDS: usize = 1000;
 
 /// The database the World stores runs in.
 #[derive(Clone)]
@@ -157,9 +174,12 @@ impl Session {
     }
 }
 
-/// What a decision answers, with the runs its end left to reclaim.
+/// What a decision answers, and the lock tick its lock write named.
 pub(super) struct Decided {
     pub(super) decision: RulesDecision,
+    /// The tick that serves the queue of a key the call's lock write left
+    /// calls of its run's deployment waiting on, when it asked for ticks.
+    pub(super) lock_tick: Option<LockTickRef>,
 }
 
 impl Db {
@@ -214,11 +234,20 @@ impl Db {
         if let Some(run_id) = pending {
             handoffs = self.reclaim(now, run_id).await;
         }
+        let tick = decided.lock_tick;
         match (decided.decision.error, decided.decision.result) {
-            (Some(error), _) => Err(error),
+            (Some(mut error), _) => {
+                if error.sentinel == "too_early" {
+                    error.lock_tick = tick;
+                }
+                Err(error)
+            }
             (None, Some(mut result)) => {
                 if let WorldResult::Event(event) = &mut result {
                     event.lock_handoffs.extend(handoffs);
+                    if tick.is_some() {
+                        event.lock_tick = tick;
+                    }
                 }
                 Ok(result)
             }
@@ -226,6 +255,52 @@ impl Db {
                 "world-postgres: the World rules answered nothing".into(),
             )),
         }
+    }
+
+    /// `locks.tick`: decides the tick with the World rules, and decides it
+    /// again straight away while they name the next tick at now, which they
+    /// do while `maxRunEndRecords` left calls of ended runs to close. Each
+    /// decision is a transaction of its own; the answer holds the slots
+    /// they all handed on and the last one's next tick.
+    pub(super) async fn tick(
+        &self,
+        now: Timestamp,
+        params: LockTickParams,
+    ) -> Result<LockTickResult, WorldError> {
+        let mut handoffs = Vec::new();
+        for _ in 0..MAX_TICK_ROUNDS {
+            let decided = self
+                .decide(now, RulesCall::LocksTick(params.clone()), None)
+                .await?;
+            let wrote = !decided.decision.writes.is_empty();
+            let result = match (decided.decision.error, decided.decision.result) {
+                (Some(error), _) => return Err(error),
+                (None, Some(WorldResult::LockTick(result))) => result,
+                _ => {
+                    return Err(errors::internal(
+                        "world-postgres: the World rules answered a lock tick without its result"
+                            .into(),
+                    ));
+                }
+            };
+            handoffs.extend(result.lock_handoffs);
+            match result.next {
+                Some(next) if next.at <= now && wrote => continue,
+                next => {
+                    return Ok(LockTickResult {
+                        lock_handoffs: handoffs,
+                        next,
+                    });
+                }
+            }
+        }
+        Ok(LockTickResult {
+            lock_handoffs: handoffs,
+            next: Some(LockTickRef {
+                id: params.id,
+                at: now,
+            }),
+        })
     }
 
     /// Releases what an ended run still holds, a `runs.reclaim` at a time,
@@ -336,10 +411,12 @@ impl Db {
         call: RulesCall,
         swept: Option<&(&str, WorldError)>,
     ) -> Result<(Decided, Option<String>), Fail> {
+        let ticks = tick_run(&call).map(str::to_owned);
         let mut store = Store {
             db: self,
             locked: BTreeSet::new(),
             hook_runs: HashMap::new(),
+            deployments: HashMap::new(),
         };
         let mut machine = Rules::start(RulesStart {
             call,
@@ -357,13 +434,98 @@ impl Db {
         let decision = machine
             .into_decision()
             .ok_or_else(|| Fail::Store("the World rules did not decide".into()))?;
+        let mut lock_tick = None;
         let commit = if decision.events.is_empty() && decision.writes.is_empty() {
             None
         } else {
-            Some(store.commit(session, &decision).await?)
+            let mut sql = store.commit(session, &decision).await?;
+            if let Some(run_id) = ticks
+                && let Some(deployment_id) = store.deployments.get(&run_id)
+            {
+                let mut record = self.sql();
+                lock_tick = self.name_lock_tick(&mut record, deployment_id, &decision.writes, now);
+                sql.push_str(record.as_str());
+            }
+            Some(sql)
         };
-        Ok((Decided { decision }, commit))
+        Ok((
+            Decided {
+                decision,
+                lock_tick,
+            },
+            commit,
+        ))
     }
+
+    /// Names the tick that serves the queue of each lock key the writes
+    /// leave calls of `deployment_id` waiting on, appending the statements
+    /// that record it, and returns the first.
+    fn name_lock_tick(
+        &self,
+        sql: &mut Sql,
+        deployment_id: &str,
+        writes: &[RulesWrite],
+        now: Timestamp,
+    ) -> Option<LockTickRef> {
+        let mut tick = None;
+        for write in writes {
+            let RulesWrite::PutLockKey { key, state, .. } = write else {
+                continue;
+            };
+            if !has_waiters(state, deployment_id) {
+                continue;
+            }
+            let id = lock_tick_id(&self.scope, deployment_id, key);
+            sql.push(
+                "INSERT INTO workflow.workflow_lock_ticks (id, scope, key, deployment_id) VALUES (",
+            )
+            .text(&id)
+            .push(", ")
+            .text(&self.scope)
+            .push(", ")
+            .text(key)
+            .push(", ")
+            .text(deployment_id)
+            .push(") ON CONFLICT (id) DO NOTHING;\n");
+            tick.get_or_insert(LockTickRef {
+                id,
+                at: Timestamp(next_tick_at(state, now.0)),
+            });
+        }
+        tick
+    }
+}
+
+/// The ID of the tick that serves `key`'s queue in `scope` for
+/// `deployment_id`: [`LOCK_TICK_PREFIX`] and 20 bytes of their SHA-256, in
+/// hex.
+pub(super) fn lock_tick_id(scope: &str, deployment_id: &str, key: &str) -> String {
+    let digest = Sha256::new()
+        .chain_update(scope.as_bytes())
+        .chain_update([0])
+        .chain_update(deployment_id.as_bytes())
+        .chain_update([0])
+        .chain_update(key.as_bytes())
+        .finalize();
+    let mut id = String::from(LOCK_TICK_PREFIX);
+    for byte in &digest[..20] {
+        id.push_str(&format!("{byte:02x}"));
+    }
+    id
+}
+
+/// The run of a call whose lock write asks for lock ticks: an
+/// `events.create` of a `lock_created` or `lock_acquired` with `lockTicks`.
+fn tick_run(call: &RulesCall) -> Option<&str> {
+    let RulesCall::EventsCreate(input) = call else {
+        return None;
+    };
+    let asks = match &input.event.kind {
+        EventKind::LockCreated(data) => data.lock_ticks,
+        EventKind::LockAcquired(data) => data.lock_ticks,
+        _ => false,
+    };
+    asks.then_some(input.run_id.0.as_str())
 }
 
 /// The records of one decision's transaction.
@@ -374,6 +536,9 @@ struct Store<'a> {
     /// The run of each hook the transaction read, whose lock a hook's
     /// deletion takes.
     hook_runs: HashMap<String, String>,
+    /// The deployment of each run the transaction read, which names the
+    /// lock ticks of its calls.
+    deployments: HashMap<String, String>,
 }
 
 impl Store<'_> {
@@ -599,8 +764,12 @@ impl Store<'_> {
                     .push(" AND key = ")
                     .text(key);
             }
-            // The World runs no lock ticks, so it names none.
-            RulesRead::LockTick { .. } => return None,
+            RulesRead::LockTick { id } => {
+                sql.push("SELECT jsonb_build_object('key', key) FROM workflow.workflow_lock_ticks WHERE scope = ")
+                    .text(&self.db.scope)
+                    .push(" AND id = ")
+                    .text(id);
+            }
         }
         Some(sql.into_string())
     }
@@ -630,8 +799,11 @@ impl Store<'_> {
                     }
                     return Ok(RulesRecord::None);
                 }
+                let record = sql::run_record(value)?;
+                self.deployments
+                    .insert(run_id.0.clone(), record.run.deployment_id.clone());
                 RulesRecord::Run {
-                    record: Box::new(sql::run_record(value)?),
+                    record: Box::new(record),
                 }
             }
             RulesRead::LastSlot { .. } | RulesRead::CorrelationAfter { .. } => {
@@ -720,7 +892,17 @@ impl Store<'_> {
             RulesRead::RateKey { .. } => RulesRecord::RateKey {
                 state: codec::from_json(value, "rate limit key")?,
             },
-            RulesRead::LockTick { .. } => RulesRecord::None,
+            // The World keeps lock keys under its scope, untagged.
+            RulesRead::LockTick { .. } => RulesRecord::LockTick {
+                tick: LockTickRecord {
+                    key: value
+                        .get("key")
+                        .and_then(Json::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    tag: String::new(),
+                },
+            },
         })
     }
 
@@ -1236,6 +1418,7 @@ fn lock_of(read: &RulesRead) -> Option<(char, String)> {
         RulesRead::Token { token } => ('t', token.clone()),
         RulesRead::LockKey { key, .. } => ('l', key.clone()),
         RulesRead::RateKey { key } => ('q', key.clone()),
+        // A tick's record names its key once and never changes.
         RulesRead::LockTick { .. } => return None,
     })
 }
