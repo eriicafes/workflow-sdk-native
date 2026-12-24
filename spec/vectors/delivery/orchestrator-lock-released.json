@@ -158,18 +158,18 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
           {
             "type": "startWorkflow",
             "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
+            "input": "W1sxXSwxMDBd",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+            }
           }
         ]
       }
@@ -262,19 +262,7 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
-          {
-            "type": "startWorkflow",
-            "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
-          },
           {
             "type": "lockAcquired",
             "at": 1742984115076,
@@ -283,18 +271,6 @@
             "leaseExpiresAt": 1742987715076
           }
         ]
-      }
-    },
-    {
-      "command": {
-        "type": "lock",
-        "key": "db",
-        "concurrency": 1,
-        "leaseTtlMs": 3600000
-      },
-      "reply": {
-        "type": "lockScheduled",
-        "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C"
       }
     },
     {
@@ -389,26 +365,7 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
-          {
-            "type": "startWorkflow",
-            "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
-          },
-          {
-            "type": "lockAcquired",
-            "at": 1742984115076,
-            "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-            "fencingToken": 7,
-            "leaseExpiresAt": 1742987715076
-          },
           {
             "type": "lockReleased",
             "at": 1742984115076,
@@ -417,27 +374,6 @@
             "leaseExpired": false
           }
         ]
-      }
-    },
-    {
-      "command": {
-        "type": "lock",
-        "key": "db",
-        "concurrency": 1,
-        "leaseTtlMs": 3600000
-      },
-      "reply": {
-        "type": "lockScheduled",
-        "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C"
-      }
-    },
-    {
-      "command": {
-        "type": "releaseLock",
-        "lockId": "lock_01JQ8Z5K3M6G4WXDR51YHYTE1C"
-      },
-      "reply": {
-        "type": "ok"
       }
     },
     {

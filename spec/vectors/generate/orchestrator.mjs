@@ -153,11 +153,14 @@ const runContext = (r) => ({
 let runStartedAt = T0 + 50;
 let rootRunId = RUN_ID;
 const runInfo = () => ({ runId: RUN_ID, workflowName: WORKFLOW, deploymentId: '', startedAt: runStartedAt, rootRunId });
+// An activation that replays the run from its start: the SDK discards the
+// workflow it holds and calls the workflow function again.
 const activation = (...jobs) => ({
   type: 'activate',
-  run: runInfo(),
-  jobs: [{ type: 'startWorkflow', at: CLOCK, input: b64(INPUT) }, ...jobs],
+  jobs: [{ type: 'startWorkflow', at: CLOCK, input: b64(INPUT), run: runInfo() }, ...jobs],
 });
+// An activation of the workflow the SDK holds with the jobs since the last.
+const resumed = (...jobs) => ({ type: 'activate', jobs });
 const schedule = (name = STEP) => ({ type: 'scheduleStep', name, input: b64(STEP_INPUT) });
 const scheduled = (stepId) => ({ type: 'stepScheduled', stepId });
 
@@ -603,8 +606,7 @@ const completeRun = (v, eventCount, seqInBand) => {
   const done = newEvent('wait_completed', { resumeAt: NOW }, w);
   const [c] = v.effects(call.create(done, 3, 3));
   v.reply(c, eventResult(waitCompleted(w, NOW, NOW + 1)));
-  v.expect(activation({ type: 'fireWait', at: NOW + 1, waitId: w }));
-  v.command(sleep(NOW), waitScheduled(w));
+  v.expect(resumed({ type: 'fireWait', at: NOW + 1, waitId: w }));
   completeRun(v, 4, 4);
   v.write(`${WAIT_SOURCE} (dueWaits in the delivery loop)`);
 }
@@ -727,9 +729,9 @@ const writeHook = (v, e, eventCount, seqInBand, answer) => {
   v.yield({ type: 'blocked' });
   const conflict = event('hook_conflict', { token, conflictingRunId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH' }, NOW, h);
   writeHook(v, newEvent('hook_created', { token, isWebhook: false }, h), 2, 2, conflict);
-  v.expect(activation({ type: 'hookConflict', at: NOW, hookId: h, conflictingRunId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH' }));
-  v.command(createHook({ token }), hookCreated(h, token));
-  v.command(schedule(), scheduled(s));
+  // The workflow the SDK holds takes the conflict; its step, declared
+  // before it, is written once it yields again.
+  v.expect(resumed({ type: 'hookConflict', at: NOW, hookId: h, conflictingRunId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH' }));
   v.yield({ type: 'blocked' });
   declare(v, [s], 3, 3);
   queue(v, [stepMessage(s)]);
@@ -899,8 +901,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.expect(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'completed', output: b64('[9]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s), 3, 3);
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64('[9]') } }));
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64('[9]') } }));
   completeRun(v, 4, 4);
   v.write(`${INLINE_SOURCE}; ${GW} durable_inline_step_test.go TestDurableInlineStepRecordsItsResultInOneAttempt`);
 }
@@ -919,9 +920,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.expect(runStep(s1, 1, NOW));
   stepOutcome(v, { type: 'completed', output: b64('[9]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s1), 4, 4);
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[9]') } }));
-  v.command(schedule(), scheduled(s1));
-  v.command(schedule(), scheduled(s2));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[9]') } }));
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (inlineSlots); ${GW} runtime_test.go TestFlowRunsTheFirstStepsInlineAndQueuesTheRest`);
 }
@@ -940,20 +939,13 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   awaitedStep = s1;
   stepOutcome(v, { type: 'completed', output: b64('[1]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]') }, s1), 4, 4);
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
-  v.command(schedule(), scheduled(s1));
-  v.command(schedule(), scheduled(s2));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
   v.yield({ type: 'blocked' });
   v.expect({ type: 'awaitSteps', start: [] });
   awaitedStep = s2;
   stepOutcome(v, { type: 'completed', output: b64('[2]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s2), 5, 5);
-  v.expect(activation(
-    { type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } },
-    { type: 'resolveStep', at: NOW, stepId: s2, result: { ok: b64('[2]') } },
-  ));
-  v.command(schedule(), scheduled(s1));
-  v.command(schedule(), scheduled(s2));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s2, result: { ok: b64('[2]') } }));
   completeRun(v, 6, 6);
   v.write(`${INLINE_SOURCE} (runInlineSteps; inline-steps-in-flight.ts in vercel/workflow main)`);
 }
@@ -972,9 +964,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   awaitedStep = s1;
   stepOutcome(v, { type: 'completed', output: b64('[1]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[1]') }, s1), 4, 4);
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
-  v.command(schedule(), scheduled(s1));
-  v.command(schedule(), scheduled(s2));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [c] = v.effects(call.create(end, 5, 5));
@@ -1008,9 +998,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.woke(resumeAt);
   const [c] = v.effects(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
   v.reply(c, eventResult(waitCompleted(w, resumeAt, resumeAt)));
-  v.expect(activation({ type: 'fireWait', at: resumeAt, waitId: w }));
-  v.command(schedule(), scheduled(s));
-  v.command(sleep(resumeAt), waitScheduled(w));
+  v.expect(resumed({ type: 'fireWait', at: resumeAt, waitId: w }));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, resumeAt);
   const [e] = v.effects(call.create(end, 5, 5));
@@ -1036,9 +1024,8 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.expect(runStep(s, 1, NOW));
   v.woke(NOW + 10, true);
   read(v, {}, [...before, createdEvents[s], hookReceived(h, t, '[5]', NOW + 5)], 5, false);
-  v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW + 5, hookId: h, payload: b64('[5]') }));
-  v.command(createHook(), hookCreated(h, t));
-  v.command(schedule(), scheduled(s));
+  // The log read again holds what the workflow took, then the payload.
+  v.expect(resumed({ type: 'hookReceived', at: NOW + 5, hookId: h, payload: b64('[5]') }));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
   const [e] = v.effects(call.create(end, 5, 5));
@@ -1062,8 +1049,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.expect(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'completed', output: b64('[9]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s), 3, 3);
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64('[9]') } }));
-  v.command({ ...schedule(), inline: 'always' }, scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64('[9]') } }));
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (planStepsAndWaits, inline: 'always')`);
 }
@@ -1084,9 +1070,8 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   const { idempotencyKey, ...retained } = stepOpts(s);
   const handoff = queueCall({ runId: RUN_ID, runSpecVersion: 9, stepId: s, stepName: STEP, stepAttempt: 2, stepCreatedEventId: createdEvents[s].eventId, stepInput: { input: createdEvents[s].data.input }, runContext: runContext(run()) }, { idempotencyKey, ...delayUntil(NOW + 1000), ...retained });
   queued(v, v.effects(handoff));
-  v.expect(activation());
-  v.command(schedule(), scheduled(s));
-  v.yield({ type: 'blocked' });
+  // The retry gives the workflow nothing new: it stays blocked, and the
+  // delivery ends without activating it.
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (result.type === 'retry'); runtime/spec9/creator-rules.js > withRetryCreator; ${GW} durable_step_test.go TestInlineStepHandsItsRetryOverOnceItIsRecorded`);
 }
 
@@ -1103,8 +1088,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.expect(runStep(s, 1, NOW));
   stepOutcome(v, { type: 'failed', error: b64(declined), message: 'declined', fatal: true });
   writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + declined) }, s), 3, 3, { afterStepBody: true });
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(declined) } }));
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(declined) } }));
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (isFatal); ${GW} durable_step_test.go TestInlineStepTellsTheWorldItRanAndMarksItsFailure`);
 }
@@ -1121,8 +1105,7 @@ const writeOutcome = (v, e, eventCount, seqInBand, options = {}) => {
   v.expect(runStep(s, 2, T0 + 60));
   stepOutcome(v, { type: 'completed', output: b64('[9]') });
   writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s), 4, 4);
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64('[9]') } }));
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64('[9]') } }));
   completeRun(v, 5, 5);
   v.write(`${INLINE_SOURCE} (runnableInline); ${GW} durable_inline_step_test.go TestFlowRunsAgainAnInlineAttemptAStoppedDeliveryLeft`);
 }
@@ -1271,8 +1254,7 @@ const readLate = (v, at, events) => {
   const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s, v.now);
   const [c] = v.effects({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   v.reply(c, eventResult(event('step_completed', done.data, v.now, s)));
-  v.expect(activation({ type: 'resolveStep', at: v.now, stepId: s, result: { ok: b64('[9]') } }));
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: v.now, stepId: s, result: { ok: b64('[9]') } }));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, v.now);
   const [e] = v.effects(call.create(end, 4, 4));
@@ -1308,8 +1290,7 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   v.yield({ type: 'blocked' });
   const [b] = v.effects(call.batch([newEvent('attr_set', attrData(changes), a)], 2, 2));
   v.reply(b, batchResult([event('attr_set', attrData(changes), NOW, a)]));
-  v.expect(activation({ type: 'attributesSet', attributesId: a }));
-  v.command(setAttrs(changes), { type: 'attributesScheduled', attributesId: a });
+  v.expect(resumed({ type: 'attributesSet', attributesId: a }));
   completeRun(v, 3, 3);
   v.write(`${ATTR_SOURCE}; runtime/spec9/delivery.js (a step or attribute write drives the next iteration)`);
 }
@@ -1718,9 +1699,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   v.command({ type: 'awaitHookCreation', hookId: h }, { type: 'ok' });
   v.yield({ type: 'blocked' });
   writeHook(v, newEvent('hook_created', { token: t, isWebhook: false }, h), 2, 2);
-  v.expect(activation(createdJob(h, NOW)));
-  v.command(createHook(), hookCreated(h, t));
-  v.command({ type: 'awaitHookCreation', hookId: h }, { type: 'ok' });
+  v.expect(resumed(createdJob(h, NOW)));
   v.command(schedule(), scheduled(s));
   v.yield({ type: 'blocked' });
   declare(v, [s], 3, 3);
@@ -1877,7 +1856,6 @@ const rateData = { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR
 const lockCall = { type: 'lock', key: 'db', concurrency: 1, leaseTtlMs: HOUR };
 const lockData = { key: 'db', concurrency: 1, leaseTtlMs: HOUR, creatorMessageId: MSG };
 const R11 = { specVersion: 11 };
-const activation11 = (...jobs) => activation(...jobs);
 const slotOf = (slot) => `evnt_${String(slot).padStart(26, '0')}`;
 const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
 
@@ -1886,13 +1864,12 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const [r] = idsOf('rate');
   const v = new Vector('orchestrator-rate-acquired', 'a rate limit call the World lets through at once is replayed again as acquired', deliveryStart());
   read(v, R11, [runCreated(), runStarted()]);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
   v.reply(c, eventResult(event('rate_acquired', { key: 'api', limit: 5, periodMs: 60_000, expiresAt: NOW + HOUR }, NOW, r)));
-  v.expect(activation11({ type: 'rateAcquired', at: NOW, rateId: r }));
-  v.command(rateCall, { type: 'rateScheduled', rateId: r });
+  v.expect(resumed({ type: 'rateAcquired', at: NOW, rateId: r }));
   completeRun(v, 3, 3);
   v.write(LOCK_SOURCE);
 }
@@ -1903,7 +1880,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const acquireAt = NOW + 30_000;
   const v = new Vector('orchestrator-rate-waits', 'a rate limit call whose slot is further than the wait window arms a timer one window before it', deliveryStart());
   read(v, R11, [runCreated(), runStarted()]);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
@@ -1922,7 +1899,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
   const [c] = v.effects(call.create(callEvent('rate_acquired', { createdSlot: 3 }, r, 10), 3, 3));
   v.reply(c, eventResult(event('rate_acquired', { createdSlot: 3 }, NOW, r)));
-  v.expect(activation11({ type: 'rateAcquired', at: NOW, rateId: r }));
+  v.expect(activation({ type: 'rateAcquired', at: NOW, rateId: r }));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   completeRun(v, 4, 4);
   v.write(`${LOCK_SOURCE} > acquireRate`);
@@ -1933,14 +1910,13 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const [r] = idsOf('rate');
   const v = new Vector('orchestrator-rate-failed', 'a rate limit call whose slot comes after its expiry fails', deliveryStart());
   read(v, R11, [runCreated(), runStarted()]);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
   const acquireAt = NOW + 2 * HOUR;
   v.reply(c, eventResult(event('rate_failed', { key: 'api', limit: 5, periodMs: 60_000, reason: 'max_wait', acquireAt }, NOW, r)));
-  v.expect(activation11({ type: 'rateFailed', at: NOW, rateId: r, acquireAt }));
-  v.command(rateCall, { type: 'rateScheduled', rateId: r });
+  v.expect(resumed({ type: 'rateFailed', at: NOW, rateId: r, acquireAt }));
   completeRun(v, 3, 3);
   v.write(LOCK_SOURCE);
 }
@@ -1952,24 +1928,18 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const other = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY';
   const v = new Vector('orchestrator-lock-released', 'a lock call held at once is released, and the run the release hands the slot to is woken', deliveryStart());
   read(v, R11, [runCreated(), runStarted()]);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('lock_created', lockData, l, 11), 2, 2));
   v.reply(c, eventResult({ ...event('lock_acquired', { key: 'db', fencingToken: 7, leaseExpiresAt: lease }, NOW, l), eventId: slotOf(3) }));
-  v.expect(activation11({ type: 'lockAcquired', at: NOW, lockId: l, fencingToken: 7, leaseExpiresAt: lease }));
-  v.command(lockCall, { type: 'lockScheduled', lockId: l });
+  v.expect(resumed({ type: 'lockAcquired', at: NOW, lockId: l, fencingToken: 7, leaseExpiresAt: lease }));
   v.command({ type: 'releaseLock', lockId: l }, { type: 'ok' });
   v.yield({ type: 'blocked' });
   const [d] = v.effects(call.create(callEvent('lock_released', { fencingToken: 7, acquiredSlot: 3 }, l, 11), 3, 3));
   v.reply(d, ok({ event: { event: event('lock_released', { fencingToken: 7, acquiredSlot: 3, released: true, leaseExpired: false }, NOW, l), allocated: 1,
     lockHandoffs: [{ runId: other, correlationId: 'lock_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ', fencingToken: 8, workflowName: WORKFLOW }] } }));
-  v.expect(activation11(
-    { type: 'lockAcquired', at: NOW, lockId: l, fencingToken: 7, leaseExpiresAt: lease },
-    { type: 'lockReleased', at: NOW, lockId: l, released: true, leaseExpired: false },
-  ));
-  v.command(lockCall, { type: 'lockScheduled', lockId: l });
-  v.command({ type: 'releaseLock', lockId: l }, { type: 'ok' });
+  v.expect(resumed({ type: 'lockReleased', at: NOW, lockId: l, released: true, leaseExpired: false }));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.effects(call.create(end, 4, 4));
@@ -1993,7 +1963,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.reply(c, { err: { code: 'too_early', message: 'still waiting', retryAt: nextRetry } });
   // lockTimerAtMs: anchored at the logged retry time, two 4-minute grid steps back.
   queued(v, v.effects(timer(l, T0 + 60 + 2 * 60_000)));
-  v.expect(activation11());
+  v.expect(activation());
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${LOCK_SOURCE} > acquireLock; runtime/spec9/wait-timer.js > lockTimerAtMs`);
@@ -2004,7 +1974,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const [l] = idsOf('lock');
   const v = new Vector('orchestrator-lock-refused', 'a lock call the World refuses for good fails the run', deliveryStart());
   read(v, R11, [runCreated(), runStarted()]);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('lock_created', lockData, l, 11), 2, 2));
@@ -2023,7 +1993,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   const log = slotted([runCreated(), runStarted(), acquired]);
   const v = new Vector('orchestrator-lock-release-after-end', 'a release refused as not held because the run ended is let go', deliveryStart());
   read(v, R11, log, 3);
-  v.expect(activation11({ type: 'lockAcquired', at: T0 + 60, lockId: l, fencingToken: 7, leaseExpiresAt: lease }));
+  v.expect(activation({ type: 'lockAcquired', at: T0 + 60, lockId: l, fencingToken: 7, leaseExpiresAt: lease }));
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.command({ type: 'releaseLock', lockId: l }, { type: 'ok' });
   v.yield({ type: 'blocked' });
@@ -2048,12 +2018,7 @@ const slotted = (log) => log.map((e, i) => ({ ...e, eventId: slotOf(i + 1) }));
   v.yield({ type: 'blocked' });
   const lost = await stepErrorText(new errs.LockLostError('db', 7, new Date(lease)));
   writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 2, error: b64('devl' + lost) }, s), 4, 4);
-  v.expect(activation(
-    { type: 'lockAcquired', at: T0 + 55, lockId: l, fencingToken: 7, leaseExpiresAt: lease },
-    { type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(lost) } },
-  ));
-  v.command(lockCall, { type: 'lockScheduled', lockId: l });
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(lost) } }));
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${INLINE_SOURCE} (lockLostAtRetry); runtime/spec9/step-executor.js > failStepForLostLock`);
 }
@@ -2074,7 +2039,7 @@ for (const [file, name, armResult, outcome] of [
   const tick = { id: 'q:db', at: NOW + 12_000 };
   const v = new Vector(file, name, tickStart());
   read(v, R11, [runCreated(), runStarted()]);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('lock_created', { ...lockData, lockTicks: true }, l, 11), 2, 2));
@@ -2128,7 +2093,7 @@ const tickDelivery = (fields = {}) => ({
   read(v, R11, slotted([runCreated(), runStarted(), created]), 3);
   const [c] = v.effects(call.create(callEvent('lock_acquired', { createdSlot: 3, lockTicks: true }, l, 11), 3, 3));
   v.reply(c, { err: { code: 'too_early', message: 'still waiting', lockTick: tick } });
-  v.expect(activation11());
+  v.expect(activation());
   v.command(lockCall, { type: 'lockScheduled', lockId: l });
   v.yield({ type: 'blocked' });
   const [a] = v.effects(tickArm(tick.id, tick.at));
@@ -2145,11 +2110,17 @@ const endRun = (v, eventCount, seqInBand, at) => {
   v.reply(c, eventResult(event('run_completed', end.data, at)));
   v.done({ type: 'ack' });
 };
-const claimed = (v, r, at, eventCount) => {
+// Claims rate limit call `r`'s slot. A delivery that activated the workflow
+// before (`held`) resumes it with the claim; one that did not replays it.
+const claimed = (v, r, at, eventCount, held = true) => {
   const [c] = v.effects(call.create(callEvent('rate_acquired', { createdSlot: 3 }, r, 10, at), eventCount, eventCount));
   v.reply(c, eventResult({ ...event('rate_acquired', { createdSlot: 3 }, at, r), eventId: slotOf(eventCount + 1) }));
-  v.expect(activation11({ type: 'rateAcquired', at, rateId: r }));
-  v.command(rateCall, { type: 'rateScheduled', rateId: r });
+  if (held) {
+    v.expect(resumed({ type: 'rateAcquired', at, rateId: r }));
+  } else {
+    v.expect(activation({ type: 'rateAcquired', at, rateId: r }));
+    v.command(rateCall, { type: 'rateScheduled', rateId: r });
+  }
   endRun(v, eventCount + 1, eventCount + 1, at);
 };
 {
@@ -2157,7 +2128,7 @@ const claimed = (v, r, at, eventCount) => {
   const acquireAt = NOW + 2_000;
   const v = new Vector('orchestrator-rate-wait', 'a rate limit slot due within the window is waited for in the delivery, after its timer is armed', deliveryStart());
   read(v, R11, slotted([runCreated(), runStarted()]));
-  v.expect(activation11());
+  v.expect(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   const [c] = v.effects(call.create(callEvent('rate_created', rateData, r, 10), 2, 2));
@@ -2176,7 +2147,7 @@ const claimed = (v, r, at, eventCount) => {
   const v = new Vector('orchestrator-rate-wait-woken', 'a rate limit wait woken early waits on, and reads the log again when the host saw it grow',
     deliveryStart({ meta: { messageId: 'msg_timer', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: r, attempt: 0 } } }));
   read(v, R11, log, 3);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   queued(v, v.effects(timer(r, acquireAt, { attempt: 1 })));
@@ -2184,10 +2155,8 @@ const claimed = (v, r, at, eventCount) => {
   v.woke(NOW + 1_000);
   v.wait(acquireAt + 15);
   v.woke(NOW + 2_000, true);
+  // The log read again holds nothing new: the workflow stays blocked.
   read(v, R11, log, 3, false);
-  v.expect(activation11());
-  v.command(rateCall, { type: 'rateScheduled', rateId: r });
-  v.yield({ type: 'blocked' });
   v.wait(acquireAt + 15);
   v.woke(acquireAt + 15);
   claimed(v, r, acquireAt + 15, 3);
@@ -2200,7 +2169,7 @@ const claimed = (v, r, at, eventCount) => {
   const log = slotted([runCreated(), runStarted(), waitCreated(w, resumeAt, MSG), event('rate_created', { ...rateData, acquireAt }, T0 + 60, r)]);
   const v = new Vector('orchestrator-rate-wait-sleep', 'an in-delivery rate limit wait ends when a sleep falls due before the slot', deliveryStart());
   read(v, R11, log, 4);
-  v.expect(activation11());
+  v.expect(activation());
   v.command(sleep(resumeAt), waitScheduled(w));
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
@@ -2209,9 +2178,7 @@ const claimed = (v, r, at, eventCount) => {
   v.woke(resumeAt);
   const [c] = v.effects(call.create(newEvent('wait_completed', { resumeAt }, w, resumeAt), 4, 4));
   v.reply(c, eventResult({ ...waitCompleted(w, resumeAt, resumeAt), eventId: slotOf(5) }));
-  v.expect(activation11({ type: 'fireWait', at: resumeAt, waitId: w }));
-  v.command(sleep(resumeAt), waitScheduled(w));
-  v.command(rateCall, { type: 'rateScheduled', rateId: r });
+  v.expect(resumed({ type: 'fireWait', at: resumeAt, waitId: w }));
   endRun(v, 5, 5, resumeAt);
   v.write(RATE_WAIT_SOURCE);
 }
@@ -2226,7 +2193,7 @@ const claimed = (v, r, at, eventCount) => {
   v.reply(c, { err: { code: 'too_early', message: 'slot not due' } });
   v.wait(NOW + 10);
   v.woke(NOW + 10);
-  claimed(v, r, NOW + 10, 3);
+  claimed(v, r, NOW + 10, 3, false);
   v.write(`${SPEC9} > acquireRate; runtime/spec9/live-feed.js (RATE_TOO_EARLY_RETRY_MS)`);
 }
 {
@@ -2246,7 +2213,7 @@ const claimed = (v, r, at, eventCount) => {
     v.woke(at);
   }
   queued(v, v.effects(timer(r, at + 1000, { now: v.now })));
-  v.expect(activation11());
+  v.expect(activation());
   v.command(rateCall, { type: 'rateScheduled', rateId: r });
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`${SPEC9} > acquireRate; runtime/spec9/live-feed.js (RATE_TOO_EARLY_RETRY_MS)`);
@@ -2348,8 +2315,7 @@ const argumentsError = async () => {
   const failed = newEvent('step_failed', { stepName: STEP, attempt: 1, error: b64('devl' + error) }, s);
   const [b] = v.effects(call.batch([created, failed], 2, 2));
   v.reply(b, batchResult([event('step_created', created.data, NOW, s), event('step_failed', failed.data, NOW, s)]));
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(error) } }));
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(error) } }));
   completeRun(v, 4, 4);
   v.write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/step-wait-creation.js finalizeUnserializableStep; runtime/unserializable-step.js`);
 }
@@ -2363,8 +2329,7 @@ const argumentsError = async () => {
   v.command(schedule(), scheduled(s));
   v.yield({ type: 'blocked' });
   writeOutcome(v, newEvent('step_failed', { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + error) }, s), 3, 3);
-  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(error) } }));
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { err: b64(error) } }));
   completeRun(v, 4, 4);
   v.write(`${SPEC9} > runWorkflowDelivery; runtime/spec9/step-executor.js isUnserializableStepInputPlaceholder`);
 }
@@ -2398,9 +2363,7 @@ const skippedBatchResult = (own, skipped) => ok({ eventBatch: { results: [{ ok: 
   v.reply(b, skippedBatchResult(inlineStarted(s), [received]));
   v.expect({ ...runStep(s, 1, NOW), until: NOW });
   v.woke(NOW);
-  v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW - 5, hookId: h, payload: b64('[5]') }));
-  v.command(createHook(), hookCreated(h, t));
-  v.command(schedule(), scheduled(s));
+  v.expect(resumed({ type: 'hookReceived', at: NOW - 5, hookId: h, payload: b64('[5]') }));
   v.yield({ type: 'completed', output: b64('[1]') });
   const end = newEvent('run_completed', { output: b64('devl[1]') });
   const [e] = v.effects(call.create(end, 5, 4));
@@ -2423,9 +2386,147 @@ const skippedBatchResult = (own, skipped) => ok({ eventBatch: { results: [{ ok: 
   const received = hookReceived(h, t, '[5]', NOW - 5);
   v.reply(b, skippedBatchResult(stepCreated(s, NOW, STEP, true), [received]));
   queue(v, [stepMessage(s)]);
+  v.expect(resumed({ type: 'hookReceived', at: NOW - 5, hookId: h, payload: b64('[5]') }));
+  completeRun(v, 5, 4);
+  v.write(`${SPEC9} > runWorkflowDelivery (suspend: an event that landed after the VM decided is replayed now, rather than left to its own wake)`);
+}
+
+// Incremental activations: the SDK holds the workflow between the
+// activations of a delivery, and the core starts it over only when the log
+// is out of step with it.
+const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session: a full load drops it)`;
+
+// A write that reports another writer's events, but not all of them, reads
+// the log again and replays the workflow from its start.
+{
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-replay-forced', "a write that reports only some of another writer's events reads the log again and replays the workflow from its start", deliveryStart());
+  const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
+  read(v, {}, before, 3);
+  v.expect(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  const [b] = v.effects(call.batch([newEvent('step_created', stepCreatedData(STEP, true), s)], 3, 3));
+  const received = hookReceived(h, t, '[5]', NOW - 5);
+  const created = stepCreated(s, NOW, STEP, true);
+  v.reply(b, ok({ eventBatch: { results: [{ ok: { event: created, allocated: 1 } }], events: [received], hasMore: true } }));
+  queue(v, [stepMessage(s)]);
+  read(v, {}, [...before, received, created], 5, false);
   v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW - 5, hookId: h, payload: b64('[5]') }));
   v.command(createHook(), hookCreated(h, t));
   v.command(schedule(), scheduled(s));
-  completeRun(v, 5, 4);
-  v.write(`${SPEC9} > runWorkflowDelivery (suspend: an event that landed after the VM decided is replayed now, rather than left to its own wake)`);
+  completeRun(v, 5, 5);
+  v.write(`${INCREMENTAL_SOURCE}; ${SPEC9} (hasMore)`);
+}
+
+// Another writer's declaration of a call the workflow reached replays the
+// workflow from its start.
+{
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-replay-forced-declaration', "another writer's record of a call the workflow already made replays the workflow from its start", inlineStart());
+  const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
+  read(v, {}, before, 3);
+  v.expect(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s, true]], 3, 3);
+  v.expect(runStep(s, 1, NOW));
+  v.woke(NOW + 10, true);
+  // The log read again holds the step's start under another writer's event.
+  const theirs = { ...createdEvents[s], eventId: 'evnt_01JQ8Z5K3M00000000000000ZZ' };
+  read(v, {}, [...before, theirs, hookReceived(h, t, '[5]', NOW + 5)], 5, false);
+  v.expect(activation(createdJob(h), { type: 'hookReceived', at: NOW + 5, hookId: h, payload: b64('[5]') }));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'completed', output: b64('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 10);
+  const [e] = v.effects(call.create(end, 5, 5));
+  v.reply(e, eventResult(event('run_completed', end.data, NOW + 10)));
+  v.expect({ type: 'awaitSteps', start: [] });
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s, NOW + 10), 6, 6);
+  v.done({ type: 'ack' });
+  v.write(INCREMENTAL_SOURCE);
+}
+
+// A command the resumed workflow sends that the log records otherwise
+// diverges, and the delivery replays the workflow from its start.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-resumed-diverges', 'a command of a resumed workflow that the log records otherwise diverges, and the workflow replays from its start', inlineStart({ limits: { maxInlineSteps: 1 } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true]], 2, 2);
+  v.expect(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: b64('[9]') });
+  // The outcome's write reports another writer's record of the next step,
+  // under another name.
+  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s1);
+  const [c] = v.effects({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
+  const refund = stepCreated(s2, NOW, 'refund');
+  const completed = event('step_completed', done.data, NOW, s1);
+  v.reply(c, ok({ event: { event: completed, allocated: 1, events: [refund] } }));
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[9]') } }));
+  const reason = `Replay divergence: step event step_created for ${s2} belongs to "refund", but the current step consumer is "${STEP}"`;
+  v.command(schedule(), { type: 'diverged', reason });
+  v.yield({ type: 'stopped' });
+  // The fresh read finds the log as the workflow declares it.
+  read(v, {}, [runCreated(), runStarted(), createdEvents[s1], completed, stepCreated(s2, NOW)], 5, false);
+  v.expect(activation({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[9]') } }));
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  v.done({ type: 'ack' }).write(`${INCREMENTAL_SOURCE}; ${SPEC9} > replay recovery`);
+}
+
+// A run cancelled while the SDK holds its workflow ends the delivery, which
+// discards the workflow.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-cancelled-mid-delivery', 'a run cancelled while the SDK holds its resumed workflow is acknowledged, and the workflow discarded with the delivery', inlineStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true]], 2, 2);
+  v.expect(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: b64('[9]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]') }, s1), 3, 3);
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[9]') } }));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s2);
+  const [b] = v.effects(call.batch([started], 4, 4));
+  v.reply(b, ok({ eventBatch: { results: [err('entity_conflict', 'run is cancelled')] } }));
+  const [get] = v.effects(call.runsGet());
+  v.reply(get, ok({ run: run({ status: 'cancelled' }) }));
+  v.done({ type: 'ack' }).write(`${INCREMENTAL_SOURCE}; ${SPEC9} > runEndedUnderReplay`);
+}
+
+// Fifty inline steps run one after another in one delivery: each activation
+// after the first carries one job, and the workflow sends one command, so
+// what crosses between the core and the SDK grows with the steps.
+{
+  const STEPS = 50;
+  const steps = idsOf(...Array.from({ length: STEPS }, () => 'step'));
+  const v = new Vector('orchestrator-incremental-linear', `${STEPS} inline steps in one delivery activate the workflow once each, with only the new step's result`, inlineStart({ limits: { maxInlineSteps: STEPS } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  let count = 2;
+  steps.forEach((s, i) => {
+    v.command(schedule(), scheduled(s));
+    v.yield({ type: 'blocked' });
+    declareInline(v, [[s, true]], count, count);
+    v.expect(runStep(s, 1, NOW));
+    stepOutcome(v, { type: 'completed', output: b64(`[${i}]`) });
+    writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64(`devl[${i}]`) }, s), count + 1, count + 1);
+    count += 2;
+    v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64(`[${i}]`) } }));
+  });
+  completeRun(v, count, count);
+  v.write(INCREMENTAL_SOURCE);
 }

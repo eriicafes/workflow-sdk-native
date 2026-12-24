@@ -76,7 +76,9 @@ delivery in order:
   asks for them, across the delivery.
 - `send` holds a `HostMessage` to feed it.
 - `command` and `reply` hold a `Command` the SDK sends while the workflow
-  runs and the `CommandReply` the machine must answer with.
+  runs and the `CommandReply` the machine must answer with. After an
+  activation that does not start with `StartWorkflow`, they are only the
+  commands the workflow sends from where it blocked.
 - `stepCommand` and `reply` hold a `StepCommand` step code sends while its
   step runs and the `CommandReply` the machine must answer with.
 

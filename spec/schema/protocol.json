@@ -1,7 +1,7 @@
 {
   "$defs": {
     "Activation": {
-      "description": "Workflow code for the SDK to run: jobs to apply, in order, before running\nthe workflow until it can make no more progress.",
+      "description": "Workflow code for the SDK to run: jobs to apply, in order, before running\nthe workflow until it can make no more progress.\n\nThe SDK holds one workflow per delivery between activations, parked where\nit last yielded. An activation whose first job is [`Job::StartWorkflow`]\nreplays the run from its start: the SDK discards the workflow it holds\nand calls the workflow function again. Every other activation holds only\nthe jobs that came since the last one, which the SDK applies to the\nworkflow it holds.",
       "properties": {
         "jobs": {
           "description": "The jobs, in event-log order. The SDK applies each in turn and lets\nthe workflow code it unblocks run before applying the next, so\nconcurrent awaits resolve in the order the log recorded them.",
@@ -9,14 +9,9 @@
             "$ref": "#/$defs/Job"
           },
           "type": "array"
-        },
-        "run": {
-          "$ref": "#/$defs/RunInfo",
-          "description": "The run."
         }
       },
       "required": [
-        "run",
         "jobs"
       ],
       "type": "object"
@@ -4636,7 +4631,7 @@
       "description": "One thing that happened to the workflow. Each job carries `at`, the replay\nclock: workflow code that reads the time after the job sees `at`, so every\nreplay reads the same times.",
       "oneOf": [
         {
-          "description": "Start the workflow function from the beginning. Every activation that\nreplays a run starts with it.",
+          "description": "Discard the workflow the SDK holds for this delivery, if any, and\ncall the workflow function from its start: the replay of the run\nfrom its log. The first activation of a delivery starts with it, and\nso does an activation after the core found the workflow it holds\nout of step with the log; no other job is ever first.",
           "properties": {
             "at": {
               "$ref": "#/$defs/Timestamp",
@@ -4646,6 +4641,10 @@
               "$ref": "#/$defs/EncodedValue",
               "description": "The workflow's argument list."
             },
+            "run": {
+              "$ref": "#/$defs/RunInfo",
+              "description": "The run."
+            },
             "type": {
               "const": "startWorkflow",
               "type": "string"
@@ -4654,7 +4653,8 @@
           "required": [
             "type",
             "at",
-            "input"
+            "input",
+            "run"
           ],
           "type": "object"
         },
@@ -6264,7 +6264,7 @@
         },
         {
           "$ref": "#/$defs/Activation",
-          "description": "Workflow code to run. The host answers with [`HostInput::Yield`].",
+          "description": "Workflow code to run. The host answers with [`HostInput::Yield`],\nand keeps the workflow for the delivery's next activation.",
           "properties": {
             "type": {
               "const": "activate",
@@ -10426,7 +10426,7 @@
       "description": "Where the workflow stopped.",
       "oneOf": [
         {
-          "description": "It waits on jobs it has not received.",
+          "description": "It waits on jobs it has not received. The SDK keeps it, parked, for\nthe delivery's next activation.",
           "properties": {
             "type": {
               "const": "blocked",
