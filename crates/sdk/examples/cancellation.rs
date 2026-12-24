@@ -1,0 +1,57 @@
+//! Races two steps and stops the loser: the scope aborts the signal both
+//! steps took once the race settles, and a step gives up on a durable
+//! timeout.
+//!
+//! ```sh
+//! cargo run -p workflow-sdk-rs --example cancellation --features local
+//! ```
+
+use std::time::Duration;
+
+use workflow::{AbortSignal, Registry, step, workflow};
+
+/// Answers after `delay`, or gives up for good once its signal aborts.
+#[step]
+async fn lookup(
+    source: String,
+    delay_ms: u64,
+    signal: AbortSignal,
+) -> Result<String, workflow::Error> {
+    let answer = signal
+        .run(tokio::time::sleep(Duration::from_millis(delay_ms)))
+        .await;
+    match answer {
+        Ok(()) => Ok(format!("answer from {source}")),
+        Err(reason) => {
+            println!("{source} stopped: {reason}");
+            Err(workflow::fatal(reason))
+        }
+    }
+}
+
+#[workflow]
+async fn fastest() -> Result<String, workflow::Error> {
+    let winner = workflow::abort_scope(|signal| {
+        workflow::future::race([
+            lookup("cache".into(), 50, signal.clone()),
+            lookup("database".into(), 60_000, signal),
+        ])
+    })
+    .await?;
+    // A durable timeout: every replay times out at the same point.
+    let late = lookup(
+        "archive".into(),
+        60_000,
+        AbortSignal::timeout(Duration::from_millis(200)),
+    )
+    .await;
+    Ok(format!("{winner}; archive: {}", late.unwrap_err().name()))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), workflow::Error> {
+    let _world = workflow::worlds::local::LocalWorld::open_temp(Registry::registered());
+    let run = fastest.start().await?;
+    println!("{}", run.result().await?);
+    Ok(())
+}

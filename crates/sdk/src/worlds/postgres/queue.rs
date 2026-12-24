@@ -26,7 +26,11 @@
 //! (see [`leases`](super::leases)): a delivery that finds it held leaves
 //! its message for the holder, which re-runs for a wake up to
 //! [`MAX_COALESCED_RERUNS`] times, and re-adds what else was left when it
-//! releases the lease. A keyed message being delivered in the process
+//! releases the lease. The lease is what runs a run's orchestrator
+//! deliveries one at a time across every worker, as in world-postgres: its
+//! orchestrator jobs are in no Graphile queue, and a wake due while a
+//! delivery runs is coalesced into it rather than run beside it, so a step
+//! the delivery still runs is never run again by another. A keyed message being delivered in the process
 //! makes another job of the same key wait for that delivery, and a key
 //! whose delivery completed is acknowledged without running again, as
 //! world-postgres's in-process dedup does.

@@ -114,6 +114,48 @@ async fn runs_are_delivered_by_graphile_worker() {
     world.close().await;
 }
 
+static SLOW_CALLS: AtomicU32 = AtomicU32::new(0);
+
+/// Counts its runs and takes a while.
+#[step]
+async fn slow(value: u32) -> u32 {
+    SLOW_CALLS.fetch_add(1, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    value
+}
+
+/// Races an inline step against a shorter sleep, then awaits the step.
+#[workflow]
+async fn races_a_step(value: u32) -> Result<u32, workflow::Error> {
+    let mut step = slow(value);
+    if let workflow::future::Either::Left(value) =
+        workflow::future::select(&mut step, workflow::sleep(Duration::from_millis(100))).await
+    {
+        return Err(workflow::Error::new(format!("the step won with {value}")));
+    }
+    Ok(step.await)
+}
+
+/// The timer's delivery leaves its wake on the run's delivery lease, which
+/// the delivery still running the step takes after it, rather than running
+/// the step again beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_raced_against_a_sleep_runs_once() {
+    let Some(config) = config("raced") else {
+        return;
+    };
+    let world = PostgresWorld::open(config, Registry::registered())
+        .await
+        .unwrap();
+    let run = Client::new(world.clone())
+        .start(races_a_step, 7)
+        .await
+        .unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), 7);
+    assert_eq!(SLOW_CALLS.load(Ordering::SeqCst), 1);
+    world.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn messages_are_jobs_in_world_postgres_shape() {
     let Some(config) = config("shape") else {
@@ -134,7 +176,7 @@ async fn messages_are_jobs_in_world_postgres_shape() {
         .await
         .unwrap();
     let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "SELECT t.identifier, j.payload, j.key, j.max_attempts FROM {graphile}._private_jobs j JOIN {graphile}._private_tasks t ON t.id = j.task_id"
+        "SELECT t.identifier, j.payload, j.key, j.max_attempts, q.queue_name FROM {graphile}._private_jobs j JOIN {graphile}._private_tasks t ON t.id = j.task_id LEFT JOIN {graphile}._private_job_queues q ON q.id = j.job_queue_id"
     )))
     .fetch_one(world.pool())
     .await
@@ -151,6 +193,9 @@ async fn messages_are_jobs_in_world_postgres_shape() {
     assert!(message_id.starts_with("msg_"), "{payload}");
     assert_eq!(row.get::<Option<String>, _>(2).as_deref(), Some(message_id));
     assert_eq!(row.get::<i16, _>(3), 73);
+    // As in world-postgres, a run's orchestrator jobs are in no Graphile
+    // queue: the run's delivery lease serializes them.
+    assert_eq!(row.get::<Option<String>, _>(4), None);
     use base64::Engine;
     let data = base64::engine::general_purpose::STANDARD
         .decode(payload["data"].as_str().unwrap())

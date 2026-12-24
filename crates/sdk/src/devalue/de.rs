@@ -175,6 +175,9 @@ impl<'de> de::Deserializer<'de> for Node {
         name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if name == super::RAW_TOKEN {
+            return visitor.visit_string(super::node::write(&self));
+        }
         if name == super::VALUE_TOKEN {
             // A `Value` reads the node whole, as its devalue text.
             return visitor.visit_map(RawAccess(Some(super::node::write(&self))));

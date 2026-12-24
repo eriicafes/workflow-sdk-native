@@ -33,6 +33,8 @@ mod dispatch;
 mod errors;
 mod inputs;
 mod locks;
+#[cfg(feature = "local")]
+pub(crate) mod serial;
 mod streams;
 mod world;
 
@@ -71,7 +73,9 @@ pub use self::analytics::{
     AnalyticsWaits,
 };
 pub use self::base_url::{default_base_url, normalize_base_url};
-pub(crate) use self::dispatch::{call, client_call, queue_each};
+#[cfg(feature = "handlers")]
+pub(crate) use self::dispatch::client_call;
+pub(crate) use self::dispatch::{call, queue_each};
 #[cfg(any(
     feature = "local",
     feature = "vercel",

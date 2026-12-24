@@ -2,6 +2,7 @@
 //! core.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use workflow_native_core::protocol::world::StreamsWriteMultiInput;
@@ -176,6 +177,9 @@ impl Runtime {
         // The delivery's workflow, held between its activations and
         // discarded with the delivery.
         let mut workflow: Option<executor::Workflow> = None;
+        // Set once the core read the run's key, which workflow and step
+        // code read as the run's `features.encryption`.
+        let encrypted = Arc::new(AtomicBool::new(false));
         loop {
             let next = lock(&delivery).next();
             let inputs = match next {
@@ -185,14 +189,20 @@ impl Runtime {
                             (effect.id, self.call(effect.call).await)
                         }))
                         .await;
+                    if results.iter().any(|(_, result)| {
+                        matches!(result, Ok(WorldResult::EncryptionKey(Some(_))))
+                    }) {
+                        encrypted.store(true, Ordering::SeqCst);
+                    }
                     results
                         .into_iter()
                         .map(|(id, result)| HostInput::EffectCompleted { id, result })
                         .collect()
                 }
                 Next::Activate(activation) => {
-                    let workflow = workflow
-                        .get_or_insert_with(|| executor::Workflow::new(&self.world, &delivery));
+                    let workflow = workflow.get_or_insert_with(|| {
+                        executor::Workflow::new(&self.world, &delivery, &encrypted)
+                    });
                     let Some(result) = workflow.activate(registry, activation).await else {
                         return DeliveryOutcome::Retry {
                             message: "the workflow's thread ended".to_owned(),
@@ -202,7 +212,13 @@ impl Runtime {
                 }
                 Next::AwaitSteps { start, until } => {
                     for invocation in start {
-                        self.spawn_step(registry, invocation, &delivery, completed_tx.clone());
+                        self.spawn_step(
+                            registry,
+                            invocation,
+                            &delivery,
+                            encrypted.load(Ordering::SeqCst),
+                            completed_tx.clone(),
+                        );
                     }
                     if held.is_empty() {
                         let first = match until {
@@ -261,6 +277,7 @@ impl Runtime {
         registry: &Registry,
         invocation: StepInvocation,
         delivery: &Arc<Mutex<Machine>>,
+        encrypted: bool,
         completed: mpsc::UnboundedSender<StepCompletion>,
     ) {
         let step_id = invocation.step_id.clone();
@@ -283,7 +300,7 @@ impl Runtime {
         let world = self.world.clone();
         let delivery = delivery.clone();
         tokio::spawn(async move {
-            let outcome = step::run(entry, invocation, world, delivery).await;
+            let outcome = step::run(entry, invocation, world, delivery, encrypted).await;
             let _ = completed.send(StepCompletion { step_id, outcome });
         });
     }

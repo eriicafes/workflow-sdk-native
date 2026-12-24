@@ -126,6 +126,12 @@ impl ser::Serializer for Serializer {
         if name == super::UNDEFINED_TOKEN {
             return Ok(Node::Undefined);
         }
+        if name == super::RAW_TOKEN {
+            return match value.serialize(self)? {
+                Node::String(text) => super::node::parse(&text),
+                other => Err(Error::invalid(format!("raw devalue of {}", other.kind()))),
+            };
+        }
         if name == super::TYPED_TOKEN {
             return match value.serialize(self)? {
                 Node::Array(mut pair) if pair.len() == 2 => {

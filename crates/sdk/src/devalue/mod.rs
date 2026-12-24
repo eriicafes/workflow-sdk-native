@@ -45,8 +45,8 @@ mod value;
 
 use std::fmt;
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 pub use class::{AnyInstance, Class, Instance, SerializationClass, instance};
 pub use http::{Request, Response};
@@ -102,6 +102,52 @@ pub(crate) const TYPED_TOKEN: &str = "$workflow::Typed";
 /// The name a [`Value`] deserializes under, which the deserializer answers
 /// with the node whole.
 pub(crate) const VALUE_TOKEN: &str = "$workflow::Value";
+/// The name a value serializes devalue text under for the serializer to
+/// write as the value it holds, and deserializes under to read the node it
+/// is given back as devalue text: how the SDK's own types write and read
+/// typed nodes such as an `AbortSignal`.
+pub(crate) const RAW_TOKEN: &str = "$workflow::Raw";
+
+/// Devalue text that serializes as the value it holds, and deserializes
+/// from any value as its devalue text, under [`RAW_TOKEN`].
+pub(crate) struct Raw(pub(crate) String);
+
+impl Serialize for Raw {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_newtype_struct(RAW_TOKEN, &self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Raw {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Raw;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a devalue value")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Raw, E> {
+                Ok(Raw(value.to_owned()))
+            }
+
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Raw, E> {
+                Ok(Raw(value))
+            }
+
+            fn visit_newtype_struct<D: serde::Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> Result<Raw, D::Error> {
+                String::deserialize(deserializer).map(Raw)
+            }
+        }
+
+        deserializer.deserialize_newtype_struct(RAW_TOKEN, Visitor)
+    }
+}
 
 /// A value that could not be serialized or deserialized.
 #[derive(Clone, Debug, PartialEq, Eq)]
