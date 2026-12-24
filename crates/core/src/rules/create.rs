@@ -139,7 +139,7 @@ pub(crate) fn check_fence(tx: &mut Tx<'_>, run_id: &str, expected: Option<u64>) 
         .into());
     };
     let current = tx
-        .get_run(run_id)?
+        .run(run_id)?
         .map_or(IN_BAND_SEQ_AT_RUN_CREATION, |record| record.seq_in_band);
     if current != expected {
         return Err(errors::in_band_superseded(run_id, expected, current).into());
@@ -1024,9 +1024,9 @@ fn run_for_late_step_check(tx: &Tx<'_>, run: Option<&Run>, run_id: &str) -> Resu
         return Ok(Some(run.clone()));
     }
     Ok(tx
-        .get_run(run_id)?
-        .map(|record| record.run)
-        .filter(|run| run.status.is_terminal()))
+        .run(run_id)?
+        .filter(|record| record.run.status.is_terminal())
+        .map(|record| record.run.clone()))
 }
 
 /// Checks a request without the World's records.
@@ -1923,14 +1923,14 @@ pub(crate) fn release_parts(
         .map(Held::LockCall)
         .chain(hooks.iter().map(Held::Hook));
     for (released, part) in parts.enumerate() {
-        let before = tx.snapshot();
+        let before = tx.mark();
         let handed = handoffs.len();
         match part {
             Held::LockCall(call) => reclaim_lock_call(tx, run_id, call, handoffs)?,
             Held::Hook(hook) => release_hook(tx, hook)?,
         }
         if tx.written() - start > limit && (released > 0 || !at_least_one) {
-            tx.restore(before);
+            tx.rollback(before);
             handoffs.truncate(handed);
             return Ok(true);
         }

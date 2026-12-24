@@ -88,6 +88,21 @@ fn payloads_are_byte_strings_in_cbor() {
 }
 
 #[test]
+fn payload_references_are_the_prefix_and_a_big_endian_index() {
+    let reference = Payload::reference(258);
+    assert_eq!(reference.as_bytes(), b"wref\x00\x00\x01\x02");
+    assert_eq!(reference.reference_index(), Some(258));
+    assert_eq!(Payload::from(b"devl[1]".to_vec()).reference_index(), None);
+    assert_eq!(Payload::from(b"wref\x00".to_vec()).reference_index(), None);
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&reference, &mut bytes).unwrap();
+    assert_eq!(
+        ciborium::from_reader::<Payload, _>(&bytes[..]).unwrap(),
+        reference
+    );
+}
+
+#[test]
 fn events_without_data_read_as_their_type() {
     let started: Event = serde_json::from_value(json!({
         "runId": "wrun_01J",

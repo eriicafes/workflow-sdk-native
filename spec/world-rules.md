@@ -57,14 +57,19 @@ loop:
   World's tag, or none.
 - A `Read` names records by key. The World answers each, in order, with the
   record or with `none`. Its first `Read` asks for the records the call's
-  events name: their run, and the step, wait, hook (with its disposal and
-  resume) or token each is about; a tick's first asks for the tick, a
-  reclaim's for the run, its lock calls and its hooks, a data deletion's
-  for the run, and an expiry's for the run and its hooks. After that it asks
-  for one record at a time, or for several it knows it needs together,
-  and decides again from the start with every record it has, so it asks
-  for a record at most once per call. A step, wait or hook event usually
-  needs no read beyond the first.
+  events name, which their decisions check unless they are refused first:
+  their run; a step event's step and a wait event's wait; a
+  `hook_received`'s or `hook_disposed`'s hook and disposal, and a
+  resume's record; a `hook_created`'s token, disposal and earlier
+  `hook_created` (`findEvent`); and the lock calls and hooks a
+  `run_completed`, `run_failed` or `run_cancelled` releases. A tick's
+  first asks for the tick, a reclaim's for the run, its lock calls and its
+  hooks, a data deletion's for the run, and an expiry's for the run and its
+  hooks. After that it asks for one record at a time, or for several it
+  knows it needs together, and decides again from the start with every
+  record it has, so it asks for a record at most once per call. A run's
+  common writes need no read beyond the first; a `hook_disposed` reads its
+  hook's token in a second round, since only the hook names it.
 - The machine reads its own writes: a batch's later events see the writes
   of the earlier ones.
 - `Done` carries the events to append, the record writes, and what the call
@@ -78,6 +83,27 @@ loop:
   (`putStartHookRejection`), and a `lock_acquired` whose call still waits
   records the key's state (`putLockKey`, `putLockCall`). The World commits
   those and answers the error.
+
+## Payload references
+
+The rules never read a payload's bytes: they only check whether a step's
+first `step_started` has an input, and move payloads from the call to the
+events, records and result of the decision. A World may therefore keep its
+payloads out of the call. It replaces each payload in the call with a
+reference, `Payload::reference(index)`: the four bytes `wref` and the
+index of the payload among those it kept, as four big-endian bytes. No
+payload envelope starts with `wref`. The rules put each reference wherever
+its payload belongs, and the World replaces each reference in the decision
+with the payload it names before it commits. Values the World computes from
+payloads, such as a resume's `resumePayloadDigest`, it computes before it
+sends the call. A World that sends payloads whole needs no references.
+
+A Go World does this with `protocol.ReferencePayloads` on the call and
+`(*protocol.RulesPayloads).Resolve` on the decision, which reference
+payloads of `protocol.ReferencedPayloadSize` (1 KiB) or more, below which
+sending a payload costs less than resolving its reference. The Rust SDK's
+Local World runs the machine in its own process, where payloads are
+shared rather than copied, and sends them whole.
 
 ## Committing
 

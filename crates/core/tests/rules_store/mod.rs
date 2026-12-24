@@ -183,7 +183,9 @@ impl Store {
                     let answers = reads.iter().map(|read| self.read(read)).collect();
                     machine.send(RulesAnswer { answers }).unwrap();
                 }
-                RulesNext::Done { decision } => return *decision,
+                RulesNext::Done { .. } => {
+                    return machine.into_decision().expect("the machine decided");
+                }
             }
         }
     }

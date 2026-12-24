@@ -39,7 +39,10 @@ use crate::protocol::rules::{
     RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::world::{EventBatchResult, LockTickParams, WorldError, WorldResult};
+use crate::protocol::world::{
+    EventBatchResult, EventsCreateBatchInput, EventsCreateInput, LockTickParams, WorldError,
+    WorldResult,
+};
 
 use self::create::{Params, create};
 use self::tx::{Fail, Overlay, Tx};
@@ -111,14 +114,22 @@ impl Rules {
     }
 
     /// What the machine needs next.
-    pub fn next(&self) -> RulesNext {
-        self.next.clone()
+    pub fn next(&self) -> &RulesNext {
+        &self.next
+    }
+
+    /// The machine's decision, once it has decided.
+    pub fn into_decision(self) -> Option<RulesDecision> {
+        match self.next {
+            RulesNext::Done { decision } => Some(*decision),
+            RulesNext::Read { .. } => None,
+        }
     }
 
     /// Answers the machine's last [`RulesNext::Read`], one record per read
     /// in order.
     pub fn send(&mut self, answer: RulesAnswer) -> Result<(), RulesError> {
-        let RulesNext::Read { reads } = &self.next else {
+        let RulesNext::Read { reads } = &mut self.next else {
             return Err(RulesError("the rules have decided; nothing is read".into()));
         };
         if answer.answers.len() != reads.len() {
@@ -135,8 +146,7 @@ impl Rules {
                 )));
             }
         }
-        let reads = reads.clone();
-        for (read, record) in reads.into_iter().zip(answer.answers) {
+        for (read, record) in std::mem::take(reads).into_iter().zip(answer.answers) {
             self.cache.insert(read, record);
         }
         self.advance();
@@ -148,13 +158,17 @@ impl Rules {
     /// reads, so a World answers them in one round.
     fn advance(&mut self) {
         let first = self.cache.is_empty();
-        self.next = match self.start.call.clone() {
-            RulesCall::EventsCreate(input) => self.decide_create(*input),
-            RulesCall::EventsCreateBatch(input) => self.decide_batch(input),
-            RulesCall::LocksTick(input) => self.decide_tick(input),
-            RulesCall::RunsReclaim(input) => self.decide_reclaim(input),
-            RulesCall::RunsDeleteData(input) => self.decide_delete_data(input),
-            RulesCall::RunsExpire(input) => self.decide_expire(input),
+        let seen = Seen {
+            cache: &self.cache,
+            start: &self.start,
+        };
+        self.next = match &self.start.call {
+            RulesCall::EventsCreate(input) => seen.decide_create(input),
+            RulesCall::EventsCreateBatch(input) => seen.decide_batch(&mut self.batch, input),
+            RulesCall::LocksTick(input) => seen.decide_tick(input),
+            RulesCall::RunsReclaim(input) => seen.decide_reclaim(input),
+            RulesCall::RunsDeleteData(input) => seen.decide_delete_data(input),
+            RulesCall::RunsExpire(input) => seen.decide_expire(input),
         };
         if first && let RulesNext::Read { reads } = &mut self.next {
             for read in prefetch(&self.start.call) {
@@ -164,10 +178,20 @@ impl Rules {
             }
         }
     }
+}
 
-    fn tx(&self, overlay: Overlay) -> Tx<'_> {
+/// What a decision sees: the records the World answered so far and the
+/// call's start.
+#[derive(Clone, Copy)]
+struct Seen<'a> {
+    cache: &'a BTreeMap<RulesRead, RulesRecord>,
+    start: &'a RulesStart,
+}
+
+impl<'a> Seen<'a> {
+    fn tx(self, overlay: Overlay) -> Tx<'a> {
         Tx::new(
-            &self.cache,
+            self.cache,
             overlay,
             self.start.now,
             &self.start.limits,
@@ -175,17 +199,17 @@ impl Rules {
         )
     }
 
-    fn decide_create(&self, input: crate::protocol::world::EventsCreateInput) -> RulesNext {
+    fn decide_create(self, input: &EventsCreateInput) -> RulesNext {
         let params = Params {
             in_band: input.options.in_band,
             expected_seq_in_band: input.options.expected_seq_in_band,
             occurred_at: input.event.occurred_at,
             event_count: input.options.event_count,
-            resume_id: input.options.resume_id,
-            resume_payload_digest: input.options.resume_payload_digest,
+            resume_id: input.options.resume_id.clone(),
+            resume_payload_digest: input.options.resume_payload_digest.clone(),
         };
         let mut tx = self.tx(Overlay::default());
-        match create(&mut tx, &input.run_id.0, input.event, &params) {
+        match create(&mut tx, &input.run_id.0, input.event.clone(), &params) {
             Ok(created) => {
                 let overlay = tx.into_overlay();
                 let pending = created.reclaim_pending.then(|| input.run_id.clone());
@@ -208,10 +232,11 @@ impl Rules {
 
     /// Decides a batch's events in order, each against the writes of those
     /// before it. An in-band batch is fenced once, and each event takes the
-    /// in-band slots after those of the events before it.
-    fn decide_batch(&mut self, input: crate::protocol::world::EventsCreateBatchInput) -> RulesNext {
+    /// in-band slots after those of the events before it. `batch` keeps the
+    /// events decided so far across rounds of reads.
+    fn decide_batch(self, batch: &mut Batch, input: &EventsCreateBatchInput) -> RulesNext {
         let run_id = input.run_id.0.as_str();
-        if input.in_band && !self.batch.fenced {
+        if input.in_band && !batch.fenced {
             let mut tx = self.tx(Overlay::default());
             match create::check_fence(&mut tx, run_id, input.expected_seq_in_band) {
                 Ok(()) => {}
@@ -220,23 +245,21 @@ impl Rules {
                     return done(Overlay::default(), None, Some(error));
                 }
             }
-            self.batch.fenced = true;
-            self.batch.expected = input.expected_seq_in_band;
+            batch.fenced = true;
+            batch.expected = input.expected_seq_in_band;
         }
-        while let Some(event) = input.events.get(self.batch.results.len()).cloned() {
+        while let Some(event) = input.events.get(batch.results.len()) {
             let is_outcome = input.in_band && is_batch_outcome(event.kind.event_type());
-            if self.batch.barrier {
-                self.batch.results.push(Err(errors::world_error(
+            if batch.barrier {
+                batch.results.push(Err(errors::world_error(
                     409,
                     "batch-earlier-position-failed",
                     "An earlier outcome in this batch was refused".into(),
                 )));
                 continue;
             }
-            if !event.correlation_id.is_empty()
-                && self.batch.refused.contains(&event.correlation_id)
-            {
-                self.batch.results.push(Err(errors::world_error(
+            if !event.correlation_id.is_empty() && batch.refused.contains(&event.correlation_id) {
+                batch.results.push(Err(errors::world_error(
                     409,
                     "batch-earlier-item-failed",
                     format!(
@@ -244,62 +267,64 @@ impl Rules {
                         event.correlation_id
                     ),
                 )));
-                self.batch.barrier = is_outcome;
+                batch.barrier = is_outcome;
                 continue;
             }
-            let correlation_id = event.correlation_id.clone();
             let params = Params {
                 in_band: input.in_band,
-                expected_seq_in_band: self.batch.expected,
+                expected_seq_in_band: batch.expected,
                 occurred_at: event.occurred_at,
                 ..Params::default()
             };
-            let mut tx = self.tx(self.batch.overlay.clone());
-            let outcome = create(&mut tx, run_id, event, &params);
+            // The event decides on the batch's writes, and gives back what
+            // it wrote when it is refused or needs records.
+            let mut tx = self.tx(std::mem::take(&mut batch.overlay));
+            let mark = tx.mark();
+            let outcome = create(&mut tx, run_id, event.clone(), &params);
+            if matches!(outcome, Err(Fail::Need(_) | Fail::Refuse(_))) {
+                tx.rollback(mark);
+            }
+            batch.overlay = tx.into_overlay();
             let result = match outcome {
                 Ok(created) => {
-                    self.batch.overlay = tx.into_overlay();
-                    self.batch.reclaim_pending |= created.reclaim_pending;
-                    self.batch.expire_at = self.batch.expire_at.or(created.expire_at);
+                    batch.reclaim_pending |= created.reclaim_pending;
+                    batch.expire_at = batch.expire_at.or(created.expire_at);
                     created.into_result(run_id)
                 }
                 Err(Fail::Need(reads)) => return RulesNext::Read { reads },
-                Err(Fail::Refuse(error)) => Err(error),
-                Err(Fail::Recorded(error)) => {
-                    self.batch.overlay = tx.into_overlay();
-                    Err(error)
-                }
+                Err(Fail::Refuse(error) | Fail::Recorded(error)) => Err(error),
             };
             if result.is_err() {
-                if !correlation_id.is_empty() {
-                    self.batch.refused.push(correlation_id);
+                if !event.correlation_id.is_empty() {
+                    batch.refused.push(event.correlation_id.clone());
                 }
-                self.batch.barrier = is_outcome;
+                batch.barrier = is_outcome;
             }
             if let Ok(result) = &result {
                 let allocated = result.allocated.unwrap_or(0);
-                self.batch.allocated += allocated;
-                if let Some(expected) = &mut self.batch.expected {
+                batch.allocated += allocated;
+                if let Some(expected) = &mut batch.expected {
                     *expected += allocated;
                 }
             }
-            self.batch.results.push(result);
+            batch.results.push(result);
         }
-        let overlay = self.batch.overlay.clone();
-        let tx = self.tx(overlay);
-        let first = self
-            .batch
+        let first = batch
             .results
             .iter()
             .flatten()
             .filter(|result| result.allocated != Some(0))
             .filter_map(|result| result.event.event_id.slot())
             .min();
+        let tx = self.tx(std::mem::take(&mut batch.overlay));
         let skipped = match (input.event_count, first) {
             (Some(asked_for), Some(first)) if asked_for >= 1 && first > asked_for + 1 => {
                 match tx.events_between(run_id, asked_for, first) {
                     Ok(events) => events,
-                    Err(Fail::Need(reads)) => return RulesNext::Read { reads },
+                    Err(Fail::Need(reads)) => {
+                        batch.overlay = tx.into_overlay();
+                        return RulesNext::Read { reads };
+                    }
                     Err(Fail::Refuse(error) | Fail::Recorded(error)) => {
                         return done(Overlay::default(), None, Some(error));
                     }
@@ -308,10 +333,10 @@ impl Rules {
             _ => Vec::new(),
         };
         let result = EventBatchResult {
-            results: self.batch.results.clone(),
+            results: std::mem::take(&mut batch.results),
             events: skipped,
             has_more: false,
-            allocated: input.in_band.then_some(self.batch.allocated),
+            allocated: input.in_band.then_some(batch.allocated),
         };
         let mut next = done(
             tx.into_overlay(),
@@ -319,16 +344,16 @@ impl Rules {
             None,
         );
         if let RulesNext::Done { decision } = &mut next {
-            if self.batch.reclaim_pending {
+            if batch.reclaim_pending {
                 decision.reclaim_pending = Some(input.run_id.clone());
             }
-            decision.expire_at = self.batch.expire_at;
+            decision.expire_at = batch.expire_at;
         }
         next
     }
 
     /// Decides a lock tick: the housekeeping of the tick's key.
-    fn decide_tick(&self, input: LockTickParams) -> RulesNext {
+    fn decide_tick(self, input: &LockTickParams) -> RulesNext {
         if !locks::valid_tick_id(&input.id) {
             return done(
                 Overlay::default(),
@@ -341,7 +366,7 @@ impl Rules {
             );
         }
         let mut tx = self.tx(Overlay::default());
-        match tick::decide(&mut tx, &input) {
+        match tick::decide(&mut tx, input) {
             Ok(result) => done(tx.into_overlay(), Some(WorldResult::LockTick(result)), None),
             Err(Fail::Need(reads)) => RulesNext::Read { reads },
             Err(Fail::Refuse(error)) => done(Overlay::default(), None, Some(error)),
@@ -350,14 +375,14 @@ impl Rules {
     }
 
     /// Decides the next part of an ended run's release.
-    fn decide_reclaim(&self, input: RunsReclaimParams) -> RulesNext {
+    fn decide_reclaim(self, input: &RunsReclaimParams) -> RulesNext {
         let mut tx = self.tx(Overlay::default());
         match create::reclaim(&mut tx, &input.run_id.0) {
             Ok((handoffs, pending)) => {
                 let mut next = done(tx.into_overlay(), Some(WorldResult::Done), None);
                 if let RulesNext::Done { decision } = &mut next {
                     decision.lock_handoffs = handoffs;
-                    decision.reclaim_pending = pending.then_some(input.run_id);
+                    decision.reclaim_pending = pending.then(|| input.run_id.clone());
                 }
                 next
             }
@@ -368,7 +393,7 @@ impl Rules {
     }
 
     /// Decides the deletion of one finished run's data.
-    fn decide_delete_data(&self, input: RunsDeleteDataParams) -> RulesNext {
+    fn decide_delete_data(self, input: &RunsDeleteDataParams) -> RulesNext {
         let mut tx = self.tx(Overlay::default());
         match retention::delete_data(&mut tx, &input.run_id.0) {
             Ok(result) => done(
@@ -383,7 +408,7 @@ impl Rules {
     }
 
     /// Decides what retention has made due for one run.
-    fn decide_expire(&self, input: RunsExpireParams) -> RulesNext {
+    fn decide_expire(self, input: &RunsExpireParams) -> RulesNext {
         let mut tx = self.tx(Overlay::default());
         match retention::expire(&mut tx, &input.run_id.0) {
             Ok(expired) => {
@@ -394,7 +419,8 @@ impl Rules {
                 );
                 if let RulesNext::Done { decision } = &mut next {
                     decision.lock_handoffs = expired.handoffs;
-                    decision.reclaim_pending = expired.reclaim_pending.then_some(input.run_id);
+                    decision.reclaim_pending =
+                        expired.reclaim_pending.then(|| input.run_id.clone());
                 }
                 next
             }
@@ -435,11 +461,14 @@ fn is_batch_outcome(event_type: EventType) -> bool {
     )
 }
 
-/// The records a call names. For events: their run, and the step, wait,
-/// hook or token each event is about, which the decision of each event
-/// reads unless it is refused first. For a lock tick: the tick. For a
-/// reclaim: the run, its lock calls and its hooks. For a data deletion: the
-/// run. For an expiry: the run and its hooks.
+/// The records a call's decision reads first, so a World answers them in
+/// one round. For each event: its run, and the records its decision checks
+/// unless it is refused first: a step event's step, a wait event's wait, a
+/// `hook_received`'s or `hook_disposed`'s hook and disposal (and a resume's
+/// record), a `hook_created`'s token, disposal and earlier `hook_created`,
+/// and the lock calls and hooks the end of a run releases. For a lock tick:
+/// the tick. For a reclaim: the run, its lock calls and its hooks. For a
+/// data deletion: the run. For an expiry: the run and its hooks.
 fn prefetch(call: &RulesCall) -> Vec<RulesRead> {
     let (run_id, events): (&RunId, Vec<(&NewEvent, Option<&str>)>) = match call {
         RulesCall::LocksTick(input) => {
@@ -522,9 +551,27 @@ fn prefetch(call: &RulesCall) -> Vec<RulesRead> {
                 });
                 reads.push(RulesRead::Hook { hook_id });
             }
-            EventKind::HookCreated(data) if !data.token.is_empty() => {
-                reads.push(RulesRead::Token {
-                    token: data.token.clone(),
+            EventKind::HookCreated(data) if !correlation_id.is_empty() => {
+                if !data.token.is_empty() {
+                    reads.push(RulesRead::Token {
+                        token: data.token.clone(),
+                    });
+                }
+                reads.push(RulesRead::Disposal {
+                    hook_id: HookId(correlation_id.clone()),
+                });
+                reads.push(RulesRead::FindEvent {
+                    run_id: run_id.clone(),
+                    correlation_id: correlation_id.clone(),
+                    event_type: EventType::HookCreated,
+                });
+            }
+            EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_) => {
+                reads.push(RulesRead::RunLockCalls {
+                    run_id: run_id.clone(),
+                });
+                reads.push(RulesRead::RunHooks {
+                    run_id: run_id.clone(),
                 });
             }
             _ => {}

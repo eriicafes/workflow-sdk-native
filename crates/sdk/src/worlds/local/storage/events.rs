@@ -68,7 +68,11 @@ pub(crate) fn decide(store: &Store<'_>, start: RulesStart) -> StoreResult<RulesD
                     .send(RulesAnswer { answers })
                     .map_err(|error| StoreError::Doc(error.to_string()))?;
             }
-            RulesNext::Done { decision } => return Ok(*decision),
+            RulesNext::Done { .. } => {
+                return machine
+                    .into_decision()
+                    .ok_or_else(|| StoreError::Doc("the World rules did not decide".into()));
+            }
         }
     }
 }

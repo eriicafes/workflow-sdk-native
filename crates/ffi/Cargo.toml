@@ -35,5 +35,9 @@ name = "replay"
 harness = false
 required-features = ["json"]
 
+[[bench]]
+name = "rules"
+harness = false
+
 [lints]
 workspace = true

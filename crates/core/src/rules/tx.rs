@@ -7,6 +7,10 @@
 //! asks for it and decides again from the start, so a decision reads each
 //! record once. A decision that knows several records it needs asks for
 //! them together ([`Tx::need`]).
+//!
+//! The overlay journals its changes, so a decision goes back to an earlier
+//! point ([`Tx::mark`], [`Tx::rollback`]) by undoing the changes made since,
+//! without copying what it wrote before.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,8 +61,43 @@ enum Dirty {
     RateKey(String),
 }
 
-/// What a decision wrote so far.
-#[derive(Clone, Debug, Default)]
+/// How to undo one change to an [`Overlay`]: the key changed and the value
+/// it held before.
+#[derive(Debug)]
+enum Undo {
+    Run(String, Option<RunRecord>),
+    RunEventCount(String, u64),
+    Count(String, Option<u64>),
+    Step((String, String), Option<Step>),
+    Wait((String, String), Option<Wait>),
+    ClearWaits {
+        run_id: String,
+        waits: BTreeMap<(String, String), Wait>,
+        order: Vec<Dirty>,
+        cleared: bool,
+    },
+    Hook(String, Option<Option<Hook>>),
+    Token(String, Option<Option<TokenOwner>>),
+    Disposal(String, Option<HookDisposal>),
+    Resume((String, String), Option<HookResume>),
+    Rejection(String, Option<StartHookRejection>),
+    LockKey((String, String), Option<LockKeyState>),
+    LockCall((String, String), Option<LockCallRecord>),
+    RateKey(String, Option<RateKeyState>),
+}
+
+/// A point of a decision to go back to with [`Tx::rollback`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mark {
+    journal: usize,
+    events: usize,
+    purges: usize,
+    order: usize,
+}
+
+/// What a decision wrote so far. Each record it wrote is in `order` once,
+/// from its first write, and in its map with its last value.
+#[derive(Debug, Default)]
 pub(crate) struct Overlay {
     runs: BTreeMap<String, RunRecord>,
     /// The event count of each run the decision appended to.
@@ -78,75 +117,72 @@ pub(crate) struct Overlay {
     events: Vec<Event>,
     purges: Vec<RulesWrite>,
     order: Vec<Dirty>,
+    /// The changes made, to undo back to a [`Mark`].
+    journal: Vec<Undo>,
 }
 
 impl Overlay {
     /// The events to append and the writes to apply after them: each
     /// record written once, with its last value, in the order it was first
     /// written, then the purges.
-    pub(crate) fn into_commit(self) -> (Vec<Event>, Vec<RulesWrite>) {
-        let mut writes = Vec::new();
-        for dirty in &self.order {
+    pub(crate) fn into_commit(mut self) -> (Vec<Event>, Vec<RulesWrite>) {
+        let mut writes = Vec::with_capacity(self.order.len() + self.purges.len());
+        for dirty in std::mem::take(&mut self.order) {
             let write = match dirty {
                 Dirty::Run(run_id) => RulesWrite::PutRun {
-                    record: Box::new(self.runs[run_id].clone()),
+                    record: Box::new(written(self.runs.remove(&run_id))),
                 },
                 Dirty::Step(run_id, step_id) => RulesWrite::PutStep {
-                    step: Box::new(self.steps[&(run_id.clone(), step_id.clone())].clone()),
+                    step: Box::new(written(self.steps.remove(&(run_id, step_id)))),
                 },
                 Dirty::Wait(run_id, correlation_id) => {
-                    match self.waits.get(&(run_id.clone(), correlation_id.clone())) {
+                    match self.waits.remove(&(run_id, correlation_id.clone())) {
                         Some(wait) => RulesWrite::PutWait {
-                            correlation_id: correlation_id.clone(),
-                            wait: wait.clone(),
+                            correlation_id,
+                            wait,
                         },
                         None => continue,
                     }
                 }
                 Dirty::RunWaits(run_id) => RulesWrite::DeleteRunWaits {
-                    run_id: RunId(run_id.clone()),
+                    run_id: RunId(run_id),
                 },
-                Dirty::Hook(hook_id) => match &self.hooks[hook_id] {
+                Dirty::Hook(hook_id) => match written(self.hooks.remove(&hook_id)) {
                     Some(hook) => RulesWrite::PutHook {
-                        hook: Box::new(hook.clone()),
+                        hook: Box::new(hook),
                     },
                     None => RulesWrite::DeleteHook {
-                        hook_id: HookId(hook_id.clone()),
+                        hook_id: HookId(hook_id),
                     },
                 },
-                Dirty::Token(token) => match &self.tokens[token] {
-                    Some(owner) => RulesWrite::PutToken {
-                        token: token.clone(),
-                        owner: owner.clone(),
-                    },
-                    None => RulesWrite::DeleteToken {
-                        token: token.clone(),
-                    },
+                Dirty::Token(token) => match written(self.tokens.remove(&token)) {
+                    Some(owner) => RulesWrite::PutToken { token, owner },
+                    None => RulesWrite::DeleteToken { token },
                 },
                 Dirty::Disposal(hook_id) => RulesWrite::PutDisposal {
-                    hook_id: HookId(hook_id.clone()),
-                    disposal: self.disposals[hook_id].clone(),
+                    disposal: written(self.disposals.remove(&hook_id)),
+                    hook_id: HookId(hook_id),
                 },
                 Dirty::Resume(run_id, resume_id) => RulesWrite::PutResume {
-                    run_id: RunId(run_id.clone()),
-                    resume_id: resume_id.clone(),
-                    resume: self.resumes[&(run_id.clone(), resume_id.clone())].clone(),
+                    resume: written(self.resumes.remove(&(run_id.clone(), resume_id.clone()))),
+                    run_id: RunId(run_id),
+                    resume_id,
                 },
                 Dirty::Rejection(run_id) => RulesWrite::PutStartHookRejection {
-                    run_id: RunId(run_id.clone()),
-                    rejection: self.rejections[run_id].clone(),
+                    rejection: written(self.rejections.remove(&run_id)),
+                    run_id: RunId(run_id),
                 },
                 Dirty::LockKey(key, tag) => RulesWrite::PutLockKey {
-                    key: key.clone(),
-                    tag: tag.clone(),
-                    state: self.lock_keys[&(key.clone(), tag.clone())].clone(),
+                    state: written(self.lock_keys.remove(&(key.clone(), tag.clone()))),
+                    key,
+                    tag,
                 },
                 Dirty::LockCall(run_id, correlation_id) => RulesWrite::PutLockCall {
-                    call: self.lock_calls[&(run_id.clone(), correlation_id.clone())].clone(),
+                    call: written(self.lock_calls.remove(&(run_id, correlation_id))),
                 },
                 Dirty::RateKey(key) => RulesWrite::PutRateKey {
-                    key: key.clone(),
-                    state: self.rate_keys[key],
+                    state: written(self.rate_keys.remove(&key)),
+                    key,
                 },
             };
             writes.push(write);
@@ -155,10 +191,72 @@ impl Overlay {
         (self.events, writes)
     }
 
-    fn touch(&mut self, dirty: Dirty) {
-        if !self.order.contains(&dirty) {
+    /// Records a change: its record joins `order` when the decision had not
+    /// written it, and `undo` joins the journal.
+    fn changed(&mut self, dirty: Dirty, first: bool, undo: Undo) {
+        if first {
             self.order.push(dirty);
         }
+        self.journal.push(undo);
+    }
+
+    /// Sets a run's record.
+    fn put_run(&mut self, run_id: String, record: RunRecord) {
+        let old = self.runs.insert(run_id.clone(), record);
+        self.changed(
+            Dirty::Run(run_id.clone()),
+            old.is_none(),
+            Undo::Run(run_id, old),
+        );
+    }
+
+    fn mark(&self) -> Mark {
+        Mark {
+            journal: self.journal.len(),
+            events: self.events.len(),
+            purges: self.purges.len(),
+            order: self.order.len(),
+        }
+    }
+
+    /// Undoes the changes made since `mark`, the last first.
+    fn rollback(&mut self, mark: Mark) {
+        while self.journal.len() > mark.journal {
+            match self.journal.pop().expect("the journal holds the change") {
+                Undo::Run(key, old) => restore(&mut self.runs, key, old),
+                Undo::RunEventCount(key, count) => {
+                    if let Some(record) = self.runs.get_mut(&key) {
+                        record.event_count = count;
+                    }
+                }
+                Undo::Count(key, old) => restore(&mut self.counts, key, old),
+                Undo::Step(key, old) => restore(&mut self.steps, key, old),
+                Undo::Wait(key, old) => restore(&mut self.waits, key, old),
+                Undo::ClearWaits {
+                    run_id,
+                    waits,
+                    order,
+                    cleared,
+                } => {
+                    self.waits.extend(waits);
+                    self.order = order;
+                    if !cleared {
+                        self.cleared_waits.remove(&run_id);
+                    }
+                }
+                Undo::Hook(key, old) => restore(&mut self.hooks, key, old),
+                Undo::Token(key, old) => restore(&mut self.tokens, key, old),
+                Undo::Disposal(key, old) => restore(&mut self.disposals, key, old),
+                Undo::Resume(key, old) => restore(&mut self.resumes, key, old),
+                Undo::Rejection(key, old) => restore(&mut self.rejections, key, old),
+                Undo::LockKey(key, old) => restore(&mut self.lock_keys, key, old),
+                Undo::LockCall(key, old) => restore(&mut self.lock_calls, key, old),
+                Undo::RateKey(key, old) => restore(&mut self.rate_keys, key, old),
+            }
+        }
+        self.events.truncate(mark.events);
+        self.purges.truncate(mark.purges);
+        self.order.truncate(mark.order);
     }
 }
 
@@ -224,26 +322,36 @@ impl<'a> Tx<'a> {
         self.overlay.order.len()
     }
 
-    /// The decision's writes so far, to go back to with [`Tx::restore`].
-    pub(crate) fn snapshot(&self) -> Overlay {
-        self.overlay.clone()
+    /// The decision's point now, to go back to with [`Tx::rollback`].
+    pub(crate) fn mark(&self) -> Mark {
+        self.overlay.mark()
     }
 
-    /// Drops the writes made since `snapshot`.
-    pub(crate) fn restore(&mut self, snapshot: Overlay) {
-        self.overlay = snapshot;
+    /// Drops the writes made since `mark`.
+    pub(crate) fn rollback(&mut self, mark: Mark) {
+        self.overlay.rollback(mark);
     }
 
     // ---------------------------------------------------------------- runs
 
     /// A run the World serves.
     pub(crate) fn get_run(&self, run_id: &str) -> Result<Option<RunRecord>> {
+        Ok(self.run(run_id)?.cloned())
+    }
+
+    /// A run the World serves, borrowed.
+    pub(crate) fn run(&self, run_id: &str) -> Result<Option<&RunRecord>> {
         if let Some(record) = self.overlay.runs.get(run_id) {
-            return Ok(Some(record.clone()));
+            return Ok(Some(record));
         }
-        Ok(run_record(self.read(RulesRead::Run {
-            run_id: RunId(run_id.into()),
-        })?))
+        Ok(
+            match self.read(RulesRead::Run {
+                run_id: RunId(run_id.into()),
+            })? {
+                RulesRecord::Run { record } => Some(record),
+                _ => None,
+            },
+        )
     }
 
     /// A run under any tag.
@@ -291,8 +399,8 @@ impl<'a> Tx<'a> {
     pub(crate) fn insert_run(&mut self, run: Run) {
         let run_id = run.run_id.0.clone();
         let event_count = self.overlay.counts.get(&run_id).copied().unwrap_or(0);
-        self.overlay.runs.insert(
-            run_id.clone(),
+        self.overlay.put_run(
+            run_id,
             RunRecord {
                 run,
                 event_count,
@@ -300,7 +408,6 @@ impl<'a> Tx<'a> {
                 data_purged: false,
             },
         );
-        self.overlay.touch(Dirty::Run(run_id));
     }
 
     /// Replaces a run the decision read.
@@ -313,8 +420,7 @@ impl<'a> Tx<'a> {
         if let Some(count) = self.overlay.counts.get(&run_id) {
             record.event_count = *count;
         }
-        self.overlay.runs.insert(run_id.clone(), record);
-        self.overlay.touch(Dirty::Run(run_id));
+        self.overlay.put_run(run_id, record);
         Ok(())
     }
 
@@ -327,8 +433,7 @@ impl<'a> Tx<'a> {
         if let Some(count) = self.overlay.counts.get(run_id) {
             record.event_count = *count;
         }
-        self.overlay.runs.insert(run_id.into(), record);
-        self.overlay.touch(Dirty::Run(run_id.into()));
+        self.overlay.put_run(run_id.into(), record);
         Ok(())
     }
 
@@ -363,10 +468,14 @@ impl<'a> Tx<'a> {
         let run_id = event.run_id.0.clone();
         let slot = self.top_seq(&run_id)? + 1;
         event.event_id = EventId::for_slot(slot);
-        self.overlay.counts.insert(run_id.clone(), slot);
         if let Some(record) = self.overlay.runs.get_mut(&run_id) {
-            record.event_count = slot;
+            let before = std::mem::replace(&mut record.event_count, slot);
+            self.overlay
+                .journal
+                .push(Undo::RunEventCount(run_id.clone(), before));
         }
+        let old = self.overlay.counts.insert(run_id.clone(), slot);
+        self.overlay.journal.push(Undo::Count(run_id, old));
         self.overlay.events.push(event.clone());
         Ok(event)
     }
@@ -485,8 +594,10 @@ impl<'a> Tx<'a> {
     /// Creates or replaces a step.
     pub(crate) fn put_step(&mut self, step: Step) {
         let key = (step.run_id.0.clone(), step.step_id.0.clone());
-        self.overlay.steps.insert(key.clone(), step);
-        self.overlay.touch(Dirty::Step(key.0, key.1));
+        let old = self.overlay.steps.insert(key.clone(), step);
+        let dirty = Dirty::Step(key.0.clone(), key.1.clone());
+        self.overlay
+            .changed(dirty, old.is_none(), Undo::Step(key, old));
     }
 
     // --------------------------------------------------------------- waits
@@ -516,18 +627,31 @@ impl<'a> Tx<'a> {
     /// Creates or replaces a wait.
     pub(crate) fn put_wait(&mut self, correlation_id: &str, wait: Wait) {
         let key = (wait.run_id.0.clone(), correlation_id.to_owned());
-        self.overlay.waits.insert(key.clone(), wait);
-        self.overlay.touch(Dirty::Wait(key.0, key.1));
+        let old = self.overlay.waits.insert(key.clone(), wait);
+        let dirty = Dirty::Wait(key.0.clone(), key.1.clone());
+        self.overlay
+            .changed(dirty, old.is_none(), Undo::Wait(key, old));
     }
 
     /// Deletes every wait of a run.
     pub(crate) fn clear_waits(&mut self, run_id: &str) {
-        self.overlay.waits.retain(|(run, _), _| run != run_id);
-        self.overlay
+        let overlay = &mut self.overlay;
+        let (waits, kept) = std::mem::take(&mut overlay.waits)
+            .into_iter()
+            .partition(|((run, _), _)| run == run_id);
+        overlay.waits = kept;
+        let order = overlay.order.clone();
+        overlay
             .order
             .retain(|dirty| !matches!(dirty, Dirty::Wait(run, _) if run == run_id));
-        self.overlay.cleared_waits.insert(run_id.into());
-        self.overlay.touch(Dirty::RunWaits(run_id.into()));
+        let first = overlay.cleared_waits.insert(run_id.into());
+        let undo = Undo::ClearWaits {
+            run_id: run_id.into(),
+            waits,
+            order,
+            cleared: !first,
+        };
+        overlay.changed(Dirty::RunWaits(run_id.into()), first, undo);
     }
 
     // --------------------------------------------------------------- hooks
@@ -572,13 +696,18 @@ impl<'a> Tx<'a> {
     /// Creates or replaces a hook.
     pub(crate) fn put_hook(&mut self, hook: Hook) {
         let hook_id = hook.hook_id.0.clone();
-        self.overlay.hooks.insert(hook_id.clone(), Some(hook));
-        self.overlay.touch(Dirty::Hook(hook_id));
+        self.set_hook(hook_id, Some(hook));
     }
 
     pub(crate) fn delete_hook(&mut self, hook_id: &str) {
-        self.overlay.hooks.insert(hook_id.into(), None);
-        self.overlay.touch(Dirty::Hook(hook_id.into()));
+        self.set_hook(hook_id.into(), None);
+    }
+
+    fn set_hook(&mut self, hook_id: String, hook: Option<Hook>) {
+        let old = self.overlay.hooks.insert(hook_id.clone(), hook);
+        let dirty = Dirty::Hook(hook_id.clone());
+        self.overlay
+            .changed(dirty, old.is_none(), Undo::Hook(hook_id, old));
     }
 
     pub(crate) fn get_token_owner(&self, token: &str) -> Result<Option<TokenOwner>> {
@@ -596,8 +725,16 @@ impl<'a> Tx<'a> {
     }
 
     pub(crate) fn set_token_owner(&mut self, token: &str, owner: TokenOwner) {
-        self.overlay.tokens.insert(token.into(), Some(owner));
-        self.overlay.touch(Dirty::Token(token.into()));
+        self.set_token(token, Some(owner));
+    }
+
+    fn set_token(&mut self, token: &str, owner: Option<TokenOwner>) {
+        let old = self.overlay.tokens.insert(token.into(), owner);
+        self.overlay.changed(
+            Dirty::Token(token.into()),
+            old.is_none(),
+            Undo::Token(token.into(), old),
+        );
     }
 
     /// Releases a token only if the hook still holds it.
@@ -606,8 +743,7 @@ impl<'a> Tx<'a> {
             .get_token_owner(token)?
             .is_some_and(|owner| owner.hook_id.0 == hook_id)
         {
-            self.overlay.tokens.insert(token.into(), None);
-            self.overlay.touch(Dirty::Token(token.into()));
+            self.set_token(token, None);
         }
         Ok(())
     }
@@ -635,8 +771,10 @@ impl<'a> Tx<'a> {
         if self.get_disposal(hook_id)?.is_some() {
             return Ok(false);
         }
-        self.overlay.disposals.insert(hook_id.into(), disposal);
-        self.overlay.touch(Dirty::Disposal(hook_id.into()));
+        let old = self.overlay.disposals.insert(hook_id.into(), disposal);
+        let undo = Undo::Disposal(hook_id.into(), old);
+        self.overlay
+            .changed(Dirty::Disposal(hook_id.into()), true, undo);
         Ok(true)
     }
 
@@ -657,8 +795,10 @@ impl<'a> Tx<'a> {
 
     pub(crate) fn put_resume(&mut self, run_id: &str, resume_id: &str, resume: HookResume) {
         let key = (run_id.to_owned(), resume_id.to_owned());
-        self.overlay.resumes.insert(key.clone(), resume);
-        self.overlay.touch(Dirty::Resume(key.0, key.1));
+        let old = self.overlay.resumes.insert(key.clone(), resume);
+        let dirty = Dirty::Resume(key.0.clone(), key.1.clone());
+        self.overlay
+            .changed(dirty, old.is_none(), Undo::Resume(key, old));
     }
 
     pub(crate) fn get_rejection(&self, run_id: &str) -> Result<Option<StartHookRejection>> {
@@ -682,8 +822,10 @@ impl<'a> Tx<'a> {
         rejection: StartHookRejection,
     ) -> Result<()> {
         if self.get_rejection(run_id)?.is_none() {
-            self.overlay.rejections.insert(run_id.into(), rejection);
-            self.overlay.touch(Dirty::Rejection(run_id.into()));
+            let old = self.overlay.rejections.insert(run_id.into(), rejection);
+            let undo = Undo::Rejection(run_id.into(), old);
+            self.overlay
+                .changed(Dirty::Rejection(run_id.into()), true, undo);
         }
         Ok(())
     }
@@ -703,10 +845,15 @@ impl<'a> Tx<'a> {
     }
 
     pub(crate) fn set_rate_tat(&mut self, key: &str, tat_us: i64) {
-        self.overlay
+        let old = self
+            .overlay
             .rate_keys
             .insert(key.into(), RateKeyState { tat_us });
-        self.overlay.touch(Dirty::RateKey(key.into()));
+        self.overlay.changed(
+            Dirty::RateKey(key.into()),
+            old.is_none(),
+            Undo::RateKey(key.into(), old),
+        );
     }
 
     // --------------------------------------------------------------- locks
@@ -728,10 +875,14 @@ impl<'a> Tx<'a> {
     }
 
     pub(crate) fn set_lock_state(&mut self, key: &str, tag: &str, state: LockKeyState) {
-        self.overlay
+        let old = self
+            .overlay
             .lock_keys
             .insert((key.into(), tag.into()), state);
-        self.overlay.touch(Dirty::LockKey(key.into(), tag.into()));
+        let undo = Undo::LockKey((key.into(), tag.into()), old);
+        let first = matches!(&undo, Undo::LockKey(_, None));
+        self.overlay
+            .changed(Dirty::LockKey(key.into(), tag.into()), first, undo);
     }
 
     pub(crate) fn get_lock_call(
@@ -783,8 +934,10 @@ impl<'a> Tx<'a> {
 
     pub(crate) fn put_lock_call(&mut self, call: LockCallRecord) {
         let key = (call.run_id.0.clone(), call.correlation_id.clone());
-        self.overlay.lock_calls.insert(key.clone(), call);
-        self.overlay.touch(Dirty::LockCall(key.0, key.1));
+        let old = self.overlay.lock_calls.insert(key.clone(), call);
+        let dirty = Dirty::LockCall(key.0.clone(), key.1.clone());
+        self.overlay
+            .changed(dirty, old.is_none(), Undo::LockCall(key, old));
     }
 
     /// The lock key a lock tick serves, if the World named the tick.
@@ -813,8 +966,7 @@ impl<'a> Tx<'a> {
             if let Some(count) = self.overlay.counts.get(run_id) {
                 record.event_count = *count;
             }
-            self.overlay.runs.insert(run_id.into(), record);
-            self.overlay.touch(Dirty::Run(run_id.into()));
+            self.overlay.put_run(run_id.into(), record);
         }
         self.overlay.purges.push(RulesWrite::PurgeRun {
             run_id: RunId(run_id.into()),
@@ -843,5 +995,23 @@ fn event_record(record: &RulesRecord) -> Option<Event> {
     match record {
         RulesRecord::Event { event } => Some((**event).clone()),
         _ => None,
+    }
+}
+
+/// A value an overlay holds for a record it wrote.
+fn written<T>(value: Option<T>) -> T {
+    value.expect("the overlay holds each record it wrote")
+}
+
+/// Puts back the value a key held before a change: removes the key when it
+/// held none.
+fn restore<K: Ord, V>(map: &mut BTreeMap<K, V>, key: K, old: Option<V>) {
+    match old {
+        Some(value) => {
+            map.insert(key, value);
+        }
+        None => {
+            map.remove(&key);
+        }
     }
 }

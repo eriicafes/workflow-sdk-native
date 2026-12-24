@@ -4,13 +4,18 @@
 // protocol package. A rules session is one World rules decision: a World
 // starts it with a RulesStart and answers the reads it asks for.
 //
-// New loads the embedded module, and Load loads another build.
+// New loads the embedded module, and Load loads another build. Both cache
+// the compiled module on disk (Load).
 package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -21,22 +26,91 @@ import (
 type Core struct {
 	runtime  wazero.Runtime
 	compiled wazero.CompiledModule
+	cache    wazero.CompilationCache
+}
+
+// An Option configures how Load and New compile the module.
+type Option func(*options)
+
+type options struct {
+	cacheDir string
+	noCache  bool
+}
+
+// WithCacheDir caches the compiled module in dir, in place of the default
+// directory.
+func WithCacheDir(dir string) Option {
+	return func(o *options) { o.cacheDir, o.noCache = dir, false }
+}
+
+// WithoutCache compiles the module on every Load, caching nothing.
+func WithoutCache() Option {
+	return func(o *options) { o.noCache = true }
 }
 
 // Load compiles the core's module.
-func Load(ctx context.Context, module []byte) (*Core, error) {
-	runtime := wazero.NewRuntime(ctx)
+//
+// The compiled module is cached on disk, so a process compiles it only
+// when no process has: by default in workflow-sdk-native/<module hash>
+// under os.UserCacheDir, or in the directory WithCacheDir names.
+// WithoutCache turns the cache off. Processes share a cache directory
+// safely: each writes the compiled module to a temporary file and renames
+// it into place. When the directory can't be used, Load compiles without
+// it.
+func Load(ctx context.Context, module []byte, opts ...Option) (*Core, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if !o.noCache {
+		if o.cacheDir == "" {
+			o.cacheDir = defaultCacheDir(module)
+		}
+		if o.cacheDir != "" {
+			if cache, err := wazero.NewCompilationCacheWithDir(o.cacheDir); err == nil {
+				if core, err := compile(ctx, module, cache); err == nil {
+					return core, nil
+				}
+				cache.Close(ctx)
+			}
+		}
+	}
+	return compile(ctx, module, nil)
+}
+
+// compile compiles module in a new runtime, with cache when it isn't nil.
+func compile(ctx context.Context, module []byte, cache wazero.CompilationCache) (*Core, error) {
+	config := wazero.NewRuntimeConfig()
+	if cache != nil {
+		config = config.WithCompilationCache(cache)
+	}
+	runtime := wazero.NewRuntimeWithConfig(ctx, config)
 	compiled, err := runtime.CompileModule(ctx, module)
 	if err != nil {
 		runtime.Close(ctx)
 		return nil, fmt.Errorf("compile the core: %w", err)
 	}
-	return &Core{runtime: runtime, compiled: compiled}, nil
+	return &Core{runtime: runtime, compiled: compiled, cache: cache}, nil
+}
+
+// defaultCacheDir returns workflow-sdk-native/<module hash> under the
+// user's cache directory, or "" when there is none.
+func defaultCacheDir(module []byte) string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	hash := sha256.Sum256(module)
+	return filepath.Join(dir, "workflow-sdk-native", hex.EncodeToString(hash[:8]))
 }
 
 // Close releases the core and every instance of it.
 func (c *Core) Close(ctx context.Context) error {
-	return c.runtime.Close(ctx)
+	err := c.runtime.Close(ctx)
+	if c.cache != nil {
+		err = errors.Join(err, c.cache.Close(ctx))
+	}
+	return err
 }
 
 // Instance is an instance of the core's module. It is not safe for

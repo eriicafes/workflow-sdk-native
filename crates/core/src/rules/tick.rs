@@ -113,12 +113,12 @@ fn writes(
     state: &LockKeyState,
     ended: &[(String, String)],
 ) -> Result<usize> {
-    let before = tx.snapshot();
+    let before = tx.mark();
     let start = tx.written();
     let decision = locks::decide_tick(state, ended, tx.now.0);
     let applied = apply(tx, tick, state, &decision);
     let written = tx.written() - start;
-    tx.restore(before);
+    tx.rollback(before);
     applied.map(|()| written)
 }
 

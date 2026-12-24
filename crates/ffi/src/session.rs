@@ -7,14 +7,15 @@
 //! another call. On failure the output holds the error as UTF-8 text.
 //!
 //! A [`RulesSession`] does the same for one [`Rules`] decision: its output
-//! is the machine's [`RulesNext`].
+//! is the machine's
+//! [`RulesNext`](workflow_native_core::protocol::rules::RulesNext).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_core::delivery::Delivery;
-use workflow_native_core::protocol::rules::{RulesAnswer, RulesNext, RulesStart};
+use workflow_native_core::protocol::rules::{RulesAnswer, RulesStart};
 use workflow_native_core::protocol::worker::{
     Command, DeliveryStart, HostMessage, Next, StepCommand,
 };
@@ -202,7 +203,7 @@ impl RulesSession {
             let start: RulesStart =
                 decode(session.format, input).map_err(|error| (Status::Decode, error))?;
             session.rules = Some(Rules::start(start));
-            session.next()
+            Ok(())
         })
     }
 
@@ -214,8 +215,7 @@ impl RulesSession {
             let rules = session.rules.as_mut().ok_or_else(rules_not_started)?;
             rules
                 .send(answer)
-                .map_err(|error| (Status::Protocol, error.to_string()))?;
-            session.next()
+                .map_err(|error| (Status::Protocol, error.to_string()))
         })
     }
 
@@ -224,16 +224,14 @@ impl RulesSession {
         &self.output
     }
 
-    /// Runs a call and writes what it returns, or its error, to the output.
-    /// A panic drops the decision.
-    fn guard(
-        &mut self,
-        call: impl FnOnce(&mut Self) -> Result<RulesNext, (Status, String)>,
-    ) -> Status {
+    /// Runs a call and writes what the machine needs next, or the call's
+    /// error, to the output. A panic drops the decision.
+    fn guard(&mut self, call: impl FnOnce(&mut Self) -> Result<(), (Status, String)>) -> Status {
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let value = call(self)?;
+            call(self)?;
+            let rules = self.rules.as_ref().ok_or_else(rules_not_started)?;
             self.output.clear();
-            encode(self.format, &value, &mut self.output)
+            encode(self.format, rules.next(), &mut self.output)
                 .map_err(|error| (Status::Decode, format!("encoding the output: {error}")))
         }));
         match result {
@@ -248,11 +246,6 @@ impl RulesSession {
                 Status::Panic
             }
         }
-    }
-
-    fn next(&mut self) -> Result<RulesNext, (Status, String)> {
-        let rules = self.rules.as_ref().ok_or_else(rules_not_started)?;
-        Ok(rules.next())
     }
 }
 

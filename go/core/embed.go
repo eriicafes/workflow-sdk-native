@@ -16,13 +16,13 @@ var embedded embed.FS
 // ErrNotEmbedded is returned by Module and New when no module is embedded.
 var ErrNotEmbedded = errors.New("core: no module is embedded")
 
-// New compiles the embedded module.
-func New(ctx context.Context) (*Core, error) {
+// New compiles the embedded module, as Load does.
+func New(ctx context.Context, opts ...Option) (*Core, error) {
 	module, err := Module()
 	if err != nil {
 		return nil, err
 	}
-	return Load(ctx, module)
+	return Load(ctx, module, opts...)
 }
 
 // Module returns the embedded module.

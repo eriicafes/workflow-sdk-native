@@ -79,22 +79,53 @@ What they show:
 
 ## World rules
 
-Taken on 2026-12-23 on the same machine. A World decides a step's
-`step_created`, `step_started` and `step_completed` in turn through a rules
-session, answering reads from memory. Times are per call; the Go column
-includes encoding and decoding the protocol messages.
+Taken on 2026-12-24 on the same machine. A World decides an inline step's
+first `step_started`, with its input, and its `step_completed`, in band,
+through a rules session, answering reads from memory with records that
+keep no payloads, as go-workflow's Worlds do. Times are per step (two
+calls): `BenchmarkRulesStep` in `go/core` for Go and `cargo bench -p
+workflow-native-ffi --bench rules` natively, where "session" is the time
+in the rules session's calls over CBOR and "machine" the machine alone.
 
-| Step payload | Rounds | Reads | Bytes crossing | Go, wazero | Native |
-|---|---|---|---|---|---|
-| 100 B | 2 | 2 | 1.8 KB | 110–150 µs | 6.2 µs |
-| 1 MB | 2 | 2 | 3.5 MB | 11.5 ms | 6.6 µs |
+| Step payload | Rounds | Reads | Go, wazero | Go allocations | Native, session | Native, machine |
+|---|---|---|---|---|---|---|
+| 100 B | 2 | 4 | 85 µs | 21 KB, 252 | 16.6 µs | 8.8 µs |
+| 100 KB | 2 | 4 | 640 µs | 2.56 MB, 252 | 50.2 µs | 8.9 µs |
+| 100 KB, as a reference | 2 | 4 | 93 µs | 20 KB, 266 | 17.4 µs | 9.2 µs |
+
+The common writes each take one round of reads
+(`crates/core/tests/world_rules_reads.rs`):
+
+| Write | Reads |
+|---|---|
+| `run_created` | the run under any tag |
+| `run_started` | the run |
+| `step_created`, `step_started`, `step_completed`, `step_retrying` | the run, the step |
+| `wait_created`, `wait_completed` | the run, the wait |
+| `hook_created` | the run, the token, the hook's disposal, an earlier `hook_created` |
+| `hook_received` | the run, the hook's disposal, the hook |
+| `hook_disposed` | the run, the hook's disposal, the hook; then the token |
+| `run_completed` | the run, its lock calls, its hooks |
+
+An in-band batch of `step_created` costs the machine 4.2 µs for one event,
+25 µs for 8 and 202 µs for 64: about 3.2 µs an event.
+
+Compiling the module for wazero takes 820 ms. `go/core` caches the
+compiled module on disk, so a process's first delivery (compiling,
+instantiating and deciding a run's first two writes) takes 27.5 ms when
+another process compiled it before, against 820 ms without the cache
+(`BenchmarkFirstDelivery`).
 
 What they show:
 
-- Each call takes one round of reads: the first read asks for the run and
-  the record the event is about.
-- Payloads are shared inside the core, so a decision costs the same
-  natively whatever their size. Across the boundary a payload crosses
-  once in the call and again in each of the decision's event, write and
-  result that hold it; in Go, copying those bytes is most of a large
-  call's time.
+- Payloads are shared inside the core, so the machine costs the same
+  whatever their size. Across the boundary a payload crosses once in the
+  call and again in each of the decision's events, writes and result that
+  hold it. In Go, copying and decoding those bytes is most of a large
+  step's time; sent as references (see "Payload references" in
+  `spec/world-rules.md`), a 100 KB step costs what a 100 B one does.
+- The rest of a call is decoding and encoding its messages: the machine is
+  about half of the session's time natively, and a small part of the Go
+  time, most of which is the CBOR codec on both sides of the boundary.
+- A batch decides each event on the writes of those before it in place,
+  so an event costs the same however long the batch.
