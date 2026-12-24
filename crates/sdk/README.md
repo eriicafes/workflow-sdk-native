@@ -318,7 +318,8 @@ The World runs lock ticks: a lock call that waits arms its key's tick,
 which hands on slots whose lease ran out or whose run ended, instead of
 waiting for the call's own retry. A tick waits as one Graphile job, keyed
 `lock-tick:<id>` in its own Graphile queue, so it never piles up or runs
-twice at once. `Config::max_lock_waiters`, `max_lock_concurrency` and
+twice at once. A run's orchestrator jobs run in the Graphile queue named
+by the run's ID, so its deliveries go one at a time across processes. `Config::max_lock_waiters`, `max_lock_concurrency` and
 `max_run_end_records` set the World rules' limits of those names, unset by
 default as in world-postgres.
 
@@ -434,6 +435,12 @@ optional have defaults a World overrides when its backend does better:
 `base_url` is the app's absolute public URL, which webhook URLs are made
 under; `workflow::worlds::normalize_base_url` checks one a World is
 configured with.
+
+A World's queue delivers a run's orchestrator messages one at a time, as
+Vercel Queues does under the run's concurrency key and the Local and
+Postgres Worlds do with a gate per run; step messages run beside them. The
+in-band fence refuses a second delivery's writes, but can't stop it from
+running again an inline step the first delivery still runs.
 
 ## World Remote
 
