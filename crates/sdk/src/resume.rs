@@ -49,6 +49,7 @@ const SPEC_VERSION_COMPRESSION: u32 = 5;
 
 /// The key a payload written into a run is encrypted with: sealed to the
 /// run's public key, or, for a run that publishes none, its own key.
+#[derive(Clone)]
 pub(crate) enum WriteKey {
     /// The run's payloads are not encrypted.
     None,

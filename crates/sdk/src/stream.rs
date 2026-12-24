@@ -420,13 +420,20 @@ impl StreamWriter {
     /// SDK reader receives the value itself. It waits while the buffer is
     /// full.
     pub async fn write_value<T: Serialize + ?Sized>(&self, value: &T) -> Result<(), Error> {
-        let text = crate::devalue::to_string(value)?;
+        self.write_encoded(&crate::devalue::to_string(value)?).await
+    }
+
+    /// Buffers a value already encoded as devalue text as one chunk.
+    pub(crate) async fn write_encoded(&self, text: &str) -> Result<(), Error> {
         // Stream frames are never compressed.
         let Payload(payload) =
-            wrap_compressed(&text, Compression::None, self.inner.key.encryption());
-        let mut frame = Vec::with_capacity(4 + payload.len());
-        frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        frame.extend_from_slice(&payload);
+            wrap_compressed(text, Compression::None, self.inner.key.encryption());
+        self.write_raw(frame(&payload)).await
+    }
+
+    /// Buffers `chunk` as one stored chunk, as it is, as a byte stream's
+    /// chunks are stored.
+    pub(crate) async fn write_raw(&self, chunk: Vec<u8>) -> Result<(), Error> {
         {
             let mut state = self.inner.state();
             if state.closed {
@@ -435,8 +442,8 @@ impl StreamWriter {
             if let Some(error) = &state.error {
                 return Err(Error::new(error.clone()));
             }
-            state.pending_bytes += frame.len();
-            state.pending.push_back((frame, SystemTime::now()));
+            state.pending_bytes += chunk.len();
+            state.pending.push_back((chunk, SystemTime::now()));
             if !state.storing {
                 state.storing = true;
                 tokio::spawn(store(self.inner.clone()));
@@ -466,6 +473,21 @@ impl StreamWriter {
     /// The stored name of the stream the writer writes.
     pub fn name(&self) -> &str {
         &self.inner.name
+    }
+
+    /// Stores what is buffered and gives up the writer without closing the
+    /// stream, as the Workflow SDK's server writable does when its source
+    /// fails: a store that fails is dropped, since the writer is failing.
+    pub(crate) async fn abort(&self) {
+        let _ = self.flush().await;
+        {
+            let mut state = self.inner.state();
+            if state.closed {
+                return;
+            }
+            state.closed = true;
+        }
+        let _ = timed(self.inner.session.lock().await.dispose()).await;
     }
 
     /// Has the writer close its stream, not only itself, when the step that
@@ -624,6 +646,14 @@ async fn timed(
                 "workflow: storing stream chunks timed out",
             ))
         })
+}
+
+/// Returns `bytes` behind its big-endian u32 length, as a stream frame.
+pub(crate) fn frame(bytes: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(4 + bytes.len());
+    frame.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    frame.extend_from_slice(bytes);
+    frame
 }
 
 /// Bytes that encode as a `Uint8Array`.

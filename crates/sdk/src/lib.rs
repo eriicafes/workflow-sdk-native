@@ -93,7 +93,9 @@
 //! between workflow code and steps as [`ReadableStream`] and
 //! [`WritableStream`] values: [`writable`] in workflow code names the run's
 //! stream for a step to write, and [`step::readable_stream`] makes a new
-//! stream a step returns for others to read.
+//! stream a step returns for others to read. A client passes a stream in a
+//! run's arguments with [`ReadableStream::from_stream`] or
+//! [`ReadableStream::from_byte_stream`], which the start pipes into the run.
 //!
 //! # Rate limits and locks
 //!
@@ -138,6 +140,7 @@ pub mod testing;
 pub mod worlds;
 
 mod api;
+mod argument_streams;
 mod builtin_steps;
 mod cancel;
 mod children;

@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use workflow::devalue::Uint8Array;
 use workflow::worlds::local::LocalWorld;
@@ -334,4 +335,206 @@ fn stream_handles_serialize_as_the_workflow_sdk_does() {
         workflow::devalue::from_str::<WritableStream>(r#"[["WritableStream",1],{"name":2},""]"#)
             .is_err()
     );
+}
+
+/// Sums the numbers of a stream passed in the run's arguments.
+#[step]
+async fn sum_numbers(numbers: ReadableStream<u32>) -> Result<u32, workflow::Error> {
+    Ok(numbers.reader()?.read_all().await?.into_iter().sum())
+}
+
+#[workflow]
+async fn sums_streamed(numbers: ReadableStream<u32>) -> Result<u32, workflow::Error> {
+    sum_numbers(numbers).await
+}
+
+/// Joins the chunks of a byte stream passed in the run's arguments.
+#[step]
+async fn join_bytes(body: ReadableStream<Uint8Array>) -> Result<String, workflow::Error> {
+    let parts = body.reader()?.read_all().await?;
+    let bytes: Vec<u8> = parts.into_iter().flat_map(|part| part.0).collect();
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[workflow]
+async fn joins_streamed(body: ReadableStream<Uint8Array>) -> Result<String, workflow::Error> {
+    join_bytes(body).await
+}
+
+/// Holds a stream passed in its arguments without reading it, until its
+/// release hook is resumed.
+#[workflow]
+async fn holds_streamed(numbers: ReadableStream<u32>) -> Result<String, workflow::Error> {
+    workflow::create_hook_with::<bool>(workflow::HookOptions {
+        token: Some(format!("release:{}", numbers.name().unwrap_or_default())),
+        ..Default::default()
+    })
+    .await?;
+    Ok(numbers.name().unwrap_or_default().to_owned())
+}
+
+/// A source that records whether it was read.
+fn watched(
+    values: Vec<u32>,
+) -> (
+    impl futures_util::Stream<Item = Result<u32, workflow::Error>>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let read = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = read.clone();
+    let mut values = values.into_iter();
+    let source = futures_util::stream::poll_fn(move |_| {
+        flag.store(true, Ordering::SeqCst);
+        std::task::Poll::Ready(values.next().map(Ok))
+    });
+    (source, read)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streams_pass_in_start_arguments() {
+    let (_world, client) = worker();
+    // The source is slow, so the run reads chunks as they are piped.
+    let source = futures_util::stream::iter(1..=5u32).then(|n| async move {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        Ok::<_, workflow::Error>(n)
+    });
+    let numbers = ReadableStream::from_stream(source);
+    let name = numbers.name().unwrap().to_owned();
+    assert!(name.starts_with("strm_"), "{name}");
+    let piped = numbers.clone();
+    let run = client.start(sums_streamed, numbers).await.unwrap();
+    assert_eq!(bounded(run.result()).await.unwrap(), 15);
+    bounded(piped.piped()).await.unwrap();
+    // The client reads the run's stream through the same handle.
+    let values = run.reader_of(&piped).unwrap().read_all().await.unwrap();
+    assert_eq!(values, [1, 2, 3, 4, 5]);
+    // Its source was piped, so it can't be passed to another start.
+    let again = client.start(sums_streamed, piped).await.err().unwrap();
+    assert!(again.to_string().contains("one start only"), "{again}");
+}
+
+/// Sums the numbers of each stream a stream passed in the run's arguments
+/// holds.
+#[step]
+async fn sum_nested(
+    groups: ReadableStream<ReadableStream<u32>>,
+) -> Result<Vec<u32>, workflow::Error> {
+    let mut sums = Vec::new();
+    for group in groups.reader()?.read_all().await? {
+        sums.push(group.reader()?.read_all().await?.into_iter().sum());
+    }
+    Ok(sums)
+}
+
+#[workflow]
+async fn sums_nested(
+    groups: ReadableStream<ReadableStream<u32>>,
+) -> Result<Vec<u32>, workflow::Error> {
+    sum_nested(groups).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streams_in_streamed_values_are_piped_too() {
+    let (_world, client) = worker();
+    let group = |values: Vec<u32>| {
+        ReadableStream::from_stream(futures_util::stream::iter(
+            values.into_iter().map(Ok::<_, workflow::Error>),
+        ))
+    };
+    let groups = futures_util::stream::iter([group(vec![1, 2]), group(vec![10, 20, 30])])
+        .map(Ok::<_, workflow::Error>);
+    let run = client
+        .start(sums_nested, ReadableStream::from_stream(groups))
+        .await
+        .unwrap();
+    assert_eq!(bounded(run.result()).await.unwrap(), [3, 60]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn byte_streams_pass_in_start_arguments() {
+    let (_world, client) = worker();
+    let chunks = [b"hello ".to_vec(), Vec::new(), b"world".to_vec()];
+    let body = ReadableStream::from_byte_stream(futures_util::stream::iter(
+        chunks.map(Ok::<_, std::io::Error>),
+    ));
+    assert!(body.is_bytes());
+    let run = client.start(joins_streamed, body).await.unwrap();
+    assert_eq!(bounded(run.result()).await.unwrap(), "hello world");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_hooked_start_leaves_its_source_unread() {
+    let (_world, client) = worker();
+    let (first, _) = watched(vec![1]);
+    let first = ReadableStream::from_stream(first);
+    let holder = client
+        .start(holds_streamed, first.clone())
+        .hook("streams:one")
+        .await
+        .unwrap();
+    bounded(first.piped()).await.unwrap();
+
+    let (source, read) = watched(vec![2]);
+    let refused = ReadableStream::from_stream(source);
+    let error = client
+        .start(sums_streamed, refused.clone())
+        .hook("streams:one")
+        .await
+        .err()
+        .expect("the token is held");
+    assert!(error.to_string().contains("already in use"), "{error}");
+    let not_piped = bounded(refused.piped()).await.unwrap_err();
+    assert!(not_piped.message().contains("not piped"), "{not_piped}");
+    assert!(!read.load(std::sync::atomic::Ordering::SeqCst));
+
+    let release = format!("release:{}", first.name().unwrap());
+    bounded(async {
+        while client.resume_hook(&release, &true).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        bounded(holder.result()).await.unwrap(),
+        first.name().unwrap()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_source_aborts_its_stream() {
+    let (world, client) = worker();
+    let source = futures_util::stream::iter([
+        Ok(1u32),
+        Ok(2),
+        Err(std::io::Error::other("the source broke")),
+        Ok(3),
+    ]);
+    let numbers = ReadableStream::from_stream(source);
+    let run = client.start(holds_streamed, numbers.clone()).await.unwrap();
+    let error = bounded(numbers.piped()).await.unwrap_err();
+    assert_eq!(error.message(), "the source broke");
+    // What was written before the error is stored, and the stream stays
+    // open, as the Workflow SDK aborts it.
+    let info = world
+        .streams()
+        .get_info(StreamRef {
+            run_id: RunId(run.id().to_owned()),
+            name: numbers.name().unwrap().to_owned(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(info.tail_index, 1);
+    assert!(!info.done);
+    let mut reader = run.reader_of(&numbers).unwrap();
+    assert_eq!(reader.next().await.unwrap(), Some(1));
+    assert_eq!(reader.next().await.unwrap(), Some(2));
+}
+
+#[test]
+fn streamed_handles_serialize_only_in_start_arguments() {
+    let numbers =
+        ReadableStream::from_stream(futures_util::stream::iter([Ok::<u32, workflow::Error>(1)]));
+    let error = workflow::devalue::to_string(&numbers).unwrap_err();
+    assert!(error.to_string().contains("start"), "{error}");
 }

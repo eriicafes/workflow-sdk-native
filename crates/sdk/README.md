@@ -177,6 +177,29 @@ async fn running_total(count: u32) -> Result<u32, workflow::Error> {
 }
 ```
 
+A client passes a stream in a run's arguments, as the SDK's `start` takes
+a `ReadableStream`: `ReadableStream::from_stream(source)` makes a handle of
+any `futures::Stream` of `Result`s of serializable values, and
+`ReadableStream::from_byte_stream(source)` one of bytes (`type: 'bytes'`,
+written `framed-v1` and read as `Uint8Array`s). The handle serializes as a
+new stream of the run, `strm_` and a ULID, which the workflow passes to a
+step to read. Once the start succeeds, and with a start hook only once its
+run is admitted, the source is piped into that stream in the background,
+as the SDK's `start` pipes it: values are sealed to the run's public key,
+as `run.writer()` seals them, and the stream is closed when the source
+ends. A refused start never reads its source. A source error, or a write
+that fails, aborts the stream, leaving it open with what was written, and
+logs a warning; `handle.piped()` on a clone of the handle waits for the
+pipe and returns how it ended. A handle is passed to one start only, from
+outside workflow code: serializing it anywhere else fails.
+
+```rust
+let lines = futures::stream::iter(["a", "b"].map(|line| Ok::<_, std::io::Error>(line.to_owned())));
+let lines = ReadableStream::from_stream(lines);
+let run = workflow::start(count_lines, lines.clone()).await?;
+lines.piped().await?; // the source was written and the stream closed
+```
+
 Steps stay regular functions: called outside a workflow they run their
 body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`.

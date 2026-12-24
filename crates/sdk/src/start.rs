@@ -19,12 +19,14 @@ use workflow_native_core::protocol::world::{
 };
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
+use crate::argument_streams::ArgumentStreams;
 use crate::children::{Lineage, PARENT_RUN_ID_ATTRIBUTE, ROOT_RUN_ID_ATTRIBUTE};
 use crate::client::{
     Client, Run, default_client, queue_namespace, queue_prefix, queue_prefix_for, world_failure,
     wrap_compressed,
 };
 use crate::registry::Workflow;
+use crate::resume::WriteKey;
 use crate::runtime::now;
 use crate::worlds::{BoxFuture, World, world_error};
 use crate::{Error, executor};
@@ -164,8 +166,12 @@ impl<W: Workflow> Start<W> {
             return Ok(client.run(run_id.0).with_parent(parent));
         }
         let client = self.client?;
-        let text = W::encode_args(&self.args)?;
-        let run_id = client.start_text(W::NAME, text, self.options).await?;
+        // The handles of sources in the arguments claim them, for the
+        // start to pipe once its run is started.
+        let (text, streams) = crate::argument_streams::collect(|| W::encode_args(&self.args));
+        let run_id = client
+            .start_text(W::NAME, text?, self.options, streams)
+            .await?;
         Ok(client.run(run_id.0))
     }
 }
@@ -402,13 +408,18 @@ impl Client {
     /// text, as the Workflow SDK's `start` does: it creates the run and
     /// queues its first delivery, which creates the run itself when the
     /// creation does not land.
+    ///
+    /// Once the run is started, and admitted when it has a start hook, the
+    /// sources of `streams` are piped into its streams in the background.
     async fn start_text(
         &self,
         name: &str,
         text: String,
         options: StartOptions,
+        streams: ArgumentStreams,
     ) -> Result<RunId, Error> {
-        self.start_text_with(name, text, options, None).await
+        self.start_text_with(name, text, options, None, streams)
+            .await
     }
 
     /// Starts a child run of the workflow `name` for the step of `lineage`.
@@ -419,8 +430,14 @@ impl Client {
         options: StartOptions,
         lineage: Lineage,
     ) -> Result<RunId, Error> {
-        self.start_text_with(name, text, options, Some(lineage))
-            .await
+        self.start_text_with(
+            name,
+            text,
+            options,
+            Some(lineage),
+            ArgumentStreams::default(),
+        )
+        .await
     }
 
     async fn start_text_with(
@@ -429,9 +446,13 @@ impl Client {
         text: String,
         options: StartOptions,
         lineage: Option<Lineage>,
+        streams: ArgumentStreams,
     ) -> Result<RunId, Error> {
-        crate::telemetry::workflow_start(name, self.start_traced(name, text, options, lineage))
-            .await
+        crate::telemetry::workflow_start(
+            name,
+            self.start_traced(name, text, options, lineage, streams),
+        )
+        .await
     }
 
     /// Starts a run, in the start's `workflow.start` span.
@@ -441,6 +462,7 @@ impl Client {
         text: String,
         options: StartOptions,
         lineage: Option<Lineage>,
+        streams: ArgumentStreams,
     ) -> Result<RunId, Error> {
         let hook = options.hook.map(StartHook::settle).transpose()?;
         if hook.is_some() && self.world.capabilities().atomic_start_hook.is_none() {
@@ -594,6 +616,10 @@ impl Client {
                 let error = world_failure(error);
                 if decided { error.into_fatal() } else { error }
             })?;
+        // Stream frames written from outside the run are sealed to its
+        // public key, as `Run::writer` seals them.
+        let key = keys.map_or(WriteKey::None, |keys| WriteKey::Sealed(keys.public_key()));
+        streams.spawn(&self.world, &run_id, &key);
         Ok(run_id)
     }
 
@@ -931,7 +957,12 @@ mod tests {
         let world = Flaky::new(2, 1);
         let client = Client::new(world.clone());
         let run_id = client
-            .start_text("workflow//t//f", "[]".into(), options("tok_a"))
+            .start_text(
+                "workflow//t//f",
+                "[]".into(),
+                options("tok_a"),
+                Default::default(),
+            )
             .await
             .unwrap();
         let run = world
@@ -949,7 +980,12 @@ mod tests {
     #[tokio::test]
     async fn a_start_that_cannot_confirm_admission_names_the_stage() {
         let error = Client::new(Flaky::new(0, 10))
-            .start_text("workflow//t//f", "[]".into(), options("tok_b"))
+            .start_text(
+                "workflow//t//f",
+                "[]".into(),
+                options("tok_b"),
+                Default::default(),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.name(), "WorkflowStartError");
@@ -960,7 +996,12 @@ mod tests {
         );
 
         let error = Client::new(Flaky::new(1, 10))
-            .start_text("workflow//t//f", "[]".into(), options("tok_c"))
+            .start_text(
+                "workflow//t//f",
+                "[]".into(),
+                options("tok_c"),
+                Default::default(),
+            )
             .await
             .unwrap_err();
         assert!(

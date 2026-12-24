@@ -14,6 +14,7 @@ use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{RunsGetInput, WorldError};
 
+use crate::argument_streams::Pipe;
 use crate::client::{Client, Run, world_failure};
 use crate::devalue::{Uint8Array, Value};
 use crate::stream::{Marker, StreamWriter, open_writer, reduced, step_scope, user_stream_name};
@@ -699,6 +700,8 @@ pub struct ReadableStream<T = Value> {
     start_index: Option<i64>,
     framing: Option<String>,
     body_init: Option<Value>,
+    /// The source a start pipes into the stream, for a handle made of one.
+    pipe: Option<Arc<Pipe>>,
     _value: Marker<T>,
 }
 
@@ -711,8 +714,28 @@ impl<T> ReadableStream<T> {
             start_index: None,
             framing: None,
             body_init: None,
+            pipe: None,
             _value: Marker::default(),
         }
+    }
+
+    /// A handle of a new stream that a start pipes `pipe`'s source into: a
+    /// byte stream framed as `framing`, or an object stream without one.
+    pub(crate) fn piped_from(framing: Option<&str>, pipe: Arc<Pipe>) -> Self {
+        ReadableStream {
+            name: Some(format!("strm_{}", crate::client::ulid())),
+            kind: framing.map(|_| "bytes".to_owned()),
+            start_index: None,
+            framing: framing.map(str::to_owned),
+            body_init: None,
+            pipe: Some(pipe),
+            _value: Marker::default(),
+        }
+    }
+
+    /// The source a start pipes into the stream, for a handle made of one.
+    pub(crate) fn pipe(&self) -> Option<&Arc<Pipe>> {
+        self.pipe.as_ref()
     }
 
     /// The stream's stored name, or `None` for a body held in the handle.
@@ -734,6 +757,7 @@ impl<T> ReadableStream<T> {
             start_index: self.start_index,
             framing: self.framing,
             body_init: self.body_init,
+            pipe: self.pipe,
             _value: Marker::default(),
         }
     }
@@ -818,6 +842,7 @@ impl<T> Clone for ReadableStream<T> {
             start_index: self.start_index,
             framing: self.framing.clone(),
             body_init: self.body_init.clone(),
+            pipe: self.pipe.clone(),
             _value: Marker::default(),
         }
     }
@@ -831,6 +856,7 @@ impl<T> std::fmt::Debug for ReadableStream<T> {
             .field("start_index", &self.start_index)
             .field("framing", &self.framing)
             .field("body_init", &self.body_init)
+            .field("piped", &self.pipe.is_some())
             .finish()
     }
 }
@@ -863,6 +889,9 @@ struct ReadableWire {
 
 impl<T> Serialize for ReadableStream<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let (Some(pipe), Some(name)) = (&self.pipe, &self.name) {
+            crate::argument_streams::claim(name, pipe).map_err(serde::ser::Error::custom)?;
+        }
         let wire = ReadableWire {
             name: self.name.clone(),
             kind: self.kind.clone(),
@@ -888,6 +917,7 @@ impl<'de, T> Deserialize<'de> for ReadableStream<T> {
             start_index: wire.start_index,
             framing: wire.framing,
             body_init: wire.body_init,
+            pipe: None,
             _value: Marker::default(),
         })
     }

@@ -386,6 +386,45 @@ async fn stream_writers_outside_a_run_seal_their_frames() {
     );
 }
 
+/// Returns the name of a stream passed in its arguments, without reading it.
+#[workflow]
+async fn names_stream(notes: workflow::ReadableStream<String>) -> String {
+    notes.name().unwrap_or_default().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streams_in_start_arguments_are_sealed_to_the_run() {
+    let fake = Fake::start().await;
+    let source = futures_util::stream::iter(
+        ["first", "second"].map(|note| Ok::<_, workflow::Error>(note.to_owned())),
+    );
+    let notes = workflow::ReadableStream::from_stream(source);
+    let run = fake
+        .client
+        .start(names_stream, notes.clone())
+        .await
+        .unwrap();
+    timeout(notes.piped()).await.unwrap();
+    let name = notes.name().unwrap();
+    assert_eq!(timeout(run.result()).await.unwrap(), name);
+    // The frames are sealed to the run's public key, and the stream closed.
+    let stream = fake.stream(run.id(), name).expect("the stream is stored");
+    assert!(stream.closed);
+    assert_eq!(stream.chunks.len(), 2);
+    for chunk in &stream.chunks {
+        assert_eq!(&chunk[4..8], b"encp");
+    }
+    fake.settle().await;
+    // The fake serves no stream sockets, so the pipe wrote over HTTP.
+    let problems = lock(&fake.state.problems);
+    assert!(
+        problems
+            .iter()
+            .all(|problem| problem.starts_with("unexpected GET /api/websockets/")),
+        "{problems:#?}"
+    );
+}
+
 /// A run's whole wait, bounded.
 async fn timeout<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(30), future)
