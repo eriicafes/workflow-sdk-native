@@ -3,6 +3,13 @@
 /**
  * Workflow code for the SDK to run: jobs to apply, in order, before running
  * the workflow until it can make no more progress.
+ *
+ * The SDK holds one workflow per delivery between activations, parked where
+ * it last yielded. An activation whose first job is [`Job::StartWorkflow`]
+ * replays the run from its start: the SDK discards the workflow it holds
+ * and calls the workflow function again. Every other activation holds only
+ * the jobs that came since the last one, which the SDK applies to the
+ * workflow it holds.
  */
 export type Activation = {
   /**
@@ -11,10 +18,6 @@ export type Activation = {
    * concurrent awaits resolve in the order the log recorded them.
    */
   jobs: Job[];
-  /**
-   * The run.
-   */
-  run: RunInfo;
 };
 
 /**
@@ -2212,6 +2215,10 @@ export type Job = {
    * The workflow's argument list.
    */
   input: EncodedValue;
+  /**
+   * The run.
+   */
+  run: RunInfo;
   type: "startWorkflow";
 } | {
   /**

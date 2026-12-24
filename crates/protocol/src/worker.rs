@@ -23,9 +23,11 @@
 //! loop {
 //!     match next() {
 //!         Effects(calls)  => make each World call, answer EffectCompleted for each
-//!         Activate(act)   => SDK applies the jobs and runs workflow code until it
-//!                            can make no progress, sending Commands as it goes,
-//!                            each answered at once by a CommandReply, then
+//!         Activate(act)   => SDK applies the jobs to the workflow it holds, or to
+//!                            a new one when the first job is StartWorkflow,
+//!                            and runs workflow code until it can make no
+//!                            progress, sending Commands as it goes, each
+//!                            answered at once by a CommandReply, then
 //!                            answer Yield
 //!         AwaitSteps(new) => SDK starts each new step function alongside those
 //!                            already running, then answers StepsCompleted
@@ -189,7 +191,8 @@ pub enum Next {
         /// The calls.
         effects: Vec<Effect>,
     },
-    /// Workflow code to run. The host answers with [`HostInput::Yield`].
+    /// Workflow code to run. The host answers with [`HostInput::Yield`],
+    /// and keeps the workflow for the delivery's next activation.
     Activate(Activation),
     /// Step functions to run. The host starts each step in `start`
     /// alongside the steps it already runs for the machine, then waits until
@@ -316,12 +319,17 @@ pub enum HostInput {
 
 /// Workflow code for the SDK to run: jobs to apply, in order, before running
 /// the workflow until it can make no more progress.
+///
+/// The SDK holds one workflow per delivery between activations, parked where
+/// it last yielded. An activation whose first job is [`Job::StartWorkflow`]
+/// replays the run from its start: the SDK discards the workflow it holds
+/// and calls the workflow function again. Every other activation holds only
+/// the jobs that came since the last one, which the SDK applies to the
+/// workflow it holds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Activation {
-    /// The run.
-    pub run: RunInfo,
     /// The jobs, in event-log order. The SDK applies each in turn and lets
     /// the workflow code it unblocks run before applying the next, so
     /// concurrent awaits resolve in the order the log recorded them.
@@ -358,13 +366,18 @@ pub struct RunInfo {
     rename_all_fields = "camelCase"
 )]
 pub enum Job {
-    /// Start the workflow function from the beginning. Every activation that
-    /// replays a run starts with it.
+    /// Discard the workflow the SDK holds for this delivery, if any, and
+    /// call the workflow function from its start: the replay of the run
+    /// from its log. The first activation of a delivery starts with it, and
+    /// so does an activation after the core found the workflow it holds
+    /// out of step with the log; no other job is ever first.
     StartWorkflow {
         /// The replay clock: the run's creation time.
         at: Timestamp,
         /// The workflow's argument list.
         input: EncodedValue,
+        /// The run.
+        run: RunInfo,
     },
     /// A step finished.
     ResolveStep {
@@ -724,7 +737,8 @@ pub enum CommandReply {
     rename_all_fields = "camelCase"
 )]
 pub enum WorkflowYield {
-    /// It waits on jobs it has not received.
+    /// It waits on jobs it has not received. The SDK keeps it, parked, for
+    /// the delivery's next activation.
     Blocked,
     /// It returned.
     Completed {

@@ -156,18 +156,18 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
           {
             "type": "startWorkflow",
             "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
+            "input": "W1sxXSwxMDBd",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+            }
           }
         ]
       }
@@ -420,47 +420,6 @@
             "ok": {
               "queued": {}
             }
-          }
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
-        "jobs": [
-          {
-            "type": "startWorkflow",
-            "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
-          }
-        ]
-      }
-    },
-    {
-      "command": {
-        "type": "scheduleStep",
-        "name": "charge",
-        "input": "W1s3XV0="
-      },
-      "reply": {
-        "type": "stepScheduled",
-        "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C"
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "yield",
-          "result": {
-            "type": "blocked"
           }
         }
       }

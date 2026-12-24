@@ -31,7 +31,8 @@ loop:
                            result = world.call(effect.call)
                            machine.send(EffectCompleted{id, result})
     Activate(act)     -> sdk.activate(act)             // may call machine.command(..)
-                         machine.send(Yield{result})
+                         machine.send(Yield{result})   // a blocked workflow stays
+                                                       // with the SDK, parked
     AwaitSteps{start, until}
                       -> start each step in `start` beside the steps
                          already running; wait until at least one returns
@@ -102,9 +103,18 @@ functions from a module with no imports. One session holds one delivery:
 An activation holds jobs in event-log order. The SDK applies them one at a
 time: after each job it lets the workflow code that job unblocks run until it
 blocks again, then applies the next job. That way concurrent awaits (`all`,
-`race`, select) resolve in the order the log recorded, in every language. The
-first job of every activation is `StartWorkflow`: each delivery replays the
-workflow from its start.
+`race`, select) resolve in the order the log recorded, in every language.
+
+The SDK holds one workflow per delivery. An activation whose first job is
+`StartWorkflow{at, input, run}` discards the workflow the SDK holds, if any,
+and calls the workflow function from its start: the replay of the run from
+its log, with every job the log holds after it. The first activation of a
+delivery starts that way. Any other activation holds only the jobs the log
+gained since the last one, and the SDK applies them to the workflow it holds,
+which carries on where it blocked: its earlier commands are not sent again.
+A workflow that yields `Blocked` stays with the SDK, parked, until the next
+activation or the delivery's end, which discards it. `StartWorkflow` is never
+anything but the first job.
 
 Every job carries `at`, the replay clock. Workflow code that reads the time
 sees the `at` of the last job applied, starting at the time in the run's ID,
@@ -159,7 +169,9 @@ When the SDK can make no more progress, it yields:
 - `Stopped`: the SDK stopped after a `Diverged` reply.
 
 Within one delivery the core may activate the workflow again with more jobs:
-for example, after it runs a step inline.
+for example, after it runs a step inline. When what the log gained gives the
+workflow no job, the core goes on as if it yielded `Blocked` again, without
+activating it.
 
 ### Replay and divergence
 
@@ -187,6 +199,35 @@ does, the core then replays again within the delivery, from a fresh read of
 the run and its log. When the replay after 3 such recoveries diverges too,
 it fails the run with `errorCode` `CORRUPTED_EVENT_LOG`: a
 `CorruptedEventLogError` whose cause is the last `ReplayDivergenceError`.
+
+The core sends a workflow the SDK holds only the jobs it has not taken, as
+the Workflow SDK keeps its VM session between the passes of a delivery. The
+workflow the SDK holds is a function of the jobs it took, in order, and of
+the replies to its commands, which the core checked against the log as it
+sent them. Before an activation carries on with it, the core checks that a
+replay from the start would reach the same workflow:
+
+- the events whose jobs the workflow took are the first of the log's jobs,
+  in consumption order;
+- no event the log gained since the workflow last took jobs is the
+  declaration of an operation the workflow reached, other than one the
+  delivery wrote itself;
+- each event the log gained for an operation the workflow reached passes
+  the check the workflow's command made of the log: a hook's events, up to
+  its disposal, are hook events of its token; a `wait_completed` names its
+  wait's `resumeAt`; a `lock_acquired` carries its fencing token and lease;
+  a `lock_released` names the fencing token of the slot it releases.
+
+When any of these fails, the log was read again after a write the World
+reported incompletely (`hasMore`) or an attribute write the World already
+held, or a divergence or a run's end discarded the workflow, the next
+activation starts with `StartWorkflow` and replays the run from its start.
+The checks make an activation that carries on equal to the replay that
+would start over: the jobs are the same, in the same order, so a
+deterministic workflow sends the same commands, and each new command is
+checked against the log as it is sent. A workflow that is not deterministic
+within one delivery is caught at the next delivery's replay, as it is in
+the Workflow SDK.
 
 An SDK must make its workflow code reach the same commands in the same order
 on every replay:
@@ -258,10 +299,15 @@ writer.
    and lock calls (see Rate limits and locks).
    Before the replay, fail a run whose log holds as many events as its
    ceiling.
-7. Activate the workflow: `StartWorkflow` with the run's input, then a
-   `ResolveStep` for each `step_completed` and `step_failed`, a
-   `FireWait` for each `wait_completed`, and the hook jobs (see Hooks), in
-   log order. The activation's run carries the run's start, which workflow
+7. Activate the workflow with the jobs of the log: a `ResolveStep` for
+   each `step_completed` and `step_failed`, a `FireWait` for each
+   `wait_completed`, and the hook jobs (see Hooks), in log order. The
+   delivery's first activation, and one after the workflow the SDK holds
+   fell out of step with the log (see Replay and divergence), starts with
+   `StartWorkflow` and the run's input and holds every job; any other holds
+   only the jobs the workflow has not taken, and when there are none the
+   delivery goes on to step 8 without activating it. `StartWorkflow`'s run
+   carries the run's start, which workflow
    code reads as `workflowStartedAt`: the run's `startedAt`, else its
    `run_started`'s time, else the delivery's `now`; and its `rootRunId`, as
    step messages carry it (see Step messages). Inline steps get the same.
@@ -272,11 +318,12 @@ writer.
    event of a rate limit or lock call.
 8. When it yields `Blocked`:
    1. Record the hooks (see Hooks). When a new hook's token was taken, or
-      a creation the workflow awaits landed, go back to step 6 and replay
-      again, so the workflow sees it; when the World already held an
+      a creation the workflow awaits landed, go back to step 6 and activate
+      the workflow again, so it sees it, keeping the steps and waits it
+      declared to record once it yields again; when the World already held an
       awaited creation, read the run again from step 1 first. Then record
       the pass's rate limit and lock calls (see Rate limits and locks); when
-      the World settled one at once, go back to step 6.
+      the World settled one at once, go back to step 6 the same way.
    2. Append the new steps' `step_created`, or an inline step's first
       `step_started`, then the new waits' `wait_created`, in-band, in
       batches of at most 64 events and 512 KiB (counting 1 KiB for each
@@ -289,10 +336,10 @@ writer.
       step without retries. Steps owed a message again are queued with them
       (see Step messages).
    4. Run the inline steps (see Inline steps), one attempt at a time,
-      replaying from step 6 after each result is written.
+      activating the workflow from step 6 after each result is written.
    5. When a wait is due by now, such as one created already due, or a
       write reported another writer's event (see below), go back to step
-      6 and replay again. Otherwise arm the timers the delivery owns and
+      6 and activate the workflow again. Otherwise arm the timers the delivery owns and
       end with `Ack`.
 9. When it yields `Completed` or `Failed`, append `run_completed` or
    `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
@@ -986,13 +1033,16 @@ batches, and the queue's concurrency.
 - **SDK**:
   - workflow and step registration;
   - value conversion to and from devalue text;
-  - the executor that applies jobs and sends commands;
+  - the executor that holds the delivery's workflow, applies jobs to it and
+    sends commands, and discards it on `StartWorkflow` and at the
+    delivery's end;
   - the user-facing API.
 
 The Rust SDK (`crates/sdk`) is a binding that links the core as a crate: its
 host loop is `runtime.rs`, which runs step functions on tokio, and its
-executor is `executor.rs`, which polls workflow code on the delivery's
-thread and lets it reach the replay through a thread-local while it does.
+executor is `executor.rs`, which holds the delivery's workflow on a thread
+of its own between activations, polls it there, and lets it reach the replay
+through a thread-local while it does.
 Go and JavaScript reach the core through the wasm module.
 
 ## Telemetry
@@ -1003,7 +1053,8 @@ every language read alike:
 
 - a span `workflow.execute <workflow>` per delivery, with `workflow.name`
   and the queue message's `messaging.*` attributes;
-- a span `workflow.run <workflow>` per replay of the workflow, with
+- a span `workflow.run <workflow>` per workflow the SDK holds, from the
+  activation that starts it until it is discarded, with
   `workflow.run.id`, `workflow.run.status` and `workflow.events.count`;
 - a span `step.execute <step>` per step attempt, with `step.name`,
   `step.id`, `step.attempt`, `workflow.run.id` and the outcome's

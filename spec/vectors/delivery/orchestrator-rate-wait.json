@@ -158,18 +158,18 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
           {
             "type": "startWorkflow",
             "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
+            "input": "W1sxXSwxMDBd",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+            }
           }
         ]
       }
@@ -381,38 +381,13 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
-          {
-            "type": "startWorkflow",
-            "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
-          },
           {
             "type": "rateAcquired",
             "at": 1742984117091,
             "rateId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C"
           }
         ]
-      }
-    },
-    {
-      "command": {
-        "type": "rateLimit",
-        "key": "api",
-        "limit": 5,
-        "periodMs": 60000,
-        "expiresAt": 1742987715076
-      },
-      "reply": {
-        "type": "rateScheduled",
-        "rateId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C"
       }
     },
     {

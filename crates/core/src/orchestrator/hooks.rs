@@ -17,16 +17,15 @@ use super::{
     validation_failure,
 };
 use crate::delivery::{Action, call_failed, delivery_prefix, retry, run_queue_input};
-use crate::envelope;
 use crate::protocol::entities::HookForceClaim;
 use crate::protocol::event::{
-    Event, EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
+    EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
 };
 use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::payload::EncodedValue;
 use crate::protocol::queue::{QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{CommandReply, DeliveryOutcome, Job};
+use crate::protocol::worker::{CommandReply, DeliveryOutcome};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 use crate::seed::ulid_time;
 
@@ -234,66 +233,6 @@ impl OrchestratorDelivery {
         Ok(CommandReply::Ok)
     }
 
-    /// Returns the job a hook event of the log activates, if any: its
-    /// creation, a payload, a conflict, or the loss of the token to a forced
-    /// claim. `disposed` holds the hooks whose disposal the replay passed,
-    /// which receive nothing after it, and `resumes` the resumes it
-    /// delivered.
-    pub(super) fn hook_job(
-        &self,
-        event: &Event,
-        disposed: &mut HashSet<String>,
-        resumes: &mut HashSet<(String, String)>,
-    ) -> Result<Option<Job>, Action> {
-        let hook_id = HookId(event.correlation_id.clone());
-        if disposed.contains(&hook_id.0) {
-            return Ok(None);
-        }
-        Ok(match &event.kind {
-            EventKind::HookReceived(data) => {
-                if let Some(resume) = &event.resume_id
-                    && !resumes.insert((hook_id.0.clone(), resume.clone()))
-                {
-                    return Ok(None);
-                }
-                let payload = match &data.payload {
-                    Some(payload) => match envelope::open(&payload.0, self.keys.as_ref()) {
-                        Ok(text) => EncodedValue::from(text),
-                        Err(error) => {
-                            return Err(retry(format!("hook {}'s payload: {error}", hook_id.0)));
-                        }
-                    },
-                    None => EncodedValue::from(&b"[-1]"[..]),
-                };
-                Some(Job::HookReceived {
-                    at: event.created_at,
-                    hook_id,
-                    payload,
-                })
-            }
-            EventKind::HookCreated(_) => Some(Job::HookCreated {
-                at: event.created_at,
-                hook_id,
-            }),
-            EventKind::HookConflict(data) => Some(Job::HookConflict {
-                at: event.created_at,
-                hook_id,
-                conflicting_run_id: data.conflicting_run_id.clone(),
-            }),
-            EventKind::HookDisposed(data) => {
-                disposed.insert(hook_id.0.clone());
-                data.as_ref()
-                    .and_then(|data| data.force_claimed_by.clone())
-                    .map(|claimed_by| Job::HookClaimed {
-                        at: event.created_at,
-                        hook_id,
-                        claimed_by,
-                    })
-            }
-            _ => None,
-        })
-    }
-
     /// Reports whether the pass has hook events to write.
     pub(super) fn has_hook_writes(pass: &Pass) -> bool {
         pass.hooks
@@ -376,22 +315,33 @@ impl OrchestratorDelivery {
             }
         }
         let HookWrites {
-            pass,
+            mut pass,
             conflicted,
             awaited_created,
             reload,
             end,
             ..
         } = writes;
-        match end {
-            Some(end) => self.record_unawaited(now, *pass, *end),
-            // The workflow sees the conflict, or the creation it waits on,
-            // in a replay of this delivery, after a read of a log the World
-            // already held the creation in.
-            None if reload => self.read_run(),
-            None if conflicted || awaited_created => self.begin_pass(now),
-            None => self.declare_calls(now, *pass),
+        if let Some(end) = end {
+            return self.record_unawaited(now, *pass, *end);
         }
+        // The hooks' writes are made; the pass's other declarations wait.
+        for hook in &mut pass.hooks {
+            hook.create = None;
+            hook.dispose = false;
+            hook.awaited = false;
+        }
+        if reload || conflicted || awaited_created {
+            self.pass = Some(*pass);
+            // The workflow sees the conflict, or the creation it waits on,
+            // in this delivery, after a read of a log the World already
+            // held the creation in.
+            if reload {
+                return self.read_run();
+            }
+            return self.begin_pass(now);
+        }
+        self.declare_calls(now, *pass)
     }
 
     /// Appends the `hook_received` of a resume carried on the message, as

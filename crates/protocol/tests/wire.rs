@@ -335,11 +335,11 @@ fn worker_messages_round_trip() {
         limits: Default::default(),
     });
     round_trip(&Next::Activate(Activation {
-        run: run.clone(),
         jobs: vec![
             Job::StartWorkflow {
                 at: Timestamp(10),
                 input: EncodedValue::from(b"[]".to_vec()),
+                run: run.clone(),
             },
             Job::ResolveStep {
                 at: Timestamp(15),

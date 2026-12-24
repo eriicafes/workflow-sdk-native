@@ -6,9 +6,14 @@ import "github.com/fxamacker/cbor/v2"
 
 // Activation is workflow code for the SDK to run: jobs to apply, in order, before running
 // the workflow until it can make no more progress.
+//
+// The SDK holds one workflow per delivery between activations, parked where
+// it last yielded. An activation whose first job is Job::StartWorkflow
+// replays the run from its start: the SDK discards the workflow it holds
+// and calls the workflow function again. Every other activation holds only
+// the jobs that came since the last one, which the SDK applies to the
+// workflow it holds.
 type Activation struct {
-	// The run.
-	Run RunInfo `cbor:"run"`
 	// The jobs, in event-log order. The SDK applies each in turn and lets
 	// the workflow code it unblocks run before applying the next, so
 	// concurrent awaits resolve in the order the log recorded them.
@@ -2120,8 +2125,11 @@ const (
 // clock: workflow code that reads the time after the job sees `at`, so every
 // replay reads the same times.
 type Job struct {
-	// Start the workflow function from the beginning. Every activation that
-	// replays a run starts with it.
+	// Discard the workflow the SDK holds for this delivery, if any, and
+	// call the workflow function from its start: the replay of the run
+	// from its log. The first activation of a delivery starts with it, and
+	// so does an activation after the core found the workflow it holds
+	// out of step with the log; no other job is ever first.
 	StartWorkflow *JobStartWorkflow `cbor:"-"`
 	// A step finished.
 	ResolveStep *JobResolveStep `cbor:"-"`
@@ -2294,6 +2302,8 @@ type JobStartWorkflow struct {
 	At Timestamp `cbor:"at"`
 	// The workflow's argument list.
 	Input EncodedValue `cbor:"input"`
+	// The run.
+	Run RunInfo `cbor:"run"`
 }
 
 type JobResolveStep struct {
@@ -2702,7 +2712,8 @@ type Next struct {
 	// World calls to make. They are independent: the host may make them
 	// concurrently, and answers each with HostInput::EffectCompleted.
 	Effects *NextEffects `cbor:"-"`
-	// Workflow code to run. The host answers with HostInput::Yield.
+	// Workflow code to run. The host answers with HostInput::Yield,
+	// and keeps the workflow for the delivery's next activation.
 	Activate *Activation `cbor:"-"`
 	// Step functions to run. The host starts each step in `start`
 	// alongside the steps it already runs for the machine, then waits until
@@ -5004,7 +5015,8 @@ type WorkflowInvokePayload struct {
 
 // WorkflowYield is where the workflow stopped.
 type WorkflowYield struct {
-	// It waits on jobs it has not received.
+	// It waits on jobs it has not received. The SDK keeps it, parked, for
+	// the delivery's next activation.
 	Blocked *WorkflowYieldBlocked `cbor:"-"`
 	// It returned.
 	Completed *WorkflowYieldCompleted `cbor:"-"`
@@ -5366,7 +5378,6 @@ func (u *WorldResult) UnmarshalCBOR(data []byte) error {
 // FieldKinds names, per type, the fields that carry bytes, times or
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
-	"Activation":                                   {"run": "object:RunInfo"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
 	"AnalyticsAttributesListInput":                 {"endTime": "time", "pagination": "object:Pagination", "startTime": "time"},
@@ -5451,7 +5462,7 @@ var FieldKinds = map[string]map[string]string{
 	"JobRateAcquired":                              {"at": "time"},
 	"JobRateFailed":                                {"acquireAt": "time", "at": "time"},
 	"JobResolveStep":                               {"at": "time"},
-	"JobStartWorkflow":                             {"at": "time", "input": "bytes"},
+	"JobStartWorkflow":                             {"at": "time", "input": "bytes", "run": "object:RunInfo"},
 	"LockAcquiredData":                             {"heldAt": "time", "leaseExpiresAt": "time"},
 	"LockCallRecord":                               {"closed": "object:LockCallClosed"},
 	"LockCreatedData":                              {"retryAt": "time"},
