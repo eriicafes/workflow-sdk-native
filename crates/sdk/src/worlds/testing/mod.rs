@@ -1,12 +1,13 @@
 //! Helpers for testing workflows end to end, in process, as the Workflow
-//! SDK's `@workflow/vitest` and go-workflow's tests on its Local World do.
+//! SDK's `@workflow/vitest` and go-workflow's `testingworld` do, and the
+//! World conformance suite a World's own tests run.
 //!
 //! A [`TestWorld`] is a Local World in a temporary directory with a
 //! [`Client`] of it, which executes every delivery in the test's process.
 //! Start a run on it and await its result as in production:
 //!
 //! ```ignore
-//! let world = workflow::testing::TestWorld::new();
+//! let world = workflow::worlds::testing::TestWorld::new();
 //! let run = world.start(place_order, ("order_1".into(), 100)).await?;
 //! assert_eq!(run.result().await?, "charged");
 //! ```
@@ -39,6 +40,53 @@
 //! it waits a paused clock advances in 100 ms steps: sleep the test past a
 //! long sleep before waiting on the run, as go-workflow's guide says of its
 //! fake clock.
+//!
+//! # World conformance
+//!
+//! [`world_vectors`] plays the World vectors of `spec/vectors/world` and
+//! `spec/vectors/world-local` against a [`World`] through its namespaces,
+//! as go-workflow's `testingworld.WorldVectors` plays them. A World crate
+//! runs it from its own tests:
+//!
+//! ```ignore
+//! use workflow::worlds::testing::{Divergences, Vectors, world_vectors};
+//!
+//! #[tokio::test]
+//! async fn my_world_conforms() {
+//!     let Some(vectors) = Vectors::locate().unwrap() else {
+//!         eprintln!("no World vectors: set WORLD_VECTORS to a checkout's spec/vectors");
+//!         return;
+//!     };
+//!     world_vectors(&vectors, &Divergences::new(), |clock| async move {
+//!         MyWorld::open_with_clock(clock).await
+//!     })
+//!     .await
+//!     .unwrap();
+//! }
+//! ```
+//!
+//! Each vector is a script of World calls, each made at the time its entry
+//! names, with the answer the reference World gave. Each vector gets a new
+//! World from the caller's factory, with a [`Clock`](crate::worlds::Clock)
+//! that reads each call's time, which the World decides its calls by. The
+//! World is closed after its vector.
+//!
+//! A World passes a call when its answer holds what the vector's does,
+//! where a field one leaves out equals the other's default (`null`,
+//! `false`, empty), leaving out what each World writes its own way: error
+//! messages, page cursors, `maxEvents`, `allocated`, a `hook_received`'s
+//! `resumeId` and the `lockTick` a World that runs lock ticks names. Wait
+//! IDs are compared as the reference writes them, `{runId}:{correlationId}`.
+//! A call that pages with a cursor of the vector's pages with the World's
+//! cursor from the same answer.
+//!
+//! A vector stops at its first call that differs, which fails it, or that
+//! [`Divergences`] lists, which fails it only when the World answers that
+//! call as the vector does.
+
+mod vectors;
+
+pub use vectors::{Divergences, Failures, VECTORS_ENV, Vectors, world_vectors};
 
 use std::collections::HashSet;
 use std::ops::Deref;
@@ -205,7 +253,7 @@ impl WaitForHookOptions {
 /// wake that sleep:
 ///
 /// ```ignore
-/// let sleep = workflow::testing::wait_for_sleep(&run).await?;
+/// let sleep = workflow::worlds::testing::wait_for_sleep(&run).await?;
 /// run.wake_up_with(StopSleepOptions { correlation_ids: vec![sleep], ..Default::default() }).await?;
 /// ```
 ///
@@ -250,7 +298,7 @@ pub async fn wait_for_sleep_with<T>(run: &Run<T>, options: WaitOptions) -> Resul
 /// [`Client::resume_hook`], or a webhook with [`TestWorld::resume_webhook`]:
 ///
 /// ```ignore
-/// let hook = workflow::testing::wait_for_hook(&run).await?;
+/// let hook = workflow::worlds::testing::wait_for_hook(&run).await?;
 /// world.resume_hook(&hook.token, &Approval { approved: true }).await?;
 /// ```
 ///

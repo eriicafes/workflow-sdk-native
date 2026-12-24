@@ -1,4 +1,4 @@
-//! The test helpers of `workflow::testing`: runs to completion on a
+//! The test helpers of `workflow::worlds::testing`: runs to completion on a
 //! temporary Local World, waiting for sleeps and hooks, resuming hooks and
 //! webhooks, reading the event log, and virtual time on a paused Tokio
 //! clock.
@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
-use workflow::testing::{
+use workflow::worlds::testing::{
     TestWorld, WaitForHookOptions, WaitOptions, events, wait_for_hook, wait_for_hook_with,
     wait_for_sleep, wait_for_sleep_with,
 };
