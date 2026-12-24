@@ -922,56 +922,82 @@ macro_rules! byte_array {
 
 byte_array!(
     /// A JavaScript `ArrayBuffer`.
-    ArrayBuffer, u8, "ArrayBuffer"
+    ArrayBuffer,
+    u8,
+    "ArrayBuffer"
 );
 byte_array!(
     /// A JavaScript `DataView`, as the bytes it views.
-    DataView, u8, "DataViewBytes"
+    DataView,
+    u8,
+    "DataViewBytes"
 );
 byte_array!(
     /// A JavaScript `Int8Array`.
-    Int8Array, i8, "Int8Array"
+    Int8Array,
+    i8,
+    "Int8Array"
 );
 byte_array!(
     /// A JavaScript `Uint8Array`. `serde_bytes` bytes are written as one
     /// too.
-    Uint8Array, u8, "Uint8Array"
+    Uint8Array,
+    u8,
+    "Uint8Array"
 );
 byte_array!(
     /// A JavaScript `Uint8ClampedArray`.
-    Uint8ClampedArray, u8, "Uint8ClampedArray"
+    Uint8ClampedArray,
+    u8,
+    "Uint8ClampedArray"
 );
 byte_array!(
     /// A JavaScript `Int16Array`.
-    Int16Array, i16, "Int16Array"
+    Int16Array,
+    i16,
+    "Int16Array"
 );
 byte_array!(
     /// A JavaScript `Uint16Array`.
-    Uint16Array, u16, "Uint16Array"
+    Uint16Array,
+    u16,
+    "Uint16Array"
 );
 byte_array!(
     /// A JavaScript `Int32Array`.
-    Int32Array, i32, "Int32Array"
+    Int32Array,
+    i32,
+    "Int32Array"
 );
 byte_array!(
     /// A JavaScript `Uint32Array`.
-    Uint32Array, u32, "Uint32Array"
+    Uint32Array,
+    u32,
+    "Uint32Array"
 );
 byte_array!(
     /// A JavaScript `Float32Array`.
-    Float32Array, f32, "Float32Array"
+    Float32Array,
+    f32,
+    "Float32Array"
 );
 byte_array!(
     /// A JavaScript `Float64Array`.
-    Float64Array, f64, "Float64Array"
+    Float64Array,
+    f64,
+    "Float64Array"
 );
 byte_array!(
     /// A JavaScript `BigInt64Array`.
-    BigInt64Array, i64, "BigInt64Array"
+    BigInt64Array,
+    i64,
+    "BigInt64Array"
 );
 byte_array!(
     /// A JavaScript `BigUint64Array`.
-    BigUint64Array, u64, "BigUint64Array"
+    BigUint64Array,
+    u64,
+    "BigUint64Array"
 );
 
 /// Reports whether a type's reduced value is base64 bytes.
