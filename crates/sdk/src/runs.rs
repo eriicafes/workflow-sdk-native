@@ -367,7 +367,7 @@ pub(crate) async fn wake_up_run(
     let mut failures = Vec::new();
     for (wait, data) in &pending {
         let event = NewEvent {
-            kind: EventKind::WaitCompleted((!legacy).then(|| WaitCompletedData {
+            kind: EventKind::WaitCompleted((!legacy).then_some(WaitCompletedData {
                 resume_at: Some(data.resume_at),
             })),
             correlation_id: wait.clone(),
