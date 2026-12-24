@@ -46,7 +46,6 @@ postgres = [
     "dep:graphile_worker",
     "dep:time",
     "dep:hkdf",
-    "dep:sha2",
     "handlers",
 ]
 # Conversions for anyhow's errors.
