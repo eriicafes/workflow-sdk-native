@@ -287,6 +287,9 @@ impl OrchestratorDelivery {
     fn write_calls(&mut self, now: Timestamp, writes: CallWrites) -> Action {
         let Some(write) = writes.writes.get(writes.next) else {
             if writes.settled {
+                // The workflow takes the settled calls in this delivery; the
+                // pass's steps and waits are written after it yields again.
+                self.pass = Some(*writes.pass);
                 return self.begin_pass(now);
             }
             return self.declare_steps(now, *writes.pass);
@@ -591,7 +594,7 @@ impl OrchestratorDelivery {
 }
 
 /// The token and `lock_acquired` index of the slot a lock call holds.
-fn held_slot(events: &[Event], id: &str) -> Option<(usize, u64)> {
+pub(super) fn held_slot(events: &[Event], id: &str) -> Option<(usize, u64)> {
     events
         .iter()
         .enumerate()

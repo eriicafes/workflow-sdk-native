@@ -158,18 +158,18 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
           {
             "type": "startWorkflow",
             "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
+            "input": "W1sxXSwxMDBd",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+            }
           }
         ]
       }
@@ -268,46 +268,13 @@
     {
       "expect": {
         "type": "activate",
-        "run": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-          "workflowName": "order",
-          "deploymentId": "",
-          "startedAt": 1742984105126,
-          "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-        },
         "jobs": [
-          {
-            "type": "startWorkflow",
-            "at": 1742984105076,
-            "input": "W1sxXSwxMDBd"
-          },
           {
             "type": "hookCreated",
             "at": 1742984115076,
             "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
           }
         ]
-      }
-    },
-    {
-      "command": {
-        "type": "createHook",
-        "webhook": false,
-        "force": false
-      },
-      "reply": {
-        "type": "hookCreated",
-        "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-        "token": "tZFlNPIzXC_cbWxOGKCYQ"
-      }
-    },
-    {
-      "command": {
-        "type": "awaitHookCreation",
-        "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C"
-      },
-      "reply": {
-        "type": "ok"
       }
     },
     {
