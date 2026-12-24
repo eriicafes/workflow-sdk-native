@@ -442,47 +442,7 @@ impl OrchestratorDelivery {
         let mut results = results.into_iter();
         match std::mem::replace(&mut self.state, State::ReadRun) {
             State::ReadRun => match results.next() {
-                Some(Ok(WorldResult::Run(run))) => {
-                    if run.status.is_terminal() {
-                        return Action::Done(DeliveryOutcome::Ack);
-                    }
-                    // A run of an earlier spec reached this orchestrator on a
-                    // wrong routing hint: hand its message to the run's own.
-                    if run.spec_version != 0 && run.spec_version < SINGLE_ORCHESTRATOR_SPEC {
-                        let message = self.queue_input(
-                            &run.workflow_name,
-                            WorkflowInvokePayload {
-                                run_spec_version: run.spec_version,
-                                ..self.message.clone()
-                            },
-                            QueueOptions {
-                                deployment_id: run.deployment_id.clone(),
-                                spec_version: Some(run.spec_version),
-                                ..Default::default()
-                            },
-                        );
-                        self.state = State::HandOn;
-                        return Action::Effects(vec![WorldCall::Queue(Box::new(message))]);
-                    }
-                    // As the SDK's in-band writer, refuse to drive the run
-                    // on a World that cannot fence its writes.
-                    if !self.start.capabilities.in_band_fence {
-                        return retry(IN_BAND_FENCE_MISSING);
-                    }
-                    self.run = Some(*run);
-                    self.log = Log::default();
-                    let key = !self.keys_read;
-                    let mut calls = vec![self.list_events(None)];
-                    if key {
-                        let run = self.run();
-                        calls.push(WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
-                            run_id: run.run_id.clone(),
-                            deployment_id: run.deployment_id.clone(),
-                        }));
-                    }
-                    self.state = State::ReadLog { first: true, key };
-                    Action::Effects(calls)
-                }
+                Some(Ok(WorldResult::Run(run))) => self.run_found(*run),
                 // Resilient start: the run's first message carries what the
                 // World needs to create the run from its run_started.
                 _ if self.message.run_input.is_some() => self.start_resilient(now),
@@ -595,9 +555,15 @@ impl OrchestratorDelivery {
                     Err(action) => action,
                 },
             },
-            // The run exists now: set up from a fresh read, which reads its
-            // key and log as any delivery does.
+            // The run exists now. As the SDK does, the run the World answers
+            // with is the run read, and the delivery reads its key and log
+            // as any delivery does; a World that answers without the run
+            // has it read.
             State::ResilientStart => match results.next() {
+                Some(Ok(WorldResult::Event(result))) if result.run.is_some() => {
+                    let run = result.run.expect("the answer holds the run");
+                    self.run_found(run)
+                }
                 Some(Ok(_)) => self.read_run(),
                 Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => self.read_run(),
                 Some(Err(error)) if self.start_hook_refused(&error) => {
@@ -1585,6 +1551,52 @@ impl OrchestratorDelivery {
             message: message.clone(),
         });
         CommandReply::Diverged { reason: message }
+    }
+
+    /// Goes on with the run the delivery read, or that its resilient
+    /// start's `run_started` answered with: acknowledges a run that ended,
+    /// hands an earlier spec's run to its own orchestrator, and otherwise
+    /// reads the run's log, with its key on the delivery's first read.
+    fn run_found(&mut self, run: Run) -> Action {
+        if run.status.is_terminal() {
+            return Action::Done(DeliveryOutcome::Ack);
+        }
+        // A run of an earlier spec reached this orchestrator on a
+        // wrong routing hint: hand its message to the run's own.
+        if run.spec_version != 0 && run.spec_version < SINGLE_ORCHESTRATOR_SPEC {
+            let message = self.queue_input(
+                &run.workflow_name,
+                WorkflowInvokePayload {
+                    run_spec_version: run.spec_version,
+                    ..self.message.clone()
+                },
+                QueueOptions {
+                    deployment_id: run.deployment_id.clone(),
+                    spec_version: Some(run.spec_version),
+                    ..Default::default()
+                },
+            );
+            self.state = State::HandOn;
+            return Action::Effects(vec![WorldCall::Queue(Box::new(message))]);
+        }
+        // As the SDK's in-band writer, refuse to drive the run
+        // on a World that cannot fence its writes.
+        if !self.start.capabilities.in_band_fence {
+            return retry(IN_BAND_FENCE_MISSING);
+        }
+        self.run = Some(run);
+        self.log = Log::default();
+        let key = !self.keys_read;
+        let mut calls = vec![self.list_events(None)];
+        if key {
+            let run = self.run();
+            calls.push(WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
+                run_id: run.run_id.clone(),
+                deployment_id: run.deployment_id.clone(),
+            }));
+        }
+        self.state = State::ReadLog { first: true, key };
+        Action::Effects(calls)
     }
 
     /// The run's `run_started`. On the run's first message it carries the

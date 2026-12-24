@@ -2261,15 +2261,16 @@ const creationData = (input) => {
 const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', message: 'run not found' } });
 {
   const input = runInput({ attributes: { region: 'eu' } });
-  const v = new Vector('orchestrator-resilient-start', "a first message whose run_created never landed creates the run from its run_started, then reads it", deliveryStart({ message: { runInput: input } }));
+  const v = new Vector('orchestrator-resilient-start', "a first message whose run_created never landed creates the run from its run_started, takes the run it answers with, then reads its log", deliveryStart({ message: { runInput: input } }));
   const [get] = v.effects(call.runsGet());
   v.reply(get, notFound());
   const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 0, 1));
-  v.reply(s, eventResult(runStarted()));
-  read(v, {}, [runCreated(), runStarted()]);
+  v.reply(s, ok({ event: { event: runStarted(), run: run(), allocated: 1 } }));
+  const [list, k] = v.effects(call.list(), call.key());
+  v.reply(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], seqInBand: 2 }) })).reply(k, ok({ encryptionKey: null }));
   v.expect(activation());
   v.yield({ type: 'blocked' });
-  v.done({ type: 'ack' }).write(`${SPEC9} > orchestrate (full load, resilient start), runStartedRequest; in-band-writer.js RESILIENT_START_SNAPSHOT`);
+  v.done({ type: 'ack' }).write(`${SPEC9} > orchestrate (full load, resilient start: run = started.run ?? run, then fullLoad), runStartedRequest; in-band-writer.js RESILIENT_START_SNAPSHOT`);
 }
 {
   const input = runInput();

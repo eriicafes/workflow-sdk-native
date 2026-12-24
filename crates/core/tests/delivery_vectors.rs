@@ -60,6 +60,36 @@ fn bench_vectors() {
     ));
 }
 
+/// A resilient start whose `run_started` is answered without the run reads
+/// the run before its log.
+#[test]
+fn resilient_start_answered_without_the_run() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/delivery/orchestrator-resilient-start.json"
+    );
+    let mut vector: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let start: DeliveryStart = serde_json::from_value(vector["start"].take()).unwrap();
+    let script = vector["script"].as_array_mut().unwrap();
+    let mut delivery = Delivery::start(start);
+    // runs.get, refused; then run_started, answered without the run.
+    for entry in &mut script[..4] {
+        if let Some(send) = entry.get_mut("send") {
+            if let Some(answer) = send.pointer_mut("/input/result/ok/event") {
+                answer.as_object_mut().unwrap().remove("run");
+            }
+            let send: HostMessage = serde_json::from_value(send.take()).unwrap();
+            delivery.send(send).unwrap();
+        }
+    }
+    let next = serde_json::to_value(delivery.next()).unwrap();
+    assert_eq!(
+        next.pointer("/effects/0/call/method"),
+        Some(&serde_json::Value::from("runs.get")),
+        "{next}"
+    );
+}
+
 fn play_dir(dir: &str) {
     let mut count = 0;
     for entry in fs::read_dir(dir).unwrap() {

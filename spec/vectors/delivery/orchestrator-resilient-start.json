@@ -1,6 +1,6 @@
 {
-  "name": "a first message whose run_created never landed creates the run from its run_started, then reads it",
-  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > orchestrate (full load, resilient start), runStartedRequest; in-band-writer.js RESILIENT_START_SNAPSHOT",
+  "name": "a first message whose run_created never landed creates the run from its run_started, takes the run it answers with, then reads its log",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > orchestrate (full load, resilient start: run = started.run ?? run, then fullLoad), runStartedRequest; in-band-writer.js RESILIENT_START_SNAPSHOT",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -129,6 +129,14 @@
                   "createdAt": 1742984105126,
                   "specVersion": 9
                 },
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
+                },
                 "allocated": 1
               }
             }
@@ -143,43 +151,6 @@
           {
             "id": 3,
             "call": {
-              "method": "runs.get",
-              "input": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-              }
-            }
-          }
-        ]
-      }
-    },
-    {
-      "send": {
-        "now": 1742984115076,
-        "input": {
-          "type": "effectCompleted",
-          "id": 3,
-          "result": {
-            "ok": {
-              "run": {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "workflowName": "order",
-                "status": "running",
-                "specVersion": 9,
-                "createdAt": 1742984105076,
-                "updatedAt": 1742984105076
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
-          {
-            "id": 4,
-            "call": {
               "method": "events.list",
               "input": {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
@@ -187,7 +158,7 @@
             }
           },
           {
-            "id": 5,
+            "id": 4,
             "call": {
               "method": "runs.getEncryptionKey",
               "input": {
@@ -204,7 +175,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 4,
+          "id": 3,
           "result": {
             "ok": {
               "events": {
@@ -244,7 +215,7 @@
         "now": 1742984115076,
         "input": {
           "type": "effectCompleted",
-          "id": 5,
+          "id": 4,
           "result": {
             "ok": {
               "encryptionKey": null

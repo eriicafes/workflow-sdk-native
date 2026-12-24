@@ -119,7 +119,11 @@ read from only when it holds a compiled module: a read-only one holding it
 loads in 30 ms, and one holding none costs one compile, not a failed cached
 compile and a second one (1.4 s against 2.2 s).
 
-An instance's memory starts at 1.25 MiB and only grows: the module's
+An instance's memory starts at 448 KiB (458,752 bytes): the module's
+256 KiB stack, its data and the first pages of its heap. With Rust's
+default 1 MiB stack for wasm, instances start at 1,216 KiB; the deepest
+input the core reads needs under 64 KiB of stack
+(`go/core/depth_test.go`). The memory only grows: the module's
 allocator (Rust's default for `wasm32-unknown-unknown`, dlmalloc) reuses
 memory freed in it, but WebAssembly memory is never given back. A delivery
 grows it to five to nine times the payload bytes it holds: a delivery of a

@@ -11,6 +11,12 @@ use std::fmt;
 /// devalue's index of a sparse array's marker.
 const SPARSE: i64 = -7;
 
+/// The deepest nesting of arrays and objects the parser reads. devalue
+/// flattens values into items that refer to each other by index, so its
+/// text nests a few levels at most; the limit keeps the parser's recursion
+/// within a small stack.
+pub(crate) const MAX_DEPTH: usize = 512;
+
 /// devalue text whose items can be appended to another value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spliceable {
@@ -52,7 +58,11 @@ impl Spliceable {
     /// Reads devalue text.
     pub fn parse(text: &[u8]) -> Result<Self, DevalueError> {
         let text = std::str::from_utf8(text).map_err(|_| DevalueError("not UTF-8".into()))?;
-        let mut parser = Parser { text, at: 0 };
+        let mut parser = Parser {
+            text,
+            at: 0,
+            depth: 0,
+        };
         parser.space();
         let node = parser.value()?;
         parser.space();
@@ -205,6 +215,8 @@ fn write_child(node: &Node, is_ref: bool, offset: i64, out: &mut String) {
 struct Parser<'a> {
     text: &'a str,
     at: usize,
+    /// The arrays and objects the parser is inside.
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -223,6 +235,32 @@ impl Parser<'_> {
     }
 
     fn value(&mut self) -> Result<Node, DevalueError> {
+        match self.peek() {
+            Some(b'[' | b'{') => {
+                if self.depth == MAX_DEPTH {
+                    return Err(self.error("nested too deeply"));
+                }
+                self.depth += 1;
+                let node = self.structure();
+                self.depth -= 1;
+                node
+            }
+            Some(b'"') => Ok(Node::Leaf(self.string()?)),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            _ => {
+                for literal in ["true", "false", "null"] {
+                    if self.text[self.at..].starts_with(literal) {
+                        self.at += literal.len();
+                        return Ok(Node::Leaf(literal.to_owned()));
+                    }
+                }
+                Err(self.error("unexpected character"))
+            }
+        }
+    }
+
+    /// Reads the array or object at the parser's position.
+    fn structure(&mut self) -> Result<Node, DevalueError> {
         match self.peek() {
             Some(b'[') => {
                 self.at += 1;
@@ -278,17 +316,7 @@ impl Parser<'_> {
                     }
                 }
             }
-            Some(b'"') => Ok(Node::Leaf(self.string()?)),
-            Some(b'-' | b'0'..=b'9') => self.number(),
-            _ => {
-                for literal in ["true", "false", "null"] {
-                    if self.text[self.at..].starts_with(literal) {
-                        self.at += literal.len();
-                        return Ok(Node::Leaf(literal.to_owned()));
-                    }
-                }
-                Err(self.error("unexpected character"))
-            }
+            _ => Err(self.error("expected [ or {")),
         }
     }
 
@@ -397,5 +425,19 @@ mod tests {
         for text in ["", "[]", "5", "{}", "[1,", "\"a\"", "[1] x"] {
             assert!(Spliceable::parse(text.as_bytes()).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn refuses_text_nested_too_deeply() {
+        let nested = |depth: usize| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        assert!(Spliceable::parse(nested(MAX_DEPTH).as_bytes()).is_ok());
+        let error = Spliceable::parse(nested(MAX_DEPTH + 1).as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("nested too deeply"), "{error}");
+        let objects = format!(
+            "{}1{}",
+            r#"{"a":"#.repeat(MAX_DEPTH + 1),
+            "}".repeat(MAX_DEPTH + 1)
+        );
+        assert!(Spliceable::parse(format!("[{objects}]").as_bytes()).is_err());
     }
 }

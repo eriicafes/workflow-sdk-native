@@ -18,8 +18,14 @@ import (
 // Version is the worker protocol version these types describe.
 const Version = 0
 
+// maxNestedLevels is the deepest nesting of arrays, maps and tags that
+// Unmarshal reads.
+const maxNestedLevels = 512
+
 // Wire encodings of the protocol's CBOR. Maps of unknown shape decode to
-// map[string]any, as JSON's do.
+// map[string]any, as JSON's do. Decoding reads values nested up to
+// maxNestedLevels deep, twice what the core reads (256 levels), so a host
+// reads whatever the core writes back.
 var (
 	encoding = func() cbor.EncMode {
 		mode, err := cbor.EncOptions{}.EncMode()
@@ -29,7 +35,7 @@ var (
 		return mode
 	}()
 	decoding = func() cbor.DecMode {
-		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any]()}.DecMode()
+		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), MaxNestedLevels: maxNestedLevels}.DecMode()
 		if err != nil {
 			panic(err)
 		}

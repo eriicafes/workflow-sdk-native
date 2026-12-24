@@ -88,6 +88,11 @@ functions from a module with no imports. One session holds one delivery:
 - Both builds speak CBOR only unless built with the `json` feature
   (`workflow-native-ffi` or `workflow-native-wasm`), for a host without a
   CBOR codec or for debugging. JSON is a third of the wasm module's size.
+- The CBOR decoder reads 256 levels of nesting. A value of no fixed shape,
+  such as an execution context, takes two levels for each of its own, so
+  one in a rules start's event data decodes up to 123 arrays or maps deep.
+  Deeper input does not decode (status 1). The wasm module's stack is
+  256 KiB; the deepest input the core reads needs under 64 KiB of it.
 - Commands cross one per call. A call costs decoding its message and
   encoding the next, not the crossing, which takes nanoseconds, so batching
   them would save nothing.
@@ -215,8 +220,10 @@ writer.
    orchestrator writes a `run_started` carrying that data (resilient start),
    fenced at an empty log and the in-band count right after a run's creation
    (1), and the World creates the run and its `run_created` from it. Once
-   it is written, or refused with `run_already_started`, the delivery reads
-   the run again from step 1. A refusal of the start hook `runInput` carries
+   it is written, the run the World answers with is the run read, as the
+   SDK takes it (`started.run`), and the delivery goes on to step 2; an
+   answer without the run, or a refusal with `run_already_started`, has
+   the delivery read the run again from step 1. A refusal of the start hook `runInput` carries
    (`hook_conflict` or `START_HOOK_ADMISSION_REJECTED`) means the candidate
    never becomes a run, and ends with `Ack`. Without `runInput`, a run that
    can't be read ends with `Retry`. The messages the core queues to continue
@@ -928,7 +935,10 @@ When the core's error wraps an SDK value, such as the error of a step's last
 attempt, it splices that value in as its cause: it appends the value's
 devalue items and shifts the indices they hold, copying everything else as
 written. The result reads back as the SDK's own wrapper does, though its
-bytes differ where the SDK would have shared equal strings between the two.
+bytes differ where the SDK would have shared equal strings between the two. The core reads devalue text nested at most 512 arrays and objects deep;
+it splices no cause from deeper text, which no devalue encoder writes, and
+does not take deeper step input for the SDK's placeholder of arguments that
+failed to serialize.
 
 ## Delivery outcomes
 
