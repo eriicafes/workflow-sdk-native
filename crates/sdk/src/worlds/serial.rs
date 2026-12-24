@@ -10,13 +10,14 @@
 //! World, and world-postgres, like the Postgres World, with run delivery
 //! leases.
 
-use workflow_native_core::protocol::queue::QueuePayload;
+use workflow_native_core::protocol::queue::{QueuePayload, WorkflowInvokePayload};
 
 /// The key of the gate a message takes, or `None` for one that runs beside
 /// any other: a run's orchestrator message takes its run's, and a lock tick
 /// its tick's, `lock-tick:<id>`, so one delivery of each runs at a time.
 /// A step's message, an intermediate hop of a wait's timer and a health
 /// check take none.
+#[cfg_attr(not(feature = "local"), allow(dead_code))]
 pub(crate) fn gate_key(message: &QueuePayload) -> Option<String> {
     match message {
         QueuePayload::LockTick(tick) => Some(format!("lock-tick:{}", tick.id)),
@@ -50,11 +51,25 @@ pub(crate) fn coalescible(message: &QueuePayload) -> bool {
     }
 }
 
+/// The spec version of the run a message belongs to, as `@workflow/world`'s
+/// `messageRunSpecVersion` reads it: its `runInput`'s (a run's start), else
+/// its `runContext`'s (a step's message), else its `runSpecVersion`.
+/// `None` for a message that carries none.
+#[cfg_attr(not(any(feature = "vercel", feature = "postgres")), allow(dead_code))]
+pub(crate) fn run_spec_version(message: &WorkflowInvokePayload) -> Option<u32> {
+    message
+        .run_input
+        .as_ref()
+        .map(|input| input.spec_version)
+        .or_else(|| message.run_context.as_ref().map(|c| c.spec_version))
+        .or((message.run_spec_version > 0).then_some(message.run_spec_version))
+}
+
 #[cfg(test)]
 mod tests {
     use workflow_native_core::protocol::ids::{RunId, StepId};
     use workflow_native_core::protocol::queue::{
-        LockTickPayload, WaitContinuation, WorkflowInvokePayload,
+        LockTickPayload, RunInput, WaitContinuation, WorkflowInvokePayload,
     };
     use workflow_native_core::protocol::time::Timestamp;
 
@@ -90,6 +105,27 @@ mod tests {
             ..LockTickPayload::default()
         });
         assert_eq!(gate_key(&tick).as_deref(), Some("lock-tick:t1"));
+    }
+
+    #[test]
+    fn a_message_carries_its_runs_spec_version_in_any_of_its_fields() {
+        let QueuePayload::Invoke(bare) = invoke(|_| {}) else {
+            unreachable!()
+        };
+        assert_eq!(run_spec_version(&bare), None);
+        let QueuePayload::Invoke(start) = invoke(|message| {
+            message.run_input = Some(RunInput {
+                spec_version: 11,
+                ..RunInput::default()
+            });
+        }) else {
+            unreachable!()
+        };
+        assert_eq!(run_spec_version(&start), Some(11));
+        let QueuePayload::Invoke(stamped) = invoke(|message| message.run_spec_version = 9) else {
+            unreachable!()
+        };
+        assert_eq!(run_spec_version(&stamped), Some(9));
     }
 
     #[test]

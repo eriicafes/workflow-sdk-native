@@ -40,7 +40,7 @@ mod dispatch;
 mod errors;
 mod inputs;
 mod locks;
-#[cfg(feature = "local")]
+#[cfg(any(feature = "local", feature = "vercel", feature = "postgres"))]
 pub(crate) mod serial;
 mod streams;
 mod world;

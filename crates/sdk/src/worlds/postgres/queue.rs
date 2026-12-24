@@ -64,6 +64,7 @@ use super::leases::{Claim, Continuation, LeftJob, LeftKind, RunLeases};
 use super::runner::Claimed;
 use crate::runtime::{BoundExecutor, now};
 use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, decode_message, encode_message};
+use crate::worlds::serial::run_spec_version;
 
 /// The Graphile task of the World's messages with the default job prefix
 /// and no deployment: world-postgres's `${jobPrefix}flows`.
@@ -354,10 +355,13 @@ fn orchestrator_run_id(message: &QueuePayload) -> Option<&str> {
 }
 
 /// Whether a message is an orchestrator message of a run of spec 9 or
-/// later.
+/// later, by the spec version it carries in any of its fields, as
+/// world-postgres reads it: a run's start carries its run's in its input.
 fn is_single_orchestrator(message: &QueuePayload) -> bool {
     message.invoke().is_some_and(|message| {
-        message.step_id.is_none() && message.run_spec_version >= SPEC_VERSION_SINGLE_ORCHESTRATOR
+        message.step_id.is_none()
+            && run_spec_version(message)
+                .is_some_and(|spec| spec >= SPEC_VERSION_SINGLE_ORCHESTRATOR)
     })
 }
 
@@ -572,7 +576,7 @@ impl Delivery {
         let Some(invoke) = message.invoke() else {
             return Ok(false);
         };
-        if invoke.step_id.is_some() || invoke.run_spec_version != 0 {
+        if invoke.step_id.is_some() || run_spec_version(invoke).is_some() {
             return Ok(false);
         }
         let schema = self.leases_schema();
@@ -948,4 +952,45 @@ async fn post(
     Ok(QueueHandlerResult {
         timeout_seconds: seconds.map(|seconds| seconds.min(MAX_REDELIVERY_SECONDS as f64)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use workflow_native_core::protocol::ids::{RunId, StepId};
+    use workflow_native_core::protocol::queue::{RunInput, WorkflowInvokePayload};
+
+    use super::*;
+
+    fn invoke(change: impl FnOnce(&mut WorkflowInvokePayload)) -> QueuePayload {
+        let mut message = WorkflowInvokePayload {
+            run_id: RunId("wrun_1".to_owned()),
+            ..WorkflowInvokePayload::default()
+        };
+        change(&mut message);
+        QueuePayload::Invoke(Box::new(message))
+    }
+
+    /// A run's start takes its run's lease by the spec version its input
+    /// carries, before its run exists to be read.
+    #[test]
+    fn a_start_of_a_spec_9_run_is_serialized() {
+        let start = |spec| {
+            invoke(|message| {
+                message.run_input = Some(RunInput {
+                    spec_version: spec,
+                    ..RunInput::default()
+                });
+            })
+        };
+        assert!(is_single_orchestrator(&start(11)));
+        assert!(!is_single_orchestrator(&start(8)));
+        assert!(is_single_orchestrator(&invoke(|message| message
+            .run_spec_version =
+            9)));
+        assert!(!is_single_orchestrator(&invoke(|_| {})));
+        assert!(!is_single_orchestrator(&invoke(|message| {
+            message.run_spec_version = 11;
+            message.step_id = Some(StepId("step_1".to_owned()));
+        })));
+    }
 }

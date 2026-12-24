@@ -80,12 +80,7 @@ pub fn topic(queue_name: &str) -> String {
 /// The run spec version a message carries: its `runInput`'s, else its
 /// `runContext`'s, else its `runSpecVersion`.
 pub fn spec_version(message: &WorkflowInvokePayload) -> Option<u32> {
-    message
-        .run_input
-        .as_ref()
-        .map(|input| input.spec_version)
-        .or_else(|| message.run_context.as_ref().map(|c| c.spec_version))
-        .or((message.run_spec_version > 0).then_some(message.run_spec_version))
+    crate::worlds::serial::run_spec_version(message)
 }
 
 /// Whether a message belongs to a run with one orchestrator at a time.
