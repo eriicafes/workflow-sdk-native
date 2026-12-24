@@ -128,7 +128,8 @@ impl Future for Sleep {
     }
 }
 
-/// What workflow code reads about its run.
+/// What workflow and step code read about their run, as the Workflow SDK's
+/// `getWorkflowMetadata()` returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkflowMetadata {
     /// The run's ID.
@@ -141,28 +142,91 @@ pub struct WorkflowMetadata {
     pub started_at: SystemTime,
     /// The first run of the run's lineage.
     pub root_run_id: String,
+    /// The app's base URL, which the World's webhook URLs are made under:
+    /// the World's [`base_url`](crate::worlds::World::base_url).
+    pub url: String,
+    /// The capabilities active for the run.
+    pub features: WorkflowFeatures,
 }
 
-/// Returns the run's metadata in workflow code, and `None` outside it.
+/// The capabilities active for a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkflowFeatures {
+    /// Whether the run's data is encrypted at rest: its inputs, outputs,
+    /// hook payloads and stream chunks.
+    pub encryption: bool,
+}
+
+/// Returns the run's metadata in workflow and step code, and `None`
+/// elsewhere.
 pub fn metadata() -> Option<WorkflowMetadata> {
-    with_replay(|replay| WorkflowMetadata {
-        run_id: replay.run.run_id.0.clone(),
-        workflow_name: replay.run.workflow_name.clone(),
-        deployment_id: replay.run.deployment_id.clone(),
-        started_at: system_time(replay.run.started_at.0),
-        root_run_id: replay.run.root_run_id.0.clone(),
-    })
+    if let Some(metadata) =
+        with_replay(|replay| run_metadata(&replay.run, &*replay.world, replay.encrypted()))
+    {
+        return Some(metadata);
+    }
+    let step = crate::step::scope()?;
+    Some(run_metadata(
+        &step.invocation.run,
+        &*step.world,
+        step.encrypted,
+    ))
+}
+
+fn run_metadata(
+    run: &workflow_native_core::protocol::worker::RunInfo,
+    world: &dyn crate::worlds::World,
+    encrypted: bool,
+) -> WorkflowMetadata {
+    WorkflowMetadata {
+        run_id: run.run_id.0.clone(),
+        workflow_name: run.workflow_name.clone(),
+        deployment_id: run.deployment_id.clone(),
+        started_at: system_time(run.started_at.0),
+        root_run_id: run.root_run_id.0.clone(),
+        url: world.base_url(),
+        features: WorkflowFeatures {
+            encryption: encrypted,
+        },
+    }
 }
 
 /// Sets run attributes, which the Workflow SDK's tools show and filter runs
 /// by. In workflow code the write is durable; in a step it is written for
-/// the step's attempt.
+/// the step's attempt. Keys with the reserved `$` prefix are refused: see
+/// [`set_attributes_with`].
 ///
 /// # Panics
 ///
 /// Outside workflow and step code.
 pub async fn set_attributes<K, V>(
     attributes: impl IntoIterator<Item = (K, Option<V>)>,
+) -> Result<(), Error>
+where
+    K: Into<String>,
+    V: Into<String>,
+{
+    set_attributes_with(attributes, SetAttributesOptions::default()).await
+}
+
+/// Options of [`set_attributes_with`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SetAttributesOptions {
+    /// Permits keys with the reserved `$` prefix, which the SDK's own
+    /// attributes use, such as `$retention`, as the Workflow SDK's
+    /// `allowReservedAttributes` does.
+    pub allow_reserved_attributes: bool,
+}
+
+/// Sets run attributes with options, as the Workflow SDK's
+/// `setAttributes(attributes, options)` does.
+///
+/// # Panics
+///
+/// Outside workflow and step code.
+pub async fn set_attributes_with<K, V>(
+    attributes: impl IntoIterator<Item = (K, Option<V>)>,
+    options: SetAttributesOptions,
 ) -> Result<(), Error>
 where
     K: Into<String>,
@@ -180,7 +244,7 @@ where
     }
     let command = Command::SetAttributes {
         changes,
-        allow_reserved_attributes: false,
+        allow_reserved_attributes: options.allow_reserved_attributes,
     };
     if executor::in_workflow() {
         let id = with_replay(|replay| match replay.command(command) {
@@ -209,10 +273,31 @@ where
 pub struct HookOptions {
     /// The token to claim; one drawn from the run's seed when unset.
     pub token: Option<String>,
-    /// Takes the token from the run that holds it.
+    /// Takes the token from the run that holds it, as the Workflow SDK's
+    /// `experimental_force` does. It needs an explicit token and a World
+    /// that supports it.
     pub force: bool,
     /// Resumes through HTTP requests to the hook's URL.
     pub webhook: bool,
+    /// Keeps the token unavailable for at least this long from the hook's
+    /// creation, by the replay clock, even after the run ends, as the
+    /// Workflow SDK's `minRetention` does. [`Hook::dispose`] releases it at
+    /// once. It needs a World that keeps hook tokens, and is not available
+    /// on webhooks.
+    pub min_retention: Option<Duration>,
+    /// The metadata stored with the hook, as devalue text, which a caller
+    /// that looks the hook up by its token reads. Set it with
+    /// [`with_metadata`](Self::with_metadata).
+    pub metadata: Option<String>,
+}
+
+impl HookOptions {
+    /// Stores `metadata` with the hook, as the Workflow SDK's `metadata`
+    /// option does.
+    pub fn with_metadata<T: Serialize + ?Sized>(mut self, metadata: &T) -> Result<Self, Error> {
+        self.metadata = Some(encode_payload(metadata)?);
+        Ok(self)
+    }
 }
 
 /// Creates a hook with a token drawn from the run's seed. Payloads sent to
@@ -236,13 +321,16 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
         if let Some(lost) = replay.lease_lost() {
             return Err(lost);
         }
+        let token_retention_until = options
+            .min_retention
+            .map(|retention| timestamp(system_time(replay.now.get().0) + retention));
         let command = Command::CreateHook {
             token: options.token,
-            metadata: None,
+            metadata: options.metadata.map(executor::encoded),
             webhook: options.webhook,
             force: options.force,
             system: false,
-            token_retention_until: None,
+            token_retention_until,
         };
         Ok(match replay.command(command) {
             Some(CommandReply::HookCreated { hook_id, token }) => Some((hook_id, token)),

@@ -126,6 +126,74 @@ pub async fn select_all<F: Future>(futures: impl IntoIterator<Item = F>) -> (F::
     .await
 }
 
+/// Waits for the first ready future, in argument order, and returns its
+/// output, as JavaScript's `Promise.race` does. The others are dropped: a
+/// step one of them awaits keeps running unless it took an
+/// [`AbortSignal`](crate::AbortSignal) that is aborted, as
+/// [`abort_scope`](crate::abort_scope) aborts its signal.
+///
+/// # Panics
+///
+/// When `futures` is empty.
+pub async fn race<F: Future>(futures: impl IntoIterator<Item = F>) -> F::Output {
+    select_all(futures).await.0
+}
+
+/// Waits for the first future that succeeds, in argument order once
+/// several are ready, and returns its value, as JavaScript's `Promise.any`
+/// does; the others are dropped. When every future fails, returns their
+/// errors in argument order.
+pub async fn any<T, E, F: Future<Output = Result<T, E>>>(
+    futures: impl IntoIterator<Item = F>,
+) -> Result<T, Vec<E>> {
+    let mut slots: Vec<Slot<F>> = futures.into_iter().map(Slot::new).collect();
+    std::future::poll_fn(|cx| {
+        let mut ready = true;
+        for slot in &mut slots {
+            if slot.poll(cx) {
+                if let Some(Ok(_)) = slot.output() {
+                    let Ok(value) = slot.take() else {
+                        unreachable!("the output is a value")
+                    };
+                    return Poll::Ready(Ok(value));
+                }
+            } else {
+                ready = false;
+            }
+        }
+        if ready {
+            Poll::Ready(Err(slots
+                .iter_mut()
+                .map(|slot| match slot.take() {
+                    Err(error) => error,
+                    Ok(_) => unreachable!("values returned already"),
+                })
+                .collect()))
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+/// Waits for `future` at most `duration`: its output, or a `TimeoutError`
+/// once `duration` passed first. In workflow code the wait is a durable
+/// timer, so every replay times out at the same point. The future is
+/// dropped when it times out; to stop a step it awaits, hand the step an
+/// [`AbortSignal::timeout`](crate::AbortSignal::timeout) instead.
+pub async fn timeout<F: std::future::IntoFuture>(
+    duration: std::time::Duration,
+    future: F,
+) -> Result<F::Output, crate::Error> {
+    match select(future.into_future(), crate::sleep(duration)).await {
+        Either::Left(output) => Ok(output),
+        Either::Right(()) => Err(crate::Error::named(
+            "TimeoutError",
+            format!("The operation timed out after {}ms", duration.as_millis()),
+        )),
+    }
+}
+
 /// A future and, once it is ready, its output.
 enum Slot<F: Future> {
     Pending(Pin<Box<F>>),
@@ -178,6 +246,34 @@ mod tests {
         ];
         let (output, index) = select_all(futures).await;
         assert_eq!((output, index), (7, 1));
+    }
+
+    #[tokio::test]
+    async fn races_any_and_timeouts() {
+        let futures: [Pin<Box<dyn Future<Output = u8>>>; 2] = [
+            Box::pin(std::future::pending()),
+            Box::pin(std::future::ready(3)),
+        ];
+        assert_eq!(race(futures).await, 3);
+        let futures = [
+            Box::pin(std::future::ready(Err("a"))) as Pin<Box<dyn Future<Output = Result<u8, _>>>>,
+            Box::pin(std::future::ready(Ok(2))),
+        ];
+        assert_eq!(any(futures).await, Ok(2));
+        let failures = ["a", "b"].map(|error| std::future::ready(Err::<u8, _>(error)));
+        assert_eq!(any(failures).await, Err(vec!["a", "b"]));
+        let late = timeout(
+            std::time::Duration::from_millis(5),
+            std::future::pending::<()>(),
+        )
+        .await;
+        assert_eq!(late.unwrap_err().name(), "TimeoutError");
+        assert_eq!(
+            timeout(std::time::Duration::from_secs(5), async { 1 })
+                .await
+                .unwrap(),
+            1
+        );
     }
 
     #[tokio::test]

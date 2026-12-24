@@ -46,7 +46,6 @@ postgres = [
     "dep:graphile_worker",
     "dep:time",
     "dep:hkdf",
-    "dep:sha2",
     "handlers",
 ]
 # Conversions for anyhow's errors.
@@ -103,6 +102,10 @@ required-features = ["local"]
 
 [[example]]
 name = "approval"
+required-features = ["local"]
+
+[[example]]
+name = "cancellation"
 required-features = ["local"]
 
 [[example]]

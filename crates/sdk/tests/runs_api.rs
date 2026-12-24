@@ -283,7 +283,14 @@ async fn delete_runs_deletes_finished_runs_only() {
         done.delete().await.unwrap().outcome,
         DeleteDataOutcome::AlreadyDeleted
     );
-    assert_eq!(done.result().await.unwrap_err().name(), "RunExpiredError");
+    let expired = done.result().await.unwrap_err();
+    assert_eq!(expired.name(), "RunExpiredError");
+    let message = expired.message();
+    let prefix = format!("Run \"{}\" completed, but its data expired at ", done.id());
+    assert!(
+        message.starts_with(&prefix) && message.ends_with("Z and is no longer readable."),
+        "{message}"
+    );
     going.cancel().await.unwrap();
 }
 

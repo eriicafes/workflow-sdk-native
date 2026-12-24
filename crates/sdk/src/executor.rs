@@ -57,9 +57,14 @@ struct Request {
 impl Workflow {
     /// Returns the workflow of a delivery, holding nothing until its first
     /// activation.
-    pub(crate) fn new(world: &Arc<dyn World>, delivery: &Arc<Mutex<Delivery>>) -> Self {
+    pub(crate) fn new(
+        world: &Arc<dyn World>,
+        delivery: &Arc<Mutex<Delivery>>,
+        encrypted: &Arc<AtomicBool>,
+    ) -> Self {
         let (requests, receiver) = mpsc::channel::<Request>();
         let world = world.clone();
+        let encrypted = encrypted.clone();
         let delivery = delivery.clone();
         let runtime = tokio::runtime::Handle::try_current().ok();
         let thread = std::thread::Builder::new()
@@ -70,7 +75,7 @@ impl Workflow {
                 let _runtime = runtime.as_ref().map(|runtime| runtime.enter());
                 let mut live = None;
                 for request in receiver {
-                    let result = activate(&mut live, &world, &delivery, request);
+                    let result = activate(&mut live, &world, &delivery, &encrypted, request);
                     if let Some((reply, result)) = result {
                         let _ = reply.send(result);
                     }
@@ -123,6 +128,7 @@ fn activate(
     live: &mut Option<Live>,
     world: &Arc<dyn World>,
     delivery: &Arc<Mutex<Delivery>>,
+    encrypted: &Arc<AtomicBool>,
     request: Request,
 ) -> Option<(oneshot::Sender<WorkflowYield>, WorkflowYield)> {
     let Request {
@@ -148,7 +154,12 @@ fn activate(
                 },
             ));
         };
-        let replay = Rc::new(Replay::new(world.clone(), delivery.clone(), run));
+        let replay = Rc::new(Replay::new(
+            world.clone(),
+            delivery.clone(),
+            encrypted.clone(),
+            run,
+        ));
         replay.now.set(at);
         let input = String::from_utf8_lossy(&input.0).into_owned();
         let root = {
@@ -174,6 +185,9 @@ struct Live {
     root: Option<WorkflowFuture>,
     woken: Arc<Flag>,
     waker: Waker,
+    /// Where the workflow function ended, held while the steps that record
+    /// its aborts settle.
+    finished: Option<WorkflowYield>,
 }
 
 impl Live {
@@ -185,6 +199,7 @@ impl Live {
             root: Some(root),
             woken,
             waker,
+            finished: None,
         }
     }
 
@@ -210,6 +225,18 @@ impl Live {
     /// `None` while it waits.
     fn poll(&mut self) -> Option<WorkflowYield> {
         let replay = &self.replay;
+        if self.finished.is_some() {
+            if replay.stopped.get() {
+                return Some(WorkflowYield::Stopped);
+            }
+            if let Some(error) = replay.failure.borrow_mut().take() {
+                return Some(WorkflowYield::Failed { error });
+            }
+            if replay.aborts.borrow().recording() {
+                return None;
+            }
+            return self.finished.take();
+        }
         let future = self.root.as_mut().expect("a live workflow has its future");
         while self.woken.0.swap(false, Ordering::SeqCst) {
             let mut cx = Context::from_waker(&self.waker);
@@ -221,25 +248,31 @@ impl Live {
             if let Some(error) = replay.failure.borrow_mut().take() {
                 return Some(WorkflowYield::Failed { error });
             }
-            match polled {
-                Ok(Poll::Ready(Ok(output))) => {
-                    return Some(WorkflowYield::Completed {
-                        output: encoded(output),
-                    });
+            let ended = match polled {
+                Ok(Poll::Ready(Ok(output))) => WorkflowYield::Completed {
+                    output: encoded(output),
+                },
+                Ok(Poll::Ready(Err(error))) => WorkflowYield::Failed {
+                    error: encoded(error),
+                },
+                Ok(Poll::Pending) => {
+                    replay.children_before_wait();
+                    continue;
                 }
-                Ok(Poll::Ready(Err(error))) => {
-                    return Some(WorkflowYield::Failed {
-                        error: encoded(error),
-                    });
-                }
-                Ok(Poll::Pending) => replay.children_before_wait(),
                 Err(panic) => {
                     let error = Error::new(panic_message(panic.as_ref()));
                     return Some(WorkflowYield::Failed {
                         error: encoded(error.to_devalue()),
                     });
                 }
+            };
+            // The run ends once the aborts it made are recorded, so the
+            // steps that follow them learn of them.
+            if replay.aborts.borrow().recording() {
+                self.finished = Some(ended);
+                return None;
             }
+            return Some(ended);
         }
         None
     }
@@ -260,6 +293,8 @@ pub(crate) struct Replay {
     /// in.
     pub(crate) world: Arc<dyn World>,
     delivery: Arc<Mutex<Delivery>>,
+    /// Set once the delivery read the run's key: the run is encrypted.
+    encrypted: Arc<AtomicBool>,
     pub(crate) run: RunInfo,
     /// The replay clock: the `at` of the last job applied.
     pub(crate) now: Cell<Timestamp>,
@@ -281,6 +316,8 @@ pub(crate) struct Replay {
     /// The slots workflow code holds, in the order it got them: from a lock
     /// call's resolution until its release.
     held: RefCell<Vec<HeldSlot>>,
+    /// The run's durable abort signals.
+    pub(crate) aborts: RefCell<crate::cancel::Aborts>,
     wakers: RefCell<HashMap<Key, Waker>>,
 }
 
@@ -331,10 +368,16 @@ pub(crate) enum Key {
 }
 
 impl Replay {
-    fn new(world: Arc<dyn World>, delivery: Arc<Mutex<Delivery>>, run: RunInfo) -> Self {
+    fn new(
+        world: Arc<dyn World>,
+        delivery: Arc<Mutex<Delivery>>,
+        encrypted: Arc<AtomicBool>,
+        run: RunInfo,
+    ) -> Self {
         Replay {
             world,
             delivery,
+            encrypted,
             now: Cell::new(run.started_at),
             run,
             stopped: Cell::new(false),
@@ -348,8 +391,14 @@ impl Replay {
             rates: RefCell::default(),
             locks: RefCell::default(),
             held: RefCell::default(),
+            aborts: RefCell::default(),
             wakers: RefCell::default(),
         }
+    }
+
+    /// Reports whether the run's data is encrypted.
+    pub(crate) fn encrypted(&self) -> bool {
+        self.encrypted.load(Ordering::SeqCst)
     }
 
     /// Sends a command. A divergence stops the replay, and a rejection fails
@@ -514,12 +563,16 @@ impl Replay {
                 result,
             } => {
                 self.now.set(at);
+                if crate::cancel::step_resolved(self, &step_id) {
+                    return;
+                }
                 self.steps.borrow_mut().insert(step_id.clone(), result);
                 Key::Step(step_id)
             }
             Job::FireWait { at, wait_id } => {
                 self.now.set(at);
                 self.waits.borrow_mut().insert(wait_id.clone(), ());
+                crate::cancel::wait_fired(self, &wait_id);
                 Key::Wait(wait_id)
             }
             Job::HookCreated { at, hook_id } => {
@@ -533,6 +586,9 @@ impl Replay {
                 payload,
             } => {
                 self.now.set(at);
+                if crate::cancel::hook_received(self, &hook_id, &payload) {
+                    return;
+                }
                 self.hook(&hook_id, |hook| hook.payloads.push_back(payload));
                 Key::Hook(hook_id)
             }

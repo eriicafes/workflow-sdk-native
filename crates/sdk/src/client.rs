@@ -410,13 +410,19 @@ pub(crate) fn default_client() -> Result<Client, Error> {
 fn expired(run: &entities::Run) -> Error {
     let status = match run.status {
         Status::Completed => "completed",
+        Status::Pending => "is pending",
+        Status::Running => "is running",
         Status::Failed => "is failed",
-        _ => "is cancelled",
+        Status::Cancelled => "is cancelled",
     };
+    let expired_at = run
+        .expired_at
+        .and_then(|at| crate::devalue::Date::from_millis(at.0).to_iso_string())
+        .unwrap_or_default();
     Error::named(
         "RunExpiredError",
         format!(
-            "Run \"{}\" {status}, but its data expired and is no longer readable.",
+            "Run \"{}\" {status}, but its data expired at {expired_at} and is no longer readable.",
             run.run_id
         ),
     )
