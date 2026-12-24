@@ -39,7 +39,7 @@ fn local_divergences() -> Divergences {
         .call(
             "calls the reference World does not serve",
             0,
-            "the World answers runs.getEncryptionKey with no key, its runs' data not being encrypted",
+            "the World serves no locks namespace, so it refuses locks.tick with the `unsupported` sentinel",
         )
         .call(
             "world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served",

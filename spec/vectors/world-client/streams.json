@@ -85,19 +85,19 @@
       "result": {
         "ok": {
           "streamChunks": {
-            "cursor": "2",
             "data": [
               {
-                "data": "YQ==",
-                "index": 0
+                "index": 0,
+                "data": "YQ=="
               },
               {
-                "data": "Yg==",
-                "index": 1
+                "index": 1,
+                "data": "Yg=="
               }
             ],
-            "done": false,
-            "hasMore": true
+            "cursor": "2",
+            "hasMore": true,
+            "done": false
           }
         }
       }
@@ -116,15 +116,15 @@
       "result": {
         "ok": {
           "streamChunks": {
-            "cursor": null,
             "data": [
               {
-                "data": "Yw==",
-                "index": 2
+                "index": 2,
+                "data": "Yw=="
               }
             ],
-            "done": false,
-            "hasMore": false
+            "cursor": null,
+            "hasMore": false,
+            "done": false
           }
         }
       }
@@ -142,15 +142,15 @@
       "result": {
         "ok": {
           "streamChunks": {
-            "cursor": null,
             "data": [
               {
-                "data": "Yw==",
-                "index": 2
+                "index": 2,
+                "data": "Yw=="
               }
             ],
-            "done": false,
-            "hasMore": false
+            "cursor": null,
+            "hasMore": false,
+            "done": false
           }
         }
       }
@@ -169,15 +169,15 @@
       "result": {
         "ok": {
           "streamChunks": {
-            "cursor": "2",
             "data": [
               {
-                "data": "Yg==",
-                "index": 1
+                "index": 1,
+                "data": "Yg=="
               }
             ],
-            "done": false,
-            "hasMore": true
+            "cursor": "2",
+            "hasMore": true,
+            "done": false
           }
         }
       }
@@ -207,23 +207,23 @@
       "result": {
         "ok": {
           "streamChunks": {
-            "cursor": null,
             "data": [
               {
-                "data": "YQ==",
-                "index": 0
+                "index": 0,
+                "data": "YQ=="
               },
               {
-                "data": "Yg==",
-                "index": 1
+                "index": 1,
+                "data": "Yg=="
               },
               {
-                "data": "Yw==",
-                "index": 2
+                "index": 2,
+                "data": "Yw=="
               }
             ],
-            "done": true,
-            "hasMore": false
+            "cursor": null,
+            "hasMore": false,
+            "done": true
           }
         }
       }

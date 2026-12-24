@@ -105,6 +105,9 @@ const WIRE = [
           manifest: true,
           streamRead: true,
           maxQueueDelayMs: 0,
+          getMany: true,
+          cancelMany: false,
+          eventsFeed: true,
         },
       },
     },
@@ -279,6 +282,67 @@ for (const { file, name, error, expect } of ERRORS) {
     reads: [first.toString('hex'), first.subarray(0, 5).toString('hex')],
     reconnect: { startIndex: 2, reads: [second.toString('hex')] },
     expect: { chunks: [{ index: 0, data: 'a' }, { index: 1, data: 'b' }, { index: 2, data: 'c' }], end: 'end' },
+  });
+}
+
+// Event feeds: a run's events framed as a stream read is, split into
+// network reads, and what a reader makes of them.
+
+const FEED_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
+const FEED_STEP = 'step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE';
+const feedEvent = (n, eventType, fields = {}) => ({
+  runId: FEED_RUN,
+  eventId: `evnt_${String(n).padStart(26, '0')}`,
+  eventType,
+  ...fields,
+  createdAt: time('2025-03-26T10:15:05.076Z'),
+  specVersion: 9,
+});
+const eventsFrame = (events) => frame({ type: 'events' }, Buffer.from(encoder.encode(toCBOR(events))));
+const STEP_STARTED = feedEvent(3, 'step_started', { correlationId: FEED_STEP, data: json({ attempt: 1 }) });
+const STEP_COMPLETED = feedEvent(4, 'step_completed', {
+  correlationId: FEED_STEP,
+  data: json({ stepName: 'step//./src/order//charge', result: 'ZGV2bFsxXQ==' }),
+});
+const RUN_CANCELLED = feedEvent(5, 'run_cancelled');
+const feedExpect = (...events) => events.map(({ eventId, eventType }) => ({ eventId, eventType }));
+{
+  const body = Buffer.concat([
+    eventsFrame([STEP_STARTED]),
+    frame({ type: 'ping' }),
+    eventsFrame([STEP_COMPLETED, RUN_CANCELLED]),
+    frame({ type: 'end' }),
+  ]);
+  vector('events-feed', {
+    name: 'events across split and packed reads, a ping and the end',
+    kind: 'remoteEventsFeed',
+    afterSlot: 2,
+    reads: [body.subarray(0, 5), body.subarray(5, 60), body.subarray(60)].map((part) => part.toString('hex')),
+    expect: { events: feedExpect(STEP_STARTED, STEP_COMPLETED, RUN_CANCELLED), end: 'end' },
+  });
+}
+{
+  const second = eventsFrame([STEP_COMPLETED]);
+  const body = Buffer.concat([eventsFrame([STEP_STARTED]), second.subarray(0, second.length - 20)]);
+  vector('events-feed-cut-off', {
+    name: 'a body cut off without the end or an error ends the feed',
+    kind: 'remoteEventsFeed',
+    afterSlot: 2,
+    reads: [body.toString('hex')],
+    expect: { events: feedExpect(STEP_STARTED), end: 'cutOff' },
+  });
+}
+{
+  const body = Buffer.concat([
+    eventsFrame([STEP_STARTED]),
+    frame({ type: 'error', error: { code: 'not_found', message: 'workflow: run not found', sentinel: 'run_not_found' } }),
+  ]);
+  vector('events-feed-error', {
+    name: 'an error frame ends the feed with the RPC error',
+    kind: 'remoteEventsFeed',
+    afterSlot: 2,
+    reads: [body.toString('hex')],
+    expect: { events: feedExpect(STEP_STARTED), end: 'error', error: { code: 'not_found', sentinel: 'run_not_found' } },
   });
 }
 

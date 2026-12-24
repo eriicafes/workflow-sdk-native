@@ -217,6 +217,9 @@ fn diverges(vector: &str, call: usize) -> Option<&'static str> {
         ("a hook whose token another run holds records hook_conflict", 5) => {
             "world-local answers a hook_conflict without the run"
         }
+        ("a World without keys answers runs.getEncryptionKey with no key", 0) => {
+            "the storage serves no encryption keys: the Local World answers runs.getEncryptionKey"
+        }
         _ => return None,
     };
     Some(reason)

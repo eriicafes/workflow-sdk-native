@@ -38,12 +38,12 @@
         "ok": {
           "event": {
             "event": {
-              "createdAt": 1742984105076,
-              "eventId": "evnt_00000000000000000000000001",
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "eventId": "evnt_00000000000000000000000001",
+              "createdAt": 1742984105076,
               "specVersion": 9,
-              "data": null,
-              "eventType": "run_started"
+              "eventType": "run_started",
+              "data": null
             }
           }
         }

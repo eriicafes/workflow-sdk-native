@@ -221,8 +221,12 @@ scenario('pagination', 'a log is read a page at a time', 'paginate, events.list,
   await w.call('events.get', { runId: RUN, eventId: 'evnt_00000000000000000000000009' });
 });
 
-scenario('unimplemented', 'calls the reference World does not serve', 'Storage', async (w) => {
+scenario('encryption-key', 'a World without keys answers runs.getEncryptionKey with no key', 'Storage', async (w) => {
   await w.call('runs.getEncryptionKey', { runId: RUN, deploymentId: 'dpl_1' });
+});
+
+scenario('unimplemented', 'calls the reference World does not serve', 'Storage', async (w) => {
+  await w.call('locks.tick', { id: 'tick_1', deploymentId: 'dpl_1' });
 });
 
 mkdirSync(OUT, { recursive: true });

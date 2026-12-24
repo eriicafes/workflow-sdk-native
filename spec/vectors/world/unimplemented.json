@@ -6,16 +6,16 @@
     {
       "now": 1742984105076,
       "call": {
-        "method": "runs.getEncryptionKey",
+        "method": "locks.tick",
         "input": {
-          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "id": "tick_1",
           "deploymentId": "dpl_1"
         }
       },
       "result": {
         "err": {
           "code": "unimplemented",
-          "message": "runs.getEncryptionKey is not implemented"
+          "message": "locks.tick is not implemented"
         }
       }
     }

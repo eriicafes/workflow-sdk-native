@@ -819,7 +819,7 @@ async fn play(url: &str, dir: &str, reference: Reference) {
 fn diverges(reference: Reference, vector: &str, call: usize) -> Option<&'static str> {
     let reason = match (vector, call) {
         ("calls the reference World does not serve", 0) => {
-            "the World answers runs.getEncryptionKey, with no key unless configured"
+            "the World runs lock ticks, and refuses a tick it did not name"
         }
         (
             "world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served",

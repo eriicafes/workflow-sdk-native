@@ -180,6 +180,10 @@ fn diverges(vector: &str, call: usize) -> bool {
                 "a hook whose token another run holds records hook_conflict",
                 5
             )
+            | (
+                "a World without keys answers runs.getEncryptionKey with no key",
+                0
+            )
     )
 }
 

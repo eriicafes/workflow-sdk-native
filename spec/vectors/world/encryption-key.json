@@ -1,0 +1,22 @@
+{
+  "name": "a World without keys answers runs.getEncryptionKey with no key",
+  "source": "@workflow/world-sim src/store.ts (vercel/workflow 5740909) > Storage",
+  "kind": "world",
+  "script": [
+    {
+      "now": 1742984105076,
+      "call": {
+        "method": "runs.getEncryptionKey",
+        "input": {
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+          "deploymentId": "dpl_1"
+        }
+      },
+      "result": {
+        "ok": {
+          "encryptionKey": null
+        }
+      }
+    }
+  ]
+}
