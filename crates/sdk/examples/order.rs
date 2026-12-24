@@ -89,6 +89,8 @@ async fn main() -> Result<(), workflow::Error> {
             println!("  {line}");
         }
     }
-    world.close();
+    workflow::worlds::World::close(&world)
+        .await
+        .map_err(|error| workflow::Error::new(error.message))?;
     Ok(())
 }

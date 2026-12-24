@@ -29,7 +29,7 @@ async fn runs_are_stored_in_the_data_directory() {
     let client = Client::new(world.clone());
     let run = client.start(greet, "ada".to_owned()).await.unwrap();
     assert_eq!(run.result().await.unwrap(), "HELLO ADA!");
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
     drop((client, world));
 
     let reopened = LocalWorld::open(&dir, Registry::new()).unwrap();
@@ -82,7 +82,7 @@ async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
         .await
         .unwrap();
     assert_eq!(stored.deployment_id, world.deployment_id());
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -211,7 +211,8 @@ async fn start_options_are_set_on_the_created_run() {
             "{error}"
         );
     }
-    world.close();
+    // Its delivery never ends, so it is dropped rather than closed.
+    drop(world);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -266,7 +267,7 @@ async fn the_rpc_and_webhook_handlers_answer_on_http_types() {
         .body(Bytes::new())
         .unwrap();
     assert_eq!(webhook.handle(request).await.status(), 404);
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -277,13 +278,13 @@ async fn reopening_queues_runs_that_have_not_ended() {
         .start(greet, "bo".to_owned())
         .await
         .unwrap();
-    world.close();
+    // Its delivery never ends, so it is dropped rather than closed.
     drop(world);
 
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let run = Client::new(world.clone()).run::<String>(run.id());
     assert_eq!(run.result().await.unwrap(), "HELLO BO!");
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -327,7 +328,7 @@ async fn client_calls_read_the_data_directory() {
     let page = waiting.await.unwrap().unwrap();
     assert_eq!(page.data.len(), 1);
     assert_eq!(page.data[0].data.as_bytes(), b"hi");
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[step]
@@ -420,7 +421,7 @@ async fn locks_hand_their_slot_to_one_run_at_a_time() {
         .await
         .unwrap_err();
     assert!(error.message().contains("concurrency"), "{error:?}");
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -436,7 +437,7 @@ async fn dropped_and_scoped_slots_are_released() {
         tokens.windows(2).all(|pair| pair[0] < pair[1]),
         "{tokens:?}"
     );
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -458,7 +459,7 @@ async fn runs_older_than_locks_are_refused_them() {
             .contains("experimental_lock() needs a run at spec version 11"),
         "{error:?}"
     );
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -467,11 +468,12 @@ async fn rate_limits_refuse_calls_past_their_longest_wait() {
     let client = Client::new(world.clone());
     let run = client.start(limited, 3).await.unwrap();
     assert_eq!(run.result().await.unwrap(), 1);
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn optional_world_members_have_their_defaults() {
+async fn optional_world_members_are_served() {
+    use futures_util::StreamExt;
     use workflow::worlds::{
         EventsSubscribeInput, ResolveData, RunsCancelManyInput, RunsGetManyInput,
         RunsWaitForTerminalStatusInput, World, WorldErrorCode,
@@ -525,15 +527,18 @@ async fn optional_world_members_have_their_defaults() {
         .await
         .unwrap_err();
     assert_eq!(error.code, WorldErrorCode::Unimplemented);
-    let feed = world
+    // The live feed replays the log after the slot, then follows it.
+    let mut feed = world
         .events()
         .subscribe(EventsSubscribeInput {
             run_id: id,
-            after_slot: 0,
+            after_slot: 1,
         })
         .await
-        .unwrap();
-    assert!(feed.is_none());
+        .unwrap()
+        .expect("the Local World has a live feed");
+    let second = feed.next().await.unwrap().unwrap();
+    assert_eq!(second.event_id.slot(), Some(2));
     assert!(world.base_url().starts_with("http"));
     World::start(&world).await.unwrap();
 }

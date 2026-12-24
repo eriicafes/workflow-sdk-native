@@ -35,7 +35,7 @@ use workflow_native_protocol::entities::{Hook, Run};
 use workflow_native_protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use workflow_native_protocol::payload::Payload;
 use workflow_native_protocol::queue::{
-    QueueInput, QueueOptions, QueuePayload, WORKFLOW_QUEUE_PREFIX, WorkflowInvokePayload,
+    QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload,
     workflow_queue_name,
 };
 use workflow_native_protocol::rules::{RulesCall, RulesLimits, RulesStart};
@@ -110,6 +110,34 @@ pub struct Config {
     /// to each deployment's flow route. Runs then replay only on the
     /// deployment they are pinned to.
     pub deployment_affinity: bool,
+    /// Whether opening the World queues the runs of its tag that have not
+    /// ended, which an earlier process's in-memory queue lost. Tests that
+    /// start from a clean data directory may turn it off.
+    pub recover_active_runs: bool,
+    /// Whether the World serves the `analytics.*` calls. Off, tools list
+    /// runs, steps, events and hooks from storage; run usage is still
+    /// served.
+    pub analytics: bool,
+    /// The app's base URL, which webhook URLs are made under. Without one,
+    /// the World uses `WORKFLOW_LOCAL_BASE_URL` as it reads it when asked,
+    /// and otherwise [`default_base_url`](crate::worlds::default_base_url)'s.
+    pub base_url: Option<String>,
+    /// The most deliveries the World's queue runs at once.
+    pub queue_concurrency: usize,
+}
+
+/// The deliveries the queue runs at once unless
+/// `WORKFLOW_LOCAL_QUEUE_CONCURRENCY` says otherwise.
+pub const DEFAULT_QUEUE_CONCURRENCY: usize = 1000;
+
+/// Reads a boolean setting as world-local does: `0` or `false` is off, `1`
+/// or `true` on, in any case, and anything else is `default`.
+fn flag(value: Option<String>, default: bool) -> bool {
+    match value.map(|value| value.to_ascii_lowercase()).as_deref() {
+        Some("0" | "false") => false,
+        Some("1" | "true") => true,
+        _ => default,
+    }
 }
 
 impl Config {
@@ -122,12 +150,19 @@ impl Config {
             max_events: DEFAULT_MAX_EVENTS,
             hook_retention_limit_days: DEFAULT_HOOK_RETENTION_LIMIT_DAYS,
             deployment_affinity: false,
+            recover_active_runs: true,
+            analytics: true,
+            base_url: None,
+            queue_concurrency: DEFAULT_QUEUE_CONCURRENCY,
         }
     }
 
     /// The configuration world-local reads from the environment:
     /// `WORKFLOW_LOCAL_DATA_DIR`, `WORKFLOW_SPEC_VERSION`,
-    /// `WORKFLOW_MAX_EVENTS` and `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`.
+    /// `WORKFLOW_MAX_EVENTS`, `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`,
+    /// `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS`, `WORKFLOW_LOCAL_ANALYTICS` and
+    /// `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`. The base URL is left to
+    /// `WORKFLOW_LOCAL_BASE_URL` as the World reads it when asked.
     pub fn from_env() -> Self {
         let var = |name: &str| {
             std::env::var(name)
@@ -154,6 +189,12 @@ impl Config {
                 .and_then(|value| value.parse().ok())
                 .filter(|days: &f64| days.is_finite() && *days >= 0.0)
                 .unwrap_or(DEFAULT_HOOK_RETENTION_LIMIT_DAYS),
+            recover_active_runs: flag(var("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS"), true),
+            analytics: flag(var("WORKFLOW_LOCAL_ANALYTICS"), true),
+            queue_concurrency: var("WORKFLOW_LOCAL_QUEUE_CONCURRENCY")
+                .and_then(|value| value.parse().ok())
+                .filter(|concurrency| *concurrency > 0)
+                .unwrap_or(DEFAULT_QUEUE_CONCURRENCY),
             ..Config::new(data_dir)
         }
     }
@@ -240,7 +281,6 @@ impl Storage {
             atomic_start_hook: Some(Active { active: true }),
             in_band_fence: true,
             consumed_through: true,
-            batch_outcome_barrier: true,
             rate_limits: true,
             locks: true,
             hook_resume_dedup: true,
@@ -298,6 +338,24 @@ impl Storage {
         }
     }
 
+    /// Up to `limit` of a run's events after the slot `after`, in log order
+    /// and with their data: what a live feed of the run reads next.
+    pub fn events_after(&self, run_id: &str, after: u64, limit: u64) -> Result<Vec<Event>, Error> {
+        let events = self
+            .store()
+            .events_page(run_id, None, Some(after), false, limit)?;
+        Ok(events.into_iter().map(|(_, _, event)| event).collect())
+    }
+
+    /// The database's data version, which changes when another connection
+    /// commits a write: how a waiter learns of another process's writes
+    /// without reading what they changed.
+    pub fn data_version(&self) -> Result<i64, Error> {
+        Ok(self
+            .db
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     /// The live hook that holds `token`, with its run's resume context.
     pub fn hook_by_token(&self, token: &str) -> Result<Option<Hook>, Error> {
         let store = self.store();
@@ -317,8 +375,11 @@ impl Storage {
         let mut messages = Vec::new();
         for run in self.active_runs()? {
             self.release_orphaned_steps(now, &run)?;
+            // The run's messages travel on the queue namespace its start
+            // recorded, else this process's.
+            let prefix = crate::runs::run_queue_prefix(&run, None);
             let wake = |message: WorkflowInvokePayload, opts: QueueOptions| QueueInput {
-                queue_name: workflow_queue_name(WORKFLOW_QUEUE_PREFIX, &run.workflow_name),
+                queue_name: workflow_queue_name(&prefix, &run.workflow_name),
                 message: QueuePayload::Invoke(Box::new(message)),
                 opts: QueueOptions {
                     deployment_id: run.deployment_id.clone(),
