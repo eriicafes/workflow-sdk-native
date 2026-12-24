@@ -264,7 +264,9 @@ those of the records under Records.
 | --- | --- | --- |
 | `runs.get` | `{runId, resolveData}` | `Run` |
 | `runs.list` | `{workflowName, status: [text], pagination, resolveData}` | `Page<Run>` |
+| `runs.getMany` | `{runIds: [text], resolveData}` | `[Run or null]` |
 | `runs.waitForTerminalStatus` | `{runId, timeout: duration, resolveData}` | `Run` |
+| `runs.cancelMany` | `{runIds: [text], cancelReason?}` | `{summary, results}` |
 | `runs.setAttributes` | `{runId, changes: [{key, value?}], writer?: {type, stepId?, attempt?}, allowReservedAttributes}` | `{}` |
 | `runs.deleteDataMany` | `{runIds: [text]}` | `{summary, results}` |
 | `runs.getEncryptionKey` | `{runId, deploymentId}` | bytes, or null when the run is not encrypted |
@@ -273,6 +275,16 @@ those of the records under Records.
 `timeout` passes, then answers the run as it is. A server caps `timeout` at
 30 seconds; a client that waits longer calls again. `resolveData` is `"all"`
 or `"none"`, which leaves out payloads; empty is `"all"`.
+
+`runs.getMany` answers one entry per ID, in their order, null for an ID
+of no run. `runs.cancelMany` writes `run_cancelled` for up to 500 distinct
+runs and does not notify their parents; a server whose World cancels one
+run at a time refuses it as unimplemented, and the caller then cancels each
+run. Its `summary` counts `requested`, `cancelled`, `alreadyCancelled`,
+`notCancellable`, `notFound` and `failed`, and each of its `results` is
+`{runId, outcome, status?, code?, retryable?}`, in the order of `runIds`. A
+client learns that an older server serves neither method from the unknown
+method error, and reads the runs with `runs.get`.
 
 `deleteDataMany`'s `summary` counts `requested`, `deleted`,
 `alreadyDeleted`, `skipped`, `notCreated`, `notFound` and `failed`, and each

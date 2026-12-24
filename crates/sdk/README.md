@@ -338,6 +338,37 @@ and 10 times it), a step that keeps running out of retries
 at 50, 80 and 95% of its event limit. A threshold of 0 turns its warning
 off.
 
+## On Local
+
+The `local` feature stores runs in `world.db` in the data directory, as
+`@workflow/world-local` does, and queues their messages in memory: at most
+`Config::queue_concurrency` deliveries run at once, a run's orchestrator
+deliveries run one at a time, a failed delivery is retried after 5 seconds,
+then with a backoff up to a minute, and a message is dropped after 256
+deliveries. `World::close` stops the queue and waits for the deliveries
+running. Opening a data directory queues again the runs of its tag that
+have not ended, each on the queue namespace its start recorded.
+Every write wakes the World's waiters, so `runs.waitForTerminalStatus` and
+reads of a stream that wait answer at once, and `events.subscribe` returns a
+live feed of a run's events.
+
+`Config::from_env` reads world-local's variables:
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `WORKFLOW_LOCAL_DATA_DIR` | `.workflow-data` | The data directory. |
+| `WORKFLOW_LOCAL_QUEUE_CONCURRENCY` | 1000 | The deliveries that run at once. |
+| `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS` | on | `0` or `false` doesn't queue the unfinished runs again on opening. |
+| `WORKFLOW_LOCAL_ANALYTICS` | on | `0` or `false` turns the `analytics.*` calls off; run usage is still served. |
+| `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
+| `WORKFLOW_LOCAL_BASE_URL` | `http://localhost:$PORT` | The app's base URL, read when the World is asked, unless `Config::base_url` sets one. |
+
+There is no loopback HTTP queue. The SDK's CLI and web UI read and write
+`world.db`, but a resume, wake or replay they make is queued on
+world-local's own queue, which a Rust process doesn't receive: it reaches a
+running Rust app only once the app restarts and recovers the run. Tools
+that call the app's World Remote server reach it at once.
+
 ## On Postgres
 
 The `postgres` feature stores runs in the tables of the Workflow SDK's
@@ -464,7 +495,14 @@ flow route, `/.well-known/workflow/v1/flow`. `VercelWorld::from_env` reads
 the deployment, project, region, OIDC token and deployment key from the
 variables Vercel sets. Stream writes go over the backend's stream socket
 with the OIDC token, and through HTTP while it opens, when it fails, through
-Vercel's API proxy, or with `WORKFLOW_STREAMS_TRANSPORT=http`. Serve the
+Vercel's API proxy, or with `WORKFLOW_STREAMS_TRANSPORT=http`.
+`events.subscribe` reads a run's live feed over the backend's events
+socket, except through the API proxy or with
+`WORKFLOW_EVENTS_TRANSPORT=http`; `runs.waitForTerminalStatus` holds the
+read on the backend; `runs.cancelMany` cancels up to 500 runs in one
+request. `Options::base_url` sets the app's base URL, `https://$VERCEL_URL`
+by default, and run usage is served when
+`WORKFLOW_EXPERIMENTAL_VERCEL_USAGE` is `1` or `true`. Serve the
 route with the handler
 `workflow::worlds::vercel::queue` returns, which takes and returns `http` types,
 from any framework, and add its `queue/v2beta` trigger to `vercel.json`:
@@ -538,8 +576,10 @@ optional have defaults a World overrides when its backend does better:
 | `World::start`, `World::close` | Nothing. |
 | `World::base_url` | `https://$VERCEL_URL` on Vercel, otherwise `http://localhost:$PORT`, port 3000 when unset. |
 
-`base_url` is the app's absolute public URL, which webhook URLs are made
-under; `workflow::worlds::normalize_base_url` checks one a World is
+The Local World waits for a run and has a live feed; Vercel's World reads
+many runs at once, waits on the backend, cancels many runs and has a live
+feed; the Remote World forwards the run members to its server. `base_url`
+is the app's absolute public URL, which webhook URLs are made under; `workflow::worlds::normalize_base_url` checks one a World is
 configured with.
 
 A World's queue delivers a run's orchestrator messages one at a time, as
@@ -589,10 +629,12 @@ with the World declaring deployment affinity, as the Local World does with
 started it.
 
 The `remote` feature is the app's side. `RemoteWorld::connect` takes a
-`Config` with the server's URL, a token, headers, an HTTP client and the
-app's deployment, and `RemoteWorld::from_env()` reads
-`WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN` and
-`WORKFLOW_REMOTE_DEPLOYMENT_ID`. An app that also executes serves its flow
+`Config` with the server's URL, a token, headers, an HTTP client, the
+app's deployment and its base URL, and `RemoteWorld::from_env()` reads
+`WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN`,
+`WORKFLOW_REMOTE_DEPLOYMENT_ID` and `WORKFLOW_REMOTE_BASE_URL`. It forwards
+`runs.getMany`, `runs.waitForTerminalStatus` and `runs.cancelMany` to the
+server, which answers them with its World's. An app that also executes serves its flow
 route with `workflow::worlds::remote::queue`, which requires the World's token
 unless `authorize` decides instead:
 

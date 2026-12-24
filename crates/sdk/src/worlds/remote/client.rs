@@ -8,10 +8,12 @@ use workflow_native_core::protocol::world::{
 
 use ciborium::value::Value;
 use serde::de::DeserializeOwned;
+use workflow_native_core::protocol::client::ResolveData;
 use workflow_native_core::protocol::client::{
     ClientCall, ClientResult, Page, StreamChunk, StreamChunksPage, StreamsGetChunksInput,
 };
-use workflow_native_core::protocol::entities::Hook;
+use workflow_native_core::protocol::entities::{Hook, Run};
+use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::QueueResult;
 use workflow_native_core::protocol::world::{
@@ -42,11 +44,14 @@ pub struct Config {
     /// which the runs it starts record. Without one, the World reports the
     /// server's deployment.
     pub deployment_id: Option<String>,
+    /// The app's base URL, which webhook URLs are made under. Without
+    /// one, [`default_base_url`](crate::worlds::default_base_url)'s.
+    pub base_url: Option<String>,
 }
 
 impl Config {
-    /// Returns the config `WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN`
-    /// and `WORKFLOW_REMOTE_DEPLOYMENT_ID` give.
+    /// Returns the config `WORKFLOW_REMOTE_URL`, `WORKFLOW_REMOTE_TOKEN`,
+    /// `WORKFLOW_REMOTE_DEPLOYMENT_ID` and `WORKFLOW_REMOTE_BASE_URL` give.
     pub fn from_env() -> Self {
         let var = |name| {
             std::env::var(name)
@@ -57,6 +62,7 @@ impl Config {
             url: var("WORKFLOW_REMOTE_URL").unwrap_or_default(),
             token: var("WORKFLOW_REMOTE_TOKEN"),
             deployment_id: var("WORKFLOW_REMOTE_DEPLOYMENT_ID"),
+            base_url: var("WORKFLOW_REMOTE_BASE_URL"),
             ..Default::default()
         }
     }
@@ -77,6 +83,7 @@ pub struct RemoteWorld {
 struct Inner {
     transport: Transport,
     deployment_id: Option<String>,
+    base_url: Option<String>,
     spec: Spec,
 }
 
@@ -89,7 +96,8 @@ struct Transport {
 }
 
 impl RemoteWorld {
-    /// Connects to the server `config` names and makes the handshake.
+    /// Connects to the server `config` names and makes the handshake. A
+    /// base URL that is not an absolute `http` or `https` URL is refused.
     pub async fn connect(config: Config) -> Result<Self, WorldError> {
         if config.url.is_empty() {
             return Err(world_error(
@@ -97,6 +105,13 @@ impl RemoteWorld {
                 "the server's URL is not set",
             ));
         }
+        let base_url = config
+            .base_url
+            .as_deref()
+            .filter(|url| !url.is_empty())
+            .map(crate::worlds::normalize_base_url)
+            .transpose()
+            .map_err(|error| world_error(WorldErrorCode::InvalidArgument, error.to_string()))?;
         let transport = Transport {
             base: config.url.trim_end_matches('/').to_owned(),
             token: config.token,
@@ -110,6 +125,7 @@ impl RemoteWorld {
             inner: Arc::new(Inner {
                 transport,
                 deployment_id: config.deployment_id.filter(|id| !id.is_empty()),
+                base_url,
                 spec,
             }),
         })
@@ -394,6 +410,15 @@ impl World for RemoteWorld {
         self.inner.spec.features.clone()
     }
 
+    /// The configured base URL, else
+    /// [`default_base_url`](crate::worlds::default_base_url)'s.
+    fn base_url(&self) -> String {
+        self.inner
+            .base_url
+            .clone()
+            .unwrap_or_else(crate::worlds::default_base_url)
+    }
+
     /// Asks the server for a run ID in `region` when its World tags run IDs
     /// with regions.
     fn create_run_id<'a>(&'a self, region: &'a str) -> BoxFuture<'a, Result<String, WorldError>> {
@@ -495,7 +520,118 @@ impl RemoteWorld {
     }
 }
 
-crate::worlds::serve_namespaces!(RemoteWorld, write_session = write_session);
+impl RemoteWorld {
+    /// `runs.getMany` on the server. A server that does not know the
+    /// method is asked for each run with `runs.get`.
+    fn get_runs(
+        &self,
+        input: crate::worlds::RunsGetManyInput,
+    ) -> BoxFuture<'_, Result<Vec<Option<Run>>, WorldError>> {
+        Box::pin(async move {
+            let wire = map(vec![
+                (
+                    "runIds",
+                    Value::Array(
+                        input
+                            .run_ids
+                            .iter()
+                            .map(|id| Value::Text(id.0.clone()))
+                            .collect(),
+                    ),
+                ),
+                ("resolveData", Value::Text(resolve_name(input.resolve_data))),
+            ]);
+            match self.rpc("runs.getMany", wire).await {
+                Ok(Value::Array(items)) => items
+                    .into_iter()
+                    .map(|item| match item {
+                        Value::Null => Ok(None),
+                        item => read(fill_run(item)).map(Some),
+                    })
+                    .collect(),
+                Ok(_) => Err(transport("runs.getMany answered no list")),
+                Err(error) if unknown_method(&error) => {
+                    let mut runs = Vec::with_capacity(input.run_ids.len());
+                    for run_id in input.run_ids {
+                        match self.read_run(&run_id, input.resolve_data).await {
+                            Ok(run) => runs.push(Some(run)),
+                            Err(error) if error.code == WorldErrorCode::NotFound => runs.push(None),
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Ok(runs)
+                }
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    async fn read_run(&self, run_id: &RunId, resolve: ResolveData) -> Result<Run, WorldError> {
+        let input = map(vec![
+            ("runId", Value::Text(run_id.0.clone())),
+            ("resolveData", Value::Text(resolve_name(resolve))),
+        ]);
+        read(fill_run(self.rpc("runs.get", input).await?))
+    }
+
+    /// `runs.waitForTerminalStatus` on the server, called again while the
+    /// run goes on and the timeout has not passed, since a server holds
+    /// each call for 30 seconds at most.
+    fn wait_run(
+        &self,
+        input: crate::worlds::RunsWaitForTerminalStatusInput,
+    ) -> BoxFuture<'_, Result<Run, WorldError>> {
+        Box::pin(async move {
+            let deadline = tokio::time::Instant::now() + input.timeout;
+            loop {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let wire = map(vec![
+                    ("runId", Value::Text(input.run_id.0.clone())),
+                    (
+                        "timeout",
+                        Value::Integer((left.min(MAX_CALL_WAIT).as_nanos() as u64).into()),
+                    ),
+                    ("resolveData", Value::Text(resolve_name(input.resolve_data))),
+                ]);
+                let run: Run = read(fill_run(
+                    self.rpc("runs.waitForTerminalStatus", wire).await?,
+                ))?;
+                if run.status.is_terminal() || tokio::time::Instant::now() >= deadline {
+                    return Ok(run);
+                }
+            }
+        })
+    }
+
+    /// `runs.cancelMany` on the server, which answers it as its World does.
+    fn cancel_runs(
+        &self,
+        input: crate::worlds::RunsCancelManyInput,
+    ) -> BoxFuture<'_, Result<crate::worlds::CancelManyResult, WorldError>> {
+        Box::pin(async move { read(self.rpc("runs.cancelMany", to_wire(&input)).await?) })
+    }
+}
+
+/// The longest one `runs.waitForTerminalStatus` call asks the server to
+/// hold.
+const MAX_CALL_WAIT: Duration = Duration::from_secs(30);
+
+fn resolve_name(resolve: ResolveData) -> String {
+    if resolve.is_none() { "none" } else { "all" }.to_owned()
+}
+
+/// Whether the server refused a call as a method it does not serve.
+fn unknown_method(error: &WorldError) -> bool {
+    error.code == WorldErrorCode::InvalidArgument && error.message.contains("unknown method")
+}
+
+crate::worlds::serve_namespaces!(
+    RemoteWorld,
+    write_session = write_session,
+    get_many = get_runs,
+    wait_for_terminal_status = wait_run,
+    cancel_many = cancel_runs
+);
 
 /// The cursor of a read through the stream read route: the index of the
 /// next chunk.

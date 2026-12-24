@@ -42,6 +42,8 @@ async fn main() -> Result<(), workflow::Error> {
     for run in runs {
         println!("{}: {}", run.id(), run.result().await?);
     }
-    world.close();
+    workflow::worlds::World::close(&world)
+        .await
+        .map_err(|error| workflow::Error::new(error.message))?;
     Ok(())
 }

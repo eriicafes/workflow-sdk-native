@@ -563,6 +563,72 @@ async fn the_client_handshakes_and_calls() {
     assert_eq!(missing.sentinel, "hook_not_found");
 }
 
+#[tokio::test]
+async fn the_optional_run_members_are_forwarded() {
+    use workflow::worlds::{
+        ResolveData, RunsCancelManyInput, RunsGetManyInput, RunsWaitForTerminalStatusInput,
+        WorldErrorCode,
+    };
+    let base = serve(LocalWorld::open_temp(Idle), Some(TOKEN)).await;
+    let run = RunId(create_run(&base, "wf").await);
+    let missing = RunId("wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV".into());
+    let world = RemoteWorld::connect(Config {
+        url: base.clone(),
+        token: Some(TOKEN.into()),
+        base_url: Some("https://app.example.com/".into()),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(world.base_url(), "https://app.example.com");
+
+    let runs = world
+        .runs()
+        .get_many(RunsGetManyInput {
+            run_ids: vec![run.clone(), missing.clone(), run.clone()],
+            resolve_data: ResolveData::None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0].as_ref().unwrap().run_id, run);
+    assert!(runs[1].is_none());
+    assert_eq!(runs[2].as_ref().unwrap().run_id, run);
+
+    let started = std::time::Instant::now();
+    let waited = world
+        .runs()
+        .wait_for_terminal_status(RunsWaitForTerminalStatusInput {
+            run_id: run.clone(),
+            timeout: Duration::from_millis(300),
+            resolve_data: ResolveData::All,
+        })
+        .await
+        .unwrap();
+    assert!(!waited.status.is_terminal());
+    assert!(started.elapsed() >= Duration::from_millis(250));
+
+    // The Local World cancels one run at a time, which the server passes on.
+    let error = world
+        .runs()
+        .cancel_many(RunsCancelManyInput {
+            run_ids: vec![run],
+            cancel_reason: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, WorldErrorCode::Unimplemented, "{error:?}");
+
+    let bad = RemoteWorld::connect(Config {
+        url: base,
+        token: Some(TOKEN.into()),
+        base_url: Some("app.example.com".into()),
+        ..Config::default()
+    })
+    .await;
+    assert!(bad.is_err());
+}
+
 /// Serves `world` on a local port and returns its base URL.
 async fn serve(world: LocalWorld, token: Option<&str>) -> String {
     let options = Options {

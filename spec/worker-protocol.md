@@ -1078,5 +1078,7 @@ tools read their absence as not measured.
 
 - **Vercel's World against the live service.** The Rust SDK's Vercel World
   is checked against the SDK's client code and its encoding, not against
-  Vercel's servers. Its WebSocket writes, preloads and the run key fetch
-  are not ported.
+  Vercel's servers. It writes streams over the stream socket, fetches run
+  keys and reads the live feed of `events.subscribe` over the events
+  socket, but sends `events.create` over HTTP rather than the events
+  socket, and does not preload the event log a `run_started` answers.

@@ -28,9 +28,9 @@ use crate::wire::{
 };
 use crate::worlds::{
     EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, HooksGetByTokenInput,
-    LockTickParams, ResolveData, RunsGetEncryptionKeyInput, RunsGetInput,
-    RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World, WorldError, WorldErrorCode,
-    unsupported, world_error,
+    LockTickParams, ResolveData, RunsCancelManyInput, RunsGetEncryptionKeyInput, RunsGetInput,
+    RunsGetManyInput, RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World, WorldError,
+    WorldErrorCode, unsupported, world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -107,6 +107,28 @@ impl Server {
                     },
                 };
                 Ok(to_wire(&world.runs().wait_for_terminal_status(wait).await?))
+            }
+            "runs.getMany" => {
+                let input = incoming(input, None);
+                let run_ids = run_ids(&input)?;
+                let many = RunsGetManyInput {
+                    run_ids,
+                    resolve_data: if resolve_none(&input) {
+                        ResolveData::None
+                    } else {
+                        ResolveData::All
+                    },
+                };
+                let runs = world.runs().get_many(many).await?;
+                Ok(Value::Array(
+                    runs.iter()
+                        .map(|run| run.as_ref().map_or(Value::Null, to_wire))
+                        .collect(),
+                ))
+            }
+            "runs.cancelMany" => {
+                let input: RunsCancelManyInput = decode(incoming(input, None))?;
+                Ok(to_wire(&world.runs().cancel_many(input).await?))
             }
             "runs.setAttributes" => {
                 let input = incoming(input, None);
@@ -766,6 +788,19 @@ fn run_id(input: &Value) -> Result<RunId, Failure> {
     match text(input, "runId") {
         Some(id) => Ok(RunId(id.to_owned())),
         None => Err(invalid("missing runId")),
+    }
+}
+
+fn run_ids(input: &Value) -> Result<Vec<RunId>, Failure> {
+    match get(input, "runIds") {
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .map(|id| match id {
+                Value::Text(id) => Ok(RunId(id.clone())),
+                _ => Err(invalid("a run ID is not text")),
+            })
+            .collect(),
+        _ => Err(invalid("missing runIds")),
     }
 }
 

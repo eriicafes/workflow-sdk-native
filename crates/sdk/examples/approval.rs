@@ -58,6 +58,8 @@ async fn main() -> Result<(), workflow::Error> {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     println!("{}", run.result().await?);
-    world.close();
+    workflow::worlds::World::close(&world)
+        .await
+        .map_err(|error| workflow::Error::new(error.message))?;
     Ok(())
 }

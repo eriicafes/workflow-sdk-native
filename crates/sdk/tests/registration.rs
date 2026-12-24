@@ -34,7 +34,7 @@ async fn explicit_runners_run_what_they_list() {
     let client = Client::new(world.clone());
     let run = client.start(double, 21).await.unwrap();
     assert_eq!(run.result().await.unwrap(), 42);
-    world.close();
+    workflow::worlds::World::close(&world).await.unwrap();
 }
 
 #[test]
