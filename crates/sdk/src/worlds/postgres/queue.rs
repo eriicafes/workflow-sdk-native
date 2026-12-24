@@ -24,6 +24,14 @@
 //! has at most one job waiting; an arm from the tick's own delivery, whose
 //! job is taken, adds the next. The queue runs one of its jobs at a time,
 //! so two workers never run one tick at once.
+//!
+//! A run's orchestrator messages, but for intermediate hops of a wait's
+//! timer, are jobs in the Graphile queue named by the run's ID, so the
+//! run's orchestrator deliveries go one at a time across every worker: the
+//! queue half of the single-writer guarantee (see
+//! [`crate::worlds::serial`]). Unlike world-postgres's run delivery leases,
+//! a wake due while the run's delivery runs is delivered after it rather
+//! than coalesced into it.
 
 use std::fmt;
 use std::sync::Arc;
@@ -44,6 +52,7 @@ use workflow_native_core::protocol::world::WorldError;
 
 use crate::runtime::{BoundExecutor, now};
 use crate::wire::delivery::{decode_message, encode_message};
+use crate::worlds::serial::gate_key;
 
 /// The Graphile task every message is a job of: world-postgres's
 /// `${jobPrefix}flows` with its default job prefix.
@@ -284,7 +293,9 @@ impl Jobs {
             priority: None,
             max_attempts: MAX_JOB_ATTEMPTS,
             earliest: tick.is_some(),
-            queue_name: tick,
+            // A run's orchestrator jobs run in its Graphile queue, one at a
+            // time, as a tick's do in its own.
+            queue_name: gate_key(&message),
         })
         .await
         .map_err(workflow_native_core::rules::errors::internal)?;
@@ -373,7 +384,7 @@ async fn deliver(delivery: &Delivery, data: MessageData, attempts: u32) -> Resul
             let handoff = seconds == 0.0 && is_single_orchestrator(&message);
             let counted = !handoff && is_single_orchestrator(&message);
             let job_key = data.follow_up_key();
-            let queue_name = matches!(message, QueuePayload::LockTick(_)).then(|| job_key.clone());
+            let queue_name = gate_key(&message);
             delivery
                 .jobs
                 .add(NewJob {

@@ -33,6 +33,8 @@ mod dispatch;
 mod errors;
 mod inputs;
 mod locks;
+#[cfg(any(feature = "local", feature = "postgres"))]
+pub(crate) mod serial;
 mod streams;
 mod world;
 
