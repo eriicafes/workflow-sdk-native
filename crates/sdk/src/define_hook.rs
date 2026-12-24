@@ -29,7 +29,7 @@ use crate::{Client, Error};
 /// APPROVAL.resume("approval:42", &Approval { approved: true }).await?;
 /// ```
 pub struct TypedHook<T> {
-    validate: Option<fn(&T) -> Result<(), Error>>,
+    validate: Option<Validate<T>>,
     _payload: PhantomData<fn(T) -> T>,
 }
 
@@ -64,7 +64,7 @@ impl<T> TypedHook<T> {
     /// check refuses is not sent, and `resume` returns
     /// `Hook payload did not match the defined schema` with the check's
     /// error as its cause.
-    pub const fn validate(mut self, validate: fn(&T) -> Result<(), Error>) -> Self {
+    pub const fn validate(mut self, validate: Validate<T>) -> Self {
         self.validate = Some(validate);
         self
     }
@@ -126,3 +126,6 @@ impl<T: Serialize + DeserializeOwned> TypedHook<T> {
         Ok(())
     }
 }
+
+/// A check of a typed hook's payload.
+type Validate<T> = fn(&T) -> Result<(), Error>;

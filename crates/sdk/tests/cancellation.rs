@@ -65,6 +65,32 @@ async fn aborts_a_running_step() -> Result<Vec<String>, workflow::Error> {
     Ok(trace)
 }
 
+/// Aborts the controller it is handed on its second attempt, which runs in
+/// a step delivery rather than in the run's orchestrator.
+#[step]
+async fn abort_on_retry(controller: AbortController) -> Result<(), workflow::Error> {
+    if workflow::step::metadata().unwrap().attempt == 1 {
+        return Err(workflow::retry_after(
+            workflow::Error::new("again"),
+            Duration::from_millis(1),
+        ));
+    }
+    controller.abort();
+    Ok(())
+}
+
+/// A step delivery aborts the controller the workflow handed it, while the
+/// workflow waits on the signal.
+#[workflow]
+async fn aborted_by_a_step_delivery() -> Result<String, workflow::Error> {
+    let controller = AbortController::new();
+    let signal = controller.signal();
+    let step = abort_on_retry(controller);
+    let reason = signal.aborted().await;
+    step.await?;
+    Ok(reason.name().to_owned())
+}
+
 /// A step aborts the controller the workflow handed it.
 #[workflow]
 async fn aborted_by_a_step() -> Result<(bool, String), workflow::Error> {
@@ -267,4 +293,16 @@ async fn later_attempts_read_the_abort_from_its_stream() {
         .expect("the retried step read the abort")
         .unwrap();
     assert_eq!(message, "Aborted: stop");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn step_deliveries_abort_the_workflows_controller() {
+    let (world, client) = worker();
+    let run = client.start(aborted_by_a_step_delivery, ()).await.unwrap();
+    let name = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(name, "AbortError");
+    assert_eq!(abort_receipts(&world, run.id()).await, 1);
 }

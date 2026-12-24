@@ -105,6 +105,10 @@ name = "approval"
 required-features = ["local"]
 
 [[example]]
+name = "cancellation"
+required-features = ["local"]
+
+[[example]]
 name = "postgres"
 required-features = ["postgres"]
 

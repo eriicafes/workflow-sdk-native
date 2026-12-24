@@ -256,11 +256,11 @@ mod tests {
         ];
         assert_eq!(race(futures).await, 3);
         let futures = [
-            Box::pin(async { Err::<u8, &str>("a") }) as Pin<Box<dyn Future<Output = _>>>,
-            Box::pin(async { Ok(2) }),
+            Box::pin(std::future::ready(Err("a"))) as Pin<Box<dyn Future<Output = Result<u8, _>>>>,
+            Box::pin(std::future::ready(Ok(2))),
         ];
         assert_eq!(any(futures).await, Ok(2));
-        let failures = [async { Err::<u8, &str>("a") }, async { Err("b") }];
+        let failures = ["a", "b"].map(|error| std::future::ready(Err::<u8, _>(error)));
         assert_eq!(any(failures).await, Err(vec!["a", "b"]));
         let late = timeout(
             std::time::Duration::from_millis(5),

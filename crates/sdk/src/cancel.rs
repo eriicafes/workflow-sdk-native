@@ -30,11 +30,15 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope::{self, Encryption, RunKeys};
+use workflow_native_core::protocol::SPEC_VERSION;
+use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
 use workflow_native_core::protocol::ids::{HookId, RunId, StepId, WaitId};
 use workflow_native_core::protocol::payload::{EncodedValue, Payload};
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy, RunInfo};
-use workflow_native_core::protocol::world::StreamsWriteMultiInput;
+use workflow_native_core::protocol::world::{
+    EventsCreateInput, EventsCreateOptions, StreamsWriteMultiInput,
+};
 
 use crate::Error;
 use crate::builtin_steps::BUILTIN_STEPS;
@@ -43,7 +47,7 @@ use crate::devalue::node::{self, Node};
 use crate::devalue::{RAW_TOKEN, Raw};
 use crate::executor::{Replay, encoded, text, with_replay};
 use crate::registry::StepEntry;
-use crate::worlds::{StreamRef, StreamsGetChunksInput, World};
+use crate::worlds::{HooksGetByTokenInput, StreamRef, StreamsGetChunksInput, World};
 
 /// Aborts work that takes its [`AbortSignal`], as the Workflow SDK's
 /// `AbortController` does.
@@ -181,7 +185,7 @@ impl AbortSignal {
                     .aborts
                     .borrow_mut()
                     .timers
-                    .insert(wait_id, Arc::downgrade(&inner));
+                    .insert(wait_id, inner.clone());
             }
             Some(AbortSignal { inner })
         }) {
@@ -446,8 +450,11 @@ fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
         let world = step.world.clone();
         let run = step.invocation.run.clone();
         let (token, stream) = (inner.token.clone(), inner.stream.clone());
+        // An inline step runs in the run's orchestrator, which reads the
+        // payload as it writes the step's result.
+        let wake = !step.invocation.inline;
         let task = tokio::spawn(async move {
-            if let Err(error) = record_abort(&world, &run, &token, &stream, &payload).await {
+            if let Err(error) = record_abort(&world, &run, &token, &stream, &payload, wake).await {
                 tracing::warn!(run_id = %run.run_id, %token, "the abort was not recorded: {error}");
             }
         });
@@ -499,42 +506,48 @@ static RECORD_ABORT: StepEntry = StepEntry {
 };
 
 /// Records an abort workflow code made, from its built-in step.
-async fn record_step(client: Client, input: RecordInput) -> Result<(), Error> {
+async fn record_step(_client: Client, input: RecordInput) -> Result<(), Error> {
     let step = crate::step::scope().ok_or_else(|| Error::new("the abort runs outside a step"))?;
-    let _ = client;
     record_abort(
         &step.world,
         &step.invocation.run,
         &input.token,
         &input.stream,
         &input.payload,
+        false,
     )
     .await
 }
 
 /// Records an abort as the Workflow SDK records it: aborts the signals
 /// this process's steps follow, appends the payload to the signal's hook,
-/// which wakes the run, and writes it to the signal's stream and closes the
-/// stream. A retry appends the payload again, which replays read as the
-/// abort it already is.
+/// and writes it to the signal's stream and closes the stream. With
+/// `wake`, for an abort of a step that runs in a step delivery, the append
+/// also queues the run's orchestrator, as the SDK's `resumeHook` does; one
+/// made in an orchestrator, by workflow code or an inline step, is read by
+/// that orchestrator as it writes the step's result. A retry appends the payload again, which
+/// replays read as the abort it already is.
 async fn record_abort(
     world: &Arc<dyn World>,
     run: &RunInfo,
     token: &str,
     stream: &str,
     payload: &str,
+    wake: bool,
 ) -> Result<(), Error> {
     publish_local(&run.run_id, stream, decode_reason(payload));
     let client = Client::from_arc(world.clone());
-    client
-        .resume_hook_text(token, payload.to_owned())
-        .await
-        .map_err(world_failure)?;
     let keys = client.run_keys(&run.run_id, &run.deployment_id).await?;
-    let wrapped = wrap_with(
-        payload,
-        keys.as_ref().map_or(Encryption::None, Encryption::Run),
-    );
+    let encryption = keys.as_ref().map_or(Encryption::None, Encryption::Run);
+    if wake {
+        client
+            .resume_hook_text(token, payload.to_owned())
+            .await
+            .map_err(world_failure)?;
+    } else {
+        append_receipt(world, run, token, wrap_with(payload, encryption)).await?;
+    }
+    let wrapped = wrap_with(payload, encryption);
     let mut frame = (wrapped.0.len() as u32).to_be_bytes().to_vec();
     frame.extend_from_slice(&wrapped.0);
     let streams = world.streams();
@@ -561,6 +574,44 @@ async fn record_abort(
         return Ok(());
     }
     streams.close(target).await.map_err(world_failure)
+}
+
+/// Appends an abort's payload to its signal's hook without waking the run.
+async fn append_receipt(
+    world: &Arc<dyn World>,
+    run: &RunInfo,
+    token: &str,
+    payload: Payload,
+) -> Result<(), Error> {
+    let hook = world
+        .hooks()
+        .get_by_token(HooksGetByTokenInput {
+            token: token.to_owned(),
+            ..HooksGetByTokenInput::default()
+        })
+        .await
+        .map_err(world_failure)?;
+    let event = NewEvent {
+        kind: EventKind::HookReceived(HookReceivedData {
+            payload: Some(payload),
+            workflow_name: run.workflow_name.clone(),
+            token: token.to_owned(),
+        }),
+        correlation_id: hook.hook_id.0,
+        occurred_at: None,
+        consumed_through: None,
+        spec_version: SPEC_VERSION,
+    };
+    world
+        .events()
+        .create(EventsCreateInput {
+            run_id: run.run_id.clone(),
+            event,
+            options: EventsCreateOptions::default(),
+        })
+        .await
+        .map_err(world_failure)?;
+    Ok(())
 }
 
 /// The abort payload `{ aborted: true, reason }` as devalue text, the
@@ -610,8 +661,9 @@ pub(crate) struct Aborts {
     hooks: HashMap<HookId, Weak<Inner>>,
     /// The signals by their hook token.
     tokens: HashMap<String, Weak<Inner>>,
-    /// The timeouts by their wait.
-    timers: HashMap<WaitId, Weak<Inner>>,
+    /// The timeouts by their wait, kept until it fires: a step that took
+    /// the signal follows it after workflow code dropped it.
+    timers: HashMap<WaitId, Arc<Inner>>,
     /// The steps that record aborts and have not settled. The run does not
     /// end before they settle.
     background: HashSet<StepId>,
@@ -640,7 +692,7 @@ pub(crate) fn hook_received(replay: &Replay, hook: &HookId, payload: &EncodedVal
 /// Aborts the timeout a fired wait belongs to.
 pub(crate) fn wait_fired(replay: &Replay, wait: &WaitId) {
     let signal = replay.aborts.borrow_mut().timers.remove(wait);
-    if let Some(inner) = signal.and_then(|signal| signal.upgrade()) {
+    if let Some(inner) = signal {
         abort(&inner, Some(timeout_error()), true);
     }
 }
