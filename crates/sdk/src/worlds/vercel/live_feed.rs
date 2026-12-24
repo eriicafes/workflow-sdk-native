@@ -140,7 +140,7 @@ struct Feed {
 enum Step {
     Continue,
     /// The feed ends with this error.
-    Fail(WorldError),
+    Fail(Box<WorldError>),
     /// The reader is gone.
     Stop,
 }
@@ -245,10 +245,10 @@ impl Feed {
                 }
                 Some("run_heartbeat") if acked => {
                     if req_id != Some(SUBSCRIBE_REQ_ID) {
-                        Step::Fail(fail(
+                        Step::Fail(Box::new(fail(
                             "run-feed-replaced",
                             "was replaced by a later subscription on the connection".into(),
-                        ))
+                        )))
                     } else {
                         if let Some(silence) = silence {
                             deadline = tokio::time::Instant::now() + silence;
@@ -277,10 +277,10 @@ impl Feed {
                     } else {
                         let status = status.map_or("absent".to_owned(), |s| s.to_string());
                         let kind = kind.unwrap_or("absent");
-                        Step::Fail(fail(
+                        Step::Fail(Box::new(fail(
                             "",
                             format!("subscription refused (status {status}, type {kind})"),
-                        ))
+                        )))
                     }
                 }
                 _ => Step::Continue,
@@ -293,7 +293,7 @@ impl Feed {
                 }
                 Step::Fail(error) => {
                     let _ = socket.close(None).await;
-                    return Err(error);
+                    return Err(*error);
                 }
             }
         }
@@ -314,18 +314,23 @@ impl Feed {
                 .filter(|message| !message.is_empty())
                 .map(|message| format!(": {message}"))
                 .unwrap_or_default();
-            return Step::Fail(fail(
+            return Step::Fail(Box::new(fail(
                 code.unwrap_or_default(),
                 format!(
                     "ended by the backend (status {}, {}){message}",
                     status.map_or("absent".to_owned(), |s| s.to_string()),
                     code.unwrap_or("no code"),
                 ),
-            ));
+            )));
         }
         let event = match read_frames(body) {
             Ok((mut events, None)) if events.len() == 1 => events.remove(0),
-            _ => return Step::Fail(fail("", "received a malformed run_event frame".into())),
+            _ => {
+                return Step::Fail(Box::new(fail(
+                    "",
+                    "received a malformed run_event frame".into(),
+                )));
+            }
         };
         if event.run_id != self.run_id {
             return Step::Continue;
@@ -355,10 +360,10 @@ impl Feed {
             let page = match self.world.events().list(input).await {
                 Ok(page) => page,
                 Err(error) => {
-                    return Step::Fail(fail(
+                    return Step::Fail(Box::new(fail(
                         "run-feed-gap",
                         format!("could not read the events it missed: {}", error.message),
-                    ));
+                    )));
                 }
             };
             let mut advanced = false;

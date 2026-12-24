@@ -746,6 +746,7 @@ async fn route(state: &State, request: HttpRequest) -> HttpResponse {
             Some(get_event(state, run, event).await)
         }
         ("GET", ["api", "v2", "runs", run]) => Some(get_run(state, run).await),
+        ("GET", ["api", "v2", "runs", run, "status"]) => Some(wait_run(state, run, &request).await),
         ("PUT", ["api", "v2", "runs", run, "stream", name]) => {
             Some(write_stream(state, run, name, &request))
         }
@@ -890,6 +891,30 @@ async fn get_run(state: &State, run: &str) -> HttpResponse {
         run_id: RunId(run.to_owned()),
     };
     match state.store.runs().get(input).await {
+        Ok(run) => HttpResponse::cbor(&Value::serialized(&run).unwrap()),
+        Err(error) => refusal(&error),
+    }
+}
+
+/// The long poll of a run's status: held until the run ends or `waitMs`
+/// passes.
+async fn wait_run(state: &State, run: &str, request: &HttpRequest) -> HttpResponse {
+    let wait = request
+        .query
+        .get("waitMs")
+        .and_then(|ms| ms.parse().ok())
+        .unwrap_or(0);
+    let lazy = request.query.get("remoteRefBehavior").map(String::as_str) == Some("lazy");
+    let input = workflow::worlds::RunsWaitForTerminalStatusInput {
+        run_id: RunId(run.to_owned()),
+        timeout: Duration::from_millis(wait),
+        resolve_data: if lazy {
+            workflow::worlds::ResolveData::None
+        } else {
+            workflow::worlds::ResolveData::All
+        },
+    };
+    match state.store.runs().wait_for_terminal_status(input).await {
         Ok(run) => HttpResponse::cbor(&Value::serialized(&run).unwrap()),
         Err(error) => refusal(&error),
     }
