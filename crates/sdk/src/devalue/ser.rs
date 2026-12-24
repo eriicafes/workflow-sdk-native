@@ -37,6 +37,9 @@ impl ser::Serializer for Serializer {
     }
 
     fn serialize_i64(self, value: i64) -> Result<Node, Error> {
+        if value.unsigned_abs() > MAX_SAFE_INTEGER {
+            return Ok(big_int(value.to_string()));
+        }
         Ok(Node::Number(value.to_string()))
     }
 
@@ -57,6 +60,9 @@ impl ser::Serializer for Serializer {
     }
 
     fn serialize_u64(self, value: u64) -> Result<Node, Error> {
+        if value > MAX_SAFE_INTEGER {
+            return Ok(big_int(value.to_string()));
+        }
         Ok(Node::Number(value.to_string()))
     }
 
@@ -81,10 +87,9 @@ impl ser::Serializer for Serializer {
     }
 
     fn serialize_bytes(self, value: &[u8]) -> Result<Node, Error> {
-        let encoded = base64::engine::general_purpose::STANDARD.encode(value);
         Ok(Node::Typed(
             "Uint8Array".into(),
-            Box::new(Node::String(encoded)),
+            Box::new(Node::String(encode_base64(value))),
         ))
     }
 
@@ -120,6 +125,21 @@ impl ser::Serializer for Serializer {
     ) -> Result<Node, Error> {
         if name == super::UNDEFINED_TOKEN {
             return Ok(Node::Undefined);
+        }
+        if name == super::TYPED_TOKEN {
+            return match value.serialize(self)? {
+                Node::Array(mut pair) if pair.len() == 2 => {
+                    let inner = pair.pop().unwrap_or(Node::Undefined);
+                    match pair.pop() {
+                        Some(Node::String(tag)) => Ok(typed(tag, inner)),
+                        _ => Err(Error::message("a reduced value without its type")),
+                    }
+                }
+                _ => Err(Error::message("a reduced value without its type")),
+            };
+        }
+        if let Some(tag) = name.strip_prefix(super::TYPED_PREFIX) {
+            return Ok(typed(tag.to_owned(), value.serialize(self)?));
         }
         value.serialize(self)
     }
@@ -331,6 +351,39 @@ impl ser::SerializeStructVariant for Variant<Object> {
     }
 }
 
+/// The largest integer a JavaScript number holds exactly, 2^53 - 1.
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
 fn big_int(digits: String) -> Node {
     Node::Typed("BigInt".into(), Box::new(Node::String(digits)))
+}
+
+/// Writes bytes as the Workflow SDK does: base64, or `.` for none.
+pub(crate) fn encode_base64(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return ".".to_owned();
+    }
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Returns the node of a reduced value, `[tag, inner]`. A Map's inner
+/// value is its entries, so an object becomes its pairs and a Map is
+/// unwrapped; a Set, or bytes already written as a typed array, is
+/// unwrapped the same way.
+fn typed(tag: String, inner: Node) -> Node {
+    let inner = match (tag.as_str(), inner) {
+        ("Map", Node::Object(entries)) => Node::Array(
+            entries
+                .into_iter()
+                .map(|(key, value)| Node::Array(vec![Node::String(key), value]))
+                .collect(),
+        ),
+        ("Map", Node::Typed(name, value)) if name == "Map" => *value,
+        ("Set", Node::Typed(name, value)) if name == "Set" => *value,
+        (_, Node::Typed(name, value)) if name == "Uint8Array" && super::is_bytes_tag(&tag) => {
+            *value
+        }
+        (_, inner) => inner,
+    };
+    Node::Typed(tag, Box::new(inner))
 }

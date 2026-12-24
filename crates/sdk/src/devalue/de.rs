@@ -172,10 +172,26 @@ impl<'de> de::Deserializer<'de> for Node {
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _name: &'static str,
+        name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
-        visitor.visit_newtype_struct(self)
+        if name == super::VALUE_TOKEN {
+            // A `Value` reads the node whole, as its devalue text.
+            return visitor.visit_map(RawAccess(Some(super::node::write(&self))));
+        }
+        let Some(tag) = name.strip_prefix(super::TYPED_PREFIX) else {
+            return visitor.visit_newtype_struct(self);
+        };
+        match self {
+            // A Map or Set reads through this deserializer's own handling
+            // of its node.
+            node @ Node::Typed(..) if tag == "Map" || tag == "Set" => {
+                visitor.visit_newtype_struct(node)
+            }
+            Node::Typed(name, inner) if name == tag => visitor.visit_newtype_struct(*inner),
+            // Another type, or the value unreduced, reads as it is.
+            other => visitor.visit_newtype_struct(other),
+        }
     }
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
@@ -413,9 +429,12 @@ impl<'de> de::Deserializer<'de> for MapKey {
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _name: &'static str,
+        name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
+        if name == super::VALUE_TOKEN || name.starts_with(super::TYPED_PREFIX) {
+            return self.0.deserialize_newtype_struct(name, visitor);
+        }
         visitor.visit_newtype_struct(self)
     }
 
@@ -473,7 +492,39 @@ impl<'de> de::VariantAccess<'de> for Node {
     }
 }
 
-fn decode_base64(text: &str) -> Result<Vec<u8>, Error> {
+/// A node handed to a `Value` as a map of one entry: the value token and
+/// the node's devalue text.
+struct RawAccess(Option<String>);
+
+impl<'de> de::MapAccess<'de> for RawAccess {
+    type Error = Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Error> {
+        if self.0.is_none() {
+            return Ok(None);
+        }
+        seed.deserialize(Node::String(super::VALUE_TOKEN.to_owned()))
+            .map(Some)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Error> {
+        let text = self
+            .0
+            .take()
+            .ok_or_else(|| Error::message("a value read twice"))?;
+        seed.deserialize(Node::String(text))
+    }
+}
+
+/// Reads bytes as the Workflow SDK writes them: base64, padded or not, or
+/// `.` for none.
+pub(crate) fn decode_base64(text: &str) -> Result<Vec<u8>, Error> {
+    if text == "." {
+        return Ok(Vec::new());
+    }
     let engine = base64::engine::GeneralPurpose::new(
         &base64::alphabet::STANDARD,
         base64::engine::GeneralPurposeConfig::new()

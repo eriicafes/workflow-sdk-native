@@ -7,15 +7,26 @@
 //! | Rust | JavaScript |
 //! | --- | --- |
 //! | `bool`, strings, `char` | boolean, string |
-//! | integers up to 64 bits, floats | number, including `NaN`, infinities and `-0` |
-//! | `i128`, `u128` | BigInt |
-//! | `serde_bytes` bytes | Uint8Array |
-//! | `()` | undefined |
+//! | integers a number holds exactly, floats | number, including `NaN`, infinities and `-0` |
+//! | `i128`, `u128`, larger integers, [`BigInt`] | BigInt |
+//! | `serde_bytes` bytes, [`Uint8Array`] | Uint8Array |
+//! | `()`, [`Undefined`] | undefined |
 //! | `None`, unit structs | null |
 //! | sequences, tuples | arrays |
 //! | structs, maps with string keys | objects |
-//! | maps with other keys | Map |
+//! | maps with other keys, [`Map`] | Map |
 //! | enums | as serde_json writes them: a string, or an object of one key |
+//! | [`Date`], [`Set`], [`Url`], [`UrlSearchParams`], [`Headers`], [`RegExp`] | the type of the same name |
+//! | [`ArrayBuffer`], [`DataView`], [`Int8Array`] and the other typed arrays | the type of the same name |
+//! | [`JsError`] | `Error`, its subclasses, `DOMException` and the SDK's errors |
+//! | [`Request`], [`Response`] | `Request`, `Response` |
+//! | [`Instance`], [`AnyInstance`], [`Class`] | an instance, or a class, with custom serialization |
+//! | [`Value`] | any value, reduced types included |
+//!
+//! The JavaScript types are written as the Workflow SDK's serializer
+//! writes them, so a JavaScript workflow or step revives them as the
+//! types themselves. With other serde formats they are written as the
+//! value they reduce to: a [`Date`] as its ISO text, for example.
 //!
 //! Reading is more lenient: null and undefined both read as `None` and
 //! `()`, a Set reads as a sequence, a Date or URL as its text, a BigInt as
@@ -23,16 +34,31 @@
 //! the items an array lacks as undefined, as JavaScript reads arguments a
 //! caller left out.
 
+mod class;
 mod de;
+mod http;
+mod js_error;
 pub(crate) mod node;
 mod ser;
+mod types;
+mod value;
 
 use std::fmt;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use class::{AnyInstance, Class, Instance, SerializationClass, instance};
+pub use http::{Request, Response};
+pub use js_error::{ERROR_TYPES, JsError};
 pub(crate) use node::Node;
+pub(crate) use types::is_bytes_tag;
+pub use types::{
+    ArrayBuffer, BigInt, BigInt64Array, BigUint64Array, DataView, Date, Float32Array, Float64Array,
+    Headers, Int8Array, Int16Array, Int32Array, Map, RegExp, Set, Uint8Array, Uint8ClampedArray,
+    Uint16Array, Uint32Array, Url, UrlSearchParams,
+};
+pub use value::{Value, from_value, to_value};
 
 /// Serializes a value to devalue text.
 pub fn to_string<T: ?Sized + Serialize>(value: &T) -> Result<String, Error> {
@@ -64,6 +90,18 @@ impl<'de> serde::Deserialize<'de> for Undefined {
 /// The name [`Undefined`] serializes under, which the serializer writes as
 /// undefined.
 pub(crate) const UNDEFINED_TOKEN: &str = "$workflow::Undefined";
+
+/// The name prefix of a newtype struct the serializer writes as a reduced
+/// value, `[tag, value]`, with the tag that follows the prefix.
+pub(crate) const TYPED_PREFIX: &str = "$workflow::devalue::";
+
+/// The name of a newtype struct of a `(tag, value)` pair the serializer
+/// writes as a reduced value of that tag.
+pub(crate) const TYPED_TOKEN: &str = "$workflow::Typed";
+
+/// The name a [`Value`] deserializes under, which the deserializer answers
+/// with the node whole.
+pub(crate) const VALUE_TOKEN: &str = "$workflow::Value";
 
 /// A value that could not be serialized or deserialized.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +173,9 @@ pub(crate) fn to_node<T: ?Sized + Serialize>(value: &T) -> Result<Node, Error> {
 pub(crate) fn from_node<T: DeserializeOwned>(node: Node) -> Result<T, Error> {
     T::deserialize(node)
 }
+
+#[cfg(test)]
+mod vectors;
 
 #[cfg(test)]
 mod tests {
@@ -219,7 +260,7 @@ mod tests {
         let text = to_string(&(u128::MAX, serde_bytes::ByteBuf::from(vec![1, 2]))).unwrap();
         assert_eq!(
             text,
-            r#"[[1,2],["BigInt","340282366920938463463374607431768211455"],["Uint8Array",3],"AQI="]"#
+            r#"[[1,3],["BigInt",2],"340282366920938463463374607431768211455",["Uint8Array",4],"AQI="]"#
         );
         let (big, bytes): (u128, serde_bytes::ByteBuf) = from_str(&text).unwrap();
         assert_eq!((big, bytes.into_vec()), (u128::MAX, vec![1, 2]));

@@ -86,6 +86,56 @@ body. Workflows and steps are found at link time, and named
 SDK's `experimental_rateLimit()` and `experimental_lock()`; a lock slot is
 released when dropped. See [`examples/`](examples/).
 
+## JavaScript values
+
+Arguments, results and hook payloads are serialized with serde to devalue,
+as the Workflow SDK serializes them, so Rust and JavaScript workflows and
+steps exchange values. `workflow::devalue` has the JavaScript types the
+SDK's serializer writes: `Date`, `Set`, `Map`, `Url`, `UrlSearchParams`,
+`Headers`, `RegExp`, `BigInt`, `ArrayBuffer`, `DataView` and the typed
+arrays, `JsError` for `Error`, its subclasses, `DOMException` and the SDK's
+errors, and `Request` and `Response`. A JavaScript step revives each as
+the type itself.
+
+```rust
+use workflow::devalue::{Date, Headers, Set, Url};
+
+#[derive(Serialize, Deserialize)]
+struct Visit {
+    at: Date,               // a Date
+    page: Url,              // a URL
+    tags: Set<Vec<String>>, // a Set
+    headers: Headers,       // Headers
+}
+```
+
+A class with custom serialization (`WORKFLOW_SERIALIZE`,
+`WORKFLOW_DESERIALIZE` and a `classId`) is a Rust type that serializes to
+the class's data and implements `SerializationClass`; `Instance<T>`, or
+`#[serde(with = "workflow::devalue::instance")]` on a field, writes it as
+an instance of the class. `devalue::Value` holds any value, keeping each
+reduced value's type, for payloads a typed field cannot describe.
+
+```rust
+use workflow::devalue::{Instance, SerializationClass};
+
+#[derive(Serialize, Deserialize)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+impl SerializationClass for Point {
+    const CLASS_ID: &'static str = "class//./src/point//Point";
+}
+
+#[step]
+async fn plot(point: Instance<Point>) -> Result<(), workflow::Error> {
+    let Instance(Point { x, y }) = point;
+    Ok(())
+}
+```
+
 ## Limits
 
 Each delivery reads its execution limits from the environment, as the

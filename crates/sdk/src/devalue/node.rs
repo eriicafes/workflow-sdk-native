@@ -177,13 +177,7 @@ impl Writer {
             }
             Node::Typed(name, value) => {
                 let index = self.reserve();
-                // devalue writes a BigInt's digits in place.
-                let out = match (name.as_str(), value.as_ref()) {
-                    ("BigInt", Node::String(digits)) => {
-                        format!("[\"BigInt\",{}]", string_literal(digits))
-                    }
-                    _ => format!("[{},{}]", string_literal(name), self.add(value)),
-                };
+                let out = format!("[{},{}]", string_literal(name), self.add(value));
                 self.items[index as usize] = out;
                 return index;
             }
