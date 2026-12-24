@@ -497,8 +497,32 @@ database and commits its decision. Like world-local, it runs no lock ticks
 and sets none of the optional limits, so each run's end releases
 everything in its own transaction, and it has no time-based retention. It
 stores no `dataPurged`: it stamps a run's `expiredAt` only in the write
-that purges its data, so it answers `dataPurged` for a run with one. Vercel's World has no rules of its own:
-its server decides.
+that purges its data, so it answers `dataPurged` for a run with one.
+
+The Rust SDK's Postgres World (`crates/sdk/src/worlds/postgres`) stores
+runs in `@workflow/world-postgres`'s tables and drives the machine for the
+same calls and for `runs.expire`, each in one `READ COMMITTED`
+transaction. Each round of reads is one round trip: a statement that takes
+the transaction-scoped advisory locks of the records it reads, keyed as
+go-workflow's Postgres World keys them (a run's covers its log, steps,
+waits, resumes, start hook admission and lock calls; a hook, a token, a
+lock key and a rate limit key each have their own), then one that reads
+them all as `jsonb`. The decision commits in one more round trip, which
+takes the locks of what it writes, and reads back the payloads its
+result's run, step and hook leave out, since its records are read without
+them. A deadlock, serialization failure or unique violation decides the
+call again. Disposals and resumes are its `hook_disposed` and
+`hook_received` events; a start hook rejection is a
+`workflow_start_hook_admissions` row. It runs no lock ticks and sets only
+`metadataRetentionMs` of the optional limits: its retention sweep deletes
+the data of runs that ended `dataRetention` ago with `runs.deleteData`,
+then calls `runs.expire` for runs due by `metadataRetentionMs` or a hook's
+token retention. `deleteRun` leaves the run's ID in
+`workflow_swept_runs`, and a later call to that run is refused as
+world-postgres refuses it: `run_expired` for a `run_started`, a
+`hook_received` and a `step_started` that does not create its step, a
+conflict otherwise. Vercel's World has no rules of its own: its server
+decides.
 
 ## Conformance
 

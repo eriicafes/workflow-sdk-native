@@ -6,11 +6,14 @@
 //! [`Executor`], bound to a [`Runtime`] of the World.
 //!
 //! The SDK's Worlds are its submodules, each behind its feature:
-//! [`local`] (the Workflow SDK's Local World), [`vercel`] (Vercel's World)
-//! and [`remote`] (a World a World Remote server serves).
+//! [`local`] (the Workflow SDK's Local World), [`postgres`] (the Workflow
+//! SDK's Postgres World), [`vercel`] (Vercel's World) and [`remote`] (a
+//! World a World Remote server serves).
 
 #[cfg(feature = "local")]
 pub mod local;
+#[cfg(feature = "postgres")]
+pub mod postgres;
 #[cfg(feature = "remote")]
 pub mod remote;
 #[cfg(feature = "vercel")]
@@ -57,12 +60,23 @@ pub use self::analytics::{
     AnalyticsWaits,
 };
 pub(crate) use self::dispatch::{call, client_call, queue_each};
-#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
 pub(crate) use self::dispatch::{namespace_accessors, serve_namespaces};
-#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
 pub(crate) use self::errors::unexpected;
 pub use self::errors::{unsupported, world_error};
 pub use self::locks::Locks;
+#[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{
     StreamWriteSession, Streams, StreamsCreateWriteSessionInput, create_write_session,

@@ -1,0 +1,402 @@
+//! Streams, as world-postgres's streamer keeps them: chunks in
+//! `workflow_stream_chunks` with increasing `chnk_` IDs, a stream ending
+//! at its first EOF row, and each chunk announced with `NOTIFY` on
+//! [`STREAM_TOPIC`], which readers that wait listen to.
+//!
+//! A write takes the stream's advisory lock, so writers in every process
+//! append in order, and reads its run's row `FOR SHARE`, so it waits for a
+//! purge of the run's data. Writes to a run whose data was deleted, or that
+//! the retention sweep deleted, are dropped, as world-postgres drops them.
+//! Nothing is appended after a stream's end.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use sqlx::Row;
+use sqlx::postgres::PgListener;
+use tokio::sync::broadcast;
+use workflow_native_protocol::client::{
+    StreamChunk, StreamChunksPage, StreamInfo, StreamsGetChunksInput,
+};
+use workflow_native_protocol::payload::Payload;
+
+use super::retention::STREAM_TOPIC;
+use super::rules::{Db, Fail, Session};
+
+/// The page size of `streams.getChunks` when the call names none.
+const CHUNKS_PAGE_LIMIT: u32 = 100;
+
+/// The longest a read of a stream's chunks waits for one.
+pub(super) const MAX_STREAM_WAIT: Duration = Duration::from_secs(30);
+
+/// How often a waiting read reads again without a notification, in case
+/// the listening connection missed one.
+const STREAM_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How often the listening task checks that the World and its pool are
+/// still open.
+const LISTENER_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The stream chunk announcements of the World's listening connection:
+/// the stream ID of each.
+#[derive(Clone)]
+pub(super) struct Notifications {
+    sender: Arc<broadcast::Sender<String>>,
+}
+
+impl Notifications {
+    /// Listens on [`STREAM_TOPIC`] on a connection of its own, which a
+    /// background task keeps open, reconnecting when it is lost, until
+    /// every clone is dropped or the pool is closed.
+    pub(super) fn start(pool: &sqlx::PgPool) -> Self {
+        let (sender, _) = broadcast::channel(1024);
+        let notifications = Notifications {
+            sender: Arc::new(sender),
+        };
+        let weak = Arc::downgrade(&notifications.sender);
+        let pool = pool.clone();
+        let checked = pool.clone();
+        let open = move || weak.upgrade().filter(|_| !checked.is_closed());
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                while open().is_some() {
+                    if let Err(error) = listen(&pool, &open).await {
+                        tracing::debug!(
+                            "world-postgres: LISTEN {STREAM_TOPIC}: {error}; reconnecting"
+                        );
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+            });
+        }
+        notifications
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<String> {
+        self.sender.subscribe()
+    }
+}
+
+/// Listens until the connection fails, or the World or its pool closes.
+async fn listen(
+    pool: &sqlx::PgPool,
+    open: &impl Fn() -> Option<Arc<broadcast::Sender<String>>>,
+) -> Result<(), sqlx::Error> {
+    let mut listener = PgListener::connect_with(pool).await?;
+    listener.listen(STREAM_TOPIC).await?;
+    loop {
+        let notification =
+            match tokio::time::timeout(LISTENER_CHECK_INTERVAL, listener.recv()).await {
+                Ok(notification) => notification?,
+                Err(_) => {
+                    if open().is_none() {
+                        return Ok(());
+                    }
+                    continue;
+                }
+            };
+        let Some(sender) = open() else {
+            return Ok(());
+        };
+        let stream = serde_json::from_str::<serde_json::Value>(notification.payload())
+            .ok()
+            .and_then(|value| value.get("streamId")?.as_str().map(str::to_owned));
+        if let Some(stream) = stream {
+            let _ = sender.send(stream);
+        }
+    }
+}
+
+/// Appends chunks to a stream, and its end when `eof`.
+pub(super) async fn append(
+    db: &Db,
+    run_id: &str,
+    name: &str,
+    chunks: &[Payload],
+    eof: bool,
+) -> Result<(), Fail> {
+    if chunks.is_empty() && !eof {
+        return Ok(());
+    }
+    let mut session = Session::new(&db.pool).await?;
+    let result = append_in(db, &mut session, run_id, name, chunks, eof).await;
+    match result {
+        Ok(Some(sql)) => session.commit(&sql).await.map_err(Fail::from),
+        Ok(None) => {
+            session.abort().await;
+            Ok(())
+        }
+        Err(fail) => {
+            session.abort().await;
+            Err(fail)
+        }
+    }
+}
+
+async fn append_in(
+    db: &Db,
+    session: &mut Session,
+    run_id: &str,
+    name: &str,
+    chunks: &[Payload],
+    eof: bool,
+) -> Result<Option<String>, Fail> {
+    let mut sql = db.sql();
+    sql.push("SELECT pg_advisory_xact_lock(hashtextextended(")
+        .text(&format!("{}:s:{name}", db.schema))
+        .push(", 0))::text AS locked;\nSELECT (SELECT max(id) FROM workflow.workflow_stream_chunks WHERE stream_id = ")
+        .text(name)
+        .push(") AS head, EXISTS (SELECT 1 FROM workflow.workflow_stream_chunks WHERE stream_id = ")
+        .text(name)
+        .push(" AND eof) AS ended, COALESCE((SELECT expired_at IS NOT NULL FROM workflow.workflow_runs WHERE id = ")
+        .text(run_id)
+        .push(" FOR SHARE), false) AS purged, EXISTS (SELECT 1 FROM workflow.workflow_swept_runs WHERE run_id = ")
+        .text(run_id)
+        .push(") AS swept");
+    let rows = session.run(sql.as_str()).await?;
+    let Some(row) = rows.iter().find(|row| row.len() == 4) else {
+        return Err(Fail::Store("the stream's head was not read".into()));
+    };
+    let head: Option<String> = row.try_get("head")?;
+    let ended: bool = row.try_get("ended")?;
+    let purged: bool = row.try_get("purged")?;
+    let swept: bool = row.try_get("swept")?;
+    if ended || purged || swept {
+        if purged || swept {
+            tracing::debug!(
+                run_id,
+                "world-postgres: dropped stream chunks written after the run's data was deleted"
+            );
+        }
+        return Ok(None);
+    }
+    let count = chunks.len() + usize::from(eof);
+    let ids = chunk_ids(head.as_deref(), count);
+    let mut sql = db.sql();
+    sql.push(
+        "INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ",
+    );
+    for (index, id) in ids.iter().enumerate() {
+        if index > 0 {
+            sql.push(", ");
+        }
+        let (data, end) = match chunks.get(index) {
+            Some(chunk) => (chunk.as_bytes(), false),
+            None => (&[][..], true),
+        };
+        sql.push("(")
+            .text(id)
+            .push(", ")
+            .text(name)
+            .push(", ")
+            .text(run_id)
+            .push(", ")
+            .bytes(data)
+            .push(", ")
+            .bool(end)
+            .push(")");
+    }
+    sql.push(";\nSELECT pg_notify(")
+        .text(STREAM_TOPIC)
+        .push(", ")
+        .text(
+            &serde_json::json!({
+                "streamId": name,
+                "chunkId": ids.last().cloned().unwrap_or_default(),
+                "firstChunkId": ids.first().cloned().unwrap_or_default(),
+            })
+            .to_string(),
+        )
+        .push(")");
+    Ok(Some(sql.into_string()))
+}
+
+/// `count` increasing chunk IDs above `head`: fresh ones when the clock is
+/// past it, otherwise `head`'s time with its random part incremented, as a
+/// monotonic ULID generator does within one millisecond.
+fn chunk_ids(head: Option<&str>, count: usize) -> Vec<String> {
+    let mut last = head.map(str::to_owned);
+    let mut ids = Vec::with_capacity(count);
+    for _ in 0..count {
+        let fresh = format!("chnk_{}", crate::client::ulid());
+        let id = match &last {
+            Some(last) if fresh.as_str() <= last.as_str() => increment(last),
+            _ => fresh,
+        };
+        last = Some(id.clone());
+        ids.push(id);
+    }
+    ids
+}
+
+/// The ID after `id` in Crockford's base32.
+fn increment(id: &str) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut bytes = id.as_bytes().to_vec();
+    for index in (5..bytes.len()).rev() {
+        let digit = ALPHABET
+            .iter()
+            .position(|c| *c == bytes[index])
+            .unwrap_or(0);
+        if digit + 1 < ALPHABET.len() {
+            bytes[index] = ALPHABET[digit + 1];
+            return String::from_utf8(bytes).unwrap_or_default();
+        }
+        bytes[index] = ALPHABET[0];
+    }
+    format!("{id}0")
+}
+
+/// A stream's first EOF row's ID, its end.
+fn first_eof(name: &str, db: &Db) -> String {
+    let mut sql = db.sql();
+    sql.push("(SELECT min(id) FROM workflow.workflow_stream_chunks WHERE eof AND stream_id = ")
+        .text(name)
+        .push(")");
+    sql.into_string()
+}
+
+/// `streams.getInfo`: the index of the stream's last chunk and whether it
+/// ended.
+pub(super) async fn info(db: &Db, name: &str) -> Result<StreamInfo, Fail> {
+    let end = first_eof(name, db);
+    let mut sql = db.sql();
+    sql.push("SELECT (SELECT count(*) FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = ")
+        .text(name)
+        .push(&format!(" AND ({end} IS NULL OR id < {end})) AS count, {end} IS NOT NULL AS done"));
+    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
+        .fetch_one(&db.pool)
+        .await?;
+    let count: i64 = row.try_get("count")?;
+    Ok(StreamInfo {
+        tail_index: count - 1,
+        done: row.try_get("done")?,
+    })
+}
+
+/// `streams.getChunks`: the chunks after the cursor, or from `startIndex`
+/// without one, a negative index counting from the stream's end.
+pub(super) async fn read(db: &Db, input: &StreamsGetChunksInput) -> Result<StreamChunksPage, Fail> {
+    let limit = i64::from(input.limit.unwrap_or(CHUNKS_PAGE_LIMIT).max(1));
+    let cursor = input
+        .cursor
+        .as_deref()
+        .filter(|cursor| !cursor.is_empty())
+        .and_then(|cursor| STANDARD.decode(cursor).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let after = cursor
+        .as_ref()
+        .and_then(|cursor| cursor.get("c")?.as_str().map(str::to_owned));
+    let mut base = cursor
+        .as_ref()
+        .and_then(|cursor| cursor.get("i")?.as_i64())
+        .unwrap_or(0);
+    let mut skip = 0;
+    if cursor.is_none() {
+        base = match input.start_index.unwrap_or(0) {
+            start if start < 0 => (info(db, &input.name).await?.tail_index + 1 + start).max(0),
+            start => start,
+        };
+        skip = base;
+    }
+    let end = first_eof(&input.name, db);
+    let mut sql = db.sql();
+    sql.push("SELECT id, data, ")
+        .push(&format!("{end} IS NOT NULL AS done"))
+        .push(" FROM workflow.workflow_stream_chunks WHERE NOT eof AND stream_id = ")
+        .text(&input.name)
+        .push(&format!(" AND ({end} IS NULL OR id < {end})"));
+    if let Some(after) = &after {
+        sql.push(" AND id > ").text(after);
+    }
+    sql.push(" ORDER BY id OFFSET ")
+        .int(skip)
+        .push(" LIMIT ")
+        .int(limit + 1);
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
+        .fetch_all(&db.pool)
+        .await?;
+    let has_more = rows.len() as i64 > limit;
+    let mut data = Vec::new();
+    let mut last_id = None;
+    for row in rows.iter().take(limit as usize) {
+        let id: String = row.try_get("id")?;
+        let bytes: Vec<u8> = row.try_get("data")?;
+        data.push(StreamChunk {
+            index: (base + data.len() as i64) as u64,
+            data: Payload::from(bytes),
+        });
+        last_id = Some(id);
+    }
+    let done = if has_more {
+        false
+    } else {
+        match rows.first() {
+            Some(row) => row.try_get("done")?,
+            None => info(db, &input.name).await?.done,
+        }
+    };
+    let cursor = match (has_more, last_id) {
+        (true, Some(id)) => Some(
+            STANDARD
+                .encode(serde_json::json!({"c": id, "i": base + data.len() as i64}).to_string()),
+        ),
+        _ => None,
+    };
+    Ok(StreamChunksPage {
+        data,
+        cursor,
+        has_more,
+        done,
+    })
+}
+
+/// `streams.getChunks` that waits up to the call's `wait` while the stream
+/// has no chunk past the cursor and hasn't ended, woken by its chunks'
+/// notifications.
+pub(super) async fn read_waiting(
+    db: &Db,
+    notifications: &Notifications,
+    input: &StreamsGetChunksInput,
+) -> Result<StreamChunksPage, Fail> {
+    let wait = input
+        .wait
+        .map_or(Duration::ZERO, |wait| Duration::from_millis(wait.0))
+        .min(MAX_STREAM_WAIT);
+    let deadline = tokio::time::Instant::now() + wait;
+    let mut receiver = notifications.subscribe();
+    loop {
+        let page = read(db, input).await?;
+        let now = tokio::time::Instant::now();
+        if !page.data.is_empty() || page.done || now >= deadline {
+            return Ok(page);
+        }
+        let until = (now + STREAM_POLL_INTERVAL).min(deadline);
+        loop {
+            match tokio::time::timeout_at(until, receiver.recv()).await {
+                Ok(Ok(stream)) if stream != input.name => continue,
+                Ok(Err(broadcast::error::RecvError::Closed)) => {
+                    tokio::time::sleep_until(until).await;
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
+/// `streams.list`: the names of a run's streams.
+pub(super) async fn list(db: &Db, run_id: &str) -> Result<Vec<String>, Fail> {
+    let mut sql = db.sql();
+    sql.push("SELECT DISTINCT stream_id FROM workflow.workflow_stream_chunks WHERE run_id = ")
+        .text(run_id)
+        .push(" ORDER BY stream_id");
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
+        .fetch_all(&db.pool)
+        .await?;
+    rows.iter()
+        .map(|row| row.try_get::<String, _>(0).map_err(Fail::from))
+        .collect()
+}

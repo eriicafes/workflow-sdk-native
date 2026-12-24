@@ -36,7 +36,12 @@ run of the Workflow SDK's e2e suite check the core from Go.
   feature: `local` (`worlds/local`: `@workflow/world-local`'s storage on
   SQLite, in its schema and documents so the SDK's web UI reads its runs,
   each write one transaction in which the core's World rules decide it
-  from the rows they read, and in a temporary directory for tests), `vercel` (`worlds/vercel`:
+  from the rows they read, and in a temporary directory for tests),
+  `postgres` (`worlds/postgres`: `@workflow/world-postgres`'s tables on
+  sqlx, each write one transaction in which the World rules decide it,
+  its queue Graphile Worker jobs in world-postgres's shape through the
+  `graphile_worker` crate; it needs Rust 1.94, which sqlx 0.9 requires,
+  and its tests run on the database `DATABASE_URL` names), `vercel` (`worlds/vercel`:
   `@workflow/world-vercel`'s HTTP wire over reqwest, Vercel Queues, run
   keys and region-tagged run IDs, with the flow route's handler) and
   `remote` (`worlds/remote`: `RemoteWorld`, the client over reqwest). Its
@@ -94,9 +99,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p workflow-sdk-rs --features client --test client_build
 cargo test -p workflow-sdk-rs --features server,remote
+cargo clippy -p workflow-sdk-rs --features postgres --all-targets -- -D warnings
+DATABASE_URL=postgres://... cargo test -p workflow-sdk-rs --features postgres
 UPDATE_SCHEMA=1 cargo test -p workflow-native-protocol --features schema --test schema
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features local,vercel,server,remote
+RUSTDOCFLAGS="-D warnings" cargo doc -p workflow-sdk-rs --no-deps --features local,vercel,server,remote,postgres
 cargo build -p workflow-native-wasm --target wasm32-unknown-unknown --release
 cargo test -p workflow-native-ffi --features json
 cargo build -p workflow-native-ffi --release

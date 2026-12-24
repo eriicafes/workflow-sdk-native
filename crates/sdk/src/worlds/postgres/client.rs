@@ -1,0 +1,678 @@
+//! The World's reads and the client calls: runs, steps, events and hooks
+//! as world-postgres's storage lists them, attribute writes, data deletion
+//! and streams.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value as Json;
+use sqlx::Row;
+use workflow_native_core::rules::{self, attributes, errors};
+use workflow_native_protocol::client::{
+    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
+    DeleteRunDataResult, Page, Pagination, RunsListInput, SortOrder,
+};
+use workflow_native_protocol::entities::{AttributeChange, Hook, Run, Step};
+use workflow_native_protocol::event::Event;
+use workflow_native_protocol::ids::{EventId, RunId};
+use workflow_native_protocol::rules::{RulesCall, RunRecord, RunsDeleteDataParams};
+use workflow_native_protocol::time::Timestamp;
+use workflow_native_protocol::world::{
+    EventLogSnapshot, EventResult, EventsGetInput, EventsListInput, EventsPage, WorldError,
+    WorldResult,
+};
+
+use super::codec::Sql;
+use super::rules::{Db, Fail, Session};
+use super::{sql, streams};
+
+/// The page size of `runs.list` when the call names none.
+const RUNS_PAGE_LIMIT: u32 = 200;
+
+/// The page size of `steps.list`, `hooks.list` and
+/// `events.listByCorrelationId` when the call names none.
+const DEFAULT_PAGE_LIMIT: u32 = 20;
+
+/// The most runs one `runs.deleteDataMany` takes.
+const DELETE_RUNS_DATA_MAX_RUN_IDS: usize = 100;
+
+impl Db {
+    /// Reads rows of one `jsonb` column.
+    async fn objects(&self, sql: Sql) -> Result<Vec<Json>, Fail> {
+        let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.into_string()))
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                row.try_get::<sqlx::types::Json<Json>, _>(0)
+                    .map(|value| value.0)
+                    .map_err(Fail::from)
+            })
+            .collect()
+    }
+
+    /// A run's record, with its payloads.
+    pub(super) async fn run_record(&self, run_id: &str) -> Result<Option<RunRecord>, Fail> {
+        let mut sql = self.sql();
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
+            sql::run_record_object(true)
+        ))
+        .text(run_id);
+        match self.objects(sql).await?.pop() {
+            Some(value) => Ok(Some(sql::run_record(value)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// `runs.get`.
+    pub(super) async fn get_run(&self, run_id: &str) -> Result<Run, WorldError> {
+        self.run_record(run_id)
+            .await
+            .map_err(Fail::into_world)?
+            .map(|record| record.run)
+            .ok_or_else(|| errors::run_not_found(run_id))
+    }
+
+    /// The hook that holds `token`, with its metadata.
+    pub(super) async fn hook_by_token(&self, token: &str) -> Result<Option<Hook>, Fail> {
+        let mut sql = self.sql();
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_hooks h WHERE h.claims_token AND h.token = ",
+            sql::hook_object(true)
+        ))
+        .text(token);
+        match self.objects(sql).await?.pop() {
+            Some(value) => Ok(Some(sql::hook(value)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// `events.get`.
+    pub(super) async fn get_event(&self, input: EventsGetInput) -> Result<EventResult, WorldError> {
+        let EventsGetInput { run_id, event_id } = input;
+        let mut sql = self.sql();
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
+            sql::event_object(true)
+        ))
+        .text(&run_id.0)
+        .push(" AND e.id = ")
+        .text(&event_id.to_string());
+        let event = match self.objects(sql).await.map_err(Fail::into_world)?.pop() {
+            Some(value) => sql::event(value).map_err(|e| Fail::Store(e).into_world())?,
+            None => {
+                return Err(errors::world_error(
+                    404,
+                    "",
+                    format!("Event {event_id} in run {run_id} not found"),
+                ));
+            }
+        };
+        Ok(event_result(event))
+    }
+
+    /// `events.list`: a page of a run's events, with the log's counts as of
+    /// the read.
+    pub(super) async fn list_events(
+        &self,
+        input: EventsListInput,
+    ) -> Result<EventsPage, WorldError> {
+        errors::check_id("runId", &input.run_id.0)?;
+        // Read before the page: a load that follows its cursor to the end
+        // sees every in-band write this count stands for.
+        let mut sql = self.sql();
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
+            sql::run_record_object(false)
+        ))
+        .text(&input.run_id.0);
+        let record = match self.objects(sql).await.map_err(Fail::into_world)?.pop() {
+            Some(value) => Some(sql::run_record(value).map_err(|e| Fail::Store(e).into_world())?),
+            None => None,
+        };
+        let snapshot = EventLogSnapshot {
+            seq: record.as_ref().map_or(0, |record| record.event_count),
+            seq_in_band: record
+                .as_ref()
+                .map_or(rules::IN_BAND_SEQ_AT_RUN_CREATION, |record| {
+                    record.seq_in_band
+                }),
+        };
+        let pagination = &input.pagination;
+        let (mut data, has_more) = self
+            .events_page(
+                &input.run_id.0,
+                None,
+                pagination,
+                pagination.limit.unwrap_or(self.limits.max_events),
+            )
+            .await
+            .map_err(Fail::into_world)?;
+        if input.resolve_data.is_none() {
+            data.iter_mut().for_each(Event::strip_data);
+        }
+        Ok(EventsPage {
+            cursor: data.last().map(|event| event_cursor(&event.event_id)),
+            data,
+            has_more,
+            snapshot: Some(snapshot),
+            max_events: record
+                .map(|record| rules::max_events_for(&record.run, self.limits.max_events)),
+        })
+    }
+
+    /// Up to `limit` events of a run after the pagination's cursor, of one
+    /// correlation ID when given, and whether more follow.
+    async fn events_page(
+        &self,
+        run_id: &str,
+        correlation_id: Option<&str>,
+        pagination: &Pagination,
+        limit: u32,
+    ) -> Result<(Vec<Event>, bool), Fail> {
+        let limit = i64::from(limit.max(1));
+        let descending = pagination.sort_order == Some(SortOrder::Desc);
+        let mut sql = self.sql();
+        sql.push(&format!(
+            "SELECT {} FROM workflow.workflow_events e WHERE e.run_id = ",
+            sql::event_object(true)
+        ))
+        .text(run_id);
+        if let Some(correlation_id) = correlation_id {
+            sql.push(" AND e.correlation_id = ").text(correlation_id);
+        }
+        if let Some(slot) = parse_event_cursor(pagination.cursor.as_deref()) {
+            sql.push(if descending {
+                " AND e.id < "
+            } else {
+                " AND e.id > "
+            })
+            .text(&sql::event_id(slot));
+        }
+        sql.push(if descending {
+            " ORDER BY e.id DESC LIMIT "
+        } else {
+            " ORDER BY e.id LIMIT "
+        })
+        .int(limit + 1);
+        let mut events = self
+            .objects(sql)
+            .await?
+            .into_iter()
+            .map(sql::event)
+            .collect::<Result<Vec<_>, String>>()?;
+        let has_more = events.len() as i64 > limit;
+        events.truncate(limit as usize);
+        Ok((events, has_more))
+    }
+
+    /// `events.create` and `events.createBatch`, refused as a write to an
+    /// ended run once the retention sweep deleted the run.
+    pub(super) async fn create(
+        &self,
+        now: Timestamp,
+        call: RulesCall,
+    ) -> Result<WorldResult, WorldError> {
+        let swept = match &call {
+            RulesCall::EventsCreate(input) => Some((
+                input.run_id.0.clone(),
+                super::retention::swept_run_error(&input.run_id.0, &input.event),
+            )),
+            RulesCall::EventsCreateBatch(input) => input.events.first().map(|event| {
+                (
+                    input.run_id.0.clone(),
+                    super::retention::swept_run_error(&input.run_id.0, event),
+                )
+            }),
+            _ => None,
+        };
+        self.answer(
+            now,
+            call,
+            swept
+                .as_ref()
+                .map(|(run_id, error)| (run_id.as_str(), error.clone())),
+        )
+        .await
+    }
+
+    /// Answers a client call.
+    pub(super) async fn client_call(
+        &self,
+        now: Timestamp,
+        notifications: &streams::Notifications,
+        call: ClientCall,
+    ) -> Result<ClientResult, WorldError> {
+        let fail = Fail::into_world;
+        match call {
+            ClientCall::RunsList(input) => self.list_runs(input).await.map(ClientResult::Runs),
+            ClientCall::RunsSetAttributes(input) => self
+                .set_attributes(
+                    now,
+                    &input.run_id.0,
+                    &input.changes,
+                    input.allow_reserved_attributes,
+                )
+                .await
+                .map(ClientResult::Attributes),
+            ClientCall::RunsDeleteDataMany(input) => {
+                let run_ids: Vec<String> = input.run_ids.into_iter().map(|id| id.0).collect();
+                self.delete_data_many(now, &run_ids)
+                    .await
+                    .map(ClientResult::DeletedData)
+            }
+            ClientCall::StepsGet(input) => {
+                errors::check_id("runId", &input.run_id.0)?;
+                errors::check_id("stepId", &input.step_id.0)?;
+                let mut sql = self.sql();
+                sql.push(&format!(
+                    "SELECT {} FROM workflow.workflow_steps s WHERE s.step_id = ",
+                    sql::step_object(true)
+                ))
+                .text(&input.step_id.0)
+                .push(" AND s.run_id = ")
+                .text(&input.run_id.0);
+                let value = self
+                    .objects(sql)
+                    .await
+                    .map_err(fail)?
+                    .pop()
+                    .ok_or_else(|| {
+                        errors::world_error(
+                            404,
+                            "",
+                            format!("Step {} in run {} not found", input.step_id, input.run_id),
+                        )
+                    })?;
+                let mut step = sql::step(value).map_err(|e| fail(Fail::Store(e)))?;
+                if input.resolve_data.is_none() {
+                    step.strip_data();
+                }
+                Ok(ClientResult::Step(Box::new(step)))
+            }
+            ClientCall::StepsList(input) => {
+                errors::check_id("runId", &input.run_id.0)?;
+                let mut filter = self.sql();
+                filter.push("s.run_id = ").text(&input.run_id.0);
+                let (values, has_more) = self
+                    .entity_page(
+                        &format!("{} FROM workflow.workflow_steps s", sql::step_object(true)),
+                        ("s.created_at", "s.step_id"),
+                        Some(filter),
+                        &input.pagination,
+                        DEFAULT_PAGE_LIMIT,
+                    )
+                    .await
+                    .map_err(fail)?;
+                let mut data = values
+                    .into_iter()
+                    .map(sql::step)
+                    .collect::<Result<Vec<Step>, String>>()
+                    .map_err(|e| fail(Fail::Store(e)))?;
+                if input.resolve_data.is_none() {
+                    data.iter_mut().for_each(Step::strip_data);
+                }
+                let mut page = page_of(data, has_more);
+                set_entity_cursor(&mut page, |step| (step.created_at, &step.step_id.0));
+                Ok(ClientResult::Steps(page))
+            }
+            ClientCall::EventsListByCorrelationId(input) => {
+                errors::check_id("runId", &input.run_id.0)?;
+                errors::check_id("correlationId", &input.correlation_id)?;
+                let pagination = &input.pagination;
+                let (mut data, has_more) = self
+                    .events_page(
+                        &input.run_id.0,
+                        Some(&input.correlation_id),
+                        pagination,
+                        pagination.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
+                    )
+                    .await
+                    .map_err(fail)?;
+                if input.resolve_data.is_none() {
+                    data.iter_mut().for_each(Event::strip_data);
+                }
+                Ok(ClientResult::CorrelatedEvents(Page {
+                    cursor: data.last().map(|event| event_cursor(&event.event_id)),
+                    data,
+                    has_more,
+                    page_info: None,
+                }))
+            }
+            ClientCall::HooksGet(input) => {
+                errors::check_id("hookId", &input.hook_id.0)?;
+                let mut filter = self.sql();
+                filter.push("h.hook_id = ").text(&input.hook_id.0);
+                let mut sql = self.sql();
+                sql.push(&format!(
+                    "SELECT {} FROM workflow.workflow_hooks h WHERE ",
+                    sql::hook_object(true)
+                ))
+                .push_raw(filter.as_str())
+                .push(" AND ");
+                available(&mut sql, now);
+                let value = self
+                    .objects(sql)
+                    .await
+                    .map_err(fail)?
+                    .pop()
+                    .ok_or_else(|| errors::hook_not_found(&input.hook_id.0))?;
+                let mut hook = sql::hook(value).map_err(|e| fail(Fail::Store(e)))?;
+                if input.resolve_data.is_none() {
+                    hook.strip_data();
+                }
+                Ok(ClientResult::Hook(Box::new(hook)))
+            }
+            ClientCall::HooksList(input) => {
+                let mut filter = self.sql();
+                available(&mut filter, now);
+                if let Some(run_id) = input.run_id.filter(|run_id| !run_id.0.is_empty()) {
+                    filter.push(" AND h.run_id = ").text(&run_id.0);
+                }
+                let mut pagination = input.pagination.clone();
+                pagination.sort_order.get_or_insert(SortOrder::Asc);
+                let (values, has_more) = self
+                    .entity_page(
+                        &format!("{} FROM workflow.workflow_hooks h", sql::hook_object(true)),
+                        ("h.created_at", "h.hook_id"),
+                        Some(filter),
+                        &pagination,
+                        DEFAULT_PAGE_LIMIT,
+                    )
+                    .await
+                    .map_err(fail)?;
+                let mut data = values
+                    .into_iter()
+                    .map(sql::hook)
+                    .collect::<Result<Vec<Hook>, String>>()
+                    .map_err(|e| fail(Fail::Store(e)))?;
+                if input.resolve_data.is_none() {
+                    data.iter_mut().for_each(Hook::strip_data);
+                }
+                let mut page = page_of(data, has_more);
+                set_entity_cursor(&mut page, |hook| (hook.created_at, &hook.hook_id.0));
+                Ok(ClientResult::Hooks(page))
+            }
+            ClientCall::StreamsClose(stream) => {
+                streams::append(self, &stream.run_id.0, &stream.name, &[], true)
+                    .await
+                    .map_err(fail)?;
+                Ok(ClientResult::Done)
+            }
+            ClientCall::StreamsGetChunks(input) => {
+                let page = if input.wait.is_some() {
+                    streams::read_waiting(self, notifications, &input).await
+                } else {
+                    streams::read(self, &input).await
+                };
+                page.map(ClientResult::StreamChunks).map_err(fail)
+            }
+            ClientCall::StreamsGetInfo(stream) => streams::info(self, &stream.name)
+                .await
+                .map(ClientResult::StreamInfo)
+                .map_err(fail),
+            ClientCall::StreamsList(run) => streams::list(self, &run.run_id.0)
+                .await
+                .map(ClientResult::StreamNames)
+                .map_err(fail),
+            other => Err(errors::unimplemented(other.method())),
+        }
+    }
+
+    /// `runs.list`: runs newest first unless asked otherwise.
+    async fn list_runs(&self, input: RunsListInput) -> Result<Page<Run>, WorldError> {
+        let mut filter = self.sql();
+        filter.push("true");
+        if let Some(name) = input.workflow_name.filter(|name| !name.is_empty()) {
+            filter.push(" AND r.name = ").text(&name);
+        }
+        if let Some(statuses) = input.status {
+            if statuses.is_empty() {
+                return Ok(Page::default());
+            }
+            let names: Vec<&str> = statuses.iter().map(|s| errors::status_name(*s)).collect();
+            filter
+                .push(" AND r.status::text = ANY(")
+                .text_array(&names)
+                .push(")");
+        }
+        let (values, has_more) = self
+            .entity_page(
+                &format!("{} FROM workflow.workflow_runs r", sql::run_object(true)),
+                ("r.created_at", "r.id"),
+                Some(filter),
+                &input.pagination,
+                RUNS_PAGE_LIMIT,
+            )
+            .await
+            .map_err(Fail::into_world)?;
+        let mut data = values
+            .into_iter()
+            .map(sql::run)
+            .collect::<Result<Vec<Run>, String>>()
+            .map_err(|e| Fail::Store(e).into_world())?;
+        if input.resolve_data.is_none() {
+            data.iter_mut().for_each(Run::strip_data);
+        }
+        let mut page = page_of(data, has_more);
+        set_entity_cursor(&mut page, |run| (run.created_at, &run.run_id.0));
+        Ok(page)
+    }
+
+    /// A page of an entity table ordered by `(created_at, id)`, newest
+    /// first unless asked otherwise, paged with `<ISO time>|<id>` cursors,
+    /// and whether more follow.
+    async fn entity_page(
+        &self,
+        select: &str,
+        (time, id): (&str, &str),
+        filter: Option<Sql>,
+        pagination: &Pagination,
+        default_limit: u32,
+    ) -> Result<(Vec<Json>, bool), Fail> {
+        let order = pagination.sort_order.unwrap_or(SortOrder::Desc);
+        let limit = i64::from(pagination.limit.unwrap_or(default_limit).max(1));
+        let direction = if order == SortOrder::Asc {
+            "ASC"
+        } else {
+            "DESC"
+        };
+        let op = if order == SortOrder::Asc { ">" } else { "<" };
+        let mut sql = self.sql();
+        sql.push("SELECT ").push(select).push(" WHERE ");
+        match filter {
+            Some(filter) => sql.push_raw(filter.as_str()),
+            None => sql.push("true"),
+        };
+        if let Some((at, cursor_id)) = parse_entity_cursor(pagination.cursor.as_deref()) {
+            sql.push(&format!(" AND ({time} {op} ")).time(at);
+            if let Some(cursor_id) = cursor_id {
+                sql.push(&format!(" OR ({time} = "))
+                    .time(at)
+                    .push(&format!(" AND {id} {op} "))
+                    .text(cursor_id)
+                    .push(")");
+            }
+            sql.push(")");
+        }
+        sql.push(&format!(
+            " ORDER BY {time} {direction}, {id} {direction} LIMIT "
+        ))
+        .int(limit + 1);
+        let mut values = self.objects(sql).await?;
+        let has_more = values.len() as i64 > limit;
+        values.truncate(limit as usize);
+        Ok((values, has_more))
+    }
+
+    /// `experimentalSetAttributes`: validates and applies the changes under
+    /// the run's lock, and answers the run's attributes after them.
+    async fn set_attributes(
+        &self,
+        now: Timestamp,
+        run_id: &str,
+        changes: &[AttributeChange],
+        allow_reserved: bool,
+    ) -> Result<BTreeMap<String, String>, WorldError> {
+        errors::check_id("runId", run_id)?;
+        let mut session = Session::new(&self.pool)
+            .await
+            .map_err(|e| Fail::from(e).into_world())?;
+        let result = async {
+            let mut sql = self.sql();
+            sql.push("SELECT count(pg_advisory_xact_lock(hashtextextended(")
+                .text(&format!("{}:r:{run_id}", self.schema))
+                .push(", 0)));\nSELECT attributes FROM workflow.workflow_runs WHERE id = ")
+                .text(run_id);
+            let rows = session.run(sql.as_str()).await.map_err(Fail::from)?;
+            let Some(row) = rows.iter().find(|row| {
+                row.columns()
+                    .first()
+                    .is_some_and(|column| sqlx::Column::name(column) == "attributes")
+            }) else {
+                return Err(Fail::Refuse(errors::run_not_found(run_id)));
+            };
+            let stored: sqlx::types::Json<BTreeMap<String, String>> =
+                row.try_get(0).map_err(Fail::from)?;
+            let mut stored = stored.0;
+            attributes::validate(changes, Some(&stored), allow_reserved)
+                .map_err(|error| Fail::Refuse(errors::attribute_invalid(error)))?;
+            attributes::apply(&mut stored, changes);
+            let mut sql = self.sql();
+            sql.push("UPDATE workflow.workflow_runs SET attributes = ")
+                .json(&serde_json::to_value(&stored).unwrap_or_default())
+                .push(", updated_at = ")
+                .time(now.0)
+                .push(" WHERE id = ")
+                .text(run_id);
+            Ok((stored, sql.into_string()))
+        }
+        .await;
+        match result {
+            Ok((attributes, sql)) => {
+                session
+                    .commit(&sql)
+                    .await
+                    .map_err(|e| Fail::from(e).into_world())?;
+                Ok(attributes)
+            }
+            Err(fail) => {
+                session.abort().await;
+                Err(fail.into_world())
+            }
+        }
+    }
+
+    /// `deleteDataMany`: deletes the data of each finished run, each in its
+    /// own transaction, as the World rules' `runs.deleteData` decides.
+    async fn delete_data_many(
+        &self,
+        now: Timestamp,
+        run_ids: &[String],
+    ) -> Result<DeleteDataResult, WorldError> {
+        if run_ids.is_empty() || run_ids.len() > DELETE_RUNS_DATA_MAX_RUN_IDS {
+            return Err(delete_data_invalid(format!(
+                "runIds must hold from 1 to {DELETE_RUNS_DATA_MAX_RUN_IDS} IDs"
+            )));
+        }
+        if run_ids.iter().collect::<BTreeSet<_>>().len() != run_ids.len() {
+            return Err(delete_data_invalid(
+                "runIds must not contain duplicates".into(),
+            ));
+        }
+        let mut results = Vec::with_capacity(run_ids.len());
+        for run_id in run_ids {
+            let id = RunId(run_id.clone());
+            let call = RulesCall::RunsDeleteData(RunsDeleteDataParams { run_id: id.clone() });
+            results.push(match self.answer(now, call, None).await {
+                Ok(WorldResult::RunDataDeleted(result)) => result,
+                _ => DeleteRunDataResult {
+                    code: Some("internal_error".into()),
+                    retryable: Some(true),
+                    ..DeleteRunDataResult::new(id, DeleteDataOutcome::Failed)
+                },
+            });
+        }
+        Ok(DeleteDataResult {
+            summary: DeleteDataSummary::of(&results),
+            results,
+        })
+    }
+}
+
+/// Appends the condition of an available hook, of the row `h`: not
+/// disposed of, and with its token retained or its run not ended.
+fn available(sql: &mut Sql, now: Timestamp) {
+    sql.push("NOT EXISTS (SELECT 1 FROM workflow.workflow_events d WHERE d.type = 'hook_disposed' AND d.correlation_id = h.hook_id) AND (h.token_retention_until > ")
+        .time(now.0)
+        .push(" OR EXISTS (SELECT 1 FROM workflow.workflow_runs hr WHERE hr.id = h.run_id AND hr.status IN ('pending', 'running')))");
+}
+
+/// A page of `data` without a cursor yet.
+fn page_of<T>(data: Vec<T>, has_more: bool) -> Page<T> {
+    Page {
+        data,
+        cursor: None,
+        has_more,
+        page_info: None,
+    }
+}
+
+/// Sets a page's cursor to its last item's.
+fn set_entity_cursor<T>(page: &mut Page<T>, key: impl Fn(&T) -> (Timestamp, &str)) {
+    page.cursor = page.data.last().map(|last| {
+        let (at, id) = key(last);
+        format!("{}|{id}", crate::wire::format_iso(at.0))
+    });
+}
+
+/// A `<ISO time>|<id>` cursor's time and ID.
+fn parse_entity_cursor(cursor: Option<&str>) -> Option<(i64, Option<&str>)> {
+    let cursor = cursor.filter(|cursor| !cursor.is_empty())?;
+    let mut parts = cursor.split('|');
+    let time = crate::wire::parse_iso(parts.next()?)?;
+    let id = parts.next().filter(|id| !id.is_empty());
+    Some((time, id))
+}
+
+/// An events cursor: `key:<eventId>`.
+fn event_cursor(event_id: &EventId) -> String {
+    format!("key:{event_id}")
+}
+
+/// The slot an events cursor stands for: `key:<eventId>`, a bare event ID,
+/// or `<iso>|<eventId>`.
+fn parse_event_cursor(cursor: Option<&str>) -> Option<u64> {
+    let cursor = cursor.filter(|cursor| !cursor.is_empty())?;
+    let id = match cursor.strip_prefix("key:") {
+        Some(id) => id,
+        None => cursor.split_once('|').map_or(cursor, |(_, id)| id),
+    };
+    EventId::from(id).slot()
+}
+
+/// `events.get`'s answer.
+pub(super) fn event_result(event: Event) -> EventResult {
+    EventResult {
+        event,
+        events: Vec::new(),
+        has_more: false,
+        run: None,
+        step: None,
+        hook: None,
+        wait: None,
+        step_created: false,
+        allocated: None,
+        max_events: None,
+        lock_handoffs: Vec::new(),
+        lock_tick: None,
+    }
+}
+
+/// The refusal of a malformed `runs.deleteDataMany`.
+fn delete_data_invalid(message: String) -> WorldError {
+    WorldError {
+        sentinel: "delete_data_invalid".into(),
+        ..errors::world_error(400, "", message)
+    }
+}

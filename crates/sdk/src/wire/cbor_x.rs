@@ -216,7 +216,7 @@ const PAYLOAD_KEYS: [&str; 7] = [
 ];
 
 /// The fields the protocol holds times in.
-fn is_time_key(key: &str) -> bool {
+pub(crate) fn is_time_key(key: &str) -> bool {
     matches!(
         key,
         "acquireAt"

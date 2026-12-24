@@ -104,13 +104,53 @@ Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 | Feature | What it adds |
 | --- | --- |
 | `local` | The Workflow SDK's Local World, which stores runs in SQLite where the SDK's CLI and web UI read them; `LocalWorld::open_temp` opens one in a temporary directory for tests. |
+| `postgres` | The Workflow SDK's Postgres World, which stores runs in `@workflow/world-postgres`'s tables and delivers them with Graphile Worker. Needs Rust 1.94. |
 | `vercel` | Vercel's World, as `@workflow/world-vercel` runs workflows on Vercel. |
-| `handlers` | The RPC and webhook handlers on `http` types; `local`, `vercel`, `server` and `remote` turn it on. |
+| `handlers` | The RPC and webhook handlers on `http` types; `local`, `postgres`, `vercel`, `server` and `remote` turn it on. |
 | `server` | Serves any World over World Remote on axum, and each World's `http` routes. |
 | `remote` | A World a World Remote server serves, and the app's flow route. |
 | `client` | Builds that only start workflows: `#[workflow]` keeps each workflow's name and signature, not its code. |
 | `anyhow` | Conversions for anyhow's errors. |
 | `opentelemetry` | Records the current OpenTelemetry context on the runs a process starts, as the global propagator writes it. |
+
+## On Postgres
+
+The `postgres` feature stores runs in the tables of the Workflow SDK's
+`@workflow/world-postgres`, in the schema `workflow`, and delivers them
+with Graphile Worker for Rust (`graphile_worker`): each message is a job of
+the task `workflow_flows` in world-postgres's shape, so processes of either
+SDK can share a database. Opening the World migrates its tables and
+Graphile Worker's, starts the worker, and queues again the runs that have
+not ended. Every write is decided by the World rules in one transaction.
+Processes may share the database: each runs a worker unless
+`Config::skip_workers`. Reads of a stream that wait are woken by `NOTIFY`.
+
+```rust
+let world = workflow::worlds::postgres::PostgresWorld::open_default(workflow::Registry::registered()).await?;
+let run = place_order.start("order_1".into(), 2, 4_200).await?;
+println!("{:?}", run.result().await?);
+world.close().await;
+```
+
+`Config::from_env` reads world-postgres's variables:
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `WORKFLOW_POSTGRES_URL` | `DATABASE_URL`, then `postgres://world:world@localhost:5432/world` | The database. |
+| `WORKFLOW_POSTGRES_MAX_POOL_SIZE` | 20 | The most connections the World opens. |
+| `WORKFLOW_POSTGRES_WORKER_CONCURRENCY` | 50 | The jobs the worker runs at a time. |
+| `WORKFLOW_POSTGRES_POLL_INTERVAL_MS` | 500 | How often an idle worker looks for jobs. |
+| `WORKFLOW_POSTGRES_SKIP_WORKERS` | | `1` runs no worker: processes with workers deliver this one's runs. |
+| `WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS` | 5000 | How long `close` waits for running deliveries. |
+| `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS` | | How long an ended run's data is kept. |
+| `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS` | | How long an ended run is kept. |
+| `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS` | 30 | The longest a hook's token is kept past its run. |
+
+With a retention set, Graphile Worker's cron sweeps every 5 minutes; a
+run the sweep deleted refuses later writes as an ended run does. The World
+has no per-deployment tasks or job prefixes, no invoke mode, no run
+delivery leases, no encryption and no analytics. See
+[`examples/postgres.rs`](examples/postgres.rs).
 
 ## On Vercel
 
@@ -147,8 +187,8 @@ export const config = withWorkflow({}, { packages: ["orders"] });
 
 Each World serves its RPC, which the Workflow SDK's web UI and CLI and
 remote Worlds call, and its webhooks, at the Workflow SDK's
-`/.well-known/workflow/v1/webhook/{token}`. `workflow::worlds::local` and
-`workflow::worlds::vercel` export them as framework-free handlers on `http` types,
+`/.well-known/workflow/v1/webhook/{token}`. `workflow::worlds::local`,
+`workflow::worlds::postgres` and `workflow::worlds::vercel` export them as framework-free handlers on `http` types,
 beside the Vercel World's `queue`:
 
 - **`rpc(world)`**: the RPC, to mount at `<prefix>/rpc` behind the app's

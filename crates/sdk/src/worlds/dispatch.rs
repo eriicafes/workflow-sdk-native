@@ -202,7 +202,12 @@ pub(crate) async fn client_call(
 /// Serves a World's namespaces from a type's protocol calls: its inherent
 /// `dispatch(WorldCall)`, `dispatch_client(ClientCall)` and
 /// `hook_by_token(HooksGetByTokenInput)`.
-#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
 macro_rules! serve_namespaces {
     ($world:ty $(, write_session = $write_session:ident)?) => {
         impl crate::worlds::Runs for $world {
@@ -839,12 +844,22 @@ macro_rules! serve_namespaces {
         }
     };
 }
-#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
 pub(crate) use serve_namespaces;
 
 /// The namespace accessors and queue calls of a World whose type serves
 /// them with [`serve_namespaces`].
-#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
 macro_rules! namespace_accessors {
     () => {
         fn runs(&self) -> &dyn crate::worlds::Runs {
@@ -912,7 +927,12 @@ macro_rules! namespace_accessors {
         }
     };
 }
-#[cfg(any(feature = "local", feature = "vercel", feature = "remote"))]
+#[cfg(any(
+    feature = "local",
+    feature = "vercel",
+    feature = "remote",
+    feature = "postgres"
+))]
 pub(crate) use namespace_accessors;
 
 /// Queues a batch's messages one at a time.

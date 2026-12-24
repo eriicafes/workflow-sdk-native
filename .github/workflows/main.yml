@@ -30,7 +30,7 @@ jobs:
       - name: Docs
         run: |
           cargo doc --workspace --no-deps --exclude workflow-sdk-rs
-          cargo doc -p workflow-sdk-rs --no-deps --features local,vercel,server,remote
+          cargo doc -p workflow-sdk-rs --no-deps --features local,vercel,server,remote,postgres
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Schema is current
@@ -44,6 +44,31 @@ jobs:
         run: |
           cbindgen --config crates/ffi/cbindgen.toml --crate workflow-native-ffi --output crates/ffi/include/workflow_native.h
           git diff --exit-code crates/ffi/include
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p workflow-sdk-rs --features postgres --all-targets -- -D warnings
+      - run: cargo test -p workflow-sdk-rs --features postgres
 
   msrv:
     runs-on: ubuntu-latest

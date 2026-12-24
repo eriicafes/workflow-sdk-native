@@ -1,0 +1,263 @@
+//! The World's tables: world-postgres's, as its Drizzle schema declares
+//! them, in the World's schema (`workflow` unless configured otherwise).
+//!
+//! They differ from world-postgres's where the Rust SDK needs it:
+//!
+//! - There are no deprecated `jsonb` twins of the `Cbor` columns, and no
+//!   tables or columns for what the Rust SDK has no use for: invocations,
+//!   snapshots, dynamic workflow code, run delivery leases, job lock
+//!   holders, and a run's `wake_pending`.
+//! - `workflow_events.occurred_at` keeps an event's `occurredAt`, which
+//!   world-postgres stores as the event's `created_at`.
+//! - `workflow_events` has no `workflow_events_entity_creation_unique`: the
+//!   World rules append an `attr_set` from a step or another writer
+//!   whatever its correlation ID, which that index would refuse. It has an
+//!   index on `(run_id, correlation_id, id)` for the reads of a run's events
+//!   by correlation ID.
+//! - `workflow_schema_migrations` records which of [`MIGRATIONS`] are
+//!   applied, where world-postgres's Drizzle migrator keeps its own journal.
+//!
+//! The World rules' records live in these tables: a token's owner is the
+//! hook row that claims it (`claims_token`), an accepted hook resume is its
+//! `hook_received` event with its digest, a disposal is the hook's
+//! `hook_disposed` event, and a refused start hook admission is a rejected
+//! `workflow_start_hook_admissions` row.
+
+use sqlx::{Executor, PgPool};
+
+/// The migrations, in order, with `workflow.` standing for the World's
+/// schema. The index of a migration plus one is its version.
+pub const MIGRATIONS: &[&str] = &[r#"
+CREATE TYPE workflow.status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');
+CREATE TYPE workflow.step_status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');
+CREATE TYPE workflow.wait_status AS ENUM ('waiting', 'completed');
+
+CREATE TABLE workflow.workflow_runs (
+	id varchar PRIMARY KEY,
+	output_cbor bytea,
+	deployment_id varchar NOT NULL,
+	status workflow.status NOT NULL,
+	name varchar NOT NULL,
+	spec_version integer,
+	execution_context_cbor bytea,
+	input_cbor bytea,
+	error_cbor bytea,
+	error_code varchar,
+	attributes jsonb NOT NULL DEFAULT '{}'::jsonb,
+	encryption_public_key varchar,
+	job_prefix varchar,
+	app_prefix varchar,
+	start_hook_cbor bytea,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	completed_at timestamptz,
+	started_at timestamptz,
+	expired_at timestamptz
+);
+CREATE INDEX workflow_runs_name_index ON workflow.workflow_runs (name);
+CREATE INDEX workflow_runs_status_index ON workflow.workflow_runs (status);
+CREATE INDEX workflow_runs_retention_idx ON workflow.workflow_runs (completed_at)
+	WHERE completed_at IS NOT NULL;
+CREATE INDEX workflow_runs_data_retention_idx ON workflow.workflow_runs (completed_at)
+	WHERE completed_at IS NOT NULL AND expired_at IS NULL;
+
+CREATE TABLE workflow.workflow_events (
+	id varchar NOT NULL,
+	type varchar NOT NULL,
+	correlation_id varchar,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	run_id varchar NOT NULL,
+	payload_cbor bytea,
+	spec_version integer,
+	resume_id varchar,
+	resume_payload_digest varchar,
+	consumed_through integer,
+	occurred_at timestamptz,
+	PRIMARY KEY (run_id, id)
+);
+CREATE INDEX workflow_events_correlation_id_index ON workflow.workflow_events (correlation_id);
+CREATE INDEX workflow_events_run_correlation_index ON workflow.workflow_events (run_id, correlation_id, id);
+CREATE UNIQUE INDEX workflow_events_hook_resume_unique ON workflow.workflow_events (run_id, resume_id)
+	WHERE type = 'hook_received' AND resume_id IS NOT NULL;
+
+CREATE TABLE workflow.workflow_event_slots (
+	run_id varchar PRIMARY KEY,
+	seq_in_band integer NOT NULL DEFAULT 1
+);
+
+CREATE TABLE workflow.workflow_rate_limits (
+	scope varchar NOT NULL,
+	key varchar NOT NULL,
+	tat_us bigint,
+	PRIMARY KEY (scope, key)
+);
+
+CREATE TABLE workflow.workflow_lock_keys (
+	scope varchar NOT NULL,
+	key varchar NOT NULL,
+	state jsonb NOT NULL,
+	PRIMARY KEY (scope, key)
+);
+
+CREATE TABLE workflow.workflow_lock_calls (
+	run_id varchar NOT NULL,
+	correlation_id varchar NOT NULL,
+	scope varchar NOT NULL,
+	key varchar NOT NULL,
+	concurrency bigint NOT NULL,
+	lease_ttl_ms bigint NOT NULL,
+	closed_reason varchar,
+	fencing_token bigint,
+	closed_at_ms bigint,
+	PRIMARY KEY (run_id, correlation_id)
+);
+
+CREATE TABLE workflow.workflow_start_hook_admissions (
+	run_id varchar PRIMARY KEY,
+	token varchar NOT NULL,
+	decision varchar NOT NULL,
+	conflicting_run_id varchar,
+	created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX workflow_start_hook_admissions_created_at_index
+	ON workflow.workflow_start_hook_admissions (created_at);
+
+CREATE TABLE workflow.workflow_steps (
+	run_id varchar NOT NULL,
+	step_id varchar PRIMARY KEY,
+	step_name varchar NOT NULL,
+	status workflow.step_status NOT NULL,
+	input_cbor bytea,
+	output_cbor bytea,
+	error_cbor bytea,
+	attempt integer NOT NULL,
+	started_at timestamptz,
+	completed_at timestamptz,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	retry_after timestamptz,
+	spec_version integer
+);
+CREATE INDEX workflow_steps_run_id_index ON workflow.workflow_steps (run_id);
+CREATE INDEX workflow_steps_status_index ON workflow.workflow_steps (status);
+
+CREATE TABLE workflow.workflow_hooks (
+	run_id varchar NOT NULL,
+	hook_id varchar PRIMARY KEY,
+	token varchar NOT NULL,
+	owner_id varchar NOT NULL,
+	project_id varchar NOT NULL,
+	environment varchar NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	token_retention_until timestamptz,
+	metadata_cbor bytea,
+	spec_version integer,
+	is_webhook boolean DEFAULT true,
+	is_system boolean DEFAULT false,
+	resume_context bytea,
+	claimed_from bytea,
+	claims_token boolean NOT NULL DEFAULT false
+);
+CREATE INDEX workflow_hooks_run_id_index ON workflow.workflow_hooks (run_id);
+CREATE INDEX workflow_hooks_token_index ON workflow.workflow_hooks (token);
+CREATE UNIQUE INDEX workflow_hooks_token_claim_unique ON workflow.workflow_hooks (token)
+	WHERE claims_token;
+
+CREATE TABLE workflow.workflow_waits (
+	wait_id varchar PRIMARY KEY,
+	run_id varchar NOT NULL,
+	status workflow.wait_status NOT NULL,
+	resume_at timestamptz,
+	completed_at timestamptz,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	spec_version integer
+);
+CREATE INDEX workflow_waits_run_id_index ON workflow.workflow_waits (run_id);
+
+CREATE TABLE workflow.workflow_stream_chunks (
+	id varchar NOT NULL,
+	stream_id varchar NOT NULL,
+	run_id varchar,
+	data bytea NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	eof boolean NOT NULL,
+	PRIMARY KEY (stream_id, id)
+);
+CREATE INDEX workflow_stream_chunks_run_id_index ON workflow.workflow_stream_chunks (run_id);
+
+CREATE TABLE workflow.workflow_swept_runs (
+	run_id varchar PRIMARY KEY,
+	swept_at timestamptz NOT NULL DEFAULT now()
+);
+"#];
+
+/// The schema version [`MIGRATIONS`] bring a database to.
+pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
+
+/// The schema's name as an SQL identifier.
+pub(super) fn ident(schema: &str) -> String {
+    format!("\"{}\"", schema.replace('"', "\"\""))
+}
+
+/// Rewrites `workflow.` in SQL text to the World's schema.
+pub(super) fn qualify(sql: &str, schema: &str) -> String {
+    if schema == "workflow" {
+        sql.to_owned()
+    } else {
+        sql.replace("workflow.", &format!("{}.", ident(schema)))
+    }
+}
+
+/// Brings the World's schema up to [`SCHEMA_VERSION`] in one transaction,
+/// under an advisory lock so processes starting together migrate once, and
+/// refuses a database a newer release migrated.
+pub(super) async fn migrate(pool: &PgPool, schema: &str) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+    let lock = format!(
+        "SELECT pg_advisory_xact_lock(hashtextextended({}, 0))",
+        super::codec::literal(&format!("workflow_postgres.migrate_database:{schema}"))
+    );
+    let setup = format!(
+        "CREATE SCHEMA IF NOT EXISTS {s};
+         CREATE TABLE IF NOT EXISTS {s}.workflow_schema_migrations (
+             version integer PRIMARY KEY,
+             applied_at timestamptz NOT NULL DEFAULT now()
+         );",
+        s = ident(schema)
+    );
+    let result: Result<(), sqlx::Error> = async {
+        tx.execute(sqlx::AssertSqlSafe(lock)).await?;
+        tx.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(setup))).await?;
+        let version: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT max(version) FROM {}.workflow_schema_migrations",
+            ident(schema)
+        )))
+        .fetch_one(&mut *tx)
+        .await?;
+        let version = version.unwrap_or(0).max(0) as usize;
+        if version > SCHEMA_VERSION {
+            return Err(sqlx::Error::Protocol(format!(
+                "the workflow database was written by a newer version of the Postgres World (schema {version}; this version knows schema {SCHEMA_VERSION})"
+            )));
+        }
+        for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
+            let sql = format!(
+                "{}\nINSERT INTO {}.workflow_schema_migrations (version) VALUES ({});",
+                qualify(migration, schema),
+                ident(schema),
+                index + 1
+            );
+            tx.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql))).await?;
+        }
+        Ok(())
+    }
+    .await;
+    match result {
+        Ok(()) => tx.commit().await.map_err(|error| error.to_string()),
+        Err(error) => {
+            let _ = tx.rollback().await;
+            Err(error.to_string())
+        }
+    }
+}
