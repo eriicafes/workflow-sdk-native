@@ -12,6 +12,9 @@ importers:
         specifier: ^1.6.0
         version: 1.6.9
     devDependencies:
+      '@workflow/world':
+        specifier: ^5.5.2
+        version: 5.5.2
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2

@@ -27,9 +27,15 @@ export declare function worldError(error: unknown): WorldError;
 /**
  * Converts a World's value to the protocol type `name`: it keeps the fields
  * the protocol defines, reads `data` from `eventData`, and turns `Date`s into
- * Unix milliseconds. It throws when a required field is missing.
+ * Unix milliseconds. A union takes the first of its variants whose constant
+ * fields match and whose required fields are present. It throws when a
+ * required field is missing.
  */
 export declare function toProtocol(value: unknown, name: string): unknown;
 
-/** Converts a value of the protocol type `name` to the World's form. */
+/**
+ * Converts a value of the protocol type `name` to the World's form: Unix
+ * milliseconds become `Date`s, except the times the SDK keeps as numbers.
+ * A value with nothing to convert is returned as it is.
+ */
 export declare function toWorld(value: unknown, name: string): unknown;

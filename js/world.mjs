@@ -1,7 +1,8 @@
 // Answers the worker protocol's World calls with a Workflow SDK World
 // (`@workflow/world`'s `Storage`), converting between the protocol's types
-// and the World's: times as Unix milliseconds and `Date`s, event data as
-// `data` and `eventData`, and the World's errors as `WorldError`s.
+// and the World's: times as Unix milliseconds and `Date`s, where the SDK
+// keeps a time as a `Date`, event data as `data` and `eventData`, and the
+// World's errors as `WorldError`s.
 import { shapes } from "./shapes.mjs";
 
 /**
@@ -81,25 +82,43 @@ export function worldError(error) {
 /**
  * Converts a World's value to the protocol type `name`: it keeps the fields
  * the protocol defines, reads `data` from `eventData`, and turns `Date`s
- * into Unix milliseconds. It throws when a required field is missing.
+ * into Unix milliseconds. A union takes the first of its variants whose
+ * constant fields match and whose required fields are present. It throws
+ * when a required field is missing.
  *
  * @param {any} value
  * @param {string} name A type of the protocol, such as `Run` or `Event`.
  */
 export function toProtocol(value, name) {
-  return project(value, { $ref: `#/$defs/${name}` }, name);
+  try {
+    return protocolConverter(name)(value);
+  } catch (error) {
+    if (error instanceof ShapeError) throw new Error(`${name}${error.path}: ${error.reason}`);
+    throw error;
+  }
 }
 
 /**
  * Converts a value of the protocol type `name` to the World's form: Unix
- * milliseconds become `Date`s.
+ * milliseconds become `Date`s, except the times the SDK keeps as numbers
+ * (a queue message's `stepCreatedAt`, `runContext.startedAt` and
+ * `waitContinuation`'s times). A union takes its variant as `toProtocol`
+ * does. A value with nothing to convert is returned as it is.
  *
  * @param {any} value
  * @param {string} name
  */
 export function toWorld(value, name) {
-  return inject(value, { $ref: `#/$defs/${name}` });
+  return worldConverter(name)(value);
 }
+
+// The protocol times the SDK keeps as Unix milliseconds, by the type that
+// holds them.
+const SDK_MILLIS = {
+  WorkflowInvokePayload: new Set(["stepCreatedAt"]),
+  RunDispatchContext: new Set(["startedAt"]),
+  WaitContinuation: new Set(["resumeAtMs", "hopAtMs"]),
+};
 
 // The errors the core branches on, by the SDK's class name.
 const KNOWN_ERRORS = {
@@ -212,97 +231,326 @@ function codeOfStatus(status) {
   }
 }
 
-// Projects a World value onto a protocol shape.
-function project(value, shape, at) {
-  if (shape === true || Object.keys(shape).length === 0) return plain(value);
+// Shape walking. Each protocol type's converters are compiled from its shape
+// on first use: a converter to the protocol, one to the World, and a
+// matcher per union variant.
+
+// A value that does not fit its shape: the reason, and the path to it.
+class ShapeError extends Error {
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+    this.path = "";
+  }
+}
+
+// Prefixes a ShapeError's path with a step into its value.
+function within(error, step) {
+  if (error instanceof ShapeError) error.path = step + error.path;
+  return error;
+}
+
+const protocolConverters = new Map();
+const worldConverters = new Map();
+const matchers = [new Map(), new Map()];
+
+// The converter of a World value to the protocol type `name`.
+function protocolConverter(name) {
+  let convert = protocolConverters.get(name);
+  if (!convert) {
+    if (!shapes[name]) throw new Error(`${name} is not a protocol type`);
+    let compiled;
+    convert = (value) => (compiled ??= compileProtocol(shapes[name]))(value);
+    protocolConverters.set(name, convert);
+  }
+  return convert;
+}
+
+// The converter of a value of the protocol type `name` to the World's form.
+function worldConverter(name) {
+  let convert = worldConverters.get(name);
+  if (!convert) {
+    if (!shapes[name]) throw new Error(`${name} is not a protocol type`);
+    if (!worldTimes().has(name)) {
+      convert = identity;
+    } else {
+      let compiled;
+      convert = (value) => (compiled ??= compileWorld(shapes[name], name))(value);
+    }
+    worldConverters.set(name, convert);
+  }
+  return convert;
+}
+
+// Compiles the projection of a World value onto a protocol shape.
+function compileProtocol(shape) {
+  if (shape === true || Object.keys(shape).length === 0) return plain;
   if (shape.$ref) {
-    const name = shape.$ref.slice("#/$defs/".length);
-    if (name === "Timestamp") return millis(value, at);
-    return project(value, shapes[name], at);
+    const name = refName(shape);
+    return name === "Timestamp" ? millis : protocolConverter(name);
   }
   const union = shape.oneOf ?? shape.anyOf;
   if (union) {
-    if (value === null || value === undefined) {
-      if (union.some((variant) => variant.type === "null")) return null;
-      throw new Error(`${at}: missing`);
-    }
-    const variant = union.find((candidate) => fits(value, candidate));
-    if (!variant) throw new Error(`${at}: no variant fits ${JSON.stringify(plain(value))}`);
-    const projected = project(value, variant, at);
-    if (!shape.properties) return projected;
-    return { ...project(value, { properties: shape.properties, required: shape.required }, at), ...projected };
+    const nullable = union.some((variant) => variant.type === "null");
+    const variants = union
+      .filter((variant) => variant.type !== "null")
+      .map((variant) => [matcher(variant, false), compileProtocol(variant)]);
+    const base = shape.properties ? compileProtocolObject({ properties: shape.properties, required: shape.required }) : undefined;
+    return (value) => {
+      if (value === null || value === undefined) {
+        if (nullable) return null;
+        throw new ShapeError("missing");
+      }
+      for (const [fits, convert] of variants) {
+        if (!fits(value)) continue;
+        const projected = convert(value);
+        return base ? { ...base(value), ...projected } : projected;
+      }
+      throw new ShapeError(`no variant fits ${JSON.stringify(plain(value))}`);
+    };
   }
-  if (shape.contentEncoding === "base64") {
-    if (!(value instanceof Uint8Array)) throw new Error(`${at}: not bytes`);
-    return value;
+  if (shape.contentEncoding === "base64") return bytes;
+  if (shape.properties || shape.additionalProperties !== undefined) return compileProtocolObject(shape);
+  const types = typesOf(shape);
+  if (types.includes("array")) {
+    const item = compileProtocol(shape.items ?? true);
+    const required = shape.type === "array";
+    return (value) => {
+      if (!Array.isArray(value)) {
+        if (required) throw new ShapeError("not an array");
+        return value;
+      }
+      const out = new Array(value.length);
+      for (let i = 0; i < value.length; i++) {
+        try {
+          out[i] = item(value[i]);
+        } catch (error) {
+          throw within(error, `[${i}]`);
+        }
+      }
+      return out;
+    };
   }
-  if (shape.properties || shape.additionalProperties !== undefined) return object(value, shape, at);
-  if (shape.type === "array" || (Array.isArray(shape.type) && Array.isArray(value))) {
-    return value.map((item, i) => project(item, shape.items ?? true, `${at}[${i}]`));
-  }
-  return value;
+  return identity;
 }
 
-function object(value, shape, at) {
-  if (value === null || typeof value !== "object") throw new Error(`${at}: not an object`);
-  const out = {};
-  if (shape.properties) {
-    for (const [key, field] of Object.entries(shape.properties)) {
+function compileProtocolObject(shape) {
+  const fields = Object.entries(shape.properties ?? {}).map(([key, field]) => ({
+    key,
+    convert: compileProtocol(field),
+    required: shape.required?.includes(key) ?? false,
+    nullable: allowsNull(field),
+  }));
+  const extra =
+    shape.additionalProperties && shape.additionalProperties !== false ? compileProtocol(shape.additionalProperties) : undefined;
+  return (value) => {
+    if (value === null || typeof value !== "object") throw new ShapeError("not an object");
+    const out = {};
+    for (const { key, convert, required, nullable } of fields) {
       let item = value[key];
       if (key === "data" && item === undefined) item = value.eventData;
-      if (item === undefined || (item === null && !allowsNull(field))) {
-        if (shape.required?.includes(key)) {
-          if (allowsNull(field)) out[key] = null;
-          else throw new Error(`${at}.${key}: missing`);
+      if (item === undefined || (item === null && !nullable)) {
+        if (required) {
+          if (!nullable) throw within(new ShapeError("missing"), `.${key}`);
+          out[key] = null;
         }
         continue;
       }
-      out[key] = project(item, field, `${at}.${key}`);
+      try {
+        out[key] = convert(item);
+      } catch (error) {
+        throw within(error, `.${key}`);
+      }
     }
-  }
-  if (shape.additionalProperties && shape.additionalProperties !== false) {
-    for (const [key, item] of Object.entries(value)) {
-      out[key] = project(item, shape.additionalProperties, `${at}.${key}`);
+    if (extra) {
+      for (const key of Object.keys(value)) {
+        try {
+          out[key] = extra(value[key]);
+        } catch (error) {
+          throw within(error, `.${key}`);
+        }
+      }
     }
-  }
-  return out;
+    return out;
+  };
 }
 
-// Reports whether a value has the form of a shape, at its top level.
-function fits(value, shape) {
-  if (shape === true) return true;
+// Compiles the conversion of a protocol value to the World's form along a
+// shape, whose fields are those of the type `owner`. A shape without times
+// to convert compiles to `identity`.
+function compileWorld(shape, owner) {
+  if (!reachesTime(shape, owner, worldTimes())) return identity;
   if (shape.$ref) {
-    const name = shape.$ref.slice("#/$defs/".length);
-    if (name === "Timestamp") return value instanceof Date || typeof value === "number";
-    return fits(value, shapes[name]);
+    const name = refName(shape);
+    return name === "Timestamp" ? date : worldConverter(name);
   }
   const union = shape.oneOf ?? shape.anyOf;
-  if (union) return union.some((variant) => fits(value, variant));
-  if (shape.contentEncoding === "base64") return value instanceof Uint8Array;
-  if (shape.properties) {
-    for (const [key, field] of Object.entries(shape.properties)) {
-      if (field.const !== undefined && value?.[key] !== field.const) return false;
+  if (union) {
+    const variants = union
+      .filter((variant) => variant.type !== "null")
+      .map((variant) => [matcher(variant, true), compileWorld(variant, owner)]);
+    const base = shape.properties ? compileWorldObject({ properties: shape.properties }, owner) : identity;
+    return (value) => {
+      if (value === null || value === undefined) return value;
+      const variant = variants.find(([fits]) => fits(value));
+      if (!variant) return value;
+      const injected = variant[1](value);
+      if (base === identity) return injected;
+      // The base's fields are converted from the value, over the variant's.
+      return Object.assign(injected === value ? { ...value } : injected, base(value, true));
+    };
+  }
+  if (shape.properties || shape.additionalProperties) return compileWorldObject(shape, owner);
+  const item = compileWorld(shape.items ?? true, undefined);
+  return (value) => (Array.isArray(value) ? value.map(item) : value);
+}
+
+// Compiles the conversion of an object's fields. With `only`, the converter
+// returns only the converted fields.
+function compileWorldObject(shape, owner) {
+  const kept = SDK_MILLIS[owner];
+  const times = worldTimes();
+  const fields = Object.entries(shape.properties ?? {})
+    .filter(([key, field]) => !kept?.has(key) && reachesTime(field, undefined, times))
+    .map(([key, field]) => [key, compileWorld(field, undefined)]);
+  const extra =
+    shape.additionalProperties && shape.additionalProperties !== true
+      ? compileWorld(shape.additionalProperties, undefined)
+      : identity;
+  const known = new Set(Object.keys(shape.properties ?? {}));
+  return (value, only) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value) || value instanceof Uint8Array) return value;
+    const out = only ? {} : { ...value };
+    for (const [key, convert] of fields) {
+      if (key in value) out[key] = convert(value[key]);
+    }
+    if (extra !== identity) {
+      for (const key of Object.keys(value)) {
+        if (!known.has(key)) out[key] = extra(value[key]);
+      }
+    }
+    return out;
+  };
+}
+
+// The protocol types that hold a time the World keeps as a `Date`, found
+// once as a fixed point over the types that refer to each other.
+let timeTypes;
+function worldTimes() {
+  if (timeTypes) return timeTypes;
+  const found = new Set();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [name, shape] of Object.entries(shapes)) {
+      if (name === "Timestamp" || found.has(name) || !reachesTime(shape, name, found)) continue;
+      found.add(name);
+      grew = true;
     }
   }
-  if (shape.const !== undefined) return value === shape.const;
-  const types = shape.type === undefined ? [] : Array.isArray(shape.type) ? shape.type : [shape.type];
-  if (types.length === 0) return true;
-  return types.some((type) => {
-    switch (type) {
-      case "null":
-        return value === null;
-      case "object":
-        return value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Uint8Array);
-      case "array":
-        return Array.isArray(value);
-      case "integer":
-        return Number.isInteger(value);
-      case "number":
-        return typeof value === "number";
-      default:
-        return typeof value === type;
+  timeTypes = found;
+  return found;
+}
+
+// Reports whether a shape, whose fields are those of the type `owner`, holds
+// a time the World keeps as a `Date`, given the types known to.
+function reachesTime(shape, owner, types) {
+  if (shape === true || shape === false || shape === undefined) return false;
+  if (shape.$ref) {
+    const name = refName(shape);
+    return name === "Timestamp" || types.has(name);
+  }
+  for (const variant of shape.oneOf ?? shape.anyOf ?? []) {
+    if (reachesTime(variant, owner, types)) return true;
+  }
+  const kept = SDK_MILLIS[owner];
+  for (const [key, field] of Object.entries(shape.properties ?? {})) {
+    if (!kept?.has(key) && reachesTime(field, undefined, types)) return true;
+  }
+  return reachesTime(shape.items, undefined, types) || reachesTime(shape.additionalProperties, undefined, types);
+}
+
+// Compiles the check of whether a value has the form of a shape, at its top
+// level: its type, its constant fields and its required fields. `protocol`
+// tells a protocol value, whose times are numbers, from a World value.
+function matcher(shape, protocol) {
+  if (shape === true) return () => true;
+  if (shape.$ref) {
+    const name = refName(shape);
+    if (name === "Timestamp") return protocol ? isNumber : isTime;
+    const cache = matchers[protocol ? 1 : 0];
+    let fits = cache.get(name);
+    if (!fits) {
+      let compiled;
+      fits = (value) => (compiled ??= matcher(shapes[name], protocol))(value);
+      cache.set(name, fits);
     }
-  });
+    return fits;
+  }
+  const union = shape.oneOf ?? shape.anyOf;
+  if (union) {
+    const variants = union.map((variant) => matcher(variant, protocol));
+    return (value) => variants.some((fits) => fits(value));
+  }
+  if (shape.contentEncoding === "base64") return isBytes;
+  if (shape.const !== undefined) return (value) => value === shape.const;
+  const types = typesOf(shape);
+  const properties = shape.properties ?? {};
+  const consts = Object.entries(properties)
+    .map(([key, field]) => [key, constOf(field)])
+    .filter(([, value]) => value !== undefined);
+  const required = (shape.required ?? []).filter(
+    (key) => properties[key] && constOf(properties[key]) === undefined && !allowsNull(properties[key]),
+  );
+  return (value) => {
+    if (types.length > 0 && !types.some((type) => isType(value, type))) return false;
+    for (const [key, constant] of consts) {
+      if (value?.[key] !== constant) return false;
+    }
+    for (const key of required) {
+      const item = key === "data" ? (value?.data ?? value?.eventData) : value?.[key];
+      if (item === undefined || item === null) return false;
+    }
+    return true;
+  };
+}
+
+// The constant a field holds, directly or through its type.
+function constOf(field) {
+  if (field.const !== undefined) return field.const;
+  return field.$ref ? shapes[refName(field)]?.const : undefined;
+}
+
+function typesOf(shape) {
+  return shape.type === undefined ? [] : Array.isArray(shape.type) ? shape.type : [shape.type];
+}
+
+function isType(value, type) {
+  switch (type) {
+    case "null":
+      return value === null;
+    case "object":
+      return value !== null && typeof value === "object" && !Array.isArray(value) && !(value instanceof Uint8Array);
+    case "array":
+      return Array.isArray(value);
+    case "integer":
+      return Number.isInteger(value);
+    case "number":
+      return typeof value === "number";
+    default:
+      return typeof value === type;
+  }
+}
+
+function isNumber(value) {
+  return typeof value === "number";
+}
+
+function isTime(value) {
+  return value instanceof Date || typeof value === "number";
+}
+
+function isBytes(value) {
+  return value instanceof Uint8Array;
 }
 
 function allowsNull(shape) {
@@ -311,11 +559,28 @@ function allowsNull(shape) {
   return (shape.anyOf ?? shape.oneOf ?? []).some(allowsNull);
 }
 
-function millis(value, at) {
+function refName(shape) {
+  return shape.$ref.slice("#/$defs/".length);
+}
+
+function identity(value) {
+  return value;
+}
+
+function bytes(value) {
+  if (!(value instanceof Uint8Array)) throw new ShapeError("not bytes");
+  return value;
+}
+
+function millis(value) {
   if (value instanceof Date) return value.getTime();
   if (typeof value === "number") return value;
   if (typeof value === "string") return Date.parse(value);
-  throw new Error(`${at}: not a time`);
+  throw new ShapeError("not a time");
+}
+
+function date(value) {
+  return value === null || value === undefined ? value : new Date(value);
 }
 
 // A value the protocol takes as is (`Value`), without Dates.
@@ -323,43 +588,10 @@ function plain(value) {
   if (value instanceof Date) return value.getTime();
   if (Array.isArray(value)) return value.map(plain);
   if (value instanceof Uint8Array || value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => [key, plain(item)]));
-}
-
-// Converts a protocol value to the World's form along a shape.
-function inject(value, shape) {
-  if (value === null || value === undefined || shape === true) return value;
-  if (shape.$ref) {
-    const name = shape.$ref.slice("#/$defs/".length);
-    if (name === "Timestamp") return new Date(value);
-    return inject(value, shapes[name]);
-  }
-  const union = shape.oneOf ?? shape.anyOf;
-  if (union) {
-    const variant = union.find((candidate) => candidate.type !== "null" && fitsProtocol(value, candidate));
-    if (!variant) return value;
-    const injected = inject(value, variant);
-    return shape.properties ? { ...inject(value, { properties: shape.properties }), ...injected } : injected;
-  }
-  if (Array.isArray(value)) return value.map((item) => inject(item, shape.items ?? true));
-  if (typeof value !== "object" || value instanceof Uint8Array) return value;
-  const out = { ...value };
-  for (const [key, field] of Object.entries(shape.properties ?? {})) {
-    if (key in out) out[key] = inject(out[key], field);
-  }
-  if (shape.additionalProperties && shape.additionalProperties !== false) {
-    for (const key of Object.keys(out)) {
-      if (!shape.properties?.[key]) out[key] = inject(out[key], shape.additionalProperties);
-    }
+  const out = {};
+  for (const key of Object.keys(value)) {
+    const item = value[key];
+    if (item !== undefined) out[key] = plain(item);
   }
   return out;
-}
-
-// Reports whether a protocol value has the form of a shape.
-function fitsProtocol(value, shape) {
-  if (shape.$ref) {
-    const name = shape.$ref.slice("#/$defs/".length);
-    return name === "Timestamp" ? typeof value === "number" : fitsProtocol(value, shapes[name]);
-  }
-  return fits(value, shape);
 }
