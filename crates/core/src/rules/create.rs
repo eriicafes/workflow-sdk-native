@@ -591,6 +591,10 @@ fn create_in_transaction(
                     ..Created::default()
                 });
             }
+            // A writer's occurredAt can precede the run's creation: a
+            // resilient start decides its run_started before it finds the
+            // run. The run starts no earlier than it was created.
+            let at = at.max(run.created_at);
             let started_at = run.started_at.unwrap_or(at);
             result_run = Some(lifecycle(
                 tx,

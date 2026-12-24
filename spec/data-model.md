@@ -16,7 +16,11 @@ Every event has a `runId`, an `eventId`, an `eventType` with its `data`, a
 `correlationId` (the step, hook or wait it belongs to; empty for run events),
 a `createdAt` and the writer's `specVersion`. `occurredAt` and `resumeId` are
 set when the writer gave them, and `consumedThrough` on a write the SDK's
-orchestrator made running ahead (see the worker protocol's Replay).
+orchestrator made running ahead (see the worker protocol's Replay). An
+in-band write's `createdAt` is its `occurredAt`, and the run's lifecycle
+times follow it, except that a run never starts before its `createdAt`: a
+`run_started` the writer decided before the run existed, as a resilient
+start's can be, starts the run at its creation.
 
 | Event | Correlation | Data | Payload field |
 | --- | --- | --- | --- |
