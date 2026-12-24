@@ -95,6 +95,8 @@ struct ChildStart {
     spec_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replayed_from_run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    namespace: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,6 +145,7 @@ pub(crate) async fn start(
         retain_none: options.retention == Retention::None,
         spec_version: options.spec_version,
         replayed_from_run_id: options.replayed_from_run_id,
+        namespace: options.namespace,
     };
     let output = schedule(START_CHILD.name, &start).await?;
     Ok(RunId(crate::devalue::from_str(&output)?))
@@ -190,6 +193,7 @@ async fn start_child_step(input: String) -> StepReturn {
             hook: None,
             spec_version: start.spec_version,
             replayed_from_run_id: start.replayed_from_run_id,
+            namespace: start.namespace,
         };
         if let Some(hook) = start.hook {
             let mut settled = StartHook::new(hook.token);

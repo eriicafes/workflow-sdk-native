@@ -11,30 +11,26 @@ use workflow_native_core::protocol::client::{
     ClientCall, ClientResult, StreamChunksPage, StreamsGetChunksInput,
 };
 use workflow_native_core::protocol::entities::{self, Hook};
-use workflow_native_core::protocol::event::{EventType, RunCreatedData};
+use workflow_native_core::protocol::event::RunCreatedData;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{
-    QueueBatchInput, QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload,
-    workflow_queue_name,
-};
-use workflow_native_core::protocol::status::Status;
+use workflow_native_core::protocol::queue::{QueueBatchInput, QueueInput};
 use workflow_native_core::protocol::time::Millis;
 use workflow_native_core::protocol::world::{EventsCreateOptions, Spec};
 
 use super::usage;
 use crate::DeploymentId;
-use crate::client::{Client, queue_prefix};
+use crate::client::Client;
 use crate::start::start_deployment_id;
 use crate::wire::{
     self, Failure, drop_empty, flag, from_wire, get, incoming, int, integer, invalid, map, set,
     take, text, to_wire,
 };
 use crate::worlds::{
-    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, EventsListInput,
-    HooksGetByTokenInput, LockTickParams, Pagination, ResolveData, RunsGetEncryptionKeyInput,
-    RunsGetInput, RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World, WorldError,
-    WorldErrorCode, unsupported, world_error,
+    EventResult, EventsCreateBatchInput, EventsCreateInput, EventsGetInput, HooksGetByTokenInput,
+    LockTickParams, ResolveData, RunsGetEncryptionKeyInput, RunsGetInput,
+    RunsWaitForTerminalStatusInput, StreamsWriteMultiInput, World, WorldError, WorldErrorCode,
+    unsupported, world_error,
 };
 
 /// The longest a request is held for `runs.waitForTerminalStatus` or
@@ -271,7 +267,7 @@ impl Server {
                     Some(value) => from_wire(value.clone()).map_err(invalid)?,
                     None => Vec::new(),
                 };
-                let woken = self.wake(&run_id, &listed).await?;
+                let woken = crate::runs::wake_up_run(world, &run_id, &listed, None).await?;
                 Ok(int(woken as i64))
             }
             "client.runs.newId" => {
@@ -548,64 +544,6 @@ impl Server {
         self.client().create_run(run_id.clone(), data, None).await?;
         Ok(Value::Text(run_id.0))
     }
-
-    /// `client.runs.wake`: queues the run's orchestrator to complete the
-    /// listed pending waits, or every one, and returns how many it wakes.
-    async fn wake(&self, run_id: &RunId, listed: &[String]) -> Result<usize, Failure> {
-        let mut created = Vec::new();
-        let mut completed = Vec::new();
-        let mut cursor = None;
-        loop {
-            let input = EventsListInput {
-                run_id: run_id.clone(),
-                pagination: Pagination {
-                    cursor: cursor.take(),
-                    ..Pagination::default()
-                },
-                resolve_data: ResolveData::None,
-            };
-            let page = self.world.events().list(input).await?;
-            for event in &page.data {
-                match event.kind.event_type() {
-                    EventType::WaitCreated => created.push(event.correlation_id.clone()),
-                    EventType::WaitCompleted => completed.push(event.correlation_id.clone()),
-                    _ => {}
-                }
-            }
-            match page.cursor {
-                Some(next) if page.has_more => cursor = Some(next),
-                _ => break,
-            }
-        }
-        let selected: Vec<String> = created
-            .into_iter()
-            .filter(|wait| !completed.contains(wait))
-            .filter(|wait| listed.is_empty() || listed.contains(wait))
-            .collect();
-        let run = self.run(run_id).await?;
-        if selected.is_empty() && is_terminal(run.status) {
-            return Ok(0);
-        }
-        let mut opts = QueueOptions {
-            spec_version: Some(run.spec_version).filter(|spec| *spec > 0),
-            ..QueueOptions::default()
-        };
-        if self.world.capabilities().deployment_affinity {
-            opts.deployment_id = run.deployment_id.clone();
-        }
-        let message = QueueInput {
-            queue_name: workflow_queue_name(&queue_prefix(), &run.workflow_name),
-            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
-                run_id: run_id.clone(),
-                run_spec_version: run.spec_version,
-                complete_waits: selected.clone(),
-                ..WorkflowInvokePayload::default()
-            })),
-            opts,
-        };
-        self.world.queue(message).await?;
-        Ok(selected.len())
-    }
 }
 
 /// Answers `POST /rpc`.
@@ -833,13 +771,6 @@ fn run_id(input: &Value) -> Result<RunId, Failure> {
 
 fn resolve_none(input: &Value) -> bool {
     text(input, "resolveData") == Some("none")
-}
-
-fn is_terminal(status: Status) -> bool {
-    matches!(
-        status,
-        Status::Completed | Status::Failed | Status::Cancelled
-    )
 }
 
 fn empty() -> Value {

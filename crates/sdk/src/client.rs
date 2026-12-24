@@ -7,23 +7,18 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope::{self, Compression, Encryption, Entropy, RunKeys};
-use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
+use workflow_native_core::protocol::entities;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::queue::{
-    QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
-};
 use workflow_native_core::protocol::status::Status;
 use workflow_native_core::protocol::world::{
-    EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, RunsGetInput, WorldError,
-    WorldErrorCode,
+    RunsGetEncryptionKeyInput, RunsGetInput, WorldError, WorldErrorCode,
 };
-use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
 use crate::builtin_steps::{self, BUILTIN_STEPS};
 use crate::registry::{StepEntry, Workflow};
 use crate::start::Start;
-use crate::worlds::{HooksGetByTokenInput, World, world_error};
+use crate::worlds::{ResolveData, RunsWaitForTerminalStatusInput, World};
 use crate::{Error, executor};
 
 /// A client of a World: starts runs and resumes hooks.
@@ -73,12 +68,26 @@ impl Client {
     }
 
     /// Sends a payload to the hook that holds `token`, which resumes its
-    /// workflow.
+    /// workflow, as the Workflow SDK's `resumeHook` does: the payload is
+    /// sealed to the hook's run, its `hook_received` is written durably,
+    /// once on a World that deduplicates resumes, and the run's wake is
+    /// published after it. A token another run takes over while the resume
+    /// is in flight is followed to its new owner. A hook that is gone fails
+    /// as `HookNotFoundError`.
+    ///
+    /// Resuming a hook is not deterministic, so workflow code can't call
+    /// it: call it in a step.
     pub async fn resume_hook<T: Serialize + ?Sized>(
         &self,
         token: &str,
         payload: &T,
     ) -> Result<(), Error> {
+        if executor::in_workflow() {
+            return Err(Error::new(
+                "resume_hook can't be called in workflow code: call it in a step",
+            )
+            .into_fatal());
+        }
         let text = crate::api::encode_payload(payload)?;
         self.resume_hook_text(token, text)
             .await
@@ -86,77 +95,28 @@ impl Client {
     }
 
     /// Resumes a hook with a payload as devalue text, as the Workflow SDK's
-    /// `resumeHook` does: it appends the hook's `hook_received` and queues
-    /// its run's orchestrator.
+    /// `resumeHook` does. See [`crate::resume::resume_text`].
     pub(crate) async fn resume_hook_text(
         &self,
         token: &str,
         text: String,
     ) -> Result<(), WorldError> {
-        let hook = self
-            .world
-            .hooks()
-            .get_by_token(HooksGetByTokenInput {
-                token: token.to_owned(),
-                ..HooksGetByTokenInput::default()
-            })
-            .await?;
-        let keys = self
-            .run_keys(&hook.run_id, &hook.resume_context.deployment_id)
+        crate::resume::resume_text(self, token, &text, None)
             .await
-            .map_err(|error| world_error(WorldErrorCode::Internal, error.to_string()))?;
-        self.resume(&hook, wrap(&text, keys.as_ref()), None).await
+            .map(|_| ())
     }
 
-    /// Resumes a hook with a payload, as the Workflow SDK's `resumeHook`
-    /// does: it appends the hook's `hook_received`, deduplicated by
-    /// `resume_id` when the World deduplicates resumes, and queues its
-    /// run's orchestrator.
+    /// Resumes a hook with a payload wrapped for its run: appends the
+    /// hook's `hook_received`, deduplicated by `resume_id` when the World
+    /// deduplicates resumes, and queues its run's orchestrator. See
+    /// [`crate::resume::deliver`].
     pub(crate) async fn resume(
         &self,
         hook: &entities::Hook,
         payload: Payload,
         resume_id: Option<String>,
     ) -> Result<(), WorldError> {
-        let event = NewEvent {
-            kind: EventKind::HookReceived(HookReceivedData {
-                payload: Some(payload),
-                workflow_name: hook.resume_context.workflow_name.clone(),
-                token: hook.token.clone(),
-            }),
-            correlation_id: hook.hook_id.0.clone(),
-            occurred_at: None,
-            consumed_through: None,
-            spec_version: SPEC_VERSION,
-        };
-        let create = EventsCreateInput {
-            run_id: hook.run_id.clone(),
-            event,
-            options: EventsCreateOptions {
-                resume_id,
-                ..EventsCreateOptions::default()
-            },
-        };
-        self.world.events().create(create).await?;
-        let context = &hook.resume_context;
-        let mut opts = QueueOptions {
-            spec_version: Some(context.run_spec_version).filter(|spec| *spec > 0),
-            ..QueueOptions::default()
-        };
-        if self.world.capabilities().deployment_affinity {
-            opts.deployment_id = context.deployment_id.clone();
-        }
-        let queue = QueueInput {
-            queue_name: workflow_queue_name(&queue_prefix(), &context.workflow_name),
-            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
-                run_id: hook.run_id.clone(),
-                run_spec_version: context.run_spec_version,
-                ..WorkflowInvokePayload::default()
-            })),
-            opts,
-        };
-        self.world.queue(queue).await?;
-        Ok(())
+        crate::resume::deliver(self, hook, payload, resume_id).await
     }
 
     /// Reads a run's key, or `None` for a run that is not encrypted.
@@ -185,11 +145,11 @@ impl Client {
 
 /// A run of a workflow that returns `T`.
 pub struct Run<T> {
-    id: RunId,
-    world: Arc<dyn World>,
+    pub(crate) id: RunId,
+    pub(crate) world: Arc<dyn World>,
     /// The run that started this one in workflow code.
-    parent: Option<RunId>,
-    _output: PhantomData<fn() -> T>,
+    pub(crate) parent: Option<RunId>,
+    pub(crate) _output: PhantomData<fn() -> T>,
 }
 
 impl<T> Clone for Run<T> {
@@ -269,44 +229,90 @@ impl<T> Run<T> {
         Ok(status(&self.read().await?))
     }
 
-    /// Waits for the run to end and returns how it ended. A run whose data
-    /// is gone, deleted or past its retention, ends in a `RunExpiredError`,
-    /// whatever its status, as the Workflow SDK's `returnValue` does.
+    /// Waits for the run to end and returns how it ended, as the Workflow
+    /// SDK's `returnValue` does: with the World's
+    /// `runs.waitForTerminalStatus`, again until the run has ended, then
+    /// one read of its payloads. A run whose creation did not land yet is
+    /// read again after 50 ms, doubling up to a second; a World call that
+    /// fails retryably is tried again, after the poll interval and doubling
+    /// up to 30 s, until it fails 10 times in a row. A run whose data is
+    /// gone, deleted or past its retention, ends in a `RunExpiredError`,
+    /// whatever its status.
     pub(crate) async fn outcome(&self) -> Result<RunOutcome, Error> {
-        let mut delay = Duration::from_millis(50);
+        const POLL_INTERVAL: Duration = Duration::from_secs(1);
+        const WAIT_TIMEOUT: Duration = Duration::from_secs(50);
+        const TRANSIENT_MAX_RETRIES: u32 = 10;
+        const TRANSIENT_MAX_BACKOFF: Duration = Duration::from_secs(30);
+        let mut not_found_delay = Duration::from_millis(50);
+        let mut transient = 0;
         loop {
-            match self.read().await {
-                Ok(run) => match status(&run) {
-                    RunStatus::Pending | RunStatus::Running => {}
-                    _ if run.expired_at.is_some_and(|at| at <= crate::runtime::now()) => {
-                        return Ok(RunOutcome::Failed(expired(&run)));
-                    }
-                    RunStatus::Completed => {
-                        let text = self.open(run.output.as_ref(), &run).await?;
-                        return Ok(RunOutcome::Completed(
-                            text.unwrap_or_else(|| "-1".to_owned()),
-                        ));
-                    }
-                    RunStatus::Failed => {
-                        let text = self.open(run.error.as_ref(), &run).await?;
-                        return Ok(RunOutcome::Failed(match text {
-                            Some(text) => Error::from_devalue(&text),
-                            None => Error::new(format!("run {} failed", self.id)),
-                        }));
-                    }
-                    RunStatus::Cancelled => {
-                        return Ok(RunOutcome::Failed(Error::named(
-                            "WorkflowRunCancelledError",
-                            format!("run {} was cancelled", self.id),
-                        )));
-                    }
-                },
+            let started = tokio::time::Instant::now();
+            let wait = RunsWaitForTerminalStatusInput {
+                run_id: self.id.clone(),
+                timeout: WAIT_TIMEOUT,
+                resolve_data: ResolveData::None,
+            };
+            match self.world.runs().wait_for_terminal_status(wait).await {
+                Ok(run) if run.status.is_terminal() => {
+                    let run = self.read().await?;
+                    return self.ended(&run).await;
+                }
+                Ok(_) => {
+                    // A World whose wait returns early is read again at most
+                    // once a poll interval.
+                    transient = 0;
+                    tokio::time::sleep_until(started + POLL_INTERVAL).await;
+                }
                 // A run whose creation did not land yet.
-                Err(error) if error.name() == "WorkflowRunNotFoundError" => {}
-                Err(error) => return Err(error),
+                Err(error) if error.code == WorldErrorCode::NotFound => {
+                    transient = 0;
+                    tokio::time::sleep(not_found_delay).await;
+                    not_found_delay = (not_found_delay * 2).min(POLL_INTERVAL);
+                }
+                Err(error)
+                    if transient < TRANSIENT_MAX_RETRIES && crate::runs::retryable(&error) =>
+                {
+                    let backoff = (POLL_INTERVAL * 2u32.pow(transient)).min(TRANSIENT_MAX_BACKOFF);
+                    let asked = error
+                        .retry_after
+                        .map(|millis| Duration::from_millis(millis.0))
+                        .unwrap_or_default()
+                        .min(Duration::from_secs(300));
+                    transient += 1;
+                    tokio::time::sleep(backoff.max(asked)).await;
+                }
+                Err(error) => return Err(world_failure(error)),
             }
-            tokio::time::sleep(delay).await;
-            delay = (delay * 2).min(Duration::from_secs(1));
+        }
+    }
+
+    /// How a run that has ended ended.
+    async fn ended(&self, run: &entities::Run) -> Result<RunOutcome, Error> {
+        if run.expired_at.is_some_and(|at| at <= crate::runtime::now()) {
+            return Ok(RunOutcome::Failed(expired(run)));
+        }
+        match status(run) {
+            RunStatus::Completed => {
+                let text = self.open(run.output.as_ref(), run).await?;
+                Ok(RunOutcome::Completed(
+                    text.unwrap_or_else(|| "-1".to_owned()),
+                ))
+            }
+            RunStatus::Failed => {
+                let text = self.open(run.error.as_ref(), run).await?;
+                Ok(RunOutcome::Failed(match text {
+                    Some(text) => Error::from_devalue(&text),
+                    None => Error::new(format!("run {} failed", self.id)),
+                }))
+            }
+            RunStatus::Cancelled => Ok(RunOutcome::Failed(Error::named(
+                "WorkflowRunCancelledError",
+                format!("run {} was cancelled", self.id),
+            ))),
+            RunStatus::Pending | RunStatus::Running => Err(Error::new(format!(
+                "run {} was read as ended, then as {:?}",
+                self.id, run.status
+            ))),
         }
     }
 
@@ -426,12 +432,6 @@ fn status(run: &entities::Run) -> RunStatus {
     }
 }
 
-/// Wraps devalue text in the payload envelope, as the core wraps the
-/// payloads of runs of the current spec version.
-fn wrap(text: &str, keys: Option<&RunKeys>) -> Payload {
-    wrap_with(text, keys.map_or(Encryption::None, Encryption::Run))
-}
-
 /// Wraps devalue text in the payload envelope with an encryption.
 pub(crate) fn wrap_with(text: &str, encryption: Encryption<'_>) -> Payload {
     wrap_compressed(text, Compression::Zstd, encryption)
@@ -482,9 +482,23 @@ pub(crate) fn ulid() -> String {
 /// The prefix of the queues runs are sent to: under the namespace
 /// `WORKFLOW_QUEUE_NAMESPACE` names, as the Workflow SDK's are.
 pub(crate) fn queue_prefix() -> String {
-    workflow_native_core::protocol::queue::workflow_queue_prefix(
-        &std::env::var("WORKFLOW_QUEUE_NAMESPACE").unwrap_or_default(),
-    )
+    queue_prefix_for(None)
+}
+
+/// The queue namespace of a run: `namespace` when it names one, and
+/// otherwise the one `WORKFLOW_QUEUE_NAMESPACE` names, as the Workflow
+/// SDK's `resolveQueueNamespace` resolves it. Empty for none.
+pub(crate) fn queue_namespace(namespace: Option<&str>) -> String {
+    match namespace {
+        Some(namespace) if !namespace.is_empty() => namespace.to_owned(),
+        _ => std::env::var("WORKFLOW_QUEUE_NAMESPACE").unwrap_or_default(),
+    }
+}
+
+/// The prefix of the queues of the namespace [`queue_namespace`] resolves
+/// `namespace` to.
+pub(crate) fn queue_prefix_for(namespace: Option<&str>) -> String {
+    workflow_native_core::protocol::queue::workflow_queue_prefix(&queue_namespace(namespace))
 }
 
 #[cfg(test)]

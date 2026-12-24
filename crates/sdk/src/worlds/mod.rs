@@ -46,10 +46,11 @@ pub use workflow_native_core::protocol::client::{
     AnalyticsEventsGetManyInput, AnalyticsEventsListByCorrelationIdInput, AnalyticsEventsListInput,
     AnalyticsHook, AnalyticsHookRef, AnalyticsRun, AnalyticsRunScopedInput, AnalyticsRunsListInput,
     AnalyticsStep, AnalyticsStepRef, AnalyticsWait, AnalyticsWaitRef, AnalyticsWaitsListInput,
-    ClientCall, ClientResult, DeleteDataResult, EventsListByCorrelationIdInput,
-    HooksGetByTokenInput, HooksGetInput, HooksListInput, Page, Pagination, ResolveData, RunRef,
-    RunsDeleteDataManyInput, RunsListInput, RunsSetAttributesInput, SortOrder, StepsGetInput,
-    StepsListInput, StreamChunksPage, StreamInfo, StreamRef, StreamsGetChunksInput,
+    ClientCall, ClientResult, DeleteDataOutcome, DeleteDataResult, DeleteDataSummary,
+    DeleteRunDataResult, EventsListByCorrelationIdInput, HooksGetByTokenInput, HooksGetInput,
+    HooksListInput, Page, Pagination, ResolveData, RunRef, RunsDeleteDataManyInput, RunsListInput,
+    RunsSetAttributesInput, SortOrder, StepsGetInput, StepsListInput, StreamChunksPage, StreamInfo,
+    StreamRef, StreamsGetChunksInput,
 };
 pub use workflow_native_core::protocol::entities::{Hook, Run, Step};
 pub use workflow_native_core::protocol::event::Event;

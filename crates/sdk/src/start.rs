@@ -20,7 +20,10 @@ use workflow_native_core::protocol::world::{
 use workflow_native_core::protocol::{SPEC_VERSION, entities};
 
 use crate::children::{Lineage, PARENT_RUN_ID_ATTRIBUTE, ROOT_RUN_ID_ATTRIBUTE};
-use crate::client::{Client, Run, default_client, queue_prefix, world_failure, wrap_compressed};
+use crate::client::{
+    Client, Run, default_client, queue_namespace, queue_prefix, queue_prefix_for, world_failure,
+    wrap_compressed,
+};
 use crate::registry::Workflow;
 use crate::runtime::now;
 use crate::worlds::{BoxFuture, World, world_error};
@@ -136,6 +139,13 @@ impl<W: Workflow> Start<W> {
         self
     }
 
+    /// Sets the queue namespace of the deployment the run starts on. See
+    /// [`StartOptions::namespace`].
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.options.namespace = Some(namespace.into());
+        self
+    }
+
     async fn run(self) -> Result<Run<W::Output>, Error> {
         // In workflow code, the run is a child created in the run's World.
         if let Some((parent, world)) =
@@ -212,6 +222,13 @@ pub struct StartOptions {
     /// the run's execution context, so tools such as the Workflow web UI
     /// link the replay to its source.
     pub replayed_from_run_id: Option<String>,
+    /// The queue namespace of the deployment the run starts on, such as
+    /// `eve`, which puts its messages on the `__eve_wkf_workflow_*` queues
+    /// instead of `__wkf_workflow_*`. `None` uses the namespace
+    /// `WORKFLOW_QUEUE_NAMESPACE` names in this process, so a caller that
+    /// starts a run on another deployment, such as a dashboard, names the
+    /// target's. The run records it, so its later messages travel on it.
+    pub namespace: Option<String>,
 }
 
 /// How long a finished run's data is kept, as the run's `$retention`
@@ -524,6 +541,13 @@ impl Client {
                 JsonValue::Bool(keys.is_some()),
             )])),
         );
+        let namespace = queue_namespace(options.namespace.as_deref());
+        if !namespace.is_empty() {
+            execution_context.insert(
+                crate::runs::QUEUE_NAMESPACE.to_owned(),
+                JsonValue::String(namespace),
+            );
+        }
         if let Some(id) = options.replayed_from_run_id {
             execution_context.insert("replayedFromRunId".to_owned(), JsonValue::String(id));
         }
@@ -571,7 +595,10 @@ impl Client {
         data: RunCreatedData,
         spec_version: Option<u32>,
     ) -> Result<(), WorldError> {
-        let prefix = queue_prefix();
+        let prefix = match data.execution_context.get(crate::runs::QUEUE_NAMESPACE) {
+            Some(JsonValue::String(namespace)) => queue_prefix_for(Some(namespace)),
+            _ => queue_prefix(),
+        };
         let spec_version = spec_version.unwrap_or_else(|| self.world.spec_version());
         let hooked = data.start_hook.is_some();
         let trace_carrier = match data.execution_context.get("traceCarrier") {

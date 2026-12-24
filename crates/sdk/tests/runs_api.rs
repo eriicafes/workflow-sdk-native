@@ -1,0 +1,357 @@
+//! Run handles and client calls: cancelling runs, waking their sleeps,
+//! deleting their data, reading their metadata and hooks, from outside a
+//! run and in workflow code.
+
+// A client build compiles workflows without their code.
+#![cfg(not(feature = "client"))]
+
+use std::time::{Duration, SystemTime};
+
+use workflow::worlds::local::LocalWorld;
+use workflow::worlds::{
+    CancelOutcome, DeleteDataOutcome, EventsListInput, HooksGetByTokenInput, Run as RunEntity,
+    RunsGetInput, World,
+};
+use workflow::{Client, Registry, Run, StopSleepOptions, step, workflow};
+use workflow_native_core::protocol::event::{EventKind, EventType, JsonValue};
+use workflow_native_core::protocol::ids::RunId;
+
+#[step]
+async fn add(a: u32, b: u32) -> u32 {
+    a + b
+}
+
+#[workflow]
+async fn sum(a: u32, b: u32) -> u32 {
+    add(a, b).await
+}
+
+/// Sleeps for a day, then adds.
+#[workflow]
+async fn sleepy(a: u32) -> u32 {
+    workflow::sleep(Duration::from_secs(24 * 60 * 60)).await;
+    add(a, 1).await
+}
+
+/// Waits on the hook `token`.
+#[workflow]
+async fn waits(token: String) -> Result<bool, workflow::Error> {
+    workflow::create_hook_with::<bool>(workflow::HookOptions {
+        token: Some(token),
+        ..Default::default()
+    })
+    .await
+}
+
+/// Reads a child's metadata, cancels it and reports what it saw.
+#[workflow]
+async fn cancels_child(token: String) -> Result<(String, bool, bool, String), workflow::Error> {
+    let child = workflow::start(waits, token.clone()).await?;
+    let hook = loop {
+        match workflow::get_hook(&token).await {
+            Ok(hook) => break hook,
+            Err(error) if error.name() == "HookNotFoundError" => {
+                workflow::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let name = child.workflow_name().await?;
+    let exists = child.exists().await?;
+    let started = child.started_at().await?.is_some();
+    child.cancel_with_reason("no longer needed").await?;
+    let ended = match child.result().await {
+        Ok(_) => "returned".to_owned(),
+        Err(error) => error.name().to_owned(),
+    };
+    assert_eq!(hook.run_id.0, child.id());
+    Ok((name, exists, started, ended))
+}
+
+/// Wakes a child's sleep in workflow code.
+#[workflow]
+async fn wakes_child() -> Result<(usize, u32), workflow::Error> {
+    let child = workflow::start(sleepy, 4).await?;
+    let mut stopped = 0;
+    while stopped == 0 {
+        stopped = child.wake_up().await?.stopped_count;
+        if stopped == 0 {
+            workflow::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    Ok((stopped, child.result().await?))
+}
+
+/// Tries to resume a hook in workflow code.
+#[workflow]
+async fn resumes_in_workflow() -> Result<String, workflow::Error> {
+    match workflow::resume_hook("anything", &true).await {
+        Ok(()) => Ok("resumed".to_owned()),
+        Err(error) => Ok(error.message().to_owned()),
+    }
+}
+
+/// Awaits a run handle it was given in a step.
+#[step]
+async fn await_handle(run: Run<u32>) -> Result<u32, workflow::Error> {
+    run.result().await
+}
+
+/// Hands a child's handle to a step.
+#[workflow]
+async fn hands_off() -> Result<u32, workflow::Error> {
+    let child = workflow::start(sum, (20, 22)).await?;
+    await_handle(child).await
+}
+
+fn worker() -> (LocalWorld, Client) {
+    let world = LocalWorld::open_temp(Registry::registered());
+    let client = Client::new(world.clone());
+    (world, client)
+}
+
+async fn read_run(world: &LocalWorld, id: &str) -> RunEntity {
+    world
+        .runs()
+        .get(RunsGetInput {
+            run_id: RunId(id.to_owned()),
+        })
+        .await
+        .unwrap()
+}
+
+/// Waits for the run to record an event of type `kind`.
+async fn wait_for_event(world: &LocalWorld, id: &str, kind: EventType) {
+    for _ in 0..1500 {
+        let input = EventsListInput {
+            run_id: RunId(id.to_owned()),
+            ..Default::default()
+        };
+        if let Ok(page) = world.events().list(input).await
+            && page
+                .data
+                .iter()
+                .any(|event| event.kind.event_type() == kind)
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("run {id} recorded no {kind:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_report_their_metadata() {
+    let (_world, client) = worker();
+    let before = SystemTime::now() - Duration::from_secs(1);
+    let run = client.start(sum, (1, 2)).await.unwrap();
+    assert_eq!(run.result().await.unwrap(), 3);
+    assert!(run.exists().await.unwrap());
+    assert!(run.workflow_name().await.unwrap().ends_with("//sum"));
+    let created = run.created_at().await.unwrap();
+    assert!(created >= before);
+    let started = run.started_at().await.unwrap().unwrap();
+    let completed = run.completed_at().await.unwrap().unwrap();
+    assert!(created <= started && started <= completed);
+
+    let missing = client.run::<u32>("wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ");
+    assert!(!missing.exists().await.unwrap());
+    let error = missing.workflow_name().await.unwrap_err();
+    assert_eq!(error.name(), "WorkflowRunNotFoundError");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wake_up_ends_sleeps_early() {
+    let (world, client) = worker();
+    let run = client.start(sleepy, 1).await.unwrap();
+    wait_for_event(&world, run.id(), EventType::WaitCreated).await;
+    let options = StopSleepOptions {
+        correlation_ids: vec!["wait_unknown".to_owned()],
+        ..Default::default()
+    };
+    assert_eq!(run.wake_up_with(options).await.unwrap().stopped_count, 0);
+    assert_eq!(run.wake_up().await.unwrap().stopped_count, 1);
+    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the run woke");
+    assert_eq!(result.unwrap(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wake_up_works_in_workflow_code() {
+    let (_world, client) = worker();
+    let run = client.start(wakes_child, ()).await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the child woke");
+    assert_eq!(result.unwrap(), (1, 5));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_records_its_reason() {
+    let (world, client) = worker();
+    let run = client.start(waits, "cancel:1".to_owned()).await.unwrap();
+    wait_for_event(&world, run.id(), EventType::HookCreated).await;
+    run.cancel_with_reason("stop").await.unwrap();
+    let error = run.result().await.unwrap_err();
+    assert_eq!(error.name(), "WorkflowRunCancelledError");
+    let input = EventsListInput {
+        run_id: RunId(run.id().to_owned()),
+        ..Default::default()
+    };
+    let events = world.events().list(input).await.unwrap().data;
+    let reason = events.iter().find_map(|event| match &event.kind {
+        EventKind::RunCancelled(Some(data)) => Some(data.cancel_reason.clone()),
+        _ => None,
+    });
+    assert_eq!(reason.as_deref(), Some("stop"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflows_cancel_and_inspect_their_children() {
+    let (_world, client) = worker();
+    let run = client
+        .start(cancels_child, "cancel:child".to_owned())
+        .await
+        .unwrap();
+    let (name, exists, started, ended) =
+        tokio::time::timeout(Duration::from_secs(30), run.result())
+            .await
+            .expect("the parent's wait ended")
+            .unwrap();
+    assert!(name.ends_with("//waits"), "{name}");
+    assert!(exists);
+    assert!(started);
+    assert_eq!(ended, "WorkflowRunCancelledError");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_runs_reports_each_run() {
+    let (world, client) = worker();
+    let first = client.start(waits, "bulk:1".to_owned()).await.unwrap();
+    let second = client.start(waits, "bulk:2".to_owned()).await.unwrap();
+    wait_for_event(&world, first.id(), EventType::HookCreated).await;
+    wait_for_event(&world, second.id(), EventType::HookCreated).await;
+    let missing = "wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ";
+    let result = client
+        .cancel_runs([first.id(), missing, second.id()], Some("bulk".to_owned()))
+        .await
+        .unwrap();
+    let outcomes: Vec<_> = result.results.iter().map(|r| r.outcome).collect();
+    assert_eq!(
+        outcomes,
+        [
+            CancelOutcome::Cancelled,
+            CancelOutcome::Failed,
+            CancelOutcome::Cancelled
+        ]
+    );
+    assert_eq!(result.results[1].code.as_deref(), Some("internal_error"));
+    assert_eq!(result.summary.cancelled, 2);
+    assert_eq!(result.summary.failed, 1);
+    assert_eq!(
+        first.result().await.unwrap_err().name(),
+        "WorkflowRunCancelledError"
+    );
+
+    let error = client
+        .cancel_runs(Vec::<String>::new(), None)
+        .await
+        .unwrap_err();
+    assert!(error.is_fatal(), "{error:?}");
+    let error = client
+        .cancel_runs([first.id(), first.id()], None)
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("unique"), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_runs_deletes_finished_runs_only() {
+    let (world, client) = worker();
+    let done = client.start(sum, (1, 1)).await.unwrap();
+    assert_eq!(done.result().await.unwrap(), 2);
+    let going = client.start(waits, "delete:1".to_owned()).await.unwrap();
+    wait_for_event(&world, going.id(), EventType::HookCreated).await;
+    let result = client.delete_runs([done.id(), going.id()]).await.unwrap();
+    let outcomes: Vec<_> = result.results.iter().map(|r| r.outcome).collect();
+    assert_eq!(
+        outcomes,
+        [DeleteDataOutcome::Deleted, DeleteDataOutcome::Skipped]
+    );
+    assert_eq!(
+        done.delete().await.unwrap().outcome,
+        DeleteDataOutcome::AlreadyDeleted
+    );
+    assert_eq!(done.result().await.unwrap_err().name(), "RunExpiredError");
+    going.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hooks_are_read_by_token() {
+    let (world, client) = worker();
+    let run = client.start(waits, "lookup:1".to_owned()).await.unwrap();
+    wait_for_event(&world, run.id(), EventType::HookCreated).await;
+    let hook = client.get_hook("lookup:1").await.unwrap();
+    assert_eq!(hook.run_id.0, run.id());
+    let error = client.get_hook("lookup:missing").await.unwrap_err();
+    assert_eq!(error.name(), "HookNotFoundError");
+    run.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resumes_name_themselves() {
+    let (world, client) = worker();
+    let run = client.start(waits, "resume:1".to_owned()).await.unwrap();
+    wait_for_event(&world, run.id(), EventType::HookCreated).await;
+    client.resume_hook("resume:1", &true).await.unwrap();
+    assert!(run.result().await.unwrap());
+    let input = EventsListInput {
+        run_id: RunId(run.id().to_owned()),
+        ..Default::default()
+    };
+    let events = world.events().list(input).await.unwrap().data;
+    let received = events
+        .iter()
+        .find(|event| event.kind.event_type() == EventType::HookReceived)
+        .unwrap();
+    assert_eq!(received.resume_id.as_ref().map(String::len), Some(26));
+
+    let error = client.resume_hook("resume:1", &true).await.unwrap_err();
+    assert_eq!(error.name(), "HookNotFoundError", "{error:?}");
+    let input = HooksGetByTokenInput {
+        token: "resume:missing".to_owned(),
+        ..Default::default()
+    };
+    assert!(world.hooks().get_by_token(input).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_code_cannot_resume_hooks() {
+    let (_world, client) = worker();
+    let run = client.start(resumes_in_workflow, ()).await.unwrap();
+    let message = run.result().await.unwrap();
+    assert!(message.contains("in a step"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_handles_pass_through_steps() {
+    let (_world, client) = worker();
+    let run = client.start(hands_off, ()).await.unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(30), run.result())
+        .await
+        .expect("the step's wait ended");
+    assert_eq!(result.unwrap(), 42);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_record_their_queue_namespace() {
+    let (world, client) = worker();
+    let run = client.start(sum, (2, 2)).namespace("eve").await.unwrap();
+    assert_eq!(run.result().await.unwrap(), 4);
+    let recorded = read_run(&world, run.id()).await;
+    assert_eq!(
+        recorded.execution_context.get("queueNamespace"),
+        Some(&JsonValue::String("eve".to_owned()))
+    );
+}

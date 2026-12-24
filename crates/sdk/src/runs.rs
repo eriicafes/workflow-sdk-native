@@ -5,22 +5,35 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use serde::Serialize;
+use workflow_native_core::protocol::client::{
+    DeleteDataOutcome, DeleteDataResult, DeleteDataSummary, DeleteRunDataResult, Pagination,
+    ResolveData, RunsDeleteDataManyInput, SortOrder,
+};
 use workflow_native_core::protocol::entities;
-use workflow_native_core::protocol::event::{EventKind, JsonValue, NewEvent, RunCancelledData};
+use workflow_native_core::protocol::event::{
+    EventKind, JsonValue, NewEvent, RunCancelledData, WaitCompletedData, WaitCreatedData,
+};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
 use workflow_native_core::protocol::worker::ParentNotice;
 use workflow_native_core::protocol::world::{
-    EventsCreateInput, EventsCreateOptions, LockHandoff, RunsGetInput, WorldError, WorldErrorCode,
+    EventsCreateInput, EventsCreateOptions, EventsListInput, LockHandoff, RunsGetInput, WorldError,
+    WorldErrorCode,
 };
 use workflow_native_core::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY, SPEC_VERSION_LOCKS};
 
+use crate::Error;
 use crate::children::COMPLETION_TOKEN_PREFIX;
-use crate::client::{Client, queue_prefix};
-use crate::worlds::World;
+use crate::client::world_failure;
+use crate::client::{Client, queue_prefix, queue_prefix_for};
+use crate::worlds::{
+    CANCEL_MANY_MAX_RUN_IDS, CancelManyResult, CancelManySummary, CancelOutcome, CancelRunResult,
+    RunsCancelManyInput, World, world_error,
+};
 
 /// The execution context key naming the run a child's end notifies.
 const COMPLETION_PARENT_RUN_ID: &str = "completionParentRunId";
@@ -181,7 +194,7 @@ pub(crate) async fn wake_run(world: &Arc<dyn World>, run: &entities::Run) {
         opts.deployment_id = run.deployment_id.clone();
     }
     let wake = QueueInput {
-        queue_name: workflow_queue_name(&queue_prefix(), &run.workflow_name),
+        queue_name: workflow_queue_name(&run_queue_prefix(run, None), &run.workflow_name),
         message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
             run_id: run.run_id.clone(),
             run_spec_version: run.spec_version,
@@ -247,7 +260,7 @@ pub(crate) async fn wake_lock_handoffs(
 
 /// Reports whether a World call that failed with `error` may succeed when
 /// tried again.
-fn retryable(error: &WorldError) -> bool {
+pub(crate) fn retryable(error: &WorldError) -> bool {
     matches!(
         error.code,
         WorldErrorCode::Conflict
@@ -256,4 +269,387 @@ fn retryable(error: &WorldError) -> bool {
             | WorldErrorCode::ResourceExhausted
             | WorldErrorCode::Cancelled
     )
+}
+
+/// The execution context key naming the queue namespace a run's messages
+/// travel on.
+pub(crate) const QUEUE_NAMESPACE: &str = "queueNamespace";
+
+/// The prefix of the queues a run's messages are sent to: under
+/// `namespace` when it names one, else the namespace the run's execution
+/// context records, else the one `WORKFLOW_QUEUE_NAMESPACE` names.
+pub(crate) fn run_queue_prefix(run: &entities::Run, namespace: Option<&str>) -> String {
+    let recorded = match run.execution_context.get(QUEUE_NAMESPACE) {
+        Some(JsonValue::String(namespace)) => Some(namespace.as_str()),
+        _ => None,
+    };
+    queue_prefix_for(namespace.filter(|n| !n.is_empty()).or(recorded))
+}
+
+/// Wakes a run's pending sleeps early, as the Workflow SDK's `wakeUpRun`
+/// does, and returns how many it asked to complete: those of
+/// `correlation_ids`, or every one when it is empty.
+///
+/// A run of spec version 9 or later has its orchestrator complete them: it
+/// is queued with their correlation IDs, when there are any. An older
+/// run's `wait_completed` events are written out of band, then its
+/// orchestrator is queued.
+pub(crate) async fn wake_up_run(
+    world: &Arc<dyn World>,
+    run_id: &RunId,
+    correlation_ids: &[String],
+    namespace: Option<&str>,
+) -> Result<usize, WorldError> {
+    let run = world
+        .runs()
+        .get(RunsGetInput {
+            run_id: run_id.clone(),
+        })
+        .await?;
+    let mut created = Vec::new();
+    let mut completed = Vec::new();
+    let mut cursor = None;
+    loop {
+        let input = EventsListInput {
+            run_id: run_id.clone(),
+            pagination: Pagination {
+                cursor: cursor.take(),
+                sort_order: Some(SortOrder::Asc),
+                ..Pagination::default()
+            },
+            resolve_data: ResolveData::None,
+        };
+        let page = world.events().list(input).await?;
+        for event in page.data {
+            match event.kind {
+                EventKind::WaitCreated(data) => created.push((event.correlation_id, data)),
+                EventKind::WaitCompleted(_) => completed.push(event.correlation_id),
+                _ => {}
+            }
+        }
+        match page.cursor {
+            Some(next) if page.has_more => cursor = Some(next),
+            _ => break,
+        }
+    }
+    let pending: Vec<(String, WaitCreatedData)> = created
+        .into_iter()
+        .filter(|(wait, _)| !completed.contains(wait))
+        .filter(|(wait, _)| correlation_ids.is_empty() || correlation_ids.contains(wait))
+        .collect();
+    let mut opts = QueueOptions {
+        spec_version: Some(run.spec_version.max(SPEC_VERSION_LEGACY)),
+        ..QueueOptions::default()
+    };
+    if world.capabilities().deployment_affinity {
+        opts.deployment_id = run.deployment_id.clone();
+    }
+    let wake = |complete_waits: Vec<String>| QueueInput {
+        queue_name: workflow_queue_name(&run_queue_prefix(&run, namespace), &run.workflow_name),
+        message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+            run_id: run_id.clone(),
+            run_spec_version: run.spec_version.max(SPEC_VERSION_LEGACY),
+            complete_waits,
+            ..WorkflowInvokePayload::default()
+        })),
+        opts: opts.clone(),
+    };
+    if run.spec_version >= SPEC_VERSION {
+        let waits: Vec<String> = pending.into_iter().map(|(wait, _)| wait).collect();
+        let count = waits.len();
+        if count > 0 {
+            world.queue(wake(waits)).await?;
+        }
+        return Ok(count);
+    }
+    let legacy = run.spec_version <= SPEC_VERSION_LEGACY;
+    let mut stopped = 0;
+    let mut failures = Vec::new();
+    for (wait, data) in &pending {
+        let event = NewEvent {
+            kind: EventKind::WaitCompleted((!legacy).then(|| WaitCompletedData {
+                resume_at: Some(data.resume_at),
+            })),
+            correlation_id: wait.clone(),
+            occurred_at: None,
+            consumed_through: None,
+            spec_version: run.spec_version.max(SPEC_VERSION_LEGACY),
+        };
+        let create = EventsCreateInput {
+            run_id: run_id.clone(),
+            event,
+            options: EventsCreateOptions::default(),
+        };
+        match world.events().create(create).await {
+            Ok(_) => stopped += 1,
+            Err(error) if error.code == WorldErrorCode::Conflict => stopped += 1,
+            Err(error) => failures.push(error.message),
+        }
+    }
+    if stopped > 0 {
+        world.queue(wake(Vec::new())).await?;
+    }
+    if !failures.is_empty() {
+        return Err(world_error(
+            WorldErrorCode::Internal,
+            format!(
+                "Failed to complete {}/{} pending wait(s) for run {run_id}: {}",
+                failures.len(),
+                pending.len(),
+                failures.join("; ")
+            ),
+        ));
+    }
+    Ok(stopped)
+}
+
+/// The most single-run cancellations [`cancel_runs`] makes at once on a
+/// World without `runs.cancelMany`.
+const CANCEL_RUNS_FALLBACK_CONCURRENCY: usize = 20;
+
+/// Cancels several runs and returns each one's outcome, in their order, as
+/// the Workflow SDK's `cancelRuns` does. A World with `runs.cancelMany`
+/// cancels them in one call, after which the parent of each run it
+/// cancelled is notified; on another World each run is cancelled with
+/// [`cancel_run`], at most 20 at a time, and a cancellation that fails is
+/// reported as `failed` with the code `internal_error`, retryable.
+///
+/// It fails, without retrying, when `run_ids` is empty, holds the same ID
+/// twice or more than [`CANCEL_MANY_MAX_RUN_IDS`] IDs.
+pub(crate) async fn cancel_runs(
+    world: &Arc<dyn World>,
+    run_ids: Vec<RunId>,
+    reason: Option<String>,
+) -> Result<CancelManyResult, Error> {
+    check_run_ids("cancel_runs", &run_ids, CANCEL_MANY_MAX_RUN_IDS)?;
+    let input = RunsCancelManyInput {
+        run_ids: run_ids.clone(),
+        cancel_reason: reason.clone(),
+    };
+    match world.runs().cancel_many(input).await {
+        Ok(result) => {
+            // The batch write can't resume the completion hooks of the
+            // parents waiting on its runs, so each cancelled run's parent is
+            // notified here.
+            let cancelled = result
+                .results
+                .iter()
+                .filter(|result| result.outcome == CancelOutcome::Cancelled);
+            futures_util::stream::iter(cancelled)
+                .for_each_concurrent(CANCEL_RUNS_FALLBACK_CONCURRENCY, |result| async move {
+                    let get = RunsGetInput {
+                        run_id: result.run_id.clone(),
+                    };
+                    match world.runs().get(get).await {
+                        Ok(run) => notify_parent(world, &run, "cancelled").await,
+                        Err(error) => tracing::warn!(
+                            run_id = %result.run_id,
+                            error = %error.message,
+                            "Failed to read a cancelled run to notify its parent"
+                        ),
+                    }
+                })
+                .await;
+            return Ok(result);
+        }
+        Err(error) if error.code == WorldErrorCode::Unimplemented => {}
+        Err(error) => return Err(world_failure(error)),
+    }
+    let results: Vec<CancelRunResult> = futures_util::stream::iter(run_ids)
+        .map(|run_id| {
+            let reason = reason.clone();
+            async move {
+                match cancel_run(world, &run_id, reason).await {
+                    Ok(()) => CancelRunResult::new(run_id, CancelOutcome::Cancelled),
+                    Err(_) => CancelRunResult {
+                        code: Some("internal_error".to_owned()),
+                        retryable: Some(true),
+                        ..CancelRunResult::new(run_id, CancelOutcome::Failed)
+                    },
+                }
+            }
+        })
+        .buffered(CANCEL_RUNS_FALLBACK_CONCURRENCY)
+        .collect()
+        .await;
+    Ok(CancelManyResult {
+        summary: CancelManySummary::of(&results),
+        results,
+    })
+}
+
+/// The most runs one [`delete_runs`] deletes the data of.
+pub(crate) const DELETE_RUNS_MAX_RUN_IDS: usize = 100;
+
+/// How long a step waits before it sends its retryable failures again.
+const DELETE_RUNS_IN_CALL_RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// How long a step waits before it retries a deletion that still failed,
+/// or that the World throttled without saying for how long.
+const DELETE_RUNS_STEP_RETRY_DELAY: Duration = Duration::from_secs(10);
+
+/// Deletes the stored data of finished runs with the World's
+/// `runs.deleteDataMany`, and returns each one's outcome, in their order,
+/// as the Workflow SDK's `deleteRuns` does.
+///
+/// In a step, the runs that failed retryably are sent again once, after a
+/// second; when some still fail, or the World throttles the call, the step
+/// is retried after 10 s, or the time the World asks for. Elsewhere
+/// retryable failures are returned for the caller to retry.
+///
+/// It fails, without retrying, when `run_ids` is empty, holds the same ID
+/// twice or more than 100 IDs, when the World can't delete run data, and
+/// when the World doesn't answer exactly once for each run.
+pub(crate) async fn delete_runs(
+    world: &Arc<dyn World>,
+    run_ids: Vec<RunId>,
+) -> Result<DeleteDataResult, Error> {
+    check_run_ids("delete_runs", &run_ids, DELETE_RUNS_MAX_RUN_IDS)?;
+    let in_step = crate::step::metadata().is_some();
+    let mut results = request_deletion(world, &run_ids, in_step).await?;
+    if in_step {
+        let retry: Vec<RunId> = retryable_deletions(&results);
+        if !retry.is_empty() {
+            tokio::time::sleep(DELETE_RUNS_IN_CALL_RETRY_DELAY).await;
+            let retried = request_deletion(world, &retry, in_step).await?;
+            for retried in retried {
+                if let Some(result) = results
+                    .iter_mut()
+                    .find(|result| result.run_id == retried.run_id)
+                {
+                    *result = retried;
+                }
+            }
+        }
+        let failed = retryable_deletions(&results);
+        if !failed.is_empty() {
+            let mut codes: Vec<&str> = results
+                .iter()
+                .filter(|result| failed.contains(&result.run_id))
+                .filter_map(|result| result.code.as_deref())
+                .collect();
+            codes.dedup();
+            return Err(crate::retry_after(
+                Error::new(format!(
+                    "Deleting the data of {} failed ({}) and will be retried.",
+                    describe_run_ids(&failed),
+                    codes.join(", ")
+                )),
+                DELETE_RUNS_STEP_RETRY_DELAY,
+            ));
+        }
+    }
+    Ok(DeleteDataResult {
+        summary: DeleteDataSummary::of(&results),
+        results,
+    })
+}
+
+/// One `runs.deleteDataMany` call, its results in the order of `run_ids`.
+async fn request_deletion(
+    world: &Arc<dyn World>,
+    run_ids: &[RunId],
+    in_step: bool,
+) -> Result<Vec<DeleteRunDataResult>, Error> {
+    let input = RunsDeleteDataManyInput {
+        run_ids: run_ids.to_vec(),
+    };
+    let response = match world.runs().delete_data_many(input).await {
+        Ok(response) => response,
+        Err(error) if in_step && error.code == WorldErrorCode::ResourceExhausted => {
+            let delay = error
+                .retry_after
+                .map_or(DELETE_RUNS_STEP_RETRY_DELAY, |millis| {
+                    Duration::from_millis(millis.0)
+                });
+            return Err(crate::retry_after(
+                Error::new(format!(
+                    "The World rate-limited deleting the data of {}.",
+                    describe_run_ids(run_ids)
+                )),
+                delay,
+            ));
+        }
+        Err(error) if error.code == WorldErrorCode::Unimplemented => {
+            return Err(
+                Error::new("The configured World does not support deleting run data.").into_fatal(),
+            );
+        }
+        Err(error) => return Err(world_failure(error)),
+    };
+    let mut ordered = Vec::with_capacity(run_ids.len());
+    for run_id in run_ids {
+        let mut answers = response
+            .results
+            .iter()
+            .filter(|result| &result.run_id == run_id);
+        match (answers.next(), answers.next()) {
+            (Some(result), None) => ordered.push(result.clone()),
+            _ => {
+                return Err(Error::new(format!(
+                    "The World did not answer the deletion of the data of {} with exactly one result per run (requested {}, received {}).",
+                    describe_run_ids(run_ids),
+                    run_ids.len(),
+                    response.results.len()
+                ))
+                .into_fatal());
+            }
+        }
+    }
+    if response.results.len() != run_ids.len() {
+        return Err(Error::new(format!(
+            "The World did not answer the deletion of the data of {} with exactly one result per run (requested {}, received {}).",
+            describe_run_ids(run_ids),
+            run_ids.len(),
+            response.results.len()
+        ))
+        .into_fatal());
+    }
+    Ok(ordered)
+}
+
+/// The runs whose deletion failed retryably.
+fn retryable_deletions(results: &[DeleteRunDataResult]) -> Vec<RunId> {
+    results
+        .iter()
+        .filter(|result| {
+            result.outcome == DeleteDataOutcome::Failed && result.retryable == Some(true)
+        })
+        .map(|result| result.run_id.clone())
+        .collect()
+}
+
+/// Checks the runs a bulk call is asked for: at least one, at most `max`,
+/// and no ID twice.
+fn check_run_ids(call: &str, run_ids: &[RunId], max: usize) -> Result<(), Error> {
+    let invalid = |message: String| Err(Error::new(message).into_fatal());
+    if run_ids.is_empty() {
+        return invalid(format!("{call} requires at least one run ID."));
+    }
+    if run_ids.len() > max {
+        return invalid(format!(
+            "{call} accepts at most {max} run IDs (received {}).",
+            run_ids.len()
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    if !run_ids.iter().all(|run_id| seen.insert(run_id)) {
+        return invalid(format!(
+            "{call} requires unique run IDs (duplicates found)."
+        ));
+    }
+    Ok(())
+}
+
+/// `run wrun_a`, or `runs wrun_a, wrun_b, wrun_c and 3 more`, for error
+/// messages.
+fn describe_run_ids(run_ids: &[RunId]) -> String {
+    let shown: Vec<&str> = run_ids.iter().take(3).map(|id| id.0.as_str()).collect();
+    let more = if run_ids.len() > 3 {
+        format!(" and {} more", run_ids.len() - 3)
+    } else {
+        String::new()
+    };
+    let noun = if run_ids.len() == 1 { "run" } else { "runs" };
+    format!("{noun} {}{more}", shown.join(", "))
 }
