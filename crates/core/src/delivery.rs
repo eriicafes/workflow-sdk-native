@@ -530,8 +530,9 @@ fn answered(
     }
 }
 
-fn input_name(input: &HostInput) -> &'static str {
+pub(crate) fn input_name(input: &HostInput) -> &'static str {
     match input {
+        HostInput::Store { .. } => "store",
         HostInput::EffectsCompleted { .. } => "effectsCompleted",
         HostInput::Yield { .. } => "yield",
         HostInput::StepsCompleted { .. } => "stepsCompleted",
@@ -555,9 +556,11 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
-fn next_name(next: &Next) -> &'static str {
+pub(crate) fn next_name(next: &Next) -> &'static str {
     match next {
         Next::Effects { .. } => "effects",
+        Next::Read { .. } => "read",
+        Next::Commit { .. } => "commit",
         Next::Activate(_) => "activate",
         Next::AwaitSteps { .. } => "awaitSteps",
         Next::Wait { .. } => "wait",
@@ -640,6 +643,7 @@ mod tests {
             capabilities: Default::default(),
             methods: Vec::new(),
             max_queue_delay_ms: None,
+            store: None,
             registry: Default::default(),
             limits: Default::default(),
         }

@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope;
 use workflow_native_ffi::session::{Format, Session, Status};
 use workflow_native_ffi::{
-    WfnOutput, wfn_delivery_command, wfn_delivery_free, wfn_delivery_new, wfn_delivery_send,
-    wfn_delivery_start, wfn_delivery_step_command, wfn_rules_free, wfn_rules_new, wfn_rules_send,
-    wfn_rules_start,
+    WfnOutput, wfn_call_free, wfn_call_new, wfn_call_send, wfn_call_start, wfn_delivery_command,
+    wfn_delivery_free, wfn_delivery_new, wfn_delivery_send, wfn_delivery_start,
+    wfn_delivery_step_command,
 };
 use workflow_native_protocol::worker::{
     Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
@@ -106,55 +106,62 @@ fn vectors_over_the_c_abi() {
     }
 }
 
-/// A run_created decided over the C ABI: the rules read the run, find
-/// none, and decide the run's record and its first event.
+/// A run_created decided over the C ABI: the session reads the run, finds
+/// none, commits the run's record and its first event, and answers with
+/// the event.
 #[test]
-fn a_rules_decision_over_the_c_abi() {
-    use workflow_native_protocol::rules::{
-        RulesAnswer, RulesNext, RulesRecord, RulesStart, RulesWrite,
-    };
+fn a_call_over_the_c_abi() {
+    use workflow_native_protocol::rules::{RulesRecord, RulesWrite};
+    use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer};
+    use workflow_native_protocol::world::WorldResult;
 
     let run_id = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
-    let start: RulesStart = serde_json::from_value(serde_json::json!({
+    let start: CallStart = serde_json::from_value(serde_json::json!({
+        "protocolVersion": workflow_native_protocol::PROTOCOL_VERSION,
         "call": {"method": "events.create", "input": {"runId": run_id, "event": {
             "eventType": "run_created", "specVersion": 9,
             "data": {"deploymentId": "dpl_1", "workflowName": "order", "input": "ZGV2bFsxXQ=="}
         }}},
         "now": 1_742_984_105_076_i64,
-        "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}
+        "store": {"limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0}}
     }))
     .unwrap();
     // As the core's own encoder writes it: whole floats stay floats.
     let start = cbor4ii::serde::to_vec(Vec::new(), &start).unwrap();
-    let session = wfn_rules_new(0);
+    let session = wfn_call_new(0);
     assert!(!session.is_null());
+    let mut committed = None;
     // SAFETY: the session is live and the buffers are the test's.
     unsafe {
-        let mut output = wfn_rules_start(session, start.as_ptr(), start.len());
+        let mut output = wfn_call_start(session, start.as_ptr(), start.len());
         assert_eq!(status(output), 0, "{}", message(output));
-        let decision = loop {
-            match reply(output) {
-                RulesNext::Read { reads } => {
-                    let answer = cbor(&RulesAnswer {
-                        answers: reads.iter().map(|_| RulesRecord::None).collect(),
-                    });
-                    output = wfn_rules_send(session, answer.as_ptr(), answer.len());
-                    assert_eq!(status(output), 0);
+        let result = loop {
+            let answer = match reply(output) {
+                CallNext::Read { reads } => StoreAnswer::Records {
+                    records: reads.iter().map(|_| RulesRecord::None).collect(),
+                },
+                CallNext::Commit { commit } => {
+                    committed = Some(commit);
+                    StoreAnswer::Committed
                 }
-                RulesNext::Done { decision } => break decision,
-            }
+                CallNext::Done { result, .. } => break result,
+            };
+            let answer = cbor(&answer);
+            output = wfn_call_send(session, answer.as_ptr(), answer.len());
+            assert_eq!(status(output), 0, "{}", message(output));
         };
-        wfn_rules_free(session);
-        assert!(decision.error.is_none());
-        assert_eq!(decision.events.len(), 1);
+        wfn_call_free(session);
+        let commit = committed.expect("a commit");
+        assert_eq!(commit.events.len(), 1);
         assert_eq!(
-            decision.events[0].event_id.to_string(),
+            commit.events[0].event_id.to_string(),
             "evnt_00000000000000000000000001"
         );
         assert!(matches!(
-            decision.writes.as_slice(),
+            commit.writes.as_slice(),
             [RulesWrite::PutRun { record }] if record.event_count == 1 && record.seq_in_band == 1
         ));
+        assert!(matches!(result, Ok(WorldResult::Event(result)) if result.event.is_some()));
     }
 }
 

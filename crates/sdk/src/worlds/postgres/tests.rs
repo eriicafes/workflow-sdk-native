@@ -487,21 +487,81 @@ async fn end_without_release(world: &Storage, run: &str, at: i64) {
     else {
         unreachable!()
     };
-    let decided = world
-        .db
-        .decide(
-            Timestamp(at),
-            workflow_native_protocol::rules::RulesCall::EventsCreate(input),
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(
-        decided.decision.error.is_none(),
-        "{:?}",
-        decided.decision.error
-    );
-    assert!(decided.decision.reclaim_pending.is_some());
+    let decision = decide_once(
+        world,
+        Timestamp(at),
+        workflow_native_protocol::rules::RulesCall::EventsCreate(input),
+    )
+    .await;
+    assert!(decision.error.is_none(), "{:?}", decision.error);
+    assert!(decision.reclaim_pending.is_some());
+}
+
+/// Decides `call` with the World rules alone and commits their decision
+/// on the World's Store, leaving out everything a session does after it:
+/// releases, lock ticks and payloads.
+async fn decide_once(
+    world: &Storage,
+    now: Timestamp,
+    call: workflow_native_protocol::rules::RulesCall,
+) -> workflow_native_protocol::rules::RulesDecision {
+    use crate::worlds::Store as _;
+    let mut once = Once {
+        rules: workflow_native_core::rules::Rules::start(
+            workflow_native_protocol::rules::RulesStart {
+                call,
+                now,
+                limits: world.db.limits.clone(),
+                tag: None,
+            },
+        ),
+        committing: false,
+    };
+    world.db.serve(&mut once).await;
+    once.rules.into_decision().expect("the rules decided")
+}
+
+/// The rules machine as a Store transaction that commits its decision.
+struct Once {
+    rules: workflow_native_core::rules::Rules,
+    committing: bool,
+}
+
+impl crate::worlds::StoreTransaction for Once {
+    fn request(&mut self) -> Option<workflow_native_protocol::store::StoreRequest> {
+        use workflow_native_protocol::rules::RulesNext;
+        use workflow_native_protocol::store::{StoreCommit, StoreRequest};
+        if self.committing {
+            return None;
+        }
+        match self.rules.next() {
+            RulesNext::Read { reads } => Some(StoreRequest::Read {
+                reads: reads.clone(),
+            }),
+            RulesNext::Done { decision } => {
+                self.committing = true;
+                Some(StoreRequest::Commit {
+                    commit: StoreCommit {
+                        events: decision.events.clone(),
+                        writes: decision.writes.clone(),
+                        ..StoreCommit::default()
+                    },
+                })
+            }
+        }
+    }
+
+    fn answer(&mut self, answer: workflow_native_protocol::store::StoreAnswer) {
+        use workflow_native_protocol::store::StoreAnswer;
+        match answer {
+            StoreAnswer::Records { records } => self
+                .rules
+                .send(workflow_native_protocol::rules::RulesAnswer { answers: records })
+                .unwrap(),
+            StoreAnswer::Committed => {}
+            other => panic!("the Store answered {other:?}"),
+        }
+    }
 }
 
 /// Runs the tick `id` for `dpl_1` at `at`.
@@ -559,7 +619,7 @@ async fn a_waiting_call_is_answered_with_its_tick() {
     let named = waiting.lock_tick.expect("b waits");
     assert_eq!(
         named.id,
-        super::rules::lock_tick_id(super::DEFAULT_JOB_PREFIX, "dpl_1", "db")
+        workflow_native_core::session::lock_tick_id("", "dpl_1", "db")
     );
     assert!(
         named.id.len() <= 256
@@ -724,22 +784,18 @@ async fn a_tick_past_max_run_end_records_goes_on_at_once() {
     // One decision of the rules closes what fits its limit and names the
     // next tick at now.
     let at = Timestamp(LOCK_T0 + 20);
-    let decided = world
-        .db
-        .decide(
-            at,
-            workflow_native_protocol::rules::RulesCall::LocksTick(
-                workflow_native_protocol::world::LockTickParams {
-                    id: id.clone(),
-                    deployment_id: "dpl_1".into(),
-                },
-            ),
-            None,
-        )
-        .await
-        .unwrap();
-    let Some(workflow_native_protocol::world::WorldResult::LockTick(first)) =
-        decided.decision.result
+    let decision = decide_once(
+        &world,
+        at,
+        workflow_native_protocol::rules::RulesCall::LocksTick(
+            workflow_native_protocol::world::LockTickParams {
+                id: id.clone(),
+                deployment_id: "dpl_1".into(),
+            },
+        ),
+    )
+    .await;
+    let Some(workflow_native_protocol::world::WorldResult::LockTick(first)) = decision.result
     else {
         panic!("a lock tick result");
     };
@@ -864,6 +920,12 @@ fn normalize(value: &mut Value, reference: Reference) {
                 fields.remove("maxEvents");
                 fields.remove("resumeId");
                 fields.remove("cursor");
+                // world-sim's vectors leave out an InBandSupersededError's
+                // counts, which the SDK's error carries.
+                if fields.contains_key("sentinel") {
+                    fields.remove("seq");
+                    fields.remove("seqInBand");
+                }
                 if let (Some(Value::String(wait_id)), Some(Value::String(run_id))) =
                     (fields.get("waitId"), fields.get("runId"))
                     && let Some(rest) = wait_id.strip_prefix(&format!("{run_id}-"))

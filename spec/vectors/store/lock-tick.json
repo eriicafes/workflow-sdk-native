@@ -1,0 +1,487 @@
+{
+  "kind": "store",
+  "name": "a waiting lock call is answered with the tick that serves its queue",
+  "script": [
+    {
+      "call": {
+        "input": {
+          "event": {
+            "data": {
+              "deploymentId": "dpl_lock",
+              "input": "ZGV2bFtbXV0=",
+              "workflowName": "lockWorkflow"
+            },
+            "eventType": "run_created",
+            "specVersion": 11
+          },
+          "options": {},
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "data": {
+                "deploymentId": "dpl_lock",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "lockWorkflow"
+              },
+              "eventId": "evnt_00000000000000000000000001",
+              "eventType": "run_created",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11
+            },
+            "maxEvents": 25000,
+            "run": {
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_lock",
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "eventType": "run_started",
+            "occurredAt": 1742984105076,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 1,
+            "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 1,
+            "event": {
+              "createdAt": 1742984105076,
+              "data": null,
+              "eventId": "evnt_00000000000000000000000002",
+              "eventType": "run_started",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11
+            },
+            "maxEvents": 25000,
+            "run": {
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_lock",
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "data": {
+              "deploymentId": "dpl_lock",
+              "input": "ZGV2bFtbXV0=",
+              "workflowName": "lockWorkflow"
+            },
+            "eventType": "run_created",
+            "specVersion": 11
+          },
+          "options": {},
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "data": {
+                "deploymentId": "dpl_lock",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "lockWorkflow"
+              },
+              "eventId": "evnt_00000000000000000000000001",
+              "eventType": "run_created",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 11
+            },
+            "maxEvents": 25000,
+            "run": {
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_lock",
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 11,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "eventType": "run_started",
+            "occurredAt": 1742984105076,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 1,
+            "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 1,
+            "event": {
+              "createdAt": 1742984105076,
+              "data": null,
+              "eventId": "evnt_00000000000000000000000002",
+              "eventType": "run_started",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 11
+            },
+            "maxEvents": 25000,
+            "run": {
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_lock",
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 11,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "data": {
+              "deploymentId": "dpl_other",
+              "input": "ZGV2bFtbXV0=",
+              "workflowName": "lockWorkflow"
+            },
+            "eventType": "run_created",
+            "specVersion": 11
+          },
+          "options": {},
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "event": {
+              "createdAt": 1742984105076,
+              "data": {
+                "deploymentId": "dpl_other",
+                "input": "ZGV2bFtbXV0=",
+                "workflowName": "lockWorkflow"
+              },
+              "eventId": "evnt_00000000000000000000000001",
+              "eventType": "run_created",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
+              "specVersion": 11
+            },
+            "maxEvents": 25000,
+            "run": {
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_other",
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
+              "specVersion": 11,
+              "status": "pending",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "eventType": "run_started",
+            "occurredAt": 1742984105076,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 1,
+            "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 1,
+            "event": {
+              "createdAt": 1742984105076,
+              "data": null,
+              "eventId": "evnt_00000000000000000000000002",
+              "eventType": "run_started",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
+              "specVersion": 11
+            },
+            "maxEvents": 25000,
+            "run": {
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_other",
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
+              "specVersion": 11,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "correlationId": "lock_1",
+            "data": {
+              "concurrency": 1,
+              "creatorMessageId": "msg_1",
+              "key": "db",
+              "leaseTtlMs": 3600000,
+              "lockTicks": true
+            },
+            "eventType": "lock_created",
+            "occurredAt": 1742984105076,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 2,
+            "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 1,
+            "event": {
+              "correlationId": "lock_1",
+              "createdAt": 1742984105076,
+              "data": {
+                "concurrency": 1,
+                "fencingToken": 1,
+                "heldAt": 1742984105076,
+                "key": "db",
+                "leaseExpiresAt": 1742987705076,
+                "leaseTtlMs": 3600000
+              },
+              "eventId": "evnt_00000000000000000000000003",
+              "eventType": "lock_acquired",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "correlationId": "lock_2",
+            "data": {
+              "concurrency": 1,
+              "creatorMessageId": "msg_1",
+              "key": "db",
+              "leaseTtlMs": 3600000,
+              "lockTicks": true
+            },
+            "eventType": "lock_created",
+            "occurredAt": 1742984105086,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 2,
+            "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105086,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 1,
+            "event": {
+              "correlationId": "lock_2",
+              "createdAt": 1742984105086,
+              "data": {
+                "concurrency": 1,
+                "creatorMessageId": "msg_1",
+                "key": "db",
+                "leaseTtlMs": 3600000,
+                "retryAt": 1742984170086
+              },
+              "eventId": "evnt_00000000000000000000000003",
+              "eventType": "lock_created",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+              "specVersion": 11
+            },
+            "lockTick": {
+              "at": 1742984170086,
+              "id": "lk:c75c2ebf28fd128f80e04ac3a99f66c0b5c42944"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "correlationId": "lock_3",
+            "data": {
+              "concurrency": 1,
+              "creatorMessageId": "msg_1",
+              "key": "db",
+              "leaseTtlMs": 3600000,
+              "lockTicks": true
+            },
+            "eventType": "lock_created",
+            "occurredAt": 1742984105096,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 2,
+            "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105096,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 1,
+            "event": {
+              "correlationId": "lock_3",
+              "createdAt": 1742984105096,
+              "data": {
+                "concurrency": 1,
+                "creatorMessageId": "msg_1",
+                "key": "db",
+                "leaseTtlMs": 3600000,
+                "retryAt": 1742984170096
+              },
+              "eventId": "evnt_00000000000000000000000003",
+              "eventType": "lock_created",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
+              "specVersion": 11
+            },
+            "lockTick": {
+              "at": 1742984170096,
+              "id": "lk:65570face3d0248f193c411fe262a64e7085f050"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "correlationId": "lock_4",
+            "data": {
+              "concurrency": 1,
+              "creatorMessageId": "msg_1",
+              "key": "cache",
+              "leaseTtlMs": 3600000
+            },
+            "eventType": "lock_created",
+            "occurredAt": 1742984105106,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 3,
+            "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105106,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 1,
+            "event": {
+              "correlationId": "lock_4",
+              "createdAt": 1742984105106,
+              "data": {
+                "concurrency": 1,
+                "fencingToken": 1,
+                "heldAt": 1742984105106,
+                "key": "cache",
+                "leaseExpiresAt": 1742987705106,
+                "leaseTtlMs": 3600000
+              },
+              "eventId": "evnt_00000000000000000000000004",
+              "eventType": "lock_acquired",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11
+            }
+          }
+        }
+      }
+    }
+  ],
+  "source": "workflow-sdk-native store sessions"
+}

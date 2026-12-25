@@ -24,7 +24,6 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use tokio::sync::oneshot;
-use workflow_native_core::delivery::Delivery;
 use workflow_native_core::error::ErrorRecord;
 use workflow_native_core::protocol::ids::{HookId, RunId, StepId, WaitId};
 use workflow_native_core::protocol::payload::EncodedValue;
@@ -32,6 +31,7 @@ use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{
     Activation, Command, CommandReply, Job, RunInfo, WorkflowYield,
 };
+use workflow_native_core::session::Session as Delivery;
 
 use crate::Error;
 use crate::registry::{Registry, WorkflowEntry, WorkflowFuture};

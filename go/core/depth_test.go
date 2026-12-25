@@ -55,8 +55,8 @@ func nestedDevalue(depth int) string {
 }
 
 // decideRunCreated decides a run_created whose execution context holds
-// value, answering the rules' reads with no record, and returns the
-// decision's encoding.
+// value in a call session, answering its reads with no record, and returns
+// the encoding of the commit it asks for.
 func decideRunCreated(ctx context.Context, instance *core.Instance, value any) ([]byte, error) {
 	data, err := protocol.Marshal(protocol.RunCreatedData{
 		WorkflowName:     "order",
@@ -67,7 +67,7 @@ func decideRunCreated(ctx context.Context, instance *core.Instance, value any) (
 	if err != nil {
 		return nil, err
 	}
-	start, err := protocol.Marshal(protocol.RulesStart{
+	start, err := protocol.Marshal(protocol.CallStart{
 		Call: protocol.RulesCall{EventsCreate: &protocol.RulesCallEventsCreate{
 			Input: protocol.EventsCreateInput{RunID: benchRunID, Event: protocol.NewEvent{
 				EventType:   "run_created",
@@ -75,30 +75,30 @@ func decideRunCreated(ctx context.Context, instance *core.Instance, value any) (
 				Data:        data,
 			}},
 		}},
-		Now:    1742984105076,
-		Limits: protocol.RulesLimits{MaxEvents: 25000, HookRetentionDays: 30},
+		Now:   1742984105076,
+		Store: protocol.StoreConfig{Limits: protocol.RulesLimits{MaxEvents: 25000, HookRetentionDays: 30}},
 	})
 	if err != nil {
 		return nil, err
 	}
-	session, output, err := instance.StartRules(ctx, start)
+	session, output, err := instance.StartCall(ctx, start)
 	if err != nil {
 		return nil, err
 	}
 	defer session.Free(ctx)
 	for {
-		var next protocol.RulesNext
+		var next protocol.CallNext
 		if err := protocol.Unmarshal(output, &next); err != nil {
 			return nil, err
 		}
-		if next.Done != nil {
+		if next.Read == nil {
 			return output, nil
 		}
-		answer := protocol.RulesAnswer{Answers: make([]protocol.RulesRecord, len(next.Read.Reads))}
-		for i := range answer.Answers {
-			answer.Answers[i] = protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
+		records := make([]protocol.RulesRecord, len(next.Read.Reads))
+		for i := range records {
+			records[i] = protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
 		}
-		message, err := protocol.Marshal(answer)
+		message, err := protocol.Marshal(protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}})
 		if err != nil {
 			return nil, err
 		}
@@ -136,13 +136,16 @@ func TestRulesNestedEventData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("after the refusal: %v", err)
 	}
-	var next protocol.RulesNext
+	var next protocol.CallNext
 	if err := protocol.Unmarshal(decision, &next); err != nil {
 		t.Fatal(err)
 	}
-	events := next.Done.Decision.Events
+	if next.Commit == nil {
+		t.Fatalf("no commit: %+v", next)
+	}
+	events := next.Commit.Commit.Events
 	if len(events) != 1 || events[0].EventType != "run_created" {
-		t.Fatalf("decision: %+v", next.Done.Decision)
+		t.Fatalf("commit: %+v", next.Commit.Commit)
 	}
 	t.Logf("event data nested %d deep is decided, %d deep refused: %s", deepest, deepest+1, status.Message)
 }

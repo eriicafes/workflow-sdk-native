@@ -39,10 +39,10 @@ export declare class Instance {
    */
   start(start: Uint8Array): [Session, Uint8Array];
   /**
-   * Starts a World rules decision from an encoded RulesStart; returns its
-   * session and the encoded first RulesNext.
+   * Starts a call session, a client's write decided on a Store, from an
+   * encoded CallStart; returns its session and the encoded first CallNext.
    */
-  startRules(start: Uint8Array): [RulesSession, Uint8Array];
+  startCall(start: Uint8Array): [CallSession, Uint8Array];
 }
 
 /** One delivery's session. */
@@ -57,9 +57,9 @@ export declare class Session {
   free(): void;
 }
 
-/** One World rules decision's session. */
-export declare class RulesSession {
-  /** Answers the machine's reads with an encoded RulesAnswer; returns the encoded RulesNext. */
+/** One call session: a client's write decided on a Store. */
+export declare class CallSession {
+  /** Answers a read or a commit with an encoded StoreAnswer; returns the encoded CallNext. */
   send(answer: Uint8Array): Uint8Array;
   /** Releases the session. */
   free(): void;

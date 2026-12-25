@@ -18,8 +18,8 @@ run of the Workflow SDK's e2e suite check the core from Go.
   data, runs, steps, hooks, waits, queue messages, the World calls a delivery
   makes), the client calls tools and clients make (`client.rs`: lists,
   stream reads, analytics), the worker protocol (`worker.rs`) between
-  the core, its host and the language SDK, and the World rules' messages
-  (`rules.rs`). The `schema` feature derives a
+  the core, its host and the language SDK, and the World rules' and Stores' messages
+  (`rules.rs`, `store.rs`). The `schema` feature derives a
   JSON Schema of the protocol, written to `spec/schema/protocol.json`.
 - `crates/core`: the sans-IO replay core. It does no I/O and calls no user
   code: the host makes World calls for it and the SDK runs user code. Its
@@ -27,7 +27,9 @@ run of the Workflow SDK's e2e suite check the core from Go.
   `events.create`, `events.createBatch` and `locks.tick` write, the
   release of an ended run (`runs.reclaim`), the deletion of a run's data
   (`runs.deleteData`) and what retention makes due for a run
-  (`runs.expire`), from the records a World reads for it
+  (`runs.expire`), from the records a World reads for it, and its
+  `session` module the sessions that run them on a Store World: a
+  delivery's own writes, and a client's in a call session
   (`spec/world-rules.md`).
 - `crates/sdk`: the Rust SDK (`workflow-sdk-rs`, imported as `workflow`):
   `#[workflow]` and `#[step]` functions, the worker that runs them through
@@ -35,10 +37,10 @@ run of the Workflow SDK's e2e suite check the core from Go.
   SDK's Worlds in `workflow::worlds` (`src/worlds`), each behind its
   feature: `local` (`worlds/local`: `@workflow/world-local`'s storage on
   SQLite, in its schema and documents so the SDK's web UI reads its runs,
-  each write one transaction in which the core's World rules decide it
-  from the rows they read, and in a temporary directory for tests),
+  a Store World whose writes the core decides, each in one transaction,
+  and in a temporary directory for tests),
   `postgres` (`worlds/postgres`: `@workflow/world-postgres`'s tables on
-  sqlx, each write one transaction in which the World rules decide it,
+  sqlx, a Store World, each write one transaction,
   its queue Graphile Worker jobs in world-postgres's shape through the
   `graphile_worker` crate, with lock ticks and world-postgres's run keys
   (`keys.rs`); it needs Rust 1.94, which sqlx 0.9 requires,
@@ -54,15 +56,15 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`workflow-sdk-rs-macros`).
 - `crates/ffi`: the C ABI (`staticlib` and `cdylib`) for Go, Swift and other
   native hosts, with its cbindgen header in `include/`: a delivery session
-  (`wfn_delivery_*`) and a World rules session (`wfn_rules_*`). Symbols
+  (`wfn_delivery_*`) and a call session (`wfn_call_*`). Symbols
   start with `wfn_`.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
   through wazero. Exports start with `wfn_`; it imports zstd from its host
   (`crates/ffi/src/host_zstd.rs`).
 - `go/`: the Go module Go SDKs build on
   (`github.com/eriicafes/workflow-sdk-native/go`). `go/core` runs the wasm
-  module on wazero, deliveries and World rules decisions
-  (`Instance.StartRules`), answers its zstd imports with
+  module on wazero, deliveries and call sessions
+  (`Instance.StartCall`), answers its zstd imports with
   klauspost/compress, and embeds it from `go/core/wasm/core.wasm`.
   `go/protocol` holds the protocol types and their CBOR codec
   (`protocol_gen.go`), generated from the schema by `go/internal/protogen`

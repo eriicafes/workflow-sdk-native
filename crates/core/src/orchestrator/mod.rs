@@ -271,7 +271,7 @@ enum State {
     /// Waiting for the run, after the World refused a release as not held.
     ReleaseRefused {
         writes: Box<locks::CallWrites>,
-        error: WorldError,
+        error: Box<WorldError>,
     },
     /// Waiting for the wakes of runs this delivery handed lock slots to,
     /// then ending with `outcome`.
@@ -663,7 +663,7 @@ impl OrchestratorDelivery {
             },
             State::WriteCalls(writes) => self.call_written(now, *writes, results.next()),
             State::ReleaseRefused { writes, error } => {
-                self.release_refused(now, *writes, error, results.next())
+                self.release_refused(now, *writes, *error, results.next())
             }
             State::LockWakes { outcome, wakes } => {
                 self.owed_sent(outcome, wakes, results.collect())

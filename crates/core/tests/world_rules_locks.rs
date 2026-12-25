@@ -2,6 +2,7 @@
 //! machine with the in-memory World: `locks.tick`, `maxLockWaiters`,
 //! `maxLockConcurrency`, and `maxRunEndRecords` with `runs.reclaim`.
 
+#[allow(dead_code)]
 mod rules_store;
 
 use serde_json::{Value, json};

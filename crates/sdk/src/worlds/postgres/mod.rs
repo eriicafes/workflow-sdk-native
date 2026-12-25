@@ -2,10 +2,11 @@
 //! `@workflow/world-postgres`, and delivered by Graphile Worker jobs in its
 //! shape, so its processes and this one may share a database.
 //!
-//! [`PostgresWorld`] decides every write with the World rules in one
-//! Postgres transaction: each round of the rules' reads is one round trip
-//! that takes the records' advisory locks and reads them, and the decision
-//! commits in one more. Processes may share the database.
+//! [`PostgresWorld`] is a Store ([`crate::worlds::Store`]): the core's
+//! sessions decide every write, each in one Postgres transaction. Each
+//! round of their reads is one round trip that takes the records' advisory
+//! locks and reads them, and the commit is one more. Processes may share
+//! the database.
 //!
 //! Its queue is Graphile Worker's: each message is a job of the task
 //! `<jobPrefix>flows`, or `<jobPrefix><deploymentId>_flows` with a
@@ -42,7 +43,7 @@
 //! lock tick queue. Each tick is one Graphile job, keyed `lock-tick:<id>`
 //! in its own Graphile queue, so a tick has at most one job waiting, due
 //! at the earliest time any arm asked for, and two workers never run it at
-//! once. Its delivery runs `locks.tick` through the World rules, wakes the
+//! once. Its delivery decides `locks.tick` on the Store, wakes the
 //! runs it handed slots to, and arms the next tick while calls wait.
 //!
 //! With [`Config::encryption_keys`] (or `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`)
@@ -212,18 +213,11 @@ impl Storage {
                 .await
                 .map(|result| WorldResult::Event(Box::new(result))),
             WorldCall::EventsCreate(input) => {
-                let (run_id, in_band) = (input.run_id.0.clone(), input.options.in_band);
-                match self.db.create(now, RulesCall::EventsCreate(input)).await {
-                    Err(error) if error.sentinel == "run_already_started" => {
-                        let run = self.db.get_run(&run_id).await?;
-                        Ok(super::started_run(run, in_band))
-                    }
-                    answer => answer,
-                }
+                self.db.answer(now, RulesCall::EventsCreate(input)).await
             }
             WorldCall::EventsCreateBatch(input) => {
                 self.db
-                    .create(now, RulesCall::EventsCreateBatch(input))
+                    .answer(now, RulesCall::EventsCreateBatch(input))
                     .await
             }
             WorldCall::LocksTick(params) => {
@@ -725,6 +719,10 @@ impl World for PostgresWorld {
             PostgresWorld::close(self).await;
             Ok(())
         })
+    }
+
+    fn store(&self) -> Option<&dyn crate::worlds::Store> {
+        Some(&self.inner.storage.db)
     }
 
     crate::worlds::namespace_accessors!();

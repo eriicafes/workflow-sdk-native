@@ -72,6 +72,8 @@ pub struct Rules {
     start: RulesStart,
     /// Every record read so far, by its read.
     cache: BTreeMap<RulesRead, RulesRecord>,
+    /// Whether the machine has asked for its first round of reads.
+    asked: bool,
     /// A batch's progress: the outcomes of the events decided so far and
     /// the writes they made.
     batch: Batch,
@@ -104,14 +106,39 @@ struct Batch {
 impl Rules {
     /// Starts deciding a call.
     pub fn start(start: RulesStart) -> Self {
+        Rules::seeded(start, BTreeMap::new())
+    }
+
+    /// Starts deciding a call from records already known, which the
+    /// machine reads as though the World had answered them.
+    pub fn seeded(start: RulesStart, records: BTreeMap<RulesRead, RulesRecord>) -> Self {
         let mut rules = Rules {
             start,
-            cache: BTreeMap::new(),
+            cache: records,
+            asked: false,
             batch: Batch::default(),
             next: RulesNext::Read { reads: Vec::new() },
         };
         rules.advance();
         rules
+    }
+
+    /// The call the machine decides.
+    pub fn call(&self) -> &RulesCall {
+        &self.start.call
+    }
+
+    /// Every record the machine has read, by its read.
+    pub fn records(&self) -> &BTreeMap<RulesRead, RulesRecord> {
+        &self.cache
+    }
+
+    /// The machine's decision, once it has decided.
+    pub fn decision(&self) -> Option<&RulesDecision> {
+        match &self.next {
+            RulesNext::Done { decision } => Some(decision),
+            RulesNext::Read { .. } => None,
+        }
     }
 
     /// What the machine needs next.
@@ -158,7 +185,7 @@ impl Rules {
     /// for the records the call's events name, which every decision of them
     /// reads, so a World answers them in one round.
     fn advance(&mut self) {
-        let first = self.cache.is_empty();
+        let first = !self.asked;
         let seen = Seen {
             cache: &self.cache,
             start: &self.start,
@@ -171,10 +198,13 @@ impl Rules {
             RulesCall::RunsDeleteData(input) => seen.decide_delete_data(input),
             RulesCall::RunsExpire(input) => seen.decide_expire(input),
         };
-        if first && let RulesNext::Read { reads } = &mut self.next {
-            for read in prefetch(&self.start.call) {
-                if !reads.contains(&read) {
-                    reads.push(read);
+        if let RulesNext::Read { reads } = &mut self.next {
+            self.asked = true;
+            if first {
+                for read in prefetch(&self.start.call) {
+                    if !reads.contains(&read) && !self.cache.contains_key(&read) {
+                        reads.push(read);
+                    }
                 }
             }
         }

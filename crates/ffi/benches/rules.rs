@@ -1,10 +1,9 @@
 //! Measures the World rules deciding an inline step's writes, its first
-//! `step_started` with its input and its `step_completed`, from a World
-//! that answers their reads from memory: over CBOR bytes through a rules
-//! session, as a host drives it, and on the machine alone. Each is run with
-//! payloads of 100 bytes and of 100 KB, and with a payload reference
-//! (`Payload::reference`). It also measures in-band batches of
-//! `step_created` on the machine.
+//! `step_started` with its input and its `step_completed`, on a Store that
+//! answers their reads from memory: over CBOR bytes through a call
+//! session, as a host drives it, and on the rules machine alone. Each is
+//! run with payloads of 100 bytes and of 100 KB. It also measures in-band
+//! batches of `step_created` on the machine.
 //!
 //! Run it with `cargo bench -p workflow-native-ffi --bench rules`, and
 //! `-- <filter>` to run the measurements whose label holds the filter.
@@ -14,7 +13,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use workflow_native_core::rules::Rules;
-use workflow_native_ffi::session::{Format, RulesSession, Status};
+use workflow_native_ffi::session::{CallSession, Format, Status};
 use workflow_native_protocol::entities::Step;
 use workflow_native_protocol::event::{
     EventKind, NewEvent, RunCreatedData, StepCreatedData, StepResultData, StepStartedData,
@@ -25,6 +24,7 @@ use workflow_native_protocol::rules::{
     RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
     RulesStart, RulesWrite, RunRecord,
 };
+use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
     EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -46,7 +46,6 @@ fn main() {
     let payloads = [
         ("100 B payload", Payload::from(vec![b'a'; 100])),
         ("100 KB payload", Payload::from(vec![b'a'; 100 << 10])),
-        ("payload reference", Payload::reference(0)),
     ];
     for (label, payload) in payloads {
         if !runs(label) {
@@ -107,7 +106,7 @@ fn per_batch(size: u32) -> Duration {
             event_count: Some(world.events),
         }));
         let decision = world.on_machine(start);
-        world.commit(black_box(decision));
+        world.commit(decision.events.len(), black_box(decision.writes));
         batches += 1;
     }
     started.elapsed() / batches
@@ -119,7 +118,7 @@ enum Drive {
     Machine,
 }
 
-/// The time a step's two writes take, and the part of it spent in the rules
+/// The time a step's two writes take, and the part of it spent in the call
 /// session's calls, averaged over the budget.
 struct Timing {
     total: Duration,
@@ -150,7 +149,7 @@ struct World {
     runs: BTreeMap<String, RunRecord>,
     steps: BTreeMap<String, Step>,
     events: u64,
-    /// The time spent in the rules session's calls.
+    /// The time spent in the call session's calls.
     core: Duration,
 }
 
@@ -186,12 +185,14 @@ impl World {
                 ..EventsCreateOptions::default()
             },
         })));
-        let decision = match drive {
-            Drive::Session => self.over_bytes(&start),
-            Drive::Machine => self.on_machine(start),
-        };
-        assert!(decision.error.is_none(), "{:?}", decision.error);
-        self.commit(black_box(decision));
+        match drive {
+            Drive::Session => self.over_bytes(start),
+            Drive::Machine => {
+                let decision = self.on_machine(start);
+                assert!(decision.error.is_none(), "{:?}", decision.error);
+                self.commit(decision.events.len(), black_box(decision.writes));
+            }
+        }
     }
 
     fn start(&self, call: RulesCall) -> RulesStart {
@@ -211,26 +212,45 @@ impl World {
         }
     }
 
-    fn over_bytes(&mut self, start: &RulesStart) -> RulesDecision {
-        let mut session = RulesSession::new(Format::Cbor);
-        let message = cbor4ii::serde::to_vec(Vec::new(), start).unwrap();
+    /// Decides the write in a call session over CBOR bytes, committing
+    /// what it asks to commit.
+    fn over_bytes(&mut self, start: RulesStart) {
+        let mut session = CallSession::new(Format::Cbor);
+        let start = CallStart {
+            protocol_version: workflow_native_protocol::PROTOCOL_VERSION,
+            call: start.call,
+            now: start.now,
+            store: StoreConfig {
+                tag: None,
+                limits: start.limits,
+                conditions: false,
+            },
+        };
+        let message = cbor4ii::serde::to_vec(Vec::new(), &start).unwrap();
         let called = Instant::now();
         let mut status = session.start(&message);
         self.core += called.elapsed();
         loop {
             assert_eq!(status, Status::Ok);
-            let next: RulesNext =
+            let next: CallNext =
                 workflow_native_protocol::cbor::from_slice(session.reply()).unwrap();
-            match next {
-                RulesNext::Read { reads } => {
-                    let answer = self.answer(&reads);
-                    let message = cbor4ii::serde::to_vec(Vec::new(), &answer).unwrap();
-                    let called = Instant::now();
-                    status = session.send(&message);
-                    self.core += called.elapsed();
+            let answer = match next {
+                CallNext::Read { reads } => StoreAnswer::Records {
+                    records: self.answer(&reads).answers,
+                },
+                CallNext::Commit { commit } => {
+                    self.commit(commit.events.len(), black_box(commit.writes));
+                    StoreAnswer::Committed
                 }
-                RulesNext::Done { decision } => return *decision,
-            }
+                CallNext::Done { result, .. } => {
+                    assert!(result.is_ok(), "{result:?}");
+                    return;
+                }
+            };
+            let message = cbor4ii::serde::to_vec(Vec::new(), &answer).unwrap();
+            let called = Instant::now();
+            status = session.send(&message);
+            self.core += called.elapsed();
         }
     }
 
@@ -250,20 +270,22 @@ impl World {
         let answers = reads
             .iter()
             .map(|read| match read {
-                RulesRead::Run { run_id } | RulesRead::RunAnyTag { run_id } => {
-                    match self.runs.get(&run_id.0) {
-                        Some(record) => RulesRecord::Run {
-                            record: Box::new(record.clone()),
+                RulesRead::Run { run_id }
+                | RulesRead::RunAnyTag { run_id }
+                | RulesRead::RunPayloads { run_id } => match self.runs.get(&run_id.0) {
+                    Some(record) => RulesRecord::Run {
+                        record: Box::new(record.clone()),
+                    },
+                    None => RulesRecord::None,
+                },
+                RulesRead::Step { step_id, .. } | RulesRead::StepPayloads { step_id, .. } => {
+                    match self.steps.get(&step_id.0) {
+                        Some(step) => RulesRecord::Step {
+                            step: Box::new(step.clone()),
                         },
                         None => RulesRecord::None,
                     }
                 }
-                RulesRead::Step { step_id, .. } => match self.steps.get(&step_id.0) {
-                    Some(step) => RulesRecord::Step {
-                        step: Box::new(step.clone()),
-                    },
-                    None => RulesRecord::None,
-                },
                 RulesRead::LastSlot { .. } if self.events > 0 => {
                     RulesRecord::Slot { slot: self.events }
                 }
@@ -274,9 +296,9 @@ impl World {
         RulesAnswer { answers }
     }
 
-    fn commit(&mut self, decision: RulesDecision) {
-        self.events += decision.events.len() as u64;
-        for write in decision.writes {
+    fn commit(&mut self, events: usize, writes: Vec<RulesWrite>) {
+        self.events += events as u64;
+        for write in writes {
             match write {
                 RulesWrite::PutRun { record } => {
                     self.runs.insert(record.run.run_id.0.clone(), *record);

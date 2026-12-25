@@ -9,8 +9,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// One World rules decision driven over bytes.
-typedef struct RulesSession RulesSession;
+// One client write decided on a Store, driven over bytes.
+typedef struct CallSession CallSession;
 
 // One delivery driven over bytes.
 typedef struct WfnSession WfnSession;
@@ -85,34 +85,34 @@ WfnOutput wfn_delivery_step_command(WfnSession *session, const uint8_t *input, s
 // again after this call.
 void wfn_delivery_free(WfnSession *session);
 
-// Creates a World rules session whose messages are encoded in `format`, as
-// `wfn_delivery_new` does. Free it with `wfn_rules_free`.
-RulesSession *wfn_rules_new(uint32_t format);
+// Creates a call session whose messages are encoded in `format`, as
+// `wfn_delivery_new` does. Free it with `wfn_call_free`.
+CallSession *wfn_call_new(uint32_t format);
 
-// Starts the session's decision from the encoded `RulesStart` at `input`,
-// `len` bytes long, and returns the first `RulesNext`.
+// Starts the session's call from the encoded `CallStart` at `input`,
+// `len` bytes long, and returns the first `CallNext`.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfn_rules_new`, used by one
+// `session` is null or a live session from `wfn_call_new`, used by one
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-WfnOutput wfn_rules_start(RulesSession *session, const uint8_t *input, size_t len);
+WfnOutput wfn_call_start(CallSession *session, const uint8_t *input, size_t len);
 
-// Answers the session's reads with the encoded `RulesAnswer` at `input`,
-// `len` bytes long, and returns the next `RulesNext`.
+// Answers the session's request with the encoded `StoreAnswer` at
+// `input`, `len` bytes long, and returns the next `CallNext`.
 //
 // # Safety
 //
-// As for `wfn_rules_start`.
-WfnOutput wfn_rules_send(RulesSession *session, const uint8_t *input, size_t len);
+// As for `wfn_call_start`.
+WfnOutput wfn_call_send(CallSession *session, const uint8_t *input, size_t len);
 
-// Frees a rules session. Null is ignored.
+// Frees a call session. Null is ignored.
 //
 // # Safety
 //
-// `session` is null or a live session from `wfn_rules_new`, not used again
+// `session` is null or a live session from `wfn_call_new`, not used again
 // after this call.
-void wfn_rules_free(RulesSession *session);
+void wfn_call_free(CallSession *session);
 
 #ifdef __cplusplus
 }  // extern "C"

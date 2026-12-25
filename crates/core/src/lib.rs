@@ -26,7 +26,9 @@ mod lock_tick;
 pub mod orchestrator;
 pub mod rules;
 pub mod seed;
+pub mod session;
 pub mod step;
+mod store;
 
 pub use workflow_native_protocol as protocol;
 

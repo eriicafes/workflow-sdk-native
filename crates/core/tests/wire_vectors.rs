@@ -1,11 +1,12 @@
 //! The wire vectors in `spec/vectors/wire`: messages of each worker
-//! protocol and World rules type in JSON and in the CBOR the core writes,
+//! protocol and call session type in JSON and in the CBOR the core writes,
 //! which every binding decodes and encodes back byte for byte. They are
-//! drawn from the delivery and World vectors, and from the World rules
+//! drawn from the delivery and World vectors, and from call sessions
 //! deciding the World vectors' writes, keeping one message of each shape.
 //!
 //! Run with `UPDATE_VECTORS=1` to rewrite them after changing a wire type.
 
+#[allow(dead_code)]
 mod rules_store;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,13 +17,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use workflow_native_core::protocol::cbor;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
-use workflow_native_core::protocol::rules::{RulesAnswer, RulesCall, RulesNext, RulesStart};
+use workflow_native_core::protocol::rules::RulesCall;
+use workflow_native_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{
     Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
 };
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
-use workflow_native_core::rules::Rules;
+use workflow_native_core::session::CallSession;
 
 use rules_store::Store;
 
@@ -68,8 +70,9 @@ fn wire_vectors_are_current() {
                     wire.add::<WorldCall>(call);
                     let now: Timestamp = serde_json::from_value(entry["now"].clone()).unwrap();
                     let call: WorldCall = serde_json::from_value(call.clone()).unwrap();
-                    wire.decide(&store, now, &call);
-                    let _ = store.call(now, call);
+                    if !wire.decide(&mut store, now, &call) {
+                        let _ = store.call(now, call);
+                    }
                 }
                 if let Some(ok) = entry["result"].get("ok") {
                     if client {
@@ -151,33 +154,38 @@ impl Wire {
             .push(json!({"json": canonical, "cbor": hex::encode(cbor)}));
     }
 
-    /// Plays a call the World rules decide, keeping the machine's messages.
-    fn decide(&mut self, store: &Store, now: Timestamp, call: &WorldCall) {
+    /// Plays a write the core decides on the store in a call session,
+    /// keeping the session's messages. Returns whether it played it.
+    fn decide(&mut self, store: &mut Store, now: Timestamp, call: &WorldCall) -> bool {
         let call = match call {
             WorldCall::EventsCreate(input) => RulesCall::EventsCreate(input.clone()),
             WorldCall::EventsCreateBatch(input) => RulesCall::EventsCreateBatch(input.clone()),
-            _ => return,
+            _ => return false,
         };
-        let start = RulesStart {
+        let start = CallStart {
+            protocol_version: workflow_native_core::PROTOCOL_VERSION,
             call,
             now,
-            limits: store.limits.clone(),
-            tag: None,
+            store: StoreConfig {
+                tag: None,
+                limits: store.limits.clone(),
+                conditions: true,
+            },
         };
         self.keep(&start);
-        let mut machine = Rules::start(start);
+        let mut session = CallSession::start(start);
         loop {
-            self.keep(machine.next());
-            match machine.next() {
-                RulesNext::Read { reads } => {
-                    let answer = RulesAnswer {
-                        answers: reads.iter().map(|read| store.read(read)).collect(),
-                    };
-                    self.keep(&answer);
-                    machine.send(answer).unwrap();
-                }
-                RulesNext::Done { .. } => return,
-            }
+            let next = session.next();
+            self.keep(&next);
+            let answer = match next {
+                CallNext::Read { reads } => StoreAnswer::Records {
+                    records: reads.iter().map(|read| store.read(read)).collect(),
+                },
+                CallNext::Commit { commit } => store.commit_store(commit),
+                CallNext::Done { .. } => return true,
+            };
+            self.keep(&answer);
+            session.send(answer).unwrap();
         }
     }
 }

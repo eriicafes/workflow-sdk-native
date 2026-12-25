@@ -42,6 +42,7 @@ mod inputs;
 mod locks;
 #[cfg(any(feature = "local", feature = "vercel", feature = "postgres"))]
 pub(crate) mod serial;
+pub mod store;
 mod streams;
 mod world;
 
@@ -104,6 +105,7 @@ pub use self::inputs::{
     EventsSubscribeInput, RunsGetManyInput, RunsWaitForTerminalStatusInput,
 };
 pub use self::locks::WorldLocks;
+pub use self::store::{Store, StoreTransaction};
 #[cfg(any(feature = "vercel", feature = "remote"))]
 pub(crate) use self::streams::direct_write_session;
 pub use self::streams::{
@@ -118,25 +120,3 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The results of a queued batch, one per message in order.
 pub type QueueBatchResult = Vec<Result<QueueResult, WorldError>>;
-
-/// The answer to a `run_started` of a run that started, which the World
-/// rules refuse as `run_already_started`: the run and no event, as the
-/// Workflow SDK's Worlds answer it, an in-band one having allocated no
-/// slots.
-#[cfg(any(feature = "local", feature = "postgres"))]
-pub(crate) fn started_run(run: Run, in_band: bool) -> WorldResult {
-    WorldResult::Event(Box::new(EventResult {
-        event: None,
-        events: Vec::new(),
-        has_more: false,
-        run: Some(run),
-        step: None,
-        hook: None,
-        wait: None,
-        step_created: false,
-        allocated: in_band.then_some(0),
-        max_events: None,
-        lock_handoffs: Vec::new(),
-        lock_tick: None,
-    }))
-}

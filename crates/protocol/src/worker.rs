@@ -24,6 +24,10 @@
 //!     match next() {
 //!         Effects(calls)  => make the World calls, answer EffectsCompleted with
 //!                            their results
+//!         Read(reads)     => (Store Worlds) read the records in the write's
+//!                            transaction, opening it, and answer Store
+//!         Commit(commit)  => (Store Worlds) commit the write, closing its
+//!                            transaction, and answer Store
 //!         Activate(act)   => SDK applies the jobs to the workflow it holds, or to
 //!                            a new one when the first job is StartWorkflow,
 //!                            and runs workflow code until it can make no
@@ -52,6 +56,8 @@ use crate::entities::{AttributeChange, HookForceClaim};
 use crate::ids::{HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
+use crate::rules::RulesRead;
+use crate::store::{StoreAnswer, StoreCommit, StoreConfig};
 use crate::time::{Millis, Timestamp};
 use crate::world::{Capabilities, WorldCall, WorldError, WorldResult};
 
@@ -104,6 +110,13 @@ pub struct DeliveryStart {
     /// message is queued for when the wait is due.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay_ms: Option<Millis>,
+    /// When the World is a Store World: how it is configured. The core then
+    /// decides the delivery's writes (`events.create`, `events.createBatch`,
+    /// `locks.tick`) itself, asking the host to read and commit them on the
+    /// Store with [`Next::Read`] and [`Next::Commit`], instead of making
+    /// them as World calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<StoreConfig>,
     /// What the SDK has registered, so the core fails a run or step that
     /// names something unknown without activating the SDK.
     pub registry: Registry,
@@ -220,6 +233,19 @@ pub enum Next {
         /// The calls.
         effects: Vec<Effect>,
     },
+    /// Records to read on the Store, in the transaction of the write the
+    /// core decides, which the first read of it opens. The host answers
+    /// with [`HostInput::Store`].
+    Read {
+        /// The reads.
+        reads: Vec<RulesRead>,
+    },
+    /// A write to commit on the Store, closing its transaction. The host
+    /// answers with [`HostInput::Store`].
+    Commit {
+        /// The commit.
+        commit: StoreCommit,
+    },
     /// Workflow code to run. The host answers with [`HostInput::Yield`],
     /// and keeps the workflow for the delivery's next activation.
     Activate(Activation),
@@ -329,6 +355,11 @@ pub enum HostInput {
     StepsCompleted {
         /// The steps that returned since the last answer, at least one.
         completed: Vec<StepCompletion>,
+    },
+    /// The Store's answer to [`Next::Read`] or [`Next::Commit`].
+    Store {
+        /// The answer.
+        answer: StoreAnswer,
     },
     /// The wait is over.
     Woke {

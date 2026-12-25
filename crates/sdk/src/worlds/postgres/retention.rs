@@ -11,11 +11,10 @@
 
 use ciborium::value::Value;
 use sqlx::Row;
-use workflow_native_protocol::event::NewEvent;
 use workflow_native_protocol::ids::RunId;
 use workflow_native_protocol::rules::{RulesCall, RunsDeleteDataParams, RunsExpireParams};
 use workflow_native_protocol::time::Timestamp;
-use workflow_native_protocol::world::{LockHandoff, WorldError};
+use workflow_native_protocol::world::LockHandoff;
 
 use super::codec::{self, Sql};
 use super::rules::Db;
@@ -122,30 +121,6 @@ pub(super) fn delete_run_sql(sql: &mut Sql, run_id: &str) {
         .push(") ON CONFLICT (run_id) DO NOTHING;\n");
 }
 
-/// The refusal of a write to a run the sweep deleted. Only ended runs are
-/// deleted, so it is the refusal the write gets on an ended run, as
-/// world-postgres answers it: `run_expired` for a `run_started`, a
-/// `hook_received` and a `step_started` that does not create its step,
-/// which the runtime drops rather than retries, and a conflict for every
-/// other event.
-pub(super) fn swept_run_error(run_id: &str, event: &NewEvent) -> WorldError {
-    use workflow_native_protocol::event::EventKind;
-    let expired = match &event.kind {
-        EventKind::RunStarted(_) | EventKind::HookReceived(_) => true,
-        EventKind::StepStarted(data) => data.step_name.is_empty() || data.input.is_none(),
-        _ => false,
-    };
-    if expired {
-        workflow_native_core::rules::errors::run_expired(format!(
-            "Workflow run \"{run_id}\" expired"
-        ))
-    } else {
-        workflow_native_core::rules::errors::entity_conflict(format!(
-            "Workflow run \"{run_id}\" was deleted by retention"
-        ))
-    }
-}
-
 /// How long runs are kept, in milliseconds, after they end.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Retention {
@@ -180,7 +155,7 @@ pub(super) async fn sweep(
                 let call = RulesCall::RunsDeleteData(RunsDeleteDataParams {
                     run_id: RunId(run_id.clone()),
                 });
-                if let Err(error) = db.decide(now, call, None).await {
+                if let Err(error) = db.answer(now, call).await {
                     tracing::warn!(
                         run_id,
                         "world-postgres: deleting a run's data: {}",
@@ -215,14 +190,9 @@ pub(super) async fn sweep(
         let call = RulesCall::RunsExpire(RunsExpireParams {
             run_id: RunId(run_id.clone()),
         });
-        match db.decide(now, call, None).await {
-            Ok(decided) => {
-                handoffs.extend(decided.decision.lock_handoffs);
-                if let Some(pending) = decided.decision.reclaim_pending {
-                    handoffs.extend(db.reclaim(now, pending).await);
-                }
-            }
-            Err(error) => {
+        match db.call(now, call).await {
+            (Ok(_), released) => handoffs.extend(released),
+            (Err(error), _) => {
                 tracing::warn!(run_id, "world-postgres: expiring a run: {}", error.message)
             }
         }

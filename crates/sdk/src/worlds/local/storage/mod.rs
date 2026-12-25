@@ -3,10 +3,10 @@
 //! SDK's CLI and web UI read the runs it stores.
 //!
 //! [`Storage`] answers the protocol's World calls the way world-local's
-//! storage does. Each write is one SQLite transaction in which the core's
-//! World rules ([`workflow_native_core::rules`]) decide the write from the
-//! rows they read: the transaction appends the events they decided and
-//! updates the run, step, wait, hook, rate limit and lock rows they wrote.
+//! storage does. It is a Store ([`crate::worlds::Store`]): the core's
+//! sessions decide each write, and each is one SQLite transaction that
+//! answers their reads from its rows, appends the events they commit and
+//! updates the run, step, wait, hook, rate limit and lock rows they write.
 //! SQLite's write lock serializes writers, so several processes may share a
 //! data directory. It holds no
 //! queue: the host delivers its messages, and after a restart re-enqueues
@@ -37,8 +37,9 @@ use workflow_native_protocol::payload::Payload;
 use workflow_native_protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_native_protocol::rules::{RulesCall, RulesLimits, RulesStart};
+use workflow_native_protocol::rules::{RulesCall, RulesLimits};
 use workflow_native_protocol::status::{Status, WaitStatus};
+use workflow_native_protocol::store::{StoreAnswer, StoreConfig};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
     Active, Capabilities, EventResult, EventsCreateInput, WorldCall, WorldError, WorldErrorCode,
@@ -51,8 +52,9 @@ pub use schema::{MIGRATIONS, SCHEMA_VERSION};
 use workflow_native_core::rules::{self, attributes, errors};
 
 use self::events::{Fail, Limits};
-use self::store::{Store, StoreError};
+use self::store::{Store, StoreError, StoreResult};
 use crate::clock::Clock;
+use crate::worlds::StoreTransaction;
 
 /// The data directory world-local uses when none is set.
 pub const DEFAULT_DATA_DIR: &str = ".workflow-data";
@@ -326,17 +328,7 @@ impl Storage {
                 })?;
                 Ok(WorldResult::Event(Box::new(event_result(event))))
             }
-            WorldCall::EventsCreate(input) => {
-                let (run_id, in_band) = (input.run_id.0.clone(), input.options.in_band);
-                match self.decide(now, RulesCall::EventsCreate(input)) {
-                    Err(error) if error.sentinel == "run_already_started" => {
-                        let row = self.store().get_run(&run_id).map_err(store_error)?;
-                        let row = row.ok_or(error)?;
-                        Ok(super::super::started_run(row.run, in_band))
-                    }
-                    answer => answer,
-                }
-            }
+            WorldCall::EventsCreate(input) => self.decide(now, RulesCall::EventsCreate(input)),
             WorldCall::EventsCreateBatch(input) => {
                 self.decide(now, RulesCall::EventsCreateBatch(input))
             }
@@ -455,13 +447,19 @@ impl Storage {
         }
     }
 
-    /// Decides a write with the World rules in one transaction, and commits
-    /// what they wrote: a write refused after recording its refusal commits
-    /// the record.
+    /// Decides a write in a call session on the World's database, a
+    /// transaction per write it commits: a write refused after recording
+    /// its refusal commits the record.
     fn decide(&mut self, now: Timestamp, call: RulesCall) -> Result<WorldResult, WorldError> {
-        let start = RulesStart {
-            call,
-            now,
+        crate::worlds::store::call_now(&StorageStore(std::sync::Mutex::new(self)), now, call).0
+    }
+
+    /// How the World serves as a Store: untagged or of its tag, with its
+    /// limits, and without conditions, since every write reads in an
+    /// immediate transaction that no other write runs beside.
+    pub fn store_config(&self) -> StoreConfig {
+        StoreConfig {
+            tag: self.config.tag.clone(),
             limits: RulesLimits {
                 max_events: self.limits.max_events,
                 hook_retention_days: self.limits.hook_retention_days,
@@ -471,27 +469,34 @@ impl Storage {
                 data_retention_ms: None,
                 metadata_retention_ms: None,
             },
-            tag: self.config.tag.clone(),
-        };
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| store_error(error.into()))?;
-        let store = Store {
-            db: &tx,
-            tag: self.config.tag.as_deref(),
-        };
-        let decision = events::decide(&store, start).map_err(store_error)?;
-        if !decision.events.is_empty() || !decision.writes.is_empty() {
-            events::commit(&store, &decision).map_err(store_error)?;
-            tx.commit().map_err(|error| store_error(error.into()))?;
+            conditions: false,
         }
-        match (decision.error, decision.result) {
-            (Some(error), _) => Err(error),
-            (None, Some(result)) => Ok(result),
-            (None, None) => Err(errors::internal(
-                "world-local: the World rules answered nothing".into(),
-            )),
+    }
+
+    /// Runs one write's Store transaction: an immediate SQLite transaction
+    /// that answers the session's reads and commits what it asks to
+    /// commit. A failure answers the session with it, rolled back.
+    pub fn serve(&mut self, tx: &mut (dyn StoreTransaction + Send)) {
+        let result = (|| -> StoreResult<bool> {
+            let sqlite = self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let store = Store {
+                db: &sqlite,
+                tag: self.config.tag.as_deref(),
+            };
+            let commit = events::serve(&store, tx)?;
+            if commit {
+                sqlite.commit()?;
+            }
+            Ok(commit)
+        })();
+        match result {
+            Ok(true) => tx.answer(StoreAnswer::Committed),
+            Ok(false) => {}
+            Err(error) => tx.answer(StoreAnswer::Failed {
+                error: Box::new(store_error(error)),
+            }),
         }
     }
 
@@ -694,4 +699,28 @@ fn fail_error(fail: Fail) -> WorldError {
         Fail::Refuse(error) => error,
         Fail::Store(error) => store_error(error),
     }
+}
+
+/// The Local World's storage as a [`crate::worlds::Store`], for a call
+/// session run while the storage is held.
+struct StorageStore<'a>(std::sync::Mutex<&'a mut Storage>);
+
+impl crate::worlds::Store for StorageStore<'_> {
+    fn store_config(&self) -> StoreConfig {
+        lock(&self.0).store_config()
+    }
+
+    fn serve<'b>(
+        &'b self,
+        tx: &'b mut (dyn StoreTransaction + Send),
+    ) -> crate::worlds::BoxFuture<'b, ()> {
+        lock(&self.0).serve(tx);
+        Box::pin(std::future::ready(()))
+    }
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

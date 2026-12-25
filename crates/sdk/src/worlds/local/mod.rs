@@ -246,7 +246,7 @@ impl LocalWorld {
         self.inner.clock.timestamp()
     }
 
-    fn store(&self) -> std::sync::MutexGuard<'_, Storage> {
+    fn storage(&self) -> std::sync::MutexGuard<'_, Storage> {
         self.inner
             .store
             .lock()
@@ -264,7 +264,7 @@ impl LocalWorld {
         changes.borrow_and_update();
         Mark {
             changes,
-            version: self.store().data_version().ok(),
+            version: self.storage().data_version().ok(),
         }
     }
 
@@ -278,7 +278,7 @@ impl LocalWorld {
                 _ = tokio::time::sleep_until(deadline) => return,
                 _ = mark.changes.changed() => return,
                 _ = poll.tick() => {
-                    if self.store().data_version().ok() != mark.version {
+                    if self.storage().data_version().ok() != mark.version {
                         return;
                     }
                 }
@@ -301,7 +301,7 @@ impl LocalWorld {
         loop {
             let mark = self.mark();
             let result = self
-                .store()
+                .storage()
                 .client_call(self.now(), ClientCall::StreamsGetChunks(input.clone()))?;
             let ClientResult::StreamChunks(page) = &result else {
                 unreachable!("streams.getChunks answers a page of chunks");
@@ -339,7 +339,7 @@ impl LocalWorld {
         let call = WorldCall::RunsGet(RunsGetInput {
             run_id: run_id.clone(),
         });
-        match self.store().call(self.now(), call)? {
+        match self.storage().call(self.now(), call)? {
             WorldResult::Run(run) => Ok(*run),
             other => Err(crate::worlds::unexpected("runs.get", &other)),
         }
@@ -388,10 +388,10 @@ impl Feed {
                 return Some(Ok(event));
             }
             let mark = self.world.mark();
-            let read = self
-                .world
-                .store()
-                .events_after(self.run_id.as_str(), self.after, FEED_PAGE);
+            let read =
+                self.world
+                    .storage()
+                    .events_after(self.run_id.as_str(), self.after, FEED_PAGE);
             match read {
                 Ok(events) if events.is_empty() => {
                     let forever = tokio::time::Instant::now() + Duration::from_secs(86_400);
@@ -454,7 +454,28 @@ impl World for LocalWorld {
         })
     }
 
+    fn store(&self) -> Option<&dyn crate::worlds::Store> {
+        Some(self)
+    }
+
     crate::worlds::namespace_accessors!();
+}
+
+impl crate::worlds::Store for LocalWorld {
+    fn store_config(&self) -> workflow_native_core::protocol::store::StoreConfig {
+        self.storage().store_config()
+    }
+
+    /// Runs the write's transaction on the World's database, and signals
+    /// the waiters once it commits.
+    fn serve<'a>(
+        &'a self,
+        tx: &'a mut (dyn crate::worlds::StoreTransaction + Send),
+    ) -> BoxFuture<'a, ()> {
+        self.storage().serve(tx);
+        self.signal();
+        Box::pin(std::future::ready(()))
+    }
 }
 
 impl LocalWorld {
@@ -500,7 +521,7 @@ impl LocalWorld {
                         | WorldCall::StreamsWriteMulti(_)
                 );
                 // A refused write may still commit its refusal's record.
-                let result = self.store().call(self.now(), call);
+                let result = self.storage().call(self.now(), call);
                 if writes {
                     self.signal();
                 }
@@ -525,7 +546,7 @@ impl LocalWorld {
                         | ClientCall::RunsDeleteDataMany(_)
                         | ClientCall::StreamsClose(_)
                 );
-                let result = self.store().client_call(self.now(), call);
+                let result = self.storage().client_call(self.now(), call);
                 if writes {
                     self.signal();
                 }
@@ -539,7 +560,7 @@ impl LocalWorld {
         input: crate::worlds::HooksGetByTokenInput,
     ) -> BoxFuture<'_, Result<Hook, WorldError>> {
         let token = input.token;
-        let hook = match self.store().hook_by_token(&token) {
+        let hook = match self.storage().hook_by_token(&token) {
             Ok(Some(hook)) => Ok(hook),
             Ok(None) => Err(world_error(
                 WorldErrorCode::NotFound,

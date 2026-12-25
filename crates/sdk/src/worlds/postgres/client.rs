@@ -234,36 +234,6 @@ impl Db {
         Ok((events, has_more))
     }
 
-    /// `events.create` and `events.createBatch`, refused as a write to an
-    /// ended run once the retention sweep deleted the run.
-    pub(super) async fn create(
-        &self,
-        now: Timestamp,
-        call: RulesCall,
-    ) -> Result<WorldResult, WorldError> {
-        let swept = match &call {
-            RulesCall::EventsCreate(input) => Some((
-                input.run_id.0.clone(),
-                super::retention::swept_run_error(&input.run_id.0, &input.event),
-            )),
-            RulesCall::EventsCreateBatch(input) => input.events.first().map(|event| {
-                (
-                    input.run_id.0.clone(),
-                    super::retention::swept_run_error(&input.run_id.0, event),
-                )
-            }),
-            _ => None,
-        };
-        self.answer(
-            now,
-            call,
-            swept
-                .as_ref()
-                .map(|(run_id, error)| (run_id.as_str(), error.clone())),
-        )
-        .await
-    }
-
     /// Answers a client call.
     pub(super) async fn client_call(
         &self,
@@ -612,7 +582,7 @@ impl Db {
         for run_id in run_ids {
             let id = RunId(run_id.clone());
             let call = RulesCall::RunsDeleteData(RunsDeleteDataParams { run_id: id.clone() });
-            results.push(match self.answer(now, call, None).await {
+            results.push(match self.answer(now, call).await {
                 Ok(WorldResult::RunDataDeleted(result)) => result,
                 _ => DeleteRunDataResult {
                     code: Some("internal_error".into()),

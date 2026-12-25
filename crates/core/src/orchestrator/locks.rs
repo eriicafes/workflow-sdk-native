@@ -375,7 +375,7 @@ impl OrchestratorDelivery {
                     CallWrite::Release(..) if error.sentinel == LOCK_NOT_HELD => {
                         self.state = State::ReleaseRefused {
                             writes: Box::new(writes),
-                            error,
+                            error: Box::new(error),
                         };
                         return Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
                             run_id: self.message.run_id.clone(),

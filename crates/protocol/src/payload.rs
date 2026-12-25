@@ -97,32 +97,6 @@ bytes_type!(
     EncodedValue
 );
 
-/// The prefix of a payload reference ([`Payload::reference`]). No payload
-/// envelope starts with it.
-pub const PAYLOAD_REFERENCE_PREFIX: &[u8; 4] = b"wref";
-
-impl Payload {
-    /// A reference to the `index`th payload a World holds: the prefix
-    /// [`PAYLOAD_REFERENCE_PREFIX`] and the index as four big-endian bytes.
-    ///
-    /// The World rules never read a payload's bytes, only move them, so a
-    /// World sends them references in place of its payloads and resolves
-    /// the references in their decision (`spec/world-rules.md`).
-    pub fn reference(index: u32) -> Payload {
-        let mut bytes = Vec::with_capacity(8);
-        bytes.extend_from_slice(PAYLOAD_REFERENCE_PREFIX);
-        bytes.extend_from_slice(&index.to_be_bytes());
-        Payload::from(bytes)
-    }
-
-    /// The index a reference names, or `None` for a payload that is not a
-    /// reference.
-    pub fn reference_index(&self) -> Option<u32> {
-        let index = self.0.strip_prefix(PAYLOAD_REFERENCE_PREFIX.as_slice())?;
-        Some(u32::from_be_bytes(index.try_into().ok()?))
-    }
-}
-
 /// Serializes bytes as a byte string in binary formats such as CBOR, and as
 /// standard base64 in human-readable formats such as JSON.
 fn serialize_bytes<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {

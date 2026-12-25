@@ -28,7 +28,7 @@ test("the delivery vectors play through the package", async () => {
   for (const vector of vectors) play(instance, vector);
 });
 
-test("a run_created is decided through a rules session", async () => {
+test("a run_created is decided through a call session", async () => {
   const instance = await Instance.create();
   const runId = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
   const event = {
@@ -36,21 +36,27 @@ test("a run_created is decided through a rules session", async () => {
     specVersion: 9,
     data: { deploymentId: "dpl_1", workflowName: "order", input: new TextEncoder().encode("devl[1]") },
   };
-  const [session, first] = instance.startRules(
+  const [session, first] = instance.startCall(
     encode({
+      protocolVersion: instance.protocolVersion(),
       call: { method: "events.create", input: { runId, event } },
       now: 1742984105076,
-      limits: { maxEvents: 25000, hookRetentionDays: 30 },
+      store: { limits: { maxEvents: 25000, hookRetentionDays: 30 } },
     }),
   );
   let next = decode(first);
   while (next.type === "read") {
-    next = decode(session.send(encode({ answers: next.reads.map(() => ({ type: "none" })) })));
+    next = decode(session.send(encode({ type: "records", records: next.reads.map(() => ({ type: "none" })) })));
   }
+  assert.equal(next.type, "commit");
+  const { commit } = next;
+  next = decode(session.send(encode({ type: "committed" })));
   session.free();
-  assert.equal(next.decision.events[0].eventId, "evnt_00000000000000000000000001");
-  assert.equal(next.decision.writes[0].type, "putRun");
-  assert.equal(next.decision.writes[0].record.run.status, "pending");
+  assert.equal(commit.events[0].eventId, "evnt_00000000000000000000000001");
+  assert.equal(commit.writes[0].type, "putRun");
+  assert.equal(commit.writes[0].record.run.status, "pending");
+  assert.equal(next.type, "done");
+  assert.equal(next.result.ok.event.event.eventId, "evnt_00000000000000000000000001");
 });
 
 test("fields left undefined are left out", async () => {

@@ -746,6 +746,60 @@ export type AttributeWriter = {
 };
 
 /**
+ * What a call session needs next.
+ */
+export type CallNext = {
+  type: "read";
+  /**
+   * The reads.
+   */
+  reads: RulesRead[];
+} | {
+  type: "commit";
+  /**
+   * The commit.
+   */
+  commit: StoreCommit;
+} | {
+  type: "done";
+  /**
+   * The call's answer, with every payload it holds.
+   */
+  result: Result_WorldResult_or_WorldError;
+  /**
+   * The waiting lock calls the call's releases handed slots to,
+   * which no result holds: those of `runs.reclaim` and
+   * `runs.expire`. The World wakes their runs.
+   */
+  lockHandoffs?: LockHandoff[];
+};
+
+/**
+ * The start of a call session: one client write decided on a Store, such
+ * as a run's creation, a cancel, a hook resume, or a run's reclaim, data
+ * deletion or expiry.
+ */
+export type CallStart = {
+  /**
+   * The worker protocol version the host speaks; the core refuses
+   * another.
+   */
+  protocolVersion: number;
+  /**
+   * The call.
+   */
+  call: RulesCall;
+  /**
+   * The World's clock.
+   */
+  now: Timestamp;
+  /**
+   * The Store's configuration.
+   */
+  store: StoreConfig;
+};
+
+/**
  * The World behavior the core adapts to, as the Workflow SDK's
  * `WorldCapabilities` names it. Each is unsupported when unset, so a World
  * that declares nothing gets the conservative behavior.
@@ -1339,6 +1393,14 @@ export type DeliveryStart = {
    * message is queued for when the wait is due.
    */
   maxQueueDelayMs?: Millis | null;
+  /**
+   * When the World is a Store World: how it is configured. The core then
+   * decides the delivery's writes (`events.create`, `events.createBatch`,
+   * `locks.tick`) itself, asking the host to read and commit them on the
+   * Store with [`Next::Read`] and [`Next::Commit`], instead of making
+   * them as World calls.
+   */
+  store?: StoreConfig | null;
   /**
    * What the SDK has registered, so the core fails a run or step that
    * names something unknown without activating the SDK.
@@ -2218,6 +2280,12 @@ export type HostInput = {
    */
   completed: StepCompletion[];
 } | {
+  type: "store";
+  /**
+   * The answer.
+   */
+  answer: StoreAnswer;
+} | {
   type: "woke";
   /**
    * The host woke the machine early because another writer appended
@@ -3002,6 +3070,18 @@ export type Next = {
    * The calls.
    */
   effects: Effect[];
+} | {
+  type: "read";
+  /**
+   * The reads.
+   */
+  reads: RulesRead[];
+} | {
+  type: "commit";
+  /**
+   * The commit.
+   */
+  commit: StoreCommit;
 } | Activation & {
   type: "activate";
 } | {
@@ -3435,17 +3515,6 @@ export type Result_WorldResult_or_WorldError = {
 };
 
 /**
- * The World's answer to a [`RulesNext::Read`].
- */
-export type RulesAnswer = {
-  /**
-   * One record per read, in the order of the reads; [`RulesRecord::None`]
-   * for a record the World doesn't hold.
-   */
-  answers: RulesRecord[];
-};
-
-/**
  * A World call the rules decide.
  */
 export type RulesCall = {
@@ -3466,56 +3535,6 @@ export type RulesCall = {
 } | {
   method: "runs.expire";
   input: RunsExpireParams;
-};
-
-/**
- * What a call decided.
- */
-export type RulesDecision = {
-  /**
-   * The events to append, in order, each with its event ID: the next
-   * slots of its run's log.
-   */
-  events?: Event[];
-  /**
-   * The record writes, applied in order after the events are appended.
-   */
-  writes?: RulesWrite[];
-  /**
-   * The call's answer: an `event` for `events.create`, an `eventBatch`
-   * for `events.createBatch`. `None` when `error` is set.
-   */
-  result?: WorldResult | null;
-  /**
-   * The call's refusal, answered instead of `result`. The events and
-   * writes still commit: they record the refusal.
-   */
-  error?: WorldError | null;
-  /**
-   * A run this decision ended, or continued the release of, that still
-   * holds records to release: once the decision commits, the World calls
-   * `runs.reclaim` for it, and again while that call's decision names it.
-   */
-  reclaimPending?: RunId | null;
-  /**
-   * With `runs.reclaim`: the waiting lock calls its release handed slots
-   * to. The World wakes their runs, as it would a lock write's handoffs,
-   * for instance by adding them to the answer of the call that ended the
-   * run.
-   */
-  lockHandoffs?: LockHandoff[];
-  /**
-   * With a decision that ends a run (`run_completed`, `run_failed`,
-   * `run_cancelled`): when `runs.expire` first has something to do for
-   * the run once its release has ended, computed as `runs.expire`
-   * computes its `nextAt`: the earliest of its `expiredAt`, unless the
-   * decision purged its data, its deletion under `metadataRetentionMs`,
-   * and the end of the token retention of a hook that still retains its
-   * token. `None` when nothing of the run will ever be due, and on a
-   * decision that ends no run. A World that schedules each run's
-   * expiry, such as with a queue, schedules the first at this time.
-   */
-  expireAt?: Timestamp | null;
 };
 
 /**
@@ -3568,23 +3587,6 @@ export type RulesLimits = {
    * keeps runs.
    */
   metadataRetentionMs?: number | null;
-};
-
-/**
- * What the machine needs next.
- */
-export type RulesNext = {
-  type: "read";
-  /**
-   * The reads.
-   */
-  reads: RulesRead[];
-} | {
-  type: "done";
-  /**
-   * What to commit and answer.
-   */
-  decision: RulesDecision;
 };
 
 /**
@@ -3758,6 +3760,28 @@ export type RulesRead = {
    * The tick's ID.
    */
   id: string;
+} | {
+  type: "runPayloads";
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "stepPayloads";
+  /**
+   * The step's run.
+   */
+  runId: RunId;
+  /**
+   * The step.
+   */
+  stepId: StepId;
+} | {
+  type: "hookPayloads";
+  /**
+   * The hook.
+   */
+  hookId: HookId;
 };
 
 /**
@@ -3765,6 +3789,8 @@ export type RulesRead = {
  */
 export type RulesRecord = {
   type: "none";
+} | {
+  type: "swept";
 } | {
   type: "run";
   /**
@@ -3867,30 +3893,6 @@ export type RulesRecord = {
    * The tick.
    */
   tick: LockTickRecord;
-};
-
-/**
- * Starts a rules machine for one World call.
- */
-export type RulesStart = {
-  /**
-   * The call to decide.
-   */
-  call: RulesCall;
-  /**
-   * The World's clock when it takes the call.
-   */
-  now: Timestamp;
-  /**
-   * What the World is configured with.
-   */
-  limits: RulesLimits;
-  /**
-   * The World's tag, which partitions its lock keys: lock calls record
-   * it, so a run's end reclaims them under it. `None` for an untagged
-   * World.
-   */
-  tag?: string | null;
 };
 
 /**
@@ -4048,6 +4050,24 @@ export type RulesWrite = {
    * The run.
    */
   runId: RunId;
+} | {
+  type: "putLockTick";
+  /**
+   * The tick's ID.
+   */
+  id: string;
+  /**
+   * The lock key.
+   */
+  key: string;
+  /**
+   * The tag the key is partitioned by, empty for none.
+   */
+  tag: string;
+  /**
+   * The deployment the tick serves.
+   */
+  deploymentId: string;
 };
 
 /**
@@ -4237,6 +4257,20 @@ export type RunExpireResult = {
    * again once the release named in `reclaimPending` is done.
    */
   nextAt?: Timestamp | null;
+};
+
+/**
+ * When `runs.expire` first has something to do for a run.
+ */
+export type RunExpiry = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * When.
+   */
+  at: Timestamp;
 };
 
 /**
@@ -4917,6 +4951,100 @@ export type StepsListInput = {
 };
 
 /**
+ * A Store's answer to a [`StoreRequest`].
+ */
+export type StoreAnswer = {
+  type: "records";
+  /**
+   * The records.
+   */
+  records: RulesRecord[];
+} | {
+  type: "committed";
+} | {
+  type: "conflict";
+} | {
+  type: "failed";
+  /**
+   * The failure.
+   */
+  error: WorldError;
+};
+
+/**
+ * One write's commit: the events to append, then the record writes in
+ * order, while every record the transaction read and every condition is
+ * unchanged.
+ */
+export type StoreCommit = {
+  /**
+   * The events to append, in order, each with its event ID.
+   */
+  events?: Event[];
+  /**
+   * The record writes, applied in order after the events.
+   */
+  writes?: RulesWrite[];
+  /**
+   * What must still hold of records the transaction did not read, which
+   * the session decided from as it last wrote them.
+   */
+  conditions?: StoreCondition[];
+  /**
+   * When the write ends a run: when `runs.expire` first has something to
+   * do for it, computed as its `nextAt` is. A Store that schedules each
+   * run's expiry, such as with a queue, schedules the first then.
+   */
+  expire?: RunExpiry | null;
+  /**
+   * When the write ends a run whose release it left to `runs.reclaim`:
+   * the run. The session reclaims it once the commit committed; a Store
+   * that recovers a release a stopped process left, such as by queueing
+   * a delivery that reclaims the run, records it with the commit.
+   */
+  reclaim?: RunId | null;
+};
+
+/**
+ * A condition a commit holds on a record it did not read.
+ */
+export type StoreCondition = {
+  type: "run";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * Its event count.
+   */
+  eventCount: number;
+  /**
+   * Its in-band count.
+   */
+  seqInBand: number;
+};
+
+/**
+ * How a Store World is configured.
+ */
+export type StoreConfig = {
+  /**
+   * The World's tag, which partitions its lock keys and the runs it
+   * serves. `None` for an untagged World.
+   */
+  tag?: string | null;
+  /**
+   * The World's limits on what the rules decide.
+   */
+  limits: RulesLimits;
+  /**
+   * The Store checks a commit's [`StoreCondition`]s, so a delivery may
+   * decide a write from records it holds instead of reading them again.
+   */
+  conditions?: boolean;
+};
+
+/**
  * A chunk of a stream.
  */
 export type StreamChunk = {
@@ -5348,6 +5476,16 @@ export type WorldError = {
    * waiting calls all the same.
    */
   lockHandoffs?: LockHandoff[];
+  /**
+   * With `in_band_superseded`: the run's event count when the write was
+   * refused.
+   */
+  seq?: number | null;
+  /**
+   * With `in_band_superseded`: the run's in-band count when the write
+   * was refused.
+   */
+  seqInBand?: number | null;
 };
 
 /**

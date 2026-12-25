@@ -230,5 +230,7 @@ fn error(code: WorldErrorCode, sentinel: &str, name: Option<&str>, message: Stri
         retry_at: None,
         lock_tick: None,
         lock_handoffs: Vec::new(),
+        seq: None,
+        seq_in_band: None,
     }
 }

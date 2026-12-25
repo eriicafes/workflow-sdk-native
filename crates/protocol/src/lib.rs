@@ -13,8 +13,9 @@
 //!
 //! Beside them, [`client`] holds the World calls tools and clients make,
 //! such as listing runs and reading streams, which the core never asks for,
-//! and [`rules`] the messages of the World rules machine, which decides
-//! what a World writes for `events.create` and `events.createBatch`.
+//! [`rules`] the records and writes of the World rules, which decide what
+//! a World writes for `events.create` and `events.createBatch`, and
+//! [`store`] how a World whose writes the core decides serves them.
 //!
 //! Every type serializes with serde in camelCase. Hosts exchange them as CBOR
 //! across the C ABI and WebAssembly boundaries; JSON is supported for
@@ -31,6 +32,7 @@ pub mod queue;
 pub mod result;
 pub mod rules;
 pub mod status;
+pub mod store;
 pub mod time;
 pub mod value;
 pub mod worker;

@@ -1,22 +1,21 @@
 //! `events.create` and the event-log reads.
 //!
-//! The World rules, [`workflow_native_core::rules`], decide each create:
-//! [`decide`] answers the reads they ask for from the database, and
-//! [`commit`] writes what they decided, in the SQLite transaction the call
-//! runs in. All of it commits or none of it does, and SQLite's write lock
-//! serializes writers in any process.
+//! The core's sessions decide each create on the World as a Store:
+//! [`serve`] answers the reads they ask for from the database, and writes
+//! what they commit, in one SQLite transaction. All of it commits or none
+//! of it does, and SQLite's write lock serializes writers in any process.
 
-use workflow_native_core::rules::{self, Rules, errors};
+use workflow_native_core::protocol::store::{StoreAnswer, StoreRequest};
+use workflow_native_core::rules::{self, errors};
 use workflow_native_protocol::entities::{Hook, Run};
 use workflow_native_protocol::event::Event;
 use workflow_native_protocol::ids::EventId;
-use workflow_native_protocol::rules::{
-    RulesAnswer, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite,
-};
+use workflow_native_protocol::rules::{RulesRead, RulesRecord, RulesWrite};
 use workflow_native_protocol::world::WorldError;
 
 use super::retention;
 use super::store::{Store, StoreError, StoreResult};
+use crate::worlds::StoreTransaction;
 
 /// The most bytes of stored events an events page holds, unless one event
 /// is larger.
@@ -53,39 +52,35 @@ impl From<WorldError> for Fail {
     }
 }
 
-/// Runs the World rules for one call, answering their reads from the
-/// database, and returns their decision.
-pub(crate) fn decide(store: &Store<'_>, start: RulesStart) -> StoreResult<RulesDecision> {
-    let mut machine = Rules::start(start);
-    loop {
-        match machine.next() {
-            RulesNext::Read { reads } => {
-                let answers = reads
+/// Answers a session's requests in the store's transaction until its
+/// commit: each read from the database, then the commit's events and
+/// writes, which the caller commits. Returns whether the session asked for
+/// a commit.
+pub(crate) fn serve(
+    store: &Store<'_>,
+    tx: &mut (dyn StoreTransaction + Send),
+) -> StoreResult<bool> {
+    while let Some(request) = tx.request() {
+        match request {
+            StoreRequest::Read { reads } => {
+                let records = reads
                     .iter()
                     .map(|read| self::read(store, read))
                     .collect::<StoreResult<_>>()?;
-                machine
-                    .send(RulesAnswer { answers })
-                    .map_err(|error| StoreError::Doc(error.to_string()))?;
+                tx.answer(StoreAnswer::Records { records });
             }
-            RulesNext::Done { .. } => {
-                return machine
-                    .into_decision()
-                    .ok_or_else(|| StoreError::Doc("the World rules did not decide".into()));
+            StoreRequest::Commit { commit } => {
+                for event in &commit.events {
+                    store.insert_event(event)?;
+                }
+                for write in &commit.writes {
+                    apply(store, write)?;
+                }
+                return Ok(true);
             }
         }
     }
-}
-
-/// Writes a decision: its events, then its writes in order.
-pub(crate) fn commit(store: &Store<'_>, decision: &RulesDecision) -> StoreResult<()> {
-    for event in &decision.events {
-        store.insert_event(event)?;
-    }
-    for write in &decision.writes {
-        apply(store, write)?;
-    }
-    Ok(())
+    Ok(false)
 }
 
 /// Answers one of the rules' reads.
@@ -94,33 +89,31 @@ fn read(store: &Store<'_>, read: &RulesRead) -> StoreResult<RulesRecord> {
         RulesRead::Run { run_id } => store.get_run(&run_id.0)?.map(|record| RulesRecord::Run {
             record: Box::new(record),
         }),
-        RulesRead::RunAnyTag { run_id } => {
-            store
-                .get_run_any_tag(&run_id.0)?
-                .map(|record| RulesRecord::Run {
-                    record: Box::new(record),
-                })
-        }
+        RulesRead::RunAnyTag { run_id } | RulesRead::RunPayloads { run_id } => store
+            .get_run_any_tag(&run_id.0)?
+            .map(|record| RulesRecord::Run {
+                record: Box::new(record),
+            }),
         RulesRead::LastSlot { run_id } => {
             let slot = store.top_seq(&run_id.0)?;
             (slot > 0).then_some(RulesRecord::Slot { slot })
         }
-        RulesRead::Step { run_id, step_id } => {
-            store
-                .get_step(&run_id.0, &step_id.0)?
-                .map(|step| RulesRecord::Step {
-                    step: Box::new(step),
-                })
-        }
+        RulesRead::Step { run_id, step_id } | RulesRead::StepPayloads { run_id, step_id } => store
+            .get_step(&run_id.0, &step_id.0)?
+            .map(|step| RulesRecord::Step {
+                step: Box::new(step),
+            }),
         RulesRead::Wait {
             run_id,
             correlation_id,
         } => store
             .get_wait(&run_id.0, correlation_id)?
             .map(|wait| RulesRecord::Wait { wait }),
-        RulesRead::Hook { hook_id } => store.get_hook(&hook_id.0)?.map(|hook| RulesRecord::Hook {
-            hook: Box::new(hook),
-        }),
+        RulesRead::Hook { hook_id } | RulesRead::HookPayloads { hook_id } => {
+            store.get_hook(&hook_id.0)?.map(|hook| RulesRecord::Hook {
+                hook: Box::new(hook),
+            })
+        }
         RulesRead::RunHooks { run_id } => Some(RulesRecord::Hooks {
             hooks: store.run_hooks(&run_id.0)?,
         }),
@@ -217,6 +210,8 @@ fn apply(store: &Store<'_>, write: &RulesWrite) -> StoreResult<()> {
             slot,
         } => retention::purge_late_step_write(store.db, &run_id.0, &step_id.0, *slot),
         RulesWrite::DeleteRun { run_id } => retention::delete_run(store.db, &run_id.0),
+        // The Local World runs no lock ticks, so the session names none.
+        RulesWrite::PutLockTick { .. } => Ok(()),
     }
 }
 

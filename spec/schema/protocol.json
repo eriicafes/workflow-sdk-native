@@ -48,14 +48,14 @@
     "Spec": {
       "$ref": "#/$defs/Spec"
     },
-    "RulesStart": {
-      "$ref": "#/$defs/RulesStart"
+    "CallStart": {
+      "$ref": "#/$defs/CallStart"
     },
-    "RulesNext": {
-      "$ref": "#/$defs/RulesNext"
+    "CallNext": {
+      "$ref": "#/$defs/CallNext"
     },
-    "RulesAnswer": {
-      "$ref": "#/$defs/RulesAnswer"
+    "StoreAnswer": {
+      "$ref": "#/$defs/StoreAnswer"
     }
   },
   "$defs": {
@@ -1275,6 +1275,105 @@
         "type"
       ],
       "description": "What set run attributes: the workflow, or one attempt of a step."
+    },
+    "CallNext": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "read"
+            },
+            "reads": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RulesRead"
+              },
+              "description": "The reads."
+            }
+          },
+          "required": [
+            "type",
+            "reads"
+          ],
+          "description": "Records to read; see [`StoreRequest::Read`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "commit"
+            },
+            "commit": {
+              "$ref": "#/$defs/StoreCommit",
+              "description": "The commit."
+            }
+          },
+          "required": [
+            "type",
+            "commit"
+          ],
+          "description": "What to commit; see [`StoreRequest::Commit`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "done"
+            },
+            "result": {
+              "$ref": "#/$defs/Result_WorldResult_or_WorldError",
+              "description": "The call's answer, with every payload it holds."
+            },
+            "lockHandoffs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LockHandoff"
+              },
+              "description": "The waiting lock calls the call's releases handed slots to,\nwhich no result holds: those of `runs.reclaim` and\n`runs.expire`. The World wakes their runs."
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "description": "The call is answered."
+        }
+      ],
+      "description": "What a call session needs next."
+    },
+    "CallStart": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The worker protocol version the host speaks; the core refuses\nanother."
+        },
+        "call": {
+          "$ref": "#/$defs/RulesCall",
+          "description": "The call."
+        },
+        "now": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "The World's clock."
+        },
+        "store": {
+          "$ref": "#/$defs/StoreConfig",
+          "description": "The Store's configuration."
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "call",
+        "now",
+        "store"
+      ],
+      "description": "The start of a call session: one client write decided on a Store, such\nas a run's creation, a cancel, a hook resume, or a run's reclaim, data\ndeletion or expiry."
     },
     "Capabilities": {
       "type": "object",
@@ -2919,6 +3018,17 @@
             }
           ],
           "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit: a wait due later is reached in hops of it. Unset, a wait's\nmessage is queued for when the wait is due."
+        },
+        "store": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoreConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the World is a Store World: how it is configured. The core then\ndecides the delivery's writes (`events.create`, `events.createBatch`,\n`locks.tick`) itself, asking the host to read and commit them on the\nStore with [`Next::Read`] and [`Next::Commit`], instead of making\nthem as World calls."
         },
         "registry": {
           "$ref": "#/$defs/Registry",
@@ -4681,6 +4791,24 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "store"
+            },
+            "answer": {
+              "$ref": "#/$defs/StoreAnswer",
+              "description": "The answer."
+            }
+          },
+          "required": [
+            "type",
+            "answer"
+          ],
+          "description": "The Store's answer to [`Next::Read`] or [`Next::Commit`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "woke"
             },
             "logGrew": {
@@ -6392,6 +6520,45 @@
           "description": "World calls to make. They are independent: the host may make them\nconcurrently, and answers them with [`HostInput::EffectsCompleted`],\nall at once or as they finish. Until all are answered, the machine\nlists those not yet answered."
         },
         {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "read"
+            },
+            "reads": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RulesRead"
+              },
+              "description": "The reads."
+            }
+          },
+          "required": [
+            "type",
+            "reads"
+          ],
+          "description": "Records to read on the Store, in the transaction of the write the\ncore decides, which the first read of it opens. The host answers\nwith [`HostInput::Store`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "commit"
+            },
+            "commit": {
+              "$ref": "#/$defs/StoreCommit",
+              "description": "The commit."
+            }
+          },
+          "required": [
+            "type",
+            "commit"
+          ],
+          "description": "A write to commit on the Store, closing its transaction. The host\nanswers with [`HostInput::Store`]."
+        },
+        {
           "$ref": "#/$defs/Activation",
           "type": "object",
           "properties": {
@@ -7179,22 +7346,6 @@
         }
       ]
     },
-    "RulesAnswer": {
-      "type": "object",
-      "properties": {
-        "answers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RulesRecord"
-          },
-          "description": "One record per read, in the order of the reads; [`RulesRecord::None`]\nfor a record the World doesn't hold."
-        }
-      },
-      "required": [
-        "answers"
-      ],
-      "description": "The World's answer to a [`RulesNext::Read`]."
-    },
     "RulesCall": {
       "oneOf": [
         {
@@ -7302,77 +7453,6 @@
       ],
       "description": "A World call the rules decide."
     },
-    "RulesDecision": {
-      "type": "object",
-      "properties": {
-        "events": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Event"
-          },
-          "description": "The events to append, in order, each with its event ID: the next\nslots of its run's log."
-        },
-        "writes": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RulesWrite"
-          },
-          "description": "The record writes, applied in order after the events are appended."
-        },
-        "result": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WorldResult"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The call's answer: an `event` for `events.create`, an `eventBatch`\nfor `events.createBatch`. `None` when `error` is set."
-        },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WorldError"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The call's refusal, answered instead of `result`. The events and\nwrites still commit: they record the refusal."
-        },
-        "reclaimPending": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/RunId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "A run this decision ended, or continued the release of, that still\nholds records to release: once the decision commits, the World calls\n`runs.reclaim` for it, and again while that call's decision names it."
-        },
-        "lockHandoffs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LockHandoff"
-          },
-          "description": "With `runs.reclaim`: the waiting lock calls its release handed slots\nto. The World wakes their runs, as it would a lock write's handoffs,\nfor instance by adding them to the answer of the call that ended the\nrun."
-        },
-        "expireAt": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Timestamp"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "With a decision that ends a run (`run_completed`, `run_failed`,\n`run_cancelled`): when `runs.expire` first has something to do for\nthe run once its release has ended, computed as `runs.expire`\ncomputes its `nextAt`: the earliest of its `expiredAt`, unless the\ndecision purged its data, its deletion under `metadataRetentionMs`,\nand the end of the token retention of a hook that still retains its\ntoken. `None` when nothing of the run will ever be due, and on a\ndecision that ends no run. A World that schedules each run's\nexpiry, such as with a queue, schedules the first at this time."
-        }
-      },
-      "description": "What a call decided."
-    },
     "RulesLimits": {
       "type": "object",
       "properties": {
@@ -7438,50 +7518,6 @@
         "hookRetentionDays"
       ],
       "description": "What a World is configured with."
-    },
-    "RulesNext": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "read"
-            },
-            "reads": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/RulesRead"
-              },
-              "description": "The reads."
-            }
-          },
-          "required": [
-            "type",
-            "reads"
-          ],
-          "description": "Records to read. The World answers with a [`RulesAnswer`] holding\none record per read, in order."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "done"
-            },
-            "decision": {
-              "$ref": "#/$defs/RulesDecision",
-              "description": "What to commit and answer."
-            }
-          },
-          "required": [
-            "type",
-            "decision"
-          ],
-          "description": "The machine decided the call."
-        }
-      ],
-      "description": "What the machine needs next."
     },
     "RulesRead": {
       "oneOf": [
@@ -7912,6 +7948,65 @@
             "id"
           ],
           "description": "The lock key a lock tick the World named serves:\n[`RulesRecord::LockTick`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "runPayloads"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "A run with its payloads, its input, output and error and its start\nhook's metadata, which the session reads for a client's answer:\n[`RulesRecord::Run`]. The rules never read it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stepPayloads"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The step's run."
+            },
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "stepId"
+          ],
+          "description": "A step with its input, output and error, for a client's answer:\n[`RulesRecord::Step`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hookPayloads"
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The hook."
+            }
+          },
+          "required": [
+            "type",
+            "hookId"
+          ],
+          "description": "A hook with its metadata, for a client's answer:\n[`RulesRecord::Hook`]."
         }
       ],
       "description": "A record the machine reads, named by its key."
@@ -7930,6 +8025,19 @@
             "type"
           ],
           "description": "The World holds no such record."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "swept"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "A run the World deleted under its retention and keeps the ID of, for\na `run` read: a write to it is refused as one to a finished run.\nOtherwise as [`RulesRecord::None`]."
         },
         {
           "type": "object",
@@ -8250,36 +8358,6 @@
         }
       ],
       "description": "A record the World answers a read with."
-    },
-    "RulesStart": {
-      "type": "object",
-      "properties": {
-        "call": {
-          "$ref": "#/$defs/RulesCall",
-          "description": "The call to decide."
-        },
-        "now": {
-          "$ref": "#/$defs/Timestamp",
-          "description": "The World's clock when it takes the call."
-        },
-        "limits": {
-          "$ref": "#/$defs/RulesLimits",
-          "description": "What the World is configured with."
-        },
-        "tag": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The World's tag, which partitions its lock keys: lock calls record\nit, so a run's end reclaims them under it. `None` for an untagged\nWorld."
-        }
-      },
-      "required": [
-        "call",
-        "now",
-        "limits"
-      ],
-      "description": "Starts a rules machine for one World call."
     },
     "RulesWrite": {
       "oneOf": [
@@ -8649,6 +8727,39 @@
             "runId"
           ],
           "description": "Deletes a run and every record of it: its run record and log\ncounts, its events, steps, waits, hooks, the tokens its hooks hold,\nits hooks' disposals and resumes, its start hook rejection and its\nlock calls, which are all closed, and the World's own records of it,\nsuch as its stream chunks, snapshot and queued messages. Lock and\nrate limit keys are not the run's and stay."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "putLockTick"
+            },
+            "id": {
+              "type": "string",
+              "description": "The tick's ID."
+            },
+            "key": {
+              "type": "string",
+              "description": "The lock key."
+            },
+            "tag": {
+              "type": "string",
+              "description": "The tag the key is partitioned by, empty for none."
+            },
+            "deploymentId": {
+              "type": "string",
+              "description": "The deployment the tick serves."
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "key",
+            "tag",
+            "deploymentId"
+          ],
+          "description": "Records the lock key a lock tick the session named serves, which\na `lockTick` read answers, for the deployment whose calls it wakes.\nWritten once per ID; a later write of the same ID changes nothing."
         }
       ],
       "description": "A record write. Each replaces or deletes one record, except the purges."
@@ -8944,6 +9055,24 @@
         }
       },
       "description": "What `runs.expire` did to a run, and when it next has something due."
+    },
+    "RunExpiry": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When."
+        }
+      },
+      "required": [
+        "runId",
+        "at"
+      ],
+      "description": "When `runs.expire` first has something to do for a run."
     },
     "RunFailedData": {
       "type": "object",
@@ -9990,6 +10119,186 @@
       ],
       "description": "The arguments of `steps.list`."
     },
+    "StoreAnswer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "records"
+            },
+            "records": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RulesRecord"
+              },
+              "description": "The records."
+            }
+          },
+          "required": [
+            "type",
+            "records"
+          ],
+          "description": "The records a read asked for, one per read in order;\n[`RulesRecord::None`] for a record the Store doesn't hold."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "committed"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The commit committed."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "conflict"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The commit did not commit: a record the transaction read changed\nsince, or a condition failed. The session decides the write again."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/WorldError",
+              "description": "The failure."
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "description": "The Store failed; the transaction is rolled back."
+        }
+      ],
+      "description": "A Store's answer to a [`StoreRequest`]."
+    },
+    "StoreCommit": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "description": "The events to append, in order, each with its event ID."
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RulesWrite"
+          },
+          "description": "The record writes, applied in order after the events."
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreCondition"
+          },
+          "description": "What must still hold of records the transaction did not read, which\nthe session decided from as it last wrote them."
+        },
+        "expire": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunExpiry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the write ends a run: when `runs.expire` first has something to\ndo for it, computed as its `nextAt` is. A Store that schedules each\nrun's expiry, such as with a queue, schedules the first then."
+        },
+        "reclaim": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the write ends a run whose release it left to `runs.reclaim`:\nthe run. The session reclaims it once the commit committed; a Store\nthat recovers a release a stopped process left, such as by queueing\na delivery that reclaims the run, records it with the commit."
+        }
+      },
+      "description": "One write's commit: the events to append, then the record writes in\norder, while every record the transaction read and every condition is\nunchanged."
+    },
+    "StoreCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "run"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "eventCount": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "Its event count."
+            },
+            "seqInBand": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "Its in-band count."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "eventCount",
+            "seqInBand"
+          ],
+          "description": "The run's log is as the session last wrote it: its event count and\nin-band count are these. Every change to a run, its steps, waits,\nhooks and resumes appends to its log, so they all still hold."
+        }
+      ],
+      "description": "A condition a commit holds on a record it did not read."
+    },
+    "StoreConfig": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The World's tag, which partitions its lock keys and the runs it\nserves. `None` for an untagged World."
+        },
+        "limits": {
+          "$ref": "#/$defs/RulesLimits",
+          "description": "The World's limits on what the rules decide."
+        },
+        "conditions": {
+          "type": "boolean",
+          "description": "The Store checks a commit's [`StoreCondition`]s, so a delivery may\ndecide a write from records it holds instead of reading them again."
+        }
+      },
+      "required": [
+        "limits"
+      ],
+      "description": "How a Store World is configured."
+    },
     "StreamChunk": {
       "type": "object",
       "properties": {
@@ -10883,6 +11192,24 @@
             "$ref": "#/$defs/LockHandoff"
           },
           "description": "With `too_early` on a lock claim: slots the refused write handed to\nwaiting calls all the same."
+        },
+        "seq": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "With `in_band_superseded`: the run's event count when the write was\nrefused."
+        },
+        "seqInBand": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "With `in_band_superseded`: the run's in-band count when the write\nwas refused."
         }
       },
       "required": [

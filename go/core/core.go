@@ -1,8 +1,9 @@
 // Package core runs the Workflow SDK native core's WebAssembly module on
 // wazero. A session is one delivery: the host starts it with a
 // DeliveryStart and answers what it asks for next, in the CBOR of the
-// protocol package. A rules session is one World rules decision: a World
-// starts it with a RulesStart and answers the reads it asks for.
+// protocol package. A call session is one client write a Store World makes:
+// the World starts it with a CallStart and answers the reads and the commit
+// it asks for.
 //
 // New loads the embedded module, and Load loads another build. Both cache
 // the compiled module on disk (Load). The module compresses payloads with
@@ -154,7 +155,7 @@ type Instance struct {
 	memory api.Memory
 	fns    struct {
 		version, new, start, send, command, stepCommand, free, alloc, dealloc api.Function
-		rulesNew, rulesStart, rulesSend, rulesFree                            api.Function
+		callNew, callStart, callSend, callFree                                api.Function
 	}
 	// input is a buffer in the module's memory that inputs are written to,
 	// grown as needed.
@@ -178,10 +179,10 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 		"wfn_delivery_command":      &instance.fns.command,
 		"wfn_delivery_step_command": &instance.fns.stepCommand,
 		"wfn_delivery_free":         &instance.fns.free,
-		"wfn_rules_new":             &instance.fns.rulesNew,
-		"wfn_rules_start":           &instance.fns.rulesStart,
-		"wfn_rules_send":            &instance.fns.rulesSend,
-		"wfn_rules_free":            &instance.fns.rulesFree,
+		"wfn_call_new":              &instance.fns.callNew,
+		"wfn_call_start":            &instance.fns.callStart,
+		"wfn_call_send":             &instance.fns.callSend,
+		"wfn_call_free":             &instance.fns.callFree,
 		"wfn_alloc":                 &instance.fns.alloc,
 		"wfn_free":                  &instance.fns.dealloc,
 	} {
@@ -220,19 +221,19 @@ func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, e
 	return session, next, nil
 }
 
-// StartRules starts a World rules decision from an encoded RulesStart and
-// returns the encoded first RulesNext. Free the session when the decision
-// is done.
-func (i *Instance) StartRules(ctx context.Context, start []byte) (*RulesSession, []byte, error) {
+// StartCall starts a call session, a client's write decided on a Store,
+// from an encoded CallStart and returns the encoded first CallNext. Free
+// the session when the call is done.
+func (i *Instance) StartCall(ctx context.Context, start []byte) (*CallSession, []byte, error) {
 	i.stack[0] = 0
-	if err := i.fns.rulesNew.CallWithStack(ctx, i.stack); err != nil {
+	if err := i.fns.callNew.CallWithStack(ctx, i.stack); err != nil {
 		return nil, nil, err
 	}
-	session := &RulesSession{instance: i, handle: uint32(i.stack[0])}
+	session := &CallSession{instance: i, handle: uint32(i.stack[0])}
 	if session.handle == 0 {
 		return nil, nil, errors.New("the core refused the session's format")
 	}
-	next, err := session.call(ctx, i.fns.rulesStart, start)
+	next, err := session.call(ctx, i.fns.callStart, start)
 	if err != nil {
 		session.Free(ctx)
 		return nil, nil, err
@@ -310,25 +311,25 @@ func (s *Session) call(ctx context.Context, fn api.Function, input []byte) ([]by
 	return s.instance.call(ctx, s.handle, fn, input)
 }
 
-// RulesSession is one World rules decision in an instance.
-type RulesSession struct {
+// CallSession is one client write in an instance, decided on a Store.
+type CallSession struct {
 	instance *Instance
 	handle   uint32
 }
 
-// Send answers the machine's reads with an encoded RulesAnswer and returns
-// the encoded RulesNext.
-func (s *RulesSession) Send(ctx context.Context, answer []byte) ([]byte, error) {
-	return s.call(ctx, s.instance.fns.rulesSend, answer)
+// Send answers the session's read or commit with an encoded StoreAnswer
+// and returns the encoded CallNext.
+func (s *CallSession) Send(ctx context.Context, answer []byte) ([]byte, error) {
+	return s.call(ctx, s.instance.fns.callSend, answer)
 }
 
 // Free frees the session.
-func (s *RulesSession) Free(ctx context.Context) error {
+func (s *CallSession) Free(ctx context.Context) error {
 	s.instance.stack[0] = uint64(s.handle)
-	return s.instance.fns.rulesFree.CallWithStack(ctx, s.instance.stack)
+	return s.instance.fns.callFree.CallWithStack(ctx, s.instance.stack)
 }
 
-func (s *RulesSession) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
+func (s *CallSession) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
 	return s.instance.call(ctx, s.handle, fn, input)
 }
 

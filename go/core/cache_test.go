@@ -13,8 +13,7 @@ import (
 func firstDelivery(tb testing.TB, opts ...core.Option) time.Duration {
 	tb.Helper()
 	started := time.Now()
-	w := newMemoryWorld(tb, opts...)
-	w.startRun()
+	newMemoryStore(tb, opts...).startRun()
 	return time.Since(started)
 }
 

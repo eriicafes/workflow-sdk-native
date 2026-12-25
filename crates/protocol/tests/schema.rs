@@ -9,7 +9,7 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 use workflow_native_protocol::client::{ClientCall, ClientResult};
 use workflow_native_protocol::event::Event;
-use workflow_native_protocol::rules::{RulesAnswer, RulesNext, RulesStart};
+use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer};
 use workflow_native_protocol::worker::{
     Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand, WorkflowYield,
 };
@@ -40,9 +40,9 @@ fn schema_is_current() {
         ClientResult,
         Features,
         Spec,
-        RulesStart,
-        RulesNext,
-        RulesAnswer
+        CallStart,
+        CallNext,
+        StoreAnswer
     );
     let schema = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",

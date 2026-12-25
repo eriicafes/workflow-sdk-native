@@ -422,6 +422,50 @@ type AttributeWriter struct {
 	StepID *StepID `cbor:"stepId,omitempty"`
 }
 
+// CallNext is what a call session needs next.
+type CallNext struct {
+	// Records to read; see StoreRequest::Read.
+	Read *CallNextRead `cbor:"-"`
+	// What to commit; see StoreRequest::Commit.
+	Commit *CallNextCommit `cbor:"-"`
+	// The call is answered.
+	Done *CallNextDone `cbor:"-"`
+}
+
+type CallNextRead struct {
+	// The reads.
+	Reads []RulesRead `cbor:"reads"`
+}
+
+type CallNextCommit struct {
+	// The commit.
+	Commit StoreCommit `cbor:"commit"`
+}
+
+type CallNextDone struct {
+	// The call's answer, with every payload it holds.
+	Result ResultWorldResultOrWorldError `cbor:"result"`
+	// The waiting lock calls the call's releases handed slots to,
+	// which no result holds: those of `runs.reclaim` and
+	// `runs.expire`. The World wakes their runs.
+	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
+}
+
+// CallStart is the start of a call session: one client write decided on a Store, such
+// as a run's creation, a cancel, a hook resume, or a run's reclaim, data
+// deletion or expiry.
+type CallStart struct {
+	// The worker protocol version the host speaks; the core refuses
+	// another.
+	ProtocolVersion uint32 `cbor:"protocolVersion"`
+	// The call.
+	Call RulesCall `cbor:"call"`
+	// The World's clock.
+	Now Timestamp `cbor:"now"`
+	// The Store's configuration.
+	Store StoreConfig `cbor:"store"`
+}
+
 // Capabilities is the World behavior the core adapts to, as the Workflow SDK's
 // `WorldCapabilities` names it. Each is unsupported when unset, so a World
 // that declares nothing gets the conservative behavior.
@@ -1037,6 +1081,12 @@ type DeliveryStart struct {
 	// World (`events.createBatch`, `runs.getMany`), from which the core
 	// takes the optional members it uses (Features::from_methods).
 	Methods []string `cbor:"methods"`
+	// When the World is a Store World: how it is configured. The core then
+	// decides the delivery's writes (`events.create`, `events.createBatch`,
+	// `locks.tick`) itself, asking the host to read and commit them on the
+	// Store with Next::Read and Next::Commit, instead of making
+	// them as World calls.
+	Store *StoreConfig `cbor:"store,omitempty"`
 }
 
 // Effect is one World call the machine asks for.
@@ -1547,6 +1597,8 @@ type HostInput struct {
 	Yield *HostInputYield `cbor:"-"`
 	// Step functions returned.
 	StepsCompleted *HostInputStepsCompleted `cbor:"-"`
+	// The Store's answer to Next::Read or Next::Commit.
+	Store *HostInputStore `cbor:"-"`
 	// The wait is over.
 	Woke *HostInputWoke `cbor:"-"`
 }
@@ -1564,6 +1616,11 @@ type HostInputYield struct {
 type HostInputStepsCompleted struct {
 	// The steps that returned since the last answer, at least one.
 	Completed []StepCompletion `cbor:"completed"`
+}
+
+type HostInputStore struct {
+	// The answer.
+	Answer StoreAnswer `cbor:"answer"`
 }
 
 type HostInputWoke struct {
@@ -2066,6 +2123,13 @@ type Next struct {
 	// all at once or as they finish. Until all are answered, the machine
 	// lists those not yet answered.
 	Effects *NextEffects `cbor:"-"`
+	// Records to read on the Store, in the transaction of the write the
+	// core decides, which the first read of it opens. The host answers
+	// with HostInput::Store.
+	Read *NextRead `cbor:"-"`
+	// A write to commit on the Store, closing its transaction. The host
+	// answers with HostInput::Store.
+	Commit *NextCommit `cbor:"-"`
 	// Workflow code to run. The host answers with HostInput::Yield,
 	// and keeps the workflow for the delivery's next activation.
 	Activate *Activation `cbor:"-"`
@@ -2089,6 +2153,16 @@ type Next struct {
 type NextEffects struct {
 	// The calls.
 	Effects []Effect `cbor:"effects"`
+}
+
+type NextRead struct {
+	// The reads.
+	Reads []RulesRead `cbor:"reads"`
+}
+
+type NextCommit struct {
+	// The commit.
+	Commit StoreCommit `cbor:"commit"`
 }
 
 type NextAwaitSteps struct {
@@ -2357,13 +2431,6 @@ type ResultWorldResultOrWorldError struct {
 	Err *WorldError  `cbor:"err,omitempty"`
 }
 
-// RulesAnswer is the World's answer to a RulesNext::Read.
-type RulesAnswer struct {
-	// One record per read, in the order of the reads; RulesRecord::None
-	// for a record the World doesn't hold.
-	Answers []RulesRecord `cbor:"answers"`
-}
-
 // RulesCall is a World call the rules decide.
 type RulesCall struct {
 	// `events.create`: one event, `run_created` included.
@@ -2411,40 +2478,6 @@ type RulesCallRunsExpire struct {
 	Input RunsExpireParams `cbor:"input"`
 }
 
-// RulesDecision is what a call decided.
-type RulesDecision struct {
-	// The call's refusal, answered instead of `result`. The events and
-	// writes still commit: they record the refusal.
-	Error *WorldError `cbor:"error,omitempty"`
-	// The events to append, in order, each with its event ID: the next
-	// slots of its run's log.
-	Events []Event `cbor:"events,omitempty"`
-	// With a decision that ends a run (`run_completed`, `run_failed`,
-	// `run_cancelled`): when `runs.expire` first has something to do for
-	// the run once its release has ended, computed as `runs.expire`
-	// computes its `nextAt`: the earliest of its `expiredAt`, unless the
-	// decision purged its data, its deletion under `metadataRetentionMs`,
-	// and the end of the token retention of a hook that still retains its
-	// token. `None` when nothing of the run will ever be due, and on a
-	// decision that ends no run. A World that schedules each run's
-	// expiry, such as with a queue, schedules the first at this time.
-	ExpireAt *Timestamp `cbor:"expireAt,omitempty"`
-	// With `runs.reclaim`: the waiting lock calls its release handed slots
-	// to. The World wakes their runs, as it would a lock write's handoffs,
-	// for instance by adding them to the answer of the call that ended the
-	// run.
-	LockHandoffs []LockHandoff `cbor:"lockHandoffs,omitempty"`
-	// A run this decision ended, or continued the release of, that still
-	// holds records to release: once the decision commits, the World calls
-	// `runs.reclaim` for it, and again while that call's decision names it.
-	ReclaimPending *RunID `cbor:"reclaimPending,omitempty"`
-	// The call's answer: an `event` for `events.create`, an `eventBatch`
-	// for `events.createBatch`. `None` when `error` is set.
-	Result *WorldResult `cbor:"result,omitempty"`
-	// The record writes, applied in order after the events are appended.
-	Writes []RulesWrite `cbor:"writes,omitempty"`
-}
-
 // RulesLimits is what a World is configured with.
 type RulesLimits struct {
 	// The most events a run records, reported as `maxEvents`.
@@ -2479,25 +2512,6 @@ type RulesLimits struct {
 	// ID's window, until run creation refuses the ID as too old. `None`
 	// keeps runs.
 	MetadataRetentionMs *uint64 `cbor:"metadataRetentionMs,omitempty"`
-}
-
-// RulesNext is what the machine needs next.
-type RulesNext struct {
-	// Records to read. The World answers with a RulesAnswer holding
-	// one record per read, in order.
-	Read *RulesNextRead `cbor:"-"`
-	// The machine decided the call.
-	Done *RulesNextDone `cbor:"-"`
-}
-
-type RulesNextRead struct {
-	// The reads.
-	Reads []RulesRead `cbor:"reads"`
-}
-
-type RulesNextDone struct {
-	// What to commit and answer.
-	Decision RulesDecision `cbor:"decision"`
 }
 
 // RulesRead is a record the machine reads, named by its key.
@@ -2550,6 +2564,16 @@ type RulesRead struct {
 	// The lock key a lock tick the World named serves:
 	// RulesRecord::LockTick.
 	LockTick *RulesReadLockTick `cbor:"-"`
+	// A run with its payloads, its input, output and error and its start
+	// hook's metadata, which the session reads for a client's answer:
+	// RulesRecord::Run. The rules never read it.
+	RunPayloads *RulesReadRunPayloads `cbor:"-"`
+	// A step with its input, output and error, for a client's answer:
+	// RulesRecord::Step.
+	StepPayloads *RulesReadStepPayloads `cbor:"-"`
+	// A hook with its metadata, for a client's answer:
+	// RulesRecord::Hook.
+	HookPayloads *RulesReadHookPayloads `cbor:"-"`
 }
 
 type RulesReadRun struct {
@@ -2676,10 +2700,31 @@ type RulesReadLockTick struct {
 	ID string `cbor:"id"`
 }
 
+type RulesReadRunPayloads struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type RulesReadStepPayloads struct {
+	// The step's run.
+	RunID RunID `cbor:"runId"`
+	// The step.
+	StepID StepID `cbor:"stepId"`
+}
+
+type RulesReadHookPayloads struct {
+	// The hook.
+	HookID HookID `cbor:"hookId"`
+}
+
 // RulesRecord is a record the World answers a read with.
 type RulesRecord struct {
 	// The World holds no such record.
 	None *RulesRecordNone `cbor:"-"`
+	// A run the World deleted under its retention and keeps the ID of, for
+	// a `run` read: a write to it is refused as one to a finished run.
+	// Otherwise as RulesRecord::None.
+	Swept *RulesRecordSwept `cbor:"-"`
 	// A run.
 	Run *RulesRecordRun `cbor:"-"`
 	// A slot of a run's log.
@@ -2717,6 +2762,9 @@ type RulesRecord struct {
 }
 
 type RulesRecordNone struct {
+}
+
+type RulesRecordSwept struct {
 }
 
 type RulesRecordRun struct {
@@ -2804,20 +2852,6 @@ type RulesRecordLockTick struct {
 	Tick LockTickRecord `cbor:"tick"`
 }
 
-// RulesStart is starts a rules machine for one World call.
-type RulesStart struct {
-	// The call to decide.
-	Call RulesCall `cbor:"call"`
-	// The World's clock when it takes the call.
-	Now Timestamp `cbor:"now"`
-	// What the World is configured with.
-	Limits RulesLimits `cbor:"limits"`
-	// The World's tag, which partitions its lock keys: lock calls record
-	// it, so a run's end reclaims them under it. `None` for an untagged
-	// World.
-	Tag *string `cbor:"tag,omitempty"`
-}
-
 // RulesWrite is a record write. Each replaces or deletes one record, except the purges.
 type RulesWrite struct {
 	// Creates or replaces a run. A created run takes the World's tag.
@@ -2863,6 +2897,10 @@ type RulesWrite struct {
 	// such as its stream chunks, snapshot and queued messages. Lock and
 	// rate limit keys are not the run's and stay.
 	DeleteRun *RulesWriteDeleteRun `cbor:"-"`
+	// Records the lock key a lock tick the session named serves, which
+	// a `lockTick` read answers, for the deployment whose calls it wakes.
+	// Written once per ID; a later write of the same ID changes nothing.
+	PutLockTick *RulesWritePutLockTick `cbor:"-"`
 }
 
 type RulesWritePutRun struct {
@@ -2976,6 +3014,17 @@ type RulesWriteDeleteRun struct {
 	RunID RunID `cbor:"runId"`
 }
 
+type RulesWritePutLockTick struct {
+	// The tick's ID.
+	ID string `cbor:"id"`
+	// The lock key.
+	Key string `cbor:"key"`
+	// The tag the key is partitioned by, empty for none.
+	Tag string `cbor:"tag"`
+	// The deployment the tick serves.
+	DeploymentID string `cbor:"deploymentId"`
+}
+
 // Run is the view of a run.
 type Run struct {
 	// The run's ID.
@@ -3079,6 +3128,14 @@ type RunExpireResult struct {
 	NextAt *Timestamp `cbor:"nextAt,omitempty"`
 	// Reports that the decision deletes the run's data (`purgeRun`).
 	Purged bool `cbor:"purged,omitempty"`
+}
+
+// RunExpiry is when `runs.expire` first has something to do for a run.
+type RunExpiry struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// When.
+	At Timestamp `cbor:"at"`
 }
 
 // RunFailedData is the data of a run_failed event.
@@ -3485,6 +3542,87 @@ type StepsListInput struct {
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
 
+// StoreAnswer is a Store's answer to a StoreRequest.
+type StoreAnswer struct {
+	// The records a read asked for, one per read in order;
+	// RulesRecord::None for a record the Store doesn't hold.
+	Records *StoreAnswerRecords `cbor:"-"`
+	// The commit committed.
+	Committed *StoreAnswerCommitted `cbor:"-"`
+	// The commit did not commit: a record the transaction read changed
+	// since, or a condition failed. The session decides the write again.
+	Conflict *StoreAnswerConflict `cbor:"-"`
+	// The Store failed; the transaction is rolled back.
+	Failed *StoreAnswerFailed `cbor:"-"`
+}
+
+type StoreAnswerRecords struct {
+	// The records.
+	Records []RulesRecord `cbor:"records"`
+}
+
+type StoreAnswerCommitted struct {
+}
+
+type StoreAnswerConflict struct {
+}
+
+type StoreAnswerFailed struct {
+	// The failure.
+	Error WorldError `cbor:"error"`
+}
+
+// StoreCommit is one write's commit: the events to append, then the record writes in
+// order, while every record the transaction read and every condition is
+// unchanged.
+type StoreCommit struct {
+	// What must still hold of records the transaction did not read, which
+	// the session decided from as it last wrote them.
+	Conditions []StoreCondition `cbor:"conditions,omitempty"`
+	// The events to append, in order, each with its event ID.
+	Events []Event `cbor:"events,omitempty"`
+	// When the write ends a run: when `runs.expire` first has something to
+	// do for it, computed as its `nextAt` is. A Store that schedules each
+	// run's expiry, such as with a queue, schedules the first then.
+	Expire *RunExpiry `cbor:"expire,omitempty"`
+	// When the write ends a run whose release it left to `runs.reclaim`:
+	// the run. The session reclaims it once the commit committed; a Store
+	// that recovers a release a stopped process left, such as by queueing
+	// a delivery that reclaims the run, records it with the commit.
+	Reclaim *RunID `cbor:"reclaim,omitempty"`
+	// The record writes, applied in order after the events.
+	Writes []RulesWrite `cbor:"writes,omitempty"`
+}
+
+// StoreCondition is a condition a commit holds on a record it did not read.
+type StoreCondition struct {
+	// The run's log is as the session last wrote it: its event count and
+	// in-band count are these. Every change to a run, its steps, waits,
+	// hooks and resumes appends to its log, so they all still hold.
+	Run *StoreConditionRun `cbor:"-"`
+}
+
+type StoreConditionRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// Its event count.
+	EventCount uint64 `cbor:"eventCount"`
+	// Its in-band count.
+	SeqInBand uint64 `cbor:"seqInBand"`
+}
+
+// StoreConfig is how a Store World is configured.
+type StoreConfig struct {
+	// The World's limits on what the rules decide.
+	Limits RulesLimits `cbor:"limits"`
+	// The Store checks a commit's StoreConditions, so a delivery may
+	// decide a write from records it holds instead of reading them again.
+	Conditions bool `cbor:"conditions,omitempty"`
+	// The World's tag, which partitions its lock keys and the runs it
+	// serves. `None` for an untagged World.
+	Tag *string `cbor:"tag,omitempty"`
+}
+
 // StreamChunk is a chunk of a stream.
 type StreamChunk struct {
 	// The chunk's index, from 0.
@@ -3796,6 +3934,12 @@ type WorldError struct {
 	// The specific error, such as `run_not_found`, `in_band_superseded`,
 	// `hook_conflict` or `step_not_startable`, which the core branches on.
 	Sentinel string `cbor:"sentinel,omitempty"`
+	// With `in_band_superseded`: the run's event count when the write was
+	// refused.
+	Seq *uint64 `cbor:"seq,omitempty"`
+	// With `in_band_superseded`: the run's in-band count when the write
+	// was refused.
+	SeqInBand *uint64 `cbor:"seqInBand,omitempty"`
 	// The step a step error names.
 	StepID *StepID `cbor:"stepId,omitempty"`
 }
@@ -3875,6 +4019,9 @@ var FieldKinds = map[string]map[string]string{
 	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
 	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
+	"CallNextCommit":                               {"commit": "object:StoreCommit"},
+	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
+	"CallStart":                                    {"now": "time", "store": "object:StoreConfig"},
 	"Capabilities":                                 {"atomicStartHook": "object:Active", "hookRetention": "object:Active"},
 	"ClientCallAnalyticsAttributesList":            {"input": "object:AnalyticsAttributesListInput"},
 	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventRef"},
@@ -3907,7 +4054,7 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                                 {"until": "time"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "registry": "object:Registry"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
@@ -3949,6 +4096,7 @@ var FieldKinds = map[string]map[string]string{
 	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
 	"NewEvent":                                     {"occurredAt": "time"},
 	"NextAwaitSteps":                               {"start": "array:object:StepInvocation", "until": "time"},
+	"NextCommit":                                   {"commit": "object:StoreCommit"},
 	"NextDone":                                     {"notifyParent": "object:ParentNotice"},
 	"NextEffects":                                  {"effects": "array:object:Effect"},
 	"NextWait":                                     {"until": "time"},
@@ -3968,8 +4116,6 @@ var FieldKinds = map[string]map[string]string{
 	"RulesCallRunsDeleteData":                      {"input": "object:RunsDeleteDataParams"},
 	"RulesCallRunsExpire":                          {"input": "object:RunsExpireParams"},
 	"RulesCallRunsReclaim":                         {"input": "object:RunsReclaimParams"},
-	"RulesDecision":                                {"error": "object:WorldError", "events": "array:object:Event", "expireAt": "time", "lockHandoffs": "array:object:LockHandoff"},
-	"RulesNextDone":                                {"decision": "object:RulesDecision"},
 	"RulesRecordDisposal":                          {"disposal": "object:HookDisposal"},
 	"RulesRecordEvent":                             {"event": "object:Event"},
 	"RulesRecordEvents":                            {"events": "array:object:Event"},
@@ -3986,7 +4132,6 @@ var FieldKinds = map[string]map[string]string{
 	"RulesRecordStep":                              {"step": "object:Step"},
 	"RulesRecordToken":                             {"owner": "object:TokenOwner"},
 	"RulesRecordWait":                              {"wait": "object:Wait"},
-	"RulesStart":                                   {"limits": "object:RulesLimits", "now": "time"},
 	"RulesWritePutDisposal":                        {"disposal": "object:HookDisposal"},
 	"RulesWritePutHook":                            {"hook": "object:Hook"},
 	"RulesWritePutLockCall":                        {"call": "object:LockCallRecord"},
@@ -4002,6 +4147,7 @@ var FieldKinds = map[string]map[string]string{
 	"RunCompletedData":                             {"output": "bytes"},
 	"RunCreatedData":                               {"input": "bytes", "startHook": "object:StartHook"},
 	"RunExpireResult":                              {"nextAt": "time"},
+	"RunExpiry":                                    {"at": "time"},
 	"RunFailedData":                                {"error": "bytes"},
 	"RunInfo":                                      {"startedAt": "time"},
 	"RunInput":                                     {"input": "bytes", "startHook": "object:StartHook"},
@@ -4021,6 +4167,9 @@ var FieldKinds = map[string]map[string]string{
 	"StepResultData":                               {"error": "bytes", "result": "bytes", "retryAfter": "time"},
 	"StepStartedData":                              {"input": "bytes"},
 	"StepsListInput":                               {"pagination": "object:Pagination"},
+	"StoreAnswerFailed":                            {"error": "object:WorldError"},
+	"StoreCommit":                                  {"events": "array:object:Event", "expire": "object:RunExpiry"},
+	"StoreConfig":                                  {"limits": "object:RulesLimits"},
 	"StreamChunk":                                  {"data": "bytes"},
 	"StreamChunksPage":                             {"data": "array:object:StreamChunk"},
 	"StreamsWriteMultiInput":                       {"chunks": "array:bytes"},
@@ -6483,6 +6632,236 @@ func (v *AttributeWriter) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("AttributeWriter", key)
+			return
+		}
+	}
+}
+
+func (u *CallNext) encodeCBOR(e *encoder) {
+	switch {
+	case u.Read != nil:
+		e.mapHeader(1 + u.Read.fieldCount())
+		e.text("type")
+		e.text("read")
+		u.Read.encodeFields(e)
+	case u.Commit != nil:
+		e.mapHeader(1 + u.Commit.fieldCount())
+		e.text("type")
+		e.text("commit")
+		u.Commit.encodeFields(e)
+	case u.Done != nil:
+		e.mapHeader(1 + u.Done.fieldCount())
+		e.text("type")
+		e.text("done")
+		u.Done.encodeFields(e)
+	default:
+		e.fail(errNoVariant("CallNext"))
+	}
+}
+
+func (u *CallNext) decodeCBOR(d *decoder) {
+	*u = CallNext{}
+	switch tag := d.tag("type"); tag {
+	case "read":
+		u.Read = new(CallNextRead)
+		u.Read.decodeCBOR(d)
+	case "commit":
+		u.Commit = new(CallNextCommit)
+		u.Commit.decodeCBOR(d)
+	case "done":
+		u.Done = new(CallNextDone)
+		u.Done.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("CallNext", tag))
+		}
+	}
+}
+
+func (v *CallNextRead) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CallNextRead) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CallNextRead) encodeFields(e *encoder) {
+	e.text("reads")
+	e.arrayHeader(len(v.Reads))
+	for i0 := range v.Reads {
+		v.Reads[i0].encodeCBOR(e)
+	}
+}
+
+func (v *CallNextRead) decodeCBOR(d *decoder) {
+	*v = CallNextRead{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "reads":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesRead, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesRead{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Reads = list0
+			} else {
+				v.Reads = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CallNextRead", key)
+			return
+		}
+	}
+}
+
+func (v *CallNextCommit) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CallNextCommit) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CallNextCommit) encodeFields(e *encoder) {
+	e.text("commit")
+	v.Commit.encodeCBOR(e)
+}
+
+func (v *CallNextCommit) decodeCBOR(d *decoder) {
+	*v = CallNextCommit{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "commit":
+			v.Commit.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CallNextCommit", key)
+			return
+		}
+	}
+}
+
+func (v *CallNextDone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CallNextDone) fieldCount() int {
+	n := 1
+	if len(v.LockHandoffs) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *CallNextDone) encodeFields(e *encoder) {
+	e.text("result")
+	v.Result.encodeCBOR(e)
+	if len(v.LockHandoffs) != 0 {
+		e.text("lockHandoffs")
+		e.arrayHeader(len(v.LockHandoffs))
+		for i0 := range v.LockHandoffs {
+			v.LockHandoffs[i0].encodeCBOR(e)
+		}
+	}
+}
+
+func (v *CallNextDone) decodeCBOR(d *decoder) {
+	*v = CallNextDone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "result":
+			v.Result.decodeCBOR(d)
+		case "lockHandoffs":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]LockHandoff, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, LockHandoff{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.LockHandoffs = list0
+			} else {
+				v.LockHandoffs = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CallNextDone", key)
+			return
+		}
+	}
+}
+
+func (v *CallStart) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CallStart) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *CallStart) encodeFields(e *encoder) {
+	e.text("protocolVersion")
+	e.uint(uint64(v.ProtocolVersion))
+	e.text("call")
+	v.Call.encodeCBOR(e)
+	e.text("now")
+	e.time(int64(v.Now))
+	e.text("store")
+	v.Store.encodeCBOR(e)
+}
+
+func (v *CallStart) decodeCBOR(d *decoder) {
+	*v = CallStart{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "protocolVersion":
+			v.ProtocolVersion = uint32(d.uint32())
+		case "call":
+			v.Call.decodeCBOR(d)
+		case "now":
+			v.Now = Timestamp(d.time())
+		case "store":
+			v.Store.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CallStart", key)
 			return
 		}
 	}
@@ -9774,6 +10153,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
+	if v.Store != nil {
+		n++
+	}
 	return n
 }
 
@@ -9808,6 +10190,14 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.MaxQueueDelayMs != nil {
 		e.text("maxQueueDelayMs")
 		e.int(int64((*v.MaxQueueDelayMs)))
+	}
+	if v.Store != nil {
+		e.text("store")
+		if v.Store == nil {
+			e.null()
+		} else {
+			v.Store.encodeCBOR(e)
+		}
 	}
 	e.text("registry")
 	v.Registry.encodeCBOR(e)
@@ -9869,6 +10259,14 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.MaxQueueDelayMs = p0
+			}
+		case "store":
+			if d.null() {
+				v.Store = nil
+			} else {
+				p0 := new(StoreConfig)
+				p0.decodeCBOR(d)
+				v.Store = p0
 			}
 		case "registry":
 			v.Registry.decodeCBOR(d)
@@ -12194,6 +12592,11 @@ func (u *HostInput) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("stepsCompleted")
 		u.StepsCompleted.encodeFields(e)
+	case u.Store != nil:
+		e.mapHeader(1 + u.Store.fieldCount())
+		e.text("type")
+		e.text("store")
+		u.Store.encodeFields(e)
 	case u.Woke != nil:
 		e.mapHeader(1 + u.Woke.fieldCount())
 		e.text("type")
@@ -12216,6 +12619,9 @@ func (u *HostInput) decodeCBOR(d *decoder) {
 	case "stepsCompleted":
 		u.StepsCompleted = new(HostInputStepsCompleted)
 		u.StepsCompleted.decodeCBOR(d)
+	case "store":
+		u.Store = new(HostInputStore)
+		u.Store.decodeCBOR(d)
 	case "woke":
 		u.Woke = new(HostInputWoke)
 		u.Woke.decodeCBOR(d)
@@ -12353,6 +12759,42 @@ func (v *HostInputStepsCompleted) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("HostInputStepsCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *HostInputStore) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HostInputStore) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *HostInputStore) encodeFields(e *encoder) {
+	e.text("answer")
+	v.Answer.encodeCBOR(e)
+}
+
+func (v *HostInputStore) decodeCBOR(d *decoder) {
+	*v = HostInputStore{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "answer":
+			v.Answer.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HostInputStore", key)
 			return
 		}
 	}
@@ -14635,6 +15077,16 @@ func (u *Next) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("effects")
 		u.Effects.encodeFields(e)
+	case u.Read != nil:
+		e.mapHeader(1 + u.Read.fieldCount())
+		e.text("type")
+		e.text("read")
+		u.Read.encodeFields(e)
+	case u.Commit != nil:
+		e.mapHeader(1 + u.Commit.fieldCount())
+		e.text("type")
+		e.text("commit")
+		u.Commit.encodeFields(e)
 	case u.Activate != nil:
 		e.mapHeader(1 + u.Activate.fieldCount())
 		e.text("type")
@@ -14666,6 +15118,12 @@ func (u *Next) decodeCBOR(d *decoder) {
 	case "effects":
 		u.Effects = new(NextEffects)
 		u.Effects.decodeCBOR(d)
+	case "read":
+		u.Read = new(NextRead)
+		u.Read.decodeCBOR(d)
+	case "commit":
+		u.Commit = new(NextCommit)
+		u.Commit.decodeCBOR(d)
 	case "activate":
 		u.Activate = new(Activation)
 		u.Activate.decodeCBOR(d)
@@ -14728,6 +15186,90 @@ func (v *NextEffects) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("NextEffects", key)
+			return
+		}
+	}
+}
+
+func (v *NextRead) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *NextRead) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *NextRead) encodeFields(e *encoder) {
+	e.text("reads")
+	e.arrayHeader(len(v.Reads))
+	for i0 := range v.Reads {
+		v.Reads[i0].encodeCBOR(e)
+	}
+}
+
+func (v *NextRead) decodeCBOR(d *decoder) {
+	*v = NextRead{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "reads":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesRead, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesRead{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Reads = list0
+			} else {
+				v.Reads = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("NextRead", key)
+			return
+		}
+	}
+}
+
+func (v *NextCommit) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *NextCommit) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *NextCommit) encodeFields(e *encoder) {
+	e.text("commit")
+	v.Commit.encodeCBOR(e)
+}
+
+func (v *NextCommit) decodeCBOR(d *decoder) {
+	*v = NextCommit{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "commit":
+			v.Commit.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("NextCommit", key)
 			return
 		}
 	}
@@ -16282,54 +16824,6 @@ func (u *ResultWorldResultOrWorldError) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *RulesAnswer) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesAnswer) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesAnswer) encodeFields(e *encoder) {
-	e.text("answers")
-	e.arrayHeader(len(v.Answers))
-	for i0 := range v.Answers {
-		v.Answers[i0].encodeCBOR(e)
-	}
-}
-
-func (v *RulesAnswer) decodeCBOR(d *decoder) {
-	*v = RulesAnswer{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "answers":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesRecord, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, RulesRecord{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Answers = list0
-			} else {
-				v.Answers = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesAnswer", key)
-			return
-		}
-	}
-}
-
 func (u *RulesCall) encodeCBOR(e *encoder) {
 	switch {
 	case u.EventsCreate != nil:
@@ -16611,169 +17105,6 @@ func (v *RulesCallRunsExpire) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *RulesDecision) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesDecision) fieldCount() int {
-	n := 0
-	if len(v.Events) != 0 {
-		n++
-	}
-	if len(v.Writes) != 0 {
-		n++
-	}
-	if v.Result != nil {
-		n++
-	}
-	if v.Error != nil {
-		n++
-	}
-	if v.ReclaimPending != nil {
-		n++
-	}
-	if len(v.LockHandoffs) != 0 {
-		n++
-	}
-	if v.ExpireAt != nil {
-		n++
-	}
-	return n
-}
-
-func (v *RulesDecision) encodeFields(e *encoder) {
-	if len(v.Events) != 0 {
-		e.text("events")
-		e.arrayHeader(len(v.Events))
-		for i0 := range v.Events {
-			v.Events[i0].encodeCBOR(e)
-		}
-	}
-	if len(v.Writes) != 0 {
-		e.text("writes")
-		e.arrayHeader(len(v.Writes))
-		for i0 := range v.Writes {
-			v.Writes[i0].encodeCBOR(e)
-		}
-	}
-	if v.Result != nil {
-		e.text("result")
-		if v.Result == nil {
-			e.null()
-		} else {
-			v.Result.encodeCBOR(e)
-		}
-	}
-	if v.Error != nil {
-		e.text("error")
-		if v.Error == nil {
-			e.null()
-		} else {
-			v.Error.encodeCBOR(e)
-		}
-	}
-	if v.ReclaimPending != nil {
-		e.text("reclaimPending")
-		e.text(string((*v.ReclaimPending)))
-	}
-	if len(v.LockHandoffs) != 0 {
-		e.text("lockHandoffs")
-		e.arrayHeader(len(v.LockHandoffs))
-		for i0 := range v.LockHandoffs {
-			v.LockHandoffs[i0].encodeCBOR(e)
-		}
-	}
-	if v.ExpireAt != nil {
-		e.text("expireAt")
-		e.time(int64((*v.ExpireAt)))
-	}
-}
-
-func (v *RulesDecision) decodeCBOR(d *decoder) {
-	*v = RulesDecision{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "events":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Event, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, Event{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Events = list0
-			} else {
-				v.Events = nil
-			}
-		case "writes":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesWrite, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, RulesWrite{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Writes = list0
-			} else {
-				v.Writes = nil
-			}
-		case "result":
-			if d.null() {
-				v.Result = nil
-			} else {
-				p0 := new(WorldResult)
-				p0.decodeCBOR(d)
-				v.Result = p0
-			}
-		case "error":
-			if d.null() {
-				v.Error = nil
-			} else {
-				p0 := new(WorldError)
-				p0.decodeCBOR(d)
-				v.Error = p0
-			}
-		case "reclaimPending":
-			if d.null() {
-				v.ReclaimPending = nil
-			} else {
-				p0 := new(RunID)
-				(*p0) = RunID(d.text())
-				v.ReclaimPending = p0
-			}
-		case "lockHandoffs":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]LockHandoff, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, LockHandoff{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.LockHandoffs = list0
-			} else {
-				v.LockHandoffs = nil
-			}
-		case "expireAt":
-			if d.null() {
-				v.ExpireAt = nil
-			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.time())
-				v.ExpireAt = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesDecision", key)
-			return
-		}
-	}
-}
-
 func (v *RulesLimits) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -16889,123 +17220,6 @@ func (v *RulesLimits) decodeCBOR(d *decoder) {
 	}
 }
 
-func (u *RulesNext) encodeCBOR(e *encoder) {
-	switch {
-	case u.Read != nil:
-		e.mapHeader(1 + u.Read.fieldCount())
-		e.text("type")
-		e.text("read")
-		u.Read.encodeFields(e)
-	case u.Done != nil:
-		e.mapHeader(1 + u.Done.fieldCount())
-		e.text("type")
-		e.text("done")
-		u.Done.encodeFields(e)
-	default:
-		e.fail(errNoVariant("RulesNext"))
-	}
-}
-
-func (u *RulesNext) decodeCBOR(d *decoder) {
-	*u = RulesNext{}
-	switch tag := d.tag("type"); tag {
-	case "read":
-		u.Read = new(RulesNextRead)
-		u.Read.decodeCBOR(d)
-	case "done":
-		u.Done = new(RulesNextDone)
-		u.Done.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("RulesNext", tag))
-		}
-	}
-}
-
-func (v *RulesNextRead) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesNextRead) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesNextRead) encodeFields(e *encoder) {
-	e.text("reads")
-	e.arrayHeader(len(v.Reads))
-	for i0 := range v.Reads {
-		v.Reads[i0].encodeCBOR(e)
-	}
-}
-
-func (v *RulesNextRead) decodeCBOR(d *decoder) {
-	*v = RulesNextRead{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "reads":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesRead, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, RulesRead{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Reads = list0
-			} else {
-				v.Reads = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesNextRead", key)
-			return
-		}
-	}
-}
-
-func (v *RulesNextDone) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesNextDone) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *RulesNextDone) encodeFields(e *encoder) {
-	e.text("decision")
-	v.Decision.encodeCBOR(e)
-}
-
-func (v *RulesNextDone) decodeCBOR(d *decoder) {
-	*v = RulesNextDone{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "decision":
-			v.Decision.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesNextDone", key)
-			return
-		}
-	}
-}
-
 func (u *RulesRead) encodeCBOR(e *encoder) {
 	switch {
 	case u.Run != nil:
@@ -17108,6 +17322,21 @@ func (u *RulesRead) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("lockTick")
 		u.LockTick.encodeFields(e)
+	case u.RunPayloads != nil:
+		e.mapHeader(1 + u.RunPayloads.fieldCount())
+		e.text("type")
+		e.text("runPayloads")
+		u.RunPayloads.encodeFields(e)
+	case u.StepPayloads != nil:
+		e.mapHeader(1 + u.StepPayloads.fieldCount())
+		e.text("type")
+		e.text("stepPayloads")
+		u.StepPayloads.encodeFields(e)
+	case u.HookPayloads != nil:
+		e.mapHeader(1 + u.HookPayloads.fieldCount())
+		e.text("type")
+		e.text("hookPayloads")
+		u.HookPayloads.encodeFields(e)
 	default:
 		e.fail(errNoVariant("RulesRead"))
 	}
@@ -17176,6 +17405,15 @@ func (u *RulesRead) decodeCBOR(d *decoder) {
 	case "lockTick":
 		u.LockTick = new(RulesReadLockTick)
 		u.LockTick.decodeCBOR(d)
+	case "runPayloads":
+		u.RunPayloads = new(RulesReadRunPayloads)
+		u.RunPayloads.decodeCBOR(d)
+	case "stepPayloads":
+		u.StepPayloads = new(RulesReadStepPayloads)
+		u.StepPayloads.decodeCBOR(d)
+	case "hookPayloads":
+		u.HookPayloads = new(RulesReadHookPayloads)
+		u.HookPayloads.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("RulesRead", tag))
@@ -17951,6 +18189,118 @@ func (v *RulesReadLockTick) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *RulesReadRunPayloads) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadRunPayloads) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadRunPayloads) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *RulesReadRunPayloads) decodeCBOR(d *decoder) {
+	*v = RulesReadRunPayloads{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadRunPayloads", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadStepPayloads) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadStepPayloads) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RulesReadStepPayloads) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("stepId")
+	e.text(string(v.StepID))
+}
+
+func (v *RulesReadStepPayloads) decodeCBOR(d *decoder) {
+	*v = RulesReadStepPayloads{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "stepId":
+			v.StepID = StepID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadStepPayloads", key)
+			return
+		}
+	}
+}
+
+func (v *RulesReadHookPayloads) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesReadHookPayloads) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *RulesReadHookPayloads) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+}
+
+func (v *RulesReadHookPayloads) decodeCBOR(d *decoder) {
+	*v = RulesReadHookPayloads{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesReadHookPayloads", key)
+			return
+		}
+	}
+}
+
 func (u *RulesRecord) encodeCBOR(e *encoder) {
 	switch {
 	case u.None != nil:
@@ -17958,6 +18308,11 @@ func (u *RulesRecord) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("none")
 		u.None.encodeFields(e)
+	case u.Swept != nil:
+		e.mapHeader(1 + u.Swept.fieldCount())
+		e.text("type")
+		e.text("swept")
+		u.Swept.encodeFields(e)
 	case u.Run != nil:
 		e.mapHeader(1 + u.Run.fieldCount())
 		e.text("type")
@@ -18054,6 +18409,9 @@ func (u *RulesRecord) decodeCBOR(d *decoder) {
 	case "none":
 		u.None = new(RulesRecordNone)
 		u.None.decodeCBOR(d)
+	case "swept":
+		u.Swept = new(RulesRecordSwept)
+		u.Swept.decodeCBOR(d)
 	case "run":
 		u.Run = new(RulesRecordRun)
 		u.Run.decodeCBOR(d)
@@ -18139,6 +18497,38 @@ func (v *RulesRecordNone) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("RulesRecordNone", key)
+			return
+		}
+	}
+}
+
+func (v *RulesRecordSwept) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesRecordSwept) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *RulesRecordSwept) encodeFields(e *encoder) {
+}
+
+func (v *RulesRecordSwept) decodeCBOR(d *decoder) {
+	*v = RulesRecordSwept{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesRecordSwept", key)
 			return
 		}
 	}
@@ -18792,65 +19182,6 @@ func (v *RulesRecordLockTick) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *RulesStart) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *RulesStart) fieldCount() int {
-	n := 3
-	if v.Tag != nil {
-		n++
-	}
-	return n
-}
-
-func (v *RulesStart) encodeFields(e *encoder) {
-	e.text("call")
-	v.Call.encodeCBOR(e)
-	e.text("now")
-	e.time(int64(v.Now))
-	e.text("limits")
-	v.Limits.encodeCBOR(e)
-	if v.Tag != nil {
-		e.text("tag")
-		e.text((*v.Tag))
-	}
-}
-
-func (v *RulesStart) decodeCBOR(d *decoder) {
-	*v = RulesStart{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "call":
-			v.Call.decodeCBOR(d)
-		case "now":
-			v.Now = Timestamp(d.time())
-		case "limits":
-			v.Limits.decodeCBOR(d)
-		case "tag":
-			if d.null() {
-				v.Tag = nil
-			} else {
-				p0 := new(string)
-				(*p0) = d.text()
-				v.Tag = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("RulesStart", key)
-			return
-		}
-	}
-}
-
 func (u *RulesWrite) encodeCBOR(e *encoder) {
 	switch {
 	case u.PutRun != nil:
@@ -18938,6 +19269,11 @@ func (u *RulesWrite) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("deleteRun")
 		u.DeleteRun.encodeFields(e)
+	case u.PutLockTick != nil:
+		e.mapHeader(1 + u.PutLockTick.fieldCount())
+		e.text("type")
+		e.text("putLockTick")
+		u.PutLockTick.encodeFields(e)
 	default:
 		e.fail(errNoVariant("RulesWrite"))
 	}
@@ -18997,6 +19333,9 @@ func (u *RulesWrite) decodeCBOR(d *decoder) {
 	case "deleteRun":
 		u.DeleteRun = new(RulesWriteDeleteRun)
 		u.DeleteRun.decodeCBOR(d)
+	case "putLockTick":
+		u.PutLockTick = new(RulesWritePutLockTick)
+		u.PutLockTick.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("RulesWrite", tag))
@@ -19669,6 +20008,54 @@ func (v *RulesWriteDeleteRun) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *RulesWritePutLockTick) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RulesWritePutLockTick) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *RulesWritePutLockTick) encodeFields(e *encoder) {
+	e.text("id")
+	e.text(v.ID)
+	e.text("key")
+	e.text(v.Key)
+	e.text("tag")
+	e.text(v.Tag)
+	e.text("deploymentId")
+	e.text(v.DeploymentID)
+}
+
+func (v *RulesWritePutLockTick) decodeCBOR(d *decoder) {
+	*v = RulesWritePutLockTick{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = d.text()
+		case "key":
+			v.Key = d.text()
+		case "tag":
+			v.Tag = d.text()
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RulesWritePutLockTick", key)
+			return
+		}
+	}
+}
+
 func (v *Run) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -20191,6 +20578,46 @@ func (v *RunExpireResult) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("RunExpireResult", key)
+			return
+		}
+	}
+}
+
+func (v *RunExpiry) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunExpiry) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *RunExpiry) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("at")
+	e.time(int64(v.At))
+}
+
+func (v *RunExpiry) decodeCBOR(d *decoder) {
+	*v = RunExpiry{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "at":
+			v.At = Timestamp(d.time())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunExpiry", key)
 			return
 		}
 	}
@@ -22190,6 +22617,461 @@ func (v *StepsListInput) decodeCBOR(d *decoder) {
 	}
 }
 
+func (u *StoreAnswer) encodeCBOR(e *encoder) {
+	switch {
+	case u.Records != nil:
+		e.mapHeader(1 + u.Records.fieldCount())
+		e.text("type")
+		e.text("records")
+		u.Records.encodeFields(e)
+	case u.Committed != nil:
+		e.mapHeader(1 + u.Committed.fieldCount())
+		e.text("type")
+		e.text("committed")
+		u.Committed.encodeFields(e)
+	case u.Conflict != nil:
+		e.mapHeader(1 + u.Conflict.fieldCount())
+		e.text("type")
+		e.text("conflict")
+		u.Conflict.encodeFields(e)
+	case u.Failed != nil:
+		e.mapHeader(1 + u.Failed.fieldCount())
+		e.text("type")
+		e.text("failed")
+		u.Failed.encodeFields(e)
+	default:
+		e.fail(errNoVariant("StoreAnswer"))
+	}
+}
+
+func (u *StoreAnswer) decodeCBOR(d *decoder) {
+	*u = StoreAnswer{}
+	switch tag := d.tag("type"); tag {
+	case "records":
+		u.Records = new(StoreAnswerRecords)
+		u.Records.decodeCBOR(d)
+	case "committed":
+		u.Committed = new(StoreAnswerCommitted)
+		u.Committed.decodeCBOR(d)
+	case "conflict":
+		u.Conflict = new(StoreAnswerConflict)
+		u.Conflict.decodeCBOR(d)
+	case "failed":
+		u.Failed = new(StoreAnswerFailed)
+		u.Failed.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("StoreAnswer", tag))
+		}
+	}
+}
+
+func (v *StoreAnswerRecords) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StoreAnswerRecords) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *StoreAnswerRecords) encodeFields(e *encoder) {
+	e.text("records")
+	e.arrayHeader(len(v.Records))
+	for i0 := range v.Records {
+		v.Records[i0].encodeCBOR(e)
+	}
+}
+
+func (v *StoreAnswerRecords) decodeCBOR(d *decoder) {
+	*v = StoreAnswerRecords{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "records":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesRecord, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesRecord{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Records = list0
+			} else {
+				v.Records = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StoreAnswerRecords", key)
+			return
+		}
+	}
+}
+
+func (v *StoreAnswerCommitted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StoreAnswerCommitted) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *StoreAnswerCommitted) encodeFields(e *encoder) {
+}
+
+func (v *StoreAnswerCommitted) decodeCBOR(d *decoder) {
+	*v = StoreAnswerCommitted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StoreAnswerCommitted", key)
+			return
+		}
+	}
+}
+
+func (v *StoreAnswerConflict) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StoreAnswerConflict) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *StoreAnswerConflict) encodeFields(e *encoder) {
+}
+
+func (v *StoreAnswerConflict) decodeCBOR(d *decoder) {
+	*v = StoreAnswerConflict{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StoreAnswerConflict", key)
+			return
+		}
+	}
+}
+
+func (v *StoreAnswerFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StoreAnswerFailed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *StoreAnswerFailed) encodeFields(e *encoder) {
+	e.text("error")
+	v.Error.encodeCBOR(e)
+}
+
+func (v *StoreAnswerFailed) decodeCBOR(d *decoder) {
+	*v = StoreAnswerFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StoreAnswerFailed", key)
+			return
+		}
+	}
+}
+
+func (v *StoreCommit) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StoreCommit) fieldCount() int {
+	n := 0
+	if len(v.Events) != 0 {
+		n++
+	}
+	if len(v.Writes) != 0 {
+		n++
+	}
+	if len(v.Conditions) != 0 {
+		n++
+	}
+	if v.Expire != nil {
+		n++
+	}
+	if v.Reclaim != nil {
+		n++
+	}
+	return n
+}
+
+func (v *StoreCommit) encodeFields(e *encoder) {
+	if len(v.Events) != 0 {
+		e.text("events")
+		e.arrayHeader(len(v.Events))
+		for i0 := range v.Events {
+			v.Events[i0].encodeCBOR(e)
+		}
+	}
+	if len(v.Writes) != 0 {
+		e.text("writes")
+		e.arrayHeader(len(v.Writes))
+		for i0 := range v.Writes {
+			v.Writes[i0].encodeCBOR(e)
+		}
+	}
+	if len(v.Conditions) != 0 {
+		e.text("conditions")
+		e.arrayHeader(len(v.Conditions))
+		for i0 := range v.Conditions {
+			v.Conditions[i0].encodeCBOR(e)
+		}
+	}
+	if v.Expire != nil {
+		e.text("expire")
+		if v.Expire == nil {
+			e.null()
+		} else {
+			v.Expire.encodeCBOR(e)
+		}
+	}
+	if v.Reclaim != nil {
+		e.text("reclaim")
+		e.text(string((*v.Reclaim)))
+	}
+}
+
+func (v *StoreCommit) decodeCBOR(d *decoder) {
+	*v = StoreCommit{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		case "writes":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesWrite, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesWrite{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Writes = list0
+			} else {
+				v.Writes = nil
+			}
+		case "conditions":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]StoreCondition, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, StoreCondition{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Conditions = list0
+			} else {
+				v.Conditions = nil
+			}
+		case "expire":
+			if d.null() {
+				v.Expire = nil
+			} else {
+				p0 := new(RunExpiry)
+				p0.decodeCBOR(d)
+				v.Expire = p0
+			}
+		case "reclaim":
+			if d.null() {
+				v.Reclaim = nil
+			} else {
+				p0 := new(RunID)
+				(*p0) = RunID(d.text())
+				v.Reclaim = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StoreCommit", key)
+			return
+		}
+	}
+}
+
+func (u *StoreCondition) encodeCBOR(e *encoder) {
+	switch {
+	case u.Run != nil:
+		e.mapHeader(1 + u.Run.fieldCount())
+		e.text("type")
+		e.text("run")
+		u.Run.encodeFields(e)
+	default:
+		e.fail(errNoVariant("StoreCondition"))
+	}
+}
+
+func (u *StoreCondition) decodeCBOR(d *decoder) {
+	*u = StoreCondition{}
+	switch tag := d.tag("type"); tag {
+	case "run":
+		u.Run = new(StoreConditionRun)
+		u.Run.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("StoreCondition", tag))
+		}
+	}
+}
+
+func (v *StoreConditionRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StoreConditionRun) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *StoreConditionRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("eventCount")
+	e.uint(uint64(v.EventCount))
+	e.text("seqInBand")
+	e.uint(uint64(v.SeqInBand))
+}
+
+func (v *StoreConditionRun) decodeCBOR(d *decoder) {
+	*v = StoreConditionRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "eventCount":
+			v.EventCount = uint64(d.uint64())
+		case "seqInBand":
+			v.SeqInBand = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StoreConditionRun", key)
+			return
+		}
+	}
+}
+
+func (v *StoreConfig) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *StoreConfig) fieldCount() int {
+	n := 1
+	if v.Tag != nil {
+		n++
+	}
+	if v.Conditions {
+		n++
+	}
+	return n
+}
+
+func (v *StoreConfig) encodeFields(e *encoder) {
+	if v.Tag != nil {
+		e.text("tag")
+		e.text((*v.Tag))
+	}
+	e.text("limits")
+	v.Limits.encodeCBOR(e)
+	if v.Conditions {
+		e.text("conditions")
+		e.bool(bool(v.Conditions))
+	}
+}
+
+func (v *StoreConfig) decodeCBOR(d *decoder) {
+	*v = StoreConfig{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "tag":
+			if d.null() {
+				v.Tag = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Tag = p0
+			}
+		case "limits":
+			v.Limits.decodeCBOR(d)
+		case "conditions":
+			v.Conditions = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("StoreConfig", key)
+			return
+		}
+	}
+}
+
 func (v *StreamChunk) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -23804,6 +24686,12 @@ func (v *WorldError) fieldCount() int {
 	if len(v.LockHandoffs) != 0 {
 		n++
 	}
+	if v.Seq != nil {
+		n++
+	}
+	if v.SeqInBand != nil {
+		n++
+	}
 	return n
 }
 
@@ -23850,6 +24738,14 @@ func (v *WorldError) encodeFields(e *encoder) {
 		for i0 := range v.LockHandoffs {
 			v.LockHandoffs[i0].encodeCBOR(e)
 		}
+	}
+	if v.Seq != nil {
+		e.text("seq")
+		e.uint(uint64((*v.Seq)))
+	}
+	if v.SeqInBand != nil {
+		e.text("seqInBand")
+		e.uint(uint64((*v.SeqInBand)))
 	}
 }
 
@@ -23926,6 +24822,22 @@ func (v *WorldError) decodeCBOR(d *decoder) {
 				v.LockHandoffs = list0
 			} else {
 				v.LockHandoffs = nil
+			}
+		case "seq":
+			if d.null() {
+				v.Seq = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Seq = p0
+			}
+		case "seqInBand":
+			if d.null() {
+				v.SeqInBand = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.SeqInBand = p0
 			}
 		default:
 			d.skip()
@@ -24371,6 +25283,46 @@ func encodeGenerated(e *encoder, value any) bool {
 	case AttributeWriter:
 		v.encodeCBOR(e)
 	case *AttributeWriter:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CallNext:
+		v.encodeCBOR(e)
+	case *CallNext:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CallNextCommit:
+		v.encodeCBOR(e)
+	case *CallNextCommit:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CallNextDone:
+		v.encodeCBOR(e)
+	case *CallNextDone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CallNextRead:
+		v.encodeCBOR(e)
+	case *CallNextRead:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CallStart:
+		v.encodeCBOR(e)
+	case *CallStart:
 		if v == nil {
 			e.null()
 		} else {
@@ -25132,6 +26084,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case HostInputStore:
+		v.encodeCBOR(e)
+	case *HostInputStore:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case HostInputWoke:
 		v.encodeCBOR(e)
 	case *HostInputWoke:
@@ -25438,6 +26398,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case NextCommit:
+		v.encodeCBOR(e)
+	case *NextCommit:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case NextDone:
 		v.encodeCBOR(e)
 	case *NextDone:
@@ -25449,6 +26417,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case NextEffects:
 		v.encodeCBOR(e)
 	case *NextEffects:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case NextRead:
+		v.encodeCBOR(e)
+	case *NextRead:
 		if v == nil {
 			e.null()
 		} else {
@@ -25626,14 +26602,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case RulesAnswer:
-		v.encodeCBOR(e)
-	case *RulesAnswer:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case RulesCall:
 		v.encodeCBOR(e)
 	case *RulesCall:
@@ -25690,41 +26658,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case RulesDecision:
-		v.encodeCBOR(e)
-	case *RulesDecision:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case RulesLimits:
 		v.encodeCBOR(e)
 	case *RulesLimits:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesNext:
-		v.encodeCBOR(e)
-	case *RulesNext:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesNextDone:
-		v.encodeCBOR(e)
-	case *RulesNextDone:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesNextRead:
-		v.encodeCBOR(e)
-	case *RulesNextRead:
 		if v == nil {
 			e.null()
 		} else {
@@ -25781,6 +26717,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case RulesReadHook:
 		v.encodeCBOR(e)
 	case *RulesReadHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadHookPayloads:
+		v.encodeCBOR(e)
+	case *RulesReadHookPayloads:
 		if v == nil {
 			e.null()
 		} else {
@@ -25866,6 +26810,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case RulesReadRunPayloads:
+		v.encodeCBOR(e)
+	case *RulesReadRunPayloads:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case RulesReadStartHookRejection:
 		v.encodeCBOR(e)
 	case *RulesReadStartHookRejection:
@@ -25877,6 +26829,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case RulesReadStep:
 		v.encodeCBOR(e)
 	case *RulesReadStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesReadStepPayloads:
+		v.encodeCBOR(e)
+	case *RulesReadStepPayloads:
 		if v == nil {
 			e.null()
 		} else {
@@ -26034,6 +26994,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case RulesRecordSwept:
+		v.encodeCBOR(e)
+	case *RulesRecordSwept:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case RulesRecordToken:
 		v.encodeCBOR(e)
 	case *RulesRecordToken:
@@ -26045,14 +27013,6 @@ func encodeGenerated(e *encoder, value any) bool {
 	case RulesRecordWait:
 		v.encodeCBOR(e)
 	case *RulesRecordWait:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case RulesStart:
-		v.encodeCBOR(e)
-	case *RulesStart:
 		if v == nil {
 			e.null()
 		} else {
@@ -26141,6 +27101,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case RulesWritePutLockKey:
 		v.encodeCBOR(e)
 	case *RulesWritePutLockKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RulesWritePutLockTick:
+		v.encodeCBOR(e)
+	case *RulesWritePutLockTick:
 		if v == nil {
 			e.null()
 		} else {
@@ -26245,6 +27213,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case RunExpireResult:
 		v.encodeCBOR(e)
 	case *RunExpireResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case RunExpiry:
+		v.encodeCBOR(e)
+	case *RunExpiry:
 		if v == nil {
 			e.null()
 		} else {
@@ -26501,6 +27477,78 @@ func encodeGenerated(e *encoder, value any) bool {
 	case StepsListInput:
 		v.encodeCBOR(e)
 	case *StepsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreAnswer:
+		v.encodeCBOR(e)
+	case *StoreAnswer:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreAnswerCommitted:
+		v.encodeCBOR(e)
+	case *StoreAnswerCommitted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreAnswerConflict:
+		v.encodeCBOR(e)
+	case *StoreAnswerConflict:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreAnswerFailed:
+		v.encodeCBOR(e)
+	case *StoreAnswerFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreAnswerRecords:
+		v.encodeCBOR(e)
+	case *StoreAnswerRecords:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreCommit:
+		v.encodeCBOR(e)
+	case *StoreCommit:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreCondition:
+		v.encodeCBOR(e)
+	case *StoreCondition:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreConditionRun:
+		v.encodeCBOR(e)
+	case *StoreConditionRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case StoreConfig:
+		v.encodeCBOR(e)
+	case *StoreConfig:
 		if v == nil {
 			e.null()
 		} else {
@@ -26822,6 +27870,16 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *AttributeWriter:
 		v.decodeCBOR(d)
+	case *CallNext:
+		v.decodeCBOR(d)
+	case *CallNextCommit:
+		v.decodeCBOR(d)
+	case *CallNextDone:
+		v.decodeCBOR(d)
+	case *CallNextRead:
+		v.decodeCBOR(d)
+	case *CallStart:
+		v.decodeCBOR(d)
 	case *Capabilities:
 		v.decodeCBOR(d)
 	case *ClientCall:
@@ -27020,6 +28078,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *HostInputStepsCompleted:
 		v.decodeCBOR(d)
+	case *HostInputStore:
+		v.decodeCBOR(d)
 	case *HostInputWoke:
 		v.decodeCBOR(d)
 	case *HostInputYield:
@@ -27104,9 +28164,13 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *NextAwaitSteps:
 		v.decodeCBOR(d)
+	case *NextCommit:
+		v.decodeCBOR(d)
 	case *NextDone:
 		v.decodeCBOR(d)
 	case *NextEffects:
+		v.decodeCBOR(d)
+	case *NextRead:
 		v.decodeCBOR(d)
 	case *NextWait:
 		v.decodeCBOR(d)
@@ -27156,8 +28220,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *ResultWorldResultOrWorldError:
 		v.decodeCBOR(d)
-	case *RulesAnswer:
-		v.decodeCBOR(d)
 	case *RulesCall:
 		v.decodeCBOR(d)
 	case *RulesCallEventsCreate:
@@ -27172,15 +28234,7 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RulesCallRunsReclaim:
 		v.decodeCBOR(d)
-	case *RulesDecision:
-		v.decodeCBOR(d)
 	case *RulesLimits:
-		v.decodeCBOR(d)
-	case *RulesNext:
-		v.decodeCBOR(d)
-	case *RulesNextDone:
-		v.decodeCBOR(d)
-	case *RulesNextRead:
 		v.decodeCBOR(d)
 	case *RulesRead:
 		v.decodeCBOR(d)
@@ -27195,6 +28249,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *RulesReadFindEvent:
 		v.decodeCBOR(d)
 	case *RulesReadHook:
+		v.decodeCBOR(d)
+	case *RulesReadHookPayloads:
 		v.decodeCBOR(d)
 	case *RulesReadLastSlot:
 		v.decodeCBOR(d)
@@ -27216,9 +28272,13 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RulesReadRunLockCalls:
 		v.decodeCBOR(d)
+	case *RulesReadRunPayloads:
+		v.decodeCBOR(d)
 	case *RulesReadStartHookRejection:
 		v.decodeCBOR(d)
 	case *RulesReadStep:
+		v.decodeCBOR(d)
+	case *RulesReadStepPayloads:
 		v.decodeCBOR(d)
 	case *RulesReadToken:
 		v.decodeCBOR(d)
@@ -27258,11 +28318,11 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RulesRecordStep:
 		v.decodeCBOR(d)
+	case *RulesRecordSwept:
+		v.decodeCBOR(d)
 	case *RulesRecordToken:
 		v.decodeCBOR(d)
 	case *RulesRecordWait:
-		v.decodeCBOR(d)
-	case *RulesStart:
 		v.decodeCBOR(d)
 	case *RulesWrite:
 		v.decodeCBOR(d)
@@ -27285,6 +28345,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *RulesWritePutLockCall:
 		v.decodeCBOR(d)
 	case *RulesWritePutLockKey:
+		v.decodeCBOR(d)
+	case *RulesWritePutLockTick:
 		v.decodeCBOR(d)
 	case *RulesWritePutRateKey:
 		v.decodeCBOR(d)
@@ -27311,6 +28373,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *RunDispatchContext:
 		v.decodeCBOR(d)
 	case *RunExpireResult:
+		v.decodeCBOR(d)
+	case *RunExpiry:
 		v.decodeCBOR(d)
 	case *RunFailedData:
 		v.decodeCBOR(d)
@@ -27381,6 +28445,24 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *StepsGetInput:
 		v.decodeCBOR(d)
 	case *StepsListInput:
+		v.decodeCBOR(d)
+	case *StoreAnswer:
+		v.decodeCBOR(d)
+	case *StoreAnswerCommitted:
+		v.decodeCBOR(d)
+	case *StoreAnswerConflict:
+		v.decodeCBOR(d)
+	case *StoreAnswerFailed:
+		v.decodeCBOR(d)
+	case *StoreAnswerRecords:
+		v.decodeCBOR(d)
+	case *StoreCommit:
+		v.decodeCBOR(d)
+	case *StoreCondition:
+		v.decodeCBOR(d)
+	case *StoreConditionRun:
+		v.decodeCBOR(d)
+	case *StoreConfig:
 		v.decodeCBOR(d)
 	case *StreamChunk:
 		v.decodeCBOR(d)
@@ -27789,6 +28871,66 @@ func (v AttributeWriter) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *AttributeWriter) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CallNext) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CallNext) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CallNextRead) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CallNextRead) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CallNextCommit) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CallNextCommit) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CallNextDone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CallNextDone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CallStart) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CallStart) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -28921,6 +30063,18 @@ func (v *HostInputStepsCompleted) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HostInputStore) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HostInputStore) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v HostInputWoke) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -29353,6 +30507,30 @@ func (v *NextEffects) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v NextRead) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *NextRead) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v NextCommit) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *NextCommit) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v NextAwaitSteps) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -29629,18 +30807,6 @@ func (v *ResultWorldResultOrWorldError) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesAnswer) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesAnswer) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v RulesCall) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -29725,18 +30891,6 @@ func (v *RulesCallRunsExpire) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesDecision) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesDecision) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v RulesLimits) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -29745,42 +30899,6 @@ func (v RulesLimits) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *RulesLimits) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesNext) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesNext) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesNextRead) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesNextRead) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesNextDone) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesNextDone) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -30037,6 +31155,42 @@ func (v *RulesReadLockTick) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadRunPayloads) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadRunPayloads) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadStepPayloads) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadStepPayloads) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesReadHookPayloads) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesReadHookPayloads) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v RulesRecord) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -30057,6 +31211,18 @@ func (v RulesRecordNone) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *RulesRecordNone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesRecordSwept) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesRecordSwept) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -30261,18 +31427,6 @@ func (v RulesRecordLockTick) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *RulesRecordLockTick) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v RulesStart) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *RulesStart) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -30493,6 +31647,18 @@ func (v *RulesWriteDeleteRun) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RulesWritePutLockTick) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RulesWritePutLockTick) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Run) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -30561,6 +31727,18 @@ func (v RunExpireResult) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *RunExpireResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunExpiry) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunExpiry) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -30937,6 +32115,114 @@ func (v *StepsListInput) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreAnswer) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreAnswer) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreAnswerRecords) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreAnswerRecords) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreAnswerCommitted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreAnswerCommitted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreAnswerConflict) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreAnswerConflict) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreAnswerFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreAnswerFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreCommit) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreCommit) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreCondition) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreCondition) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreConditionRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreConditionRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v StoreConfig) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *StoreConfig) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v StreamChunk) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -31294,2386 +32580,4 @@ func (v WorldResult) MarshalCBOR() ([]byte, error) {
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *WorldResult) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
-}
-
-func (v *Activation) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Jobs {
-		{
-			ok, err := v.Jobs[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *ClientResult) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Runs != nil {
-		ok, err := v.Runs.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Step != nil {
-		ok, err := v.Step.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Steps != nil {
-		ok, err := v.Steps.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.CorrelatedEvents != nil {
-		ok, err := v.CorrelatedEvents.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Hook != nil {
-		ok, err := v.Hook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Hooks != nil {
-		ok, err := v.Hooks.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.StreamChunks != nil {
-		ok, err := v.StreamChunks.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *Command) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.ScheduleStep != nil {
-		ok, err := v.ScheduleStep.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.CreateHook != nil {
-		ok, err := v.CreateHook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *CommandScheduleStep) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	if replaced, ok, err := change(v.InputError); err != nil {
-		return false, err
-	} else if ok {
-		v.InputError, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *CommandCreateHook) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Metadata); err != nil {
-		return false, err
-	} else if ok {
-		v.Metadata, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *CommandReply) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Call != nil {
-		ok, err := v.Call.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *CommandReplyCall) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Call.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *DeliveryStart) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := walkAny(v.Message, change); err != nil {
-		return false, err
-	} else if ok {
-		v.Message, changed = replaced, true
-	}
-	if replaced, ok, err := change(v.Entropy); err != nil {
-		return false, err
-	} else if ok {
-		v.Entropy, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *Effect) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Call.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *EffectCompletion) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Result.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *Event) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := walkRaw(v.Data, change); err != nil {
-		return false, err
-	} else if ok {
-		v.Data, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *EventBatchResult) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Results {
-		{
-			ok, err := v.Results[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	for i0 := range v.Events {
-		{
-			ok, err := v.Events[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *EventList) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Data {
-		{
-			ok, err := v.Data[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *EventResult) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Event != nil {
-		ok, err := v.Event.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	for i0 := range v.Events {
-		{
-			ok, err := v.Events[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	if v.Run != nil {
-		ok, err := v.Run.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Step != nil {
-		ok, err := v.Step.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Hook != nil {
-		ok, err := v.Hook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *EventsCreateBatchInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Events {
-		{
-			ok, err := v.Events[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *EventsCreateInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Event.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *EventsPage) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Data {
-		{
-			ok, err := v.Data[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *Hook) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Metadata); err != nil {
-		return false, err
-	} else if ok {
-		v.Metadata, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *HookCreatedData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Metadata); err != nil {
-		return false, err
-	} else if ok {
-		v.Metadata, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *HookList) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Data {
-		{
-			ok, err := v.Data[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *HookReceivedData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Payload); err != nil {
-		return false, err
-	} else if ok {
-		v.Payload, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *HookResumeInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Payload); err != nil {
-		return false, err
-	} else if ok {
-		v.Payload, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *HostInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.EffectsCompleted != nil {
-		ok, err := v.EffectsCompleted.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Yield != nil {
-		ok, err := v.Yield.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.StepsCompleted != nil {
-		ok, err := v.StepsCompleted.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *HostInputEffectsCompleted) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Completed {
-		{
-			ok, err := v.Completed[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *HostInputYield) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Result.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *HostInputStepsCompleted) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Completed {
-		{
-			ok, err := v.Completed[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *HostMessage) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *Job) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.StartWorkflow != nil {
-		ok, err := v.StartWorkflow.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.ResolveStep != nil {
-		ok, err := v.ResolveStep.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.HookReceived != nil {
-		ok, err := v.HookReceived.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *JobStartWorkflow) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *JobResolveStep) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Result.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *JobHookReceived) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Payload); err != nil {
-		return false, err
-	} else if ok {
-		v.Payload, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *NewEvent) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := walkRaw(v.Data, change); err != nil {
-		return false, err
-	} else if ok {
-		v.Data, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *Next) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Effects != nil {
-		ok, err := v.Effects.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Activate != nil {
-		ok, err := v.Activate.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.AwaitSteps != nil {
-		ok, err := v.AwaitSteps.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Done != nil {
-		ok, err := v.Done.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *NextEffects) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Effects {
-		{
-			ok, err := v.Effects[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *NextAwaitSteps) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Start {
-		{
-			ok, err := v.Start[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *NextDone) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.NotifyParent != nil {
-		ok, err := v.NotifyParent.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *ParentNotice) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Payload); err != nil {
-		return false, err
-	} else if ok {
-		v.Payload, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *QueueBatchInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Items {
-		{
-			ok, err := v.Items[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *QueueBatchItem) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := walkAny(v.Message, change); err != nil {
-		return false, err
-	} else if ok {
-		v.Message, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *QueueInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := walkAny(v.Message, change); err != nil {
-		return false, err
-	} else if ok {
-		v.Message, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *ResultEncodedValueOrEncodedValue) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Ok != nil {
-		if replaced, ok, err := change((*v.Ok)); err != nil {
-			return false, err
-		} else if ok {
-			(*v.Ok), changed = replaced, true
-		}
-	}
-	if v.Err != nil {
-		if replaced, ok, err := change((*v.Err)); err != nil {
-			return false, err
-		} else if ok {
-			(*v.Err), changed = replaced, true
-		}
-	}
-	return changed, nil
-}
-
-func (v *ResultEventResultOrWorldError) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Ok != nil {
-		ok, err := v.Ok.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *ResultWorldResultOrWorldError) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Ok != nil {
-		ok, err := v.Ok.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesAnswer) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Answers {
-		{
-			ok, err := v.Answers[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *RulesCall) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.EventsCreate != nil {
-		ok, err := v.EventsCreate.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.EventsCreateBatch != nil {
-		ok, err := v.EventsCreateBatch.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesCallEventsCreate) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesCallEventsCreateBatch) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesDecision) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Events {
-		{
-			ok, err := v.Events[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	for i0 := range v.Writes {
-		{
-			ok, err := v.Writes[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	if v.Result != nil {
-		ok, err := v.Result.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesNext) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Done != nil {
-		ok, err := v.Done.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesNextDone) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Decision.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesRecord) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Run != nil {
-		ok, err := v.Run.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Step != nil {
-		ok, err := v.Step.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Hook != nil {
-		ok, err := v.Hook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Hooks != nil {
-		ok, err := v.Hooks.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Event != nil {
-		ok, err := v.Event.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Events != nil {
-		ok, err := v.Events.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesRecordRun) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Record.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesRecordStep) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Step.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesRecordHook) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Hook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesRecordHooks) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Hooks {
-		{
-			ok, err := v.Hooks[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *RulesRecordEvent) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Event.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesRecordEvents) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Events {
-		{
-			ok, err := v.Events[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *RulesStart) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Call.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesWrite) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.PutRun != nil {
-		ok, err := v.PutRun.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.PutStep != nil {
-		ok, err := v.PutStep.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.PutHook != nil {
-		ok, err := v.PutHook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesWritePutRun) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Record.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesWritePutStep) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Step.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RulesWritePutHook) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Hook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *Run) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	if replaced, ok, err := change(v.Output); err != nil {
-		return false, err
-	} else if ok {
-		v.Output, changed = replaced, true
-	}
-	if replaced, ok, err := change(v.Error); err != nil {
-		return false, err
-	} else if ok {
-		v.Error, changed = replaced, true
-	}
-	for k0, item0 := range v.ExecutionContext {
-		replaced, ok, err := walkAny(item0, change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-		if ok {
-			v.ExecutionContext[k0] = replaced
-		}
-	}
-	if v.StartHook != nil {
-		ok, err := v.StartHook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RunCompletedData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Output); err != nil {
-		return false, err
-	} else if ok {
-		v.Output, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *RunCreatedData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	for k0, item0 := range v.ExecutionContext {
-		replaced, ok, err := walkAny(item0, change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-		if ok {
-			v.ExecutionContext[k0] = replaced
-		}
-	}
-	if v.StartHook != nil {
-		ok, err := v.StartHook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RunFailedData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Error); err != nil {
-		return false, err
-	} else if ok {
-		v.Error, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *RunInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	for k0, item0 := range v.ExecutionContext {
-		replaced, ok, err := walkAny(item0, change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-		if ok {
-			v.ExecutionContext[k0] = replaced
-		}
-	}
-	if v.StartHook != nil {
-		ok, err := v.StartHook.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *RunList) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Data {
-		{
-			ok, err := v.Data[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *RunRecord) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Run.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *StartHook) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Metadata); err != nil {
-		return false, err
-	} else if ok {
-		v.Metadata, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *Step) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	if replaced, ok, err := change(v.Output); err != nil {
-		return false, err
-	} else if ok {
-		v.Output, changed = replaced, true
-	}
-	if replaced, ok, err := change(v.Error); err != nil {
-		return false, err
-	} else if ok {
-		v.Error, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StepCommand) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Command.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *StepCompletion) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Outcome.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *StepCreatedData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StepDispatchInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StepInvocation) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StepList) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Data {
-		{
-			ok, err := v.Data[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *StepOutcome) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Completed != nil {
-		ok, err := v.Completed.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Failed != nil {
-		ok, err := v.Failed.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *StepOutcomeCompleted) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Output); err != nil {
-		return false, err
-	} else if ok {
-		v.Output, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StepOutcomeFailed) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Error); err != nil {
-		return false, err
-	} else if ok {
-		v.Error, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StepResultData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Result); err != nil {
-		return false, err
-	} else if ok {
-		v.Result, changed = replaced, true
-	}
-	if replaced, ok, err := change(v.Error); err != nil {
-		return false, err
-	} else if ok {
-		v.Error, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StepStartedData) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Input); err != nil {
-		return false, err
-	} else if ok {
-		v.Input, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StreamChunk) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Data); err != nil {
-		return false, err
-	} else if ok {
-		v.Data, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *StreamChunksPage) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Data {
-		{
-			ok, err := v.Data[i0].walkPayloads(change)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || ok
-		}
-	}
-	return changed, nil
-}
-
-func (v *StreamsWriteMultiInput) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	for i0 := range v.Chunks {
-		if replaced, ok, err := change(v.Chunks[i0]); err != nil {
-			return false, err
-		} else if ok {
-			v.Chunks[i0], changed = replaced, true
-		}
-	}
-	return changed, nil
-}
-
-func (v *WorkflowInvokePayload) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.RunInput != nil {
-		ok, err := v.RunInput.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.HookInput != nil {
-		ok, err := v.HookInput.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.StepInput != nil {
-		ok, err := v.StepInput.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorkflowYield) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Completed != nil {
-		ok, err := v.Completed.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Failed != nil {
-		ok, err := v.Failed.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorkflowYieldCompleted) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Output); err != nil {
-		return false, err
-	} else if ok {
-		v.Output, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *WorkflowYieldFailed) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if replaced, ok, err := change(v.Error); err != nil {
-		return false, err
-	} else if ok {
-		v.Error, changed = replaced, true
-	}
-	return changed, nil
-}
-
-func (v *WorldCall) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.EventsCreate != nil {
-		ok, err := v.EventsCreate.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.EventsCreateBatch != nil {
-		ok, err := v.EventsCreateBatch.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.QueueQueue != nil {
-		ok, err := v.QueueQueue.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.QueueQueueBatch != nil {
-		ok, err := v.QueueQueueBatch.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.StreamsWriteMulti != nil {
-		ok, err := v.StreamsWriteMulti.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorldCallEventsCreate) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorldCallEventsCreateBatch) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorldCallQueueQueue) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorldCallQueueQueueBatch) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorldCallStreamsWriteMulti) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	{
-		ok, err := v.Input.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	return changed, nil
-}
-
-func (v *WorldResult) walkPayloads(change payloadChange) (bool, error) {
-	changed := false
-	if v.Run != nil {
-		ok, err := v.Run.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Events != nil {
-		ok, err := v.Events.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.Event != nil {
-		ok, err := v.Event.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if v.EventBatch != nil {
-		ok, err := v.EventBatch.walkPayloads(change)
-		if err != nil {
-			return false, err
-		}
-		changed = changed || ok
-	}
-	if replaced, ok, err := change(v.EncryptionKey); err != nil {
-		return false, err
-	} else if ok {
-		v.EncryptionKey, changed = replaced, true
-	}
-	return changed, nil
-}
-
-// walkGenerated walks the payloads of a protocol value held in an
-// interface, and returns the value to put back.
-func walkGenerated(value any, change payloadChange) (any, bool, error) {
-	switch v := value.(type) {
-	case Activation:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Activation:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case ClientResult:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *ClientResult:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Command:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Command:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case CommandScheduleStep:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *CommandScheduleStep:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case CommandCreateHook:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *CommandCreateHook:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case CommandReply:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *CommandReply:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case CommandReplyCall:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *CommandReplyCall:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case DeliveryStart:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *DeliveryStart:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Effect:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Effect:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case EffectCompletion:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *EffectCompletion:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Event:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Event:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case EventBatchResult:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *EventBatchResult:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case EventList:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *EventList:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case EventResult:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *EventResult:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case EventsCreateBatchInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *EventsCreateBatchInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case EventsCreateInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *EventsCreateInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case EventsPage:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *EventsPage:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Hook:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Hook:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HookCreatedData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HookCreatedData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HookList:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HookList:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HookReceivedData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HookReceivedData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HookResumeInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HookResumeInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HostInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HostInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HostInputEffectsCompleted:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HostInputEffectsCompleted:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HostInputYield:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HostInputYield:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HostInputStepsCompleted:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HostInputStepsCompleted:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case HostMessage:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *HostMessage:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Job:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Job:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case JobStartWorkflow:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *JobStartWorkflow:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case JobResolveStep:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *JobResolveStep:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case JobHookReceived:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *JobHookReceived:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case NewEvent:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *NewEvent:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Next:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Next:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case NextEffects:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *NextEffects:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case NextAwaitSteps:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *NextAwaitSteps:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case NextDone:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *NextDone:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case ParentNotice:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *ParentNotice:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case QueueBatchInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *QueueBatchInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case QueueBatchItem:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *QueueBatchItem:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case QueueInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *QueueInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case ResultEncodedValueOrEncodedValue:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *ResultEncodedValueOrEncodedValue:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case ResultEventResultOrWorldError:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *ResultEventResultOrWorldError:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case ResultWorldResultOrWorldError:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *ResultWorldResultOrWorldError:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesAnswer:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesAnswer:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesCall:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesCall:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesCallEventsCreate:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesCallEventsCreate:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesCallEventsCreateBatch:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesCallEventsCreateBatch:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesDecision:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesDecision:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesNext:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesNext:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesNextDone:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesNextDone:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesRecord:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesRecord:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesRecordRun:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesRecordRun:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesRecordStep:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesRecordStep:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesRecordHook:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesRecordHook:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesRecordHooks:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesRecordHooks:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesRecordEvent:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesRecordEvent:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesRecordEvents:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesRecordEvents:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesStart:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesStart:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesWrite:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesWrite:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesWritePutRun:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesWritePutRun:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesWritePutStep:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesWritePutStep:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RulesWritePutHook:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RulesWritePutHook:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Run:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Run:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RunCompletedData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RunCompletedData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RunCreatedData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RunCreatedData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RunFailedData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RunFailedData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RunInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RunInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RunList:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RunList:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case RunRecord:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *RunRecord:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StartHook:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StartHook:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case Step:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *Step:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepCommand:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepCommand:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepCompletion:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepCompletion:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepCreatedData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepCreatedData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepDispatchInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepDispatchInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepInvocation:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepInvocation:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepList:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepList:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepOutcome:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepOutcome:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepOutcomeCompleted:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepOutcomeCompleted:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepOutcomeFailed:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepOutcomeFailed:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepResultData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepResultData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StepStartedData:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StepStartedData:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StreamChunk:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StreamChunk:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StreamChunksPage:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StreamChunksPage:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case StreamsWriteMultiInput:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *StreamsWriteMultiInput:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorkflowInvokePayload:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorkflowInvokePayload:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorkflowYield:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorkflowYield:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorkflowYieldCompleted:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorkflowYieldCompleted:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorkflowYieldFailed:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorkflowYieldFailed:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorldCall:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorldCall:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorldCallEventsCreate:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorldCallEventsCreate:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorldCallEventsCreateBatch:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorldCallEventsCreateBatch:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorldCallQueueQueue:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorldCallQueueQueue:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorldCallQueueQueueBatch:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorldCallQueueQueueBatch:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorldCallStreamsWriteMulti:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorldCallStreamsWriteMulti:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case WorldResult:
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	case *WorldResult:
-		if v == nil {
-			return nil, false, nil
-		}
-		ok, err := v.walkPayloads(change)
-		return v, ok, err
-	}
-	return nil, false, nil
 }

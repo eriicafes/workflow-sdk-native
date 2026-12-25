@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::SystemTime;
 
-use workflow_native_core::delivery::Delivery;
 use workflow_native_core::protocol::worker::{
     Command, CommandReply, StepCommand, StepInvocation, StepOutcome,
 };
+use workflow_native_core::session::Session as Delivery;
 
 use crate::Error;
 use crate::api::system_time;

@@ -31,6 +31,9 @@ loop:
                            result = world.call(effect.call)
                          machine.send(EffectsCompleted{completed})
                                                        // every {id, result}, in one message
+    Read{reads}       -> machine.send(Store{store.read(reads)})
+    Commit{commit}    -> machine.send(Store{store.commit(commit)})
+                                                       // a Store World's writes
     Activate(act)     -> sdk.activate(act)             // may call machine.command(..)
                          machine.send(Yield{result})   // a blocked workflow stays
                                                        // with the SDK, parked
@@ -55,6 +58,13 @@ loop:
   the nonces and ephemeral keys of the payloads it encrypts from it, which
   keeps it free of randomness of its own. Workflow code's randomness comes
   from the run's seed instead, the same on every replay.
+- On a Store World, `DeliveryStart.store` holds the Store's configuration,
+  and the core decides the delivery's `events.create`,
+  `events.createBatch` and `locks.tick` itself, one at a time, asking the
+  host to read records and commit them on the Store (`Read`, `Commit`,
+  answered with `HostInput::Store`); `Effects` then holds only the other
+  World calls. A World that serves its own writes leaves it out, and its
+  writes are effects. `spec/world-rules.md` describes Stores.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,
   with each step's `maxRetries`. The core fails a run of an unregistered
   workflow, or a step of an unregistered name, without activating the SDK.

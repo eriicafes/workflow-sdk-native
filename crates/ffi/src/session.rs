@@ -1,26 +1,26 @@
-//! A delivery, and a World rules decision, over bytes: the safe half of the
-//! C ABI and the wasm exports.
+//! A delivery, and a client write decided on a Store, over bytes: the safe
+//! half of the C ABI and the wasm exports.
 //!
-//! A [`Session`] holds one [`Delivery`] and an output buffer. Each call
+//! A [`Session`] holds one delivery's [`core::Session`] and an output
+//! buffer. Each call
 //! decodes its input in the session's [`Format`] and writes its output: the
 //! call's [`Status`] as one byte, then on success the machine's reply, such
 //! as its [`Next`], so a host reads what to do next without another call,
 //! and on failure the error as UTF-8 text.
 //!
-//! A [`RulesSession`] does the same for one [`Rules`] decision: its output
-//! is the machine's
-//! [`RulesNext`](workflow_native_core::protocol::rules::RulesNext).
+//! A [`CallSession`] does the same for one [`core::CallSession`]: its
+//! output is the session's
+//! [`CallNext`](workflow_native_core::protocol::store::CallNext).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use workflow_native_core::delivery::Delivery;
-use workflow_native_core::protocol::rules::{RulesAnswer, RulesStart};
+use workflow_native_core::protocol::store::{CallStart, StoreAnswer};
 use workflow_native_core::protocol::worker::{
     Command, DeliveryStart, HostMessage, Next, StepCommand,
 };
-use workflow_native_core::rules::Rules;
+use workflow_native_core::session as core;
 
 /// How messages are encoded across the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +66,7 @@ pub enum Status {
 /// One delivery driven over bytes.
 pub struct Session {
     format: Format,
-    delivery: Option<Delivery>,
+    delivery: Option<core::Session>,
     output: Vec<u8>,
 }
 
@@ -87,7 +87,7 @@ impl Session {
                 return Err((Status::Misuse, "the delivery has already started".into()));
             }
             let start: DeliveryStart = session.decode(input)?;
-            session.delivery = Some(Delivery::start(start));
+            session.delivery = Some(core::Session::start(start));
             session.next()
         })
     }
@@ -178,45 +178,44 @@ impl Session {
     }
 }
 
-/// One World rules decision driven over bytes.
-pub struct RulesSession {
+/// One client write decided on a Store, driven over bytes.
+pub struct CallSession {
     format: Format,
-    rules: Option<Rules>,
+    call: Option<core::CallSession>,
     output: Vec<u8>,
 }
 
-impl RulesSession {
-    /// Returns a session that has not started a decision.
+impl CallSession {
+    /// Returns a session that has not started a call.
     pub fn new(format: Format) -> Self {
-        RulesSession {
+        CallSession {
             format,
-            rules: None,
+            call: None,
             output: Vec::new(),
         }
     }
 
-    /// Starts the decision from an encoded [`RulesStart`].
+    /// Starts the call from an encoded [`CallStart`].
     pub fn start(&mut self, input: &[u8]) -> Status {
         self.guard(|session| {
-            if session.rules.is_some() {
-                return Err((Status::Misuse, "the decision has already started".into()));
+            if session.call.is_some() {
+                return Err((Status::Misuse, "the call has already started".into()));
             }
-            let start: RulesStart =
+            let start: CallStart =
                 decode(session.format, input).map_err(|error| (Status::Decode, error))?;
-            session.rules = Some(Rules::start(start));
+            session.call = Some(core::CallSession::start(start));
             Ok(())
         })
     }
 
-    /// Answers the machine's reads with an encoded [`RulesAnswer`].
+    /// Answers the session's request with an encoded [`StoreAnswer`].
     pub fn send(&mut self, input: &[u8]) -> Status {
         self.guard(|session| {
-            let answer: RulesAnswer =
+            let answer: StoreAnswer =
                 decode(session.format, input).map_err(|error| (Status::Decode, error))?;
-            let rules = session.rules.as_mut().ok_or_else(rules_not_started)?;
-            rules
-                .send(answer)
-                .map_err(|error| (Status::Protocol, error.to_string()))
+            let call = session.call.as_mut().ok_or_else(call_not_started)?;
+            call.send(answer)
+                .map_err(|error| (Status::Protocol, error.0))
         })
     }
 
@@ -236,19 +235,19 @@ impl RulesSession {
         fail(&mut self.output, Status::Misuse, message);
     }
 
-    /// Runs a call and writes what the machine needs next, or the call's
-    /// error, to the output. A panic drops the decision.
+    /// Runs a call and writes what the session needs next, or the call's
+    /// error, to the output. A panic drops the call.
     fn guard(&mut self, call: impl FnOnce(&mut Self) -> Result<(), (Status, String)>) -> Status {
         let result = catch_unwind(AssertUnwindSafe(|| {
             call(self)?;
-            let rules = self.rules.as_ref().ok_or_else(rules_not_started)?;
-            succeed(&mut self.output, self.format, rules.next())
+            let session = self.call.as_ref().ok_or_else(call_not_started)?;
+            succeed(&mut self.output, self.format, &session.next())
         }));
         match result {
             Ok(Ok(())) => Status::Ok,
             Ok(Err((status, message))) => fail(&mut self.output, status, &message),
             Err(_) => {
-                self.rules = None;
+                self.call = None;
                 fail(&mut self.output, Status::Panic, "the core panicked")
             }
         }
@@ -330,6 +329,6 @@ fn not_started() -> (Status, String) {
     (Status::Misuse, "the delivery has not started".into())
 }
 
-fn rules_not_started() -> (Status, String) {
-    (Status::Misuse, "the decision has not started".into())
+fn call_not_started() -> (Status, String) {
+    (Status::Misuse, "the call has not started".into())
 }

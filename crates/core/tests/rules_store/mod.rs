@@ -12,11 +12,16 @@ use workflow_native_core::protocol::rules::{
     RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
     RulesStart, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
+use workflow_native_core::protocol::store::{
+    CallNext, CallStart, StoreAnswer, StoreCommit, StoreCondition, StoreConfig,
+};
 use workflow_native_core::protocol::time::Timestamp;
+use workflow_native_core::protocol::world::LockHandoff;
 use workflow_native_core::protocol::world::{
     EventLogSnapshot, EventsPage, WorldCall, WorldError, WorldResult,
 };
 use workflow_native_core::rules::{self, Rules, errors};
+use workflow_native_core::session::CallSession;
 
 /// The most events a run records.
 pub const MAX_EVENTS: u32 = 25_000;
@@ -154,37 +159,63 @@ impl Store {
             }
             other => return Err(errors::unimplemented(other.method())),
         };
-        let (run_id, in_band) = match &call {
-            RulesCall::EventsCreate(input) => (Some(input.run_id.0.clone()), input.options.in_band),
-            _ => (None, false),
-        };
-        let decision = self.decide(now, call);
-        match decision.error {
-            // A run_started of a started run appends nothing, and the SDK's
-            // Worlds answer it with the run and no event, an in-band one
-            // having allocated no slots.
-            Some(error) if error.sentinel == "run_already_started" => {
-                let record = run_id.and_then(|id| self.runs.get(&id)).ok_or(error)?;
-                Ok(WorldResult::Event(Box::new(
-                    workflow_native_core::protocol::world::EventResult {
-                        event: None,
-                        events: Vec::new(),
-                        has_more: false,
-                        run: Some(record.run.clone()),
-                        step: None,
-                        hook: None,
-                        wait: None,
-                        step_created: false,
-                        allocated: in_band.then_some(0),
-                        max_events: Some(rules::max_events_for(&record.run, MAX_EVENTS)),
-                        lock_handoffs: Vec::new(),
-                        lock_tick: None,
-                    },
-                )))
-            }
-            Some(error) => Err(error),
-            None => Ok(decision.result.expect("a decision answers")),
+        self.session(now, call).0
+    }
+
+    /// Decides a call in a call session, answering its reads and commits,
+    /// and returns its answer and the slots its releases handed on.
+    pub fn session(
+        &mut self,
+        now: Timestamp,
+        call: RulesCall,
+    ) -> (Result<WorldResult, WorldError>, Vec<LockHandoff>) {
+        let mut session = CallSession::start(CallStart {
+            protocol_version: workflow_native_core::PROTOCOL_VERSION,
+            call,
+            now,
+            store: StoreConfig {
+                tag: None,
+                limits: self.limits.clone(),
+                conditions: true,
+            },
+        });
+        loop {
+            let answer = match session.next() {
+                CallNext::Read { reads } => StoreAnswer::Records {
+                    records: reads.iter().map(|read| self.read(read)).collect(),
+                },
+                CallNext::Commit { commit } => self.commit_store(commit),
+                CallNext::Done {
+                    result,
+                    lock_handoffs,
+                } => return (result, lock_handoffs),
+            };
+            session.send(answer).expect("the session takes the answer");
         }
+    }
+
+    /// Commits a session's write: refuses it when a condition fails.
+    pub fn commit_store(&mut self, commit: StoreCommit) -> StoreAnswer {
+        for condition in &commit.conditions {
+            let StoreCondition::Run {
+                run_id,
+                event_count,
+                seq_in_band,
+            } = condition;
+            match self.runs.get(&run_id.0) {
+                Some(record)
+                    if record.event_count == *event_count && record.seq_in_band == *seq_in_band => {
+                }
+                _ => return StoreAnswer::Conflict,
+            }
+        }
+        for event in commit.events {
+            self.append(event);
+        }
+        for write in commit.writes {
+            self.write(write);
+        }
+        StoreAnswer::Committed
     }
 
     /// Runs the machine for a call and commits its decision.
@@ -230,7 +261,9 @@ impl Store {
     pub fn read(&self, read: &RulesRead) -> RulesRecord {
         let some = |record: Option<RulesRecord>| record.unwrap_or(RulesRecord::None);
         match read {
-            RulesRead::Run { run_id } | RulesRead::RunAnyTag { run_id } => {
+            RulesRead::Run { run_id }
+            | RulesRead::RunAnyTag { run_id }
+            | RulesRead::RunPayloads { run_id } => {
                 some(self.runs.get(&run_id.0).map(|record| RulesRecord::Run {
                     record: Box::new(record.clone()),
                 }))
@@ -240,13 +273,15 @@ impl Store {
                     .last()
                     .map(|(slot, _)| RulesRecord::Slot { slot: *slot }),
             ),
-            RulesRead::Step { run_id, step_id } => some(
-                self.steps
-                    .get(&(run_id.0.clone(), step_id.0.clone()))
-                    .map(|step| RulesRecord::Step {
-                        step: Box::new(step.clone()),
-                    }),
-            ),
+            RulesRead::Step { run_id, step_id } | RulesRead::StepPayloads { run_id, step_id } => {
+                some(
+                    self.steps
+                        .get(&(run_id.0.clone(), step_id.0.clone()))
+                        .map(|step| RulesRecord::Step {
+                            step: Box::new(step.clone()),
+                        }),
+                )
+            }
             RulesRead::Wait {
                 run_id,
                 correlation_id,
@@ -255,7 +290,7 @@ impl Store {
                     .get(&(run_id.0.clone(), correlation_id.clone()))
                     .map(|wait| RulesRecord::Wait { wait: wait.clone() }),
             ),
-            RulesRead::Hook { hook_id } => {
+            RulesRead::Hook { hook_id } | RulesRead::HookPayloads { hook_id } => {
                 some(self.hooks.get(&hook_id.0).map(|hook| RulesRecord::Hook {
                     hook: Box::new(hook.clone()),
                 }))
@@ -470,6 +505,11 @@ impl Store {
                 if let Some(event) = self.events.get_mut(&(run_id.0, slot)) {
                     scrub(event);
                 }
+            }
+            RulesWrite::PutLockTick { id, key, tag, .. } => {
+                self.lock_ticks
+                    .entry(id)
+                    .or_insert(LockTickRecord { key, tag });
             }
             RulesWrite::DeleteRun { run_id } => {
                 let run = run_id.0.as_str();

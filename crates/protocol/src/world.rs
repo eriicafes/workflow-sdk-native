@@ -424,6 +424,14 @@ pub struct WorldError {
     /// waiting calls all the same.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lock_handoffs: Vec<LockHandoff>,
+    /// With `in_band_superseded`: the run's event count when the write was
+    /// refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+    /// With `in_band_superseded`: the run's in-band count when the write
+    /// was refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq_in_band: Option<u64>,
 }
 
 /// The class of a failed World call.

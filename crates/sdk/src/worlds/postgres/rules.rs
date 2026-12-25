@@ -1,6 +1,7 @@
-//! `events.create`, `events.createBatch`, `runs.deleteData`, `runs.expire`
-//! and `runs.reclaim`, decided by the World rules
-//! ([`workflow_native_core::rules`]) in one Postgres transaction.
+//! The World as a [`Store`](crate::worlds::Store): the core's sessions
+//! decide `events.create`, `events.createBatch`, `locks.tick`,
+//! `runs.deleteData` and `runs.expire`, each write in one Postgres
+//! transaction.
 //!
 //! Each round of the rules' reads is one round trip: a statement that takes
 //! the transaction-scoped advisory lock of every record the round reads
@@ -10,49 +11,40 @@
 //! locks of the records it writes, so the records a decision read stay as
 //! it read them until it commits. The decision's events and writes then go
 //! in one more round trip with the `COMMIT`. A transaction that deadlocks
-//! on the locks, or loses a race on a unique index, starts the call again
-//! with a new machine.
+//! on the locks, or loses a race on a unique index, answers a conflict, and
+//! the session decides the write again.
 //!
 //! The locks are keyed by record kind: a run's (`r`) covers its record,
 //! events, steps, waits, resumes, start hook admission and lock calls; a
 //! hook's (`h`) covers it and its disposal; a token's (`t`) its owner; a
 //! lock key's (`l`) and a rate limit key's (`q`) their state.
 //!
-//! A lock write that asks for lock ticks (`lockTicks` on its
-//! `lock_created` or `lock_acquired`) and leaves calls of its run's
-//! deployment waiting on the key is answered with the tick that serves the
-//! key's queue for that deployment: its ID, recorded with the key in
-//! `workflow_lock_ticks` by the write's transaction, and when the key's
-//! state next changes without a write ([`next_tick_at`]).
+//! The core names the lock ticks a lock write needs: a `putLockTick`
+//! write records one in `workflow_lock_ticks` if it isn't there yet.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value as Json;
-use sha2::{Digest, Sha256};
 use sqlx::pool::PoolConnection;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row};
-use workflow_native_core::rules::{Rules, errors, has_waiters, next_tick_at};
+use workflow_native_core::rules::errors;
 use workflow_native_protocol::entities::Hook;
 use workflow_native_protocol::event::{Event, EventKind, EventType};
 use workflow_native_protocol::rules::{
-    HookDisposal, HookResume, LockTickRecord, RulesAnswer, RulesCall, RulesDecision, RulesLimits,
-    RulesNext, RulesRead, RulesRecord, RulesStart, RulesWrite, StartHookRejection, TokenOwner,
+    HookDisposal, HookResume, LockTickRecord, RulesCall, RulesLimits, RulesRead, RulesRecord,
+    RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
+use workflow_native_protocol::store::{StoreAnswer, StoreCommit, StoreConfig, StoreRequest};
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::{
-    LockTickParams, LockTickRef, LockTickResult, WorldError, WorldResult,
+    LockHandoff, LockTickParams, LockTickRef, LockTickResult, WorldError, WorldResult,
 };
 
 use super::codec::{self, Sql};
 use super::sql;
-
-/// How many times a call is decided again after a deadlock, a
-/// serialization failure or a unique violation before it fails.
-const MAX_ATTEMPTS: usize = 16;
-
-/// The start of the ID of every lock tick the World names.
-const LOCK_TICK_PREFIX: &str = "lk:";
+use crate::worlds::{BoxFuture, StoreTransaction};
 
 /// The most decisions one `locks.tick` makes while the rules name the next
 /// tick at now.
@@ -177,14 +169,6 @@ impl Session {
     }
 }
 
-/// What a decision answers, and the lock tick its lock write named.
-pub(super) struct Decided {
-    pub(super) decision: RulesDecision,
-    /// The tick that serves the queue of a key the call's lock write left
-    /// calls of its run's deployment waiting on, when it asked for ticks.
-    pub(super) lock_tick: Option<LockTickRef>,
-}
-
 impl Db {
     /// Empty SQL text for the World's schema.
     pub(super) fn sql(&self) -> Sql {
@@ -194,70 +178,6 @@ impl Db {
     /// The key of an advisory lock.
     fn lock_key(&self, kind: char, key: &str) -> String {
         format!("{}:{kind}:{key}", self.schema)
-    }
-
-    /// Decides a call with the World rules in one transaction and commits
-    /// what they decided, attempting it again while the database asks to.
-    /// `swept` refuses the call once the retention sweep deleted `run_id`,
-    /// its run.
-    pub(super) async fn decide(
-        &self,
-        now: Timestamp,
-        call: RulesCall,
-        swept: Option<(&str, WorldError)>,
-    ) -> Result<Decided, WorldError> {
-        let mut attempt = 0;
-        loop {
-            attempt += 1;
-            match self.attempt(now, call.clone(), swept.as_ref()).await {
-                Ok(decided) => return Ok(decided),
-                Err(fail) if fail.retryable() && attempt < MAX_ATTEMPTS => {
-                    let jitter = u64::from(getrandom::u32().unwrap_or(0) % 20);
-                    tokio::time::sleep(std::time::Duration::from_millis(
-                        jitter + 5 * attempt as u64,
-                    ))
-                    .await;
-                }
-                Err(fail) => return Err(fail.into_world()),
-            }
-        }
-    }
-
-    /// Decides the call with the World rules and returns its answer: the
-    /// call's result, or its refusal.
-    pub(super) async fn answer(
-        &self,
-        now: Timestamp,
-        call: RulesCall,
-        swept: Option<(&str, WorldError)>,
-    ) -> Result<WorldResult, WorldError> {
-        let decided = self.decide(now, call, swept).await?;
-        let pending = decided.decision.reclaim_pending.clone();
-        let mut handoffs = Vec::new();
-        if let Some(run_id) = pending {
-            handoffs = self.reclaim(now, run_id).await;
-        }
-        let tick = decided.lock_tick;
-        match (decided.decision.error, decided.decision.result) {
-            (Some(mut error), _) => {
-                if error.sentinel == "too_early" {
-                    error.lock_tick = tick;
-                }
-                Err(error)
-            }
-            (None, Some(mut result)) => {
-                if let WorldResult::Event(event) = &mut result {
-                    event.lock_handoffs.extend(handoffs);
-                    if tick.is_some() {
-                        event.lock_tick = tick;
-                    }
-                }
-                Ok(result)
-            }
-            (None, None) => Err(errors::internal(
-                "world-postgres: the World rules answered nothing".into(),
-            )),
-        }
     }
 
     /// `locks.tick`: decides the tick with the World rules, and decides it
@@ -272,13 +192,17 @@ impl Db {
     ) -> Result<LockTickResult, WorldError> {
         let mut handoffs = Vec::new();
         for _ in 0..MAX_TICK_ROUNDS {
-            let decided = self
-                .decide(now, RulesCall::LocksTick(params.clone()), None)
-                .await?;
-            let wrote = !decided.decision.writes.is_empty();
-            let result = match (decided.decision.error, decided.decision.result) {
-                (Some(error), _) => return Err(error),
-                (None, Some(WorldResult::LockTick(result))) => result,
+            let ticking = Ticking {
+                db: self,
+                wrote: AtomicBool::new(false),
+            };
+            let answer =
+                crate::worlds::store::call(&ticking, now, RulesCall::LocksTick(params.clone()))
+                    .await
+                    .0;
+            let wrote = ticking.wrote.load(Ordering::Relaxed);
+            let result = match answer? {
+                WorldResult::LockTick(result) => result,
                 _ => {
                     return Err(errors::internal(
                         "world-postgres: the World rules answered a lock tick without its result"
@@ -306,229 +230,156 @@ impl Db {
         })
     }
 
-    /// Releases what an ended run still holds, a `runs.reclaim` at a time,
-    /// and returns the slots that handed on. A failure is logged: the run's
-    /// end has committed, and its expiry releases the rest.
-    pub(super) async fn reclaim(
-        &self,
-        now: Timestamp,
-        mut run_id: workflow_native_protocol::ids::RunId,
-    ) -> Vec<workflow_native_protocol::world::LockHandoff> {
-        let mut handoffs = Vec::new();
-        for _ in 0..1000 {
-            let call = RulesCall::RunsReclaim(workflow_native_protocol::rules::RunsReclaimParams {
-                run_id: run_id.clone(),
-            });
-            match self.decide(now, call, None).await {
-                Ok(decided) => {
-                    handoffs.extend(decided.decision.lock_handoffs);
-                    match decided.decision.reclaim_pending {
-                        Some(next) => run_id = next,
-                        None => break,
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(run_id = %run_id, "world-postgres: reclaiming an ended run: {}", error.message);
-                    break;
-                }
-            }
-        }
-        handoffs
-    }
-
-    /// The statements that read the payloads the decision's result leaves
-    /// out: those of its runs, steps and hooks, which its records were
-    /// read without. They run after its writes, in its transaction.
-    fn payloads_sql(&self, decision: &RulesDecision) -> Sql {
-        let mut sql = self.sql();
-        let mut seen = BTreeSet::new();
-        for result in results(decision) {
-            if let Some(run) = &result.run
-                && seen.insert(('r', run.run_id.0.clone()))
-            {
-                sql.push(&format!(
-                    ";\nSELECT 'r'::text AS k, (SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
-                    sql::run_object(true)
-                ))
-                .text(&run.run_id.0)
-                .push(") AS r");
-            }
-            if let Some(step) = &result.step
-                && seen.insert(('s', step.step_id.0.clone()))
-            {
-                sql.push(&format!(
-                    ";\nSELECT 's'::text AS k, (SELECT {} FROM workflow.workflow_steps s WHERE s.step_id = ",
-                    sql::step_object(true)
-                ))
-                .text(&step.step_id.0)
-                .push(") AS r");
-            }
-            if let Some(hook) = &result.hook
-                && seen.insert(('h', hook.hook_id.0.clone()))
-            {
-                sql.push(&format!(
-                    ";\nSELECT 'h'::text AS k, (SELECT {} FROM workflow.workflow_hooks h WHERE h.hook_id = ",
-                    sql::hook_object(true)
-                ))
-                .text(&hook.hook_id.0)
-                .push(") AS r");
-            }
-        }
-        sql
-    }
-
-    async fn attempt(
+    /// Decides a write in a call session on the World, and returns its
+    /// answer with the slots its releases handed on that it doesn't hold.
+    pub(super) async fn call(
         &self,
         now: Timestamp,
         call: RulesCall,
-        swept: Option<&(&str, WorldError)>,
-    ) -> Result<Decided, Fail> {
-        let mut session = Session::new(&self.pool).await?;
-        match self.attempt_in(&mut session, now, call, swept).await {
-            Ok((mut decided, commit)) => {
-                let fill = self.payloads_sql(&decided.decision);
-                let committed = commit.is_some();
-                let mut sql = commit.unwrap_or_default();
-                sql.push_str(fill.as_str());
-                if sql.is_empty() {
-                    session.abort().await;
-                } else {
-                    let rows = session.finish(&sql, committed).await?;
-                    fill_payloads(&mut decided.decision, rows)?;
+    ) -> (Result<WorldResult, WorldError>, Vec<LockHandoff>) {
+        crate::worlds::store::call(self, now, call).await
+    }
+
+    /// Decides a write in a call session on the World, and returns its
+    /// answer.
+    pub(super) async fn answer(
+        &self,
+        now: Timestamp,
+        call: RulesCall,
+    ) -> Result<WorldResult, WorldError> {
+        self.call(now, call).await.0
+    }
+
+    /// How the World serves as a Store: untagged, with its limits, and
+    /// without conditions, since a transaction holds the advisory lock of
+    /// every record it read until it commits.
+    pub(super) fn store_config(&self) -> StoreConfig {
+        StoreConfig {
+            tag: None,
+            limits: self.limits.clone(),
+            conditions: false,
+        }
+    }
+
+    /// Runs one write's transaction: answers the session's reads, then
+    /// commits what it asks to commit. A deadlock, a serialization failure
+    /// or a unique violation answers a conflict, after a short pause.
+    async fn serve_tx(&self, tx: &mut (dyn StoreTransaction + Send)) {
+        let mut session = match Session::new(&self.pool).await {
+            Ok(session) => session,
+            Err(error) => {
+                return tx.answer(StoreAnswer::Failed {
+                    error: Box::new(Fail::Db(error).into_world()),
+                });
+            }
+        };
+        let mut store = Store {
+            db: self,
+            locked: BTreeSet::new(),
+            hook_runs: HashMap::new(),
+        };
+        let result = async {
+            while let Some(request) = tx.request() {
+                match request {
+                    StoreRequest::Read { reads } => {
+                        let records = store.read(&mut session, &reads).await?;
+                        tx.answer(StoreAnswer::Records { records });
+                    }
+                    StoreRequest::Commit { commit } => return Ok(Some(commit)),
                 }
-                Ok(decided)
+            }
+            Ok(None)
+        }
+        .await;
+        let result = match result {
+            Ok(Some(commit)) if commit.events.is_empty() && commit.writes.is_empty() => {
+                session.abort().await;
+                Ok(true)
+            }
+            Ok(Some(commit)) => match store.commit(&mut session, &commit).await {
+                Ok(sql) => session.commit(&sql).await.map(|()| true).map_err(Fail::Db),
+                Err(fail) => {
+                    session.abort().await;
+                    Err(fail)
+                }
+            },
+            Ok(None) => {
+                session.abort().await;
+                Ok(false)
             }
             Err(fail) => {
                 session.abort().await;
                 Err(fail)
             }
-        }
-    }
-
-    /// Runs the machine in the session's transaction, and returns its
-    /// decision and the SQL text that commits it, if it writes anything.
-    async fn attempt_in(
-        &self,
-        session: &mut Session,
-        now: Timestamp,
-        call: RulesCall,
-        swept: Option<&(&str, WorldError)>,
-    ) -> Result<(Decided, Option<String>), Fail> {
-        let ticks = tick_run(&call).map(str::to_owned);
-        let mut store = Store {
-            db: self,
-            locked: BTreeSet::new(),
-            hook_runs: HashMap::new(),
-            deployments: HashMap::new(),
         };
-        let mut machine = Rules::start(RulesStart {
-            call,
-            now,
-            limits: self.limits.clone(),
-            tag: None,
-        });
-        while let RulesNext::Read { reads } = machine.next() {
-            let reads = reads.clone();
-            let answers = store.read(session, &reads, swept).await?;
-            machine
-                .send(RulesAnswer { answers })
-                .map_err(|error| Fail::Store(error.to_string()))?;
-        }
-        let decision = machine
-            .into_decision()
-            .ok_or_else(|| Fail::Store("the World rules did not decide".into()))?;
-        let mut lock_tick = None;
-        let commit = if decision.events.is_empty() && decision.writes.is_empty() {
-            None
-        } else {
-            let mut sql = store.commit(session, &decision).await?;
-            if let Some(run_id) = ticks
-                && let Some(deployment_id) = store.deployments.get(&run_id)
-            {
-                let mut record = self.sql();
-                lock_tick = self.name_lock_tick(&mut record, deployment_id, &decision.writes, now);
-                sql.push_str(record.as_str());
+        match result {
+            Ok(true) => tx.answer(StoreAnswer::Committed),
+            Ok(false) => {}
+            Err(fail) if fail.retryable() => {
+                let jitter = u64::from(getrandom::u32().unwrap_or(0) % 20);
+                tokio::time::sleep(std::time::Duration::from_millis(5 + jitter)).await;
+                tx.answer(StoreAnswer::Conflict);
             }
-            Some(sql)
-        };
-        Ok((
-            Decided {
-                decision,
-                lock_tick,
-            },
-            commit,
-        ))
+            Err(fail) => tx.answer(StoreAnswer::Failed {
+                error: Box::new(fail.into_world()),
+            }),
+        }
+    }
+}
+
+impl crate::worlds::Store for Db {
+    fn store_config(&self) -> StoreConfig {
+        Db::store_config(self)
     }
 
-    /// Names the tick that serves the queue of each lock key the writes
-    /// leave calls of `deployment_id` waiting on, appending the statements
-    /// that record it, and returns the first.
-    fn name_lock_tick(
-        &self,
-        sql: &mut Sql,
-        deployment_id: &str,
-        writes: &[RulesWrite],
-        now: Timestamp,
-    ) -> Option<LockTickRef> {
-        let mut tick = None;
-        for write in writes {
-            let RulesWrite::PutLockKey { key, state, .. } = write else {
-                continue;
+    fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
+        Box::pin(self.serve_tx(tx))
+    }
+}
+
+/// The World as the Store of a `locks.tick`, noting whether its decision
+/// wrote anything.
+struct Ticking<'a> {
+    db: &'a Db,
+    wrote: AtomicBool,
+}
+
+impl crate::worlds::Store for Ticking<'_> {
+    fn store_config(&self) -> StoreConfig {
+        self.db.store_config()
+    }
+
+    fn serve<'a>(&'a self, tx: &'a mut (dyn StoreTransaction + Send)) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut noting = Noting {
+                tx,
+                wrote: &self.wrote,
             };
-            if !has_waiters(state, deployment_id) {
-                continue;
-            }
-            let id = lock_tick_id(&self.scope, deployment_id, key);
-            sql.push(
-                "INSERT INTO workflow.workflow_lock_ticks (id, scope, key, deployment_id) VALUES (",
-            )
-            .text(&id)
-            .push(", ")
-            .text(&self.scope)
-            .push(", ")
-            .text(key)
-            .push(", ")
-            .text(deployment_id)
-            .push(") ON CONFLICT (id) DO NOTHING;\n");
-            tick.get_or_insert(LockTickRef {
-                id,
-                at: Timestamp(next_tick_at(state, now.0)),
-            });
+            self.db.serve_tx(&mut noting).await;
+        })
+    }
+}
+
+/// A transaction that notes whether it asked to commit a write.
+struct Noting<'a, 'b> {
+    tx: &'a mut (dyn StoreTransaction + Send + 'b),
+    wrote: &'a AtomicBool,
+}
+
+impl StoreTransaction for Noting<'_, '_> {
+    fn request(&mut self) -> Option<StoreRequest> {
+        let request = self.tx.request();
+        if let Some(StoreRequest::Commit { commit }) = &request
+            && !(commit.events.is_empty() && commit.writes.is_empty())
+        {
+            self.wrote.store(true, Ordering::Relaxed);
         }
-        tick
+        request
     }
-}
 
-/// The ID of the tick that serves `key`'s queue in `scope` for
-/// `deployment_id`: [`LOCK_TICK_PREFIX`] and 20 bytes of their SHA-256, in
-/// hex.
-pub(super) fn lock_tick_id(scope: &str, deployment_id: &str, key: &str) -> String {
-    let digest = Sha256::new()
-        .chain_update(scope.as_bytes())
-        .chain_update([0])
-        .chain_update(deployment_id.as_bytes())
-        .chain_update([0])
-        .chain_update(key.as_bytes())
-        .finalize();
-    let mut id = String::from(LOCK_TICK_PREFIX);
-    for byte in &digest[..20] {
-        id.push_str(&format!("{byte:02x}"));
+    fn answer(&mut self, answer: StoreAnswer) {
+        self.tx.answer(answer);
     }
-    id
-}
-
-/// The run of a call whose lock write asks for lock ticks: an
-/// `events.create` of a `lock_created` or `lock_acquired` with `lockTicks`.
-fn tick_run(call: &RulesCall) -> Option<&str> {
-    let RulesCall::EventsCreate(input) = call else {
-        return None;
-    };
-    let asks = match &input.event.kind {
-        EventKind::LockCreated(data) => data.lock_ticks,
-        EventKind::LockAcquired(data) => data.lock_ticks,
-        _ => false,
-    };
-    asks.then_some(input.run_id.0.as_str())
 }
 
 /// The records of one decision's transaction.
@@ -539,9 +390,6 @@ struct Store<'a> {
     /// The run of each hook the transaction read, whose lock a hook's
     /// deletion takes.
     hook_runs: HashMap<String, String>,
-    /// The deployment of each run the transaction read, which names the
-    /// lock ticks of its calls.
-    deployments: HashMap<String, String>,
 }
 
 impl Store<'_> {
@@ -551,7 +399,6 @@ impl Store<'_> {
         &mut self,
         session: &mut Session,
         reads: &[RulesRead],
-        swept: Option<&(&str, WorldError)>,
     ) -> Result<Vec<RulesRecord>, Fail> {
         let mut locks = Vec::new();
         let mut selects = Vec::new();
@@ -585,7 +432,7 @@ impl Store<'_> {
         }
         let mut answers = Vec::with_capacity(reads.len());
         for (read, value) in reads.iter().zip(found) {
-            answers.push(self.record(read, value, swept)?);
+            answers.push(self.record(read, value)?);
         }
         Ok(answers)
     }
@@ -636,6 +483,29 @@ impl Store<'_> {
                 .text(&step_id.0)
                 .push(" AND s.run_id = ")
                 .text(&run_id.0);
+            }
+            RulesRead::RunPayloads { run_id } => {
+                sql.push(&format!(
+                    "SELECT {} FROM workflow.workflow_runs r WHERE r.id = ",
+                    sql::run_object(true)
+                ))
+                .text(&run_id.0);
+            }
+            RulesRead::StepPayloads { run_id, step_id } => {
+                sql.push(&format!(
+                    "SELECT {} FROM workflow.workflow_steps s WHERE s.step_id = ",
+                    sql::step_object(true)
+                ))
+                .text(&step_id.0)
+                .push(" AND s.run_id = ")
+                .text(&run_id.0);
+            }
+            RulesRead::HookPayloads { hook_id } => {
+                sql.push(&format!(
+                    "SELECT {} FROM workflow.workflow_hooks h WHERE h.hook_id = ",
+                    sql::hook_object(true)
+                ))
+                .text(&hook_id.0);
             }
             RulesRead::Wait {
                 run_id,
@@ -778,12 +648,7 @@ impl Store<'_> {
     }
 
     /// The record a read's value answers.
-    fn record(
-        &mut self,
-        read: &RulesRead,
-        value: Option<Json>,
-        swept: Option<&(&str, WorldError)>,
-    ) -> Result<RulesRecord, Fail> {
+    fn record(&mut self, read: &RulesRead, value: Option<Json>) -> Result<RulesRecord, Fail> {
         let Some(value) = value else {
             return Ok(match read {
                 RulesRead::RunHooks { .. } => RulesRecord::Hooks { hooks: Vec::new() },
@@ -793,35 +658,35 @@ impl Store<'_> {
             });
         };
         Ok(match read {
-            RulesRead::Run { run_id } | RulesRead::RunAnyTag { run_id } => {
+            RulesRead::Run { .. } | RulesRead::RunAnyTag { .. } => {
                 if value.get("swept").is_some() {
-                    if let Some((swept_run, error)) = swept
-                        && *swept_run == run_id.0
-                    {
-                        return Err(Fail::Refuse(error.clone()));
-                    }
-                    return Ok(RulesRecord::None);
+                    return Ok(RulesRecord::Swept);
                 }
-                let record = sql::run_record(value)?;
-                self.deployments
-                    .insert(run_id.0.clone(), record.run.deployment_id.clone());
                 RulesRecord::Run {
-                    record: Box::new(record),
+                    record: Box::new(sql::run_record(value)?),
                 }
             }
+            RulesRead::RunPayloads { .. } => RulesRecord::Run {
+                record: Box::new(RunRecord {
+                    run: sql::run(value)?,
+                    event_count: 0,
+                    seq_in_band: 0,
+                    data_purged: false,
+                }),
+            },
             RulesRead::LastSlot { .. } | RulesRead::CorrelationAfter { .. } => {
                 match value.as_u64().filter(|slot| *slot > 0) {
                     Some(slot) => RulesRecord::Slot { slot },
                     None => RulesRecord::None,
                 }
             }
-            RulesRead::Step { .. } => RulesRecord::Step {
+            RulesRead::Step { .. } | RulesRead::StepPayloads { .. } => RulesRecord::Step {
                 step: Box::new(sql::step(value)?),
             },
             RulesRead::Wait { .. } => RulesRecord::Wait {
                 wait: sql::wait(value)?,
             },
-            RulesRead::Hook { .. } => {
+            RulesRead::Hook { .. } | RulesRead::HookPayloads { .. } => {
                 let hook = sql::hook(value)?;
                 self.hook_runs
                     .insert(hook.hook_id.0.clone(), hook.run_id.0.clone());
@@ -915,7 +780,7 @@ impl Store<'_> {
     async fn commit(
         &mut self,
         session: &mut Session,
-        decision: &RulesDecision,
+        decision: &StoreCommit,
     ) -> Result<String, Fail> {
         let mut locks = Vec::new();
         for event in &decision.events {
@@ -1067,6 +932,8 @@ impl Store<'_> {
             RulesWrite::PutLockKey { key, .. } => vec![('l', key.clone())],
             RulesWrite::PutLockCall { call } => vec![('r', call.run_id.0.clone())],
             RulesWrite::PutRateKey { key, .. } => vec![('q', key.clone())],
+            // A tick's record names its key once and never changes.
+            RulesWrite::PutLockTick { .. } => Vec::new(),
         }
     }
 
@@ -1322,11 +1189,26 @@ impl Store<'_> {
             RulesWrite::DeleteRun { run_id } => {
                 super::retention::delete_run_sql(sql, &run_id.0);
             }
+            RulesWrite::PutLockTick {
+                id,
+                key,
+                deployment_id,
+                ..
+            } => {
+                sql.push("INSERT INTO workflow.workflow_lock_ticks (id, scope, key, deployment_id) VALUES (")
+                    .text(id)
+                    .push(", ")
+                    .text(scope)
+                    .push(", ")
+                    .text(key)
+                    .push(", ")
+                    .text(deployment_id)
+                    .push(") ON CONFLICT (id) DO NOTHING;\n");
+            }
         }
     }
 }
 
-/// The event results of a decision.
 /// The event types whose write leaves a run something to deliver, as
 /// world-postgres marks them: the run's `wake_pending` is set in their
 /// transaction, so startup recovery doesn't treat the run as parked.
@@ -1345,7 +1227,7 @@ const WAKING_EVENTS: [EventType; 6] = [
 /// spec 9 or later it writes events of, and one on
 /// [`RUN_STATUS_TOPIC`](super::streams::RUN_STATUS_TOPIC) for each run it
 /// ends. Postgres delivers a transaction's notifications once it commits.
-fn announce(sql: &mut Sql, decision: &RulesDecision) {
+fn announce(sql: &mut Sql, decision: &StoreCommit) {
     let mut woken = BTreeSet::new();
     let mut written = BTreeSet::new();
     for event in &decision.events {
@@ -1383,80 +1265,6 @@ fn announce(sql: &mut Sql, decision: &RulesDecision) {
     }
 }
 
-fn results(decision: &RulesDecision) -> Vec<&workflow_native_protocol::world::EventResult> {
-    match &decision.result {
-        Some(WorldResult::Event(result)) => vec![result],
-        Some(WorldResult::EventBatch(batch)) => batch
-            .results
-            .iter()
-            .filter_map(|r| r.as_ref().ok())
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Sets the payloads the decision's results leave out from the rows
-/// [`Db::payloads_sql`] read.
-fn fill_payloads(decision: &mut RulesDecision, rows: Vec<PgRow>) -> Result<(), Fail> {
-    let mut runs = HashMap::new();
-    let mut steps = HashMap::new();
-    let mut hooks = HashMap::new();
-    for row in rows {
-        let Ok(kind) = row.try_get::<String, _>("k") else {
-            continue;
-        };
-        let Some(value) = row.try_get::<Option<sqlx::types::Json<Json>>, _>("r")? else {
-            continue;
-        };
-        match kind.as_str() {
-            "r" => {
-                let run = sql::run(value.0)?;
-                runs.insert(run.run_id.0.clone(), run);
-            }
-            "s" => {
-                let step = sql::step(value.0)?;
-                steps.insert(step.step_id.0.clone(), step);
-            }
-            _ => {
-                let hook = sql::hook(value.0)?;
-                hooks.insert(hook.hook_id.0.clone(), hook);
-            }
-        }
-    }
-    let fill = |result: &mut workflow_native_protocol::world::EventResult| {
-        if let Some(run) = &mut result.run
-            && let Some(stored) = runs.get(&run.run_id.0)
-        {
-            run.input = run.input.take().or_else(|| stored.input.clone());
-            run.output = run.output.take().or_else(|| stored.output.clone());
-            run.error = run.error.take().or_else(|| stored.error.clone());
-        }
-        if let Some(step) = &mut result.step
-            && let Some(stored) = steps.get(&step.step_id.0)
-        {
-            step.input = step.input.take().or_else(|| stored.input.clone());
-            step.output = step.output.take().or_else(|| stored.output.clone());
-            step.error = step.error.take().or_else(|| stored.error.clone());
-        }
-        if let Some(hook) = &mut result.hook
-            && let Some(stored) = hooks.get(&hook.hook_id.0)
-            && stored.run_id == hook.run_id
-        {
-            hook.metadata = hook.metadata.take().or_else(|| stored.metadata.clone());
-        }
-    };
-    match &mut decision.result {
-        Some(WorldResult::Event(result)) => fill(result),
-        Some(WorldResult::EventBatch(batch)) => batch
-            .results
-            .iter_mut()
-            .filter_map(|r| r.as_mut().ok())
-            .for_each(fill),
-        _ => {}
-    }
-    Ok(())
-}
-
 /// The lock a read takes: the kind and key of the record it reads.
 fn lock_of(read: &RulesRead) -> Option<(char, String)> {
     Some(match read {
@@ -1475,6 +1283,11 @@ fn lock_of(read: &RulesRead) -> Option<(char, String)> {
         | RulesRead::LockCall { run_id, .. }
         | RulesRead::RunLockCalls { run_id } => ('r', run_id.0.clone()),
         RulesRead::Hook { hook_id } | RulesRead::Disposal { hook_id } => ('h', hook_id.0.clone()),
+        // Payloads are read for an answer, in a transaction that already
+        // holds the locks of what it wrote.
+        RulesRead::RunPayloads { .. }
+        | RulesRead::StepPayloads { .. }
+        | RulesRead::HookPayloads { .. } => return None,
         RulesRead::Token { token } => ('t', token.clone()),
         RulesRead::LockKey { key, .. } => ('l', key.clone()),
         RulesRead::RateKey { key } => ('q', key.clone()),

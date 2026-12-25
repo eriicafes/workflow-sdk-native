@@ -7,6 +7,7 @@
 //! reference is world-sim, are played up to the calls where world-local
 //! answers otherwise, as the Rust SDK's Local World plays them.
 
+#[allow(dead_code)]
 mod rules_store;
 
 use std::fs;
@@ -48,6 +49,55 @@ fn world_local_vectors() {
         ),
         Reference::WorldLocal,
     );
+}
+
+/// The Store-session vectors in `spec/vectors/store`: what a session does
+/// around the rules, such as naming lock ticks, answering a started run,
+/// and continuing a run's release. Run with `UPDATE_VECTORS=1` to fill in
+/// the results of entries that have none.
+#[test]
+fn store_vectors() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors/store");
+    let update = std::env::var_os("UPDATE_VECTORS").is_some();
+    let mut count = 0;
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let mut vector: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut store = Store::default();
+        if let Some(limits) = vector.get("limits") {
+            let mut merged = serde_json::to_value(&store.limits).unwrap();
+            for (key, value) in limits.as_object().unwrap() {
+                merged[key] = value.clone();
+            }
+            store.limits = serde_json::from_value(merged).unwrap();
+        }
+        let name = vector["name"].as_str().unwrap().to_owned();
+        let mut changed = false;
+        for (i, entry) in vector["script"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            let now: Timestamp = serde_json::from_value(entry["now"].clone()).unwrap();
+            let call: WorldCall = serde_json::from_value(entry["call"].clone()).unwrap();
+            let answer = match store.call(now, call) {
+                Ok(result) => serde_json::json!({ "ok": result }),
+                Err(error) => serde_json::json!({ "err": error }),
+            };
+            if entry["result"].is_null() && update {
+                entry["result"] = answer;
+                changed = true;
+                continue;
+            }
+            assert_eq!(entry["result"], answer, "{name} [{i}]");
+        }
+        if changed {
+            fs::write(&path, serde_json::to_string_pretty(&vector).unwrap() + "\n").unwrap();
+        }
+        count += 1;
+    }
+    assert!(count > 0);
 }
 
 /// A batch decides each event against the writes of those before it, and
@@ -195,6 +245,12 @@ fn normalize(value: &mut Value) {
             fields.remove("maxEvents");
             fields.remove("resumeId");
             fields.remove("cursor");
+            // world-sim's vectors leave out an InBandSupersededError's
+            // counts, which the SDK's error carries.
+            if fields.contains_key("sentinel") {
+                fields.remove("seq");
+                fields.remove("seqInBand");
+            }
             if let (Some(Value::String(wait_id)), Some(Value::String(run_id))) =
                 (fields.get("waitId"), fields.get("runId"))
                 && let Some(rest) = wait_id.strip_prefix(&format!("{run_id}-"))

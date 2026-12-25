@@ -1,14 +1,17 @@
 # World rules
 
 How a World decides its writes. Types are in
-`crates/protocol/src/rules.rs`; the machine is `crates/core/src/rules/`.
+`crates/protocol/src/rules.rs` and `crates/protocol/src/store.rs`; the
+machine is `crates/core/src/rules/`, and the sessions that run it on a
+Store are `crates/core/src/session.rs` and `crates/core/src/store.rs`.
 
 A World stores runs and answers World calls. Which writes a call may make,
 and what they change, are the same for every World: a step is created once,
 a finished run takes no new entities, a hook's token has one owner, a lock
 key admits at most its concurrency. The core decides them, as it decides
 how a delivery executes, so Worlds of every language store the same runs
-and refuse the same writes. A World only reads and writes its records.
+and refuse the same writes. A World that leaves its writes to the core is
+a Store: it only reads its records and commits what the core decides.
 
 The rules are those of the Workflow SDK's Local World,
 `@workflow/world-local`, with its error codes, sentinels and messages: the
@@ -26,10 +29,14 @@ keeps it.
 
 ## Parties
 
-- **Rules**: a sans-IO state machine, one per World call it decides. It does
-  no I/O and keeps no state between calls.
-- **World**: reads the records the machine asks for and commits what it
-  decides, atomically.
+- **Rules**: a sans-IO state machine, one per decision. It does no I/O and
+  keeps no state between decisions.
+- **Session**: the core's driver of the rules for one write, on a Store
+  (see "Stores and sessions"). It runs the machine, decides again when the
+  Store reports a conflict, and does what follows a decision: naming lock
+  ticks, continuing an ended run's release, filling the answer.
+- **Store**: the World. It reads the records a session asks for and commits
+  what it decides, atomically.
 
 ## The loop
 
@@ -37,10 +44,10 @@ keeps it.
 machine = Rules::start(RulesStart{call, now, limits, tag})
 loop:
   match machine.next():
-    Read{reads}     -> answers = [world.read(read) for read in reads]
+    Read{reads}     -> answers = [store.read(read) for read in reads]
                        machine.send(RulesAnswer{answers})
-    Done{decision}  -> world.append(decision.events)
-                       world.apply(decision.writes)
+    Done{decision}  -> store.append(decision.events)
+                       store.apply(decision.writes)
                        commit
                        answer the call with decision.result,
                        or with decision.error
@@ -81,40 +88,115 @@ loop:
   and no writes, unless the refusal is recorded: a start hook admission
   refused for a token another run holds records the refusal
   (`putStartHookRejection`), and a `lock_acquired` whose call still waits
-  records the key's state (`putLockKey`, `putLockCall`). The World commits
-  those and answers the error.
+  records the key's state (`putLockKey`, `putLockCall`). The session
+  commits those and answers the error.
 
-## Payload references
+## Stores and sessions
+
+A Store World runs no rules itself. The core decides each of its writes in
+a session, and the World serves the session's requests from its records:
+
+```text
+session = CallSession::start(CallStart{call, now, store})   # a client's write
+loop:
+  match session.next():
+    Read{reads}      -> store.answer(Records{[read(read) for read in reads]})
+    Commit{commit}   -> append commit.events, apply commit.writes,
+                        check commit.conditions, commit:
+                        Committed, or Conflict when a record read or a
+                        condition changed
+    Done{result, lockHandoffs} -> answer the call
+```
+
+- **Transactions.** Each decision is one Store transaction: its first
+  `Read` opens it, more `Read`s follow, and its `Commit` closes it. Every
+  transaction ends with a `Commit`, empty for a decision that writes
+  nothing. A Store answers `Conflict` when the commit would not hold, and
+  the session decides the write again from fresh reads, at most 64 times;
+  `Failed` ends the write with the Store's error.
+- **`StoreConfig`.** `tag` and `limits` are what the rules decide by.
+  `conditions` says that the Store checks a commit's `conditions`
+  (`StoreCondition::Run`: a run's event count and in-band count are as
+  given): a delivery's session then decides its next write from the
+  records its last commit left (see "Payloads") and conditions the commit
+  on them, rather than reading them again. A Store that holds what it read
+  until it commits, such as a database's row or advisory locks, sets none.
+- **A delivery's writes.** A delivery on a Store World
+  (`DeliveryStart.store`) decides its `events.create`,
+  `events.createBatch` and `locks.tick` itself, one at a time, before its
+  other World calls: it asks with `Next::Read` and `Next::Commit`, and the
+  host answers with `HostInput::Store`.
+- **A client's writes.** A client's `events.create` and
+  `events.createBatch` (a run's creation, a cancel, a hook resume), and a
+  World's own `locks.tick`, `runs.deleteData` and `runs.expire`, go through
+  a call session: `CallStart` starts it, `CallNext` asks, `StoreAnswer`
+  answers. `CallNext::Done` carries the answer and, in `lockHandoffs`, the
+  slots its releases handed on that no result holds; the World wakes their
+  runs.
+- **`expire`.** A commit whose decision ended a run carries when
+  `runs.expire` first has something to do for it (`RunExpiry`), for a
+  Store that schedules expiries per run.
+- **`reclaim`.** A commit whose decision ended a run and left its release
+  to `runs.reclaim` names the run, which the session reclaims once the
+  commit committed. A Store that recovers a release a stopped process
+  left, such as by queueing a delivery that reclaims the run, records it
+  with the commit.
+
+Around each decision the session:
+
+- refuses a batch whole, committing nothing, when one of its events is
+  refused because its run does not exist (`run_not_found`);
+- refuses a write to a run retention deleted, which the Store reads as
+  `swept` (see "Deleted runs");
+- names the lock ticks a lock write needs and answers it with the first
+  (see "Lock ticks");
+- gives an `in_band_superseded` refusal the run's counts, `seq` and
+  `seqInBand`;
+- answers a client's `run_started` of a run that started with the run and
+  no event, in band with `allocated` 0, and with the events after the
+  client's `eventCount`, as the Workflow SDK's Worlds answer it; a
+  delivery's is refused with `run_already_started`, which the core handles
+  itself;
+- once a write that ended a run commits, continues the run's release with
+  `runs.reclaim` while a decision names the run in `reclaimPending`, at
+  most `maxEvents` + 1 times, adding the slots each hands on to the write's
+  answer (to the batch result that ended the run, for a batch). A failed
+  reclaim ends the release silently, except in `runs.expire`, which
+  reports it: the run's end has committed, and its expiry releases the
+  rest. A `runs.expire` that left a release expires the run again, at most
+  4 times, merging what each did into one `runExpired`.
+
+## Payloads
 
 The rules never read a payload's bytes: they only check whether a step's
 first `step_started` has an input, and move payloads from the call to the
-events, records and result of the decision. A World may therefore keep its
-payloads out of the call. It replaces each payload in the call with a
-reference, `Payload::reference(index)`: the four bytes `wref` and the
-index of the payload among those it kept, as four big-endian bytes. No
-payload envelope starts with `wref`. The rules put each reference wherever
-its payload belongs, and the World replaces each reference in the decision
-with the payload it names before it commits. Values the World computes from
-payloads, such as a resume's `resumePayloadDigest`, it computes before it
-sends the call. A World that sends payloads whole needs no references.
+events, records and result of the decision. A Store may therefore read its
+run, step and hook records without their payloads.
 
-A Go World does this with `protocol.ReferencePayloads` on the call and
-`(*protocol.RulesPayloads).Resolve` on the decision, which reference
-payloads of `protocol.ReferencedPayloadSize` (1 KiB) or more, below which
-sending a payload costs less than resolving its reference. The Rust SDK's
-Local World runs the machine in its own process, where payloads are
-shared rather than copied, and sends them whole.
+A delivery's session answers the core without echoing payloads the core
+already holds: the results of its writes carry the run, step and hook as
+the records left them, and the only payload it reads after a decision is a
+started run's input, when the Store read the run without it. Between a
+delivery's writes the session keeps the run and step records its last
+commit left, with their payloads stripped, and decides the next write from
+them.
+
+A client's answer carries every payload, as the Workflow SDK's Worlds
+answer: after the decision, in the same transaction, the session reads
+`runPayloads`, `stepPayloads` and `hookPayloads` for the entities it
+answers with whose records it read without them. A run or step the call
+created, and a hook it created, hold the payloads of their event.
 
 ## Committing
 
-A World commits a decision's events and writes together, or none of them,
+A Store commits a decision's events and writes together, or none of them,
 and only while every record the machine read is unchanged:
 
-- a World with transactions (SQLite, Postgres) reads and commits in one
-  transaction, holding the database's write lock or the run's row lock;
-- a World with conditional writes conditions each write on the records it
-  read and on the run's event count, and when a condition fails it starts
-  the call again with a new machine.
+- a Store with transactions (SQLite, Postgres) reads and commits in one
+  transaction, holding the database's write lock or the records' locks;
+- a Store with conditional writes conditions each write on the records it
+  read and on the commit's `conditions`, and when one fails answers
+  `Conflict`, and the session decides the write again.
 
 It appends the events first, then applies the writes in order. Each event
 carries its event ID, `EventId::for_slot` of the next slot of its run's
@@ -181,6 +263,7 @@ when a put's record has none, except after a purge.
 | `purgeRun` | `runId`, `purgedBefore` | Deletes a run's payloads: its steps' input, output and error, its events' payload fields, its hooks' metadata, its stream chunks (each stream ends empty) and its snapshot. `purgedBefore` reports that the run's data was deleted before, so its records no longer hold what it wrote (world-local saves no usage sizes from them). |
 | `purgeStepWrite` | `runId`, `stepId`, `slot` | Deletes what a step that was running when its run's data was deleted wrote since: the step's output and error and the payload of the event at `slot`. |
 | `deleteRun` | `runId` | Deletes a run and every record of it (see "Retention"). |
+| `putLockTick` | `id`, `key`, `tag`, `deploymentId` | Records the lock tick `id` serves `key` for a deployment, if it isn't recorded yet. Only a session writes it (see "Lock ticks"). |
 
 A purge or a `deleteRun` comes after the writes it follows. The call's
 result already leaves out what `purgeStepWrite` deletes; `purgeRun` leaves
@@ -213,12 +296,16 @@ that drops the run's own payloads and sets its `dataPurged`.
 
 ## Lock ticks
 
-A World that runs lock ticks names, on a lock write's answer, the tick
-that serves the key's queue for the writer's deployment (`lockTick`),
-choosing its ID (`[A-Za-z0-9:_-]{1,256}`) and recording the key and tag
-it serves; the machine doesn't name ticks. The runtime arms the tick and
-later calls `locks.tick` with its ID and deployment. The machine decides
-it as the World's half of the Workflow SDK's lock ticks
+A lock write that asks for lock ticks (`lockTicks` on its `lock_created`
+or `lock_acquired`) and leaves calls of its run's deployment waiting on a
+key is answered with the tick that serves the key's queue for that
+deployment (`lockTick`). The session names it, not the machine: its ID is
+`lk:` and the hex of the first 20 bytes of the SHA-256 of the key's tag,
+a zero byte, the deployment, a zero byte and the key; it is due at the
+rules' `next_tick_at` of the key's state; and the commit records it with
+`putLockTick`. A `too_early` refusal carries it too. The runtime arms the
+tick and later calls `locks.tick` with its ID and deployment. The machine
+decides it as the World's half of the Workflow SDK's lock ticks
 (`@workflow/world`'s `lock-ticks.ts`), on the lock rules of every other
 lock write:
 
@@ -285,14 +372,13 @@ many record writes (`putLockKey`, `putLockCall`, `deleteHook`,
 `deleteToken`) to the decision. It releases lock calls first, in
 correlation ID order, then hooks, each whole or not at all, and stops at
 the first that doesn't fit. A decision that leaves anything names the run
-in `reclaimPending`. The World then calls `runs.reclaim` with the run, in
-a decision of its own, after committing, and again while that decision
-names the run; each releases the next part, and at least one lock call or
-hook, so it ends even when one alone writes more than the limit.
+in `reclaimPending`. The session then decides `runs.reclaim` with the
+run, in a transaction of its own, after committing, and again while that
+decision names the run; each releases the next part, and at least one lock
+call or hook, so it ends even when one alone writes more than the limit.
 `runs.reclaim` answers `done`; the slots it hands on are in the
-decision's `lockHandoffs`, which the World wakes as it would a lock
-write's handoffs, for instance by adding them to the answer of the call
-that ended the run before it answers. It refuses with a 409
+decision's `lockHandoffs`, which the session adds to the answer of the
+call that ended the run. It refuses with a 409
 (`run-not-ended`) a run that hasn't ended, and does nothing for a run the
 World doesn't hold. The waits and the run's purge (`purgeRun`) stay in the
 end's decision, one write each.
@@ -302,8 +388,8 @@ closed and a hook already deleted are not released again (it skips closed
 lock calls even without `maxRunEndRecords`), so it is
 idempotent, and two at once are safe, since the World commits each only
 while the records it read are unchanged, and the one that loses decides
-again. A World may call it for any ended run at any time, such as from a
-sweep after a crash.
+again. A World may decide it for any ended run at any time, in a call
+session, such as from a sweep after a crash.
 
 Between the end and its last reclaim, the run's remaining records stay,
 and what is guaranteed is:
@@ -475,53 +561,53 @@ answered as one to a run that never existed: `run_started`, `run_completed`,
 `run_not_found`, a write to a step, hook or wait the run had with that
 entity's not-found refusal, and an in-band write with `in_band_superseded`
 unless it expects the count right after a run's creation (but see "Open
-questions").
+questions"). A Store that keeps a record of the runs it deleted answers a
+`run` read of one with `swept`, and the session refuses a write to it as
+world-postgres refuses it: `run_expired` for a `run_started`, a
+`hook_received` and a `step_started` that does not create its step, which
+the runtime drops rather than retries, and a conflict otherwise. A `swept`
+run read for any other call reads as `none`.
 
 ## Over the C ABI and wasm
 
-A rules machine is a session like a delivery's: `wfn_rules_new` creates
-it, `wfn_rules_start` takes a `RulesStart`, `wfn_rules_send` takes a
-`RulesAnswer`, and each returns its status and the next `RulesNext` in
-one output, as a delivery's calls do; `wfn_rules_free` frees it.
-Messages are CBOR, as the worker protocol's are. Go drives it with
-`(*core.Instance).StartRules` and `(*core.RulesSession).Send`, and
-JavaScript with `Instance.startRules` and `RulesSession.send`.
+A call session is a session like a delivery's: `wfn_call_new` creates it,
+`wfn_call_start` takes a `CallStart`, `wfn_call_send` takes a
+`StoreAnswer`, and each returns its status and the next `CallNext` in one
+output, as a delivery's calls do; `wfn_call_free` frees it. Messages are
+CBOR, as the worker protocol's are. Go drives it with
+`(*core.Instance).StartCall` and `(*core.CallSession).Send`, and
+JavaScript with `Instance.startCall` and `CallSession.send`. A delivery's
+writes go through its own session (`wfn_delivery_*`).
 
 ## Worlds
 
-The Rust SDK's Local World (`crates/sdk/src/worlds/local`) drives the
-machine for `events.create`, `events.createBatch` and each run of
-`runs.deleteDataMany` (`runs.deleteData`): each call is one SQLite
-`IMMEDIATE` transaction that answers the machine's reads from the
-database and commits its decision. Like world-local, it runs no lock ticks
+The Rust SDK's Local World (`crates/sdk/src/worlds/local`) is a Store
+for `events.create`, `events.createBatch` and each run of
+`runs.deleteDataMany` (`runs.deleteData`): each transaction is one SQLite
+`IMMEDIATE` transaction that answers the session's reads from the
+database and commits what it asks to, so it checks no conditions. Like world-local, it runs no lock ticks
 and sets none of the optional limits, so each run's end releases
 everything in its own transaction, and it has no time-based retention. It
 stores no `dataPurged`: it stamps a run's `expiredAt` only in the write
 that purges its data, so it answers `dataPurged` for a run with one.
 
 The Rust SDK's Postgres World (`crates/sdk/src/worlds/postgres`) stores
-runs in `@workflow/world-postgres`'s tables and drives the machine for the
-same calls and for `runs.expire`, each in one `READ COMMITTED`
-transaction. Each round of reads is one round trip: a statement that takes
+runs in `@workflow/world-postgres`'s tables and is a Store for the same
+calls and for `locks.tick` and `runs.expire`, each transaction one
+`READ COMMITTED` transaction. Each round of reads is one round trip: a statement that takes
 the transaction-scoped advisory locks of the records it reads, keyed as
 go-workflow's Postgres World keys them (a run's covers its log, steps,
 waits, resumes, start hook admission and lock calls; a hook, a token, a
 lock key and a rate limit key each have their own), then one that reads
-them all as `jsonb`. The decision commits in one more round trip, which
-takes the locks of what it writes, and reads back the payloads its
-result's run, step and hook leave out, since its records are read without
-them. A deadlock, serialization failure or unique violation decides the
-call again. Disposals and resumes are its `hook_disposed` and
+them all as `jsonb`, its records without their payloads. The commit is
+one more round trip, which takes the locks of what it writes. Since a
+transaction holds the locks of what it read, it checks no conditions. A
+deadlock, serialization failure or unique violation answers a conflict. Disposals and resumes are its `hook_disposed` and
 `hook_received` events; a start hook rejection is a
-`workflow_start_hook_admissions` row. It runs lock ticks as go-workflow's
-Postgres World does: a lock call that asks for them (`lockTicks`) and
-leaves calls of its run's deployment waiting on its key names the tick
-`lk:` and the hex of the first 20 bytes of the SHA-256 of the scope, the
-deployment and the key, records it in `workflow_lock_ticks`, which answers
-`LockTick`, and returns it due at the rules' `next_tick_at`, on its result
-or on a `too_early` refusal. `locks.tick` decides again at once while the
-decision wrote and names its next tick at now, so a tick past
-`maxRunEndRecords` closes everything in one call. Each tick's arm is one
+`workflow_start_hook_admissions` row. A `putLockTick` is a
+`workflow_lock_ticks` row, which answers `lockTick`. `locks.tick` decides
+again at once while the decision wrote and names its next tick at now, so
+a tick past `maxRunEndRecords` closes everything in one call. Each tick's arm is one
 Graphile job, keyed `lock-tick:<id>` in a Graphile queue of the same name,
 due at the earliest grid point any arm named. `maxLockWaiters`,
 `maxLockConcurrency` and `maxRunEndRecords` are set from its `Config`,
@@ -531,10 +617,7 @@ the data of runs that ended `dataRetention` ago with `runs.deleteData`,
 then calls `runs.expire` for runs due by `metadataRetentionMs` or a hook's
 token retention, and stamps a run's `expiredAt` only when it deletes the
 run's data, as world-postgres's sweep does. `deleteRun` leaves the run's ID in
-`workflow_swept_runs`, and a later call to that run is refused as
-world-postgres refuses it: `run_expired` for a `run_started`, a
-`hook_received` and a `step_started` that does not create its step, a
-conflict otherwise. It answers `runs.getEncryptionKey` with
+`workflow_swept_runs`, and a `run` read of it answers `swept`. It answers `runs.getEncryptionKey` with
 world-postgres's run keys: HKDF-SHA256 of the root key of the newest
 configured entry whose time is at or before the time of the run ID's ULID,
 with a zero salt and the info `workflow-postgres|<runId>`. Vercel's World
@@ -542,10 +625,13 @@ has no rules of its own: its server decides.
 
 ## Conformance
 
-The World vectors (`vectors/world/`, `vectors/world-local/`) play against
-the machine with an in-memory record store
+The World vectors (`vectors/world/`, `vectors/world-local/`) play through
+call sessions on an in-memory Store that checks conditions
 (`crates/core/tests/world_rules_vectors.rs`), so the rules pass every World
-vector before a World stores anything. The store answers `runs.get`,
+vector before a World stores anything. The Store vectors
+(`vectors/store/`) play what the session adds around the rules on the same
+Store: lock tick IDs, a client's `run_already_started`, and an ended run's
+release over several `runs.reclaim`s. The store answers `runs.get`,
 `events.list` and `events.get` itself. As with the Local World, the
 `vectors/world/` vectors, whose reference is world-sim, play up to the calls
 where world-local answers otherwise. No vector holds a lock tick or a

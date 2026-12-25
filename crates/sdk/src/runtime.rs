@@ -9,25 +9,30 @@ use workflow_native_core::protocol::world::StreamsWriteMultiInput;
 
 use futures_util::future::join_all;
 use tokio::sync::mpsc;
-use workflow_native_core::delivery::Delivery as Machine;
+use workflow_native_core::protocol::entities::Run;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{
     HealthCheckPayload, QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
     queue_workflow_name,
 };
+use workflow_native_core::protocol::rules::{RulesRecord, RulesWrite};
+use workflow_native_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
 use workflow_native_core::protocol::time::{Millis, Timestamp};
 use workflow_native_core::protocol::worker::{
     DeliveryOutcome, DeliveryStart, EffectCompletion, HostInput, HostMessage, Job, Next,
     ParentNotice, StepCompletion, StepInvocation, StepOutcome, WorkflowYield,
 };
-use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
+use workflow_native_core::protocol::world::{
+    EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
+};
+use workflow_native_core::session::Session as Machine;
 
 use crate::error::timestamp;
 use crate::live_feed::{Intervals, LogTail, Seen};
 use crate::registry::Registry;
 use crate::warnings::RunLog;
-use crate::worlds::{BoxFuture, StreamRef, World};
+use crate::worlds::{BoxFuture, StoreTransaction, StreamRef, World};
 use crate::{Error, executor, lifecycle, step, telemetry};
 
 /// Executes each message a World's queue delivers, as a queue handler.
@@ -178,6 +183,103 @@ impl Watch {
     }
 }
 
+/// One of a delivery's writes as a Store transaction: what the delivery's
+/// session asks of the Store, and the events it committed, which the host
+/// observes as it would a World's answer.
+struct DeliveryWrite<'a> {
+    delivery: &'a Arc<Mutex<Machine>>,
+    /// The commit asked for last.
+    commit: Option<StoreCommit>,
+    observed: Vec<(Seen, Result<WorldResult, WorldError>)>,
+    /// The session's refusal of an answer.
+    failed: Option<String>,
+}
+
+impl StoreTransaction for DeliveryWrite<'_> {
+    fn request(&mut self) -> Option<StoreRequest> {
+        if self.failed.is_some() {
+            return None;
+        }
+        match lock(self.delivery).next() {
+            Next::Read { reads } => Some(StoreRequest::Read { reads }),
+            Next::Commit { commit } => {
+                self.commit = Some(commit.clone());
+                Some(StoreRequest::Commit { commit })
+            }
+            _ => None,
+        }
+    }
+
+    fn answer(&mut self, answer: StoreAnswer) {
+        match &answer {
+            StoreAnswer::Committed => {
+                if let Some(commit) = self.commit.take() {
+                    self.observed.extend(committed(commit));
+                }
+            }
+            StoreAnswer::Records { records } => {
+                for record in records {
+                    if let RulesRecord::Events { events } = record
+                        && !events.is_empty()
+                    {
+                        self.observed.push((
+                            Seen::Write,
+                            Ok(WorldResult::EventBatch(EventBatchResult {
+                                results: Vec::new(),
+                                events: events.clone(),
+                                has_more: false,
+                                allocated: None,
+                            })),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let sent = lock(self.delivery).send(HostMessage {
+            now: now(),
+            input: HostInput::Store { answer },
+        });
+        if let Err(error) = sent {
+            self.failed = Some(error.to_string());
+        }
+    }
+}
+
+/// A commit's events as the answer the host observes: each appended event
+/// with the run the commit wrote, by run.
+fn committed(commit: StoreCommit) -> Vec<(Seen, Result<WorldResult, WorldError>)> {
+    let runs: std::collections::HashMap<RunId, Run> = commit
+        .writes
+        .iter()
+        .filter_map(|write| match write {
+            RulesWrite::PutRun { record } => Some((record.run.run_id.clone(), record.run.clone())),
+            _ => None,
+        })
+        .collect();
+    commit
+        .events
+        .into_iter()
+        .map(|event| {
+            let result = EventResult {
+                run: runs.get(&event.run_id).cloned(),
+                event: Some(event),
+                events: Vec::new(),
+                has_more: false,
+                step: None,
+                hook: None,
+                wait: None,
+                step_created: false,
+                allocated: None,
+                max_events: None,
+                lock_handoffs: Vec::new(),
+                lock_tick: None,
+            };
+            (Seen::Write, Ok(WorldResult::Event(Box::new(result))))
+        })
+        .collect()
+}
+
 impl Runtime {
     /// Runs a delivery, then ends its spans, logs the warnings its run's log
     /// calls for and hands the run ends it wrote to the lifecycle hooks.
@@ -241,6 +343,7 @@ impl Runtime {
             capabilities: self.world.capabilities(),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
+            store: self.world.store().map(|store| store.store_config()),
             registry: registry.protocol(),
             limits: crate::limits::with_env(&registry.limits),
         };
@@ -275,6 +378,30 @@ impl Runtime {
                         .map(|(id, _, result)| EffectCompletion { id, result })
                         .collect();
                     vec![HostInput::EffectsCompleted { completed }]
+                }
+                Next::Read { .. } | Next::Commit { .. } => {
+                    let Some(store) = self.world.store() else {
+                        return DeliveryOutcome::Retry {
+                            message: "the core asked a World without a Store to read".to_owned(),
+                        };
+                    };
+                    let mut tx = DeliveryWrite {
+                        delivery: &delivery,
+                        commit: None,
+                        observed: Vec::new(),
+                        failed: None,
+                    };
+                    store.serve(&mut tx).await;
+                    if let Some(error) = tx.failed {
+                        return DeliveryOutcome::Retry { message: error };
+                    }
+                    for (seen, result) in tx.observed {
+                        tail.observe(&seen, &result);
+                        if let Ok(result) = &result {
+                            watch.observe(true, result);
+                        }
+                    }
+                    Vec::new()
                 }
                 Next::Activate(activation) => {
                     if let Some(Job::StartWorkflow { run, .. }) = activation.jobs.first() {

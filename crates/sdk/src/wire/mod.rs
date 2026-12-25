@@ -582,6 +582,13 @@ pub(crate) fn rpc_error(failure: &Failure) -> Value {
     if !error.lock_handoffs.is_empty() {
         detail("lockHandoffs", to_wire(&error.lock_handoffs));
     }
+    // An in-band refusal says where the run's log is.
+    if let Some(seq) = error.seq {
+        detail("seq", Value::Integer(Integer::from(seq)));
+    }
+    if let Some(seq_in_band) = error.seq_in_band {
+        detail("seqInBand", Value::Integer(Integer::from(seq_in_band)));
+    }
     if let Some(details) = details {
         set(&mut value, "details", details);
     }
@@ -661,6 +668,8 @@ pub(crate) fn world_error_from(value: &Value) -> WorldError {
         lock_handoffs: detail("lockHandoffs")
             .and_then(|list| from_wire(list.clone()).ok())
             .unwrap_or_default(),
+        seq: detail("seq").and_then(|seq| from_wire(seq.clone()).ok()),
+        seq_in_band: detail("seqInBand").and_then(|seq| from_wire(seq.clone()).ok()),
     }
 }
 

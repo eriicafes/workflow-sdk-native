@@ -70,6 +70,20 @@ pub enum RulesCall {
     RunsExpire(RunsExpireParams),
 }
 
+impl RulesCall {
+    /// The call's method name.
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::EventsCreate(_) => "events.create",
+            Self::EventsCreateBatch(_) => "events.createBatch",
+            Self::LocksTick(_) => "locks.tick",
+            Self::RunsReclaim(_) => "runs.reclaim",
+            Self::RunsDeleteData(_) => "runs.deleteData",
+            Self::RunsExpire(_) => "runs.expire",
+        }
+    }
+}
+
 /// The input of `runs.reclaim`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -383,6 +397,27 @@ pub enum RulesRead {
         /// The tick's ID.
         id: String,
     },
+    /// A run with its payloads, its input, output and error and its start
+    /// hook's metadata, which the session reads for a client's answer:
+    /// [`RulesRecord::Run`]. The rules never read it.
+    RunPayloads {
+        /// The run.
+        run_id: RunId,
+    },
+    /// A step with its input, output and error, for a client's answer:
+    /// [`RulesRecord::Step`].
+    StepPayloads {
+        /// The step's run.
+        run_id: RunId,
+        /// The step.
+        step_id: StepId,
+    },
+    /// A hook with its metadata, for a client's answer:
+    /// [`RulesRecord::Hook`].
+    HookPayloads {
+        /// The hook.
+        hook_id: HookId,
+    },
 }
 
 /// A record the World answers a read with.
@@ -396,6 +431,10 @@ pub enum RulesRead {
 pub enum RulesRecord {
     /// The World holds no such record.
     None,
+    /// A run the World deleted under its retention and keeps the ID of, for
+    /// a `run` read: a write to it is refused as one to a finished run.
+    /// Otherwise as [`RulesRecord::None`].
+    Swept,
     /// A run.
     Run {
         /// The run's record.
@@ -612,6 +651,19 @@ pub enum RulesWrite {
     DeleteRun {
         /// The run.
         run_id: RunId,
+    },
+    /// Records the lock key a lock tick the session named serves, which
+    /// a `lockTick` read answers, for the deployment whose calls it wakes.
+    /// Written once per ID; a later write of the same ID changes nothing.
+    PutLockTick {
+        /// The tick's ID.
+        id: String,
+        /// The lock key.
+        key: String,
+        /// The tag the key is partitioned by, empty for none.
+        tag: String,
+        /// The deployment the tick serves.
+        deployment_id: String,
     },
 }
 

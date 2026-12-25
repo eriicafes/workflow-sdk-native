@@ -44,6 +44,55 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
     assert_eq!(&from_cbor, value, "CBOR");
 }
 
+/// The Store session's messages round-trip.
+fn store_round_trip(writes: &[workflow_native_protocol::rules::RulesWrite], run_id: &str) {
+    use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer, StoreCommit};
+    use workflow_native_protocol::worker::{HostInput, HostMessage, Next};
+
+    let commit: StoreCommit = serde_json::from_value(json!({
+        "events": [step_created_event()],
+        "writes": writes,
+        "conditions": [{"type": "run", "runId": run_id, "eventCount": 4, "seqInBand": 2}],
+        "expire": {"runId": run_id, "at": 1_760_000_065_000_i64},
+        "reclaim": run_id
+    }))
+    .unwrap();
+    round_trip(&commit);
+    round_trip(&Next::Commit {
+        commit: commit.clone(),
+    });
+    round_trip(&CallNext::Commit { commit });
+    for answer in [
+        json!({"type": "committed"}),
+        json!({"type": "conflict"}),
+        json!({"type": "failed", "error": {"code": "internal", "message": "down"}}),
+    ] {
+        let answer: StoreAnswer = serde_json::from_value(answer).unwrap();
+        round_trip(&answer);
+        round_trip(&HostMessage {
+            now: workflow_native_protocol::time::Timestamp(1_760_000_000_000),
+            input: HostInput::Store { answer },
+        });
+    }
+    let start: CallStart = serde_json::from_value(json!({
+        "protocolVersion": 0,
+        "call": {"method": "runs.expire", "input": {"runId": run_id}},
+        "now": 1_760_000_000_000_i64,
+        "store": {"tag": "blue", "limits": {"maxEvents": 25_000, "hookRetentionDays": 30.0},
+            "conditions": true}
+    }))
+    .unwrap();
+    round_trip(&start);
+    let done: CallNext = serde_json::from_value(json!({
+        "type": "done",
+        "result": {"err": {"code": "conflict", "sentinel": "in_band_superseded", "message": "m",
+            "seq": 5, "seqInBand": 3}},
+        "lockHandoffs": [{"runId": "wrun_2", "correlationId": "lock_1", "fencingToken": 3}]
+    }))
+    .unwrap();
+    round_trip(&done);
+}
+
 fn step_created_event() -> Event {
     Event {
         run_id: RunId::from("wrun_01JAAAAAAAAAAAAAAAAAAAAAAA"),
@@ -85,21 +134,6 @@ fn payloads_are_byte_strings_in_cbor() {
     ciborium::into_writer(&Payload::from(vec![1, 2, 3]), &mut bytes).unwrap();
     // Major type 2, a byte string, of length 3.
     assert_eq!(bytes, [0x43, 1, 2, 3]);
-}
-
-#[test]
-fn payload_references_are_the_prefix_and_a_big_endian_index() {
-    let reference = Payload::reference(258);
-    assert_eq!(reference.as_bytes(), b"wref\x00\x00\x01\x02");
-    assert_eq!(reference.reference_index(), Some(258));
-    assert_eq!(Payload::from(b"devl[1]".to_vec()).reference_index(), None);
-    assert_eq!(Payload::from(b"wref\x00".to_vec()).reference_index(), None);
-    let mut bytes = Vec::new();
-    ciborium::into_writer(&reference, &mut bytes).unwrap();
-    assert_eq!(
-        ciborium::from_reader::<Payload, _>(&bytes[..]).unwrap(),
-        reference
-    );
 }
 
 #[test]
@@ -326,6 +360,12 @@ fn worker_messages_round_trip() {
         capabilities: Default::default(),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),
+        store: Some(workflow_native_protocol::store::StoreConfig {
+            tag: Some("blue".into()),
+            limits: serde_json::from_value(json!({"maxEvents": 25_000, "hookRetentionDays": 30.0}))
+                .unwrap(),
+            conditions: true,
+        }),
         registry: Registry {
             workflows: vec!["onboard".into()],
             steps: vec![RegisteredStep {
@@ -423,6 +463,8 @@ fn worker_messages_round_trip() {
                     retry_at: None,
                     lock_tick: None,
                     lock_handoffs: Vec::new(),
+                    seq: Some(5),
+                    seq_in_band: Some(3),
                 }),
             }],
         },
@@ -536,6 +578,8 @@ fn results_are_tagged_ok_or_err() {
         retry_at: None,
         lock_tick: None,
         lock_handoffs: Vec::new(),
+        seq: None,
+        seq_in_band: None,
     })]);
     assert_eq!(
         serde_json::to_value(&batch).unwrap(),
@@ -699,6 +743,8 @@ fn rate_limits_and_locks_round_trip() {
         retry_at: Some(Timestamp(9_000)),
         lock_tick: None,
         lock_handoffs: vec![handoff],
+        seq: None,
+        seq_in_band: None,
     });
     // A lock call without concurrency or lease takes the SDK's defaults.
     let lock: Command = serde_json::from_value(json!({"type": "lock", "key": "db"})).unwrap();
@@ -1283,10 +1329,19 @@ fn world_rules_round_trip() {
         {"type": "lockCall", "runId": run_id, "correlationId": "lock_1"},
         {"type": "runLockCalls", "runId": run_id},
         {"type": "rateKey", "key": "k"},
-        {"type": "lockTick", "id": "lk:db"}
+        {"type": "lockTick", "id": "lk:db"},
+        {"type": "runPayloads", "runId": run_id},
+        {"type": "stepPayloads", "runId": run_id, "stepId": "step_1"},
+        {"type": "hookPayloads", "hookId": "hook_1"}
     ]))
     .unwrap();
-    round_trip(&RulesNext::Read { reads });
+    round_trip(&RulesNext::Read {
+        reads: reads.clone(),
+    });
+    round_trip(&workflow_native_protocol::store::CallNext::Read {
+        reads: reads.clone(),
+    });
+    round_trip(&workflow_native_protocol::worker::Next::Read { reads });
 
     let answers: Vec<RulesRecord> = serde_json::from_value(json!([
         {"type": "none"},
@@ -1307,9 +1362,13 @@ fn world_rules_round_trip() {
         {"type": "lockCall", "call": lock_call},
         {"type": "lockCalls", "calls": [lock_call]},
         {"type": "rateKey", "state": {"tatUs": 1_760_000_000_000_000_i64}},
-        {"type": "lockTick", "tick": {"key": "db", "tag": "blue"}}
+        {"type": "lockTick", "tick": {"key": "db", "tag": "blue"}},
+        {"type": "swept"}
     ]))
     .unwrap();
+    round_trip(&workflow_native_protocol::store::StoreAnswer::Records {
+        records: answers.clone(),
+    });
     round_trip(&RulesAnswer { answers });
 
     let writes: Vec<RulesWrite> = serde_json::from_value(json!([
@@ -1332,9 +1391,11 @@ fn world_rules_round_trip() {
         {"type": "purgeRun", "runId": run_id},
         {"type": "purgeRun", "runId": run_id, "purgedBefore": true},
         {"type": "purgeStepWrite", "runId": run_id, "stepId": "step_1", "slot": 6},
-        {"type": "deleteRun", "runId": run_id}
+        {"type": "deleteRun", "runId": run_id},
+        {"type": "putLockTick", "id": "lk:db", "key": "db", "tag": "", "deploymentId": "dpl_1"}
     ]))
     .unwrap();
+    store_round_trip(&writes, run_id);
     let decision = RulesDecision {
         events: vec![step_created_event()],
         writes,

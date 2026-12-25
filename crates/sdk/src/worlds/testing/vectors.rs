@@ -326,17 +326,20 @@ fn with_world_cursors(value: &Value, cursors: &HashMap<String, String>) -> Value
 }
 
 /// `value` without what each World writes its own way, with wait IDs
-/// written as the reference writes them.
+/// written as the reference writes them. An error's `seq` and `seqInBand`
+/// are left out too: the reference's vectors leave them out of an
+/// `InBandSupersededError`, which the SDK's carries.
 fn normalize(value: &Value) -> Value {
     match value {
         Value::Object(fields) => {
+            let error = fields.contains_key("sentinel");
             let mut normalized: Map<String, Value> = fields
                 .iter()
                 .filter(|(name, _)| {
                     !matches!(
                         name.as_str(),
                         "message" | "cursor" | "maxEvents" | "allocated" | "resumeId" | "lockTick"
-                    )
+                    ) && !(error && matches!(name.as_str(), "seq" | "seqInBand"))
                 })
                 .map(|(name, item)| (name.clone(), normalize(item)))
                 .collect();

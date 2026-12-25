@@ -40,5 +40,7 @@ pub fn world_error(code: WorldErrorCode, message: impl Into<String>) -> WorldErr
         retry_at: None,
         lock_tick: None,
         lock_handoffs: Vec::new(),
+        seq: None,
+        seq_in_band: None,
     }
 }

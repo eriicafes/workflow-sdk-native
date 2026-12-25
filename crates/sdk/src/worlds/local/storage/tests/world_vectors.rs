@@ -236,6 +236,12 @@ fn normalize(value: &mut Value) {
             fields.remove("maxEvents");
             fields.remove("resumeId");
             fields.remove("cursor");
+            // world-sim's vectors leave out an InBandSupersededError's
+            // counts, which the SDK's error carries.
+            if fields.contains_key("sentinel") {
+                fields.remove("seq");
+                fields.remove("seqInBand");
+            }
             if let (Some(Value::String(wait_id)), Some(Value::String(run_id))) =
                 (fields.get("waitId"), fields.get("runId"))
                 && let Some(rest) = wait_id.strip_prefix(&format!("{run_id}-"))

@@ -100,15 +100,15 @@ export class Instance {
   }
 
   /**
-   * Starts a World rules decision from an encoded RulesStart; returns its
-   * session and the encoded first RulesNext.
+   * Starts a call session, a client's write decided on a Store, from an
+   * encoded CallStart; returns its session and the encoded first CallNext.
    */
-  startRules(bytes) {
-    const handle = this.exports.wfn_rules_new(0);
+  startCall(bytes) {
+    const handle = this.exports.wfn_call_new(0);
     if (handle === 0) throw new Error("the core refused CBOR");
-    const session = new RulesSession(this, handle);
+    const session = new CallSession(this, handle);
     try {
-      return [session, session.call(this.exports.wfn_rules_start, bytes)];
+      return [session, session.call(this.exports.wfn_call_start, bytes)];
     } catch (error) {
       session.free();
       throw error;
@@ -159,21 +159,21 @@ export class Session {
   }
 }
 
-/** One World rules decision's session. */
-export class RulesSession {
+/** One call session: a client's write decided on a Store. */
+export class CallSession {
   constructor(instance, handle) {
     this.instance = instance;
     this.handle = handle;
   }
 
-  /** Answers the machine's reads with an encoded RulesAnswer; returns the encoded RulesNext. */
+  /** Answers a read or a commit with an encoded StoreAnswer; returns the encoded CallNext. */
   send(bytes) {
-    return this.call(this.instance.exports.wfn_rules_send, bytes);
+    return this.call(this.instance.exports.wfn_call_send, bytes);
   }
 
   /** Releases the session. */
   free() {
-    this.instance.exports.wfn_rules_free(this.handle);
+    this.instance.exports.wfn_call_free(this.handle);
   }
 
   call(fn, bytes) {

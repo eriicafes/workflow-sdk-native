@@ -5,6 +5,7 @@
 //! `metadataRetentionMs`, and the deletion of hooks whose token retention
 //! ended.
 
+#[allow(dead_code)]
 mod rules_store;
 
 use serde_json::{Value, json};

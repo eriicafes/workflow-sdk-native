@@ -19,6 +19,13 @@ pub trait World: Send + Sync + 'static {
         Features::default()
     }
 
+    /// The World's Store, when the core decides its writes: a delivery's
+    /// writes are then read and committed on it ([`Store`]). `None` by
+    /// default, for a World that serves its own writes.
+    fn store(&self) -> Option<&dyn Store> {
+        None
+    }
+
     /// The spec version of the runs the World creates. By default the
     /// version its capabilities allow, as the Workflow SDK's
     /// `mintedSpecVersion` picks it.
