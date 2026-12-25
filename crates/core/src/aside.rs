@@ -11,14 +11,15 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use sha2::{Digest, Sha256};
 
 use crate::delivery::call_failed;
-use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
-use crate::protocol::SPEC_VERSION;
+use crate::envelope::{self, Encryption, Entropy, RunKeys};
+use crate::formats::{self, RunFormats};
 use crate::protocol::client::ResolveData;
 use crate::protocol::client::{HooksGetByTokenInput, StreamRef};
 use crate::protocol::entities::Hook;
 use crate::protocol::event::{EventKind, HookReceivedData, NewEvent};
 use crate::protocol::ids::RunId;
 use crate::protocol::payload::Payload;
+use crate::protocol::pure::Codec;
 use crate::protocol::queue::{
     HealthCheckPayload, QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload,
     workflow_queue_name,
@@ -30,6 +31,7 @@ use crate::protocol::world::{
     Capabilities, EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, WorldCall,
     WorldError, WorldResult,
 };
+use crate::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
 
 /// The waits before each retry of a parent notice, in milliseconds, as the
 /// Workflow SDK's `notifyParentOfRunCompletion` spaces them.
@@ -47,8 +49,11 @@ pub const HOOK_RESUME_INPUT_VERSION: u32 = 1;
 /// answers with.
 pub const CHILD_RUN_COMPLETION_VERSION: u32 = 1;
 
-/// The spec version from which payloads are compressed.
-const SPEC_VERSION_COMPRESSION: u32 = 5;
+/// The resume deduplication version from which a World that attests it on
+/// a hook records a named resume's payload once.
+const HOOK_RESUME_DEDUP_VERSION: u32 = 1;
+/// The spec version from which a run has one orchestrator at a time.
+const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 
 /// What an aside asks the host for.
 pub(crate) enum Asked {
@@ -395,7 +400,13 @@ impl Notify {
                 Err(error) => return self.failed(now, "hooks.getByToken", error, new_id),
             },
             // The run's key's answer.
+            // A run that does not read payloads encrypted with its key gets
+            // the payload unencrypted, as the Workflow SDK's resumeHook
+            // writes it.
             (NotifyStep::Key, Some(result)) => match result {
+                Ok(WorldResult::EncryptionKey(Some(_))) if !self.formats().encrypted => {
+                    self.create(Encryption::None)
+                }
                 Ok(WorldResult::EncryptionKey(Some(key))) => match run_key(&key) {
                     Some(key) => self.create(Encryption::Run(&RunKeys::new(&key))),
                     None => {
@@ -451,15 +462,27 @@ impl Notify {
         vec![Asked::Call(id, call)]
     }
 
-    /// The hook_received write, with the payload protected as given.
+    /// The payload formats the hook's run reads, as its resume context
+    /// records its runtime.
+    fn formats(&self) -> RunFormats {
+        let context = &self
+            .hook
+            .as_ref()
+            .expect("the notice read its hook")
+            .resume_context;
+        formats::run_formats(&context.workflow_core_version, &context.node_version)
+    }
+
+    /// The hook_received write, with the payload protected as given and
+    /// compressed in a format the hook's run reads. The resume is named, so
+    /// its retries record the payload once, when the World deduplicates
+    /// resumes or attests it on the hook it answered.
     fn create(&mut self, encryption: Encryption<'_>) -> WorldCall {
         self.step = NotifyStep::Create;
+        let formats = self.formats();
         let hook = self.hook.as_ref().expect("the notice read its hook");
-        let compression = if hook.resume_context.run_spec_version >= SPEC_VERSION_COMPRESSION {
-            Compression::Zstd
-        } else {
-            Compression::None
-        };
+        let compression =
+            formats::compression_for(hook.resume_context.run_spec_version, formats, Codec::Zstd);
         let payload = envelope::wrap(
             &self.notice.payload,
             compression,
@@ -467,22 +490,43 @@ impl Notify {
             &mut self.context.entropy,
         );
         let mut options = EventsCreateOptions::default();
-        if self.context.capabilities.hook_resume_dedup {
+        let attested = hook.resume_capabilities.as_ref().is_some_and(|attested| {
+            attested.hook_resume_dedup_version >= HOOK_RESUME_DEDUP_VERSION
+        });
+        if self.context.capabilities.hook_resume_dedup || attested {
             options.resume_id = Some(self.resume_id.clone());
             options.resume_payload_digest = Some(hex(&Sha256::digest(&payload)));
         }
+        // The event is written at the run's spec version, with the token
+        // unless the hook is a spec 1 hook, and with the workflow's name,
+        // which keys the payload, from spec 9.
+        let run_spec_version = hook.resume_context.run_spec_version;
+        let legacy = hook.spec_version <= SPEC_VERSION_LEGACY;
         WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: hook.run_id.clone(),
             event: NewEvent {
                 kind: EventKind::HookReceived(HookReceivedData {
                     payload: Some(Payload::from(payload)),
-                    workflow_name: hook.resume_context.workflow_name.clone(),
-                    token: hook.token.clone(),
+                    workflow_name: if !legacy
+                        && run_spec_version >= SPEC_VERSION_SINGLE_ORCHESTRATOR
+                    {
+                        hook.resume_context.workflow_name.clone()
+                    } else {
+                        String::new()
+                    },
+                    token: if legacy {
+                        String::new()
+                    } else {
+                        hook.token.clone()
+                    },
                 }),
                 correlation_id: hook.hook_id.0.clone(),
                 occurred_at: None,
                 consumed_through: None,
-                spec_version: SPEC_VERSION,
+                spec_version: match run_spec_version {
+                    0 => SPEC_VERSION,
+                    version => version.min(SPEC_VERSION),
+                },
             },
             options,
         }))
@@ -505,12 +549,12 @@ impl Notify {
             ),
             message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
                 run_id: hook.run_id.clone(),
-                run_spec_version: SPEC_VERSION,
+                run_spec_version: hook.resume_context.run_spec_version,
                 ..Default::default()
             })),
             opts: QueueOptions {
                 deployment_id,
-                spec_version: Some(SPEC_VERSION),
+                spec_version: Some(hook.resume_context.run_spec_version),
                 ..Default::default()
             },
         }))

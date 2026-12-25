@@ -1278,6 +1278,7 @@ fn create_hook(
         is_system: data.is_system,
         token_retention_until: data.token_retention_until,
         claimed_from,
+        resume_capabilities: None,
         spec_version,
         created_at: at,
     };
@@ -1389,6 +1390,7 @@ fn write_start_hook(tx: &mut Tx<'_>, run: &Run) {
         is_system: false,
         token_retention_until: start_hook.token_retention_until,
         claimed_from: None,
+        resume_capabilities: None,
         spec_version: run.spec_version,
         created_at: run.created_at,
     };

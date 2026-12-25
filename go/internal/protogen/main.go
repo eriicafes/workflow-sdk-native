@@ -274,13 +274,17 @@ func (g *generator) fields(owner string, s schema, skip []string) ([]field, erro
 		g.recordKind(owner, key, property)
 		g.comment(property, "\t")
 		tag := key
+		// A field with a default is written always, null when it may be,
+		// except a pointer that may not be null left nil: its reader takes
+		// the default then.
 		_, hasDefault := property["default"]
-		if !isRequired && !hasDefault {
+		_, nullable := nonNull(property)
+		always := isRequired || hasDefault && (nullable || !strings.HasPrefix(typ, "*"))
+		if !always {
 			tag += ",omitempty"
 		}
 		g.printf("\t%s %s `cbor:%q`\n", goName(key), typ, tag)
-		_, nullable := nonNull(property)
-		byKey[key] = field{key: key, name: goName(key), typ: typ, always: isRequired || hasDefault, nullable: nullable}
+		byKey[key] = field{key: key, name: goName(key), typ: typ, always: always, nullable: nullable}
 	}
 	var fields []field
 	for _, key := range keys {

@@ -4851,7 +4851,8 @@
         },
         "isWebhook": {
           "type": "boolean",
-          "description": "Reports that HTTP requests to the hook's URL resume it."
+          "description": "Reports that HTTP requests to the hook's URL resume it.",
+          "default": false
         },
         "isSystem": {
           "type": "boolean",
@@ -4880,6 +4881,17 @@
           ],
           "description": "The hook a forced claim took the token from."
         },
+        "resumeCapabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookResumeCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the World attests of resumes on this read: present when it\ndeduplicates them."
+        },
         "specVersion": {
           "type": "integer",
           "format": "uint32",
@@ -4896,7 +4908,6 @@
         "hookId",
         "token",
         "resumeContext",
-        "isWebhook",
         "specVersion",
         "createdAt"
       ],
@@ -5154,6 +5165,21 @@
       ],
       "description": "A committed hook resume."
     },
+    "HookResumeCapabilities": {
+      "type": "object",
+      "properties": {
+        "hookResumeDedupVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the resume deduplication the World enforces: a\nwrite naming a resume ID records its payload once from version 1."
+        }
+      },
+      "required": [
+        "hookResumeDedupVersion"
+      ],
+      "description": "What a World attests of resumes on one read of a hook."
+    },
     "HookResumeContext": {
       "type": "object",
       "properties": {
@@ -5178,6 +5204,10 @@
         "workflowCoreVersion": {
           "type": "string",
           "description": "The `workflowCoreVersion` the run's execution context records."
+        },
+        "nodeVersion": {
+          "type": "string",
+          "description": "The `nodeVersion` the run's execution context records."
         }
       },
       "required": [
@@ -7144,6 +7174,20 @@
       "type": "string",
       "contentEncoding": "base64"
     },
+    "PayloadReader": {
+      "type": "object",
+      "properties": {
+        "workflowCoreVersion": {
+          "type": "string",
+          "description": "Its `workflowCoreVersion`; empty when it records none."
+        },
+        "nodeVersion": {
+          "type": "string",
+          "description": "Its `nodeVersion`; empty when it records none."
+        }
+      },
+      "description": "What a run's execution context records of the runtime that reads its\npayloads."
+    },
     "Protection": {
       "oneOf": [
         {
@@ -7392,6 +7436,17 @@
             "entropy": {
               "$ref": "#/$defs/Payload",
               "description": "32 random bytes, which seed the payload's nonce and ephemeral\nkey."
+            },
+            "reader": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PayloadReader"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a payload written into another run, what that run's\nexecution context records of its runtime: the payload uses only\nthe formats the run reads, as the Workflow SDK's writers detect\nthem, so it is compressed only with a codec the run decodes and\nencrypted with the run's key only when the run reads that."
             }
           },
           "required": [

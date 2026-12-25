@@ -7,6 +7,7 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 
 use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use crate::formats;
 use crate::protocol::SPEC_VERSION;
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::pure::{Codec, Protection, PureCall, PureReply};
@@ -76,8 +77,24 @@ pub fn call(call: PureCall) -> Result<PureReply, String> {
             codec,
             protection,
             entropy,
+            reader,
         } => {
-            let compression = compression(spec_version.unwrap_or(SPEC_VERSION), codec);
+            let spec_version = spec_version.unwrap_or(SPEC_VERSION);
+            let (compression, protection) = match reader {
+                None => (compression(spec_version, codec), protection),
+                Some(reader) => {
+                    let formats =
+                        formats::run_formats(&reader.workflow_core_version, &reader.node_version);
+                    let protection = match protection {
+                        Protection::Run { .. } if !formats.encrypted => Protection::None,
+                        protection => protection,
+                    };
+                    (
+                        formats::compression_for(spec_version, formats, codec),
+                        protection,
+                    )
+                }
+            };
             Ok(PureReply::Bytes {
                 bytes: wrap(&value, compression, &protection, &entropy)?.into(),
             })

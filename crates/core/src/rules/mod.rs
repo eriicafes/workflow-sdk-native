@@ -675,7 +675,7 @@ pub fn max_events_for(run: &Run, max_events: u32) -> u32 {
 
 /// The resume context a hook copies off its run.
 pub fn resume_context(run: &Run) -> HookResumeContext {
-    let workflow_core_version = match run.execution_context.get("workflowCoreVersion") {
+    let recorded = |key: &str| match run.execution_context.get(key) {
         Some(JsonValue::String(version)) => version.clone(),
         _ => String::new(),
     };
@@ -684,7 +684,8 @@ pub fn resume_context(run: &Run) -> HookResumeContext {
         workflow_name: run.workflow_name.clone(),
         encryption_public_key: run.encryption_public_key.clone(),
         run_spec_version: run.spec_version,
-        workflow_core_version,
+        workflow_core_version: recorded("workflowCoreVersion"),
+        node_version: recorded("nodeVersion"),
     }
 }
 

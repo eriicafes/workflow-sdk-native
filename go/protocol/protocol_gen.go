@@ -139,7 +139,7 @@ type AnalyticsAttributesListInput struct {
 	// Counts only runs created at or before this time.
 	EndTime *Timestamp `cbor:"endTime,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 	// Counts only runs that were active at or after this time.
 	StartTime *Timestamp `cbor:"startTime,omitempty"`
 	// Counts only runs of this workflow.
@@ -230,7 +230,7 @@ type AnalyticsEventsListByCorrelationIDInput struct {
 	// The step, hook or wait.
 	CorrelationID string `cbor:"correlationId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsEventsListInput is the arguments of `analytics.events.list`.
@@ -242,7 +242,7 @@ type AnalyticsEventsListInput struct {
 	// Lists only events of this type.
 	EventType *EventType `cbor:"eventType,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsHook is a hook's metadata, without its metadata payload.
@@ -354,7 +354,7 @@ type AnalyticsRunScopedInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 }
 
 // AnalyticsRunsListInput is the arguments of `analytics.runs.list`.
@@ -364,7 +364,7 @@ type AnalyticsRunsListInput struct {
 	// Lists only runs created at or before this time.
 	EndTime *Timestamp `cbor:"endTime,omitempty"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 	// Lists only runs that were active at or after this time.
 	StartTime *Timestamp `cbor:"startTime,omitempty"`
 	// Lists only runs in this status.
@@ -474,7 +474,7 @@ type AnalyticsWaitsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 	// Lists only waits in this status.
 	Status *WaitStatus `cbor:"status,omitempty"`
 }
@@ -1345,7 +1345,7 @@ type DeliveryStart struct {
 	// object as the World declares it. The core reads it as the SDK does,
 	// tolerantly: an unknown key is ignored and a malformed one reads as
 	// unsupported.
-	Capabilities *Capabilities `cbor:"capabilities"`
+	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
 	// The deployment whose code the host runs; empty when the World has no
 	// deployments.
 	DeploymentID string `cbor:"deploymentId"`
@@ -1355,7 +1355,7 @@ type DeliveryStart struct {
 	// acknowledged without running it, so the run isn't created twice.
 	Environment string `cbor:"environment,omitempty"`
 	// Execution limits; defaults apply to unset fields.
-	Limits *Limits `cbor:"limits"`
+	Limits *Limits `cbor:"limits,omitempty"`
 	// The furthest ahead the World's queue takes a message, when it has a
 	// limit, which caps the hops a wait's timer takes. Unset, the World's
 	// queue takes a message due any time ahead.
@@ -1558,7 +1558,7 @@ type EventsCreateInput struct {
 	// The event to append.
 	Event NewEvent `cbor:"event"`
 	// How the write is fenced and what it returns.
-	Options *EventsCreateOptions `cbor:"options"`
+	Options *EventsCreateOptions `cbor:"options,omitempty"`
 	// The run. Empty for a run_created creates the run under a new ID.
 	RunID RunID `cbor:"runId"`
 }
@@ -1603,7 +1603,7 @@ type EventsListByCorrelationIDInput struct {
 	// The step, hook or wait.
 	CorrelationID string `cbor:"correlationId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 	// Whether the events carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
@@ -1701,8 +1701,6 @@ type Hook struct {
 	Token string `cbor:"token"`
 	// What a resume needs to address the hook's run without reading it.
 	ResumeContext HookResumeContext `cbor:"resumeContext"`
-	// Reports that HTTP requests to the hook's URL resume it.
-	IsWebhook bool `cbor:"isWebhook"`
 	// The spec version of the hook's creation.
 	SpecVersion uint32 `cbor:"specVersion"`
 	// When the hook was created.
@@ -1711,8 +1709,13 @@ type Hook struct {
 	ClaimedFrom *HookForceClaim `cbor:"claimedFrom,omitempty"`
 	// Reports that the framework created the hook for its own use.
 	IsSystem bool `cbor:"isSystem"`
+	// Reports that HTTP requests to the hook's URL resume it.
+	IsWebhook bool `cbor:"isWebhook"`
 	// The hook's metadata payload.
 	Metadata Payload `cbor:"metadata,omitempty"`
+	// What the World attests of resumes on this read: present when it
+	// deduplicates them.
+	ResumeCapabilities *HookResumeCapabilities `cbor:"resumeCapabilities,omitempty"`
 	// The earliest time cleanup of a finished run may release the token.
 	TokenRetentionUntil *Timestamp `cbor:"tokenRetentionUntil,omitempty"`
 }
@@ -1812,6 +1815,13 @@ type HookResume struct {
 	PayloadDigest *string `cbor:"payloadDigest,omitempty"`
 }
 
+// HookResumeCapabilities is what a World attests of resumes on one read of a hook.
+type HookResumeCapabilities struct {
+	// The version of the resume deduplication the World enforces: a
+	// write naming a resume ID records its payload once from version 1.
+	HookResumeDedupVersion uint32 `cbor:"hookResumeDedupVersion"`
+}
+
 // HookResumeContext is what a resume needs to address a hook's run without reading it.
 type HookResumeContext struct {
 	// The run's workflow.
@@ -1823,6 +1833,8 @@ type HookResumeContext struct {
 	// The run's public key in base64, which payloads sent to the hook are
 	// sealed to; empty when the run is not encrypted.
 	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
+	// The `nodeVersion` the run's execution context records.
+	NodeVersion string `cbor:"nodeVersion,omitempty"`
 	// The `workflowCoreVersion` the run's execution context records.
 	WorkflowCoreVersion string `cbor:"workflowCoreVersion,omitempty"`
 }
@@ -1863,7 +1875,7 @@ type HooksGetInput struct {
 // HooksListInput is the arguments of `hooks.list`.
 type HooksListInput struct {
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 	// Whether the hooks carry their metadata.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 	// Lists only this run's hooks.
@@ -2256,7 +2268,7 @@ type LockEntry struct {
 	// Its position in the queue, while queued.
 	Seq *uint64 `cbor:"seq,omitempty"`
 	// Where to wake its run when it is handed a slot.
-	Wake *LockWake `cbor:"wake"`
+	Wake *LockWake `cbor:"wake,omitempty"`
 }
 
 // LockEntryStatus is where an open lock call stands.
@@ -2433,6 +2445,15 @@ type Pagination struct {
 // Payload is bytes: a byte string in CBOR, standard base64 in JSON.
 type Payload []byte
 
+// PayloadReader is what a run's execution context records of the runtime that reads its
+// payloads.
+type PayloadReader struct {
+	// Its `nodeVersion`; empty when it records none.
+	NodeVersion string `cbor:"nodeVersion,omitempty"`
+	// Its `workflowCoreVersion`; empty when it records none.
+	WorkflowCoreVersion string `cbor:"workflowCoreVersion,omitempty"`
+}
+
 // Protection is how a payload or frame is protected.
 type Protection struct {
 	// Not encrypted.
@@ -2510,7 +2531,7 @@ type PureCallWriteFrame struct {
 	// 32 random bytes, which seed the frame's nonce and ephemeral key.
 	Entropy Payload `cbor:"entropy"`
 	// How to protect it.
-	Protection *Protection `cbor:"protection"`
+	Protection *Protection `cbor:"protection,omitempty"`
 }
 
 type PureCallReadFrames struct {
@@ -2544,7 +2565,13 @@ type PureCallWrap struct {
 	// The codec the host's environment chooses.
 	Codec Codec `cbor:"codec"`
 	// How to protect it.
-	Protection *Protection `cbor:"protection"`
+	Protection *Protection `cbor:"protection,omitempty"`
+	// For a payload written into another run, what that run's
+	// execution context records of its runtime: the payload uses only
+	// the formats the run reads, as the Workflow SDK's writers detect
+	// them, so it is compressed only with a codec the run decodes and
+	// encrypted with the run's key only when the run reads that.
+	Reader *PayloadReader `cbor:"reader,omitempty"`
 	// The spec version of the run the payload is written into; the
 	// core's when unset.
 	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
@@ -3695,7 +3722,7 @@ type RunsGetInput struct {
 // RunsListInput is the arguments of `runs.list`.
 type RunsListInput struct {
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 	// Whether the runs carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 	// Lists only runs in one of these statuses. An empty list matches no
@@ -3738,11 +3765,11 @@ type Spec struct {
 	// The spec version of the runs the World creates.
 	SpecVersion uint32 `cbor:"specVersion"`
 	// The World's capabilities.
-	Capabilities *Capabilities `cbor:"capabilities"`
+	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
 	// The World's deployment when it answered.
 	DeploymentID string `cbor:"deploymentId"`
 	// The optional members the server serves.
-	Features *Features `cbor:"features"`
+	Features *Features `cbor:"features,omitempty"`
 }
 
 // StartHook is a hook created with its run, which claims its token in the same write.
@@ -3975,7 +4002,7 @@ type StepsListInput struct {
 	// The run.
 	RunID RunID `cbor:"runId"`
 	// The page to read.
-	Pagination *Pagination `cbor:"pagination"`
+	Pagination *Pagination `cbor:"pagination,omitempty"`
 	// Whether the steps carry their payloads.
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 }
@@ -4502,7 +4529,7 @@ var FieldKinds = map[string]map[string]string{
 	"EventsListInput":                              {"pagination": "object:Pagination"},
 	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
 	"Feed":                                         {"now": "time"},
-	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
+	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeCapabilities": "object:HookResumeCapabilities", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
 	"HookCreatedData":                              {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},
 	"HookDisposal":                                 {"forceClaimedBy": "object:HookForceClaim"},
 	"HookDisposedData":                             {"forceClaimedBy": "object:HookForceClaim"},
@@ -4541,7 +4568,7 @@ var FieldKinds = map[string]map[string]string{
 	"PureCallOpen":                                 {"payload": "bytes", "runKey": "bytes"},
 	"PureCallPublicKey":                            {"runKey": "bytes"},
 	"PureCallReadFrames":                           {"bytes": "bytes", "runKey": "bytes"},
-	"PureCallWrap":                                 {"entropy": "bytes", "value": "bytes"},
+	"PureCallWrap":                                 {"entropy": "bytes", "reader": "object:PayloadReader", "value": "bytes"},
 	"PureCallWriteFrame":                           {"entropy": "bytes", "value": "bytes"},
 	"PureReplyBytes":                               {"bytes": "bytes"},
 	"PureReplyFrames":                              {"rest": "bytes", "values": "array:bytes"},
@@ -5302,7 +5329,7 @@ func (v *AnalyticsAttributesListInput) encodeCBOR(e *encoder) {
 }
 
 func (v *AnalyticsAttributesListInput) fieldCount() int {
-	n := 1
+	n := 0
 	if v.WorkflowName != nil {
 		n++
 	}
@@ -5310,6 +5337,9 @@ func (v *AnalyticsAttributesListInput) fieldCount() int {
 		n++
 	}
 	if v.EndTime != nil {
+		n++
+	}
+	if v.Pagination != nil {
 		n++
 	}
 	return n
@@ -5328,11 +5358,13 @@ func (v *AnalyticsAttributesListInput) encodeFields(e *encoder) {
 		e.text("endTime")
 		e.time(int64((*v.EndTime)))
 	}
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 }
 
@@ -5857,7 +5889,10 @@ func (v *AnalyticsEventsListByCorrelationIDInput) encodeCBOR(e *encoder) {
 }
 
 func (v *AnalyticsEventsListByCorrelationIDInput) fieldCount() int {
-	n := 3
+	n := 2
+	if v.Pagination != nil {
+		n++
+	}
 	return n
 }
 
@@ -5866,11 +5901,13 @@ func (v *AnalyticsEventsListByCorrelationIDInput) encodeFields(e *encoder) {
 	e.text(string(v.RunID))
 	e.text("correlationId")
 	e.text(v.CorrelationID)
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 }
 
@@ -5911,11 +5948,14 @@ func (v *AnalyticsEventsListInput) encodeCBOR(e *encoder) {
 }
 
 func (v *AnalyticsEventsListInput) fieldCount() int {
-	n := 2
+	n := 1
 	if v.EventType != nil {
 		n++
 	}
 	if v.CorrelationID != nil {
+		n++
+	}
+	if v.Pagination != nil {
 		n++
 	}
 	return n
@@ -5932,11 +5972,13 @@ func (v *AnalyticsEventsListInput) encodeFields(e *encoder) {
 		e.text("correlationId")
 		e.text((*v.CorrelationID))
 	}
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 }
 
@@ -6511,18 +6553,23 @@ func (v *AnalyticsRunScopedInput) encodeCBOR(e *encoder) {
 }
 
 func (v *AnalyticsRunScopedInput) fieldCount() int {
-	n := 2
+	n := 1
+	if v.Pagination != nil {
+		n++
+	}
 	return n
 }
 
 func (v *AnalyticsRunScopedInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 }
 
@@ -6561,7 +6608,7 @@ func (v *AnalyticsRunsListInput) encodeCBOR(e *encoder) {
 }
 
 func (v *AnalyticsRunsListInput) fieldCount() int {
-	n := 1
+	n := 0
 	if v.WorkflowName != nil {
 		n++
 	}
@@ -6575,6 +6622,9 @@ func (v *AnalyticsRunsListInput) fieldCount() int {
 		n++
 	}
 	if len(v.Attributes) != 0 {
+		n++
+	}
+	if v.Pagination != nil {
 		n++
 	}
 	return n
@@ -6601,11 +6651,13 @@ func (v *AnalyticsRunsListInput) encodeFields(e *encoder) {
 		e.text("attributes")
 		e.stringMap(v.Attributes)
 	}
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 }
 
@@ -7227,8 +7279,11 @@ func (v *AnalyticsWaitsListInput) encodeCBOR(e *encoder) {
 }
 
 func (v *AnalyticsWaitsListInput) fieldCount() int {
-	n := 2
+	n := 1
 	if v.Status != nil {
+		n++
+	}
+	if v.Pagination != nil {
 		n++
 	}
 	return n
@@ -7241,11 +7296,13 @@ func (v *AnalyticsWaitsListInput) encodeFields(e *encoder) {
 		e.text("status")
 		e.text(string((*v.Status)))
 	}
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 }
 
@@ -11787,17 +11844,23 @@ func (v *DeliveryStart) encodeCBOR(e *encoder) {
 }
 
 func (v *DeliveryStart) fieldCount() int {
-	n := 10
+	n := 8
 	if v.Environment != "" {
 		n++
 	}
 	if v.BaseURL != "" {
 		n++
 	}
+	if v.Capabilities != nil {
+		n++
+	}
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
 	if v.Store != nil {
+		n++
+	}
+	if v.Limits != nil {
 		n++
 	}
 	return n
@@ -11824,11 +11887,13 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 		e.text("baseUrl")
 		e.text(v.BaseURL)
 	}
-	e.text("capabilities")
-	if v.Capabilities == nil {
-		(&Capabilities{}).encodeCBOR(e)
-	} else {
-		v.Capabilities.encodeCBOR(e)
+	if v.Capabilities != nil {
+		e.text("capabilities")
+		if v.Capabilities == nil {
+			(&Capabilities{}).encodeCBOR(e)
+		} else {
+			v.Capabilities.encodeCBOR(e)
+		}
 	}
 	e.text("methods")
 	e.arrayHeader(len(v.Methods))
@@ -11849,11 +11914,13 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	}
 	e.text("registry")
 	v.Registry.encodeCBOR(e)
-	e.text("limits")
-	if v.Limits == nil {
-		(&Limits{}).encodeCBOR(e)
-	} else {
-		v.Limits.encodeCBOR(e)
+	if v.Limits != nil {
+		e.text("limits")
+		if v.Limits == nil {
+			(&Limits{}).encodeCBOR(e)
+		} else {
+			v.Limits.encodeCBOR(e)
+		}
 	}
 }
 
@@ -12606,7 +12673,10 @@ func (v *EventsCreateInput) encodeCBOR(e *encoder) {
 }
 
 func (v *EventsCreateInput) fieldCount() int {
-	n := 3
+	n := 2
+	if v.Options != nil {
+		n++
+	}
 	return n
 }
 
@@ -12615,11 +12685,13 @@ func (v *EventsCreateInput) encodeFields(e *encoder) {
 	e.text(string(v.RunID))
 	e.text("event")
 	v.Event.encodeCBOR(e)
-	e.text("options")
-	if v.Options == nil {
-		(&EventsCreateOptions{}).encodeCBOR(e)
-	} else {
-		v.Options.encodeCBOR(e)
+	if v.Options != nil {
+		e.text("options")
+		if v.Options == nil {
+			(&EventsCreateOptions{}).encodeCBOR(e)
+		} else {
+			v.Options.encodeCBOR(e)
+		}
 	}
 }
 
@@ -12825,7 +12897,10 @@ func (v *EventsListByCorrelationIDInput) encodeCBOR(e *encoder) {
 }
 
 func (v *EventsListByCorrelationIDInput) fieldCount() int {
-	n := 3
+	n := 2
+	if v.Pagination != nil {
+		n++
+	}
 	if v.ResolveData != "" {
 		n++
 	}
@@ -12837,11 +12912,13 @@ func (v *EventsListByCorrelationIDInput) encodeFields(e *encoder) {
 	e.text(string(v.RunID))
 	e.text("correlationId")
 	e.text(v.CorrelationID)
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 	if v.ResolveData != "" {
 		e.text("resolveData")
@@ -13316,6 +13393,9 @@ func (v *Hook) fieldCount() int {
 	if v.ClaimedFrom != nil {
 		n++
 	}
+	if v.ResumeCapabilities != nil {
+		n++
+	}
 	return n
 }
 
@@ -13350,6 +13430,14 @@ func (v *Hook) encodeFields(e *encoder) {
 			e.null()
 		} else {
 			v.ClaimedFrom.encodeCBOR(e)
+		}
+	}
+	if v.ResumeCapabilities != nil {
+		e.text("resumeCapabilities")
+		if v.ResumeCapabilities == nil {
+			e.null()
+		} else {
+			v.ResumeCapabilities.encodeCBOR(e)
 		}
 	}
 	e.text("specVersion")
@@ -13396,6 +13484,14 @@ func (v *Hook) decodeCBOR(d *decoder) {
 				p0 := new(HookForceClaim)
 				p0.decodeCBOR(d)
 				v.ClaimedFrom = p0
+			}
+		case "resumeCapabilities":
+			if d.null() {
+				v.ResumeCapabilities = nil
+			} else {
+				p0 := new(HookResumeCapabilities)
+				p0.decodeCBOR(d)
+				v.ResumeCapabilities = p0
 			}
 		case "specVersion":
 			v.SpecVersion = uint32(d.uint32())
@@ -13948,6 +14044,42 @@ func (v *HookResume) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *HookResumeCapabilities) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookResumeCapabilities) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *HookResumeCapabilities) encodeFields(e *encoder) {
+	e.text("hookResumeDedupVersion")
+	e.uint(uint64(v.HookResumeDedupVersion))
+}
+
+func (v *HookResumeCapabilities) decodeCBOR(d *decoder) {
+	*v = HookResumeCapabilities{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookResumeDedupVersion":
+			v.HookResumeDedupVersion = uint32(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookResumeCapabilities", key)
+			return
+		}
+	}
+}
+
 func (v *HookResumeContext) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -13962,6 +14094,9 @@ func (v *HookResumeContext) fieldCount() int {
 		n++
 	}
 	if v.WorkflowCoreVersion != "" {
+		n++
+	}
+	if v.NodeVersion != "" {
 		n++
 	}
 	return n
@@ -13984,6 +14119,10 @@ func (v *HookResumeContext) encodeFields(e *encoder) {
 		e.text("workflowCoreVersion")
 		e.text(v.WorkflowCoreVersion)
 	}
+	if v.NodeVersion != "" {
+		e.text("nodeVersion")
+		e.text(v.NodeVersion)
+	}
 }
 
 func (v *HookResumeContext) decodeCBOR(d *decoder) {
@@ -14005,6 +14144,8 @@ func (v *HookResumeContext) decodeCBOR(d *decoder) {
 			v.RunSpecVersion = uint32(d.uint32())
 		case "workflowCoreVersion":
 			v.WorkflowCoreVersion = d.text()
+		case "nodeVersion":
+			v.NodeVersion = d.text()
 		default:
 			d.skip()
 		}
@@ -14178,8 +14319,11 @@ func (v *HooksListInput) encodeCBOR(e *encoder) {
 }
 
 func (v *HooksListInput) fieldCount() int {
-	n := 1
+	n := 0
 	if v.RunID != nil {
+		n++
+	}
+	if v.Pagination != nil {
 		n++
 	}
 	if v.ResolveData != "" {
@@ -14193,11 +14337,13 @@ func (v *HooksListInput) encodeFields(e *encoder) {
 		e.text("runId")
 		e.text(string((*v.RunID)))
 	}
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 	if v.ResolveData != "" {
 		e.text("resolveData")
@@ -15799,7 +15945,10 @@ func (v *LockEntry) encodeCBOR(e *encoder) {
 }
 
 func (v *LockEntry) fieldCount() int {
-	n := 6
+	n := 5
+	if v.Wake != nil {
+		n++
+	}
 	if v.Seq != nil {
 		n++
 	}
@@ -15832,11 +15981,13 @@ func (v *LockEntry) encodeFields(e *encoder) {
 	e.uint(uint64(v.Concurrency))
 	e.text("leaseTtlMs")
 	e.uint(uint64(v.LeaseTtlMs))
-	e.text("wake")
-	if v.Wake == nil {
-		(&LockWake{}).encodeCBOR(e)
-	} else {
-		v.Wake.encodeCBOR(e)
+	if v.Wake != nil {
+		e.text("wake")
+		if v.Wake == nil {
+			(&LockWake{}).encodeCBOR(e)
+		} else {
+			v.Wake.encodeCBOR(e)
+		}
 	}
 	if v.Seq != nil {
 		e.text("seq")
@@ -16792,6 +16943,56 @@ func (v *Pagination) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *PayloadReader) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PayloadReader) fieldCount() int {
+	n := 0
+	if v.WorkflowCoreVersion != "" {
+		n++
+	}
+	if v.NodeVersion != "" {
+		n++
+	}
+	return n
+}
+
+func (v *PayloadReader) encodeFields(e *encoder) {
+	if v.WorkflowCoreVersion != "" {
+		e.text("workflowCoreVersion")
+		e.text(v.WorkflowCoreVersion)
+	}
+	if v.NodeVersion != "" {
+		e.text("nodeVersion")
+		e.text(v.NodeVersion)
+	}
+}
+
+func (v *PayloadReader) decodeCBOR(d *decoder) {
+	*v = PayloadReader{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "workflowCoreVersion":
+			v.WorkflowCoreVersion = d.text()
+		case "nodeVersion":
+			v.NodeVersion = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PayloadReader", key)
+			return
+		}
+	}
+}
+
 func (u *Protection) encodeCBOR(e *encoder) {
 	switch {
 	case u.None != nil:
@@ -17126,18 +17327,23 @@ func (v *PureCallWriteFrame) encodeCBOR(e *encoder) {
 }
 
 func (v *PureCallWriteFrame) fieldCount() int {
-	n := 3
+	n := 2
+	if v.Protection != nil {
+		n++
+	}
 	return n
 }
 
 func (v *PureCallWriteFrame) encodeFields(e *encoder) {
 	e.text("value")
 	e.bytes(v.Value)
-	e.text("protection")
-	if v.Protection == nil {
-		(&Protection{}).encodeCBOR(e)
-	} else {
-		v.Protection.encodeCBOR(e)
+	if v.Protection != nil {
+		e.text("protection")
+		if v.Protection == nil {
+			(&Protection{}).encodeCBOR(e)
+		} else {
+			v.Protection.encodeCBOR(e)
+		}
 	}
 	e.text("entropy")
 	e.bytes(v.Entropy)
@@ -17309,8 +17515,14 @@ func (v *PureCallWrap) encodeCBOR(e *encoder) {
 }
 
 func (v *PureCallWrap) fieldCount() int {
-	n := 4
+	n := 3
 	if v.SpecVersion != nil {
+		n++
+	}
+	if v.Protection != nil {
+		n++
+	}
+	if v.Reader != nil {
 		n++
 	}
 	return n
@@ -17325,14 +17537,24 @@ func (v *PureCallWrap) encodeFields(e *encoder) {
 	}
 	e.text("codec")
 	e.text(string(v.Codec))
-	e.text("protection")
-	if v.Protection == nil {
-		(&Protection{}).encodeCBOR(e)
-	} else {
-		v.Protection.encodeCBOR(e)
+	if v.Protection != nil {
+		e.text("protection")
+		if v.Protection == nil {
+			(&Protection{}).encodeCBOR(e)
+		} else {
+			v.Protection.encodeCBOR(e)
+		}
 	}
 	e.text("entropy")
 	e.bytes(v.Entropy)
+	if v.Reader != nil {
+		e.text("reader")
+		if v.Reader == nil {
+			e.null()
+		} else {
+			v.Reader.encodeCBOR(e)
+		}
+	}
 }
 
 func (v *PureCallWrap) decodeCBOR(d *decoder) {
@@ -17366,6 +17588,14 @@ func (v *PureCallWrap) decodeCBOR(d *decoder) {
 			}
 		case "entropy":
 			v.Entropy = d.bytes()
+		case "reader":
+			if d.null() {
+				v.Reader = nil
+			} else {
+				p0 := new(PayloadReader)
+				p0.decodeCBOR(d)
+				v.Reader = p0
+			}
 		default:
 			d.skip()
 		}
@@ -23519,11 +23749,14 @@ func (v *RunsListInput) encodeCBOR(e *encoder) {
 }
 
 func (v *RunsListInput) fieldCount() int {
-	n := 1
+	n := 0
 	if v.WorkflowName != nil {
 		n++
 	}
 	if len(v.Status) != 0 {
+		n++
+	}
+	if v.Pagination != nil {
 		n++
 	}
 	if v.ResolveData != "" {
@@ -23548,11 +23781,13 @@ func (v *RunsListInput) encodeFields(e *encoder) {
 			}
 		}
 	}
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 	if v.ResolveData != "" {
 		e.text("resolveData")
@@ -23712,7 +23947,13 @@ func (v *Spec) encodeCBOR(e *encoder) {
 }
 
 func (v *Spec) fieldCount() int {
-	n := 5
+	n := 3
+	if v.Capabilities != nil {
+		n++
+	}
+	if v.Features != nil {
+		n++
+	}
 	return n
 }
 
@@ -23723,17 +23964,21 @@ func (v *Spec) encodeFields(e *encoder) {
 	e.uint(uint64(v.SpecVersion))
 	e.text("deploymentId")
 	e.text(v.DeploymentID)
-	e.text("capabilities")
-	if v.Capabilities == nil {
-		(&Capabilities{}).encodeCBOR(e)
-	} else {
-		v.Capabilities.encodeCBOR(e)
+	if v.Capabilities != nil {
+		e.text("capabilities")
+		if v.Capabilities == nil {
+			(&Capabilities{}).encodeCBOR(e)
+		} else {
+			v.Capabilities.encodeCBOR(e)
+		}
 	}
-	e.text("features")
-	if v.Features == nil {
-		(&Features{}).encodeCBOR(e)
-	} else {
-		v.Features.encodeCBOR(e)
+	if v.Features != nil {
+		e.text("features")
+		if v.Features == nil {
+			(&Features{}).encodeCBOR(e)
+		} else {
+			v.Features.encodeCBOR(e)
+		}
 	}
 }
 
@@ -24828,7 +25073,10 @@ func (v *StepsListInput) encodeCBOR(e *encoder) {
 }
 
 func (v *StepsListInput) fieldCount() int {
-	n := 2
+	n := 1
+	if v.Pagination != nil {
+		n++
+	}
 	if v.ResolveData != "" {
 		n++
 	}
@@ -24838,11 +25086,13 @@ func (v *StepsListInput) fieldCount() int {
 func (v *StepsListInput) encodeFields(e *encoder) {
 	e.text("runId")
 	e.text(string(v.RunID))
-	e.text("pagination")
-	if v.Pagination == nil {
-		(&Pagination{}).encodeCBOR(e)
-	} else {
-		v.Pagination.encodeCBOR(e)
+	if v.Pagination != nil {
+		e.text("pagination")
+		if v.Pagination == nil {
+			(&Pagination{}).encodeCBOR(e)
+		} else {
+			v.Pagination.encodeCBOR(e)
+		}
 	}
 	if v.ResolveData != "" {
 		e.text("resolveData")
@@ -28453,6 +28703,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case HookResumeCapabilities:
+		v.encodeCBOR(e)
+	case *HookResumeCapabilities:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case HookResumeContext:
 		v.encodeCBOR(e)
 	case *HookResumeContext:
@@ -28809,6 +29067,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		}
 	case Payload:
 		e.bytes(v)
+	case PayloadReader:
+		v.encodeCBOR(e)
+	case *PayloadReader:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Protection:
 		v.encodeCBOR(e)
 	case *Protection:
@@ -30627,6 +30893,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *HookResume:
 		v.decodeCBOR(d)
+	case *HookResumeCapabilities:
+		v.decodeCBOR(d)
 	case *HookResumeContext:
 		v.decodeCBOR(d)
 	case *HookResumeInput:
@@ -30725,6 +30993,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Payload:
 		*v = d.bytes()
+	case *PayloadReader:
+		v.decodeCBOR(d)
 	case *Protection:
 		v.decodeCBOR(d)
 	case *ProtectionNone:
@@ -32840,6 +33110,18 @@ func (v *HookResume) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookResumeCapabilities) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookResumeCapabilities) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v HookResumeContext) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -33352,6 +33634,18 @@ func (v Pagination) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *Pagination) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PayloadReader) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PayloadReader) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

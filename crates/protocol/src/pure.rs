@@ -100,6 +100,13 @@ pub enum PureCall {
         /// 32 random bytes, which seed the payload's nonce and ephemeral
         /// key.
         entropy: Payload,
+        /// For a payload written into another run, what that run's
+        /// execution context records of its runtime: the payload uses only
+        /// the formats the run reads, as the Workflow SDK's writers detect
+        /// them, so it is compressed only with a codec the run decodes and
+        /// encrypted with the run's key only when the run reads that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reader: Option<PayloadReader>,
     },
     /// The value a payload holds, answered with [`PureReply::Value`].
     Open {
@@ -109,6 +116,20 @@ pub enum PureCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_key: Option<Payload>,
     },
+}
+
+/// What a run's execution context records of the runtime that reads its
+/// payloads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PayloadReader {
+    /// Its `workflowCoreVersion`; empty when it records none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workflow_core_version: String,
+    /// Its `nodeVersion`; empty when it records none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node_version: String,
 }
 
 /// How a payload or frame is protected.

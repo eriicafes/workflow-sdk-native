@@ -126,6 +126,7 @@ pub struct Hook {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Payload>,
     /// Reports that HTTP requests to the hook's URL resume it.
+    #[serde(default)]
     pub is_webhook: bool,
     /// Reports that the framework created the hook for its own use.
     #[serde(default)]
@@ -136,10 +137,24 @@ pub struct Hook {
     /// The hook a forced claim took the token from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimed_from: Option<HookForceClaim>,
+    /// What the World attests of resumes on this read: present when it
+    /// deduplicates them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_capabilities: Option<HookResumeCapabilities>,
     /// The spec version of the hook's creation.
     pub spec_version: u32,
     /// When the hook was created.
     pub created_at: Timestamp,
+}
+
+/// What a World attests of resumes on one read of a hook.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HookResumeCapabilities {
+    /// The version of the resume deduplication the World enforces: a
+    /// write naming a resume ID records its payload once from version 1.
+    pub hook_resume_dedup_version: u32,
 }
 
 /// What a resume needs to address a hook's run without reading it.
@@ -161,6 +176,9 @@ pub struct HookResumeContext {
     /// The `workflowCoreVersion` the run's execution context records.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub workflow_core_version: String,
+    /// The `nodeVersion` the run's execution context records.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node_version: String,
 }
 
 /// The view of a wait.

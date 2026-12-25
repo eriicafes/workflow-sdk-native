@@ -9,11 +9,13 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
-use workflow_native_core::envelope::{Compression, Encryption, RunKeys};
+use workflow_native_core::envelope::{Encryption, RunKeys};
+use workflow_native_core::formats::{compression_for, run_formats};
 use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
+use workflow_native_core::protocol::pure::Codec;
 use workflow_native_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
@@ -43,9 +45,6 @@ const WRITE_ATTEMPTS: u32 = 3;
 /// The delays before a wake that failed retryably is published again, as
 /// the Workflow SDK's `HOOK_WAKE_RETRY_DELAYS_MS` spaces them.
 const WAKE_RETRY_DELAYS: [u64; 2] = [25, 100];
-
-/// The spec version from which a run decodes compressed payloads.
-const SPEC_VERSION_COMPRESSION: u32 = 5;
 
 /// The key a payload written into a run is encrypted with: sealed to the
 /// run's public key, or, for a run that publishes none, its own key.
@@ -164,12 +163,16 @@ async fn resume_traced(
         )
         .await
         .map_err(|error| world_error(WorldErrorCode::Internal, error.to_string()))?;
-        let compression = if hook.resume_context.run_spec_version >= SPEC_VERSION_COMPRESSION {
-            Compression::Zstd
-        } else {
-            Compression::None
+        // The payload uses only the formats the run reads, as the Workflow
+        // SDK's resumeHook detects them from its recorded runtime.
+        let context = &hook.resume_context;
+        let formats = run_formats(&context.workflow_core_version, &context.node_version);
+        let compression = compression_for(context.run_spec_version, formats, Codec::Zstd);
+        let encryption = match key.encryption() {
+            Encryption::Run(_) if !formats.encrypted => Encryption::None,
+            encryption => encryption,
         };
-        let payload = wrap_compressed(text, compression, key.encryption());
+        let payload = wrap_compressed(text, compression, encryption);
         let error = match deliver(client, &hook, payload, Some(resume_id.clone())).await {
             Ok(()) => return Ok(hook),
             Err(error) => error,
@@ -230,7 +233,13 @@ pub(crate) async fn deliver(
 ) -> Result<(), WorldError> {
     let world = &client.world;
     let legacy = hook.spec_version <= SPEC_VERSION_LEGACY;
-    let dedup = world.capabilities().hook_resume_dedup && !legacy;
+    // The World deduplicates resumes when it says so, or attests it on the
+    // hook it answered.
+    let attested = hook
+        .resume_capabilities
+        .as_ref()
+        .is_some_and(|attested| attested.hook_resume_dedup_version >= 1);
+    let dedup = (world.capabilities().hook_resume_dedup || attested) && !legacy;
     let (resume_id, resume_payload_digest) = if dedup {
         (
             Some(resume_id.unwrap_or_else(ulid)),
@@ -546,6 +555,7 @@ mod world_tests {
             is_system: false,
             token_retention_until: None,
             claimed_from: None,
+            resume_capabilities: None,
             spec_version: SPEC_VERSION,
             created_at: Timestamp(0),
         }

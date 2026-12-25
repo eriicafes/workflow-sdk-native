@@ -2176,7 +2176,7 @@ export type Hook = {
   /**
    * Reports that HTTP requests to the hook's URL resume it.
    */
-  isWebhook: boolean;
+  isWebhook?: boolean;
   /**
    * Reports that the framework created the hook for its own use.
    */
@@ -2189,6 +2189,11 @@ export type Hook = {
    * The hook a forced claim took the token from.
    */
   claimedFrom?: HookForceClaim | null;
+  /**
+   * What the World attests of resumes on this read: present when it
+   * deduplicates them.
+   */
+  resumeCapabilities?: HookResumeCapabilities | null;
   /**
    * The spec version of the hook's creation.
    */
@@ -2369,6 +2374,17 @@ export type HookResume = {
 };
 
 /**
+ * What a World attests of resumes on one read of a hook.
+ */
+export type HookResumeCapabilities = {
+  /**
+   * The version of the resume deduplication the World enforces: a
+   * write naming a resume ID records its payload once from version 1.
+   */
+  hookResumeDedupVersion: number;
+};
+
+/**
  * What a resume needs to address a hook's run without reading it.
  */
 export type HookResumeContext = {
@@ -2393,6 +2409,10 @@ export type HookResumeContext = {
    * The `workflowCoreVersion` the run's execution context records.
    */
   workflowCoreVersion?: string;
+  /**
+   * The `nodeVersion` the run's execution context records.
+   */
+  nodeVersion?: string;
 };
 
 /**
@@ -3342,6 +3362,21 @@ export type Pagination = {
 export type Payload = Uint8Array;
 
 /**
+ * What a run's execution context records of the runtime that reads its
+ * payloads.
+ */
+export type PayloadReader = {
+  /**
+   * Its `workflowCoreVersion`; empty when it records none.
+   */
+  workflowCoreVersion?: string;
+  /**
+   * Its `nodeVersion`; empty when it records none.
+   */
+  nodeVersion?: string;
+};
+
+/**
  * How a payload or frame is protected.
  */
 export type Protection = {
@@ -3452,6 +3487,14 @@ export type PureCall = {
    * key.
    */
   entropy: Payload;
+  /**
+   * For a payload written into another run, what that run's
+   * execution context records of its runtime: the payload uses only
+   * the formats the run reads, as the Workflow SDK's writers detect
+   * them, so it is compressed only with a codec the run decodes and
+   * encrypted with the run's key only when the run reads that.
+   */
+  reader?: PayloadReader | null;
 } | {
   type: "open";
   /**
