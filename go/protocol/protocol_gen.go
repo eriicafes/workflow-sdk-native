@@ -3545,8 +3545,9 @@ type RunDispatchContext struct {
 	// The run's spec version.
 	SpecVersion uint32 `cbor:"specVersion"`
 	// The first run of the run's lineage: its `$rootRunId` attribute, or
-	// the run itself.
-	RootRunID string `cbor:"rootRunId"`
+	// the run itself. Empty when the sender named none, which the SDK's
+	// schema allows.
+	RootRunID string `cbor:"rootRunId,omitempty"`
 	// When an orchestrator first started the run, when the sender knew it.
 	StartedAt *UnixMillis `cbor:"startedAt,omitempty"`
 }
@@ -22908,8 +22909,11 @@ func (v *RunDispatchContext) encodeCBOR(e *encoder) {
 }
 
 func (v *RunDispatchContext) fieldCount() int {
-	n := 3
+	n := 2
 	if v.StartedAt != nil {
+		n++
+	}
+	if v.RootRunID != "" {
 		n++
 	}
 	return n
@@ -22924,8 +22928,10 @@ func (v *RunDispatchContext) encodeFields(e *encoder) {
 		e.text("startedAt")
 		e.int(int64((*v.StartedAt)))
 	}
-	e.text("rootRunId")
-	e.text(v.RootRunID)
+	if v.RootRunID != "" {
+		e.text("rootRunId")
+		e.text(v.RootRunID)
+	}
 }
 
 func (v *RunDispatchContext) decodeCBOR(d *decoder) {

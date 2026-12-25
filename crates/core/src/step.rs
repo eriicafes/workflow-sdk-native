@@ -891,11 +891,15 @@ fn context_run(
         output: None,
         error: None,
         error_code: String::new(),
-        attributes: [(
-            ROOT_RUN_ID_ATTRIBUTE.to_owned(),
-            context.root_run_id.clone(),
-        )]
-        .into(),
+        attributes: if context.root_run_id.is_empty() {
+            Default::default()
+        } else {
+            [(
+                ROOT_RUN_ID_ATTRIBUTE.to_owned(),
+                context.root_run_id.clone(),
+            )]
+            .into()
+        },
         deployment_id: context.deployment_id.clone(),
         encryption_public_key: String::new(),
         spec_version: context.spec_version,

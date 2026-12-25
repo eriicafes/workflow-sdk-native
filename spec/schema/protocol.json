@@ -9911,13 +9911,12 @@
         },
         "rootRunId": {
           "type": "string",
-          "description": "The first run of the run's lineage: its `$rootRunId` attribute, or\nthe run itself."
+          "description": "The first run of the run's lineage: its `$rootRunId` attribute, or\nthe run itself. Empty when the sender named none, which the SDK's\nschema allows."
         }
       },
       "required": [
         "deploymentId",
-        "specVersion",
-        "rootRunId"
+        "specVersion"
       ],
       "description": "The immutable identity of a step message's run."
     },

@@ -4623,9 +4623,10 @@ export type RunDispatchContext = {
   startedAt?: UnixMillis | null;
   /**
    * The first run of the run's lineage: its `$rootRunId` attribute, or
-   * the run itself.
+   * the run itself. Empty when the sender named none, which the SDK's
+   * schema allows.
    */
-  rootRunId: string;
+  rootRunId?: string;
 };
 
 /**

@@ -445,7 +445,9 @@ pub struct RunDispatchContext {
     #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
     pub started_at: Option<Timestamp>,
     /// The first run of the run's lineage: its `$rootRunId` attribute, or
-    /// the run itself.
+    /// the run itself. Empty when the sender named none, which the SDK's
+    /// schema allows.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub root_run_id: String,
 }
 
