@@ -2530,3 +2530,136 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   completeRun(v, count, count);
   v.write(INCREMENTAL_SOURCE);
 }
+
+// Running ahead of an inline step's result, on a World whose batches stop
+// at a refused outcome.
+const RUN_AHEAD_SOURCE = `${SPEC9} (run-ahead: runtime/out-of-band-observation.js, runtime/spec9/run-ahead.js); runtime/spec9/in-band-writer.js > InBandWriter (coalescesAhead)`;
+const aheadStart = (fields = {}) => inlineStart({ capabilities: { batchOutcomeBarrier: true }, ...fields });
+const completedData = (output) => ({ stepName: STEP, workflowName: WORKFLOW, result: b64(`devl${output}`) });
+const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true });
+
+// The workflow takes each result before its write, which goes in one batch
+// with the next step's start, and with the run's end.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-run-ahead', "the workflow takes an inline step's result before its step_completed is written, which goes in one batch with the next step's start, and with the run's end", aheadStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true]], 2, 2);
+  v.expect(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: b64('[1]') });
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  const done1 = newEvent('step_completed', completedData('[1]'), s1);
+  const start2 = newEvent('step_started', inlineStartedData(), s2);
+  const [b] = v.effects(call.batch([done1, start2], 3, 3));
+  v.reply(b, batchResult([event('step_completed', done1.data, NOW, s1), inlineStarted(s2)]));
+  v.expect(runStep(s2, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s2, result: { ok: b64('[2]') } }));
+  v.yield({ type: 'completed', output: b64('[1]') });
+  const done2 = newEvent('step_completed', completedData('[2]'), s2);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
+  const [c] = v.effects(call.batch([done2, end], 5, 5));
+  v.reply(c, batchResult([event('step_completed', done2.data, NOW, s2), event('run_completed', end.data, NOW)]));
+  v.done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
+}
+
+// A refused outcome refuses what the workflow decided from it, and ends the
+// delivery as a refused outcome write does.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-run-ahead-refused', "a batch that refuses the outcome the workflow ran ahead of refuses the start it decided from it, and the delivery ends as a refused outcome write ends it", aheadStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true]], 2, 2);
+  v.expect(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: b64('[1]') });
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  const [b] = v.effects(call.batch([newEvent('step_completed', completedData('[1]'), s1), newEvent('step_started', inlineStartedData(), s2)], 3, 3));
+  v.reply(b, ok({ eventBatch: { results: [err('run_expired', 'run is cancelled'), err('batch-earlier-position-failed', 'An earlier outcome in this batch was refused')] } }));
+  const [get] = v.effects(call.runsGet());
+  v.reply(get, ok({ run: run({ status: 'cancelled' }) }));
+  v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; ${SPEC9} > runEndedUnderReplay`);
+}
+
+// A write that cannot carry the outcome goes once the outcome is written
+// alone.
+{
+  const [s1, [h, t]] = drawsOf('step', 'hook');
+  const v = new Vector('orchestrator-run-ahead-alone', "the outcome the workflow ran ahead of is written alone before a hook's write, which cannot carry it", aheadStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true]], 2, 2);
+  v.expect(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: b64('[1]') });
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
+  v.command(createHook(), hookCreated(h, t));
+  v.yield({ type: 'blocked' });
+  const done1 = newEvent('step_completed', completedData('[1]'), s1);
+  const [a] = v.effects(call.batch([done1], 3, 3));
+  v.reply(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
+  writeHook(v, newEvent('hook_created', { token: t, isWebhook: false }, h), 4, 4);
+  v.done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
+}
+
+// At a boundary where another writer can add an event the workflow takes,
+// the outcome is written before the workflow takes it.
+{
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-run-ahead-open-hook', "while the run has an open hook, an inline step's outcome is written before the workflow takes it", aheadStart());
+  const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
+  read(v, {}, before, 3);
+  v.expect(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s, true]], 3, 3);
+  v.expect(runStep(s, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: b64('[9]') });
+  writeOutcome(v, newEvent('step_completed', completedData('[9]'), s), 4, 4);
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s, result: { ok: b64('[9]') } }));
+  completeRun(v, 5, 5);
+  v.write(RUN_AHEAD_SOURCE);
+}
+
+// With another inline step still running, a result the workflow takes
+// without declaring anything is written alone before the delivery waits
+// again.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-run-ahead-parallel', "a result the workflow took ahead of its write, from which it declares nothing, is written before the delivery waits for the step still running", aheadStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.yield({ type: 'blocked' });
+  declareInline(v, [[s1, true], [s2, true]], 2, 2);
+  v.expect({ type: 'awaitSteps', start: [runStep(s1, 1, NOW).start[0], runStep(s2, 1, NOW).start[0]] });
+  awaitedStep = s1;
+  stepOutcome(v, { type: 'completed', output: b64('[1]') });
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s1, result: { ok: b64('[1]') } }));
+  v.yield({ type: 'blocked' });
+  const done1 = newEvent('step_completed', completedData('[1]'), s1);
+  const [a] = v.effects(call.batch([done1], 4, 4));
+  v.reply(a, batchResult([event('step_completed', done1.data, NOW, s1)]));
+  v.expect({ type: 'awaitSteps', start: [] });
+  awaitedStep = s2;
+  stepOutcome(v, { type: 'completed', output: b64('[2]') });
+  v.expect(resumed({ type: 'resolveStep', at: NOW, stepId: s2, result: { ok: b64('[2]') } }));
+  v.yield({ type: 'completed', output: b64('[1]') });
+  const done2 = newEvent('step_completed', completedData('[2]'), s2);
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
+  const [c] = v.effects(call.batch([done2, end], 5, 5));
+  v.reply(c, batchResult([event('step_completed', done2.data, NOW, s2), event('run_completed', end.data, NOW)]));
+  v.done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
+}

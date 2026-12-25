@@ -439,7 +439,7 @@ impl OrchestratorDelivery {
     }
 
     /// Claims the slot of a waiting rate limit call whose slot came.
-    pub(super) fn claim_rate(&self, id: &str, created_slot: u64, now: Timestamp) -> WorldCall {
+    pub(super) fn claim_rate(&mut self, id: &str, created_slot: u64, now: Timestamp) -> WorldCall {
         let kind = EventKind::RateAcquired(RateAcquiredData {
             created_slot: Some(created_slot),
             ..Default::default()

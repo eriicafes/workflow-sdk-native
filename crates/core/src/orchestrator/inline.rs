@@ -329,6 +329,9 @@ impl OrchestratorDelivery {
     /// every outcome is written. A drain instead waits for the next attempt,
     /// and ends once none runs.
     pub(super) fn write_next_outcome(&mut self, now: Timestamp) -> Action {
+        if self.draining.is_none() && self.runs_ahead(now) {
+            return self.run_ahead(now);
+        }
         if let Some((run, outcome)) = self.outcomes.pop_front() {
             return self.write_outcome(now, run, outcome);
         }
@@ -474,7 +477,10 @@ impl OrchestratorDelivery {
         handoff: Option<QueueInput>,
     ) -> Action {
         let event = self.new_event(kind, run.id.0.clone(), now);
-        let mut call = self.create_event(event);
+        // The pass's declarations carried the outcomes the workflow took
+        // ahead of their write.
+        debug_assert!(self.ahead.is_empty());
+        let mut call = self.event_call(event);
         if let crate::protocol::world::WorldCall::EventsCreate(input) = &mut call {
             input.options.after_step_body = after_step_body;
         }

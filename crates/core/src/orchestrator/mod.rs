@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(crate) mod attributes;
 pub use attributes::check_changes as check_attribute_changes;
+mod ahead;
 mod hooks;
 mod inline;
 pub(crate) mod locks;
@@ -176,6 +177,16 @@ pub(crate) struct OrchestratorDelivery {
     /// The inline attempts that returned, whose outcomes the delivery writes
     /// before it replays.
     outcomes: VecDeque<(InlineRun, StepOutcome)>,
+    /// The outcomes the workflow took before they were written, which the
+    /// delivery's next write carries first (see `ahead`).
+    ahead: Vec<ahead::Ahead>,
+    /// How the write in flight carries `ahead`, when it does.
+    ahead_sent: Option<ahead::Carried>,
+    /// The call `ahead`'s outcomes, written alone, go before.
+    after_ahead: Option<WorldCall>,
+    /// The provisional IDs of outcomes the workflow took ahead of their
+    /// write, with the IDs the World gave them.
+    ahead_ids: Vec<(EventId, EventId)>,
     /// How the delivery ends once its running inline attempts have returned
     /// and their outcomes are written, while it drains them.
     draining: Option<DeliveryOutcome>,
@@ -414,6 +425,10 @@ impl OrchestratorDelivery {
             starting: Vec::new(),
             running: Vec::new(),
             outcomes: VecDeque::new(),
+            ahead: Vec::new(),
+            ahead_sent: None,
+            after_ahead: None,
+            ahead_ids: Vec::new(),
             draining: None,
             world_max_events: None,
             stopped_at_limit: false,
@@ -454,8 +469,16 @@ impl OrchestratorDelivery {
     pub(crate) fn on_effects(
         &mut self,
         now: Timestamp,
-        results: Vec<Result<WorldResult, WorldError>>,
+        mut results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
+        if let Some(carried) = self.ahead_sent.take() {
+            let first = (!results.is_empty()).then(|| results.remove(0));
+            match self.take_ahead(now, carried, first) {
+                Err(action) => return action,
+                Ok(Some(rest)) => results.insert(0, rest),
+                Ok(None) => return Action::Effects(vec![self.call_after_ahead()]),
+            }
+        }
         let mut results = results.into_iter();
         match std::mem::replace(&mut self.state, State::ReadRun) {
             State::ReadRun => match results.next() {
@@ -1029,6 +1052,11 @@ impl OrchestratorDelivery {
         pass.waits.clear();
         self.pass = Some(pass);
         let mut chunks = batch_chunks(events, self.batch_limit());
+        if chunks.is_empty() && !self.ahead.is_empty() {
+            // The outcomes the workflow took ahead are written before the
+            // pass's steps run.
+            chunks.push(Vec::new());
+        }
         if chunks.is_empty() {
             return self.queue_steps(now);
         }
@@ -1269,6 +1297,11 @@ impl OrchestratorDelivery {
         self.budget_since.get_or_insert(now);
     }
 
+    /// The replay budget spent by `now`.
+    fn budget_spent_by(&self, now: Timestamp) -> i64 {
+        self.budget_spent + self.budget_since.map_or(0, |since| now.0 - since.0)
+    }
+
     fn replay_timeout(&self) -> i64 {
         self.start
             .limits
@@ -1281,7 +1314,7 @@ impl OrchestratorDelivery {
     /// Ends a delivery that spent its replay budget: the queue delivers the
     /// message again while retries remain, and then the run fails.
     fn replay_timed_out(&mut self, now: Timestamp) -> Option<Action> {
-        let spent = self.budget_spent + self.budget_since.map_or(0, |since| now.0 - since.0);
+        let spent = self.budget_spent_by(now);
         let limit = self.replay_timeout();
         if spent < limit {
             return None;
@@ -1549,9 +1582,13 @@ impl OrchestratorDelivery {
 
     fn read_run(&mut self) -> Action {
         self.state = State::ReadRun;
-        Action::Effects(vec![WorldCall::RunsGet(RunsGetInput {
+        let mut call = WorldCall::RunsGet(RunsGetInput {
             run_id: self.message.run_id.clone(),
-        })])
+        });
+        if !self.ahead.is_empty() {
+            call = self.after_ahead(call);
+        }
+        Action::Effects(vec![call])
     }
 
     fn take_key(&mut self, key: Option<Payload>) -> Result<(), String> {
@@ -1821,19 +1858,17 @@ impl OrchestratorDelivery {
         }
     }
 
-    fn create_event(&self, event: NewEvent) -> WorldCall {
-        WorldCall::EventsCreate(Box::new(EventsCreateInput {
-            run_id: self.message.run_id.clone(),
-            event,
-            options: EventsCreateOptions {
-                event_count: Some(self.log.events.len() as u64),
-                in_band: true,
-                expected_seq_in_band: Some(self.in_band),
-                ..Default::default()
-            },
-        }))
+    /// Returns the in-band write of `event`, after the outcomes the
+    /// workflow took ahead of their write.
+    fn create_event(&mut self, event: NewEvent) -> WorldCall {
+        if !self.ahead.is_empty() {
+            return self.create_after_ahead(event);
+        }
+        self.event_call(event)
     }
 
+    /// Returns the in-band write of `events`, after the outcomes the
+    /// workflow took ahead of their write.
     fn create_batch(&mut self, events: Vec<NewEvent>) -> WorldCall {
         self.batch_attributes = events
             .iter()
@@ -1843,11 +1878,31 @@ impl OrchestratorDelivery {
             let event = events.into_iter().next().expect("a batch holds an event");
             return self.create_event(event);
         }
+        if !self.ahead.is_empty() {
+            return self.batch_after_ahead(events);
+        }
+        self.batch_call(events)
+    }
+
+    fn event_call(&self, event: NewEvent) -> WorldCall {
+        WorldCall::EventsCreate(Box::new(EventsCreateInput {
+            run_id: self.message.run_id.clone(),
+            event,
+            options: EventsCreateOptions {
+                event_count: Some(self.committed_events() as u64),
+                in_band: true,
+                expected_seq_in_band: Some(self.in_band),
+                ..Default::default()
+            },
+        }))
+    }
+
+    fn batch_call(&self, events: Vec<NewEvent>) -> WorldCall {
         WorldCall::EventsCreateBatch(EventsCreateBatchInput {
             run_id: self.message.run_id.clone(),
             in_band: true,
             expected_seq_in_band: Some(self.in_band),
-            event_count: Some(self.log.events.len() as u64),
+            event_count: Some(self.committed_events() as u64),
             events,
         })
     }

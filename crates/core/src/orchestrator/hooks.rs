@@ -369,7 +369,10 @@ impl OrchestratorDelivery {
             consumed_through: None,
             spec_version: crate::protocol::SPEC_VERSION,
         };
-        let mut call = self.create_event(event);
+        // A carried resume is written before the replay, so before any
+        // outcome the workflow takes ahead of its write.
+        debug_assert!(self.ahead.is_empty());
+        let mut call = self.event_call(event);
         if let WorldCall::EventsCreate(create) = &mut call {
             create.options.resume_id = Some(input.resume_id.clone());
             create.options.resume_payload_digest = Some(input.payload_digest.clone());
@@ -529,7 +532,7 @@ impl OrchestratorDelivery {
 
     /// Returns the run's start hook, which its creation claimed: its ID and
     /// token.
-    fn start_hook(&self) -> Option<(HookId, String)> {
+    pub(super) fn start_hook(&self) -> Option<(HookId, String)> {
         let EventKind::RunCreated(created) = &self.log.events.first()?.kind else {
             return None;
         };

@@ -1,0 +1,365 @@
+//! Running ahead of an inline step's result.
+//!
+//! When an inline attempt returns, the orchestrator writes its outcome and
+//! replays, so the workflow takes the result and declares what it does next,
+//! which the orchestrator writes in turn: two writes for each step of a
+//! sequence. On a World whose batches stop at a refused outcome
+//! (`batchOutcomeBarrier`), the orchestrator instead hands a completed
+//! attempt's result to the workflow before its `step_completed` is written,
+//! and writes the outcome in the same batch as the declarations the
+//! workflow then makes: one write for each step.
+//!
+//! The workflow runs ahead only on what no other writer can change, and
+//! nothing it does becomes visible before the outcome commits:
+//!
+//! - The boundary is inert: every step the log leaves open runs in this
+//!   delivery, and the run has no open hook, wait, rate limit call or lock
+//!   call. No other writer can then add an event the workflow would take as
+//!   a job, so a replay of the log in slot order takes the same jobs in the
+//!   same order, whatever another writer commits before the batch.
+//! - The outcome is the first event of the delivery's next write, whatever
+//!   that is, so it keeps its place in the log: before every event the
+//!   workflow decided after taking it. A write that cannot carry it (a
+//!   hook's, a lock call's, an attribute write's), and a read of the run,
+//!   go out once the outcome is written alone first.
+//! - The World refuses everything after a refused outcome in the batch, so
+//!   nothing the workflow decided from a result commits without it. A
+//!   refused outcome ends the delivery as a refused outcome write does.
+//! - The steps the workflow starts next run, and their messages and the
+//!   delivery's end go out, only after the batch commits. A delivery that
+//!   stops first leaves the step started inline without a result, which the
+//!   next orchestrator runs again, as when it stops after the step returns
+//!   and before its outcome is written.
+
+use std::collections::HashSet;
+
+use super::inline::log_steps;
+use super::{
+    BATCH_EVENT_ALLOWANCE, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, OrchestratorDelivery, payload_size,
+};
+use crate::delivery::{Action, retry};
+use crate::protocol::event::{Event, EventKind, NewEvent, StepResultData};
+use crate::protocol::ids::EventId;
+use crate::protocol::time::Timestamp;
+use crate::protocol::worker::StepOutcome;
+use crate::protocol::world::{EventBatchResult, WorldCall, WorldError, WorldResult};
+
+/// An outcome the workflow took before it was written.
+pub(super) struct Ahead {
+    /// The ID the workflow took it under, until the World gives it one.
+    pub(super) provisional: EventId,
+    pub(super) event: NewEvent,
+}
+
+/// How the write in flight carries the outcomes written ahead.
+#[derive(Clone, Copy)]
+pub(super) enum Carried {
+    /// Before the one event of a write that was an `events.create`.
+    Create,
+    /// Before the events of a batch.
+    Batch,
+    /// Alone, before the call in `after_ahead`.
+    Alone,
+}
+
+impl OrchestratorDelivery {
+    /// Reports whether the workflow may take the results of the attempts
+    /// that returned before their outcomes are written: each completed, the
+    /// World stops a batch at a refused outcome, the workflow the SDK holds
+    /// is in step with the log, and the boundary is inert.
+    pub(super) fn runs_ahead(&self, now: Timestamp) -> bool {
+        let start = &self.start;
+        if !start.capabilities.batch_outcome_barrier
+            || !start.features.create_batch
+            || self.outcomes.is_empty()
+            || !self.ahead.is_empty()
+            || self.pass.is_none()
+            || self.restart
+            || self.reload_log
+            || self.unseen_events
+            || self.budget_spent_by(now) >= self.replay_timeout()
+        {
+            return false;
+        }
+        let completed = self
+            .outcomes
+            .iter()
+            .all(|(_, outcome)| matches!(outcome, StepOutcome::Completed { .. }));
+        let fits = self
+            .event_limit()
+            .is_none_or(|limit| self.workflow_events() + self.outcomes.len() < limit as usize);
+        completed && fits && self.inert()
+    }
+
+    /// Hands the results of the attempts that returned to the workflow
+    /// before their outcomes are written: the log holds each outcome under a
+    /// provisional ID until the delivery's next write carries it.
+    pub(super) fn run_ahead(&mut self, now: Timestamp) -> Action {
+        while let Some((run, outcome)) = self.outcomes.pop_front() {
+            let StepOutcome::Completed { output } = outcome else {
+                unreachable!("a delivery runs ahead of completed attempts only");
+            };
+            let result = self.wrap(output.as_bytes());
+            let kind = EventKind::StepCompleted(StepResultData {
+                step_name: run.name.clone(),
+                workflow_name: self.run().workflow_name.clone(),
+                result: Some(result),
+                ..Default::default()
+            });
+            let event = self.new_event(kind, run.id.0.clone(), now);
+            let provisional = EventId(format!("ahead_{}", run.id.0));
+            self.log.events.push(Event {
+                run_id: self.run().run_id.clone(),
+                event_id: provisional.clone(),
+                kind: event.kind.clone(),
+                correlation_id: event.correlation_id.clone(),
+                created_at: now,
+                occurred_at: Some(now),
+                resume_id: None,
+                spec_version: event.spec_version,
+                consumed_through: None,
+            });
+            self.ahead.push(Ahead { provisional, event });
+        }
+        self.begin_pass(now)
+    }
+
+    /// Reports whether no other writer can add an event the workflow takes
+    /// as a job: every step the log leaves open runs in this delivery, and
+    /// the run has no open hook, wait, rate limit call or lock call.
+    fn inert(&self) -> bool {
+        let own: HashSet<&str> = self
+            .running
+            .iter()
+            .chain(self.outcomes.iter().map(|(run, _)| run))
+            .map(|run| run.id.0.as_str())
+            .collect();
+        if log_steps(&self.log.events)
+            .iter()
+            .any(|step| !step.terminal && !own.contains(step.id))
+        {
+            return false;
+        }
+        let mut open = HashSet::new();
+        if let Some((hook, _)) = self.start_hook() {
+            open.insert(hook.0);
+        }
+        for event in &self.log.events {
+            let id = event.correlation_id.clone();
+            match &event.kind {
+                EventKind::HookCreated(_)
+                | EventKind::WaitCreated(_)
+                | EventKind::RateCreated(_)
+                | EventKind::LockCreated(_) => {
+                    open.insert(id);
+                }
+                EventKind::HookDisposed(_)
+                | EventKind::WaitCompleted(_)
+                | EventKind::RateAcquired(_)
+                | EventKind::RateFailed(_)
+                | EventKind::LockReleased(_)
+                | EventKind::LockFailed(_) => {
+                    open.remove(&id);
+                }
+                _ => {}
+            }
+        }
+        open.is_empty()
+    }
+
+    /// The events of the log the World committed: all but the outcomes
+    /// written ahead, which end it.
+    pub(super) fn committed_events(&self) -> usize {
+        self.log.events.len() - self.ahead.len()
+    }
+
+    /// Returns the write that carries the outcomes written ahead before
+    /// `event`, or, when `event` cannot go in a batch with them, writes them
+    /// alone first and sends `event`'s write after.
+    pub(super) fn create_after_ahead(&mut self, event: NewEvent) -> WorldCall {
+        if joins_create(&event.kind) && self.fits_ahead(std::slice::from_ref(&event)) {
+            let mut events: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
+            events.push(event);
+            self.ahead_sent = Some(Carried::Create);
+            return self.batch_call(events);
+        }
+        let call = self.event_call(event);
+        self.after_ahead(call)
+    }
+
+    /// Returns the batch that carries the outcomes written ahead before
+    /// `events`, or, when they don't fit in one batch, writes the outcomes
+    /// alone first and sends `events` after.
+    pub(super) fn batch_after_ahead(&mut self, events: Vec<NewEvent>) -> WorldCall {
+        if self.fits_ahead(&events) {
+            let mut carried: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
+            carried.extend(events);
+            self.ahead_sent = Some(Carried::Batch);
+            return self.batch_call(carried);
+        }
+        let call = self.batch_call(events);
+        self.after_ahead(call)
+    }
+
+    /// Writes the outcomes written ahead alone, and keeps `call` to make
+    /// once they are written.
+    pub(super) fn after_ahead(&mut self, call: WorldCall) -> WorldCall {
+        let events = self.ahead.iter().map(|a| a.event.clone()).collect();
+        self.after_ahead = Some(call);
+        self.ahead_sent = Some(Carried::Alone);
+        self.batch_call(events)
+    }
+
+    /// Whether the outcomes written ahead and `events` fit in one batch.
+    fn fits_ahead(&self, events: &[NewEvent]) -> bool {
+        let all = || self.ahead.iter().map(|a| &a.event).chain(events);
+        let bytes: usize = all()
+            .map(|event| BATCH_EVENT_ALLOWANCE + payload_size(&event.kind))
+            .sum();
+        all().count() <= MAX_BATCH_EVENTS && bytes <= MAX_BATCH_BYTES
+    }
+
+    /// Takes the answer of the write that carried the outcomes written
+    /// ahead: takes their results, and returns the rest of the answer as
+    /// the call they went ahead of would have been answered, or `None` when
+    /// they went alone. A refused outcome ends the delivery as a refused
+    /// outcome write does.
+    pub(super) fn take_ahead(
+        &mut self,
+        now: Timestamp,
+        carried: Carried,
+        result: Option<Result<WorldResult, WorldError>>,
+    ) -> Result<Option<Result<WorldResult, WorldError>>, Action> {
+        const CALL: &str = "events.createBatch";
+        let ahead = std::mem::take(&mut self.ahead);
+        let committed = self.log.events.len() - ahead.len();
+        self.log.events.truncate(committed);
+        let mut batch = match result {
+            Some(Ok(WorldResult::EventBatch(batch))) => batch,
+            Some(Err(error)) => return Err(self.refused(now, CALL, &error)),
+            _ => return Err(retry(format!("{CALL} returned no results"))),
+        };
+        let expected = ahead.len()
+            + match carried {
+                Carried::Create => 1,
+                Carried::Batch => 0,
+                Carried::Alone => 0,
+            };
+        if batch.results.len() < expected {
+            return Err(retry(format!("{CALL} returned too few results")));
+        }
+        let rest = batch.results.split_off(ahead.len());
+        // As for any batch, the slots the World reports it allocated, or
+        // else those the outcomes took; the rest of the answer counts its
+        // own.
+        match batch.allocated {
+            Some(allocated) => self.in_band += allocated,
+            None => {
+                let allocated: u64 = batch
+                    .results
+                    .iter()
+                    .flatten()
+                    .map(|result| self.allocated(result))
+                    .sum();
+                self.in_band += allocated;
+            }
+        }
+        let own: HashSet<EventId> = batch
+            .results
+            .iter()
+            .chain(&rest)
+            .flatten()
+            .map(|result| result.event.event_id.clone())
+            .collect();
+        let reported = std::mem::take(&mut batch.events);
+        self.merge_reported(reported, batch.has_more, |id| own.contains(id));
+        for (outcome, result) in ahead.into_iter().zip(batch.results) {
+            match result {
+                Ok(result) => {
+                    self.ahead_ids
+                        .push((outcome.provisional, result.event.event_id.clone()));
+                    self.absorb(result);
+                }
+                Err(error) => return Err(self.refused(now, CALL, &error)),
+            }
+        }
+        let counted = batch.allocated.is_some();
+        Ok(match carried {
+            Carried::Alone => None,
+            Carried::Create => Some(match rest.into_iter().next() {
+                Some(Ok(mut result)) => {
+                    if counted {
+                        result.allocated = Some(0);
+                    }
+                    Ok(WorldResult::Event(Box::new(result)))
+                }
+                Some(Err(error)) => Err(error),
+                None => unreachable!("the batch's results were counted"),
+            }),
+            Carried::Batch => Some(Ok(WorldResult::EventBatch(EventBatchResult {
+                results: rest,
+                events: Vec::new(),
+                has_more: false,
+                allocated: counted.then_some(0),
+            }))),
+        })
+    }
+
+    /// Returns the call the outcomes written ahead went before, fenced and
+    /// counted from the log their write left.
+    pub(super) fn call_after_ahead(&mut self) -> WorldCall {
+        let mut call = self
+            .after_ahead
+            .take()
+            .expect("outcomes written alone go before a call");
+        let count = Some(self.committed_events() as u64);
+        match &mut call {
+            WorldCall::EventsCreate(input) => {
+                input.options.expected_seq_in_band = Some(self.in_band);
+                input.options.event_count = count;
+            }
+            WorldCall::EventsCreateBatch(input) => {
+                input.expected_seq_in_band = Some(self.in_band);
+                input.event_count = count;
+            }
+            _ => {}
+        }
+        call
+    }
+
+    /// Gives the events the workflow took ahead of their write the IDs the
+    /// World gave them, in the workflow the SDK holds.
+    pub(super) fn rename_ahead(&mut self) {
+        let renames = std::mem::take(&mut self.ahead_ids);
+        let Some(pass) = self.pass.as_mut() else {
+            return;
+        };
+        for (provisional, id) in renames {
+            for taken in pass.taken.iter_mut().filter(|taken| **taken == provisional) {
+                *taken = id.clone();
+            }
+            if pass.seen.remove(&provisional) {
+                pass.seen.insert(id);
+            }
+        }
+    }
+}
+
+/// Reports whether an event written with `events.create` may go in a batch
+/// after the outcomes written ahead: the events of steps, waits and the
+/// run's end, which every World takes in a batch. Hook, attribute, rate
+/// limit and lock writes go alone, as the SDK writes them.
+fn joins_create(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::StepCreated(_)
+            | EventKind::StepStarted(_)
+            | EventKind::StepCompleted(_)
+            | EventKind::StepFailed(_)
+            | EventKind::StepRetrying(_)
+            | EventKind::WaitCreated(_)
+            | EventKind::WaitCompleted(_)
+            | EventKind::RunCompleted(_)
+            | EventKind::RunFailed(_)
+    )
+}

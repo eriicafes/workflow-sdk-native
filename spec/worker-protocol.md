@@ -187,9 +187,9 @@ speculative decisions on, marks the write with the highest slot its log
 held then. An event another writer committed in between, above that mark
 and below the marked event, reached the workflow after it, so a replay
 consumes it after the marked event too, as the SDK's `consumptionOrder`
-does. The core never runs ahead: it writes each result before the next
-replay, as the SDK does with `runAheadDepth` 0, so the logs it writes
-carry no marks.
+does. The core runs ahead only where no other writer can commit an event
+the workflow takes as a job (see Running ahead), so a replay in slot order
+takes the same jobs, and the logs it writes carry no marks.
 
 A mismatch is a divergence: the code is not deterministic, or it changed under
 a running run. The core replies `Diverged`, and the SDK stops running workflow
@@ -275,6 +275,7 @@ writer.
    another environment, and a resilient `run_started` here would create a
    second copy of it. The check is skipped when either environment is
    unknown, as the SDK's runtime skips it (`refuseCrossEnvironmentDelivery`).
+
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `snapshot.seqInBand` fences the
    orchestrator's writes. The read
@@ -463,8 +464,9 @@ and it replays with them running. A step that returns while the machine is not
 awaiting is held for the next `AwaitSteps`. The core writes each outcome as a step delivery does (see Step
 deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
 `step_retrying` with the orchestrator's message ID as `creatorMessageId`.
-Once a reply's outcomes are written the orchestrator replays, so the
-workflow takes the results in the same delivery, and the next pass's steps
+Once a reply's outcomes are written the orchestrator replays (or replays
+first and writes them with what the workflow declares next; see Running
+ahead), so the workflow takes the results in the same delivery, and the next pass's steps
 start while the others still run; the slots count the running steps. A
 retry hands the step to step deliveries for good: the orchestrator queues
 its next attempt's message, `notBefore` the retry time.
@@ -476,6 +478,52 @@ returns, without replaying, as the SDK's `drainInline` lets every running
 body write its own: a World takes a running step's result on a run that
 has ended. A retry queues no message then, and a write the World refuses
 leaves the delivery's end as it was. Then it returns `Done`.
+
+#### Running ahead
+
+On a World whose batches stop at a refused outcome (`batchOutcomeBarrier`,
+with `createBatch`), the core hands a completed inline attempt's result to
+the workflow before its `step_completed` is written, as the SDK's
+run-ahead does, and writes the outcome first in the delivery's next write:
+in one batch with the declarations the workflow then makes, such as the
+next step's `step_started`, or with the run's `run_completed` or
+`run_failed`. A sequence of inline steps then costs one write per step
+instead of two. The log holds the same events in the same order as when
+each outcome is written before the replay.
+
+It runs ahead only when every attempt that returned completed, the
+workflow the SDK holds is in step with the log (no write reported another
+writer's events since, none was reported incompletely), the replay budget
+and the event ceiling allow the pass, and the boundary is inert: every step
+the log leaves open runs in this delivery, and the run has no open hook
+(its start hook included, until disposed), wait, rate limit call or lock
+call. No other writer can then commit an event that gives the workflow a
+job, so an event that lands before the batch, such as an attribute write or
+the run's cancellation, changes nothing the workflow took, and a replay of
+the log in slot order takes the same jobs in the same order. Elsewhere the
+outcome is written before the workflow takes it.
+
+The outcome stays the first event of the next write, so nothing the
+workflow decided from it commits before it, and the World refuses every
+later event of a batch whose outcome it refused, as the World rules do
+(see `spec/world-rules.md`). A refused outcome ends the delivery as a
+refused outcome write does. A write that is not a batch of declarations
+takes the outcome before its event when the event is a step's, a wait's or
+the run's end; a hook, attribute, rate limit or lock write, a read of the
+run after a divergence, or a batch the outcome does not fit in (64 events
+and 512 KiB together), goes once the outcome is written alone. Its batch
+goes out like the one it runs ahead of, fenced by the in-band count and
+holding the log's length without the outcome, and the events the World
+reports from the slots it skipped are merged as for any write.
+
+Nothing the workflow does becomes visible before the outcome commits: the
+steps it starts run, their messages and the delivery's end go out, only
+after the batch's answer. The timer of a wait the workflow creates goes
+before it, as a new wait's timer always does, and a timer that finds no
+wait does nothing. A delivery that stops before the batch commits leaves
+the step started inline without a result, which the next orchestrator runs
+again, as when it stops after the step returns and before its outcome is
+written.
 
 A step the log shows started inline, without a result and never retried (a
 stopped delivery left it), runs again in the next orchestrator: the core
@@ -1016,6 +1064,7 @@ core reads:
 | `deploymentAffinity` | Runs replay only on their deployment (see Deployment affinity). |
 | `hookRetention`, `hookForceClaim` | Hooks may retain their token and take it from another run (see Hooks). |
 | `lockTicks` | Lock calls may wait for a tick (see Rate limits and locks). |
+| `batchOutcomeBarrier` | With `createBatch`, an orchestrator runs ahead of an inline step's outcome (see Running ahead). |
 
 `DeliveryStart.features` names the World's optional members, each off when
 unset. Those the core reads:
@@ -1030,7 +1079,7 @@ World's with `capabilities` and `features`, and the Rust SDK's Worlds
 declare their own (Vercel's through `workflow::worlds::vercel::VercelWorld`).
 The SDK's other capabilities govern what the core doesn't do: `start()`
 with a hook, rate limit and lock admission at `start()`, run-ahead
-(`batchOutcomeBarrier`, `consumedThrough`), rate events in batches, and the
+beside other writers (`consumedThrough`), rate events in batches, and the
 queue's concurrency.
 
 ## What a binding implements
