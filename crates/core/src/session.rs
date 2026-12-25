@@ -612,6 +612,8 @@ fn aside_context(start: &DeliveryStart) -> aside::Context {
     aside::Context {
         capabilities: start.capabilities.clone(),
         codec: start.codec,
+        node_version: start.node_version.clone(),
+        dynamic_workflows: start.dynamic_workflows,
         deployment_id: start.deployment_id.clone(),
         queue_prefix: queue_prefix(&start.meta.queue_name)
             .unwrap_or(WORKFLOW_QUEUE_PREFIX)
@@ -647,6 +649,8 @@ mod tests {
             environment: String::new(),
             base_url: String::new(),
             codec: Default::default(),
+            node_version: String::new(),
+            dynamic_workflows: false,
             capabilities: Default::default(),
             methods: Vec::new(),
             max_queue_delay_ms: None,

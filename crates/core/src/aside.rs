@@ -49,6 +49,9 @@ pub const HOOK_RESUME_INPUT_VERSION: u32 = 1;
 /// `CHILD_RUN_COMPLETION_VERSION` of `@workflow/core`, which a health check
 /// answers with.
 pub const CHILD_RUN_COMPLETION_VERSION: u32 = 1;
+/// `DYNAMIC_WORKFLOW_VERSION` of `@workflow/core`, which a health check of
+/// a host that executes dynamic workflows answers with.
+pub const DYNAMIC_WORKFLOW_VERSION: u32 = 1;
 
 /// The resume deduplication version from which a World that attests it on
 /// a hook records a named resume's payload once.
@@ -80,6 +83,8 @@ pub(crate) struct ParentNotice {
 pub(crate) struct Context {
     pub(crate) capabilities: Capabilities,
     pub(crate) codec: Codec,
+    pub(crate) node_version: String,
+    pub(crate) dynamic_workflows: bool,
     pub(crate) deployment_id: String,
     pub(crate) queue_prefix: String,
     pub(crate) entropy: Entropy,
@@ -286,6 +291,8 @@ impl Health {
         let answer = health_answer(
             &self.check.correlation_id,
             self.public_key.as_deref(),
+            &self.context.node_version,
+            self.context.dynamic_workflows,
             &self.context.capabilities,
             now,
         );
@@ -301,20 +308,35 @@ impl Health {
 /// order. Its `workflowCoreVersion` is
 /// [`WORKFLOW_CORE_VERSION`](crate::protocol::WORKFLOW_CORE_VERSION), the
 /// release whose formats the core reads, which callers detect a run's
-/// capabilities by. It leaves out `nodeVersion`, as the SDK does where it
-/// cannot read one: a native host is no Node.js runtime.
+/// capabilities by. It holds `nodeVersion` only for a host on Node.js, a
+/// non-empty `node_version`, as the SDK leaves it out where it cannot read
+/// one, and `dynamicWorkflowVersion` only for a host that executes dynamic
+/// workflows.
 pub fn health_answer(
     correlation_id: &str,
     encryption_public_key: Option<&str>,
+    node_version: &str,
+    dynamic_workflows: bool,
     capabilities: &Capabilities,
     now: Timestamp,
 ) -> String {
     let json = |value: serde_json::Value| value.to_string();
     let mut answer = format!(
-        "{{\"healthy\":true,\"correlationId\":{},\"specVersion\":{SPEC_VERSION},\"workflowCoreVersion\":{},\"hookResumeInputVersion\":{HOOK_RESUME_INPUT_VERSION},\"childRunCompletionVersion\":{CHILD_RUN_COMPLETION_VERSION}",
+        "{{\"healthy\":true,\"correlationId\":{},\"specVersion\":{SPEC_VERSION},\"workflowCoreVersion\":{}",
         json(correlation_id.into()),
         json(crate::protocol::WORKFLOW_CORE_VERSION.into())
     );
+    if !node_version.is_empty() {
+        answer.push_str(&format!(",\"nodeVersion\":{}", json(node_version.into())));
+    }
+    answer.push_str(&format!(
+        ",\"hookResumeInputVersion\":{HOOK_RESUME_INPUT_VERSION},\"childRunCompletionVersion\":{CHILD_RUN_COMPLETION_VERSION}"
+    ));
+    if dynamic_workflows {
+        answer.push_str(&format!(
+            ",\"dynamicWorkflowVersion\":{DYNAMIC_WORKFLOW_VERSION}"
+        ));
+    }
     if let Some(key) = encryption_public_key {
         answer.push_str(&format!(",\"encryptionPublicKey\":{}", json(key.into())));
     }
@@ -757,10 +779,29 @@ mod tests {
 
     #[test]
     fn answers_health_checks_with_the_sdk_fields() {
-        let answer = health_answer("c1", Some("a2V5"), &Capabilities::default(), Timestamp(5));
+        let answer = health_answer(
+            "c1",
+            Some("a2V5"),
+            "",
+            false,
+            &Capabilities::default(),
+            Timestamp(5),
+        );
         assert_eq!(
             answer,
             r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"encryptionPublicKey":"a2V5","capabilities":{},"timestamp":5}"#
+        );
+        let answer = health_answer(
+            "c1",
+            None,
+            "24.11.0",
+            true,
+            &Capabilities::default(),
+            Timestamp(5),
+        );
+        assert_eq!(
+            answer,
+            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","nodeVersion":"24.11.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"dynamicWorkflowVersion":1,"capabilities":{},"timestamp":5}"#
         );
     }
 }

@@ -3565,6 +3565,14 @@
           "$ref": "#/$defs/Codec",
           "description": "The codec the host compresses payloads with, as its environment\nchooses it: the core compresses the run's payloads and those it\nwrites into other runs with it, as the Workflow SDK's writers do."
         },
+        "nodeVersion": {
+          "type": "string",
+          "description": "The Node.js version the host runs on, as the Workflow SDK's\n`getCurrentNodeVersion` reads it, which a health check answers with;\nempty on any other runtime."
+        },
+        "dynamicWorkflows": {
+          "type": "boolean",
+          "description": "Reports that the host executes dynamic workflows, which a health\ncheck answers with its `dynamicWorkflowVersion`."
+        },
         "capabilities": {
           "$ref": "#/$defs/Capabilities",
           "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it. The core reads it as the SDK does,\ntolerantly: an unknown key is ignored and a malformed one reads as\nunsupported.",

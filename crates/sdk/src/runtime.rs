@@ -334,6 +334,8 @@ impl Runtime {
             environment: self.world.get_environment(),
             base_url: self.world.base_url(),
             codec: crate::limits::codec(),
+            node_version: String::new(),
+            dynamic_workflows: false,
             capabilities: self.world.capabilities(),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),

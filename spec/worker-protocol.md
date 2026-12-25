@@ -1290,14 +1290,17 @@ JSON chunk, to the stream `__health_check__<correlationId>` of the run
 `wrun_hc_<correlationId>` (`streams.writeMulti`), then closes the stream
 (`streams.close`), and ends with `Ack`; a failed write ends with `Retry`.
 The answer holds, in order, `healthy: true`, `correlationId`,
-`specVersion`, `workflowCoreVersion`, `hookResumeInputVersion` and
-`childRunCompletionVersion` (both 1), `encryptionPublicKey` when
-published, the World's `capabilities`, and `timestamp`, the delivery's
-`now`. `workflowCoreVersion` is the `@workflow/core` release whose payload
-formats the core reads (`WORKFLOW_CORE_VERSION`, 5.13.0), which callers
-detect the deployment's formats by. `nodeVersion` is left out, as the SDK
-leaves it out where it cannot read one, so callers write a native
-deployment gzip rather than zstd.
+`specVersion`, `workflowCoreVersion`, `nodeVersion` when the host runs
+on Node.js (`DeliveryStart.nodeVersion`), `hookResumeInputVersion` and
+`childRunCompletionVersion` (both 1), `dynamicWorkflowVersion` (1) when
+the host executes dynamic workflows (`DeliveryStart.dynamicWorkflows`),
+`encryptionPublicKey` when published, the World's `capabilities`, and
+`timestamp`, the delivery's `now`. `workflowCoreVersion` is the
+`@workflow/core` release whose payload formats the core reads
+(`WORKFLOW_CORE_VERSION`, 5.13.0), which callers detect the deployment's
+formats by. A host on another runtime leaves `nodeVersion` empty, and the
+answer leaves it out, as the SDK leaves it out where it cannot read one, so
+callers write that deployment gzip rather than zstd.
 
 ## Delivery outcomes
 

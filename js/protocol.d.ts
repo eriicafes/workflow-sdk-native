@@ -1599,6 +1599,17 @@ export type DeliveryStart = {
    */
   codec?: Codec;
   /**
+   * The Node.js version the host runs on, as the Workflow SDK's
+   * `getCurrentNodeVersion` reads it, which a health check answers with;
+   * empty on any other runtime.
+   */
+  nodeVersion?: string;
+  /**
+   * Reports that the host executes dynamic workflows, which a health
+   * check answers with its `dynamicWorkflowVersion`.
+   */
+  dynamicWorkflows?: boolean;
+  /**
    * What the World supports: the Workflow SDK World's `capabilities`
    * object as the World declares it. The core reads it as the SDK does,
    * tolerantly: an unknown key is ignored and a malformed one reads as

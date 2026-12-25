@@ -116,6 +116,15 @@ pub struct DeliveryStart {
     /// writes into other runs with it, as the Workflow SDK's writers do.
     #[serde(default, skip_serializing_if = "is_zstd")]
     pub codec: Codec,
+    /// The Node.js version the host runs on, as the Workflow SDK's
+    /// `getCurrentNodeVersion` reads it, which a health check answers with;
+    /// empty on any other runtime.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node_version: String,
+    /// Reports that the host executes dynamic workflows, which a health
+    /// check answers with its `dynamicWorkflowVersion`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic_workflows: bool,
     /// What the World supports: the Workflow SDK World's `capabilities`
     /// object as the World declares it. The core reads it as the SDK does,
     /// tolerantly: an unknown key is ignored and a malformed one reads as

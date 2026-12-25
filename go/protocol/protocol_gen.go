@@ -1353,6 +1353,9 @@ type DeliveryStart struct {
 	// The deployment whose code the host runs; empty when the World has no
 	// deployments.
 	DeploymentID string `cbor:"deploymentId"`
+	// Reports that the host executes dynamic workflows, which a health
+	// check answers with its `dynamicWorkflowVersion`.
+	DynamicWorkflows bool `cbor:"dynamicWorkflows,omitempty"`
 	// The environment the host's World writes in, such as Vercel's
 	// `production` or `preview`; empty when the World has no environments.
 	// A run's first message from a client in another environment is
@@ -1368,6 +1371,10 @@ type DeliveryStart struct {
 	// World (`events.createBatch`, `runs.getMany`), from which the core
 	// takes the optional members it uses (Features::from_methods).
 	Methods []string `cbor:"methods"`
+	// The Node.js version the host runs on, as the Workflow SDK's
+	// `getCurrentNodeVersion` reads it, which a health check answers with;
+	// empty on any other runtime.
+	NodeVersion string `cbor:"nodeVersion,omitempty"`
 	// When the World is a Store World: how it is configured. The core then
 	// decides the delivery's writes (`events.create`, `events.createBatch`,
 	// `locks.tick`) itself, asking the host to read and commit them on the
@@ -11882,6 +11889,12 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.Codec != "" {
 		n++
 	}
+	if v.NodeVersion != "" {
+		n++
+	}
+	if v.DynamicWorkflows {
+		n++
+	}
 	if v.Capabilities != nil {
 		n++
 	}
@@ -11921,6 +11934,14 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.Codec != "" {
 		e.text("codec")
 		e.text(string(v.Codec))
+	}
+	if v.NodeVersion != "" {
+		e.text("nodeVersion")
+		e.text(v.NodeVersion)
+	}
+	if v.DynamicWorkflows {
+		e.text("dynamicWorkflows")
+		e.bool(bool(v.DynamicWorkflows))
 	}
 	if v.Capabilities != nil {
 		e.text("capabilities")
@@ -11986,6 +12007,10 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.BaseURL = d.text()
 		case "codec":
 			v.Codec = Codec(d.text())
+		case "nodeVersion":
+			v.NodeVersion = d.text()
+		case "dynamicWorkflows":
+			v.DynamicWorkflows = d.boolean()
 		case "capabilities":
 			if d.null() {
 				v.Capabilities = nil

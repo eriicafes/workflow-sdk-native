@@ -365,6 +365,8 @@ fn worker_messages_round_trip() {
         environment: "production".into(),
         base_url: "https://app.example".into(),
         codec: Codec::Gzip,
+        node_version: "24.11.0".into(),
+        dynamic_workflows: true,
         capabilities: Default::default(),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),

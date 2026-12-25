@@ -3134,18 +3134,21 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // check's stream, with the public key of the run the prober is about to
 // create, then closes the stream. Its fields are the SDK's, with the
 // `@workflow/core` release whose formats the core reads as its
-// `workflowCoreVersion`, and without `nodeVersion`.
+// `workflowCoreVersion`, with `nodeVersion` only from a host on Node.js and
+// `dynamicWorkflowVersion` only from one that executes dynamic workflows.
 {
   const { deriveRunKeyPair, bytesToBase64 } = await import(`${SDK}/@workflow/core/dist/sealed-box.js`);
+  const { DYNAMIC_WORKFLOW_VERSION } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
   const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage';
   const CHECK = 'hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
-  const check = (probe) => {
-    const start = deliveryStart();
+  const check = (probe, host = {}) => {
+    const start = { ...deliveryStart(), ...host };
     return { ...start, message: { __healthCheck: true, correlationId: CHECK, ...(probe ? { probeRunId: RUN_ID } : {}) }, meta: meta({ queueName: '__wkf_workflow_health_check' }) };
   };
   const stream = { runId: `wrun_hc_${CHECK}`, name: `__health_check__${CHECK}` };
-  const answerOf = (publicKey) => JSON.stringify({
-    healthy: true, correlationId: CHECK, specVersion: 9, workflowCoreVersion: '5.13.0', hookResumeInputVersion: 1, childRunCompletionVersion: 1,
+  const answerOf = (publicKey, nodeVersion, dynamic) => JSON.stringify({
+    healthy: true, correlationId: CHECK, specVersion: 9, workflowCoreVersion: '5.13.0', nodeVersion, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
+    ...(dynamic ? { dynamicWorkflowVersion: DYNAMIC_WORKFLOW_VERSION } : {}),
     ...(publicKey ? { encryptionPublicKey: publicKey } : {}), capabilities: { inBandFence: true }, timestamp: NOW,
   });
   {
@@ -3155,6 +3158,14 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const [k] = v.calls({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId: '' } });
     v.answer(k, ok({ encryptionKey: b64(key) }));
     const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(publicKey))] } });
+    v.answer(w, ok('done'));
+    const [c] = v.calls({ method: 'streams.close', input: stream });
+    v.answer(c, ok('done'));
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('health-check-node', 'a health check of a host on Node.js that executes dynamic workflows names its Node.js version and the dynamic-workflow version', check(false, { nodeVersion: '24.11.0', dynamicWorkflows: true }));
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, '24.11.0', true))] } });
     v.answer(w, ok('done'));
     const [c] = v.calls({ method: 'streams.close', input: stream });
     v.answer(c, ok('done'));
