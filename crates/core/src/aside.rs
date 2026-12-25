@@ -17,12 +17,12 @@ use crate::protocol::client::ResolveData;
 use crate::protocol::client::{HooksGetByTokenInput, StreamRef};
 use crate::protocol::entities::Hook;
 use crate::protocol::event::{EventKind, HookReceivedData, NewEvent};
-use crate::protocol::ids::RunId;
+use crate::protocol::ids::{EventId, RunId};
 use crate::protocol::payload::Payload;
 use crate::protocol::pure::Codec;
 use crate::protocol::queue::{
-    HealthCheckPayload, QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload,
-    workflow_queue_name,
+    HealthCheckPayload, HookResumeTiming, QueueInput, QueueOptions, QueuePayload,
+    WorkflowInvokePayload, workflow_queue_name,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{ActionId, DeliveryOutcome};
@@ -110,6 +110,10 @@ impl Aside {
             context,
             notice,
             resume_id,
+            claimed: false,
+            resume_requested_at: now,
+            queue_publish_requested_at: None,
+            wake_event_id: None,
             attempt: 0,
             wake_attempt: 0,
             step: NotifyStep::Start,
@@ -354,6 +358,13 @@ pub(crate) struct Notify {
     context: Context,
     notice: ParentNotice,
     resume_id: String,
+    /// Whether the attempt's write names the resume.
+    claimed: bool,
+    /// When the attempt started, and when it first asked to queue the wake.
+    resume_requested_at: Timestamp,
+    queue_publish_requested_at: Option<Timestamp>,
+    /// The hook_received the attempt's write committed.
+    wake_event_id: Option<EventId>,
     attempt: usize,
     wake_attempt: u32,
     step: NotifyStep,
@@ -374,6 +385,10 @@ impl Notify {
             (NotifyStep::Start | NotifyStep::Retry, _) => {
                 self.hook = None;
                 self.wake_attempt = 0;
+                self.claimed = false;
+                self.resume_requested_at = now;
+                self.queue_publish_requested_at = None;
+                self.wake_event_id = None;
                 // `Key` takes the hook's answer, then the run's key's.
                 self.step = NotifyStep::Key;
                 WorldCall::HooksGetByToken(HooksGetByTokenInput {
@@ -422,10 +437,15 @@ impl Notify {
                 Err(error) => return self.failed(now, "runs.getEncryptionKey", error, new_id),
             },
             (NotifyStep::Create, Some(result)) => match result {
-                Ok(_) => self.wake(),
+                Ok(result) => {
+                    if let WorldResult::Event(result) = result {
+                        self.wake_event_id = result.event.map(|event| event.event_id);
+                    }
+                    self.wake(now)
+                }
                 // An earlier attempt may have recorded the payload without
                 // queueing the wake, so a hook gone queues it all the same.
-                Err(error) if error.sentinel == "hook_not_found" => self.wake(),
+                Err(error) if error.sentinel == "hook_not_found" => self.wake(now),
                 Err(error) => return self.failed(now, "events.create", error, new_id),
             },
             (NotifyStep::Wake, Some(result)) => match result {
@@ -454,7 +474,7 @@ impl Notify {
                     );
                 }
             },
-            (NotifyStep::WakeRetry, None) => self.wake(),
+            (NotifyStep::WakeRetry, None) => self.wake(now),
             _ => return Vec::new(),
         };
         let id = new_id();
@@ -493,15 +513,16 @@ impl Notify {
         let attested = hook.resume_capabilities.as_ref().is_some_and(|attested| {
             attested.hook_resume_dedup_version >= HOOK_RESUME_DEDUP_VERSION
         });
-        if self.context.capabilities.hook_resume_dedup || attested {
-            options.resume_id = Some(self.resume_id.clone());
-            options.resume_payload_digest = Some(hex(&Sha256::digest(&payload)));
-        }
         // The event is written at the run's spec version, with the token
         // unless the hook is a spec 1 hook, and with the workflow's name,
         // which keys the payload, from spec 9.
         let run_spec_version = hook.resume_context.run_spec_version;
         let legacy = hook.spec_version <= SPEC_VERSION_LEGACY;
+        self.claimed = (self.context.capabilities.hook_resume_dedup || attested) && !legacy;
+        if self.claimed {
+            options.resume_id = Some(self.resume_id.clone());
+            options.resume_payload_digest = Some(hex(&Sha256::digest(&payload)));
+        }
         WorldCall::EventsCreate(Box::new(EventsCreateInput {
             run_id: hook.run_id.clone(),
             event: NewEvent {
@@ -533,10 +554,27 @@ impl Notify {
     }
 
     /// The wake of the hook's run, which it addresses from the hook's
-    /// resume context without reading the run.
-    fn wake(&mut self) -> WorldCall {
+    /// resume context without reading the run, as the Workflow SDK's
+    /// `resumeHook` queues it: with the run's trace context, the
+    /// hook_received the attempt committed and the resume's timing, and
+    /// keyed by the named resume only for a run of a spec version before
+    /// one orchestrator at a time, since a key could be taken by a delivery
+    /// already ending and lose the wake.
+    fn wake(&mut self, now: Timestamp) -> WorldCall {
         self.step = NotifyStep::Wake;
+        let queue_publish_requested_at = *self.queue_publish_requested_at.get_or_insert(now);
         let hook = self.hook.as_ref().expect("the notice read its hook");
+        let run_spec_version = hook.resume_context.run_spec_version;
+        let spec_version = if run_spec_version == 0 {
+            SPEC_VERSION_LEGACY
+        } else {
+            run_spec_version
+        };
+        let idempotency_key = if self.claimed && spec_version < SPEC_VERSION_SINGLE_ORCHESTRATOR {
+            format!("hook-{}", self.resume_id)
+        } else {
+            String::new()
+        };
         let deployment_id = if self.context.capabilities.deployment_affinity {
             hook.resume_context.deployment_id.clone()
         } else {
@@ -549,12 +587,20 @@ impl Notify {
             ),
             message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
                 run_id: hook.run_id.clone(),
-                run_spec_version: hook.resume_context.run_spec_version,
+                run_spec_version,
+                trace_carrier: hook.resume_context.trace_carrier.clone(),
+                wake_event_id: self.wake_event_id.clone(),
+                hook_resume_timing: Some(HookResumeTiming {
+                    resume_requested_at_ms: self.resume_requested_at,
+                    queue_publish_requested_at_ms: queue_publish_requested_at,
+                    strategy: "sequential".to_owned(),
+                }),
                 ..Default::default()
             })),
             opts: QueueOptions {
                 deployment_id,
-                spec_version: Some(hook.resume_context.run_spec_version),
+                idempotency_key,
+                spec_version: Some(spec_version),
                 ..Default::default()
             },
         }))

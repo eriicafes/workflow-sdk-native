@@ -686,6 +686,18 @@ pub fn resume_context(run: &Run) -> HookResumeContext {
         run_spec_version: run.spec_version,
         workflow_core_version: recorded("workflowCoreVersion"),
         node_version: recorded("nodeVersion"),
+        trace_carrier: match run.execution_context.get("traceCarrier") {
+            Some(JsonValue::Object(carrier)) => Some(
+                carrier
+                    .iter()
+                    .filter_map(|(key, value)| match value {
+                        JsonValue::String(value) => Some((key.clone(), value.clone())),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        },
     }
 }
 

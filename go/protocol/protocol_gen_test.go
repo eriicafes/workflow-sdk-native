@@ -150,6 +150,7 @@ var protocolTypes = map[string]func() any{
 	"HookResumeCapabilities":                       func() any { return new(HookResumeCapabilities) },
 	"HookResumeContext":                            func() any { return new(HookResumeContext) },
 	"HookResumeInput":                              func() any { return new(HookResumeInput) },
+	"HookResumeTiming":                             func() any { return new(HookResumeTiming) },
 	"HooksGetByTokenInput":                         func() any { return new(HooksGetByTokenInput) },
 	"HooksGetInput":                                func() any { return new(HooksGetInput) },
 	"HooksListInput":                               func() any { return new(HooksListInput) },

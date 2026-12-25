@@ -179,6 +179,10 @@ pub struct HookResumeContext {
     /// The `nodeVersion` the run's execution context records.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_version: String,
+    /// The trace context the run was started in, the `traceCarrier` its
+    /// execution context records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_carrier: Option<BTreeMap<String, String>>,
 }
 
 /// The view of a wait.

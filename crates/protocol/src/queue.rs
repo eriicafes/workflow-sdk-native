@@ -169,6 +169,14 @@ pub struct WorkflowInvokePayload {
     /// The trace context the message was sent in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace_carrier: Option<BTreeMap<String, String>>,
+    /// The `hook_received` a resume committed before it sent this wake. A
+    /// hint only: absent from other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_event_id: Option<EventId>,
+    /// When the resume that sent this wake started and queued it, which
+    /// measures its time to resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_resume_timing: Option<HookResumeTiming>,
     /// The recovery deliveries queued after this message's replay diverged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_divergence: Option<ReplayDivergence>,
@@ -224,6 +232,26 @@ pub struct WorkflowInvokePayload {
     /// starts the step without reading the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_context: Option<RunDispatchContext>,
+}
+
+/// When a resume of a hook started and queued its run's wake, as the
+/// Workflow SDK's `resumeHook` reports them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HookResumeTiming {
+    /// When the resume started.
+    #[serde(with = "crate::time::required_number")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::time::UnixMillis"))]
+    pub resume_requested_at_ms: Timestamp,
+    /// When the resume asked its queue to send the wake.
+    #[serde(with = "crate::time::required_number")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::time::UnixMillis"))]
+    pub queue_publish_requested_at_ms: Timestamp,
+    /// The resume's dispatch: `sequential`, the hook_received written
+    /// before the wake is sent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub strategy: String,
 }
 
 /// The recovery deliveries queued after a message's replay diverged.

@@ -234,7 +234,8 @@ under a queue namespace, and a lock tick on the lock tick queue,
   (`waitContinuation`), a run's creation on its first message
   (`runInput`), a hook resume (`hookInput`) and the rest of the SDK's
   fields the native runtimes read: `recovery`, `completeWaits`,
-  `replayDivergence`, `deploymentMismatchRetryCount` and `traceCarrier`.
+  `replayDivergence`, `deploymentMismatchRetryCount` and `traceCarrier`,
+  and on a resume's wake `wakeEventId` and `hookResumeTiming`.
 - `HealthCheckPayload`: `{__healthCheck: true, correlationId}`.
 - `LockTickPayload`: `{__lockTick: true, id, deploymentId}`.
 

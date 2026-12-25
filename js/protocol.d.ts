@@ -2413,6 +2413,11 @@ export type HookResumeContext = {
    * The `nodeVersion` the run's execution context records.
    */
   nodeVersion?: string;
+  /**
+   * The trace context the run was started in, the `traceCarrier` its
+   * execution context records.
+   */
+  traceCarrier?: { [key: string]: string } | null;
 };
 
 /**
@@ -2444,6 +2449,26 @@ export type HookResumeInput = {
    * The deployment of the hook's run, when the resume knew it.
    */
   deploymentId?: string | null;
+};
+
+/**
+ * When a resume of a hook started and queued its run's wake, as the
+ * Workflow SDK's `resumeHook` reports them.
+ */
+export type HookResumeTiming = {
+  /**
+   * When the resume started.
+   */
+  resumeRequestedAtMs: UnixMillis;
+  /**
+   * When the resume asked its queue to send the wake.
+   */
+  queuePublishRequestedAtMs: UnixMillis;
+  /**
+   * The resume's dispatch: `sequential`, the hook_received written
+   * before the wake is sent.
+   */
+  strategy?: string;
 };
 
 /**
@@ -5757,6 +5782,16 @@ export type WorkflowInvokePayload = {
    * The trace context the message was sent in.
    */
   traceCarrier?: { [key: string]: string } | null;
+  /**
+   * The `hook_received` a resume committed before it sent this wake. A
+   * hint only: absent from other messages.
+   */
+  wakeEventId?: EventId | null;
+  /**
+   * When the resume that sent this wake started and queued it, which
+   * measures its time to resume.
+   */
+  hookResumeTiming?: HookResumeTiming | null;
   /**
    * The recovery deliveries queued after this message's replay diverged.
    */

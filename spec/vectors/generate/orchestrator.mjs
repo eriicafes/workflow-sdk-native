@@ -1931,7 +1931,9 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
 // A run another workflow started tells its parent it ended, through the
 // parent's child-run completion hook: the core reads the hook by its token,
 // records the payload on the parent's run (sealed to the run's public key,
-// or encrypted with its key) and queues the parent's wake. A hook gone ends
+// or encrypted with its key) and queues the parent's wake, naming the
+// recorded event and the resume's timing as the SDK's resumeHook does. A
+// hook gone ends
 // the notice, a conflict is tried again after 250 ms, 1 s, 3 s and 6 s, and
 // a failure never fails the delivery: the host logs it.
 {
@@ -1947,15 +1949,43 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   const getKey = { method: 'runs.getEncryptionKey', input: { runId: PARENT, deploymentId: 'dpl_1' } };
   // The payload of an unencrypted run of spec 9, under 1 KiB: not compressed.
   const received = (status) => ({ method: 'events.create', input: { runId: PARENT, event: { eventType: 'hook_received', data: { payload: b64('devl' + devalue.stringify({ runId: RUN_ID, status })), workflowName: PARENT_WORKFLOW, token: TOKEN }, correlationId: HOOK, specVersion: 9 }, options: {} } });
-  const wakeParent = queueCall({ runId: PARENT, runSpecVersion: 9 }, { specVersion: 9 }, `__wkf_workflow_${PARENT_WORKFLOW}`);
+  const WAKE_EVENT = 'evnt_00000000000000000000000004';
+  // The wake the SDK's resumeHook queues once its hook_received is
+  // recorded, from the SDK's own code on a World answering as the vectors
+  // do, at the vectors' time.
+  const { resumeHookOnWorld } = await import(`${SDK}/@workflow/core/dist/runtime/resume-hook.js`);
+  const sdkWake = async (status) => {
+    let wake;
+    const world = {
+      hooks: { getByToken: async () => hook },
+      getEncryptionKeyForRun: async () => undefined,
+      events: { create: async () => ({ event: { eventId: WAKE_EVENT } }) },
+      queue: async (queueName, message, opts) => {
+        wake = { queueName, message, opts };
+        return { messageId: 'msg_1' };
+      },
+    };
+    const now = Date.now;
+    Date.now = () => NOW;
+    try {
+      await resumeHookOnWorld(world, TOKEN, { runId: RUN_ID, status });
+    } finally {
+      Date.now = now;
+    }
+    // The World has no deployment affinity, so the core leaves the
+    // deployment out of the queue's options.
+    const { deploymentId: _, ...opts } = wake.opts;
+    return queueCall(JSON.parse(JSON.stringify(wake.message)), opts, wake.queueName);
+  };
+  const wakes = { completed: await sdkWake('completed'), failed: await sdkWake('failed') };
   const notify = (v, status) => {
     const [g] = v.calls(getHook);
     v.answer(g, ok({ hook }));
     const [k] = v.calls(getKey);
     v.answer(k, ok({ encryptionKey: null }));
     const [c] = v.calls(received(status));
-    v.answer(c, eventResult({ runId: PARENT, eventId: 'evnt_00000000000000000000000004', eventType: 'hook_received', data: received(status).input.event.data, correlationId: HOOK, createdAt: NOW, specVersion: 9 }));
-    const [q] = v.calls(wakeParent);
+    v.answer(c, eventResult({ runId: PARENT, eventId: WAKE_EVENT, eventType: 'hook_received', data: received(status).input.event.data, correlationId: HOOK, createdAt: NOW, specVersion: 9 }));
+    const [q] = v.calls(wakes[status]);
     v.answer(q, ok({ queued: {} }));
   };
   const ending = (v, status) => {

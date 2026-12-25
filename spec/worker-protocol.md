@@ -1086,8 +1086,15 @@ name (on a World that deduplicates resumes, or attests it on the hook as
 retry records it once; on a Store, decided as a client's write); and
 queues the parent's orchestrator at its spec version, addressed from the
 hook's resume context, also when the World answers that the hook is gone,
-since an earlier attempt may have recorded the payload. The wake carries
-neither the SDK's `wakeEventId` nor its `hookResumeTiming`. A hook or run that is gone ends the notice;
+since an earlier attempt may have recorded the payload. The wake carries,
+as the SDK's `resumeHook` sends it, the `traceCarrier` of the resume
+context, the `wakeEventId` of the `hook_received` the attempt committed
+(absent when it committed none) and `hookResumeTiming`
+(`resumeRequestedAtMs`, the feed's time when the attempt started,
+`queuePublishRequestedAtMs`, its time when the attempt first asked to queue
+the wake, and `strategy: "sequential"`); it is queued under the idempotency
+key `hook-` and the resume ID only for a named resume of a run before spec
+version 9. A hook or run that is gone ends the notice;
 a conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
 6 s on the core's timers; any other failure is one of `Done.errors`. The
 delivery's outcome never depends on it. A write refused because another

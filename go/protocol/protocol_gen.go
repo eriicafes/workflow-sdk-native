@@ -1835,6 +1835,9 @@ type HookResumeContext struct {
 	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
 	// The `nodeVersion` the run's execution context records.
 	NodeVersion string `cbor:"nodeVersion,omitempty"`
+	// The trace context the run was started in, the `traceCarrier` its
+	// execution context records.
+	TraceCarrier map[string]string `cbor:"traceCarrier,omitempty"`
 	// The `workflowCoreVersion` the run's execution context records.
 	WorkflowCoreVersion string `cbor:"workflowCoreVersion,omitempty"`
 }
@@ -1854,6 +1857,18 @@ type HookResumeInput struct {
 	PayloadDigest string `cbor:"payloadDigest"`
 	// The deployment of the hook's run, when the resume knew it.
 	DeploymentID *string `cbor:"deploymentId,omitempty"`
+}
+
+// HookResumeTiming is when a resume of a hook started and queued its run's wake, as the
+// Workflow SDK's `resumeHook` reports them.
+type HookResumeTiming struct {
+	// When the resume started.
+	ResumeRequestedAtMs UnixMillis `cbor:"resumeRequestedAtMs"`
+	// When the resume asked its queue to send the wake.
+	QueuePublishRequestedAtMs UnixMillis `cbor:"queuePublishRequestedAtMs"`
+	// The resume's dispatch: `sequential`, the hook_received written
+	// before the wake is sent.
+	Strategy string `cbor:"strategy,omitempty"`
 }
 
 // HooksGetByTokenInput is the arguments of `hooks.getByToken`.
@@ -4253,6 +4268,9 @@ type WorkflowInvokePayload struct {
 	// producers send it: the orchestrator appends its `hook_received` when the
 	// log lacks it.
 	HookInput *HookResumeInput `cbor:"hookInput,omitempty"`
+	// When the resume that sent this wake started and queued it, which
+	// measures its time to resume.
+	HookResumeTiming *HookResumeTiming `cbor:"hookResumeTiming,omitempty"`
 	// Marks an orchestrator a World queued after it lost the messages it held.
 	Recovery bool `cbor:"recovery,omitempty"`
 	// The recovery deliveries queued after this message's replay diverged.
@@ -4287,6 +4305,9 @@ type WorkflowInvokePayload struct {
 	TraceCarrier map[string]string `cbor:"traceCarrier,omitempty"`
 	// Marks a timer message of a wait.
 	WaitContinuation *WaitContinuation `cbor:"waitContinuation,omitempty"`
+	// The `hook_received` a resume committed before it sent this wake. A
+	// hint only: absent from other messages.
+	WakeEventID *EventID `cbor:"wakeEventId,omitempty"`
 }
 
 // WorldCall is a World call.
@@ -4652,7 +4673,7 @@ var FieldKinds = map[string]map[string]string{
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"WaitCompletedData":                            {"resumeAt": "time"},
 	"WaitCreatedData":                              {"resumeAt": "time"},
-	"WorkflowInvokePayload":                        {"hookInput": "object:HookResumeInput", "replayDivergence": "object:ReplayDivergence", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
+	"WorkflowInvokePayload":                        {"hookInput": "object:HookResumeInput", "hookResumeTiming": "object:HookResumeTiming", "replayDivergence": "object:ReplayDivergence", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
 	"WorldCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"WorldCallEventsGet":                           {"input": "object:EventsGetInput"},
@@ -14100,6 +14121,9 @@ func (v *HookResumeContext) fieldCount() int {
 	if v.NodeVersion != "" {
 		n++
 	}
+	if len(v.TraceCarrier) != 0 {
+		n++
+	}
 	return n
 }
 
@@ -14124,6 +14148,14 @@ func (v *HookResumeContext) encodeFields(e *encoder) {
 		e.text("nodeVersion")
 		e.text(v.NodeVersion)
 	}
+	if len(v.TraceCarrier) != 0 {
+		e.text("traceCarrier")
+		if v.TraceCarrier == nil {
+			e.null()
+		} else {
+			e.stringMap(v.TraceCarrier)
+		}
+	}
 }
 
 func (v *HookResumeContext) decodeCBOR(d *decoder) {
@@ -14147,6 +14179,8 @@ func (v *HookResumeContext) decodeCBOR(d *decoder) {
 			v.WorkflowCoreVersion = d.text()
 		case "nodeVersion":
 			v.NodeVersion = d.text()
+		case "traceCarrier":
+			v.TraceCarrier = d.stringMap()
 		default:
 			d.skip()
 		}
@@ -14219,6 +14253,55 @@ func (v *HookResumeInput) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("HookResumeInput", key)
+			return
+		}
+	}
+}
+
+func (v *HookResumeTiming) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HookResumeTiming) fieldCount() int {
+	n := 2
+	if v.Strategy != "" {
+		n++
+	}
+	return n
+}
+
+func (v *HookResumeTiming) encodeFields(e *encoder) {
+	e.text("resumeRequestedAtMs")
+	e.int(int64(v.ResumeRequestedAtMs))
+	e.text("queuePublishRequestedAtMs")
+	e.int(int64(v.QueuePublishRequestedAtMs))
+	if v.Strategy != "" {
+		e.text("strategy")
+		e.text(v.Strategy)
+	}
+}
+
+func (v *HookResumeTiming) decodeCBOR(d *decoder) {
+	*v = HookResumeTiming{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "resumeRequestedAtMs":
+			v.ResumeRequestedAtMs = UnixMillis(d.millis())
+		case "queuePublishRequestedAtMs":
+			v.QueuePublishRequestedAtMs = UnixMillis(d.millis())
+		case "strategy":
+			v.Strategy = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HookResumeTiming", key)
 			return
 		}
 	}
@@ -26307,6 +26390,12 @@ func (v *WorkflowInvokePayload) fieldCount() int {
 	if len(v.TraceCarrier) != 0 {
 		n++
 	}
+	if v.WakeEventID != nil {
+		n++
+	}
+	if v.HookResumeTiming != nil {
+		n++
+	}
 	if v.ReplayDivergence != nil {
 		n++
 	}
@@ -26369,6 +26458,18 @@ func (v *WorkflowInvokePayload) encodeFields(e *encoder) {
 			e.null()
 		} else {
 			e.stringMap(v.TraceCarrier)
+		}
+	}
+	if v.WakeEventID != nil {
+		e.text("wakeEventId")
+		e.text(string((*v.WakeEventID)))
+	}
+	if v.HookResumeTiming != nil {
+		e.text("hookResumeTiming")
+		if v.HookResumeTiming == nil {
+			e.null()
+		} else {
+			v.HookResumeTiming.encodeCBOR(e)
 		}
 	}
 	if v.ReplayDivergence != nil {
@@ -26473,6 +26574,22 @@ func (v *WorkflowInvokePayload) decodeCBOR(d *decoder) {
 			v.Recovery = d.boolean()
 		case "traceCarrier":
 			v.TraceCarrier = d.stringMap()
+		case "wakeEventId":
+			if d.null() {
+				v.WakeEventID = nil
+			} else {
+				p0 := new(EventID)
+				(*p0) = EventID(d.text())
+				v.WakeEventID = p0
+			}
+		case "hookResumeTiming":
+			if d.null() {
+				v.HookResumeTiming = nil
+			} else {
+				p0 := new(HookResumeTiming)
+				p0.decodeCBOR(d)
+				v.HookResumeTiming = p0
+			}
 		case "replayDivergence":
 			if d.null() {
 				v.ReplayDivergence = nil
@@ -28733,6 +28850,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case HookResumeTiming:
+		v.encodeCBOR(e)
+	case *HookResumeTiming:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case HooksGetByTokenInput:
 		v.encodeCBOR(e)
 	case *HooksGetByTokenInput:
@@ -30904,6 +31029,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *HookResumeContext:
 		v.decodeCBOR(d)
 	case *HookResumeInput:
+		v.decodeCBOR(d)
+	case *HookResumeTiming:
 		v.decodeCBOR(d)
 	case *HooksGetByTokenInput:
 		v.decodeCBOR(d)
@@ -33148,6 +33275,18 @@ func (v HookResumeInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *HookResumeInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HookResumeTiming) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HookResumeTiming) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

@@ -391,7 +391,13 @@
                 "queueName": "__wkf_workflow_checkout",
                 "message": {
                   "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9PARNT",
-                  "runSpecVersion": 9
+                  "runSpecVersion": 9,
+                  "wakeEventId": "evnt_00000000000000000000000004",
+                  "hookResumeTiming": {
+                    "resumeRequestedAtMs": 1742984115076,
+                    "queuePublishRequestedAtMs": 1742984115076,
+                    "strategy": "sequential"
+                  }
                 },
                 "opts": {
                   "specVersion": 9

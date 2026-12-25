@@ -5208,6 +5208,16 @@
         "nodeVersion": {
           "type": "string",
           "description": "The `nodeVersion` the run's execution context records."
+        },
+        "traceCarrier": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The trace context the run was started in, the `traceCarrier` its\nexecution context records."
         }
       },
       "required": [
@@ -5255,6 +5265,28 @@
         "payloadDigest"
       ],
       "description": "A resume of a hook carried on an orchestrator message."
+    },
+    "HookResumeTiming": {
+      "type": "object",
+      "properties": {
+        "resumeRequestedAtMs": {
+          "$ref": "#/$defs/UnixMillis",
+          "description": "When the resume started."
+        },
+        "queuePublishRequestedAtMs": {
+          "$ref": "#/$defs/UnixMillis",
+          "description": "When the resume asked its queue to send the wake."
+        },
+        "strategy": {
+          "type": "string",
+          "description": "The resume's dispatch: `sequential`, the hook_received written\nbefore the wake is sent."
+        }
+      },
+      "required": [
+        "resumeRequestedAtMs",
+        "queuePublishRequestedAtMs"
+      ],
+      "description": "When a resume of a hook started and queued its run's wake, as the\nWorkflow SDK's `resumeHook` reports them."
     },
     "HooksGetByTokenInput": {
       "type": "object",
@@ -11682,6 +11714,28 @@
             "type": "string"
           },
           "description": "The trace context the message was sent in."
+        },
+        "wakeEventId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `hook_received` a resume committed before it sent this wake. A\nhint only: absent from other messages."
+        },
+        "hookResumeTiming": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HookResumeTiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the resume that sent this wake started and queued it, which\nmeasures its time to resume."
         },
         "replayDivergence": {
           "anyOf": [
