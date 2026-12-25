@@ -12,7 +12,9 @@ use opentelemetry::{Context, Value, global};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::{Client, Registry, step, workflow};
 
 #[step]
@@ -155,7 +157,7 @@ fn names(spans: &[SpanData]) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_run_records_its_spans_and_the_step_duration() {
     let telemetry = telemetry();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     // The run is started inside a span of the caller's.
     let tracer = telemetry.tracers.tracer("test");
@@ -249,7 +251,7 @@ async fn sum_name<T>(run: &workflow::Run<T>) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn stream_writes_and_reads_record_client_spans() {
     telemetry();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(logs, 3).await.unwrap();
     run.return_value().await.unwrap();
@@ -301,7 +303,7 @@ async fn stream_writes_and_reads_record_client_spans() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_run_records_its_errors() {
     telemetry();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(refuses, "no".to_owned()).await.unwrap();
     let error = run.return_value().await.unwrap_err();
@@ -327,7 +329,7 @@ async fn a_failed_run_records_its_errors() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_run_is_started_and_traced_from_its_parent() {
     telemetry();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(parent, 41).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 42);
@@ -370,7 +372,7 @@ async fn a_child_run_is_started_and_traced_from_its_parent() {
 #[tokio::test(flavor = "multi_thread")]
 async fn hook_resumes_record_the_hook_they_reach() {
     telemetry();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let token = format!("telemetry:{}", std::process::id());
     let run = client.start(waits, token.clone()).await.unwrap();

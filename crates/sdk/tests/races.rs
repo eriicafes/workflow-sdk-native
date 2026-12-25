@@ -10,7 +10,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use workflow::future::{Either, any, race, select, timeout};
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::worlds::{EventsListInput, World};
 use workflow::{Client, Limits, Registry, step, workflow};
 use workflow_native_core::protocol::event::EventKind;
@@ -125,7 +127,7 @@ async fn race_any_timeout(
 }
 
 /// How many attempts of steps the run's log started.
-async fn starts(world: &LocalWorld, run_id: &str) -> usize {
+async fn starts(world: &AppendOnlyWorld, run_id: &str) -> usize {
     let input = EventsListInput {
         run_id: RunId(run_id.to_owned()),
         ..Default::default()
@@ -137,12 +139,12 @@ async fn starts(world: &LocalWorld, run_id: &str) -> usize {
         .count()
 }
 
-fn worker(max_inline_steps: u32) -> (LocalWorld, Client) {
+fn worker(max_inline_steps: u32) -> (AppendOnlyWorld, Client) {
     let registry = Registry::registered().limits(Limits {
         max_inline_steps: Some(max_inline_steps),
         ..Limits::default()
     });
-    let world = LocalWorld::open_temp(registry);
+    let world = AppendOnlyWorld::new(registry);
     let client = Client::new(world.clone());
     (world, client)
 }

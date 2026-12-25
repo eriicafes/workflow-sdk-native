@@ -7,7 +7,9 @@
 
 use std::time::{Duration, SystemTime};
 
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::worlds::{
     CancelOutcome, DeleteDataOutcome, EventsListInput, HooksGetByTokenInput, Run as RunEntity,
     RunsGetInput, World,
@@ -108,13 +110,13 @@ async fn hands_off() -> Result<u32, workflow::Error> {
     await_handle(child).await
 }
 
-fn worker() -> (LocalWorld, Client) {
-    let world = LocalWorld::open_temp(Registry::registered());
+fn worker() -> (AppendOnlyWorld, Client) {
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     (world, client)
 }
 
-async fn read_run(world: &LocalWorld, id: &str) -> RunEntity {
+async fn read_run(world: &AppendOnlyWorld, id: &str) -> RunEntity {
     world
         .runs()
         .get(RunsGetInput {
@@ -125,7 +127,7 @@ async fn read_run(world: &LocalWorld, id: &str) -> RunEntity {
 }
 
 /// Waits for the run to record an event of type `kind`.
-async fn wait_for_event(world: &LocalWorld, id: &str, kind: EventType) {
+async fn wait_for_event(world: &AppendOnlyWorld, id: &str, kind: EventType) {
     for _ in 0..1500 {
         let input = EventsListInput {
             run_id: RunId(id.to_owned()),

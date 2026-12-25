@@ -11,7 +11,9 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use workflow::devalue::{Headers, Response};
 use workflow::webhook::{WEBHOOK_PATH, body_from_text, webhook_url};
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::worlds::{HooksListInput, World};
 use workflow::{
     Client, HookOptions, Registry, RespondWith, WebhookOptions, WebhookRequest, create_hook_with,
@@ -113,14 +115,14 @@ async fn holds_a_plain_hook() -> Result<String, workflow::Error> {
     hook.await
 }
 
-fn worker() -> (LocalWorld, Client) {
-    let world = LocalWorld::open_temp(Registry::registered());
+fn worker() -> (AppendOnlyWorld, Client) {
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     (world, client)
 }
 
 /// Waits for the token of the run's first hook.
-async fn token_of(world: &LocalWorld, run_id: &str) -> String {
+async fn token_of(world: &AppendOnlyWorld, run_id: &str) -> String {
     loop {
         let input = HooksListInput {
             run_id: Some(RunId(run_id.to_owned())),
@@ -189,7 +191,7 @@ async fn webhooks_answer_with_their_static_response() {
     let token = token_of(&world, run.run_id()).await;
 
     // Through the World's webhook handler, as an app serves it.
-    let handler = workflow::worlds::local::webhook(world.clone());
+    let handler = workflow::handlers::WebhookHandler::new(world.clone());
     let too_large = vec![b'x'; workflow::handlers::MAX_WEBHOOK_BODY + 1];
     let request = http::Request::post(format!("{WEBHOOK_PATH}{token}"))
         .body(Bytes::from(too_large))
@@ -233,7 +235,7 @@ async fn only_webhooks_are_resumed_by_requests() {
         .unwrap_err();
     assert_eq!(refused.name(), "HookNotFoundError");
     assert_eq!(refused.message(), "Hook not found");
-    let handler = workflow::worlds::local::webhook(world.clone());
+    let handler = workflow::handlers::WebhookHandler::new(world.clone());
     let response = handler.handle(post(&token, "{}")).await;
     assert_eq!(response.status(), 404);
 

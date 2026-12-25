@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::worlds::{QueueInput, QueuePayload, WorkflowInvokePayload, World};
 use workflow::{
     Client, Registry, WorkflowLifecycleHooks, register_lifecycle_hooks, step, workflow,
@@ -124,7 +126,7 @@ async fn reported(run_id: &str) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn completed_runs_are_reported_once_across_deliveries() {
     seen();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(slow_sum, (2, 3)).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 5);
@@ -154,7 +156,7 @@ async fn completed_runs_are_reported_once_across_deliveries() {
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_runs_are_reported_with_their_error() {
     seen();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(refuses, "no".to_owned()).await.unwrap();
     assert!(run.return_value().await.is_err());
@@ -178,7 +180,7 @@ async fn unregistered_hooks_are_not_called() {
     ))
     .unwrap();
     registration.unregister();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(slow_sum, (1, 1)).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), 2);
@@ -189,7 +191,7 @@ async fn unregistered_hooks_are_not_called() {
 #[tokio::test(flavor = "multi_thread")]
 async fn hooks_cannot_be_registered_in_step_code() {
     seen();
-    let world = LocalWorld::open_temp(Registry::registered());
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     let run = client.start(registers, ()).await.unwrap();
     assert!(run.return_value().await.unwrap());

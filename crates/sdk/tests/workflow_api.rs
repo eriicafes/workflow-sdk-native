@@ -8,7 +8,9 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::worlds::{HooksGetByTokenInput, RunsGetInput, World};
 use workflow::{
     Client, HookOptions, Registry, SetAttributesOptions, TypedHook, WorkflowMetadata, define_hook,
@@ -98,8 +100,8 @@ async fn reads_metadata() -> Result<bool, workflow::Error> {
     Ok(metadata.features.encryption)
 }
 
-fn worker() -> (LocalWorld, Client) {
-    let world = LocalWorld::open_temp(Registry::registered());
+fn worker() -> (AppendOnlyWorld, Client) {
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     (world, client)
 }

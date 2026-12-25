@@ -10,7 +10,9 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use workflow::devalue::Uint8Array;
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::worlds::{StreamRef, StreamsWriteMultiInput, World};
 use workflow::{
     Client, ReadableStream, Registry, WorkflowReadableStreamOptions, WritableStream, step, workflow,
@@ -106,8 +108,8 @@ async fn reads_run_in_workflow(run_id: String) -> Result<(), workflow::Error> {
         .map(|_| ())
 }
 
-fn worker() -> (LocalWorld, Client) {
-    let world = LocalWorld::open_temp(Registry::registered());
+fn worker() -> (AppendOnlyWorld, Client) {
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     (world, client)
 }
@@ -948,12 +950,12 @@ async fn borrows_ticks_retried(run_id: String) -> Result<Vec<u32>, workflow::Err
     tick_numbers(ticks_of_retried(run_id).await?).await
 }
 
-fn limited_worker(max_inline_steps: u32) -> (LocalWorld, Client) {
+fn limited_worker(max_inline_steps: u32) -> (AppendOnlyWorld, Client) {
     let registry = Registry::registered().limits(workflow::Limits {
         max_inline_steps: Some(max_inline_steps),
         ..workflow::Limits::default()
     });
-    let world = LocalWorld::open_temp(registry);
+    let world = AppendOnlyWorld::new(registry);
     let client = Client::new(world.clone());
     (world, client)
 }

@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use workflow::future::{Either, select};
-use workflow::worlds::local::LocalWorld;
+mod support;
+
+use support::AppendOnlyWorld;
 use workflow::worlds::{EventsListInput, World};
 use workflow::{AbortController, AbortSignal, Client, Registry, step, workflow};
 use workflow_native_core::protocol::event::EventKind;
@@ -194,14 +196,14 @@ async fn aborts_before_a_retry() -> Result<String, workflow::Error> {
     Ok(work.await.unwrap_err().message().to_owned())
 }
 
-fn worker() -> (LocalWorld, Client) {
-    let world = LocalWorld::open_temp(Registry::registered());
+fn worker() -> (AppendOnlyWorld, Client) {
+    let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
     (world, client)
 }
 
 /// The hook payloads of a run's abort signals.
-async fn abort_receipts(world: &LocalWorld, run_id: &str) -> usize {
+async fn abort_receipts(world: &AppendOnlyWorld, run_id: &str) -> usize {
     let input = EventsListInput {
         run_id: RunId(run_id.to_owned()),
         ..Default::default()
