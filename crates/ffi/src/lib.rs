@@ -234,9 +234,12 @@ pub unsafe extern "C" fn wfn_call_free(session: *mut CallSession) {
 }
 
 /// Creates a session for pure calls encoded in `format`, as
-/// `wfn_delivery_new` does. Free it with `wfn_pure_free`.
+/// `wfn_delivery_new` does, installing the host's zstd in WebAssembly as it
+/// does. Free it with `wfn_pure_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn wfn_pure_new(format: u32) -> *mut PureSession {
+    #[cfg(target_arch = "wasm32")]
+    host_zstd::install();
     match Format::from_code(format) {
         Some(format) => Box::into_raw(Box::new(PureSession::new(format))),
         None => std::ptr::null_mut(),

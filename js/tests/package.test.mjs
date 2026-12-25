@@ -109,9 +109,18 @@ test("the pure vectors answer through the package as through every host's core",
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, plain(item)]));
     return value;
   };
+  // A wrapped payload's compressed bytes are its codec's implementation's,
+  // so a payload is compared by its format and the value it opens to.
+  const open = (bytes) => decode(instance.pure(encode({ type: "open", payload: bytes }))).value;
   for (const name of names) {
     const vector = JSON.parse(readFileSync(new URL(name, dir), "utf8"));
     const reply = plain(decode(instance.pure(encode(vector.call))));
+    if (vector.call.type === "wrap") {
+      const [got, want] = [Buffer.from(reply.bytes, "base64"), Buffer.from(vector.reply.bytes, "base64")];
+      assert.deepEqual(got.subarray(0, 4), want.subarray(0, 4), `${vector.name}: format`);
+      assert.deepEqual(open(reply.bytes), open(vector.reply.bytes), `${vector.name}: value`);
+      continue;
+    }
     assert.deepEqual(reply, vector.reply, vector.name);
   }
 });
