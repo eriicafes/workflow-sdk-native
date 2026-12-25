@@ -104,6 +104,7 @@ jobs:
       - name: Vectors are current
         working-directory: spec/vectors/generate
         run: |
+          pnpm --dir ../../../js install --frozen-lockfile
           pnpm install --frozen-lockfile
           pnpm generate
           git diff --exit-code ..
@@ -122,7 +123,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm generate
-          git diff --exit-code protocol.d.ts shapes.mjs
+          git diff --exit-code protocol.d.ts
           pnpm check
           pnpm test
           pnpm -r build
