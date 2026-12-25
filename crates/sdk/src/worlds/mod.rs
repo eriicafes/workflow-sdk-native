@@ -40,7 +40,6 @@ mod dispatch;
 mod errors;
 mod inputs;
 mod locks;
-#[cfg(any(feature = "local", feature = "vercel", feature = "postgres"))]
 pub mod store;
 mod streams;
 mod world;
