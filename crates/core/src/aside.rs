@@ -2,7 +2,7 @@
 //! answering a health check, and telling the workflow that started a run
 //! that the run ended.
 //!
-//! An [`Aside`] asks for World calls and timers as the delivery's machine
+//! An `Aside` asks for World calls and timers as the delivery's machine
 //! does, and the [`Session`](crate::session::Session) that holds it carries
 //! them out: the delivery ends once its machine and its aside are done.
 
