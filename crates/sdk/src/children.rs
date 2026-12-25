@@ -11,9 +11,9 @@
 //! child is awaited on the parent's child-run completion hook, whose token
 //! is [`COMPLETION_TOKEN_PREFIX`] and the parent's ID, and which every
 //! child resumes when it finishes, so waiting holds no worker; the core
-//! creates the hook, reads finished children with the built-in step
-//! `step//workflow//read_finished_runs`, keeps the safety timer, and reads
-//! a released child's value with `step//workflow//read_return_value`, as it
+//! creates the hook, reads finished children with the built-in step the
+//! Workflow SDK names `Run.readFinishedRunIds`, keeps the safety timer, and
+//! reads a released child's value with its step `Run#readReturnValue`, as it
 //! reads any other run's at once. The SDK runs those two steps.
 
 use std::collections::BTreeMap;
@@ -66,21 +66,6 @@ static READ_RETURN_VALUE: StepEntry = StepEntry {
     max_retries: None,
     run: |input| Box::pin(read_return_value_step(input)),
 };
-
-/// The argument list of a step the core schedules, `{ args: [...] }`.
-#[derive(Deserialize)]
-struct Args<T> {
-    args: Vec<T>,
-}
-
-impl<T> Args<T> {
-    fn first(self) -> Result<T, Error> {
-        self.args
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::new("the step has no argument"))
-    }
-}
 
 /// A child run's start, as the start step takes it.
 #[derive(Serialize, Deserialize)]
@@ -273,7 +258,8 @@ pub(crate) struct Lineage {
 async fn read_finished_runs_step(input: String) -> StepReturn {
     let returned = async {
         let run_ids: Vec<String> =
-            crate::devalue::from_str::<Args<Vec<String>>>(&input)?.first()?;
+            workflow_native_core::devalue::read_finished_runs_ids(input.as_bytes())
+                .ok_or_else(|| Error::new("the read step's input names no runs"))?;
         let world =
             crate::step::world().ok_or_else(|| Error::new("the read step runs outside a step"))?;
         let client = Client::from_arc(world);
@@ -298,7 +284,8 @@ async fn read_finished_runs_step(input: String) -> StepReturn {
 /// cancellation fail the step without a retry.
 async fn read_return_value_step(input: String) -> StepReturn {
     let returned = async {
-        let run_id: String = crate::devalue::from_str::<Args<String>>(&input)?.first()?;
+        let run_id = workflow_native_core::devalue::read_return_value_run_id(input.as_bytes())
+            .ok_or_else(|| Error::new("the read step's input names no run"))?;
         let world =
             crate::step::world().ok_or_else(|| Error::new("the wait step runs outside a step"))?;
         let outcome = Client::from_arc(world.clone())

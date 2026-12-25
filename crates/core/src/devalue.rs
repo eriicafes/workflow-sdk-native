@@ -8,6 +8,8 @@
 
 use std::fmt;
 
+use crate::protocol::worker::RUN_CLASS_ID;
+
 /// devalue's index of a sparse array's marker.
 const SPARSE: i64 = -7;
 
@@ -138,23 +140,94 @@ impl Spliceable {
     }
 }
 
-/// The devalue text of a step's argument list holding one string,
-/// `{ args: [value] }`.
-pub fn string_args(value: &str) -> String {
-    format!(r#"[{{"args":1}},[2],{}]"#, quote(value))
-}
-
-/// The devalue text of a step's argument list holding one list of strings,
-/// `{ args: [values] }`.
-pub fn string_list_args(values: &[&str]) -> String {
-    let refs: Vec<String> = (0..values.len()).map(|at| (3 + at).to_string()).collect();
+/// The devalue text of the input of the Workflow SDK's step
+/// `Run.readFinishedRunIds(runIds)`, as its `useStep` serializes it:
+/// `{ args: [runIds], closureVars: undefined, thisVal }`, with the `Run`
+/// class, [`RUN_CLASS_ID`], as `thisVal`.
+pub fn read_finished_runs_input(run_ids: &[&str]) -> String {
+    let count = run_ids.len();
+    let class = 3 + count;
+    let refs: Vec<String> = (0..count).map(|at| (3 + at).to_string()).collect();
     let mut items = vec![
-        r#"{"args":1}"#.to_owned(),
+        format!(r#"{{"args":1,"closureVars":-1,"thisVal":{class}}}"#),
         "[2]".to_owned(),
         format!("[{}]", refs.join(",")),
     ];
-    items.extend(values.iter().map(|value| quote(value)));
+    items.extend(run_ids.iter().map(|id| quote(id)));
+    items.push(format!(r#"["Class",{}]"#, class + 1));
+    items.push(format!(r#"{{"classId":{}}}"#, class + 2));
+    items.push(quote(RUN_CLASS_ID));
     format!("[{}]", items.join(","))
+}
+
+/// The devalue text of the input of the Workflow SDK's step
+/// `run.readReturnValue()`, as its `useStep` serializes it:
+/// `{ args: [], closureVars: undefined, thisVal }`, with the run's `Run`
+/// instance as `thisVal`. Its data is the `Run` class's own,
+/// `{ runId, resilientStart: false, parentRunId }`, without `parentRunId`
+/// for a run the workflow did not start.
+pub fn read_return_value_input(run_id: &str, parent_run_id: Option<&str>) -> String {
+    let mut data = r#"{"runId":6,"resilientStart":7"#.to_owned();
+    let mut items = vec![
+        r#"{"args":1,"closureVars":-1,"thisVal":2}"#.to_owned(),
+        "[]".to_owned(),
+        r#"["Instance",3]"#.to_owned(),
+        r#"{"classId":4,"data":5}"#.to_owned(),
+        quote(RUN_CLASS_ID),
+        String::new(),
+        quote(run_id),
+        "false".to_owned(),
+    ];
+    if let Some(parent) = parent_run_id {
+        data.push_str(r#","parentRunId":8"#);
+        items.push(quote(parent));
+    }
+    data.push('}');
+    items[5] = data;
+    format!("[{}]", items.join(","))
+}
+
+/// Reads the run IDs of a `Run.readFinishedRunIds` input, the first of its
+/// arguments.
+pub fn read_finished_runs_ids(text: &[u8]) -> Option<Vec<String>> {
+    let Root::Items(items) = Spliceable::parse(text).ok()?.root else {
+        return None;
+    };
+    let Node::Array(args) = item(&items, key_index(&items, "args")?)? else {
+        return None;
+    };
+    let Some(Node::Int(_, list)) = args.first() else {
+        return None;
+    };
+    let Node::Array(refs) = item(&items, *list)? else {
+        return None;
+    };
+    refs.iter()
+        .map(|node| match node {
+            Node::Int(_, index) => string_at(&items, *index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Reads the run ID of a `run.readReturnValue()` input, from the data of
+/// its `thisVal`.
+pub fn read_return_value_run_id(text: &[u8]) -> Option<String> {
+    let Root::Items(items) = Spliceable::parse(text).ok()?.root else {
+        return None;
+    };
+    let Node::Array(instance) = item(&items, key_index(&items, "thisVal")?)? else {
+        return None;
+    };
+    let (Some(Node::Leaf(tag)), Some(Node::Int(_, fields))) = (instance.first(), instance.get(1))
+    else {
+        return None;
+    };
+    if tag != "\"Instance\"" {
+        return None;
+    }
+    let data = object_key(&items, *fields, "data")?;
+    string_at(&items, object_key(&items, data, "runId")?)
 }
 
 /// The devalue text of an abort's payload, `{ aborted: true, reason }`,
@@ -228,7 +301,12 @@ pub fn key_value(text: &[u8], key: &str) -> Option<String> {
 
 /// The index a root object's `key` holds.
 fn key_index(items: &[Node], key: &str) -> Option<i64> {
-    let Some(Node::Object(entries)) = items.first() else {
+    object_key(items, 0, key)
+}
+
+/// The index the object at `object` holds under `key`.
+fn object_key(items: &[Node], object: i64, key: &str) -> Option<i64> {
+    let Some(Node::Object(entries)) = item(items, object) else {
         return None;
     };
     let quoted = quote(key);
@@ -516,13 +594,45 @@ mod tests {
     }
 
     #[test]
-    fn writes_argument_lists() {
-        assert_eq!(string_args("wrun_1"), r#"[{"args":1},[2],"wrun_1"]"#);
+    fn writes_and_reads_the_run_steps_inputs() {
+        let class = RUN_CLASS_ID;
+        let input = read_finished_runs_input(&["wrun_A", "wrun_B"]);
         assert_eq!(
-            string_list_args(&["a", "b"]),
-            r#"[{"args":1},[2],[3,4],"a","b"]"#
+            input,
+            format!(
+                r#"[{{"args":1,"closureVars":-1,"thisVal":5}},[2],[3,4],"wrun_A","wrun_B",["Class",6],{{"classId":7}},"{class}"]"#
+            )
         );
-        assert_eq!(string_list_args(&[]), r#"[{"args":1},[2],[]]"#);
+        assert_eq!(
+            read_finished_runs_ids(input.as_bytes()),
+            Some(vec!["wrun_A".to_owned(), "wrun_B".to_owned()])
+        );
+        assert_eq!(
+            read_finished_runs_ids(read_finished_runs_input(&[]).as_bytes()),
+            Some(Vec::new())
+        );
+        let input = read_return_value_input("wrun_C", Some("wrun_P"));
+        assert_eq!(
+            input,
+            format!(
+                r#"[{{"args":1,"closureVars":-1,"thisVal":2}},[],["Instance",3],{{"classId":4,"data":5}},"{class}",{{"runId":6,"resilientStart":7,"parentRunId":8}},"wrun_C",false,"wrun_P"]"#
+            )
+        );
+        assert_eq!(
+            read_return_value_run_id(input.as_bytes()).as_deref(),
+            Some("wrun_C")
+        );
+        let input = read_return_value_input("wrun_C", None);
+        assert_eq!(
+            input,
+            format!(
+                r#"[{{"args":1,"closureVars":-1,"thisVal":2}},[],["Instance",3],{{"classId":4,"data":5}},"{class}",{{"runId":6,"resilientStart":7}},"wrun_C",false]"#
+            )
+        );
+        assert_eq!(
+            read_return_value_run_id(input.as_bytes()).as_deref(),
+            Some("wrun_C")
+        );
     }
 
     #[test]

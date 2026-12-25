@@ -183,7 +183,7 @@ impl OrchestratorDelivery {
         child: bool,
     ) -> Result<CommandReply, String> {
         if !child {
-            let Some(step) = self.read_value(&run_id)? else {
+            let Some(step) = self.read_value(&run_id, false)? else {
                 return self.stopped_reply();
             };
             return Ok(CommandReply::ChildRunAwaited { await_id: step.0 });
@@ -354,11 +354,11 @@ impl OrchestratorDelivery {
             if !children.to_check.is_empty() {
                 let to_check = std::mem::take(&mut children.to_check);
                 let ids: Vec<&str> = to_check.iter().map(|id| id.0.as_str()).collect();
-                let input = devalue::string_list_args(&ids);
+                let input = devalue::read_finished_runs_input(&ids);
                 let command = Command::Step {
                     step_name: READ_FINISHED_RUNS_STEP.to_owned(),
                     input: EncodedValue::from_devalue(input.as_bytes()),
-                    inline: InlinePolicy::Always,
+                    inline: InlinePolicy::Auto,
                     input_error: None,
                 };
                 match self.on_command(command)? {
@@ -411,21 +411,22 @@ impl OrchestratorDelivery {
 
     /// Schedules the read of a released child's value.
     fn read_child(&mut self, child: RunId) -> Result<Option<StepId>, String> {
-        let step = self.read_value(&child)?;
+        let step = self.read_value(&child, true)?;
         if let Some(step) = &step {
             self.children().reads.insert(step.clone(), child);
         }
         Ok(step)
     }
 
-    /// Schedules the step that reads a run's value; none when the replay
-    /// diverged.
-    fn read_value(&mut self, run_id: &RunId) -> Result<Option<StepId>, String> {
-        let input = devalue::string_args(&run_id.0);
+    /// Schedules the step that reads a run's value, a child's with the
+    /// workflow as its parent; none when the replay diverged.
+    fn read_value(&mut self, run_id: &RunId, child: bool) -> Result<Option<StepId>, String> {
+        let parent = child.then(|| self.run().run_id.0.clone());
+        let input = devalue::read_return_value_input(&run_id.0, parent.as_deref());
         let command = Command::Step {
             step_name: READ_RETURN_VALUE_STEP.to_owned(),
             input: EncodedValue::from_devalue(input.as_bytes()),
-            inline: InlinePolicy::Always,
+            inline: InlinePolicy::Auto,
             input_error: None,
         };
         Ok(match self.on_command(command)? {

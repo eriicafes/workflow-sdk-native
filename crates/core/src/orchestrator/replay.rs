@@ -124,11 +124,9 @@ impl OrchestratorDelivery {
         // The workflow starts before it takes a job, so its first
         // activation holds none when the first is the core's own.
         let mut jobs = vec![start];
-        if !serial {
-            match self.segment() {
-                Ok(segment) => jobs.extend(segment),
-                Err(message) => return retry(message),
-            }
+        match self.segment(true) {
+            Ok(segment) => jobs.extend(segment),
+            Err(message) => return retry(message),
         }
         Action::Replay(jobs)
     }
@@ -169,7 +167,7 @@ impl OrchestratorDelivery {
             if pass.divergence.is_some() || pass.queued.is_empty() {
                 return Ok(None);
             }
-            let jobs = self.segment()?;
+            let jobs = self.segment(false)?;
             if !jobs.is_empty() {
                 return Ok(Some(jobs));
             }
@@ -177,23 +175,30 @@ impl OrchestratorDelivery {
     }
 
     /// Takes the queued jobs up to the next of the core's own, or applies
-    /// that one when it is first; one job at a time while the pass is
-    /// serial.
-    fn segment(&mut self) -> Result<Vec<Job>, String> {
+    /// that one when it is first. While the log holds the completion hook,
+    /// a job the waits for runs may own ends the activation before it, so
+    /// the workflow first sends the commands that tell whose it is. `first`
+    /// is the activation that starts the workflow, which takes its jobs
+    /// after the workflow ran to its first wait.
+    fn segment(&mut self, first: bool) -> Result<Vec<Job>, String> {
         let mut jobs = Vec::new();
         loop {
             let pass = self
                 .pass
                 .as_mut()
                 .expect("a replaying orchestrator has a pass");
-            if pass.divergence.is_some() || (pass.serial && !jobs.is_empty()) {
+            if pass.divergence.is_some() {
                 return Ok(jobs);
             }
             let Some(&index) = pass.queued.front() else {
                 return Ok(jobs);
             };
+            let held = first || !jobs.is_empty();
+            if held && pass.serial && self.may_be_own(index) {
+                return Ok(jobs);
+            }
             let job = self.classify(index)?;
-            if matches!(job, Classified::Own(_)) && !jobs.is_empty() {
+            if matches!(job, Classified::Own(_)) && held {
                 return Ok(jobs);
             }
             let pass = self
@@ -314,14 +319,40 @@ impl OrchestratorDelivery {
         }
     }
 
-    /// The name the log declares a step with.
+    /// The name the log creates a step with: its step_created, or an
+    /// inline step's first step_started.
     fn declared_step(&self, id: &str) -> Option<&str> {
         self.log.events.iter().find_map(|event| match &event.kind {
             EventKind::StepCreated(data) if event.correlation_id == id => {
                 Some(data.step_name.as_str())
             }
+            EventKind::StepStarted(data) if data.inline && event.correlation_id == id => {
+                Some(data.step_name.as_str())
+            }
             _ => None,
         })
+    }
+
+    /// Reports whether the job of the event at `index` may be the waits for
+    /// runs' own, which only the commands the workflow sent before it tell:
+    /// a wait's, which may be the safety wait, the outcome of a built-in
+    /// read, and an event of the completion hook.
+    fn may_be_own(&self, index: usize) -> bool {
+        let event = &self.log.events[index];
+        match &event.kind {
+            EventKind::WaitCompleted(_) => true,
+            EventKind::StepCompleted(_) | EventKind::StepFailed(_) => matches!(
+                self.declared_step(&event.correlation_id),
+                Some(READ_FINISHED_RUNS_STEP | READ_RETURN_VALUE_STEP)
+            ),
+            EventKind::HookCreated(_)
+            | EventKind::HookConflict(_)
+            | EventKind::HookReceived(_)
+            | EventKind::HookDisposed(_) => self
+                .hook_token(&event.correlation_id)
+                .is_some_and(|token| token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX)),
+            _ => false,
+        }
     }
 
     /// The token the log creates a hook with.

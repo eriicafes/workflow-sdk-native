@@ -26,14 +26,19 @@ const maxNestedLevels = 512
 const DevaluePrefix = "devl"
 
 // The built-in steps the core schedules for CommandAwaitChildRun, which
-// every SDK registers under these names: ReadFinishedRunsStep takes the
-// argument list [runIds] and returns the IDs of the runs that are
-// completed, failed, cancelled or not found, in their order;
-// ReadReturnValueStep takes [runID], waits for the run to end and returns
-// its output, or fails for good with its error.
+// every SDK registers under the IDs the Workflow SDK's builders give its
+// Run class's steps. ReadFinishedRunsStep is Run.readFinishedRunIds: its
+// input is {args: [runIds], closureVars, thisVal} with the Run class as
+// thisVal, and it returns the IDs of the runs that are completed, failed,
+// cancelled or not found, in their order. ReadReturnValueStep is
+// Run#readReturnValue: its input is {args: [], closureVars, thisVal} with
+// the run's Run instance, whose data holds its runId, as thisVal; it waits
+// for the run to end and returns its output, or fails for good with its
+// error. RunClassID is the Run class's serialization ID.
 const (
-	ReadFinishedRunsStep = "step//workflow//read_finished_runs"
-	ReadReturnValueStep  = "step//workflow//read_return_value"
+	ReadFinishedRunsStep = "step//@workflow/core/runtime/run@" + WorkflowCoreVersion + "//Run.readFinishedRunIds"
+	ReadReturnValueStep  = "step//@workflow/core/runtime/run@" + WorkflowCoreVersion + "//Run#readReturnValue"
+	RunClassID           = "class//@workflow/core/runtime/run@" + WorkflowCoreVersion + "//Run"
 )
 
 // WorkflowCoreVersion is the @workflow/core release whose payload formats

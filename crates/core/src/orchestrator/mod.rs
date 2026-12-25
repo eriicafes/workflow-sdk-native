@@ -377,8 +377,8 @@ struct Pass {
     /// order, and the replay clock: the time of the last job handed over.
     queued: VecDeque<usize>,
     clock: Timestamp,
-    /// The log holds the workflow's child-run completion hook, so the
-    /// activation hands the workflow one job at a time.
+    /// The log holds the workflow's child-run completion hook, so an
+    /// activation ends before each job the waits for runs may own.
     serial: bool,
     /// The waits for runs.
     children: children::Children,

@@ -56,7 +56,17 @@ pub const SPEC_VERSION_LOCKS: u32 = 11;
 /// `workflowCoreVersion`, and a host records it as a run's
 /// `executionContext.workflowCoreVersion`: the Workflow SDK detects a
 /// deployment's and a run's formats by it.
-pub const WORKFLOW_CORE_VERSION: &str = "5.13.0";
+pub const WORKFLOW_CORE_VERSION: &str = workflow_core_version!();
+
+/// Expands to [`WORKFLOW_CORE_VERSION`] as a literal, for the constants
+/// named after the release.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! workflow_core_version {
+    () => {
+        "5.13.0"
+    };
+}
 
 /// The spec version of a run that does not name one.
 pub const SPEC_VERSION_LEGACY: u32 = 1;

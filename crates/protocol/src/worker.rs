@@ -857,17 +857,46 @@ pub const CHILD_RUN_COMPLETION_TOKEN_PREFIX: &str = "wkf_child_run_completion:";
 /// The prefix of an abort controller's hook token, before its ULID.
 pub const ABORT_TOKEN_PREFIX: &str = "abrt_";
 
-/// The built-in step that reports which of a list of runs finished. Its
-/// argument list is `[runIds]`; it returns the IDs of the runs that are
-/// completed, failed or cancelled, in their order, counting a run that
-/// cannot be found as finished. Every SDK registers it.
-pub const READ_FINISHED_RUNS_STEP: &str = "step//workflow//read_finished_runs";
+/// The module the Workflow SDK's `Run` class is compiled in, as its
+/// builders name `@workflow/core`'s `runtime/run` export: the export's path
+/// and the release, [`WORKFLOW_CORE_VERSION`](crate::WORKFLOW_CORE_VERSION).
+pub const RUN_MODULE: &str = concat!(
+    "@workflow/core/runtime/run@",
+    crate::workflow_core_version!()
+);
 
-/// The built-in step that reads a run's return value. Its argument list is
-/// `[runId]`; it waits for the run to end and returns its output, and fails
-/// for good with the run's failure or cancellation, as the Workflow SDK's
-/// `run.returnValue` rejects. Every SDK registers it.
-pub const READ_RETURN_VALUE_STEP: &str = "step//workflow//read_return_value";
+/// The serialization class ID of the Workflow SDK's `Run` class, which the
+/// built-in steps' inputs name as their `thisVal`.
+pub const RUN_CLASS_ID: &str = concat!(
+    "class//@workflow/core/runtime/run@",
+    crate::workflow_core_version!(),
+    "//Run"
+);
+
+/// The built-in step that reports which of a list of runs finished: the
+/// Workflow SDK's static step `Run.readFinishedRunIds`, under the ID its
+/// builders give it. Its input is `{ args: [runIds], closureVars, thisVal }`
+/// with the `Run` class as `thisVal`; it returns the IDs of the runs that
+/// are completed, failed or cancelled, in their order, counting a run that
+/// cannot be found as finished. Every SDK registers it.
+pub const READ_FINISHED_RUNS_STEP: &str = concat!(
+    "step//@workflow/core/runtime/run@",
+    crate::workflow_core_version!(),
+    "//Run.readFinishedRunIds"
+);
+
+/// The built-in step that reads a run's return value: the Workflow SDK's
+/// step `Run#readReturnValue`, under the ID its builders give it. Its input
+/// is `{ args: [], closureVars, thisVal }` with the run's `Run` instance as
+/// `thisVal`, whose data is `{ runId, resilientStart, parentRunId? }`; it
+/// waits for the run to end and returns its output, and fails for good with
+/// the run's failure or cancellation, as `run.returnValue` rejects. Every
+/// SDK registers it.
+pub const READ_RETURN_VALUE_STEP: &str = concat!(
+    "step//@workflow/core/runtime/run@",
+    crate::workflow_core_version!(),
+    "//Run#readReturnValue"
+);
 
 /// The name of an abort controller's stream: `strm_`, the ULID of its hook
 /// token, `_system_abort`.
