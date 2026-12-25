@@ -8,7 +8,7 @@
 //! - `workflow.execute <workflow>`, a consumer span, for each delivery,
 //!   with the queue message's `messaging.*` attributes;
 //! - `workflow.run <workflow>` for each workflow a delivery holds, from the
-//!   activation that starts it until it returns, fails or is discarded;
+//!   replay that starts it until it returns, fails or is discarded;
 //! - `step.execute <step>` for each step attempt, with a `step.execute`
 //!   span of the step's own code, and the histogram
 //!   `workflow.step.execute.duration` in milliseconds;
@@ -85,7 +85,7 @@ mod imp {
         QueueMeta, QueuePayload, WorkflowInvokePayload, queue_workflow_name,
     };
     use workflow_native_core::protocol::worker::{
-        DeliveryOutcome, RunInfo, StepInvocation, StepOutcome, WorkflowYield,
+        DeliveryOutcome, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
     use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -568,8 +568,8 @@ mod imp {
     }
 
     impl RunSpan {
-        /// Counts the jobs of an activation of the workflow.
-        pub(crate) fn activated(&mut self, jobs: usize) {
+        /// Counts the jobs of a replay of the workflow.
+        pub(crate) fn replayed(&mut self, jobs: usize) {
             self.jobs += jobs;
         }
 
@@ -577,15 +577,15 @@ mod imp {
         /// failed, and as suspended when the delivery discards the
         /// workflow while it waits. `events` is the number of the run's
         /// events the delivery read.
-        pub(crate) fn end(self, result: Option<&WorkflowYield>, events: usize) {
+        pub(crate) fn end(self, result: Option<&ReplayResult>, events: usize) {
             let span = self.cx.span();
             span.set_attribute(KeyValue::new("workflow.jobs.count", self.jobs as i64));
             span.set_attribute(KeyValue::new("workflow.events.count", events as i64));
             match result {
-                Some(WorkflowYield::Completed { .. }) => {
+                Some(ReplayResult::Completed { .. }) => {
                     span.set_attribute(KeyValue::new("workflow.run.status", "completed"));
                 }
-                Some(WorkflowYield::Failed { error }) => {
+                Some(ReplayResult::Failed { error }) => {
                     span.set_attribute(KeyValue::new("workflow.run.status", "failed"));
                     let error = Error::from_devalue(&crate::executor::text(error));
                     span.set_attribute(KeyValue::new(
@@ -594,11 +594,11 @@ mod imp {
                     ));
                     fail(&self.cx, error.message());
                 }
-                Some(WorkflowYield::Stopped) => {
+                Some(ReplayResult::Stopped) => {
                     span.set_attribute(KeyValue::new("workflow.run.status", "running"));
                     span.set_attribute(KeyValue::new("workflow.suspension.state", "stopped"));
                 }
-                Some(WorkflowYield::Blocked) | None => {
+                Some(ReplayResult::Suspended) | None => {
                     span.set_attribute(KeyValue::new("workflow.run.status", "running"));
                     span.set_attribute(KeyValue::new("workflow.suspension.state", "suspended"));
                 }
@@ -819,7 +819,7 @@ mod imp {
     use workflow_native_core::protocol::ids::RunId;
     use workflow_native_core::protocol::queue::{QueueMeta, QueuePayload};
     use workflow_native_core::protocol::worker::{
-        DeliveryOutcome, RunInfo, StepInvocation, StepOutcome, WorkflowYield,
+        DeliveryOutcome, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
     use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -871,9 +871,9 @@ mod imp {
     pub(crate) struct RunSpan;
 
     impl RunSpan {
-        pub(crate) fn activated(&mut self, _: usize) {}
+        pub(crate) fn replayed(&mut self, _: usize) {}
 
-        pub(crate) fn end(self, _: Option<&WorkflowYield>, _: usize) {}
+        pub(crate) fn end(self, _: Option<&ReplayResult>, _: usize) {}
     }
 
     /// A step attempt's span, which records nothing.

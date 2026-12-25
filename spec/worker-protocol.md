@@ -9,10 +9,10 @@ first bindings run on it.
 - **Core**: a sans-IO state machine, one per delivery. It owns every rule of
   execution and does no I/O: no clocks, threads, randomness, network or files,
   and no calls into user code.
-- **Host**: the binding's driver loop. It starts the machine, makes the World
-  calls it asks for, and passes activations and step invocations to the SDK.
-  It is the only party that talks to the World: in process, or over the World
-  RPC.
+- **Host**: the binding's driver loop. It carries out the actions the core
+  asks for: World calls, Store reads and commits, timers and the push of the
+  run's events. It passes replays and step invocations to the SDK. It is the
+  only party that talks to the World: in process, or over the World RPC.
 - **SDK**: the language-facing library. It runs workflow code and step
   functions, converts its language's values to and from devalue text, and
   keeps workflow code deterministic in its language's way.
@@ -23,37 +23,48 @@ way.
 
 ## The loop
 
+A delivery runs as a loop of turns. The host starts the machine with a
+`DeliveryStart` and gets the first `Turn`; it carries out the turn's actions
+and feeds what came of them back as answers in a `Feed`, which returns the
+next turn:
+
 ```text
-machine = start(DeliveryStart)
+turn = start(DeliveryStart)
 loop:
-  match machine.next():
-    Effects{effects}  -> for each effect (concurrently if wanted):
-                           result = world.call(effect.call)
-                         machine.send(EffectsCompleted{completed})
-                                                       // every {id, result}, in one message
-    Read{reads}       -> machine.send(Store{store.read(reads)})
-    Commit{commit}    -> machine.send(Store{store.commit(commit)})
-                                                       // a Store World's writes
-    Activate(act)     -> sdk.activate(act)             // may call machine.command(..)
-                         machine.send(Yield{result})   // a blocked workflow stays
-                                                       // with the SDK, parked
-    AwaitSteps{start, until}
-                      -> start each step in `start` beside the steps
-                         already running; wait until at least one returns
-                         machine.send(StepsCompleted{completed})
-                         or, at `until` or when the run's log grows first
-                         machine.send(Woke{logGrew})   // steps run on
-    Wait{until}       -> sleep until `until`, or less when the run's log
-                         grows (another writer's event)
-                         machine.send(Woke{logGrew})
+  for action in turn.actions:
+    WorldCall{id, call}  -> make the call;               later WorldResult{id, result}
+    Read{reads}          -> (Store Worlds) read in the write's transaction,
+                            opening it;                  Store{records}
+    Commit{commit}       -> (Store Worlds) commit, closing it;
+                                                         Store{answer}
+    Replay{jobs}         -> sdk.replay(jobs)             // may call machine.command(..)
+                                                         Replayed{result}
+                                                         // a suspended workflow stays
+                                                         // with the SDK, parked
+    StartStep(step)      -> start the step function;     later StepDone{stepId, outcome}
+    Timer{id, at}        -> arm a timer;                 later Fired{id}
+    Watch{runId, afterSlot}
+                         -> subscribe to the World's push of the run's
+                            events after the slot;       later Events{events},
+                                                         Watched{live}
     Done{outcome, notifyParent, refusal}
-                      -> resume the parent's hook if asked (see Child runs);
-                         log a refusal as an error;
-                         ack, redeliver or fail the message; stop
+                         -> resume the parent's hook if asked (see Child runs);
+                            log a refusal as an error;
+                            ack, redeliver or fail the message; stop
+  turn = feed(Feed{now, answers})   // what is ready, waiting for one answer
+                                    // when nothing is
 ```
 
-- Every `HostMessage` carries the host's `now`. That is the core's only
-  clock.
+- A turn holds any number of actions, which are independent: the host may
+  carry them out concurrently and in any order, and feeds their answers as
+  they come, any number at a time and in any order. While a Store
+  transaction is open, the turns that answer its reads hold only its next
+  read or its commit.
+- The core decides everything else: it keeps the steps that returned until
+  it takes them, compares the events the push brings with those it knows,
+  polls the run's log itself (`events.list`) on its own timers, and replays
+  when it decides. A host without a push ignores `Watch`.
+- Every `Feed` carries the host's `now`. That is the core's only clock.
 - `DeliveryStart.entropy` is 32 random bytes from the host. The core seeds
   the nonces and ephemeral keys of the payloads it encrypts from it, which
   keeps it free of randomness of its own. Workflow code's randomness comes
@@ -62,12 +73,12 @@ loop:
   and the core decides the delivery's `events.create`,
   `events.createBatch` and `locks.tick` itself, one at a time, asking the
   host to read records and commit them on the Store (`Read`, `Commit`,
-  answered with `HostInput::Store`); `Effects` then holds only the other
-  World calls. A World that serves its own writes leaves it out, and its
-  writes are effects. `spec/world-rules.md` describes Stores.
+  answered with `Store`); its `WorldCall`s are then only the other World
+  calls. A World that serves its own writes leaves it out, and its writes
+  are World calls. `spec/world-rules.md` describes Stores.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,
   with each step's `maxRetries`. The core fails a run of an unregistered
-  workflow, or a step of an unregistered name, without activating the SDK.
+  workflow, or a step of an unregistered name, without replaying it.
 
 ## Over the C ABI and wasm
 
@@ -80,8 +91,8 @@ session holds one delivery:
 |---|---|
 | `wfn_delivery_new(format)` | Creates a session. Format 0 is CBOR, and 1 JSON in a build with the `json` feature; another format gives null. |
 | `wfn_delivery_start(session, input, len)` | Starts the delivery from a `DeliveryStart`. |
-| `wfn_delivery_send(session, input, len)` | Answers with a `HostMessage`. |
-| `wfn_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while an `Activate` is outstanding. |
+| `wfn_delivery_feed(session, input, len)` | Feeds a `Feed`. |
+| `wfn_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while a `Replay` is outstanding. |
 | `wfn_delivery_step_command(session, input, len)` | Answers a `StepCommand` with its `CommandReply`, while the step it names runs. |
 | `wfn_delivery_free(session)` | Frees the session. |
 | `wfn_alloc(len)`, `wfn_free(ptr, len)` | wasm only: memory for the host's input. |
@@ -90,8 +101,8 @@ session holds one delivery:
   length, a `{ptr, len}` struct natively, and in wasm a `u64` with the
   address in the low 32 bits and the length in the high 32. The output's
   first byte is the call's status, and the rest its reply: the machine's
-  `Next` for `start` and `send`, the `CommandReply` for `command` and
-  `step_command`. Each answer costs one call.
+  `Turn` for `start` and `feed`, the `CommandReply` for `command` and
+  `step_command`. A feed of any number of answers costs one call.
 - The status is 0 when the call succeeded, 1 when the input did not decode,
   2 when the machine refused the message (`ProtocolError`), 3 when the call
   was out of order or its arguments invalid (a null session or input
@@ -129,23 +140,31 @@ session holds one delivery:
   encoding the next, not the crossing, which takes nanoseconds, so batching
   them would save nothing.
 
-## Activations and commands
+## Replays and commands
 
-An activation holds jobs in event-log order. The SDK applies them one at a
+A replay holds jobs in event-log order. The SDK applies them one at a
 time: after each job it lets the workflow code that job unblocks run until it
 blocks again, then applies the next job. That way concurrent awaits (`all`,
 `race`, select) resolve in the order the log recorded, in every language.
 
-The SDK holds one workflow per delivery. An activation whose first job is
+The SDK holds one workflow per delivery. A replay whose first job is
 `StartWorkflow{at, input, run}` discards the workflow the SDK holds, if any,
 and calls the workflow function from its start: the replay of the run from
-its log, with every job the log holds after it. The first activation of a
-delivery starts that way. Any other activation holds only the jobs the log
+its log, with every job the log holds after it. The first replay of a
+delivery starts that way. Any other replay holds only the jobs the log
 gained since the last one, and the SDK applies them to the workflow it holds,
-which carries on where it blocked: its earlier commands are not sent again.
-A workflow that yields `Blocked` stays with the SDK, parked, until the next
-activation or the delivery's end, which discards it. `StartWorkflow` is never
-anything but the first job.
+which carries on where it suspended: its earlier commands are not sent
+again. A workflow that returns `Suspended` stays with the SDK, parked, until
+the next replay or the delivery's end, which discards it. `StartWorkflow` is
+never anything but the first job.
+
+`StartWorkflow`'s `run` is what workflow and step code read of their run:
+its ID, workflow name, start time, root run and deployment, and, as the
+Workflow SDK's `workflowMetadata`, its `url` (the host's
+`DeliveryStart.baseUrl` without its query, fragment and trailing slashes),
+`encryption` (whether the run's payloads are encrypted) and `streamPrefix`
+(the name of its default user stream, `strm_<ULID>_user`; a stream with a
+namespace adds `_` and the namespace in base64url without padding).
 
 Every job carries `at`, the replay clock. Workflow code that reads the time
 sees the `at` of the last job applied, starting at the time in the run's ID,
@@ -157,8 +176,8 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 
 | Command | Reply | Later job |
 | --- | --- | --- |
-| `ScheduleStep{name, input, inline}` | `StepScheduled{stepId}` | `ResolveStep` |
-| `Sleep{until}` | `WaitScheduled{waitId}` | `FireWait` |
+| `Step{stepName, input, inline}` | `StepScheduled{correlationId}` | `StepCompleted` or `StepFailed` |
+| `Sleep{until}` | `WaitScheduled{correlationId}` | `WaitCompleted` |
 | `CreateHook{token?, metadata, webhook, force, system, tokenRetentionUntil}` | `HookCreated{hookId, token}` | `HookCreated` or `HookConflict`, `HookReceived` (any number), `HookClaimed` |
 | `AwaitHookCreation{hookId}` | `Ok` | — |
 | `DisposeHook{hookId}` | `Ok` | — |
@@ -192,24 +211,25 @@ hook (`abrt_` and the ULID). A hook the SDK makes for itself, such as that
 one or a parent's child-run completion hook, sets `system`, which
 `hook_created` records as `isSystem`.
 
-When the SDK can make no more progress, it yields:
+When the SDK can make no more progress, it answers the replay with its
+result:
 
-- `Blocked`: it waits on jobs it has not received.
+- `Suspended`: it waits on jobs it has not received.
 - `Completed{output}`: the workflow returned.
 - `Failed{error}`: the workflow threw or returned an error.
 - `Stopped`: the SDK stopped after a `Diverged` reply.
 
-Within one delivery the core may activate the workflow again with more jobs:
+Within one delivery the core may replay the workflow again with more jobs:
 for example, after it runs a step inline. When what the log gained gives the
-workflow no job, the core goes on as if it yielded `Blocked` again, without
-activating it.
+workflow no job, the core goes on as if it returned `Suspended` again,
+without replaying it.
 
 ### Replay and divergence
 
 The core matches each command against the log by correlation ID. A command
 whose ID the log has already declared must agree with the declaration: same
 kind, and for a step, the same name. A command the log has not declared is
-new, and the core records it when the workflow yields.
+new, and the core records it when the workflow suspends.
 
 The jobs follow the log in slot order, except for events marked with
 `consumedThrough`. The SDK's orchestrator runs ahead on inline steps: it
@@ -224,8 +244,8 @@ takes the same jobs, and the logs it writes carry no marks.
 
 A mismatch is a divergence: the code is not deterministic, or it changed under
 a running run. The core replies `Diverged`, and the SDK stops running workflow
-code and yields `Stopped`. A replay that yields with a declaration of the log
-it never reached diverges too, since every job was delivered. As the SDK
+code and returns `Stopped`. A replay that returns with a declaration of the
+log it never reached diverges too, since every job was delivered. As the SDK
 does, the core then replays again within the delivery, from a fresh read of
 the run and its log. When the replay after 3 such recoveries diverges too,
 it fails the run with `errorCode` `CORRUPTED_EVENT_LOG`: a
@@ -235,7 +255,7 @@ The core sends a workflow the SDK holds only the jobs it has not taken, as
 the Workflow SDK keeps its VM session between the passes of a delivery. The
 workflow the SDK holds is a function of the jobs it took, in order, and of
 the replies to its commands, which the core checked against the log as it
-sent them. Before an activation carries on with it, the core checks that a
+sent them. Before a replay carries on with it, the core checks that a
 replay from the start would reach the same workflow:
 
 - the events whose jobs the workflow took are the first of the log's jobs,
@@ -252,8 +272,8 @@ replay from the start would reach the same workflow:
 When any of these fails, the log was read again after a write the World
 reported incompletely (`hasMore`) or an attribute write the World already
 held, or a divergence or a run's end discarded the workflow, the next
-activation starts with `StartWorkflow` and replays the run from its start.
-The checks make an activation that carries on equal to the replay that
+replay starts with `StartWorkflow` and replays the run from its start.
+The checks make a replay that carries on equal to the replay that
 would start over: the jobs are the same, in the same order, so a
 deterministic workflow sends the same commands, and each new command is
 checked against the log as it is sent. A workflow that is not deterministic
@@ -342,21 +362,22 @@ writer.
    `hook_received` of a resume carried on the message (see Hooks).
 5. Fail a run whose workflow the SDK didn't register with
    `WorkflowNotRegisteredError` (`WORKFLOW_NOT_REGISTERED`), without
-   activating it. Then check the replay budget (see Replay budget); this
+   replaying it. Then check the replay budget (see Replay budget); this
    step and the next run at the start of every replay of the delivery.
 6. Complete the waits that are due, or that the message names in
    `completeWaits` (see Waits), and claim the slots of waiting rate limit
    and lock calls (see Rate limits and locks).
    Before the replay, fail a run whose log holds as many events as its
    ceiling.
-7. Activate the workflow with the jobs of the log: a `ResolveStep` for
-   each `step_completed` and `step_failed`, a `FireWait` for each
-   `wait_completed`, and the hook jobs (see Hooks), in log order. The
-   delivery's first activation, and one after the workflow the SDK holds
+7. Replay the workflow with the jobs of the log: a `StepCompleted` for
+   each `step_completed`, a `StepFailed` for each `step_failed`, a
+   `WaitCompleted` for each `wait_completed`, and the hook jobs (see
+   Hooks), in log order. The delivery's first replay, and one after the
+   workflow the SDK holds
    fell out of step with the log (see Replay and divergence), starts with
    `StartWorkflow` and the run's input and holds every job; any other holds
    only the jobs the workflow has not taken, and when there are none the
-   delivery goes on to step 8 without activating it. `StartWorkflow`'s run
+   delivery goes on to step 8 without replaying it. `StartWorkflow`'s run
    carries the run's start, which workflow
    code reads as `workflowStartedAt`: the run's `startedAt`, else its
    `run_started`'s time, else the delivery's `now`; and its `rootRunId`, as
@@ -366,11 +387,11 @@ writer.
    the log's declarations: `step_created`, `wait_created`, `hook_created`,
    `hook_conflict`, an inline step's first `step_started`, and the first
    event of a rate limit or lock call.
-8. When it yields `Blocked`:
+8. When it returns `Suspended`:
    1. Record the hooks (see Hooks). When a new hook's token was taken, or
-      a creation the workflow awaits landed, go back to step 6 and activate
+      a creation the workflow awaits landed, go back to step 6 and replay
       the workflow again, so it sees it, keeping the steps and waits it
-      declared to record once it yields again; when the World already held an
+      declared to record once it suspends again; when the World already held an
       awaited creation, read the run again from step 1 first. Then record
       the pass's rate limit and lock calls (see Rate limits and locks); when
       the World settled one at once, go back to step 6 the same way.
@@ -386,12 +407,12 @@ writer.
       step without retries. Steps owed a message again are queued with them
       (see Step messages).
    4. Run the inline steps (see Inline steps), one attempt at a time,
-      activating the workflow from step 6 after each result is written.
+      replaying the workflow from step 6 after each result is written.
    5. When a wait is due by now, such as one created already due, or a
       write reported another writer's event (see below), go back to step
-      6 and activate the workflow again. Otherwise arm the timers the delivery owns and
+      6 and replay the workflow again. Otherwise arm the timers the delivery owns and
       end with `Ack`.
-9. When it yields `Completed` or `Failed`, append `run_completed` or
+9. When it returns `Completed` or `Failed`, append `run_completed` or
    `run_failed` (`USER_ERROR`) in-band. Hooks, steps and waits the workflow
    declared but never awaited are recorded first, as the SDK records them,
    without messages or timers; a step or wait the World refuses because it
@@ -495,23 +516,31 @@ default) from the delivery's start. `never` always queues.
 An inline step's first `step_started{attempt: 1, inline: true}`, with its
 name, workflow and input, creates it, in the batch with the pass's other
 declarations; there is no `step_created`. A pass's inline steps run in
-parallel, as the SDK runs them: the core sends `AwaitSteps{start}` with the
-steps to start (each with `inline: true`), and the host runs them beside the
-steps already running and answers `StepsCompleted` with every outcome it
-has, at least one. `AwaitSteps{start: []}` waits on the running steps
-alone. While they run the workflow still reacts to the rest of the run, as
+parallel, as the SDK runs them: the core asks the host to start each with
+`StartStep` (`inline: true`), and the host feeds each outcome with
+`StepDone` as the step returns; the core keeps the outcomes it is not ready
+to take. While they run the workflow still reacts to the rest of the run, as
 the SDK's `awaitInlineProgress` does: before it waits the core arms the
-timers it owns, as it would were the delivery ending, and sets `until` to
-when the run's next wait falls due. The host answers `Woke` at `until`, or
-with `logGrew` as soon as it learns another writer added to the run's log
-(a hook payload, a cancellation). The core then reads the log again when it
-grew and replays with the steps still running; that pass may complete the
-run or start more steps. When a write before the wait reported another
-writer's event, such as one in a slot a step's `step_started` skipped,
-`until` is `now`: the host starts the steps and wakes the core at once,
-and it replays with them running. A step that returns while the machine is not
-awaiting is held for the next `AwaitSteps`. The core writes each outcome as a step delivery does (see Step
-deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
+timers it owns, as it would were the delivery ending, and a `Timer` for when
+the run's next wait falls due. It watches the run's log for another
+writer's events (a hook payload, a cancellation), as the SDK's
+`LiveLogFeed` does: through the World's push of the run's events when the
+World has `events.subscribe` (`Watch`), and by reading the log's tail
+itself (`events.list`). Without a push it reads every
+`Limits.orchestratorPollInterval` (2 seconds by default, 0 for never),
+doubling the interval up to 10 seconds while it finds nothing; with one,
+every `orchestratorFeedPollInterval` (10 seconds by default), backing off
+up to twice that. A failed read, one that finds an event, a write of the
+delivery without a push, and a push that fails or leaves a gap put it back
+at the poll interval. The feed passes an event on only when it takes the
+next slot, so a late, repeated or out-of-order push is dropped and the poll
+fills in; an event whose ID names no slot is passed on when the delivery
+does not know it. When the feed brings an event the delivery does not know,
+the core reads the log again and replays with the steps still running;
+that pass may complete the run or start more steps. When a write before the
+wait reported another writer's event, such as one in a slot a step's
+`step_started` skipped, the core replays with the steps running at once.
+The core writes each outcome as a step delivery does (see Step deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
 `step_retrying` with the orchestrator's message ID as `creatorMessageId`.
 Once a reply's outcomes are written the orchestrator replays (or replays
 first and writes them with what the workflow declares next; see Running
@@ -521,17 +550,17 @@ retry hands the step to step deliveries for good: the orchestrator queues
 its next attempt's message, `notBefore` the retry time.
 
 When the delivery ends while steps still run (the run completed, failed or
-was cancelled, or the delivery stops), the core waits for them with
-`AwaitSteps{start: []}` and no `until`, and writes each outcome as it
-returns, without replaying, as the SDK's `drainInline` lets every running
+was cancelled, or the delivery stops), the core waits for them, without
+timers, and writes each outcome as it returns, without replaying, as the SDK's `drainInline` lets every running
 body write its own: a World takes a running step's result on a run that
 has ended. A retry queues no message then, and a write the World refuses
 leaves the delivery's end as it was. Then it returns `Done`.
 
 #### Running ahead
 
-On a World whose batches stop at a refused outcome (`batchOutcomeBarrier`,
-with `createBatch`), the core hands a completed inline attempt's result to
+On a World whose batches stop at a refused outcome, with `createBatch` (one
+that declares `batchOutcomeBarrier`, and every Store World, whose writes the
+core decides), the core hands a completed inline attempt's result to
 the workflow before its `step_completed` is written, as the SDK's
 run-ahead does, and writes the outcome first in the delivery's next write:
 in one batch with the declarations the workflow then makes, such as the
@@ -726,7 +755,7 @@ retention, a webhook, a forced claim) are `Rejected` with the SDK's
 checked, and the workflow throws it.
 
 Payloads sent to the token are appended out-of-band as `hook_received`, and
-each one queues an orchestrator. The replay activates, in log order:
+each one queues an orchestrator. The replay takes, in log order:
 
 - `HookCreated` for a `hook_created`, which moves the replay clock as the
   SDK's delivery of a hook's registration does;
@@ -838,7 +867,7 @@ the SDK's spec version message instead when the World's names the spec
 release refused as `lock-not-held` reads the run first: one that ended
 lets the release go.
 
-The replay activates `RateAcquired{rateId}` for a `rate_acquired`,
+The replay takes `RateAcquired{rateId}` for a `rate_acquired`,
 `RateFailed{rateId, acquireAt}` for a `rate_failed`,
 `LockAcquired{lockId, fencingToken, leaseExpiresAt}`, `LockFailed{lockId,
 reason, maxConcurrency}` and `LockReleased{lockId, released,
@@ -850,7 +879,7 @@ orchestrator claims each one that is due, with `rate_acquired{createdSlot}` or
 
 - a rate limit call when its `acquireAt` has come. A claim the World finds
   too early (`too_early`), its clock a little behind the host's, is made
-  again after waiting 10, 20, 40 and 80 ms (`Wait`) while
+  again after waiting 10, 20, 40 and 80 ms (a `Timer`) while
   `Limits.rateWait` isn't 0 and the wait ends `inlineStepDeadlineMargin`
   before the end of the inline window. After that it
   re-arms its timer at the later of `acquireAt` and `now` plus
@@ -884,15 +913,16 @@ has no timer: a handoff wakes it.
 default; 0 turns it off) away, its 15 ms margin included, and at least
 `inlineStepDeadlineMargin` before the end of the inline window, waits for it in the delivery instead of ending. It first arms
 the timers it would arm on ending, so the run is woken if the delivery
-stops, then asks the host to `Wait` until 15 ms past the nearest such slot,
-or until another wait falls due first (a sleep's `resumeAt`, a lock call's
-retry time), which the run sees before the call goes ahead. Waiting doesn't
-count against the replay budget. Woken at that time, the orchestrator starts
-a new pass, which claims the slot. Woken before it with `logGrew`, it reads
-the run and its log again and replays, so another writer's event (a hook
-payload, a step's outcome) is ordered before the call; woken before it
-without, it waits on. A host that sees no other writer only wakes it on
-time. A rate limit call already due when a pass blocks is left to its timer:
+stops, then arms a `Timer` for 15 ms past the nearest such slot, or for
+when another wait falls due first (a sleep's `resumeAt`, a lock call's retry
+time), which the run sees before the call goes ahead. Waiting doesn't count
+against the replay budget. When the timer fires, the orchestrator starts a
+new pass, which claims the slot. On a World with `events.subscribe` it
+watches the run's log while it waits (`Watch`, with the poll above as its
+safety net): when the feed brings an event it does not know, it reads the
+run and its log again and replays, so another writer's event (a hook
+payload, a step's outcome) is ordered before the call. Without a push it
+only wakes on time. A rate limit call already due when a pass blocks is left to its timer:
 its claim was refused.
 
 **Handoffs.** A lock write's result, or a too-early claim's refusal, can
@@ -956,8 +986,8 @@ An orchestrator that writes its run's `run_completed` or `run_failed` (any
 of them: the workflow's result, a failure of the core's own, or a deployment
 mismatch) tells the parent, when the run names a non-empty
 `completionParentRunId`: its `Done` carries `notifyParent`, with the
-parent's run ID, the hook's token and the payload `{ runId, status }` as
-devalue text, `status` being `completed` or `failed`. The host resumes the
+parent's run ID, the hook's token and the payload `{ runId, status }` as an
+`EncodedValue`, `status` being `completed` or `failed`. The host resumes the
 hook by its token before it acknowledges, as a client's resume does: it
 looks the hook up, wraps the payload for the parent's run, appends the
 `hook_received` and queues the parent's orchestrator. A hook or run that is
@@ -1043,7 +1073,7 @@ knows them without the workflow.
    unregistered step gets `step_failed` without starting.
 5. Append `step_started` with the attempt (and on the first attempt
    `stepCreatedAt`, from the message or from a log the delivery read), then
-   `AwaitSteps` with the step's input, opened from its envelope. `startedAt` is the
+   `StartStep` with the step's input, opened from its envelope. `startedAt` is the
    first attempt's start as the log shows it, else this `step_started`'s.
    The step's run carries the run's `startedAt`, or the delivery's `now`
    when the run has none, and its `rootRunId`.
@@ -1090,7 +1120,7 @@ Step code talks to the World without the core, except for attributes:
   in unpadded base64url>` for a namespace; each chunk is one frame, a 4-byte
   big-endian length and the value in the payload envelope. Chunks carry no
   idempotency key, so a retried attempt writes its chunks again. The SDK
-  finishes a step's stream writes before it sends `StepsCompleted`, waiting
+  finishes a step's stream writes before it feeds `StepDone`, waiting
   at most 30 seconds. Workflow code writes no streams: it holds stream names
   and hands them to steps.
 - **Cancellation.** A step's attempt runs to its end: the SDK gives step code
@@ -1110,7 +1140,9 @@ Some failures are the core's own: attempts used up, deliveries exceeded,
 replay divergence, unregistered workflow or step, maximum events exceeded.
 For these, the core writes error payloads in the SDK's error format, so it
 carries a small devalue encoder for errors. Every other value comes from the
-SDK as an `EncodedValue`.
+SDK as an `EncodedValue`: `devl`, then the devalue text, as a payload's
+envelope holds it. The SDK adds the prefix to the values it sends and finds
+it on those it gets, and the core refuses a value without it.
 
 When the core's error wraps an SDK value, such as the error of a step's last
 attempt, it splices that value in as its cause: it appends the value's
@@ -1172,8 +1204,8 @@ queue's concurrency.
 ## What a binding implements
 
 - **Host**:
-  - the loop above, `Wait` included: it may answer early with `logGrew`
-    when a live feed of the run's events shows another writer's;
+  - the loop above: World calls, Store transactions, timers, and the push
+    of the run's events when its World has one;
   - declaring its World's capabilities (see World capabilities);
   - mapping `WorldCall` to its World. Where a World keeps event data in the
     SDK's JSON (payloads in base64, times as ISO 8601 strings), the host
@@ -1184,7 +1216,7 @@ queue's concurrency.
     Child runs).
 - **SDK**:
   - workflow and step registration;
-  - value conversion to and from devalue text;
+  - value conversion to and from devalue text, behind its `devl` prefix;
   - the executor that holds the delivery's workflow, applies jobs to it and
     sends commands, and discards it on `StartWorkflow` and at the
     delivery's end;
@@ -1193,7 +1225,7 @@ queue's concurrency.
 The Rust SDK (`crates/sdk`) is a binding that links the core as a crate: its
 host loop is `runtime.rs`, which runs step functions on tokio, and its
 executor is `executor.rs`, which holds the delivery's workflow on a thread
-of its own between activations, polls it there, and lets it reach the replay
+of its own between replays, polls it there, and lets it reach the replay
 through a thread-local while it does.
 Go and JavaScript reach the core through the wasm module.
 
@@ -1206,7 +1238,7 @@ every language read alike:
 - a span `workflow.execute <workflow>` per delivery, with `workflow.name`
   and the queue message's `messaging.*` attributes;
 - a span `workflow.run <workflow>` per workflow the SDK holds, from the
-  activation that starts it until it is discarded, with
+  replay that starts it until it is discarded, with
   `workflow.run.id`, `workflow.run.status` and `workflow.events.count`;
 - a span `step.execute <step>` per step attempt, with `step.name`,
   `step.id`, `step.attempt`, `workflow.run.id` and the outcome's
@@ -1216,7 +1248,7 @@ World calls have no spans of their own. A first `step_started` carries the
 step's `stepCreatedAt` option, as the SDK's does. The SDK also writes
 latency fields (`ttfs`, `stso`, `rsfs` and others) on the outcome of an
 inline step's first attempt, measured from its own wall clock around the
-replay; the core, which sees time only in host messages, writes none, and
+replay; the core, which sees time only in the host's feeds, writes none, and
 tools read their absence as not measured.
 
 ## Open questions

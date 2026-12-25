@@ -82,8 +82,8 @@ const zstdInput = Buffer.concat([Buffer.from("zstd"), zlib.zstdCompressSync(devl
 
 test("payloads are compressed with node:zlib's zstd at the Workflow SDK's level", async () => {
   const instance = await Instance.create();
-  const { stepInput, result } = completeStep(instance, stepVector, zstdInput, text);
-  assert.deepEqual(Buffer.from(stepInput), Buffer.from(text));
+  const { stepInput, result } = completeStep(instance, stepVector, zstdInput, devl(text));
+  assert.deepEqual(Buffer.from(stepInput), devl(text));
   assert.deepEqual(Buffer.from(result), zstdInput);
 });
 
@@ -91,8 +91,8 @@ test("without the host's zstd, payloads are compressed with gzip and zstd opens 
   const module = await loadModule();
   const imports = { wfn: { zstd_compress: () => -1, zstd_decompress: () => -1 } };
   const instance = new Instance((await WebAssembly.instantiate(module, imports)).exports);
-  const { stepInput, result } = completeStep(instance, stepVector, zstdInput, text);
-  assert.deepEqual(Buffer.from(stepInput), Buffer.from(text));
+  const { stepInput, result } = completeStep(instance, stepVector, zstdInput, devl(text));
+  assert.deepEqual(Buffer.from(stepInput), devl(text));
   assert.equal(Buffer.from(result.subarray(0, 4)).toString(), "gzip");
   assert.deepEqual(zlib.gunzipSync(result.subarray(4)), devl(text));
 });

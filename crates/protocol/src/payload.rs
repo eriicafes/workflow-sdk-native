@@ -2,14 +2,15 @@
 //!
 //! A value crosses two encodings on its way to the event log:
 //!
-//! 1. The language SDK serializes it to devalue text, the Workflow SDK's
-//!    value format, giving an [`EncodedValue`]. Only the SDK knows its
-//!    language's values, so this step stays in each SDK.
-//! 2. The core wraps the devalue text in the payload envelope, which adds a
-//!    format prefix and may compress it and encrypt it with the run's keys,
-//!    giving a [`Payload`], which is what events store.
+//! 1. The language SDK serializes it to devalue text behind the `devl`
+//!    prefix, the Workflow SDK's serialized form, giving an
+//!    [`EncodedValue`]. Only the SDK knows its language's values, so this
+//!    step stays in each SDK.
+//! 2. The core wraps the value in the payload envelope, which may compress
+//!    it and encrypt it with the run's keys, giving a [`Payload`], which is
+//!    what events store.
 //!
-//! The SDK never sees envelopes and the World never sees bare devalue text.
+//! The SDK never sees compressed or encrypted payloads.
 
 use std::fmt;
 
@@ -92,10 +93,31 @@ bytes_type!(
     Payload
 );
 bytes_type!(
-    /// A value as devalue text, the form the language SDK produces and
-    /// consumes. The core wraps it in the envelope to make a [`Payload`].
+    /// A value as the language SDK produces and consumes it: `devl`, then
+    /// its devalue text, as the Workflow SDK serializes values. The core
+    /// wraps it in the envelope to make a [`Payload`].
     EncodedValue
 );
+
+/// The prefix of an [`EncodedValue`]'s devalue text.
+pub const DEVALUE_PREFIX: &[u8; 4] = b"devl";
+
+impl EncodedValue {
+    /// Returns the value of devalue text: [`DEVALUE_PREFIX`], then the
+    /// text.
+    pub fn from_devalue(text: &[u8]) -> Self {
+        let mut bytes = Vec::with_capacity(DEVALUE_PREFIX.len() + text.len());
+        bytes.extend_from_slice(DEVALUE_PREFIX);
+        bytes.extend_from_slice(text);
+        EncodedValue::from(bytes)
+    }
+
+    /// Returns the value's devalue text, after its prefix, or `None` when
+    /// it doesn't start with [`DEVALUE_PREFIX`].
+    pub fn devalue(&self) -> Option<&[u8]> {
+        self.0.strip_prefix(DEVALUE_PREFIX.as_slice())
+    }
+}
 
 /// Serializes bytes as a byte string in binary formats such as CBOR, and as
 /// standard base64 in human-readable formats such as JSON.

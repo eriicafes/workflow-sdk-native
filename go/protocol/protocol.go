@@ -22,6 +22,25 @@ const Version = 0
 // whatever the core writes back.
 const maxNestedLevels = 512
 
+// DevaluePrefix is the prefix of an EncodedValue's devalue text.
+const DevaluePrefix = "devl"
+
+// DevalueValue returns the value of devalue text: DevaluePrefix, then the
+// text.
+func DevalueValue(text []byte) EncodedValue {
+	value := make(EncodedValue, 0, len(DevaluePrefix)+len(text))
+	return append(append(value, DevaluePrefix...), text...)
+}
+
+// Devalue returns the value's devalue text, after its prefix, and false
+// when it doesn't start with DevaluePrefix.
+func (v EncodedValue) Devalue() ([]byte, bool) {
+	if len(v) < len(DevaluePrefix) || string(v[:len(DevaluePrefix)]) != DevaluePrefix {
+		return nil, false
+	}
+	return v[len(DevaluePrefix):], true
+}
+
 // On reports whether a is declared and active.
 func (a *Active) On() bool { return a != nil && a.Active }
 

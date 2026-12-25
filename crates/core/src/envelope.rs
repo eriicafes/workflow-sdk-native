@@ -257,6 +257,14 @@ pub fn wrap(
 /// Opens a payload to its devalue text. Encrypted payloads need the run's
 /// keys.
 pub fn open(payload: &[u8], keys: Option<&RunKeys>) -> Result<Vec<u8>, EnvelopeError> {
+    let mut value = open_value(payload, keys)?;
+    value.drain(..PREFIX_LENGTH);
+    Ok(value)
+}
+
+/// Opens a payload to its value as the SDK reads it: `devl`, then the
+/// devalue text. Encrypted payloads need the run's keys.
+pub fn open_value(payload: &[u8], keys: Option<&RunKeys>) -> Result<Vec<u8>, EnvelopeError> {
     let (prefix, rest) = split(payload)?;
     let decrypted;
     let mut data = payload;
@@ -292,11 +300,11 @@ pub fn open(payload: &[u8], keys: Option<&RunKeys>) -> Result<Vec<u8>, EnvelopeE
         }
         _ => {}
     }
-    let (prefix, rest) = split(data)?;
+    let (prefix, _) = split(data)?;
     if prefix != PREFIX_DEVALUE {
         return Err(EnvelopeError::UnexpectedPrefix(*prefix));
     }
-    Ok(rest.to_vec())
+    Ok(data.to_vec())
 }
 
 /// Returns the prefix of a payload's outer layer, or `None` when it is

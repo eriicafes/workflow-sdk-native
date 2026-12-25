@@ -23,8 +23,8 @@ mod timers;
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
-    Action, Appended, call_failed, delivery_prefix, delivery_workflow, iso_8601, retry,
-    run_context, run_queue_input, wrap_payload,
+    Action, Appended, call_failed, delivery_prefix, delivery_workflow, devalue_text, iso_8601,
+    retry, run_context, run_info, run_queue_input, wrap_payload,
 };
 use crate::envelope::{Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
@@ -46,8 +46,8 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, ParentNotice, RunInfo,
-    StepOutcome, WorkflowYield,
+    Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, ParentNotice,
+    ReplayResult, RunInfo, StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -472,6 +472,11 @@ impl OrchestratorDelivery {
     }
 
     /// Returns the run, once the delivery has read or been told it.
+    /// The run the delivery runs.
+    pub(crate) fn run_id(&self) -> &RunId {
+        &self.message.run_id
+    }
+
     pub(crate) fn run_read(&self) -> Option<&Run> {
         self.run.as_ref()
     }
@@ -808,8 +813,8 @@ impl OrchestratorDelivery {
             .as_mut()
             .expect("a replaying orchestrator has a pass");
         match command {
-            Command::ScheduleStep {
-                name,
+            Command::Step {
+                step_name: name,
                 input,
                 inline,
                 input_error,
@@ -825,7 +830,7 @@ impl OrchestratorDelivery {
                         inline,
                         input_error,
                     });
-                    return Ok(CommandReply::StepScheduled { step_id: id });
+                    return Ok(CommandReply::StepScheduled { correlation_id: id });
                 };
                 let event = &self.log.events[index];
                 let recorded = match &event.kind {
@@ -848,7 +853,7 @@ impl OrchestratorDelivery {
                     );
                     return Ok(self.diverge(index, message));
                 }
-                Ok(CommandReply::StepScheduled { step_id: id })
+                Ok(CommandReply::StepScheduled { correlation_id: id })
             }
             Command::Random { count } => {
                 if count > MAX_RANDOM_DRAWS {
@@ -869,7 +874,7 @@ impl OrchestratorDelivery {
                 pass.reached.insert(ulid.clone());
                 let Some(&index) = self.log.declarations.get(&ulid) else {
                     pass.waits.push((id.clone(), until));
-                    return Ok(CommandReply::WaitScheduled { wait_id: id });
+                    return Ok(CommandReply::WaitScheduled { correlation_id: id });
                 };
                 let event = &self.log.events[index];
                 let EventKind::WaitCreated(created) = &event.kind else {
@@ -902,7 +907,7 @@ impl OrchestratorDelivery {
                     );
                     return Ok(self.diverge(index, message));
                 }
-                Ok(CommandReply::WaitScheduled { wait_id: id })
+                Ok(CommandReply::WaitScheduled { correlation_id: id })
             }
             Command::RateLimit {
                 key,
@@ -943,10 +948,10 @@ impl OrchestratorDelivery {
     }
 
     /// Takes where the workflow stopped.
-    pub(crate) fn on_yield(
+    pub(crate) fn on_replayed(
         &mut self,
         now: Timestamp,
-        result: WorkflowYield,
+        result: ReplayResult,
     ) -> Result<Action, String> {
         let pass = self
             .pass
@@ -955,7 +960,7 @@ impl OrchestratorDelivery {
         if let Some(divergence) = pass.divergence {
             return Ok(self.recover(now, divergence));
         }
-        if matches!(result, WorkflowYield::Stopped) {
+        if matches!(result, ReplayResult::Stopped) {
             self.pass = Some(pass);
             return Err("the workflow stopped without a divergence".into());
         }
@@ -963,23 +968,23 @@ impl OrchestratorDelivery {
             return Ok(self.recover(now, divergence));
         }
         Ok(match result {
-            WorkflowYield::Blocked => self.declare(now, pass),
-            WorkflowYield::Completed { output } => {
-                let output = self.wrap(&output.0);
+            ReplayResult::Suspended => self.declare(now, pass),
+            ReplayResult::Completed { output } => {
+                let output = self.wrap(devalue_text(&output));
                 let end = EventKind::RunCompleted(RunCompletedData {
                     output: Some(output),
                 });
                 self.end_run(now, pass, end)
             }
-            WorkflowYield::Failed { error } => {
-                let error = self.wrap(&error.0);
+            ReplayResult::Failed { error } => {
+                let error = self.wrap(devalue_text(&error));
                 let end = EventKind::RunFailed(RunFailedData {
                     error: Some(error),
                     error_code: USER_ERROR.into(),
                 });
                 self.end_run(now, pass, end)
             }
-            WorkflowYield::Stopped => unreachable!("a stop without a divergence is refused"),
+            ReplayResult::Stopped => unreachable!("a stop without a divergence is refused"),
         })
     }
 
@@ -1017,7 +1022,7 @@ impl OrchestratorDelivery {
             events.push(self.new_event(kind, id.clone(), now));
         }
         for (step, inline) in steps.into_iter().zip(inline) {
-            let input = self.wrap(&step.input.0);
+            let input = self.wrap(devalue_text(&step.input));
             let workflow_name = self.run().workflow_name.clone();
             let kind = if inline {
                 // An inline step's first start creates it, and the orchestrator
@@ -1240,7 +1245,7 @@ impl OrchestratorDelivery {
         let failed = EventKind::StepFailed(crate::protocol::event::StepResultData {
             step_name: step.name.clone(),
             attempt: 1,
-            error: Some(self.wrap(&error.0)),
+            error: Some(self.wrap(devalue_text(error))),
             ..Default::default()
         });
         [
@@ -1262,7 +1267,7 @@ impl OrchestratorDelivery {
                 unawaited.extend(self.failed_step_events(step, now));
                 continue;
             }
-            let input = self.wrap(&step.input.0);
+            let input = self.wrap(devalue_text(&step.input));
             let kind = EventKind::StepCreated(StepCreatedData {
                 step_name: step.name.clone(),
                 workflow_name: self.run().workflow_name.clone(),
@@ -1822,25 +1827,13 @@ impl OrchestratorDelivery {
     /// run's `startedAt`, else its `run_started`, else the delivery's start,
     /// as the Workflow SDK's orchestrator takes it.
     fn run_info(&self) -> RunInfo {
-        let run = self.run();
-        let context = run_context(run);
-        let started_at = context
-            .started_at
-            .or_else(|| {
-                self.log
-                    .events
-                    .iter()
-                    .find(|event| matches!(event.kind, EventKind::RunStarted(_)))
-                    .map(|event| event.created_at)
-            })
-            .unwrap_or(self.start.now);
-        RunInfo {
-            run_id: run.run_id.clone(),
-            workflow_name: run.workflow_name.clone(),
-            deployment_id: run.deployment_id.clone(),
-            started_at,
-            root_run_id: RunId(context.root_run_id),
-        }
+        let started_at = self
+            .log
+            .events
+            .iter()
+            .find(|event| matches!(event.kind, EventKind::RunStarted(_)))
+            .map_or(self.start.now, |event| event.created_at);
+        run_info(&self.start, self.run(), started_at, self.keys.is_some())
     }
 
     fn message_id(&self) -> String {
@@ -2121,7 +2114,7 @@ fn parent_notice(run: &Run, end: &EventKind) -> Option<ParentNotice> {
     Some(ParentNotice {
         parent_run_id: RunId::from(parent),
         token: format!("{CHILD_RUN_COMPLETION_TOKEN_PREFIX}{parent}"),
-        payload: EncodedValue::from(payload.into_bytes()),
+        payload: EncodedValue::from_devalue(payload.as_bytes()),
     })
 }
 

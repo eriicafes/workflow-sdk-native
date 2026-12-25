@@ -25,12 +25,17 @@ export function describeWorld(world) {
 /**
  * Reads the execution limits a host passes the core in `DeliveryStart.limits`
  * from the environment, as the Workflow SDK reads them in
- * `wait-continuation.ts`:
+ * `wait-continuation.ts` and its runtime:
  *
  * - `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS`: the longest hop of a
  *   wait's timer, an integer of at least 1 second, 23 hours unset.
  * - `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`: the near-elapsed
  *   threshold of waits, a nonnegative number of seconds.
+ * - `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS`: how often an orchestrator
+ *   polls its run's log while it waits without the World's push, a
+ *   nonnegative number of milliseconds; 0 turns the poll off.
+ * - `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS`: how often it polls
+ *   while the push is up, a nonnegative number of milliseconds.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -44,7 +49,20 @@ export function limits(env = process.env) {
   if (maxDelay !== undefined) out.waitContinuationMaxDelay = maxDelay;
   const threshold = envSeconds(env, "WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", { min: 0 });
   if (threshold !== undefined) out.nearElapsedWaitThreshold = threshold;
+  const poll = envMillis(env, "WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS");
+  if (poll !== undefined) out.orchestratorPollInterval = poll;
+  const feedPoll = envMillis(env, "WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS");
+  if (feedPoll !== undefined) out.orchestratorFeedPollInterval = feedPoll;
   return out;
+}
+
+// Reads a nonnegative number of milliseconds; anything else is ignored.
+function envMillis(env, name) {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return undefined;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return Math.floor(parsed);
 }
 
 // Reads seconds as the SDK's envNumber does, in milliseconds.

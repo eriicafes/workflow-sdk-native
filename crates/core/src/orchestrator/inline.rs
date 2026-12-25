@@ -15,17 +15,16 @@
 use std::collections::HashMap;
 
 use super::{OrchestratorDelivery, State, carried_input, step_message_key};
+use crate::delivery::StepCompletion;
 use crate::delivery::run_context;
-use crate::delivery::{Action, delay_seconds, retry};
+use crate::delivery::{Action, delay_seconds, devalue_text, retry};
 use crate::envelope;
 use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData};
 use crate::protocol::ids::{EventId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
-use crate::protocol::worker::{
-    DeliveryOutcome, InlinePolicy, StepCompletion, StepInvocation, StepOutcome,
-};
+use crate::protocol::worker::{DeliveryOutcome, InlinePolicy, StepInvocation, StepOutcome};
 use crate::protocol::world::{WorldError, WorldResult};
 use crate::step::{
     AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries,
@@ -167,7 +166,7 @@ impl OrchestratorDelivery {
                     false,
                 );
             }
-            if is_unserializable_step_input(&run.input.0) {
+            if is_unserializable_step_input(&run.input) {
                 let error = unserializable_arguments();
                 return self.write_inline_failure(
                     now,
@@ -351,7 +350,7 @@ impl OrchestratorDelivery {
         // A retry is carried by a message sent now.
         match attempt_result(&run.name, run.attempt, max_retries, now, Some(now), outcome) {
             AttemptResult::Completed(output) => {
-                let result = self.wrap(output.as_bytes());
+                let result = self.wrap(devalue_text(&output));
                 let kind = EventKind::StepCompleted(StepResultData {
                     step_name: run.name.clone(),
                     workflow_name: self.run().workflow_name.clone(),
@@ -361,10 +360,10 @@ impl OrchestratorDelivery {
                 self.write_inline_outcome(now, &run, kind, false, None)
             }
             AttemptResult::Failed(error) => {
-                self.write_inline_failure(now, &run, error.0.to_vec(), true)
+                self.write_inline_failure(now, &run, devalue_text(&error).to_vec(), true)
             }
             AttemptResult::Retrying { error, retry_at } => {
-                let error = self.wrap(error.as_bytes());
+                let error = self.wrap(devalue_text(&error));
                 let kind = EventKind::StepRetrying(StepResultData {
                     step_name: run.name.clone(),
                     attempt: run.attempt,
@@ -502,7 +501,7 @@ impl OrchestratorDelivery {
         let Some(input) = input else {
             return Err(format!("step {id} has no creation event"));
         };
-        envelope::open(&input.0, self.keys.as_ref())
+        envelope::open_value(&input.0, self.keys.as_ref())
             .map(EncodedValue::from)
             .map_err(|error| format!("step {id}'s input: {error}"))
     }

@@ -12,11 +12,11 @@ use workflow_native_core::envelope;
 use workflow_native_ffi::session::{Format, Session, Status};
 use workflow_native_ffi::{
     WfnOutput, wfn_call_free, wfn_call_new, wfn_call_send, wfn_call_start, wfn_delivery_command,
-    wfn_delivery_free, wfn_delivery_new, wfn_delivery_send, wfn_delivery_start,
+    wfn_delivery_feed, wfn_delivery_free, wfn_delivery_new, wfn_delivery_start,
     wfn_delivery_step_command,
 };
 use workflow_native_protocol::worker::{
-    Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
+    Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
 };
 
 #[derive(Deserialize)]
@@ -29,11 +29,12 @@ struct Vector {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Entry {
-    Expect {
-        expect: Next,
+    Feed {
+        feed: Feed,
+        turn: Turn,
     },
-    Send {
-        send: HostMessage,
+    Turn {
+        turn: Turn,
     },
     Command {
         command: Command,
@@ -70,14 +71,16 @@ fn vectors_over_the_c_abi() {
             assert_eq!(status(output), 0, "{name}: {}", message(output));
             for (index, step) in vector.script.iter().enumerate() {
                 match step {
-                    Entry::Expect { expect } => {
-                        let next: Next = reply(output);
-                        assert_eq!(opened(&next), opened(expect), "{name}: step {index}");
+                    Entry::Turn { turn: want } => {
+                        let turn: Turn = reply(output);
+                        assert_eq!(opened(&turn), opened(want), "{name}: step {index}");
                     }
-                    Entry::Send { send } => {
-                        let input = cbor(send);
-                        output = wfn_delivery_send(session, input.as_ptr(), input.len());
+                    Entry::Feed { feed, turn: want } => {
+                        let input = cbor(feed);
+                        output = wfn_delivery_feed(session, input.as_ptr(), input.len());
                         assert_eq!(status(output), 0, "{name}: step {index}");
+                        let turn: Turn = reply(output);
+                        assert_eq!(opened(&turn), opened(want), "{name}: step {index}");
                     }
                     Entry::Command {
                         command,
@@ -171,7 +174,7 @@ fn errors_leave_their_message_in_the_output() {
     let vector = &vectors()[0];
     let mut session = Session::new(Format::Json);
 
-    assert_eq!(session.send(b"{}"), Status::Decode);
+    assert_eq!(session.feed(b"{}"), Status::Decode);
     assert_eq!(session.command(br#"{"type":"noop"}"#), Status::Decode);
 
     assert_eq!(session.start(b"not json"), Status::Decode);
@@ -180,16 +183,19 @@ fn errors_leave_their_message_in_the_output() {
     assert_eq!(session.start(&start), Status::Misuse);
     assert_eq!(text(&session), "the delivery has already started");
 
-    // The machine asks for the run first; a step result is out of order.
-    let step_result = br#"{"now":0,"input":{"type":"stepsCompleted","completed":[{"stepId":"step_1","outcome":{"type":"completed","output":""}}]}}"#;
-    assert_eq!(session.send(step_result), Status::Protocol);
+    // The session asks for the run first; a step's end is out of order.
+    let step_done = br#"{"now":0,"answers":[{"type":"stepDone","stepId":"step_1","outcome":{"type":"completed","output":""}}]}"#;
+    assert_eq!(session.feed(step_done), Status::Protocol);
     assert!(text(&session).starts_with("worker protocol:"));
 
     // The session still answers after an error.
-    let answer = br#"{"now":0,"input":{"type":"effectsCompleted","completed":[{"id":1,"result":{"err":{"code":"internal","message":"down"}}}]}}"#;
-    assert_eq!(session.send(answer), Status::Ok, "{}", text(&session));
-    let next: Next = serde_json::from_slice(session.reply()).unwrap();
-    assert!(matches!(next, Next::Done { .. }));
+    let answer = br#"{"now":0,"answers":[{"type":"worldResult","id":1,"result":{"err":{"code":"internal","message":"down"}}}]}"#;
+    assert_eq!(session.feed(answer), Status::Ok, "{}", text(&session));
+    let turn: Turn = serde_json::from_slice(session.reply()).unwrap();
+    assert!(matches!(
+        turn.actions.as_slice(),
+        [workflow_native_protocol::worker::Action::Done { .. }]
+    ));
 }
 
 #[test]
@@ -217,7 +223,7 @@ fn invalid_arguments_are_refused() {
     assert!(wfn_delivery_new(1).is_null());
     // SAFETY: null sessions are allowed and nothing is read.
     unsafe {
-        let output = wfn_delivery_send(std::ptr::null_mut(), std::ptr::null(), 0);
+        let output = wfn_delivery_feed(std::ptr::null_mut(), std::ptr::null(), 0);
         assert_eq!(status(output), 3);
         assert_eq!(message(output), "the session is null");
         wfn_delivery_free(std::ptr::null_mut());
@@ -263,11 +269,11 @@ fn play(vector: &Vector, format: Format) {
     );
     for (index, step) in vector.script.iter().enumerate() {
         match step {
-            Entry::Expect { expect } => {
-                let next: Next = decode(format, session.reply());
+            Entry::Turn { turn } => {
+                let got: Turn = decode(format, session.reply());
                 assert_eq!(
-                    opened(&next),
-                    opened(expect),
+                    opened(&got),
+                    opened(turn),
                     "{name} ({format:?}): step {index}"
                 );
             }
@@ -304,13 +310,19 @@ fn play(vector: &Vector, format: Format) {
                     "{name} ({format:?}): step {index}"
                 );
             }
-            Entry::Send { send } => {
-                let status = session.send(&encode(format, send));
+            Entry::Feed { feed, turn } => {
+                let status = session.feed(&encode(format, feed));
                 assert_eq!(
                     status,
                     Status::Ok,
                     "{name}: step {index}: {}",
                     text(&session)
+                );
+                let got: Turn = decode(format, session.reply());
+                assert_eq!(
+                    opened(&got),
+                    opened(turn),
+                    "{name} ({format:?}): step {index}"
                 );
             }
         }

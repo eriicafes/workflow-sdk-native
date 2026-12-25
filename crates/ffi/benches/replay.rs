@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use workflow_native_ffi::session::{Format, Session, Status};
-use workflow_native_protocol::worker::{Command, DeliveryStart, HostMessage};
+use workflow_native_protocol::worker::{Command, DeliveryStart, Feed};
 
 const BUDGET: Duration = Duration::from_secs(2);
 
@@ -46,7 +46,7 @@ struct Script {
 }
 
 enum Call {
-    Send(Vec<u8>),
+    Feed(Vec<u8>),
     Command(Vec<u8>),
 }
 
@@ -56,9 +56,9 @@ impl Script {
             .script
             .iter()
             .filter_map(|step| match step {
-                Step::Send { send } => Some(Call::Send(encode(format, send))),
+                Step::Feed { feed } => Some(Call::Feed(encode(format, feed))),
                 Step::Command { command } => Some(Call::Command(encode(format, command))),
-                Step::Expect {} => None,
+                Step::Turn {} => None,
             })
             .collect();
         Script {
@@ -73,7 +73,7 @@ impl Script {
         self.calls
             .iter()
             .filter_map(|call| match call {
-                Call::Send(bytes) => Some(bytes.as_slice()),
+                Call::Feed(bytes) => Some(bytes.as_slice()),
                 Call::Command(_) => None,
             })
             .max_by_key(|bytes| bytes.len())
@@ -85,7 +85,7 @@ impl Script {
         assert_eq!(session.start(&self.start), Status::Ok);
         for call in &self.calls {
             let status = match call {
-                Call::Send(bytes) => session.send(bytes),
+                Call::Feed(bytes) => session.feed(bytes),
                 Call::Command(bytes) => session.command(bytes),
             };
             assert_eq!(
@@ -109,9 +109,9 @@ struct Vector {
 impl Vector {
     fn events(&self) -> usize {
         let page = self.script.iter().find_map(|step| match step {
-            Step::Send { send } => serde_json::to_value(send)
+            Step::Feed { feed } => serde_json::to_value(feed)
                 .ok()?
-                .pointer("/input/result/ok/events/data")?
+                .pointer("/answers/0/result/ok/events/data")?
                 .as_array()
                 .map(Vec::len),
             _ => None,
@@ -123,9 +123,9 @@ impl Vector {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Step {
-    Send { send: HostMessage },
+    Feed { feed: Feed },
     Command { command: Command },
-    Expect {},
+    Turn {},
 }
 
 fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
@@ -140,7 +140,7 @@ fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
 }
 
 fn decode(format: Format, bytes: &[u8]) {
-    let message: HostMessage = match format {
+    let message: Feed = match format {
         Format::Cbor => cbor4ii::serde::from_slice(bytes).unwrap(),
         Format::Json => serde_json::from_slice(bytes).unwrap(),
     };

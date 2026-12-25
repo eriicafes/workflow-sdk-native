@@ -38,15 +38,16 @@
       "inBandFence": true
     },
     "methods": [
-      "events.createBatch"
+      "events.createBatch",
+      "events.subscribe"
     ]
   },
   "script": [
     {
-      "expect": {
-        "type": "effects",
-        "effects": [
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 1,
             "call": {
               "method": "runs.get",
@@ -59,35 +60,31 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 1,
-              "result": {
-                "ok": {
-                  "run": {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "workflowName": "order",
-                    "status": "running",
-                    "specVersion": 11,
-                    "createdAt": 1742984105076,
-                    "updatedAt": 1742984105076
-                  }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 11,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 2,
             "call": {
               "method": "events.list",
@@ -97,6 +94,7 @@
             }
           },
           {
+            "type": "worldCall",
             "id": 3,
             "call": {
               "method": "runs.getEncryptionKey",
@@ -110,88 +108,92 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 2,
-              "result": {
-                "ok": {
-                  "events": {
-                    "data": [
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_00000000000000000000000001",
-                        "eventType": "run_created",
-                        "data": {
-                          "workflowName": "order",
-                          "input": "ZGV2bFtbMV0sMTAwXQ=="
-                        },
-                        "createdAt": 1742984105076,
-                        "specVersion": 9
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000001",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
                       },
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_00000000000000000000000002",
-                        "eventType": "run_started",
-                        "createdAt": 1742984105126,
-                        "specVersion": 9
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000002",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000003",
+                      "eventType": "rate_created",
+                      "data": {
+                        "key": "api",
+                        "limit": 5,
+                        "periodMs": 60000,
+                        "expiresAt": 1742987715076,
+                        "creatorMessageId": "msg_1",
+                        "acquireAt": 1742984118076
                       },
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_00000000000000000000000003",
-                        "eventType": "rate_created",
-                        "data": {
-                          "key": "api",
-                          "limit": 5,
-                          "periodMs": 60000,
-                          "expiresAt": 1742987715076,
-                          "creatorMessageId": "msg_1",
-                          "acquireAt": 1742984118076
-                        },
-                        "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                        "createdAt": 1742984105136,
-                        "specVersion": 9
-                      }
-                    ],
-                    "hasMore": false,
-                    "snapshot": {
-                      "seq": 3,
-                      "seqInBand": 3
+                      "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984105136,
+                      "specVersion": 9
                     }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 3,
+                    "seqInBand": 3
                   }
                 }
               }
-            },
-            {
-              "id": 3,
-              "result": {
-                "ok": {
-                  "encryptionKey": null
-                }
+            }
+          },
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "encryptionKey": null
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "activate",
-        "jobs": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
-            "type": "startWorkflow",
-            "at": 1742984105076,
-            "input": "W1sxXSwxMDBd",
-            "run": {
-              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-              "workflowName": "order",
-              "deploymentId": "",
-              "startedAt": 1742984105126,
-              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
-            }
+            "type": "replay",
+            "jobs": [
+              {
+                "type": "startWorkflow",
+                "at": 1742984105076,
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "deploymentId": "",
+                  "startedAt": 1742984105126,
+                  "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "url": "",
+                  "encryption": false,
+                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user"
+                }
+              }
+            ]
           }
         ]
       }
@@ -210,21 +212,21 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "yield",
-          "result": {
-            "type": "blocked"
-          }
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+        "answers": [
           {
+            "type": "replayed",
+            "result": {
+              "type": "suspended"
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
             "id": 4,
             "call": {
               "method": "queue.queue",
@@ -250,58 +252,72 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 4,
-              "result": {
-                "ok": {
-                  "queued": {}
-                }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 4,
+            "result": {
+              "ok": {
+                "queued": {}
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "wait",
-        "until": 1742984118091
-      }
-    },
-    {
-      "send": {
-        "now": 1742984116076,
-        "input": {
-          "type": "woke"
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "wait",
-        "until": 1742984118091
-      }
-    },
-    {
-      "send": {
-        "now": 1742984117076,
-        "input": {
-          "type": "woke",
-          "logGrew": true
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
+            "type": "watch",
+            "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+            "afterSlot": 3
+          },
+          {
+            "type": "timer",
             "id": 5,
+            "at": 1742984125076
+          },
+          {
+            "type": "timer",
+            "id": 6,
+            "at": 1742984118091
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984117076,
+        "answers": [
+          {
+            "type": "events",
+            "events": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_00000000000000000000000004",
+                "eventType": "rate_created",
+                "data": {
+                  "key": "api",
+                  "limit": 5,
+                  "periodMs": 60000,
+                  "expiresAt": 1742987715076,
+                  "creatorMessageId": "msg_1",
+                  "acquireAt": 1742984118076
+                },
+                "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                "createdAt": 1742984105136,
+                "specVersion": 9
+              }
+            ]
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 7,
             "call": {
               "method": "runs.get",
               "input": {
@@ -313,36 +329,32 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984117076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 5,
-              "result": {
-                "ok": {
-                  "run": {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "workflowName": "order",
-                    "status": "running",
-                    "specVersion": 11,
-                    "createdAt": 1742984105076,
-                    "updatedAt": 1742984105076
-                  }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 7,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 11,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
-            "id": 6,
+            "type": "worldCall",
+            "id": 8,
             "call": {
               "method": "events.list",
               "input": {
@@ -354,85 +366,81 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984117076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 6,
-              "result": {
-                "ok": {
-                  "events": {
-                    "data": [
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_00000000000000000000000001",
-                        "eventType": "run_created",
-                        "data": {
-                          "workflowName": "order",
-                          "input": "ZGV2bFtbMV0sMTAwXQ=="
-                        },
-                        "createdAt": 1742984105076,
-                        "specVersion": 9
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 8,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000001",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
                       },
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_00000000000000000000000002",
-                        "eventType": "run_started",
-                        "createdAt": 1742984105126,
-                        "specVersion": 9
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000002",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_00000000000000000000000003",
+                      "eventType": "rate_created",
+                      "data": {
+                        "key": "api",
+                        "limit": 5,
+                        "periodMs": 60000,
+                        "expiresAt": 1742987715076,
+                        "creatorMessageId": "msg_1",
+                        "acquireAt": 1742984118076
                       },
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_00000000000000000000000003",
-                        "eventType": "rate_created",
-                        "data": {
-                          "key": "api",
-                          "limit": 5,
-                          "periodMs": 60000,
-                          "expiresAt": 1742987715076,
-                          "creatorMessageId": "msg_1",
-                          "acquireAt": 1742984118076
-                        },
-                        "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                        "createdAt": 1742984105136,
-                        "specVersion": 9
-                      }
-                    ],
-                    "hasMore": false,
-                    "snapshot": {
-                      "seq": 3,
-                      "seqInBand": 3
+                      "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984105136,
+                      "specVersion": 9
                     }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 3,
+                    "seqInBand": 3
                   }
                 }
               }
             }
-          ]
-        }
+          }
+        ]
+      },
+      "turn": {
+        "actions": []
       }
     },
     {
-      "expect": {
-        "type": "wait",
-        "until": 1742984118091
-      }
-    },
-    {
-      "send": {
+      "feed": {
         "now": 1742984118091,
-        "input": {
-          "type": "woke"
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+        "answers": [
           {
-            "id": 7,
+            "type": "fired",
+            "id": 6
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 9,
             "call": {
               "method": "events.create",
               "input": {
@@ -458,66 +466,66 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984118091,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 7,
-              "result": {
-                "ok": {
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 9,
+            "result": {
+              "ok": {
+                "event": {
                   "event": {
-                    "event": {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_00000000000000000000000004",
-                      "eventType": "rate_acquired",
-                      "data": {
-                        "createdSlot": 3
-                      },
-                      "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                      "createdAt": 1742984118091,
-                      "specVersion": 9
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_00000000000000000000000004",
+                    "eventType": "rate_acquired",
+                    "data": {
+                      "createdSlot": 3
                     },
-                    "allocated": 1
-                  }
+                    "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "createdAt": 1742984118091,
+                    "specVersion": 9
+                  },
+                  "allocated": 1
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "activate",
-        "jobs": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
-            "type": "rateAcquired",
-            "at": 1742984118091,
-            "rateId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+            "type": "replay",
+            "jobs": [
+              {
+                "type": "rateAcquired",
+                "at": 1742984118091,
+                "rateId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+              }
+            ]
           }
         ]
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984118091,
-        "input": {
-          "type": "yield",
-          "result": {
-            "type": "completed",
-            "output": "WzFd"
-          }
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+        "answers": [
           {
-            "id": 8,
+            "type": "replayed",
+            "result": {
+              "type": "completed",
+              "output": "ZGV2bFsxXQ=="
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 10,
             "call": {
               "method": "events.create",
               "input": {
@@ -542,41 +550,41 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984118091,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 8,
-              "result": {
-                "ok": {
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 10,
+            "result": {
+              "ok": {
+                "event": {
                   "event": {
-                    "event": {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000238",
-                      "eventType": "run_completed",
-                      "data": {
-                        "output": "ZGV2bFsxXQ=="
-                      },
-                      "createdAt": 1742984118091,
-                      "specVersion": 9
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000238",
+                    "eventType": "run_completed",
+                    "data": {
+                      "output": "ZGV2bFsxXQ=="
                     },
-                    "allocated": 1
-                  }
+                    "createdAt": 1742984118091,
+                    "specVersion": 9
+                  },
+                  "allocated": 1
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "done",
-        "outcome": {
-          "type": "ack"
-        }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
       }
     }
   ]

@@ -1,11 +1,11 @@
-//! The workflow executor: runs workflow code for a delivery's activations.
+//! The workflow executor: runs workflow code for a delivery's replays.
 //!
-//! A delivery holds one workflow, on a thread of its own, from the
-//! activation that starts it until the delivery ends. An activation that
-//! starts with [`Job::StartWorkflow`] discards the workflow the thread
-//! holds and makes a fresh future of the workflow function, which replays
-//! the run from its start; any other activation carries on with the
-//! future the thread holds. The executor applies the activation's jobs one
+//! A delivery holds one workflow, on a thread of its own, from the replay
+//! that starts it until the delivery ends. A replay that starts with
+//! [`Job::StartWorkflow`] discards the workflow the thread holds and makes
+//! a fresh future of the workflow function, which replays the run from its
+//! start; any other replay carries on with the future the thread holds.
+//! The executor applies the replay's jobs one
 //! at a time, and after each one polls the workflow until it makes no more
 //! progress, so concurrent awaits resolve in the order the log recorded.
 //! Workflow code reaches the replay through a thread-local set only while
@@ -28,9 +28,7 @@ use workflow_native_core::error::ErrorRecord;
 use workflow_native_core::protocol::ids::{HookId, RunId, StepId, WaitId};
 use workflow_native_core::protocol::payload::EncodedValue;
 use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::worker::{
-    Activation, Command, CommandReply, Job, RunInfo, WorkflowYield,
-};
+use workflow_native_core::protocol::worker::{Command, CommandReply, Job, ReplayResult, RunInfo};
 use workflow_native_core::session::Session as Delivery;
 
 use crate::Error;
@@ -38,33 +36,28 @@ use crate::registry::{Registry, WorkflowEntry, WorkflowFuture};
 use crate::worlds::World;
 
 /// The workflow a delivery holds, run on a thread of its own: workflow code
-/// is not `Send`, and stays on the thread between activations. Dropping it
+/// is not `Send`, and stays on the thread between replays. Dropping it
 /// discards the workflow.
 pub(crate) struct Workflow {
     requests: Option<mpsc::Sender<Request>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// An activation for the workflow thread, and where to send its yield.
+/// A replay's jobs for the workflow thread, and where to send its result.
 struct Request {
-    activation: Activation,
-    /// The workflow function an activation that starts the workflow calls,
+    jobs: Vec<Job>,
+    /// The workflow function a replay that starts the workflow calls,
     /// or `None` when the deployment does not register it.
     entry: Option<&'static WorkflowEntry>,
-    reply: oneshot::Sender<WorkflowYield>,
+    reply: oneshot::Sender<ReplayResult>,
 }
 
 impl Workflow {
     /// Returns the workflow of a delivery, holding nothing until its first
-    /// activation.
-    pub(crate) fn new(
-        world: &Arc<dyn World>,
-        delivery: &Arc<Mutex<Delivery>>,
-        encrypted: &Arc<AtomicBool>,
-    ) -> Self {
+    /// replay.
+    pub(crate) fn new(world: &Arc<dyn World>, delivery: &Arc<Mutex<Delivery>>) -> Self {
         let (requests, receiver) = mpsc::channel::<Request>();
         let world = world.clone();
-        let encrypted = encrypted.clone();
         let delivery = delivery.clone();
         let runtime = tokio::runtime::Handle::try_current().ok();
         let thread = std::thread::Builder::new()
@@ -75,7 +68,7 @@ impl Workflow {
                 let _runtime = runtime.as_ref().map(|runtime| runtime.enter());
                 let mut live = None;
                 for request in receiver {
-                    let result = activate(&mut live, &world, &delivery, &encrypted, request);
+                    let result = replay(&mut live, &world, &delivery, request);
                     if let Some((reply, result)) = result {
                         let _ = reply.send(result);
                     }
@@ -88,23 +81,16 @@ impl Workflow {
         }
     }
 
-    /// Runs workflow code for an activation and returns where it stopped,
-    /// or `None` when the workflow's thread ended without answering.
-    pub(crate) async fn activate(
-        &self,
-        registry: &Registry,
-        activation: Activation,
-    ) -> Option<WorkflowYield> {
-        let entry = match activation.jobs.first() {
+    /// Runs workflow code for a replay's jobs and returns where it
+    /// stopped, or `None` when the workflow's thread ended without
+    /// answering.
+    pub(crate) async fn replay(&self, registry: &Registry, jobs: Vec<Job>) -> Option<ReplayResult> {
+        let entry = match jobs.first() {
             Some(Job::StartWorkflow { run, .. }) => registry.workflow_entry(&run.workflow_name),
             _ => None,
         };
         let (reply, answer) = oneshot::channel();
-        let request = Request {
-            activation,
-            entry,
-            reply,
-        };
+        let request = Request { jobs, entry, reply };
         self.requests.as_ref()?.send(request).ok()?;
         // A paused Tokio clock advances once every task waits, and would
         // while the workflow's thread runs: waiting on a blocking task
@@ -123,7 +109,7 @@ impl Workflow {
 impl Drop for Workflow {
     fn drop(&mut self) {
         // The thread drops the workflow it holds once it has no more
-        // activations to take.
+        // replays to take.
         self.requests.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -131,22 +117,17 @@ impl Drop for Workflow {
     }
 }
 
-/// Runs an activation's jobs on the workflow thread and returns where the
+/// Runs a replay's jobs on the workflow thread and returns where the
 /// workflow stopped, with where to send it. The workflow stays in `live`
 /// while it is blocked.
-fn activate(
+fn replay(
     live: &mut Option<Live>,
     world: &Arc<dyn World>,
     delivery: &Arc<Mutex<Delivery>>,
-    encrypted: &Arc<AtomicBool>,
     request: Request,
-) -> Option<(oneshot::Sender<WorkflowYield>, WorkflowYield)> {
-    let Request {
-        activation,
-        entry,
-        reply,
-    } = request;
-    let mut jobs = activation.jobs.into_iter().peekable();
+) -> Option<(oneshot::Sender<ReplayResult>, ReplayResult)> {
+    let Request { jobs, entry, reply } = request;
+    let mut jobs = jobs.into_iter().peekable();
     if let Some(Job::StartWorkflow { .. }) = jobs.peek() {
         let Some(Job::StartWorkflow { at, input, run }) = jobs.next() else {
             unreachable!("the first job starts the workflow");
@@ -159,30 +140,25 @@ fn activate(
             ));
             return Some((
                 reply,
-                WorkflowYield::Failed {
+                ReplayResult::Failed {
                     error: encoded(error.to_devalue()),
                 },
             ));
         };
-        let replay = Rc::new(Replay::new(
-            world.clone(),
-            delivery.clone(),
-            encrypted.clone(),
-            run,
-        ));
+        let replay = Rc::new(Replay::new(world.clone(), delivery.clone(), run));
         replay.now.set(at);
-        let input = String::from_utf8_lossy(&input.0).into_owned();
+        let input = text(&input);
         let root = {
             let _current = Current::enter(replay.clone());
             (entry.run)(input)
         };
         *live = Some(Live::new(replay, root));
     }
-    // An activation that resumes a workflow the thread does not hold has
+    // A replay that resumes a workflow the thread does not hold has
     // no answer: the delivery ends as the thread's did.
     let workflow = live.as_mut()?;
     let result = workflow.run(jobs);
-    if !matches!(result, WorkflowYield::Blocked) {
+    if !matches!(result, ReplayResult::Suspended) {
         *live = None;
     }
     Some((reply, result))
@@ -197,7 +173,7 @@ struct Live {
     waker: Waker,
     /// Where the workflow function ended, held while the steps that record
     /// its aborts settle.
-    finished: Option<WorkflowYield>,
+    finished: Option<ReplayResult>,
 }
 
 impl Live {
@@ -215,7 +191,7 @@ impl Live {
 
     /// Applies jobs one at a time, running workflow code after each until
     /// it makes no more progress, and returns where it stopped.
-    fn run(&mut self, jobs: impl Iterator<Item = Job>) -> WorkflowYield {
+    fn run(&mut self, jobs: impl Iterator<Item = Job>) -> ReplayResult {
         let replay = self.replay.clone();
         let _current = Current::enter(replay.clone());
         if let Some(result) = self.poll() {
@@ -228,19 +204,19 @@ impl Live {
                 return result;
             }
         }
-        WorkflowYield::Blocked
+        ReplayResult::Suspended
     }
 
     /// Polls the workflow while it is woken; returns where it ended, or
     /// `None` while it waits.
-    fn poll(&mut self) -> Option<WorkflowYield> {
+    fn poll(&mut self) -> Option<ReplayResult> {
         let replay = &self.replay;
         if self.finished.is_some() {
             if replay.stopped.get() {
-                return Some(WorkflowYield::Stopped);
+                return Some(ReplayResult::Stopped);
             }
             if let Some(error) = replay.failure.borrow_mut().take() {
-                return Some(WorkflowYield::Failed { error });
+                return Some(ReplayResult::Failed { error });
             }
             if replay.aborts.borrow().recording() {
                 return None;
@@ -253,16 +229,16 @@ impl Live {
             let polled =
                 std::panic::catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(&mut cx)));
             if replay.stopped.get() {
-                return Some(WorkflowYield::Stopped);
+                return Some(ReplayResult::Stopped);
             }
             if let Some(error) = replay.failure.borrow_mut().take() {
-                return Some(WorkflowYield::Failed { error });
+                return Some(ReplayResult::Failed { error });
             }
             let ended = match polled {
-                Ok(Poll::Ready(Ok(output))) => WorkflowYield::Completed {
+                Ok(Poll::Ready(Ok(output))) => ReplayResult::Completed {
                     output: encoded(output),
                 },
-                Ok(Poll::Ready(Err(error))) => WorkflowYield::Failed {
+                Ok(Poll::Ready(Err(error))) => ReplayResult::Failed {
                     error: encoded(error),
                 },
                 Ok(Poll::Pending) => {
@@ -271,7 +247,7 @@ impl Live {
                 }
                 Err(panic) => {
                     let error = Error::new(panic_message(panic.as_ref()));
-                    return Some(WorkflowYield::Failed {
+                    return Some(ReplayResult::Failed {
                         error: encoded(error.to_devalue()),
                     });
                 }
@@ -303,8 +279,6 @@ pub(crate) struct Replay {
     /// in.
     pub(crate) world: Arc<dyn World>,
     delivery: Arc<Mutex<Delivery>>,
-    /// Set once the delivery read the run's key: the run is encrypted.
-    encrypted: Arc<AtomicBool>,
     pub(crate) run: RunInfo,
     /// The replay clock: the `at` of the last job applied.
     pub(crate) now: Cell<Timestamp>,
@@ -378,16 +352,10 @@ pub(crate) enum Key {
 }
 
 impl Replay {
-    fn new(
-        world: Arc<dyn World>,
-        delivery: Arc<Mutex<Delivery>>,
-        encrypted: Arc<AtomicBool>,
-        run: RunInfo,
-    ) -> Self {
+    fn new(world: Arc<dyn World>, delivery: Arc<Mutex<Delivery>>, run: RunInfo) -> Self {
         Replay {
             world,
             delivery,
-            encrypted,
             now: Cell::new(run.started_at),
             run,
             stopped: Cell::new(false),
@@ -404,11 +372,6 @@ impl Replay {
             aborts: RefCell::default(),
             wakers: RefCell::default(),
         }
-    }
-
-    /// Reports whether the run's data is encrypted.
-    pub(crate) fn encrypted(&self) -> bool {
-        self.encrypted.load(Ordering::SeqCst)
     }
 
     /// Sends a command. A divergence stops the replay, and a rejection fails
@@ -564,22 +527,45 @@ impl Replay {
         }
     }
 
+    /// Records a step's result, unless it settles an abort; returns the key
+    /// of what it wakes.
+    fn step_resolved(
+        &self,
+        at: Timestamp,
+        step_id: StepId,
+        result: Result<EncodedValue, EncodedValue>,
+    ) -> Option<Key> {
+        self.now.set(at);
+        if crate::cancel::step_resolved(self, &step_id) {
+            return None;
+        }
+        self.steps.borrow_mut().insert(step_id.clone(), result);
+        Some(Key::Step(step_id))
+    }
+
     fn apply(&self, job: Job) {
         let key = match job {
             Job::StartWorkflow { .. } => return,
-            Job::ResolveStep {
+            Job::StepCompleted {
                 at,
-                step_id,
-                result,
+                correlation_id: step_id,
+                output,
+            } => match self.step_resolved(at, step_id, Ok(output)) {
+                Some(key) => key,
+                None => return,
+            },
+            Job::StepFailed {
+                at,
+                correlation_id: step_id,
+                error,
+            } => match self.step_resolved(at, step_id, Err(error)) {
+                Some(key) => key,
+                None => return,
+            },
+            Job::WaitCompleted {
+                at,
+                correlation_id: wait_id,
             } => {
-                self.now.set(at);
-                if crate::cancel::step_resolved(self, &step_id) {
-                    return;
-                }
-                self.steps.borrow_mut().insert(step_id.clone(), result);
-                Key::Step(step_id)
-            }
-            Job::FireWait { at, wait_id } => {
                 self.now.set(at);
                 self.waits.borrow_mut().insert(wait_id.clone(), ());
                 crate::cancel::wait_fired(self, &wait_id);
@@ -752,12 +738,14 @@ impl Wake for Flag {
     }
 }
 
+/// Returns devalue text as the value the core takes: `devl`, then the text.
 pub(crate) fn encoded(text: String) -> EncodedValue {
-    EncodedValue::from(text.into_bytes())
+    EncodedValue::from_devalue(text.as_bytes())
 }
 
+/// Returns the devalue text of a value from the core.
 pub(crate) fn text(value: &EncodedValue) -> String {
-    String::from_utf8_lossy(&value.0).into_owned()
+    String::from_utf8_lossy(value.devalue().unwrap_or(&value.0)).into_owned()
 }
 
 pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {

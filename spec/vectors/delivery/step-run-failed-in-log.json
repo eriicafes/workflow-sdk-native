@@ -32,10 +32,10 @@
   },
   "script": [
     {
-      "expect": {
-        "type": "effects",
-        "effects": [
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 1,
             "call": {
               "method": "runs.get",
@@ -48,35 +48,31 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 1,
-              "result": {
-                "ok": {
-                  "run": {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "workflowName": "order",
-                    "status": "running",
-                    "specVersion": 9,
-                    "createdAt": 1742984105076,
-                    "updatedAt": 1742984105076
-                  }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 2,
             "call": {
               "method": "events.list",
@@ -86,6 +82,7 @@
             }
           },
           {
+            "type": "worldCall",
             "id": 3,
             "call": {
               "method": "runs.getEncryptionKey",
@@ -99,65 +96,66 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 2,
-              "result": {
-                "ok": {
-                  "events": {
-                    "data": [
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_01JQ8Z5K3M0000000000000033",
-                        "eventType": "step_created",
-                        "data": {
-                          "stepName": "charge",
-                          "workflowName": "order",
-                          "input": "ZGV2bFtbMV0sMTAwXQ=="
-                        },
-                        "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                        "createdAt": 1742984105176,
-                        "specVersion": 9
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000033",
+                      "eventType": "step_created",
+                      "data": {
+                        "stepName": "charge",
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
                       },
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_01JQ8Z5K3M0000000000000034",
-                        "eventType": "run_failed",
-                        "data": {
-                          "error": "ZGV2bFsxXQ=="
-                        },
-                        "correlationId": "",
-                        "createdAt": 1742984105181,
-                        "specVersion": 9
-                      }
-                    ],
-                    "hasMore": false
-                  }
-                }
-              }
-            },
-            {
-              "id": 3,
-              "result": {
-                "ok": {
-                  "encryptionKey": null
+                      "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                      "createdAt": 1742984105176,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000034",
+                      "eventType": "run_failed",
+                      "data": {
+                        "error": "ZGV2bFsxXQ=="
+                      },
+                      "correlationId": "",
+                      "createdAt": 1742984105181,
+                      "specVersion": 9
+                    }
+                  ],
+                  "hasMore": false
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "done",
-        "outcome": {
-          "type": "ack"
-        }
+          },
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "encryptionKey": null
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
       }
     }
   ]

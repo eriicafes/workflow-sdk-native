@@ -175,16 +175,16 @@ fn schedule(
     arguments: Result<String, DevalueError>,
 ) -> impl Future<Output = Result<String, Error>> + Send + 'static {
     let command = match arguments {
-        Ok(input) => Command::ScheduleStep {
-            name: name.to_owned(),
+        Ok(input) => Command::Step {
+            step_name: name.to_owned(),
             input: encoded(input),
             inline: InlinePolicy::Auto,
             input_error: None,
         },
         // The core records the step as failed with the error, as the SDK
         // does.
-        Err(error) => Command::ScheduleStep {
-            name: name.to_owned(),
+        Err(error) => Command::Step {
+            step_name: name.to_owned(),
             input: encoded(String::new()),
             inline: InlinePolicy::Auto,
             input_error: Some(encoded(
@@ -197,7 +197,9 @@ fn schedule(
             return Some(Err(lost));
         }
         match replay.command(command) {
-            Some(CommandReply::StepScheduled { step_id }) => Some(Ok(step_id)),
+            Some(CommandReply::StepScheduled {
+                correlation_id: step_id,
+            }) => Some(Ok(step_id)),
             _ => None,
         }
     })

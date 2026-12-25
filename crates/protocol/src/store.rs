@@ -3,7 +3,7 @@
 //!
 //! A Store World answers keyed reads and commits atomically, and nothing
 //! else. The core's sessions decide every write on it: a delivery's own
-//! writes ([`crate::worker::Next::Read`] and [`crate::worker::Next::Commit`]),
+//! writes ([`crate::worker::Action::Read`] and [`crate::worker::Action::Commit`]),
 //! and a client's in a call session ([`CallStart`], [`CallNext`]). Each write
 //! is one transaction: the first [`StoreRequest::Read`] of it opens one,
 //! more reads follow in it, and its [`StoreRequest::Commit`] commits and

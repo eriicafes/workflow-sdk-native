@@ -130,8 +130,8 @@ func TestVectorMessages(t *testing.T) {
 		check("DeliveryStart", vector.Start, at)
 		for i, entry := range vector.Script {
 			at := fmt.Sprintf("%s [%d]", at, i)
-			check("Next", entry["expect"], at)
-			check("HostMessage", entry["send"], at)
+			check("Turn", entry["turn"], at)
+			check("Feed", entry["feed"], at)
 			check("Command", entry["command"], at)
 			check("StepCommand", entry["stepCommand"], at)
 			check("CommandReply", entry["reply"], at)
@@ -306,7 +306,7 @@ func FuzzValues(f *testing.F) {
 }
 
 // fuzzTypes are the messages FuzzUnmarshal decodes.
-var fuzzTypes = []string{"DeliveryStart", "Next", "HostMessage", "Command", "CommandReply", "StepCommand", "CallStart", "CallNext", "StoreAnswer", "WorldCall", "WorldResult", "WorldError", "ClientCall", "ClientResult", "Event"}
+var fuzzTypes = []string{"DeliveryStart", "Turn", "Feed", "Command", "CommandReply", "StepCommand", "CallStart", "CallNext", "StoreAnswer", "WorldCall", "WorldResult", "WorldError", "ClientCall", "ClientResult", "Event"}
 
 func newValue(tb testing.TB, typ string) any {
 	make, ok := protocolTypes[typ]
@@ -494,4 +494,17 @@ func firstDifference(a, b []byte) int {
 		}
 	}
 	return min(len(a), len(b))
+}
+
+func TestDevalueValue(t *testing.T) {
+	value := DevalueValue([]byte("[1]"))
+	if string(value) != "devl[1]" {
+		t.Fatalf("value = %q", value)
+	}
+	if text, ok := value.Devalue(); !ok || string(text) != "[1]" {
+		t.Fatalf("text = %q, %v", text, ok)
+	}
+	if _, ok := EncodedValue("[1]").Devalue(); ok {
+		t.Fatal("a value without its prefix has devalue text")
+	}
 }

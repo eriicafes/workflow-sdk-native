@@ -48,10 +48,10 @@
   },
   "script": [
     {
-      "expect": {
-        "type": "effects",
-        "effects": [
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 1,
             "call": {
               "method": "runs.get",
@@ -64,30 +64,26 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 1,
-              "result": {
-                "err": {
-                  "code": "not_found",
-                  "sentinel": "run_not_found",
-                  "message": "run not found"
-                }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "err": {
+                "code": "not_found",
+                "sentinel": "run_not_found",
+                "message": "run not found"
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 2,
             "call": {
               "method": "events.create",
@@ -118,31 +114,31 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 2,
-              "result": {
-                "err": {
-                  "code": "invalid_argument",
-                  "sentinel": "START_HOOK_ADMISSION_REJECTED",
-                  "message": "start hook rejected"
-                }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "err": {
+                "code": "invalid_argument",
+                "sentinel": "START_HOOK_ADMISSION_REJECTED",
+                "message": "start hook rejected"
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "done",
-        "outcome": {
-          "type": "ack"
-        }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
       }
     }
   ]

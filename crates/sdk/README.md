@@ -632,7 +632,7 @@ the Workflow SDK's names:
 | --- | --- |
 | `workflow.start <workflow>` | A start of a run. The run records it as the trace it was started in. |
 | `workflow.execute <workflow>` | A delivery: a consumer span with `workflow.run.id`, `workflow.name`, `workflow.delivery.attempt` and the message's `messaging.*` attributes. |
-| `workflow.run <workflow name>` | A workflow a delivery holds, from the activation that starts it until it returns, fails or is discarded, with `workflow.run.status` and `workflow.events.count`. |
+| `workflow.run <workflow name>` | A workflow a delivery holds, from the replay that starts it until it returns, fails or is discarded, with `workflow.run.status` and `workflow.events.count`. |
 | `step.execute <step>` | A step attempt, with `step.name`, `step.id`, `step.attempt`, `step.status` and the error and retry attributes, around a `step.execute` span of the step's own code. |
 | `world.<namespace>.<method>`, `queue.publish` | Each World call a delivery makes, such as `world.events.create run_completed`; a message it queues is a producer span. |
 | `hook.resume` | A hook resume, with `workflow.hook.token`, `workflow.hook.found` and the hook it reached. |

@@ -4,9 +4,9 @@
 //! A [`Session`] holds one delivery's [`core::Session`] and an output
 //! buffer. Each call
 //! decodes its input in the session's [`Format`] and writes its output: the
-//! call's [`Status`] as one byte, then on success the machine's reply, such
-//! as its [`Next`], so a host reads what to do next without another call,
-//! and on failure the error as UTF-8 text.
+//! call's [`Status`] as one byte, then on success the session's reply, such
+//! as its next [`Turn`], so a host reads what to do next without another
+//! call, and on failure the error as UTF-8 text.
 //!
 //! A [`CallSession`] does the same for one [`core::CallSession`]: its
 //! output is the session's
@@ -17,9 +17,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use workflow_native_core::protocol::store::{CallStart, StoreAnswer};
-use workflow_native_core::protocol::worker::{
-    Command, DeliveryStart, HostMessage, Next, StepCommand,
-};
+use workflow_native_core::protocol::worker::{Command, DeliveryStart, Feed, StepCommand, Turn};
 use workflow_native_core::session as core;
 
 /// How messages are encoded across the boundary.
@@ -50,13 +48,13 @@ impl Format {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Status {
-    /// The call succeeded; the output holds the machine's next request.
+    /// The call succeeded; the output holds the session's reply.
     Ok = 0,
     /// The input did not decode; the output holds why.
     Decode = 1,
-    /// The machine refused the message in its state; the output holds why.
+    /// The session refused the message in its state; the output holds why.
     Protocol = 2,
-    /// The call was made out of order, such as a send before start; the
+    /// The call was made out of order, such as a feed before start; the
     /// output holds why.
     Misuse = 3,
     /// The core panicked. The session is unusable and holds no delivery.
@@ -80,32 +78,34 @@ impl Session {
         }
     }
 
-    /// Starts the delivery from an encoded [`DeliveryStart`].
+    /// Starts the delivery from an encoded [`DeliveryStart`], and writes its
+    /// first [`Turn`] to the output.
     pub fn start(&mut self, input: &[u8]) -> Status {
-        self.guard(|session| {
+        self.guard(|session| -> Result<Turn, _> {
             if session.delivery.is_some() {
                 return Err((Status::Misuse, "the delivery has already started".into()));
             }
             let start: DeliveryStart = session.decode(input)?;
-            session.delivery = Some(core::Session::start(start));
-            session.next()
+            let (delivery, turn) = core::Session::start(start);
+            session.delivery = Some(delivery);
+            Ok(turn)
         })
     }
 
-    /// Answers the machine with an encoded [`HostMessage`].
-    pub fn send(&mut self, input: &[u8]) -> Status {
+    /// Feeds the session an encoded [`Feed`], and writes its next [`Turn`]
+    /// to the output.
+    pub fn feed(&mut self, input: &[u8]) -> Status {
         self.guard(|session| {
-            let message: HostMessage = session.decode(input)?;
+            let feed: Feed = session.decode(input)?;
             let delivery = session.delivery.as_mut().ok_or_else(not_started)?;
             delivery
-                .send(message)
-                .map_err(|error| (Status::Protocol, error.to_string()))?;
-            session.next()
+                .feed(feed)
+                .map_err(|error| (Status::Protocol, error.to_string()))
         })
     }
 
-    /// Sends the machine an encoded [`Command`] of the workflow it has
-    /// activated, and writes its [`CommandReply`] to the output.
+    /// Sends the session an encoded [`Command`] of the workflow it
+    /// replays, and writes its [`CommandReply`] to the output.
     ///
     /// [`CommandReply`]: workflow_native_core::protocol::worker::CommandReply
     pub fn command(&mut self, input: &[u8]) -> Status {
@@ -118,7 +118,7 @@ impl Session {
         })
     }
 
-    /// Sends the machine an encoded [`StepCommand`] of a step the host runs
+    /// Sends the session an encoded [`StepCommand`] of a step the host runs
     /// for it, and writes its [`CommandReply`] to the output.
     ///
     /// [`CommandReply`]: workflow_native_core::protocol::worker::CommandReply
@@ -166,11 +166,6 @@ impl Session {
                 fail(&mut self.output, Status::Panic, "the core panicked")
             }
         }
-    }
-
-    fn next(&mut self) -> Result<Next, (Status, String)> {
-        let delivery = self.delivery.as_ref().ok_or_else(not_started)?;
-        Ok(delivery.next())
     }
 
     fn decode<T: DeserializeOwned>(&self, input: &[u8]) -> Result<T, (Status, String)> {

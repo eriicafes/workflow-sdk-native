@@ -1,7 +1,7 @@
 // Package core runs the Workflow SDK native core's WebAssembly module on
 // wazero. A session is one delivery: the host starts it with a
-// DeliveryStart and answers what it asks for next, in the CBOR of the
-// protocol package. A call session is one client write a Store World makes:
+// DeliveryStart, carries out each Turn's actions and feeds their answers
+// back, in the CBOR of the protocol package. A call session is one client write a Store World makes:
 // the World starts it with a CallStart and answers the reads and the commit
 // it asks for.
 //
@@ -154,7 +154,7 @@ type Instance struct {
 	module api.Module
 	memory api.Memory
 	fns    struct {
-		version, new, start, send, command, stepCommand, free, alloc, dealloc api.Function
+		version, new, start, feed, command, stepCommand, free, alloc, dealloc api.Function
 		callNew, callStart, callSend, callFree                                api.Function
 	}
 	// input is a buffer in the module's memory that inputs are written to,
@@ -175,7 +175,7 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 		"wfn_protocol_version":      &instance.fns.version,
 		"wfn_delivery_new":          &instance.fns.new,
 		"wfn_delivery_start":        &instance.fns.start,
-		"wfn_delivery_send":         &instance.fns.send,
+		"wfn_delivery_feed":         &instance.fns.feed,
 		"wfn_delivery_command":      &instance.fns.command,
 		"wfn_delivery_step_command": &instance.fns.stepCommand,
 		"wfn_delivery_free":         &instance.fns.free,
@@ -203,7 +203,7 @@ func (i *Instance) ProtocolVersion(ctx context.Context) (uint32, error) {
 }
 
 // Start starts a delivery from an encoded DeliveryStart and returns the
-// encoded first Next. Free the session when the delivery is over.
+// encoded first Turn. Free the session when the delivery is over.
 func (i *Instance) Start(ctx context.Context, start []byte) (*Session, []byte, error) {
 	i.stack[0] = 0
 	if err := i.fns.new.CallWithStack(ctx, i.stack); err != nil {
@@ -281,13 +281,13 @@ type Session struct {
 	handle   uint32
 }
 
-// Send answers the machine with an encoded HostMessage and returns the
-// encoded Next.
-func (s *Session) Send(ctx context.Context, message []byte) ([]byte, error) {
-	return s.call(ctx, s.instance.fns.send, message)
+// Feed feeds the session an encoded Feed of answers and returns the
+// encoded next Turn.
+func (s *Session) Feed(ctx context.Context, feed []byte) ([]byte, error) {
+	return s.call(ctx, s.instance.fns.feed, feed)
 }
 
-// Command answers a Command the workflow sent while an Activate is
+// Command answers a Command the workflow sent while a Replay is
 // outstanding, and returns the encoded CommandReply.
 func (s *Session) Command(ctx context.Context, command []byte) ([]byte, error) {
 	return s.call(ctx, s.instance.fns.command, command)

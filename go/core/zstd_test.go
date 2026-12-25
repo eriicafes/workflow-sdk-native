@@ -65,7 +65,7 @@ func TestZstdDecompress(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !bytes.Equal(input, text) {
+		if !bytes.Equal(input, append([]byte("devl"), text...)) {
 			t.Fatalf("%s: the step's input is %.40q", name, input)
 		}
 	}
@@ -101,9 +101,9 @@ func stepResult(t *testing.T, ctx context.Context, instance *core.Instance, inpu
 	return data.Result
 }
 
-// completed is a step outcome that returns output.
+// completed is a step outcome that returns the devalue text output.
 func completed(output []byte) map[string]any {
-	return map[string]any{"type": "completed", "output": output}
+	return map[string]any{"type": "completed", "output": append([]byte("devl"), output...)}
 }
 
 // base64Text returns n bytes of devalue text: a string of base64 of

@@ -26,7 +26,7 @@ use crate::protocol::event::{Event, EventKind, LockAcquiredData, WaitCompletedDa
 use crate::protocol::ids::{HookId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{Activation, Job, WorkflowYield};
+use crate::protocol::worker::{Job, ReplayResult};
 use crate::seed::{RunSeed, run_created_at};
 
 impl OrchestratorDelivery {
@@ -66,7 +66,7 @@ impl OrchestratorDelivery {
         let EventKind::RunCreated(created) = &self.log.events[0].kind else {
             unreachable!("the log starts with run_created");
         };
-        let input = match envelope::open(&created.input.0, self.keys.as_ref()) {
+        let input = match envelope::open_value(&created.input.0, self.keys.as_ref()) {
             Ok(input) => EncodedValue::from(input),
             Err(error) => return retry(format!("run {}'s input: {error}", run.run_id.0)),
         };
@@ -106,7 +106,7 @@ impl OrchestratorDelivery {
         });
         self.unseen_events = false;
         self.state = State::Replaying;
-        Action::Activate(Activation { jobs })
+        Action::Replay(jobs)
     }
 
     /// Activates the workflow the SDK holds with the jobs it has not taken.
@@ -131,10 +131,10 @@ impl OrchestratorDelivery {
         self.state = State::Replaying;
         if jobs.is_empty() {
             return self
-                .on_yield(now, WorkflowYield::Blocked)
+                .on_replayed(now, ReplayResult::Suspended)
                 .unwrap_or_else(retry);
         }
-        Action::Activate(Activation { jobs })
+        Action::Replay(jobs)
     }
 
     /// Reports whether the workflow the pass holds is the one a replay from
@@ -246,30 +246,26 @@ impl OrchestratorDelivery {
         let id = event.correlation_id.as_str();
         // A payload the log left out reads as undefined.
         let open = |payload: Option<&Payload>, what: fn(&str) -> String| match payload {
-            Some(payload) => envelope::open(&payload.0, self.keys.as_ref())
+            Some(payload) => envelope::open_value(&payload.0, self.keys.as_ref())
                 .map(EncodedValue::from)
                 .map_err(|error| retry(format!("{}: {error}", what(id)))),
-            None => Ok(EncodedValue::from(&b"[-1]"[..])),
+            None => Ok(EncodedValue::from(&b"devl[-1]"[..])),
         };
         Ok(match &event.kind {
-            EventKind::StepCompleted(data) => Job::ResolveStep {
+            EventKind::StepCompleted(data) => Job::StepCompleted {
                 at: event.created_at,
-                step_id: StepId(event.correlation_id.clone()),
-                result: Ok(open(data.result.as_ref(), |id| {
-                    format!("step {id}'s result")
-                })?),
+                correlation_id: StepId(event.correlation_id.clone()),
+                output: open(data.result.as_ref(), |id| format!("step {id}'s result"))?,
             },
-            EventKind::StepFailed(data) => Job::ResolveStep {
+            EventKind::StepFailed(data) => Job::StepFailed {
                 at: event.created_at,
-                step_id: StepId(event.correlation_id.clone()),
-                result: Err(open(data.error.as_ref(), |id| {
-                    format!("step {id}'s result")
-                })?),
+                correlation_id: StepId(event.correlation_id.clone()),
+                error: open(data.error.as_ref(), |id| format!("step {id}'s result"))?,
             },
             EventKind::AttrSet(_) => attributes::attributes_job(event),
-            EventKind::WaitCompleted(_) => Job::FireWait {
+            EventKind::WaitCompleted(_) => Job::WaitCompleted {
                 at: event.created_at,
-                wait_id: WaitId(event.correlation_id.clone()),
+                correlation_id: WaitId(event.correlation_id.clone()),
             },
             EventKind::RateAcquired(_) => Job::RateAcquired {
                 at: event.created_at,

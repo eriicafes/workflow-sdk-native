@@ -553,13 +553,16 @@ impl Replay {
             if !to_check.is_empty() {
                 let ids: Vec<&str> = to_check.iter().map(|id| id.0.as_str()).collect();
                 let input = crate::devalue::to_string(&ids).expect("run IDs encode");
-                let command = Command::ScheduleStep {
-                    name: READ_FINISHED_RUNS.name.to_owned(),
+                let command = Command::Step {
+                    step_name: READ_FINISHED_RUNS.name.to_owned(),
                     input: encoded(input),
                     inline: InlinePolicy::Always,
                     input_error: None,
                 };
-                let Some(CommandReply::StepScheduled { step_id }) = self.command(command) else {
+                let Some(CommandReply::StepScheduled {
+                    correlation_id: step_id,
+                }) = self.command(command)
+                else {
                     self.children_release_all();
                     self.children_stop();
                     return;
@@ -586,8 +589,9 @@ impl Replay {
                 let index = self.children.borrow().safety_index;
                 let until =
                     Timestamp(self.now.get().0 + safety_check_delay(index).as_millis() as i64);
-                if let Some(CommandReply::WaitScheduled { wait_id }) =
-                    self.command(Command::Sleep { until })
+                if let Some(CommandReply::WaitScheduled {
+                    correlation_id: wait_id,
+                }) = self.command(Command::Sleep { until })
                 {
                     self.children.borrow_mut().safety = Some(wait_id);
                 }

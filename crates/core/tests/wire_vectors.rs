@@ -21,7 +21,7 @@ use workflow_native_core::protocol::rules::RulesCall;
 use workflow_native_core::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig};
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::worker::{
-    Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
+    Command, CommandReply, DeliveryStart, Feed, StepCommand, Turn,
 };
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
 use workflow_native_core::session::CallSession;
@@ -40,11 +40,11 @@ fn wire_vectors_are_current() {
         let vector = read(&path);
         wire.add::<DeliveryStart>(&vector["start"]);
         for entry in vector["script"].as_array().unwrap() {
-            if let Some(expect) = entry.get("expect") {
-                wire.add::<Next>(expect);
+            if let Some(turn) = entry.get("turn") {
+                wire.add::<Turn>(turn);
             }
-            if let Some(send) = entry.get("send") {
-                wire.add::<HostMessage>(send);
+            if let Some(feed) = entry.get("feed") {
+                wire.add::<Feed>(feed);
             }
             if let Some(command) = entry.get("command") {
                 wire.add::<Command>(command);

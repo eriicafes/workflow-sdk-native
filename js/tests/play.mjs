@@ -1,22 +1,23 @@
 // Plays a delivery vector of spec/vectors/delivery through an instance of
-// the package's module: each step's request has the expected type, and the
+// the package's module: each turn holds the expected actions, and the
 // delivery ends with the expected outcome. Throws on the first mismatch.
 // It uses nothing but the package, so every runtime's test runs it.
 import { decode, encode } from "@workflow/native";
 
 export function play(instance, vector) {
   const [session, first] = instance.start(encode(vector.start));
-  let next = decode(first);
+  let turn = decode(first);
   try {
     for (const [index, step] of vector.script.entries()) {
       const at = `${vector.name}: step ${index}`;
-      if (step.expect) {
-        expect(next.type, step.expect.type, at);
-        if (next.type === "done" && !equal(next.outcome, step.expect.outcome)) {
-          throw new Error(`${at}: outcome ${JSON.stringify(next.outcome)}, want ${JSON.stringify(step.expect.outcome)}`);
+      if (step.turn) {
+        if (step.feed) turn = decode(session.feed(encode(step.feed)));
+        expect(turn.actions.map((action) => action.type).join(), step.turn.actions.map((action) => action.type).join(), at);
+        const done = turn.actions.find((action) => action.type === "done");
+        const want = step.turn.actions.find((action) => action.type === "done");
+        if (done && !equal(done.outcome, want.outcome)) {
+          throw new Error(`${at}: outcome ${JSON.stringify(done.outcome)}, want ${JSON.stringify(want.outcome)}`);
         }
-      } else if (step.send) {
-        next = decode(session.send(encode(step.send)));
       } else if (step.stepCommand) {
         expect(decode(session.stepCommand(encode(step.stepCommand))).type, step.reply.type, at);
       } else {
@@ -35,17 +36,17 @@ export function completeStep(instance, vector, input, output) {
   const start = structuredClone(vector.start);
   start.message.stepInput.input = input;
   const [session, first] = instance.start(encode(start));
+  const started = (turn) => turn.actions.find((action) => action.type === "startStep");
   try {
-    let next = decode(first);
+    let turn = decode(first);
     for (const step of vector.script) {
-      if (next.type === "awaitSteps") break;
-      if (step.send) next = decode(session.send(encode(step.send)));
+      if (started(turn)) break;
+      if (step.feed) turn = decode(session.feed(encode(step.feed)));
     }
-    expect(next.type, "awaitSteps", vector.name);
-    const { stepId, input: stepInput } = next.start[0];
-    const completed = [{ stepId, outcome: { type: "completed", output } }];
-    next = decode(session.send(encode({ now: vector.start.now, input: { type: "stepsCompleted", completed } })));
-    return { stepInput, result: next.effects[0].call.input.event.data.result };
+    const { stepId, input: stepInput } = started(turn);
+    const stepDone = { type: "stepDone", stepId, outcome: { type: "completed", output } };
+    turn = decode(session.feed(encode({ now: vector.start.now, answers: [stepDone] })));
+    return { stepInput, result: turn.actions[0].call.input.event.data.result };
   } finally {
     session.free();
   }
@@ -56,7 +57,8 @@ export function completeStep(instance, vector, input, output) {
 // output. Returns the payload's compression prefix.
 export function roundTrip(instance, vectors) {
   const vector = vectors.find((vector) => vector.name.startsWith("a step completes on its first attempt"));
-  const output = new TextEncoder().encode(JSON.stringify(Array.from({ length: 400 }, (_, i) => `item ${i}`)));
+  const text = JSON.stringify(Array.from({ length: 400 }, (_, i) => `item ${i}`));
+  const output = new TextEncoder().encode(`devl${text}`);
   const { result } = completeStep(instance, vector, vector.start.message.stepInput.input, output);
   const { stepInput } = completeStep(instance, vector, result, output);
   if (!equal([...stepInput], [...output])) throw new Error("a compressed payload opens to another text");

@@ -85,7 +85,7 @@ export class Instance {
 
   /**
    * Starts a delivery from an encoded DeliveryStart; returns its session and
-   * the encoded first Next.
+   * the encoded first Turn.
    */
   start(bytes) {
     const handle = this.exports.wfn_delivery_new(0);
@@ -134,9 +134,9 @@ export class Session {
     this.handle = handle;
   }
 
-  /** Answers the machine with an encoded HostMessage; returns the encoded Next. */
-  send(bytes) {
-    return this.call(this.instance.exports.wfn_delivery_send, bytes);
+  /** Feeds the session an encoded Feed of answers; returns the encoded next Turn. */
+  feed(bytes) {
+    return this.call(this.instance.exports.wfn_delivery_feed, bytes);
   }
 
   /** Answers a Command the workflow sent; returns the encoded CommandReply. */

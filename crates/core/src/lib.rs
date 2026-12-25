@@ -8,8 +8,8 @@
 //! no I/O and calls no user code, so it runs the same natively, behind the C
 //! ABI and in WebAssembly.
 //!
-//! A host drives a [`delivery::Delivery`], which runs an [`orchestrator`]
-//! delivery or a [`step`] delivery. `spec/worker-protocol.md` describes what
+//! A host drives a [`session::Session`], which runs an [`orchestrator`]
+//! delivery or a [`step`] delivery in turns. `spec/worker-protocol.md` describes what
 //! the machine does.
 //!
 //! A World drives a [`rules::Rules`] machine for each `events.create` and
@@ -22,6 +22,7 @@ pub mod delivery;
 pub mod devalue;
 pub mod envelope;
 pub mod error;
+mod feed;
 mod lock_tick;
 pub mod orchestrator;
 pub mod rules;

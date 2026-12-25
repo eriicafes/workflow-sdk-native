@@ -9,9 +9,11 @@
 //! out-of-band.
 
 use crate::affinity::{self, Guard};
+use crate::delivery::StepCompletion;
 use crate::delivery::{
     Action, Appended, ROOT_RUN_ID_ATTRIBUTE, call_failed, delivery_prefix, delivery_workflow,
-    iso_8601, redeliver_after, retry, run_context, run_queue_input, wake_message, wrap_payload,
+    devalue_text, iso_8601, redeliver_after, retry, run_info, run_queue_input, wake_message,
+    wrap_payload,
 };
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
@@ -21,13 +23,13 @@ use crate::protocol::entities::Run;
 use crate::protocol::event::{
     Event, EventKind, NewEvent, RunFailedData, StepResultData, StepStartedData,
 };
-use crate::protocol::ids::{RunId, StepId};
+use crate::protocol::ids::StepId;
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{QueueInput, QueueOptions, RunDispatchContext, WorkflowInvokePayload};
 use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, RunInfo, StepCompletion, StepInvocation, StepOutcome,
+    DeliveryOutcome, DeliveryStart, RunInfo, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, WorldCall, WorldError, WorldResult,
@@ -365,7 +367,7 @@ impl StepDelivery {
             outcome,
         ) {
             AttemptResult::Completed(output) => {
-                let result = self.wrap(output.as_bytes());
+                let result = self.wrap(devalue_text(&output));
                 let run = self.run.as_ref().expect("the run was read");
                 let data = StepResultData {
                     step_name: self.step_name.clone(),
@@ -376,11 +378,11 @@ impl StepDelivery {
                 self.write_outcome(EventKind::StepCompleted(data), false, DeliveryOutcome::Ack)
             }
             AttemptResult::Failed(error) => {
-                let error = self.wrap(error.as_bytes());
+                let error = self.wrap(devalue_text(&error));
                 self.write_failure(attempt, error, true)
             }
             AttemptResult::Retrying { error, retry_at } => {
-                let error = self.wrap(error.as_bytes());
+                let error = self.wrap(devalue_text(&error));
                 let data = StepResultData {
                     step_name: self.step_name.clone(),
                     attempt,
@@ -649,15 +651,16 @@ impl StepDelivery {
                 attempt,
                 started_at,
                 input,
-                run,
+                mut run,
             } => {
-                let input = match envelope::open(&input.0, self.keys.as_ref()) {
+                run.encryption = self.keys.is_some();
+                let input = match envelope::open_value(&input.0, self.keys.as_ref()) {
                     Ok(text) => EncodedValue::from(text),
                     Err(error) => {
                         return retry(format!("step {}'s input: {error}", self.step_id.0));
                     }
                 };
-                if is_unserializable_step_input(&input.0) {
+                if is_unserializable_step_input(&input) {
                     let error = self.wrap(unserializable_arguments().to_devalue().as_bytes());
                     return self.write_failure(attempt, error, false);
                 }
@@ -730,14 +733,7 @@ impl StepDelivery {
     /// handler builds it: its start is the run's `startedAt`, else `now`.
     fn run_info(&self, now: Timestamp) -> RunInfo {
         let run = self.run.as_ref().expect("the run was read");
-        let context = run_context(run);
-        RunInfo {
-            run_id: run.run_id.clone(),
-            workflow_name: run.workflow_name.clone(),
-            deployment_id: run.deployment_id.clone(),
-            started_at: context.started_at.unwrap_or(now),
-            root_run_id: RunId(context.root_run_id),
-        }
+        run_info(&self.start, run, now, self.keys.is_some())
     }
 
     fn write_failure(&mut self, attempt: u32, error: Payload, after_step_body: bool) -> Action {
@@ -949,7 +945,7 @@ pub(crate) fn attempt_result(
             "Step \"{step_name}\" failed after {max_retries} {}: {message}",
             retries_word(max_retries)
         );
-        return AttemptResult::Failed(wrapped(message, &error).into());
+        return AttemptResult::Failed(wrapped(message, &error));
     }
     let retry_at = retry_after.unwrap_or(Timestamp(now.0 + DEFAULT_RETRY_DELAY));
     let retention = if max_retries > 0 {
@@ -964,7 +960,7 @@ pub(crate) fn attempt_result(
             "Step \"{step_name}\" could not be retried: its next attempt at {} is past the retention of its queue message: {message}",
             iso_8601(retry_at)
         );
-        return AttemptResult::Failed(wrapped(message, &error).into());
+        return AttemptResult::Failed(wrapped(message, &error));
     }
     AttemptResult::Retrying { error, retry_at }
 }
@@ -1013,8 +1009,8 @@ pub(crate) const UNSERIALIZABLE_STEP_INPUT: &str = r#"[{"args":1,"closureVars":3
 /// arguments that failed to serialize. A delivery that left the step's
 /// creation without its failure leaves it as the step's input, and the step
 /// then fails with a `SerializationError` rather than running.
-pub(crate) fn is_unserializable_step_input(input: &[u8]) -> bool {
-    Spliceable::parse(input)
+pub(crate) fn is_unserializable_step_input(input: &EncodedValue) -> bool {
+    Spliceable::parse(devalue_text(input))
         .is_ok_and(|value| value.has_true_key("__workflowUnserializableStepInput"))
 }
 
@@ -1028,17 +1024,17 @@ pub(crate) fn not_registered(step_name: &str) -> ErrorRecord {
     )
 }
 
-/// Returns the devalue text of a `FatalError` with `message` and the step's
-/// error as its cause.
-fn wrapped(message: String, error: &EncodedValue) -> Vec<u8> {
+/// Returns a `FatalError` with `message` and the step's error as its
+/// cause.
+fn wrapped(message: String, error: &EncodedValue) -> EncodedValue {
     let mut record = ErrorRecord::typed("FatalError", message);
-    if let Ok(cause) = Spliceable::parse(&error.0) {
+    if let Ok(cause) = Spliceable::parse(devalue_text(error)) {
         if let Some(stack) = cause.error_stack() {
             record = record.with_stack(stack);
         }
         record = record.with_encoded_cause(cause);
     }
-    record.to_devalue().into_bytes()
+    EncodedValue::from_devalue(record.to_devalue().as_bytes())
 }
 
 fn retries_word(retries: u32) -> &'static str {

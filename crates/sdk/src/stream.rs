@@ -48,7 +48,7 @@ pub async fn writer(name: &str) -> Result<StreamWriter, Error> {
     let writer = open_writer(
         step.world.clone(),
         run.run_id.clone(),
-        user_stream_name(&run.run_id, name),
+        run_stream_name(&run.stream_prefix, name),
         key,
     )
     .await?;
@@ -70,7 +70,7 @@ pub fn get_writable(namespace: &str) -> Result<WritableStream, Error> {
         .or_else(|| crate::step::scope().map(|step| step.invocation.run.clone()))
         .ok_or_else(|| Error::new("workflow::get_writable is called outside a run"))?;
     Ok(WritableStream {
-        name: user_stream_name(&run.run_id, namespace),
+        name: run_stream_name(&run.stream_prefix, namespace),
         run_id: Some(run.run_id.0),
         deployment_id: (!run.deployment_id.is_empty()).then_some(run.deployment_id),
         encryption_public_key: None,
@@ -81,11 +81,18 @@ pub fn get_writable(namespace: &str) -> Result<WritableStream, Error> {
 /// names it: the run's ID with `strm_` for `wrun_`, then `_user`, then `_`
 /// and the name in unpadded URL-safe base64 for a named stream.
 pub(crate) fn user_stream_name(run_id: &RunId, name: &str) -> String {
-    let stored = format!("{}_user", run_id.0.replacen("wrun_", "strm_", 1));
+    let prefix = format!("{}_user", run_id.0.replacen("wrun_", "strm_", 1));
+    run_stream_name(&prefix, name)
+}
+
+/// The stored name of user stream `name` of the run whose streams are
+/// named after `prefix`, as the core names it in the run's
+/// [`RunInfo`](workflow_native_core::protocol::worker::RunInfo).
+pub(crate) fn run_stream_name(prefix: &str, name: &str) -> String {
     if name.is_empty() {
-        stored
+        prefix.to_owned()
     } else {
-        format!("{stored}_{}", URL_SAFE_NO_PAD.encode(name))
+        format!("{prefix}_{}", URL_SAFE_NO_PAD.encode(name))
     }
 }
 

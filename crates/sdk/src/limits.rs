@@ -33,8 +33,13 @@ pub(crate) fn with_env(limits: &Limits) -> Limits {
 ///   still applies when it is lower.
 /// - `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`: the near-elapsed
 ///   threshold of waits, a nonnegative number of seconds.
+/// - `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS`: how often an orchestrator
+///   polls its run's log while it waits without the World's push, a
+///   nonnegative number of milliseconds; 0 turns the poll off.
+/// - `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS`: how often it polls while
+///   the push is up, a nonnegative number of milliseconds.
 ///
-/// The last two are read as the SDK's `envNumber` reads them: a value that
+/// The wait thresholds are read as the SDK's `envNumber` reads them: a value that
 /// isn't a finite number, or an integer where one is wanted, is ignored, and
 /// one below the minimum is clamped to it.
 ///
@@ -97,6 +102,12 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
                 0.0,
             )
         })
+    });
+    limits.orchestrator_poll_interval = limits
+        .orchestrator_poll_interval
+        .or_else(|| var("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS").and_then(|raw| millis(&raw)));
+    limits.orchestrator_feed_poll_interval = limits.orchestrator_feed_poll_interval.or_else(|| {
+        var("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS").and_then(|raw| millis(&raw))
     });
     limits
 }
@@ -176,8 +187,12 @@ mod tests {
                 ("WORKFLOW_MAX_EVENTS_OVERRIDE", "1000"),
                 ("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", "60"),
                 ("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", "7.5"),
+                ("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "0"),
+                ("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "30000"),
             ]),
         );
+        assert_eq!(limits.orchestrator_poll_interval, Some(Millis(0)));
+        assert_eq!(limits.orchestrator_feed_poll_interval, Some(Millis(30_000)));
         assert_eq!(limits.wait_continuation_max_delay, Some(Millis(60_000)));
         assert_eq!(limits.near_elapsed_wait_threshold, Some(Millis(7_500)));
         assert_eq!(limits.max_inline_steps, Some(5));
@@ -242,6 +257,7 @@ mod tests {
             ("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", "1.5"),
             ("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", "soon"),
             ("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", "inf"),
+            ("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "-1"),
         ] {
             let limits = with_vars(&Limits::default(), vars(&[(name, value)]));
             assert_eq!(limits, Limits::default(), "{name}={value:?}");

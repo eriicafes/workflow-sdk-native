@@ -3,11 +3,12 @@
 //! When an inline attempt returns, the orchestrator writes its outcome and
 //! replays, so the workflow takes the result and declares what it does next,
 //! which the orchestrator writes in turn: two writes for each step of a
-//! sequence. On a World whose batches stop at a refused outcome
-//! (`batchOutcomeBarrier`), the orchestrator instead hands a completed
-//! attempt's result to the workflow before its `step_completed` is written,
-//! and writes the outcome in the same batch as the declarations the
-//! workflow then makes: one write for each step.
+//! sequence. On a World whose batches stop at a refused outcome (one that
+//! declares `batchOutcomeBarrier`, and every Store World, whose writes the
+//! core decides), the orchestrator instead hands a completed attempt's
+//! result to the workflow before its `step_completed` is written, and writes
+//! the outcome in the same batch as the declarations the workflow then
+//! makes: one write for each step.
 //!
 //! The workflow runs ahead only on what no other writer can change, and
 //! nothing it does becomes visible before the outcome commits:
@@ -37,7 +38,7 @@ use super::inline::log_steps;
 use super::{
     BATCH_EVENT_ALLOWANCE, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, OrchestratorDelivery, payload_size,
 };
-use crate::delivery::{Action, Appended, retry};
+use crate::delivery::{Action, Appended, devalue_text, retry};
 use crate::protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use crate::protocol::ids::EventId;
 use crate::protocol::time::Timestamp;
@@ -65,11 +66,13 @@ pub(super) enum Carried {
 impl OrchestratorDelivery {
     /// Reports whether the workflow may take the results of the attempts
     /// that returned before their outcomes are written: each completed, the
-    /// World stops a batch at a refused outcome, the workflow the SDK holds
-    /// is in step with the log, and the boundary is inert.
+    /// World, or the core on a Store World, stops a batch at a refused
+    /// outcome, the workflow the SDK holds is in step with the log, and the
+    /// boundary is inert.
     pub(super) fn runs_ahead(&self, now: Timestamp) -> bool {
         let start = &self.start;
-        if !start.capabilities.batch_outcome_barrier
+        let barrier = start.capabilities.batch_outcome_barrier || start.store.is_some();
+        if !barrier
             || !self.create_batch
             || self.outcomes.is_empty()
             || !self.ahead.is_empty()
@@ -99,7 +102,7 @@ impl OrchestratorDelivery {
             let StepOutcome::Completed { output } = outcome else {
                 unreachable!("a delivery runs ahead of completed attempts only");
             };
-            let result = self.wrap(output.as_bytes());
+            let result = self.wrap(devalue_text(&output));
             let kind = EventKind::StepCompleted(StepResultData {
                 step_name: run.name.clone(),
                 workflow_name: self.run().workflow_name.clone(),

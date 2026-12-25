@@ -16,7 +16,9 @@ use super::{
     State, USER_ERROR, event_type_name, fatal_validation, run_ended, superseded,
     validation_failure,
 };
-use crate::delivery::{Action, Appended, call_failed, delivery_prefix, retry, run_queue_input};
+use crate::delivery::{
+    Action, Appended, call_failed, delivery_prefix, devalue_text, retry, run_queue_input,
+};
 use crate::protocol::entities::HookForceClaim;
 use crate::protocol::event::{
     EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
@@ -172,7 +174,9 @@ impl OrchestratorDelivery {
             });
             return Ok(CommandReply::HookCreated { hook_id: id, token });
         }
-        let metadata = options.metadata.map(|metadata| self.wrap(&metadata.0));
+        let metadata = options
+            .metadata
+            .map(|metadata| self.wrap(devalue_text(&metadata)));
         let pass = self
             .pass
             .as_mut()

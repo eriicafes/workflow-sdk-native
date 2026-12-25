@@ -77,8 +77,8 @@ pub(crate) async fn schedule<T: Serialize + ?Sized>(
     name: &str,
     input: &T,
 ) -> Result<String, Error> {
-    let command = Command::ScheduleStep {
-        name: name.to_owned(),
+    let command = Command::Step {
+        step_name: name.to_owned(),
         input: encoded(crate::devalue::to_string(input)?),
         inline: InlinePolicy::Always,
         input_error: None,
@@ -88,7 +88,9 @@ pub(crate) async fn schedule<T: Serialize + ?Sized>(
             return Some(Err(lost));
         }
         match replay.command(command) {
-            Some(CommandReply::StepScheduled { step_id }) => Some(Ok(step_id)),
+            Some(CommandReply::StepScheduled {
+                correlation_id: step_id,
+            }) => Some(Ok(step_id)),
             _ => None,
         }
     })

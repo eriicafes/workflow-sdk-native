@@ -16,8 +16,8 @@ func BenchmarkCodec(b *testing.B) {
 		make            func() any
 	}{
 		{"DeliveryStart", "delivery-start", "", func() any { return new(DeliveryStart) }},
-		{"NextEffects", "next", "effects", func() any { return new(Next) }},
-		{"HostMessage", "host-message", "", func() any { return new(HostMessage) }},
+		{"Turn", "turn", "", func() any { return new(Turn) }},
+		{"Feed", "feed", "", func() any { return new(Feed) }},
 		{"CallStart", "call-start", "", func() any { return new(CallStart) }},
 		{"CallRead", "call-next", "read", func() any { return new(CallNext) }},
 		{"CallCommit", "call-next", "commit", func() any { return new(CallNext) }},

@@ -6,11 +6,11 @@
     "DeliveryStart": {
       "$ref": "#/$defs/DeliveryStart"
     },
-    "Next": {
-      "$ref": "#/$defs/Next"
+    "Turn": {
+      "$ref": "#/$defs/Turn"
     },
-    "HostMessage": {
-      "$ref": "#/$defs/HostMessage"
+    "Feed": {
+      "$ref": "#/$defs/Feed"
     },
     "Command": {
       "$ref": "#/$defs/Command"
@@ -21,8 +21,8 @@
     "CommandReply": {
       "$ref": "#/$defs/CommandReply"
     },
-    "WorkflowYield": {
-      "$ref": "#/$defs/WorkflowYield"
+    "ReplayResult": {
+      "$ref": "#/$defs/ReplayResult"
     },
     "WorldCall": {
       "$ref": "#/$defs/WorldCall"
@@ -59,21 +59,197 @@
     }
   },
   "$defs": {
-    "Activation": {
-      "type": "object",
-      "properties": {
-        "jobs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Job"
+    "Action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "worldCall"
+            },
+            "id": {
+              "$ref": "#/$defs/ActionId",
+              "description": "Identifies the call in its answer."
+            },
+            "call": {
+              "$ref": "#/$defs/WorldCall",
+              "description": "The call."
+            }
           },
-          "description": "The jobs, in event-log order. The SDK applies each in turn and lets\nthe workflow code it unblocks run before applying the next, so\nconcurrent awaits resolve in the order the log recorded them."
+          "required": [
+            "type",
+            "id",
+            "call"
+          ],
+          "description": "A World call to make, answered with [`Answer::WorldResult`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "read"
+            },
+            "reads": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RulesRead"
+              },
+              "description": "The reads."
+            }
+          },
+          "required": [
+            "type",
+            "reads"
+          ],
+          "description": "Records to read on the Store, in the transaction of the write the\ncore decides, which the first read of it opens. The host answers\nwith [`Answer::Store`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "commit"
+            },
+            "commit": {
+              "$ref": "#/$defs/StoreCommit",
+              "description": "The commit."
+            }
+          },
+          "required": [
+            "type",
+            "commit"
+          ],
+          "description": "A write to commit on the Store, closing its transaction. The host\nanswers with [`Answer::Store`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "replay"
+            },
+            "jobs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Job"
+              },
+              "description": "The jobs, in event-log order. The SDK applies each in turn and\nlets the workflow code it unblocks run before applying the\nnext, so concurrent awaits resolve in the order the log recorded\nthem."
+            }
+          },
+          "required": [
+            "type",
+            "jobs"
+          ],
+          "description": "Workflow code to run: jobs to apply, in order, before running the\nworkflow until it can make no more progress. The host answers with\n[`Answer::Replayed`], and keeps the workflow for the delivery's next\nreplay.\n\nThe SDK holds one workflow per delivery between replays, parked\nwhere it last suspended. A replay whose first job is\n[`Job::StartWorkflow`] replays the run from its start: the SDK\ndiscards the workflow it holds and calls the workflow function\nagain. Every other replay holds only the jobs that came since the\nlast one, which the SDK applies to the workflow it holds."
+        },
+        {
+          "$ref": "#/$defs/StepInvocation",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "startStep"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "A step function to start, alongside the steps already running. The\nhost answers [`Answer::StepDone`] once it returns; its code sends its\ncommands with [`StepCommand`] while it runs."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "timer"
+            },
+            "id": {
+              "$ref": "#/$defs/ActionId",
+              "description": "Identifies the timer in its answer."
+            },
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "When it fires."
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "at"
+          ],
+          "description": "A timer to arm, answered with [`Answer::Fired`] at `at`. A timer the\ncore no longer needs may still fire; the core ignores it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "watch"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "afterSlot": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The slot after which the push starts."
+            }
+          },
+          "required": [
+            "type",
+            "runId",
+            "afterSlot"
+          ],
+          "description": "Subscribe to the World's live push of the run's events after\n`after_slot` (`events.subscribe`), for the rest of the delivery. The\nhost feeds the events it pushes, as they come, with\n[`Answer::Events`], and the push's state with [`Answer::Watched`].\nA host without a push ignores it: the core polls the run's log\nitself."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "done"
+            },
+            "outcome": {
+              "$ref": "#/$defs/DeliveryOutcome",
+              "description": "What to do with the message."
+            },
+            "notifyParent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ParentNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The resume the host makes before it acknowledges, when this\ndelivery ended a run another workflow started."
+            },
+            "refusal": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Why the delivery discarded its message without running it, which\nthe host logs as an error."
+            }
+          },
+          "required": [
+            "type",
+            "outcome"
+          ],
+          "description": "The delivery is over."
         }
-      },
-      "required": [
-        "jobs"
       ],
-      "description": "Workflow code for the SDK to run: jobs to apply, in order, before running\nthe workflow until it can make no more progress.\n\nThe SDK holds one workflow per delivery between activations, parked where\nit last yielded. An activation whose first job is [`Job::StartWorkflow`]\nreplays the run from its start: the SDK discards the workflow it holds\nand calls the workflow function again. Every other activation holds only\nthe jobs that came since the last one, which the SDK applies to the\nworkflow it holds."
+      "description": "One thing the core asks the host to do."
+    },
+    "ActionId": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "description": "The identifier of a World call or a timer within one delivery."
     },
     "Active": {
       "type": "object",
@@ -1197,6 +1373,150 @@
       ],
       "description": "The arguments of `analytics.waits.list`."
     },
+    "Answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "worldResult"
+            },
+            "id": {
+              "$ref": "#/$defs/ActionId",
+              "description": "The call."
+            },
+            "result": {
+              "$ref": "#/$defs/Result_WorldResult_or_WorldError",
+              "description": "Its result."
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "result"
+          ],
+          "description": "The result of an [`Action::WorldCall`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "store"
+            },
+            "answer": {
+              "$ref": "#/$defs/StoreAnswer",
+              "description": "The answer."
+            }
+          },
+          "required": [
+            "type",
+            "answer"
+          ],
+          "description": "The Store's answer to [`Action::Read`] or [`Action::Commit`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "replayed"
+            },
+            "result": {
+              "$ref": "#/$defs/ReplayResult",
+              "description": "Where it stopped."
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "description": "Where the workflow stopped after an [`Action::Replay`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stepDone"
+            },
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            },
+            "outcome": {
+              "$ref": "#/$defs/StepOutcome",
+              "description": "How the attempt ended."
+            }
+          },
+          "required": [
+            "type",
+            "stepId",
+            "outcome"
+          ],
+          "description": "A step started with [`Action::StartStep`] returned."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "fired"
+            },
+            "id": {
+              "$ref": "#/$defs/ActionId",
+              "description": "The timer."
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "description": "The timer of an [`Action::Timer`] fired."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "events"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Event"
+              },
+              "description": "The events."
+            }
+          },
+          "required": [
+            "type",
+            "events"
+          ],
+          "description": "Events the World's push brought after an [`Action::Watch`], as it\nbrought them: the core keeps those it doesn't know."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "watched"
+            },
+            "live": {
+              "type": "boolean",
+              "description": "Whether the push is up."
+            }
+          },
+          "required": [
+            "type",
+            "live"
+          ],
+          "description": "The state of the World's push after an [`Action::Watch`]: `true`\nonce it is subscribed, `false` when it fails or ends."
+        }
+      ],
+      "description": "The host's answer to an [`Action`], or something that came of one."
+    },
     "AttrSetData": {
       "type": "object",
       "properties": {
@@ -2206,9 +2526,9 @@
           "properties": {
             "type": {
               "type": "string",
-              "const": "scheduleStep"
+              "const": "step"
             },
-            "name": {
+            "stepName": {
               "type": "string",
               "description": "The step's registered name."
             },
@@ -2230,15 +2550,15 @@
                   "type": "null"
                 }
               ],
-              "description": "The `SerializationError` the step's arguments failed to\nserialize with, as devalue text. The core then records the step\nas failed with it, as the SDK does, and doesn't read `input`."
+              "description": "The `SerializationError` the step's arguments failed to\nserialize with. The core then records the step as failed with\nit, as the SDK does, and doesn't read `input`."
             }
           },
           "required": [
             "type",
-            "name",
+            "stepName",
             "input"
           ],
-          "description": "Declare a step call."
+          "description": "Declare a step call, as the Workflow SDK's `useStep` does."
         },
         {
           "type": "object",
@@ -2528,16 +2848,16 @@
               "type": "string",
               "const": "stepScheduled"
             },
-            "stepId": {
+            "correlationId": {
               "$ref": "#/$defs/StepId",
               "description": "The step."
             }
           },
           "required": [
             "type",
-            "stepId"
+            "correlationId"
           ],
-          "description": "The step's ID, which its [`Job::ResolveStep`] names."
+          "description": "The step's correlation ID, which its [`Job::StepCompleted`] or\n[`Job::StepFailed`] names."
         },
         {
           "type": "object",
@@ -2546,16 +2866,16 @@
               "type": "string",
               "const": "waitScheduled"
             },
-            "waitId": {
+            "correlationId": {
               "$ref": "#/$defs/WaitId",
               "description": "The wait."
             }
           },
           "required": [
             "type",
-            "waitId"
+            "correlationId"
           ],
-          "description": "The wait's ID, which its [`Job::FireWait`] names."
+          "description": "The wait's correlation ID, which its [`Job::WaitCompleted`] names."
         },
         {
           "type": "object",
@@ -2739,7 +3059,7 @@
             "type",
             "reason"
           ],
-          "description": "The command does not match what the run's log recorded at this point,\nso workflow code is not deterministic or changed under a running run.\nThe SDK stops running workflow code and yields; the machine replays\nagain from a fresh read of the log."
+          "description": "The command does not match what the run's log recorded at this point,\nso workflow code is not deterministic or changed under a running run.\nThe SDK stops running workflow code and answers\n[`ReplayResult::Stopped`]; the core replays again from a fresh read\nof the log."
         }
       ],
       "description": "The machine's answer to a [`Command`]."
@@ -2995,6 +3315,10 @@
           "type": "string",
           "description": "The environment the host's World writes in, such as Vercel's\n`production` or `preview`; empty when the World has no environments.\nA run's first message from a client in another environment is\nacknowledged without running it, so the run isn't created twice."
         },
+        "baseUrl": {
+          "type": "string",
+          "description": "The app's absolute public URL, its origin and any base path, which\nthe run's [`RunInfo::url`] is made from; empty when the host has\nnone."
+        },
         "capabilities": {
           "$ref": "#/$defs/Capabilities",
           "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it. The core reads it as the SDK does,\ntolerantly: an unknown key is ignored and a malformed one reads as\nunsupported.",
@@ -3028,7 +3352,7 @@
               "type": "null"
             }
           ],
-          "description": "When the World is a Store World: how it is configured. The core then\ndecides the delivery's writes (`events.create`, `events.createBatch`,\n`locks.tick`) itself, asking the host to read and commit them on the\nStore with [`Next::Read`] and [`Next::Commit`], instead of making\nthem as World calls."
+          "description": "When the World is a Store World: how it is configured. The core then\ndecides the delivery's writes (`events.create`, `events.createBatch`,\n`locks.tick`) itself, asking the host to read and commit them on the\nStore with [`Action::Read`] and [`Action::Commit`], instead of making\nthem as World calls."
         },
         "registry": {
           "$ref": "#/$defs/Registry",
@@ -3048,49 +3372,7 @@
         "entropy",
         "registry"
       ],
-      "description": "Starts the machine for one delivery."
-    },
-    "Effect": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/EffectId",
-          "description": "Identifies the call in its answer."
-        },
-        "call": {
-          "$ref": "#/$defs/WorldCall",
-          "description": "The call."
-        }
-      },
-      "required": [
-        "id",
-        "call"
-      ],
-      "description": "One World call the machine asks for."
-    },
-    "EffectCompletion": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/EffectId",
-          "description": "The effect."
-        },
-        "result": {
-          "$ref": "#/$defs/Result_WorldResult_or_WorldError",
-          "description": "Its result."
-        }
-      },
-      "required": [
-        "id",
-        "result"
-      ],
-      "description": "The result of one effect."
-    },
-    "EffectId": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 0,
-      "description": "Identifies an effect within one delivery."
+      "description": "The start of one delivery's session."
     },
     "EncodedValue": {
       "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
@@ -4249,6 +4531,27 @@
       },
       "description": "The optional World members that are not capabilities. Each is off when\nunset."
     },
+    "Feed": {
+      "type": "object",
+      "properties": {
+        "now": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "The host's current time."
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Answer"
+          },
+          "description": "The answers, in any order; at least one."
+        }
+      },
+      "required": [
+        "now",
+        "answers"
+      ],
+      "description": "What the host feeds the session: the answers to its actions that are\nready."
+    },
     "HealthCheckPayload": {
       "type": "object",
       "properties": {
@@ -4724,124 +5027,6 @@
       },
       "description": "The arguments of `hooks.list`."
     },
-    "HostInput": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "effectsCompleted"
-            },
-            "completed": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/EffectCompletion"
-              },
-              "description": "The effects that finished since the last answer."
-            }
-          },
-          "required": [
-            "type",
-            "completed"
-          ],
-          "description": "The results of effects, at least one."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "yield"
-            },
-            "result": {
-              "$ref": "#/$defs/WorkflowYield",
-              "description": "Where it stopped."
-            }
-          },
-          "required": [
-            "type",
-            "result"
-          ],
-          "description": "The workflow ran as far as it could."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "stepsCompleted"
-            },
-            "completed": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/StepCompletion"
-              },
-              "description": "The steps that returned since the last answer, at least one."
-            }
-          },
-          "required": [
-            "type",
-            "completed"
-          ],
-          "description": "Step functions returned."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "store"
-            },
-            "answer": {
-              "$ref": "#/$defs/StoreAnswer",
-              "description": "The answer."
-            }
-          },
-          "required": [
-            "type",
-            "answer"
-          ],
-          "description": "The Store's answer to [`Next::Read`] or [`Next::Commit`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "woke"
-            },
-            "logGrew": {
-              "type": "boolean",
-              "description": "The host woke the machine early because another writer appended\nto the run's log, which the machine then reads again."
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "The wait is over."
-        }
-      ],
-      "description": "The host's answer to [`Next`]."
-    },
-    "HostMessage": {
-      "type": "object",
-      "properties": {
-        "now": {
-          "$ref": "#/$defs/Timestamp",
-          "description": "The host's current time."
-        },
-        "input": {
-          "$ref": "#/$defs/HostInput",
-          "description": "The message."
-        }
-      },
-      "required": [
-        "now",
-        "input"
-      ],
-      "description": "A message from the host to the machine."
-    },
     "InlinePolicy": {
       "oneOf": [
         {
@@ -4890,48 +5075,76 @@
             "input",
             "run"
           ],
-          "description": "Discard the workflow the SDK holds for this delivery, if any, and\ncall the workflow function from its start: the replay of the run\nfrom its log. The first activation of a delivery starts with it, and\nso does an activation after the core found the workflow it holds\nout of step with the log; no other job is ever first."
+          "description": "Discard the workflow the SDK holds for this delivery, if any, and\ncall the workflow function from its start: the replay of the run\nfrom its log. The first replay of a delivery starts with it, and\nso does a replay after the core found the workflow it holds out of\nstep with the log; no other job is ever first."
         },
         {
           "type": "object",
           "properties": {
             "type": {
               "type": "string",
-              "const": "resolveStep"
+              "const": "stepCompleted"
             },
             "at": {
               "$ref": "#/$defs/Timestamp",
               "description": "The replay clock."
             },
-            "stepId": {
+            "correlationId": {
               "$ref": "#/$defs/StepId",
               "description": "The step."
             },
-            "result": {
-              "$ref": "#/$defs/Result_EncodedValue_or_EncodedValue",
-              "description": "Its return value, or its error."
+            "output": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "Its return value."
             }
           },
           "required": [
             "type",
             "at",
-            "stepId",
-            "result"
+            "correlationId",
+            "output"
           ],
-          "description": "A step finished."
+          "description": "A step returned: its `step_completed`."
         },
         {
           "type": "object",
           "properties": {
             "type": {
               "type": "string",
-              "const": "fireWait"
+              "const": "stepFailed"
             },
             "at": {
               "$ref": "#/$defs/Timestamp",
               "description": "The replay clock."
             },
-            "waitId": {
+            "correlationId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            },
+            "error": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "Its error."
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "correlationId",
+            "error"
+          ],
+          "description": "A step failed for good: its `step_failed`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "waitCompleted"
+            },
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "correlationId": {
               "$ref": "#/$defs/WaitId",
               "description": "The wait."
             }
@@ -4939,9 +5152,9 @@
           "required": [
             "type",
             "at",
-            "waitId"
+            "correlationId"
           ],
-          "description": "A wait is due."
+          "description": "A wait is due: its `wait_completed`."
         },
         {
           "type": "object",
@@ -5289,15 +5502,6 @@
           ],
           "description": "How long before the end of `max_inline_steps_duration` an\norchestrator stops starting steps inline, so the steps it started can\nfinish within it."
         },
-        "runAheadDepth": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0,
-          "description": "How many inline results an orchestrator hands to the workflow ahead of\ntheir writes."
-        },
         "replayTimeout": {
           "anyOf": [
             {
@@ -5345,7 +5549,7 @@
               "type": "null"
             }
           ],
-          "description": "How far ahead a rate limit call's slot may be for an orchestrator to\nwait for it in the delivery with [`Next::Wait`] instead of ending and\nleaving it to the call's timer: 5 seconds by default, as the Workflow\nSDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
+          "description": "How far ahead a rate limit call's slot may be for an orchestrator to\nwait for it in the delivery with an [`Action::Timer`] instead of ending and\nleaving it to the call's timer: 5 seconds by default, as the Workflow\nSDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
         },
         "waitContinuationMaxDelay": {
           "anyOf": [
@@ -5368,6 +5572,28 @@
             }
           ],
           "description": "How close to due an open wait is, at most, for a delivery that may\nhold a coalesced timer to arm it whatever its chain, below the 5\nseconds it always is, as the Workflow SDK's\n`WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds\nwhen unset."
+        },
+        "orchestratorPollInterval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How often an orchestrator that waits in its delivery polls its run's\nlog for other writers' events while no live push covers the run, as\nthe Workflow SDK's `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` sets it:\n2 seconds when unset. `0` turns the poll off."
+        },
+        "orchestratorFeedPollInterval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How often it polls while the World's live push covers the run, as\n`WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` sets it: 10 seconds\nwhen unset, and never less than `orchestrator_poll_interval`."
         }
       },
       "description": "Execution limits."
@@ -6496,171 +6722,6 @@
       ],
       "x-flatten": ""
     },
-    "Next": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "effects"
-            },
-            "effects": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Effect"
-              },
-              "description": "The calls."
-            }
-          },
-          "required": [
-            "type",
-            "effects"
-          ],
-          "description": "World calls to make. They are independent: the host may make them\nconcurrently, and answers them with [`HostInput::EffectsCompleted`],\nall at once or as they finish. Until all are answered, the machine\nlists those not yet answered."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "read"
-            },
-            "reads": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/RulesRead"
-              },
-              "description": "The reads."
-            }
-          },
-          "required": [
-            "type",
-            "reads"
-          ],
-          "description": "Records to read on the Store, in the transaction of the write the\ncore decides, which the first read of it opens. The host answers\nwith [`HostInput::Store`]."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "commit"
-            },
-            "commit": {
-              "$ref": "#/$defs/StoreCommit",
-              "description": "The commit."
-            }
-          },
-          "required": [
-            "type",
-            "commit"
-          ],
-          "description": "A write to commit on the Store, closing its transaction. The host\nanswers with [`HostInput::Store`]."
-        },
-        {
-          "$ref": "#/$defs/Activation",
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "activate"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "Workflow code to run. The host answers with [`HostInput::Yield`],\nand keeps the workflow for the delivery's next activation."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "awaitSteps"
-            },
-            "start": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/StepInvocation"
-              },
-              "description": "The steps to start."
-            },
-            "until": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Timestamp"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "When the machine goes on without a step returning, if ever."
-            }
-          },
-          "required": [
-            "type",
-            "start"
-          ],
-          "description": "Step functions to run. The host starts each step in `start`\nalongside the steps it already runs for the machine, then waits until\nat least one of them returns, and answers with\n[`HostInput::StepsCompleted`] holding every step that returned. It\nanswers [`HostInput::Woke`] instead when `until` passes first, or\nsooner when it learns the run's log grew; the steps run on, and a\nstep that returns meanwhile is held for the next `AwaitSteps`. Step\ncode sends its commands with [`StepCommand`] while it runs."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "wait"
-            },
-            "until": {
-              "$ref": "#/$defs/Timestamp",
-              "description": "When the machine goes on."
-            }
-          },
-          "required": [
-            "type",
-            "until"
-          ],
-          "description": "Nothing to do before `until`. The host waits, then answers with\n[`HostInput::Woke`]; it may answer sooner when it learns the run's\nlog grew."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "done"
-            },
-            "outcome": {
-              "$ref": "#/$defs/DeliveryOutcome",
-              "description": "What to do with the message."
-            },
-            "notifyParent": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ParentNotice"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The resume the host makes before it acknowledges, when this\ndelivery ended a run another workflow started."
-            },
-            "refusal": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "Why the delivery discarded its message without running it, which\nthe host logs as an error."
-            }
-          },
-          "required": [
-            "type",
-            "outcome"
-          ],
-          "description": "The delivery is over."
-        }
-      ],
-      "description": "What the machine needs next."
-    },
     "PageInfo": {
       "type": "object",
       "properties": {
@@ -7219,6 +7280,73 @@
       ],
       "description": "The recovery deliveries queued after a message's replay diverged."
     },
+    "ReplayResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "suspended"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "It suspended, waiting on jobs it has not received. The SDK keeps it,\nparked, for the delivery's next replay."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "completed"
+            },
+            "output": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The return value."
+            }
+          },
+          "required": [
+            "type",
+            "output"
+          ],
+          "description": "It returned."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The error."
+            }
+          },
+          "required": [
+            "type",
+            "error"
+          ],
+          "description": "It threw or returned an error, which fails the run."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stopped"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The SDK stopped after a [`CommandReply::Diverged`]."
+        }
+      ],
+      "description": "Where the workflow stopped after a replay."
+    },
     "ResolveData": {
       "oneOf": [
         {
@@ -7233,34 +7361,6 @@
         }
       ],
       "description": "The payloads a read returns."
-    },
-    "Result_EncodedValue_or_EncodedValue": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "ok": {
-              "$ref": "#/$defs/EncodedValue"
-            }
-          },
-          "required": [
-            "ok"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "err": {
-              "$ref": "#/$defs/EncodedValue"
-            }
-          },
-          "required": [
-            "err"
-          ],
-          "additionalProperties": false
-        }
-      ]
     },
     "Result_EventResult_or_WorldError": {
       "oneOf": [
@@ -9122,6 +9222,21 @@
         "rootRunId": {
           "$ref": "#/$defs/RunId",
           "description": "The first run of the run's lineage, which step code reads."
+        },
+        "url": {
+          "type": "string",
+          "description": "The app's URL, as workflow and step code read it in the Workflow\nSDK's `workflowMetadata.url`: the host's\n[`DeliveryStart::base_url`] without its query, fragment and\ntrailing slashes.",
+          "default": ""
+        },
+        "encryption": {
+          "type": "boolean",
+          "description": "Whether the run's payloads are encrypted: it has a key. Workflow\nand step code read it as `workflowMetadata.features.encryption`.",
+          "default": false
+        },
+        "streamPrefix": {
+          "type": "string",
+          "description": "The prefix of the names of the run's user streams,\n`strm_<ULID>_user`: a stream with a namespace is named the prefix,\n`_`, then the namespace in base64url without padding.",
+          "default": ""
         }
       },
       "required": [
@@ -9706,24 +9821,6 @@
         "command"
       ],
       "description": "A command step code sends while its step runs, naming the step."
-    },
-    "StepCompletion": {
-      "type": "object",
-      "properties": {
-        "stepId": {
-          "$ref": "#/$defs/StepId",
-          "description": "The step."
-        },
-        "outcome": {
-          "$ref": "#/$defs/StepOutcome",
-          "description": "How the attempt ended."
-        }
-      },
-      "required": [
-        "stepId",
-        "outcome"
-      ],
-      "description": "A step attempt that returned."
     },
     "StepCreatedData": {
       "type": "object",
@@ -10502,6 +10599,22 @@
       ],
       "description": "The hook holding a token."
     },
+    "Turn": {
+      "type": "object",
+      "properties": {
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "description": "The actions, independent of each other. A turn holds at least one\nunless the session waits on answers to actions of earlier turns."
+        }
+      },
+      "required": [
+        "actions"
+      ],
+      "description": "What the host does next: the actions of a session's start or of a\n[`Feed`]."
+    },
     "UnixMillis": {
       "description": "A time in Unix milliseconds, an integer in every format.",
       "type": "integer",
@@ -10866,73 +10979,6 @@
         "runId"
       ],
       "description": "A run's orchestrator or step message."
-    },
-    "WorkflowYield": {
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "blocked"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "It waits on jobs it has not received. The SDK keeps it, parked, for\nthe delivery's next activation."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "completed"
-            },
-            "output": {
-              "$ref": "#/$defs/EncodedValue",
-              "description": "The return value."
-            }
-          },
-          "required": [
-            "type",
-            "output"
-          ],
-          "description": "It returned."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "failed"
-            },
-            "error": {
-              "$ref": "#/$defs/EncodedValue",
-              "description": "The error."
-            }
-          },
-          "required": [
-            "type",
-            "error"
-          ],
-          "description": "It threw or returned an error, which fails the run."
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "stopped"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "description": "The SDK stopped after a [`CommandReply::Diverged`]."
-        }
-      ],
-      "description": "Where the workflow stopped."
     },
     "WorldCall": {
       "oneOf": [

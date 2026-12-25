@@ -80,8 +80,6 @@ pub(crate) struct StepScope {
     pub(crate) delivery: Arc<Mutex<Delivery>>,
     /// The stream writers the attempt opened, closed when it returns.
     pub(crate) writers: Mutex<Vec<crate::stream::StreamWriter>>,
-    /// Whether the run's data is encrypted.
-    pub(crate) encrypted: bool,
     /// The writes the attempt's aborts make, finished before its outcome.
     pub(crate) pending: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// The readers of the streams its abort signals follow, stopped when it
@@ -110,7 +108,6 @@ pub(crate) async fn run(
     invocation: StepInvocation,
     world: Arc<dyn World>,
     delivery: Arc<Mutex<Delivery>>,
-    encrypted: bool,
 ) -> StepOutcome {
     let input = text(&invocation.input);
     let scope = Arc::new(StepScope {
@@ -118,7 +115,6 @@ pub(crate) async fn run(
         world,
         delivery,
         writers: Mutex::default(),
-        encrypted,
         pending: Mutex::default(),
         readers: Mutex::default(),
     });

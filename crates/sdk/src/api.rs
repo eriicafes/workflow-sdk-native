@@ -91,7 +91,9 @@ pub fn sleep_until(deadline: SystemTime) -> Sleep {
         }
         let until = timestamp(deadline);
         match replay.command(Command::Sleep { until }) {
-            Some(CommandReply::WaitScheduled { wait_id }) => Some(wait_id),
+            Some(CommandReply::WaitScheduled {
+                correlation_id: wait_id,
+            }) => Some(wait_id),
             _ => None,
         }
     }) else {
@@ -143,7 +145,8 @@ pub struct WorkflowMetadata {
     /// The first run of the run's lineage.
     pub root_run_id: String,
     /// The app's base URL, which the World's webhook URLs are made under:
-    /// the World's [`base_url`](crate::worlds::World::base_url).
+    /// the World's [`base_url`](crate::worlds::World::base_url), as the
+    /// core names it in the run's [`RunInfo`](workflow_native_core::protocol::worker::RunInfo).
     pub url: String,
     /// The capabilities active for the run.
     pub features: WorkflowFeatures,
@@ -160,33 +163,23 @@ pub struct WorkflowFeatures {
 /// Returns the run's metadata in workflow and step code, as the Workflow
 /// SDK's `getWorkflowMetadata()` does, and `None` elsewhere.
 pub fn get_workflow_metadata() -> Option<WorkflowMetadata> {
-    if let Some(metadata) =
-        with_replay(|replay| run_metadata(&replay.run, &*replay.world, replay.encrypted()))
-    {
+    if let Some(metadata) = with_replay(|replay| run_metadata(&replay.run)) {
         return Some(metadata);
     }
     let step = crate::step::scope()?;
-    Some(run_metadata(
-        &step.invocation.run,
-        &*step.world,
-        step.encrypted,
-    ))
+    Some(run_metadata(&step.invocation.run))
 }
 
-fn run_metadata(
-    run: &workflow_native_core::protocol::worker::RunInfo,
-    world: &dyn crate::worlds::World,
-    encrypted: bool,
-) -> WorkflowMetadata {
+fn run_metadata(run: &workflow_native_core::protocol::worker::RunInfo) -> WorkflowMetadata {
     WorkflowMetadata {
         workflow_run_id: run.run_id.0.clone(),
         workflow_name: run.workflow_name.clone(),
         deployment_id: run.deployment_id.clone(),
         workflow_started_at: system_time(run.started_at.0),
         root_run_id: run.root_run_id.0.clone(),
-        url: world.base_url(),
+        url: run.url.clone(),
         features: WorkflowFeatures {
-            encryption: encrypted,
+            encryption: run.encryption,
         },
     }
 }

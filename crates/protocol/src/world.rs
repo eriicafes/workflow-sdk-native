@@ -2,7 +2,7 @@
 //!
 //! A World is the backend a run is recorded in: event storage, a delivery
 //! queue and streams. The core never reaches a World itself. It asks its host
-//! for each call as an [`crate::worker::Effect`], and the host makes it on
+//! for each call as an [`crate::worker::Action::WorldCall`], and the host makes it on
 //! whatever World it has. Each variant's method name is the World RPC
 //! method it maps to.
 //!

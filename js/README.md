@@ -9,8 +9,9 @@ import { decode, encode, Instance } from "@workflow/native";
 
 const instance = await Instance.create();
 const [session, first] = instance.start(encode(deliveryStart));
-let next = decode(first);
-// Answer each Next as spec/worker-protocol.md describes, then:
+let turn = decode(first);
+// Carry out each turn and feed its answers as spec/worker-protocol.md
+// describes (turn = decode(session.feed(encode(feed)))), then:
 session.free();
 ```
 

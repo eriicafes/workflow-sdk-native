@@ -26,11 +26,15 @@
   },
   "script": [
     {
-      "expect": {
-        "type": "done",
-        "outcome": {
-          "type": "ack"
-        }
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
       }
     }
   ]

@@ -178,8 +178,9 @@ impl AbortSignal {
         if let Some(signal) = with_replay(|replay| {
             let inner = durable(replay)?;
             let until = crate::error::timestamp(crate::api::now() + duration);
-            if let Some(CommandReply::WaitScheduled { wait_id }) =
-                replay.command(Command::Sleep { until })
+            if let Some(CommandReply::WaitScheduled {
+                correlation_id: wait_id,
+            }) = replay.command(Command::Sleep { until })
             {
                 replay
                     .aborts
@@ -476,13 +477,16 @@ fn schedule_record(replay: &Replay, token: &str, stream: &str, payload: String) 
     let Ok(input) = crate::devalue::to_string(&input) else {
         return;
     };
-    let command = Command::ScheduleStep {
-        name: RECORD_ABORT.name.to_owned(),
+    let command = Command::Step {
+        step_name: RECORD_ABORT.name.to_owned(),
         input: encoded(input),
         inline: InlinePolicy::Always,
         input_error: None,
     };
-    if let Some(CommandReply::StepScheduled { step_id }) = replay.command(command) {
+    if let Some(CommandReply::StepScheduled {
+        correlation_id: step_id,
+    }) = replay.command(command)
+    {
         replay.aborts.borrow_mut().background.insert(step_id);
     }
 }

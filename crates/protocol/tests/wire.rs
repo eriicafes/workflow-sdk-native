@@ -22,9 +22,9 @@ use workflow_native_protocol::queue::{
 };
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
-    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, EffectCompletion, HostInput,
-    HostMessage, InlinePolicy, Job, Next, ParentNotice, RegisteredStep, Registry, RunInfo,
-    StepCommand, StepCompletion, StepOutcome, WorkflowYield,
+    Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, Feed,
+    InlinePolicy, Job, ParentNotice, RegisteredStep, Registry, ReplayResult, RunInfo, StepCommand,
+    StepOutcome, Turn,
 };
 use workflow_native_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -47,7 +47,7 @@ fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T) {
 /// The Store session's messages round-trip.
 fn store_round_trip(writes: &[workflow_native_protocol::rules::RulesWrite], run_id: &str) {
     use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer, StoreCommit};
-    use workflow_native_protocol::worker::{HostInput, HostMessage, Next};
+    use workflow_native_protocol::worker::{Action, Answer, Feed};
 
     let commit: StoreCommit = serde_json::from_value(json!({
         "events": [step_created_event()],
@@ -58,7 +58,7 @@ fn store_round_trip(writes: &[workflow_native_protocol::rules::RulesWrite], run_
     }))
     .unwrap();
     round_trip(&commit);
-    round_trip(&Next::Commit {
+    round_trip(&Action::Commit {
         commit: commit.clone(),
     });
     round_trip(&CallNext::Commit { commit });
@@ -69,9 +69,9 @@ fn store_round_trip(writes: &[workflow_native_protocol::rules::RulesWrite], run_
     ] {
         let answer: StoreAnswer = serde_json::from_value(answer).unwrap();
         round_trip(&answer);
-        round_trip(&HostMessage {
+        round_trip(&Feed {
             now: workflow_native_protocol::time::Timestamp(1_760_000_000_000),
-            input: HostInput::Store { answer },
+            answers: vec![Answer::Store { answer }],
         });
     }
     let start: CallStart = serde_json::from_value(json!({
@@ -304,6 +304,9 @@ fn worker_messages_round_trip() {
         deployment_id: String::new(),
         started_at: Timestamp(10),
         root_run_id: RunId::from("wrun_01R"),
+        url: "https://app.example".into(),
+        encryption: true,
+        stream_prefix: "strm_01J_user".into(),
     };
     round_trip(&DeliveryStart {
         protocol_version: PROTOCOL_VERSION,
@@ -357,6 +360,7 @@ fn worker_messages_round_trip() {
         entropy: Payload::from(vec![7; 32]),
         deployment_id: String::new(),
         environment: "production".into(),
+        base_url: "https://app.example".into(),
         capabilities: Default::default(),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),
@@ -375,17 +379,22 @@ fn worker_messages_round_trip() {
         },
         limits: Default::default(),
     });
-    round_trip(&Next::Activate(Activation {
+    round_trip(&Action::Replay {
         jobs: vec![
             Job::StartWorkflow {
                 at: Timestamp(10),
-                input: EncodedValue::from(b"[]".to_vec()),
+                input: EncodedValue::from(b"devl[]".to_vec()),
                 run: run.clone(),
             },
-            Job::ResolveStep {
+            Job::StepCompleted {
                 at: Timestamp(15),
-                step_id: StepId::from("step_01J"),
-                result: Ok(EncodedValue::from(b"[1]".to_vec())),
+                correlation_id: StepId::from("step_01J"),
+                output: EncodedValue::from(b"devl[1]".to_vec()),
+            },
+            Job::StepFailed {
+                at: Timestamp(15),
+                correlation_id: StepId::from("step_01K"),
+                error: EncodedValue::from(b"devl[{}]".to_vec()),
             },
             Job::HookCreated {
                 at: Timestamp(15),
@@ -394,21 +403,24 @@ fn worker_messages_round_trip() {
             Job::HookReceived {
                 at: Timestamp(16),
                 hook_id: HookId::from("hook_01J"),
-                payload: EncodedValue::from(b"[2]".to_vec()),
+                payload: EncodedValue::from(b"devl[2]".to_vec()),
             },
         ],
-    }));
-    round_trip(&Command::ScheduleStep {
-        name: "sendEmail".into(),
-        input: EncodedValue::from(b"[]".to_vec()),
+    });
+    round_trip(&Command::Step {
+        step_name: "sendEmail".into(),
+        input: EncodedValue::from(b"devl[]".to_vec()),
         inline: InlinePolicy::Never,
         input_error: None,
     });
-    round_trip(&Command::ScheduleStep {
-        name: "sendEmail".into(),
+    round_trip(&Command::Step {
+        step_name: "sendEmail".into(),
         input: EncodedValue::from(Vec::new()),
         inline: InlinePolicy::Auto,
-        input_error: Some(EncodedValue::from(b"[1]".to_vec())),
+        input_error: Some(EncodedValue::from(b"devl[1]".to_vec())),
+    });
+    round_trip(&CommandReply::StepScheduled {
+        correlation_id: StepId::from("step_01J"),
     });
     round_trip(&CommandReply::HookCreated {
         hook_id: HookId::from("hook_01J"),
@@ -447,11 +459,11 @@ fn worker_messages_round_trip() {
     round_trip(&CommandReply::Random {
         values: vec![0.25, 0.8125],
     });
-    round_trip(&HostMessage {
+    round_trip(&Feed {
         now: Timestamp(30),
-        input: HostInput::EffectsCompleted {
-            completed: vec![EffectCompletion {
-                id: workflow_native_protocol::worker::EffectId(1),
+        answers: vec![
+            Answer::WorldResult {
+                id: ActionId(1),
                 result: Err(WorldError {
                     code: WorldErrorCode::Conflict,
                     message: "superseded".into(),
@@ -466,45 +478,49 @@ fn worker_messages_round_trip() {
                     seq: Some(5),
                     seq_in_band: Some(3),
                 }),
-            }],
-        },
-    });
-    round_trip(&HostMessage {
-        now: Timestamp(31),
-        input: HostInput::EffectsCompleted {
-            completed: vec![
-                EffectCompletion {
-                    id: workflow_native_protocol::worker::EffectId(2),
-                    result: Ok(WorldResult::Done),
-                },
-                EffectCompletion {
-                    id: workflow_native_protocol::worker::EffectId(3),
-                    result: Ok(WorldResult::Done),
-                },
-            ],
-        },
-    });
-    round_trip(&HostInput::Yield {
-        result: WorkflowYield::Blocked,
-    });
-    round_trip(&HostInput::StepsCompleted {
-        completed: vec![StepCompletion {
-            step_id: StepId::from("step_01J"),
-            outcome: StepOutcome::Failed {
-                error: EncodedValue::from(b"{}".to_vec()),
-                message: "boom".into(),
-                fatal: false,
-                retry_after: Some(Timestamp(40)),
             },
-        }],
+            Answer::WorldResult {
+                id: ActionId(2),
+                result: Ok(WorldResult::Done),
+            },
+            Answer::Replayed {
+                result: ReplayResult::Suspended,
+            },
+            Answer::StepDone {
+                step_id: StepId::from("step_01J"),
+                outcome: StepOutcome::Failed {
+                    error: EncodedValue::from(b"devl{}".to_vec()),
+                    message: "boom".into(),
+                    fatal: false,
+                    retry_after: Some(Timestamp(40)),
+                },
+            },
+            Answer::Fired { id: ActionId(3) },
+            Answer::Events { events: vec![] },
+            Answer::Watched { live: true },
+        ],
     });
-    round_trip(&Next::AwaitSteps {
-        start: vec![],
-        until: None,
-    });
-    round_trip(&Next::AwaitSteps {
-        start: vec![],
-        until: Some(Timestamp(1)),
+    round_trip(&Turn {
+        actions: vec![
+            Action::StartStep(workflow_native_protocol::worker::StepInvocation {
+                run: run.clone(),
+                step_id: StepId::from("step_01J"),
+                step_name: "sendEmail".into(),
+                input: EncodedValue::from(b"devl[]".to_vec()),
+                attempt: 1,
+                max_attempts: 1,
+                started_at: Timestamp(10),
+                inline: true,
+            }),
+            Action::Timer {
+                id: ActionId(4),
+                at: Timestamp(1),
+            },
+            Action::Watch {
+                run_id: RunId::from("wrun_01J"),
+                after_slot: 3,
+            },
+        ],
     });
     round_trip(&StepCommand {
         step_id: StepId::from("step_01J"),
@@ -513,20 +529,20 @@ fn worker_messages_round_trip() {
             allow_reserved_attributes: false,
         },
     });
-    round_trip(&Next::Done {
+    round_trip(&Action::Done {
         outcome: DeliveryOutcome::Redeliver {
             after: Millis(1000),
         },
         notify_parent: None,
         refusal: Some("created in another environment".into()),
     });
-    round_trip(&Next::Done {
+    round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
         notify_parent: Some(ParentNotice {
             parent_run_id: RunId::from("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"),
             token: "wkf_child_run_completion:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX".into(),
             payload: EncodedValue::from(
-                br#"[{"runId":1,"status":2},"wrun_01J","completed"]"#.to_vec(),
+                br#"devl[{"runId":1,"status":2},"wrun_01J","completed"]"#.to_vec(),
             ),
         }),
         refusal: None,
@@ -545,27 +561,25 @@ fn variant_fields_are_camel_case() {
         serde_json::to_value(&outcome).unwrap(),
         json!({"type": "failed", "error": "WzFd", "message": "boom", "fatal": false, "retryAfter": 40})
     );
-    let job = Job::FireWait {
+    let job = Job::WaitCompleted {
         at: Timestamp(1),
-        wait_id: WaitId("wait_1".into()),
+        correlation_id: WaitId("wait_1".into()),
     };
     assert_eq!(
         serde_json::to_value(&job).unwrap(),
-        json!({"type": "fireWait", "at": 1, "waitId": "wait_1"})
+        json!({"type": "waitCompleted", "at": 1, "correlationId": "wait_1"})
     );
 }
 
 #[test]
 fn results_are_tagged_ok_or_err() {
-    let ok = HostInput::EffectsCompleted {
-        completed: vec![EffectCompletion {
-            id: workflow_native_protocol::worker::EffectId(1),
-            result: Ok(WorldResult::Done),
-        }],
+    let ok = Answer::WorldResult {
+        id: ActionId(1),
+        result: Ok(WorldResult::Done),
     };
     assert_eq!(
         serde_json::to_value(&ok).unwrap(),
-        json!({"type": "effectsCompleted", "completed": [{"id": 1, "result": {"ok": "done"}}]})
+        json!({"type": "worldResult", "id": 1, "result": {"ok": "done"}})
     );
     let batch = WorldResult::QueuedBatch(vec![Err(WorldError {
         code: WorldErrorCode::Conflict,
@@ -816,22 +830,18 @@ fn lock_ticks_round_trip() {
 
 #[test]
 fn waits_round_trip() {
-    use workflow_native_protocol::worker::{HostInput, HostMessage, Limits, Next};
-    round_trip(&Next::Wait {
-        until: Timestamp(12_015),
+    use workflow_native_protocol::worker::{Action, ActionId, Answer, Limits};
+    round_trip(&Action::Timer {
+        id: ActionId(7),
+        at: Timestamp(12_015),
     });
-    for log_grew in [false, true] {
-        round_trip(&HostMessage {
-            now: Timestamp(12_015),
-            input: HostInput::Woke { log_grew },
-        });
-    }
+    round_trip(&Answer::Fired { id: ActionId(7) });
     round_trip(&Limits {
         rate_wait: Some(Millis(0)),
+        orchestrator_poll_interval: Some(Millis(2_000)),
+        orchestrator_feed_poll_interval: Some(Millis(10_000)),
         ..Default::default()
     });
-    let woke: HostInput = serde_json::from_value(json!({"type": "woke"})).unwrap();
-    assert_eq!(woke, HostInput::Woke { log_grew: false });
 }
 
 #[test]
@@ -1341,7 +1351,7 @@ fn world_rules_round_trip() {
     round_trip(&workflow_native_protocol::store::CallNext::Read {
         reads: reads.clone(),
     });
-    round_trip(&workflow_native_protocol::worker::Next::Read { reads });
+    round_trip(&workflow_native_protocol::worker::Action::Read { reads });
 
     let answers: Vec<RulesRecord> = serde_json::from_value(json!([
         {"type": "none"},

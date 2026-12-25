@@ -11,7 +11,7 @@ use workflow_native_protocol::client::{ClientCall, ClientResult};
 use workflow_native_protocol::event::Event;
 use workflow_native_protocol::store::{CallNext, CallStart, StoreAnswer};
 use workflow_native_protocol::worker::{
-    Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand, WorkflowYield,
+    Command, CommandReply, DeliveryStart, Feed, ReplayResult, StepCommand, Turn,
 };
 use workflow_native_protocol::world::{Features, Spec, WorldCall, WorldError, WorldResult};
 
@@ -26,12 +26,12 @@ fn schema_is_current() {
     }
     roots!(
         DeliveryStart,
-        Next,
-        HostMessage,
+        Turn,
+        Feed,
         Command,
         StepCommand,
         CommandReply,
-        WorkflowYield,
+        ReplayResult,
         WorldCall,
         WorldResult,
         WorldError,

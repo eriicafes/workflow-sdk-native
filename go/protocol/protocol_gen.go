@@ -2,21 +2,99 @@
 
 package protocol
 
-// Activation is workflow code for the SDK to run: jobs to apply, in order, before running
-// the workflow until it can make no more progress.
-//
-// The SDK holds one workflow per delivery between activations, parked where
-// it last yielded. An activation whose first job is Job::StartWorkflow
-// replays the run from its start: the SDK discards the workflow it holds
-// and calls the workflow function again. Every other activation holds only
-// the jobs that came since the last one, which the SDK applies to the
-// workflow it holds.
-type Activation struct {
-	// The jobs, in event-log order. The SDK applies each in turn and lets
-	// the workflow code it unblocks run before applying the next, so
-	// concurrent awaits resolve in the order the log recorded them.
+// Action is one thing the core asks the host to do.
+type Action struct {
+	// A World call to make, answered with Answer::WorldResult.
+	WorldCall *ActionWorldCall `cbor:"-"`
+	// Records to read on the Store, in the transaction of the write the
+	// core decides, which the first read of it opens. The host answers
+	// with Answer::Store.
+	Read *ActionRead `cbor:"-"`
+	// A write to commit on the Store, closing its transaction. The host
+	// answers with Answer::Store.
+	Commit *ActionCommit `cbor:"-"`
+	// Workflow code to run: jobs to apply, in order, before running the
+	// workflow until it can make no more progress. The host answers with
+	// Answer::Replayed, and keeps the workflow for the delivery's next
+	// replay.
+	//
+	// The SDK holds one workflow per delivery between replays, parked
+	// where it last suspended. A replay whose first job is
+	// Job::StartWorkflow replays the run from its start: the SDK
+	// discards the workflow it holds and calls the workflow function
+	// again. Every other replay holds only the jobs that came since the
+	// last one, which the SDK applies to the workflow it holds.
+	Replay *ActionReplay `cbor:"-"`
+	// A step function to start, alongside the steps already running. The
+	// host answers Answer::StepDone once it returns; its code sends its
+	// commands with StepCommand while it runs.
+	StartStep *StepInvocation `cbor:"-"`
+	// A timer to arm, answered with Answer::Fired at `at`. A timer the
+	// core no longer needs may still fire; the core ignores it.
+	Timer *ActionTimer `cbor:"-"`
+	// Subscribe to the World's live push of the run's events after
+	// `after_slot` (`events.subscribe`), for the rest of the delivery. The
+	// host feeds the events it pushes, as they come, with
+	// Answer::Events, and the push's state with Answer::Watched.
+	// A host without a push ignores it: the core polls the run's log
+	// itself.
+	Watch *ActionWatch `cbor:"-"`
+	// The delivery is over.
+	Done *ActionDone `cbor:"-"`
+}
+
+type ActionWorldCall struct {
+	// Identifies the call in its answer.
+	ID ActionID `cbor:"id"`
+	// The call.
+	Call WorldCall `cbor:"call"`
+}
+
+type ActionRead struct {
+	// The reads.
+	Reads []RulesRead `cbor:"reads"`
+}
+
+type ActionCommit struct {
+	// The commit.
+	Commit StoreCommit `cbor:"commit"`
+}
+
+type ActionReplay struct {
+	// The jobs, in event-log order. The SDK applies each in turn and
+	// lets the workflow code it unblocks run before applying the
+	// next, so concurrent awaits resolve in the order the log recorded
+	// them.
 	Jobs []Job `cbor:"jobs"`
 }
+
+type ActionTimer struct {
+	// Identifies the timer in its answer.
+	ID ActionID `cbor:"id"`
+	// When it fires.
+	At Timestamp `cbor:"at"`
+}
+
+type ActionWatch struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The slot after which the push starts.
+	AfterSlot uint64 `cbor:"afterSlot"`
+}
+
+type ActionDone struct {
+	// What to do with the message.
+	Outcome DeliveryOutcome `cbor:"outcome"`
+	// The resume the host makes before it acknowledges, when this
+	// delivery ended a run another workflow started.
+	NotifyParent *ParentNotice `cbor:"notifyParent,omitempty"`
+	// Why the delivery discarded its message without running it, which
+	// the host logs as an error.
+	Refusal *string `cbor:"refusal,omitempty"`
+}
+
+// ActionID is the identifier of a World call or a timer within one delivery.
+type ActionID uint32
 
 // Active is a capability that is on for some runs.
 type Active struct {
@@ -394,6 +472,65 @@ type AnalyticsWaitsListInput struct {
 	Status *WaitStatus `cbor:"status,omitempty"`
 }
 
+// Answer is the host's answer to an Action, or something that came of one.
+type Answer struct {
+	// The result of an Action::WorldCall.
+	WorldResult *AnswerWorldResult `cbor:"-"`
+	// The Store's answer to Action::Read or Action::Commit.
+	Store *AnswerStore `cbor:"-"`
+	// Where the workflow stopped after an Action::Replay.
+	Replayed *AnswerReplayed `cbor:"-"`
+	// A step started with Action::StartStep returned.
+	StepDone *AnswerStepDone `cbor:"-"`
+	// The timer of an Action::Timer fired.
+	Fired *AnswerFired `cbor:"-"`
+	// Events the World's push brought after an Action::Watch, as it
+	// brought them: the core keeps those it doesn't know.
+	Events *AnswerEvents `cbor:"-"`
+	// The state of the World's push after an Action::Watch: `true`
+	// once it is subscribed, `false` when it fails or ends.
+	Watched *AnswerWatched `cbor:"-"`
+}
+
+type AnswerWorldResult struct {
+	// The call.
+	ID ActionID `cbor:"id"`
+	// Its result.
+	Result ResultWorldResultOrWorldError `cbor:"result"`
+}
+
+type AnswerStore struct {
+	// The answer.
+	Answer StoreAnswer `cbor:"answer"`
+}
+
+type AnswerReplayed struct {
+	// Where it stopped.
+	Result ReplayResult `cbor:"result"`
+}
+
+type AnswerStepDone struct {
+	// The step.
+	StepID StepID `cbor:"stepId"`
+	// How the attempt ended.
+	Outcome StepOutcome `cbor:"outcome"`
+}
+
+type AnswerFired struct {
+	// The timer.
+	ID ActionID `cbor:"id"`
+}
+
+type AnswerEvents struct {
+	// The events.
+	Events []Event `cbor:"events"`
+}
+
+type AnswerWatched struct {
+	// Whether the push is up.
+	Live bool `cbor:"live"`
+}
+
 // AttrSetData is the data of an attr_set event.
 type AttrSetData struct {
 	// The changes, applied in order.
@@ -731,8 +868,8 @@ type ClientResult struct {
 // workflow code reaches them; that order is what replay matches against the
 // log.
 type Command struct {
-	// Declare a step call.
-	ScheduleStep *CommandScheduleStep `cbor:"-"`
+	// Declare a step call, as the Workflow SDK's `useStep` does.
+	Step *CommandStep `cbor:"-"`
 	// Declare a timer.
 	Sleep *CommandSleep `cbor:"-"`
 	// Declare a hook.
@@ -765,16 +902,16 @@ type Command struct {
 	ULID *CommandULID `cbor:"-"`
 }
 
-type CommandScheduleStep struct {
+type CommandStep struct {
 	// The step's registered name.
-	Name string `cbor:"name"`
+	StepName string `cbor:"stepName"`
 	// The step's argument list.
 	Input EncodedValue `cbor:"input"`
 	// Whether the orchestrator may run the step itself.
 	Inline InlinePolicy `cbor:"inline"`
 	// The `SerializationError` the step's arguments failed to
-	// serialize with, as devalue text. The core then records the step
-	// as failed with it, as the SDK does, and doesn't read `input`.
+	// serialize with. The core then records the step as failed with
+	// it, as the SDK does, and doesn't read `input`.
 	InputError EncodedValue `cbor:"inputError,omitempty"`
 }
 
@@ -860,9 +997,10 @@ type CommandULID struct {
 
 // CommandReply is the machine's answer to a Command.
 type CommandReply struct {
-	// The step's ID, which its Job::ResolveStep names.
+	// The step's correlation ID, which its Job::StepCompleted or
+	// Job::StepFailed names.
 	StepScheduled *CommandReplyStepScheduled `cbor:"-"`
-	// The wait's ID, which its Job::FireWait names.
+	// The wait's correlation ID, which its Job::WaitCompleted names.
 	WaitScheduled *CommandReplyWaitScheduled `cbor:"-"`
 	// The hook's ID and the token it claims.
 	HookCreated *CommandReplyHookCreated `cbor:"-"`
@@ -887,19 +1025,20 @@ type CommandReply struct {
 	Ok *CommandReplyOk `cbor:"-"`
 	// The command does not match what the run's log recorded at this point,
 	// so workflow code is not deterministic or changed under a running run.
-	// The SDK stops running workflow code and yields; the machine replays
-	// again from a fresh read of the log.
+	// The SDK stops running workflow code and answers
+	// ReplayResult::Stopped; the core replays again from a fresh read
+	// of the log.
 	Diverged *CommandReplyDiverged `cbor:"-"`
 }
 
 type CommandReplyStepScheduled struct {
 	// The step.
-	StepID StepID `cbor:"stepId"`
+	CorrelationID StepID `cbor:"correlationId"`
 }
 
 type CommandReplyWaitScheduled struct {
 	// The wait.
-	WaitID WaitID `cbor:"waitId"`
+	CorrelationID WaitID `cbor:"correlationId"`
 }
 
 type CommandReplyHookCreated struct {
@@ -1038,7 +1177,7 @@ type DeliveryOutcomeRetry struct {
 	Message string `cbor:"message"`
 }
 
-// DeliveryStart is starts the machine for one delivery.
+// DeliveryStart is the start of one delivery's session.
 type DeliveryStart struct {
 	// The worker protocol version the host speaks; the core refuses
 	// another.
@@ -1058,6 +1197,10 @@ type DeliveryStart struct {
 	// What the SDK has registered, so the core fails a run or step that
 	// names something unknown without activating the SDK.
 	Registry Registry `cbor:"registry"`
+	// The app's absolute public URL, its origin and any base path, which
+	// the run's RunInfo::url is made from; empty when the host has
+	// none.
+	BaseURL string `cbor:"baseUrl,omitempty"`
 	// What the World supports: the Workflow SDK World's `capabilities`
 	// object as the World declares it. The core reads it as the SDK does,
 	// tolerantly: an unknown key is ignored and a malformed one reads as
@@ -1084,29 +1227,10 @@ type DeliveryStart struct {
 	// When the World is a Store World: how it is configured. The core then
 	// decides the delivery's writes (`events.create`, `events.createBatch`,
 	// `locks.tick`) itself, asking the host to read and commit them on the
-	// Store with Next::Read and Next::Commit, instead of making
+	// Store with Action::Read and Action::Commit, instead of making
 	// them as World calls.
 	Store *StoreConfig `cbor:"store,omitempty"`
 }
-
-// Effect is one World call the machine asks for.
-type Effect struct {
-	// Identifies the call in its answer.
-	ID EffectID `cbor:"id"`
-	// The call.
-	Call WorldCall `cbor:"call"`
-}
-
-// EffectCompletion is the result of one effect.
-type EffectCompletion struct {
-	// The effect.
-	ID EffectID `cbor:"id"`
-	// Its result.
-	Result ResultWorldResultOrWorldError `cbor:"result"`
-}
-
-// EffectID is identifies an effect within one delivery.
-type EffectID uint32
 
 // EncodedValue is bytes: a byte string in CBOR, standard base64 in JSON.
 type EncodedValue []byte
@@ -1403,6 +1527,15 @@ type Features struct {
 	Usage bool `cbor:"usage,omitempty"`
 }
 
+// Feed is what the host feeds the session: the answers to its actions that are
+// ready.
+type Feed struct {
+	// The host's current time.
+	Now Timestamp `cbor:"now"`
+	// The answers, in any order; at least one.
+	Answers []Answer `cbor:"answers"`
+}
+
 // HealthCheckPayload is a health check probe: the delivery answers it on the stream
 // HealthCheckPayload::stream_name of the run
 // HealthCheckPayload::stream_run_id.
@@ -1589,54 +1722,6 @@ type HooksListInput struct {
 	RunID *RunID `cbor:"runId,omitempty"`
 }
 
-// HostInput is the host's answer to Next.
-type HostInput struct {
-	// The results of effects, at least one.
-	EffectsCompleted *HostInputEffectsCompleted `cbor:"-"`
-	// The workflow ran as far as it could.
-	Yield *HostInputYield `cbor:"-"`
-	// Step functions returned.
-	StepsCompleted *HostInputStepsCompleted `cbor:"-"`
-	// The Store's answer to Next::Read or Next::Commit.
-	Store *HostInputStore `cbor:"-"`
-	// The wait is over.
-	Woke *HostInputWoke `cbor:"-"`
-}
-
-type HostInputEffectsCompleted struct {
-	// The effects that finished since the last answer.
-	Completed []EffectCompletion `cbor:"completed"`
-}
-
-type HostInputYield struct {
-	// Where it stopped.
-	Result WorkflowYield `cbor:"result"`
-}
-
-type HostInputStepsCompleted struct {
-	// The steps that returned since the last answer, at least one.
-	Completed []StepCompletion `cbor:"completed"`
-}
-
-type HostInputStore struct {
-	// The answer.
-	Answer StoreAnswer `cbor:"answer"`
-}
-
-type HostInputWoke struct {
-	// The host woke the machine early because another writer appended
-	// to the run's log, which the machine then reads again.
-	LogGrew bool `cbor:"logGrew,omitempty"`
-}
-
-// HostMessage is a message from the host to the machine.
-type HostMessage struct {
-	// The host's current time.
-	Now Timestamp `cbor:"now"`
-	// The message.
-	Input HostInput `cbor:"input"`
-}
-
 // InlinePolicy is whether an orchestrator may run a step's attempts itself.
 type InlinePolicy string
 
@@ -1655,14 +1740,16 @@ const (
 type Job struct {
 	// Discard the workflow the SDK holds for this delivery, if any, and
 	// call the workflow function from its start: the replay of the run
-	// from its log. The first activation of a delivery starts with it, and
-	// so does an activation after the core found the workflow it holds
-	// out of step with the log; no other job is ever first.
+	// from its log. The first replay of a delivery starts with it, and
+	// so does a replay after the core found the workflow it holds out of
+	// step with the log; no other job is ever first.
 	StartWorkflow *JobStartWorkflow `cbor:"-"`
-	// A step finished.
-	ResolveStep *JobResolveStep `cbor:"-"`
-	// A wait is due.
-	FireWait *JobFireWait `cbor:"-"`
+	// A step returned: its `step_completed`.
+	StepCompleted *JobStepCompleted `cbor:"-"`
+	// A step failed for good: its `step_failed`.
+	StepFailed *JobStepFailed `cbor:"-"`
+	// A wait is due: its `wait_completed`.
+	WaitCompleted *JobWaitCompleted `cbor:"-"`
 	// A hook's creation is recorded: it holds its token. Settles what
 	// waits on the creation, such as the SDK's `hook.getConflict()`.
 	HookCreated *JobHookCreated `cbor:"-"`
@@ -1703,20 +1790,29 @@ type JobStartWorkflow struct {
 	Run RunInfo `cbor:"run"`
 }
 
-type JobResolveStep struct {
+type JobStepCompleted struct {
 	// The replay clock.
 	At Timestamp `cbor:"at"`
 	// The step.
-	StepID StepID `cbor:"stepId"`
-	// Its return value, or its error.
-	Result ResultEncodedValueOrEncodedValue `cbor:"result"`
+	CorrelationID StepID `cbor:"correlationId"`
+	// Its return value.
+	Output EncodedValue `cbor:"output"`
 }
 
-type JobFireWait struct {
+type JobStepFailed struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The step.
+	CorrelationID StepID `cbor:"correlationId"`
+	// Its error.
+	Error EncodedValue `cbor:"error"`
+}
+
+type JobWaitCompleted struct {
 	// The replay clock.
 	At Timestamp `cbor:"at"`
 	// The wait.
-	WaitID WaitID `cbor:"waitId"`
+	CorrelationID WaitID `cbor:"correlationId"`
 }
 
 type JobHookCreated struct {
@@ -1842,16 +1938,22 @@ type Limits struct {
 	// `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds
 	// when unset.
 	NearElapsedWaitThreshold *Millis `cbor:"nearElapsedWaitThreshold,omitempty"`
+	// How often it polls while the World's live push covers the run, as
+	// `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` sets it: 10 seconds
+	// when unset, and never less than `orchestrator_poll_interval`.
+	OrchestratorFeedPollInterval *Millis `cbor:"orchestratorFeedPollInterval,omitempty"`
+	// How often an orchestrator that waits in its delivery polls its run's
+	// log for other writers' events while no live push covers the run, as
+	// the Workflow SDK's `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` sets it:
+	// 2 seconds when unset. `0` turns the poll off.
+	OrchestratorPollInterval *Millis `cbor:"orchestratorPollInterval,omitempty"`
 	// How far ahead a rate limit call's slot may be for an orchestrator to
-	// wait for it in the delivery with Next::Wait instead of ending and
+	// wait for it in the delivery with an Action::Timer instead of ending and
 	// leaving it to the call's timer: 5 seconds by default, as the Workflow
 	// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
 	RateWait *Millis `cbor:"rateWait,omitempty"`
 	// How long one replay may run before the delivery gives up.
 	ReplayTimeout *Millis `cbor:"replayTimeout,omitempty"`
-	// How many inline results an orchestrator hands to the workflow ahead of
-	// their writes.
-	RunAheadDepth *uint32 `cbor:"runAheadDepth,omitempty"`
 	// The longest hop of a wait's timer, as the Workflow SDK's
 	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
 	// unset (WAIT_CONTINUATION_MAX_DELAY_MS). A World's
@@ -2118,78 +2220,6 @@ type NewEvent struct {
 	OccurredAt *Timestamp `cbor:"occurredAt,omitempty"`
 }
 
-// Next is what the machine needs next.
-type Next struct {
-	// World calls to make. They are independent: the host may make them
-	// concurrently, and answers them with HostInput::EffectsCompleted,
-	// all at once or as they finish. Until all are answered, the machine
-	// lists those not yet answered.
-	Effects *NextEffects `cbor:"-"`
-	// Records to read on the Store, in the transaction of the write the
-	// core decides, which the first read of it opens. The host answers
-	// with HostInput::Store.
-	Read *NextRead `cbor:"-"`
-	// A write to commit on the Store, closing its transaction. The host
-	// answers with HostInput::Store.
-	Commit *NextCommit `cbor:"-"`
-	// Workflow code to run. The host answers with HostInput::Yield,
-	// and keeps the workflow for the delivery's next activation.
-	Activate *Activation `cbor:"-"`
-	// Step functions to run. The host starts each step in `start`
-	// alongside the steps it already runs for the machine, then waits until
-	// at least one of them returns, and answers with
-	// HostInput::StepsCompleted holding every step that returned. It
-	// answers HostInput::Woke instead when `until` passes first, or
-	// sooner when it learns the run's log grew; the steps run on, and a
-	// step that returns meanwhile is held for the next `AwaitSteps`. Step
-	// code sends its commands with StepCommand while it runs.
-	AwaitSteps *NextAwaitSteps `cbor:"-"`
-	// Nothing to do before `until`. The host waits, then answers with
-	// HostInput::Woke; it may answer sooner when it learns the run's
-	// log grew.
-	Wait *NextWait `cbor:"-"`
-	// The delivery is over.
-	Done *NextDone `cbor:"-"`
-}
-
-type NextEffects struct {
-	// The calls.
-	Effects []Effect `cbor:"effects"`
-}
-
-type NextRead struct {
-	// The reads.
-	Reads []RulesRead `cbor:"reads"`
-}
-
-type NextCommit struct {
-	// The commit.
-	Commit StoreCommit `cbor:"commit"`
-}
-
-type NextAwaitSteps struct {
-	// The steps to start.
-	Start []StepInvocation `cbor:"start"`
-	// When the machine goes on without a step returning, if ever.
-	Until *Timestamp `cbor:"until,omitempty"`
-}
-
-type NextWait struct {
-	// When the machine goes on.
-	Until Timestamp `cbor:"until"`
-}
-
-type NextDone struct {
-	// What to do with the message.
-	Outcome DeliveryOutcome `cbor:"outcome"`
-	// The resume the host makes before it acknowledges, when this
-	// delivery ended a run another workflow started.
-	NotifyParent *ParentNotice `cbor:"notifyParent,omitempty"`
-	// Why the delivery discarded its message without running it, which
-	// the host logs as an error.
-	Refusal *string `cbor:"refusal,omitempty"`
-}
-
 // PageInfo is the time window a list searched, from a World that limits how far back
 // it reads.
 type PageInfo struct {
@@ -2399,6 +2429,35 @@ type ReplayDivergence struct {
 	EventID string `cbor:"eventId"`
 }
 
+// ReplayResult is where the workflow stopped after a replay.
+type ReplayResult struct {
+	// It suspended, waiting on jobs it has not received. The SDK keeps it,
+	// parked, for the delivery's next replay.
+	Suspended *ReplayResultSuspended `cbor:"-"`
+	// It returned.
+	Completed *ReplayResultCompleted `cbor:"-"`
+	// It threw or returned an error, which fails the run.
+	Failed *ReplayResultFailed `cbor:"-"`
+	// The SDK stopped after a CommandReply::Diverged.
+	Stopped *ReplayResultStopped `cbor:"-"`
+}
+
+type ReplayResultSuspended struct {
+}
+
+type ReplayResultCompleted struct {
+	// The return value.
+	Output EncodedValue `cbor:"output"`
+}
+
+type ReplayResultFailed struct {
+	// The error.
+	Error EncodedValue `cbor:"error"`
+}
+
+type ReplayResultStopped struct {
+}
+
 // ResolveData is the payloads a read returns.
 type ResolveData string
 
@@ -2408,12 +2467,6 @@ const (
 	// Payloads are left out; everything else is returned.
 	ResolveDataNone ResolveData = "none"
 )
-
-// ResultEncodedValueOrEncodedValue is generated from the protocol's ResultEncodedValueOrEncodedValue.
-type ResultEncodedValueOrEncodedValue struct {
-	Ok  *EncodedValue `cbor:"ok,omitempty"`
-	Err *EncodedValue `cbor:"err,omitempty"`
-}
 
 // ResultEventResultOrWorldError is generated from the protocol's ResultEventResultOrWorldError.
 type ResultEventResultOrWorldError struct {
@@ -3165,6 +3218,18 @@ type RunInfo struct {
 	RootRunID RunID `cbor:"rootRunId"`
 	// The run's deployment.
 	DeploymentID string `cbor:"deploymentId"`
+	// Whether the run's payloads are encrypted: it has a key. Workflow
+	// and step code read it as `workflowMetadata.features.encryption`.
+	Encryption bool `cbor:"encryption"`
+	// The prefix of the names of the run's user streams,
+	// `strm_<ULID>_user`: a stream with a namespace is named the prefix,
+	// `_`, then the namespace in base64url without padding.
+	StreamPrefix string `cbor:"streamPrefix"`
+	// The app's URL, as workflow and step code read it in the Workflow
+	// SDK's `workflowMetadata.url`: the host's
+	// DeliveryStart::base_url without its query, fragment and
+	// trailing slashes.
+	URL string `cbor:"url"`
 }
 
 // RunInput is a run's creation data, carried on its first orchestrator message.
@@ -3383,14 +3448,6 @@ type StepCommand struct {
 	StepID StepID `cbor:"stepId"`
 	// The command.
 	Command Command `cbor:"command"`
-}
-
-// StepCompletion is a step attempt that returned.
-type StepCompletion struct {
-	// The step.
-	StepID StepID `cbor:"stepId"`
-	// How the attempt ended.
-	Outcome StepOutcome `cbor:"outcome"`
 }
 
 // StepCreatedData is the data of a step_created event.
@@ -3702,6 +3759,14 @@ type TokenOwner struct {
 	RetentionUntil *Timestamp `cbor:"retentionUntil,omitempty"`
 }
 
+// Turn is what the host does next: the actions of a session's start or of a
+// Feed.
+type Turn struct {
+	// The actions, independent of each other. A turn holds at least one
+	// unless the session waits on answers to actions of earlier turns.
+	Actions []Action `cbor:"actions"`
+}
+
 // UnixMillis is a time in Unix milliseconds, an integer in every format.
 type UnixMillis = Timestamp
 
@@ -3815,35 +3880,6 @@ type WorkflowInvokePayload struct {
 	TraceCarrier map[string]string `cbor:"traceCarrier,omitempty"`
 	// Marks a timer message of a wait.
 	WaitContinuation *WaitContinuation `cbor:"waitContinuation,omitempty"`
-}
-
-// WorkflowYield is where the workflow stopped.
-type WorkflowYield struct {
-	// It waits on jobs it has not received. The SDK keeps it, parked, for
-	// the delivery's next activation.
-	Blocked *WorkflowYieldBlocked `cbor:"-"`
-	// It returned.
-	Completed *WorkflowYieldCompleted `cbor:"-"`
-	// It threw or returned an error, which fails the run.
-	Failed *WorkflowYieldFailed `cbor:"-"`
-	// The SDK stopped after a CommandReply::Diverged.
-	Stopped *WorkflowYieldStopped `cbor:"-"`
-}
-
-type WorkflowYieldBlocked struct {
-}
-
-type WorkflowYieldCompleted struct {
-	// The return value.
-	Output EncodedValue `cbor:"output"`
-}
-
-type WorkflowYieldFailed struct {
-	// The error.
-	Error EncodedValue `cbor:"error"`
-}
-
-type WorkflowYieldStopped struct {
 }
 
 // WorldCall is a World call.
@@ -4002,6 +4038,9 @@ type WorldResult struct {
 // FieldKinds names, per type, the fields that carry bytes, times or
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
+	"ActionCommit":                                 {"commit": "object:StoreCommit"},
+	"ActionDone":                                   {"notifyParent": "object:ParentNotice"},
+	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
 	"AnalyticsAttributesListInput":                 {"endTime": "time", "pagination": "object:Pagination", "startTime": "time"},
@@ -4020,6 +4059,7 @@ var FieldKinds = map[string]map[string]string{
 	"AnalyticsWait":                                {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
 	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
+	"AnswerEvents":                                 {"events": "array:object:Event"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
 	"CallNextCommit":                               {"commit": "object:StoreCommit"},
 	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
@@ -4052,9 +4092,9 @@ var FieldKinds = map[string]map[string]string{
 	"ClientCallStreamsList":                        {"input": "object:RunRef"},
 	"CommandCreateHook":                            {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"CommandRateLimit":                             {"expiresAt": "time"},
-	"CommandScheduleStep":                          {"input": "bytes", "inputError": "bytes"},
 	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                                 {"until": "time"},
+	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
 	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
@@ -4066,6 +4106,7 @@ var FieldKinds = map[string]map[string]string{
 	"EventsListByCorrelationIDInput":               {"pagination": "object:Pagination"},
 	"EventsListInput":                              {"pagination": "object:Pagination"},
 	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
+	"Feed":                                         {"now": "time"},
 	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
 	"HookCreatedData":                              {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},
 	"HookDisposal":                                 {"forceClaimedBy": "object:HookForceClaim"},
@@ -4074,11 +4115,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:Pagination"},
-	"HostInputEffectsCompleted":                    {"completed": "array:object:EffectCompletion"},
-	"HostInputStepsCompleted":                      {"completed": "array:object:StepCompletion"},
-	"HostMessage":                                  {"now": "time"},
 	"JobCancel":                                    {"at": "time"},
-	"JobFireWait":                                  {"at": "time"},
 	"JobHookClaimed":                               {"at": "time", "claimedBy": "object:HookForceClaim"},
 	"JobHookConflict":                              {"at": "time"},
 	"JobHookCreated":                               {"at": "time"},
@@ -4088,8 +4125,10 @@ var FieldKinds = map[string]map[string]string{
 	"JobLockReleased":                              {"at": "time"},
 	"JobRateAcquired":                              {"at": "time"},
 	"JobRateFailed":                                {"acquireAt": "time", "at": "time"},
-	"JobResolveStep":                               {"at": "time"},
 	"JobStartWorkflow":                             {"at": "time", "input": "bytes", "run": "object:RunInfo"},
+	"JobStepCompleted":                             {"at": "time", "output": "bytes"},
+	"JobStepFailed":                                {"at": "time", "error": "bytes"},
+	"JobWaitCompleted":                             {"at": "time"},
 	"LockAcquiredData":                             {"heldAt": "time", "leaseExpiresAt": "time"},
 	"LockCallRecord":                               {"closed": "object:LockCallClosed"},
 	"LockCreatedData":                              {"retryAt": "time"},
@@ -4097,11 +4136,6 @@ var FieldKinds = map[string]map[string]string{
 	"LockKeyState":                                 {"entries": "array:object:LockEntry"},
 	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
 	"NewEvent":                                     {"occurredAt": "time"},
-	"NextAwaitSteps":                               {"start": "array:object:StepInvocation", "until": "time"},
-	"NextCommit":                                   {"commit": "object:StoreCommit"},
-	"NextDone":                                     {"notifyParent": "object:ParentNotice"},
-	"NextEffects":                                  {"effects": "array:object:Effect"},
-	"NextWait":                                     {"until": "time"},
 	"PageInfo":                                     {"currentWindowStart": "time", "maxWindowStart": "time"},
 	"ParentNotice":                                 {"payload": "bytes"},
 	"QueueBatchInput":                              {"items": "array:object:QueueBatchItem"},
@@ -4112,6 +4146,8 @@ var FieldKinds = map[string]map[string]string{
 	"RateCreatedData":                              {"acquireAt": "time", "expiresAt": "time"},
 	"RateFailedData":                               {"acquireAt": "time", "expiresAt": "time"},
 	"Registry":                                     {"steps": "array:object:RegisteredStep"},
+	"ReplayResultCompleted":                        {"output": "bytes"},
+	"ReplayResultFailed":                           {"error": "bytes"},
 	"RulesCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"RulesCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"RulesCallLocksTick":                           {"input": "object:LockTickParams"},
@@ -4180,8 +4216,6 @@ var FieldKinds = map[string]map[string]string{
 	"WaitCompletedData":                            {"resumeAt": "time"},
 	"WaitCreatedData":                              {"resumeAt": "time"},
 	"WorkflowInvokePayload":                        {"hookInput": "object:HookResumeInput", "replayDivergence": "object:ReplayDivergence", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
-	"WorkflowYieldCompleted":                       {"output": "bytes"},
-	"WorkflowYieldFailed":                          {"error": "bytes"},
 	"WorldCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"WorldCallEventsGet":                           {"input": "object:EventsGetInput"},
@@ -4254,17 +4288,222 @@ var ContentTypes = map[string]map[string]string{
 	},
 }
 
-func (v *Activation) encodeCBOR(e *encoder) {
+func (u *Action) encodeCBOR(e *encoder) {
+	switch {
+	case u.WorldCall != nil:
+		e.mapHeader(1 + u.WorldCall.fieldCount())
+		e.text("type")
+		e.text("worldCall")
+		u.WorldCall.encodeFields(e)
+	case u.Read != nil:
+		e.mapHeader(1 + u.Read.fieldCount())
+		e.text("type")
+		e.text("read")
+		u.Read.encodeFields(e)
+	case u.Commit != nil:
+		e.mapHeader(1 + u.Commit.fieldCount())
+		e.text("type")
+		e.text("commit")
+		u.Commit.encodeFields(e)
+	case u.Replay != nil:
+		e.mapHeader(1 + u.Replay.fieldCount())
+		e.text("type")
+		e.text("replay")
+		u.Replay.encodeFields(e)
+	case u.StartStep != nil:
+		e.mapHeader(1 + u.StartStep.fieldCount())
+		e.text("type")
+		e.text("startStep")
+		u.StartStep.encodeFields(e)
+	case u.Timer != nil:
+		e.mapHeader(1 + u.Timer.fieldCount())
+		e.text("type")
+		e.text("timer")
+		u.Timer.encodeFields(e)
+	case u.Watch != nil:
+		e.mapHeader(1 + u.Watch.fieldCount())
+		e.text("type")
+		e.text("watch")
+		u.Watch.encodeFields(e)
+	case u.Done != nil:
+		e.mapHeader(1 + u.Done.fieldCount())
+		e.text("type")
+		e.text("done")
+		u.Done.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Action"))
+	}
+}
+
+func (u *Action) decodeCBOR(d *decoder) {
+	*u = Action{}
+	switch tag := d.tag("type"); tag {
+	case "worldCall":
+		u.WorldCall = new(ActionWorldCall)
+		u.WorldCall.decodeCBOR(d)
+	case "read":
+		u.Read = new(ActionRead)
+		u.Read.decodeCBOR(d)
+	case "commit":
+		u.Commit = new(ActionCommit)
+		u.Commit.decodeCBOR(d)
+	case "replay":
+		u.Replay = new(ActionReplay)
+		u.Replay.decodeCBOR(d)
+	case "startStep":
+		u.StartStep = new(StepInvocation)
+		u.StartStep.decodeCBOR(d)
+	case "timer":
+		u.Timer = new(ActionTimer)
+		u.Timer.decodeCBOR(d)
+	case "watch":
+		u.Watch = new(ActionWatch)
+		u.Watch.decodeCBOR(d)
+	case "done":
+		u.Done = new(ActionDone)
+		u.Done.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Action", tag))
+		}
+	}
+}
+
+func (v *ActionWorldCall) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *Activation) fieldCount() int {
+func (v *ActionWorldCall) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *ActionWorldCall) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+	e.text("call")
+	v.Call.encodeCBOR(e)
+}
+
+func (v *ActionWorldCall) decodeCBOR(d *decoder) {
+	*v = ActionWorldCall{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = ActionID(d.uint32())
+		case "call":
+			v.Call.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionWorldCall", key)
+			return
+		}
+	}
+}
+
+func (v *ActionRead) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionRead) fieldCount() int {
 	n := 1
 	return n
 }
 
-func (v *Activation) encodeFields(e *encoder) {
+func (v *ActionRead) encodeFields(e *encoder) {
+	e.text("reads")
+	e.arrayHeader(len(v.Reads))
+	for i0 := range v.Reads {
+		v.Reads[i0].encodeCBOR(e)
+	}
+}
+
+func (v *ActionRead) decodeCBOR(d *decoder) {
+	*v = ActionRead{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "reads":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RulesRead, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RulesRead{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Reads = list0
+			} else {
+				v.Reads = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionRead", key)
+			return
+		}
+	}
+}
+
+func (v *ActionCommit) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionCommit) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ActionCommit) encodeFields(e *encoder) {
+	e.text("commit")
+	v.Commit.encodeCBOR(e)
+}
+
+func (v *ActionCommit) decodeCBOR(d *decoder) {
+	*v = ActionCommit{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "commit":
+			v.Commit.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionCommit", key)
+			return
+		}
+	}
+}
+
+func (v *ActionReplay) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionReplay) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ActionReplay) encodeFields(e *encoder) {
 	e.text("jobs")
 	e.arrayHeader(len(v.Jobs))
 	for i0 := range v.Jobs {
@@ -4272,8 +4511,8 @@ func (v *Activation) encodeFields(e *encoder) {
 	}
 }
 
-func (v *Activation) decodeCBOR(d *decoder) {
-	*v = Activation{}
+func (v *ActionReplay) decodeCBOR(d *decoder) {
+	*v = ActionReplay{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -4296,7 +4535,157 @@ func (v *Activation) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("Activation", key)
+			d.err = d.fieldError("ActionReplay", key)
+			return
+		}
+	}
+}
+
+func (v *ActionTimer) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionTimer) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *ActionTimer) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+	e.text("at")
+	e.time(int64(v.At))
+}
+
+func (v *ActionTimer) decodeCBOR(d *decoder) {
+	*v = ActionTimer{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = ActionID(d.uint32())
+		case "at":
+			v.At = Timestamp(d.time())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionTimer", key)
+			return
+		}
+	}
+}
+
+func (v *ActionWatch) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionWatch) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *ActionWatch) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("afterSlot")
+	e.uint(uint64(v.AfterSlot))
+}
+
+func (v *ActionWatch) decodeCBOR(d *decoder) {
+	*v = ActionWatch{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "afterSlot":
+			v.AfterSlot = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionWatch", key)
+			return
+		}
+	}
+}
+
+func (v *ActionDone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionDone) fieldCount() int {
+	n := 1
+	if v.NotifyParent != nil {
+		n++
+	}
+	if v.Refusal != nil {
+		n++
+	}
+	return n
+}
+
+func (v *ActionDone) encodeFields(e *encoder) {
+	e.text("outcome")
+	v.Outcome.encodeCBOR(e)
+	if v.NotifyParent != nil {
+		e.text("notifyParent")
+		if v.NotifyParent == nil {
+			e.null()
+		} else {
+			v.NotifyParent.encodeCBOR(e)
+		}
+	}
+	if v.Refusal != nil {
+		e.text("refusal")
+		e.text((*v.Refusal))
+	}
+}
+
+func (v *ActionDone) decodeCBOR(d *decoder) {
+	*v = ActionDone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "outcome":
+			v.Outcome.decodeCBOR(d)
+		case "notifyParent":
+			if d.null() {
+				v.NotifyParent = nil
+			} else {
+				p0 := new(ParentNotice)
+				p0.decodeCBOR(d)
+				v.NotifyParent = p0
+			}
+		case "refusal":
+			if d.null() {
+				v.Refusal = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Refusal = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionDone", key)
 			return
 		}
 	}
@@ -6462,6 +6851,351 @@ func (v *AnalyticsWaitsListInput) decodeCBOR(d *decoder) {
 	}
 }
 
+func (u *Answer) encodeCBOR(e *encoder) {
+	switch {
+	case u.WorldResult != nil:
+		e.mapHeader(1 + u.WorldResult.fieldCount())
+		e.text("type")
+		e.text("worldResult")
+		u.WorldResult.encodeFields(e)
+	case u.Store != nil:
+		e.mapHeader(1 + u.Store.fieldCount())
+		e.text("type")
+		e.text("store")
+		u.Store.encodeFields(e)
+	case u.Replayed != nil:
+		e.mapHeader(1 + u.Replayed.fieldCount())
+		e.text("type")
+		e.text("replayed")
+		u.Replayed.encodeFields(e)
+	case u.StepDone != nil:
+		e.mapHeader(1 + u.StepDone.fieldCount())
+		e.text("type")
+		e.text("stepDone")
+		u.StepDone.encodeFields(e)
+	case u.Fired != nil:
+		e.mapHeader(1 + u.Fired.fieldCount())
+		e.text("type")
+		e.text("fired")
+		u.Fired.encodeFields(e)
+	case u.Events != nil:
+		e.mapHeader(1 + u.Events.fieldCount())
+		e.text("type")
+		e.text("events")
+		u.Events.encodeFields(e)
+	case u.Watched != nil:
+		e.mapHeader(1 + u.Watched.fieldCount())
+		e.text("type")
+		e.text("watched")
+		u.Watched.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Answer"))
+	}
+}
+
+func (u *Answer) decodeCBOR(d *decoder) {
+	*u = Answer{}
+	switch tag := d.tag("type"); tag {
+	case "worldResult":
+		u.WorldResult = new(AnswerWorldResult)
+		u.WorldResult.decodeCBOR(d)
+	case "store":
+		u.Store = new(AnswerStore)
+		u.Store.decodeCBOR(d)
+	case "replayed":
+		u.Replayed = new(AnswerReplayed)
+		u.Replayed.decodeCBOR(d)
+	case "stepDone":
+		u.StepDone = new(AnswerStepDone)
+		u.StepDone.decodeCBOR(d)
+	case "fired":
+		u.Fired = new(AnswerFired)
+		u.Fired.decodeCBOR(d)
+	case "events":
+		u.Events = new(AnswerEvents)
+		u.Events.decodeCBOR(d)
+	case "watched":
+		u.Watched = new(AnswerWatched)
+		u.Watched.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Answer", tag))
+		}
+	}
+}
+
+func (v *AnswerWorldResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerWorldResult) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AnswerWorldResult) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *AnswerWorldResult) decodeCBOR(d *decoder) {
+	*v = AnswerWorldResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = ActionID(d.uint32())
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerWorldResult", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerStore) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerStore) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *AnswerStore) encodeFields(e *encoder) {
+	e.text("answer")
+	v.Answer.encodeCBOR(e)
+}
+
+func (v *AnswerStore) decodeCBOR(d *decoder) {
+	*v = AnswerStore{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "answer":
+			v.Answer.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerStore", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerReplayed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerReplayed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *AnswerReplayed) encodeFields(e *encoder) {
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *AnswerReplayed) decodeCBOR(d *decoder) {
+	*v = AnswerReplayed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerReplayed", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerStepDone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerStepDone) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *AnswerStepDone) encodeFields(e *encoder) {
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("outcome")
+	v.Outcome.encodeCBOR(e)
+}
+
+func (v *AnswerStepDone) decodeCBOR(d *decoder) {
+	*v = AnswerStepDone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "outcome":
+			v.Outcome.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerStepDone", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerFired) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerFired) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *AnswerFired) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+}
+
+func (v *AnswerFired) decodeCBOR(d *decoder) {
+	*v = AnswerFired{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = ActionID(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerFired", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerEvents) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerEvents) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *AnswerEvents) encodeFields(e *encoder) {
+	e.text("events")
+	e.arrayHeader(len(v.Events))
+	for i0 := range v.Events {
+		v.Events[i0].encodeCBOR(e)
+	}
+}
+
+func (v *AnswerEvents) decodeCBOR(d *decoder) {
+	*v = AnswerEvents{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerEvents", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerWatched) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerWatched) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *AnswerWatched) encodeFields(e *encoder) {
+	e.text("live")
+	e.bool(bool(v.Live))
+}
+
+func (v *AnswerWatched) decodeCBOR(d *decoder) {
+	*v = AnswerWatched{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "live":
+			v.Live = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerWatched", key)
+			return
+		}
+	}
+}
+
 func (v *AttrSetData) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -8601,11 +9335,11 @@ func (u *ClientResult) decodeCBOR(d *decoder) {
 
 func (u *Command) encodeCBOR(e *encoder) {
 	switch {
-	case u.ScheduleStep != nil:
-		e.mapHeader(1 + u.ScheduleStep.fieldCount())
+	case u.Step != nil:
+		e.mapHeader(1 + u.Step.fieldCount())
 		e.text("type")
-		e.text("scheduleStep")
-		u.ScheduleStep.encodeFields(e)
+		e.text("step")
+		u.Step.encodeFields(e)
 	case u.Sleep != nil:
 		e.mapHeader(1 + u.Sleep.fieldCount())
 		e.text("type")
@@ -8664,9 +9398,9 @@ func (u *Command) encodeCBOR(e *encoder) {
 func (u *Command) decodeCBOR(d *decoder) {
 	*u = Command{}
 	switch tag := d.tag("type"); tag {
-	case "scheduleStep":
-		u.ScheduleStep = new(CommandScheduleStep)
-		u.ScheduleStep.decodeCBOR(d)
+	case "step":
+		u.Step = new(CommandStep)
+		u.Step.decodeCBOR(d)
 	case "sleep":
 		u.Sleep = new(CommandSleep)
 		u.Sleep.decodeCBOR(d)
@@ -8704,12 +9438,12 @@ func (u *Command) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *CommandScheduleStep) encodeCBOR(e *encoder) {
+func (v *CommandStep) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *CommandScheduleStep) fieldCount() int {
+func (v *CommandStep) fieldCount() int {
 	n := 3
 	if len(v.InputError) != 0 {
 		n++
@@ -8717,9 +9451,9 @@ func (v *CommandScheduleStep) fieldCount() int {
 	return n
 }
 
-func (v *CommandScheduleStep) encodeFields(e *encoder) {
-	e.text("name")
-	e.text(v.Name)
+func (v *CommandStep) encodeFields(e *encoder) {
+	e.text("stepName")
+	e.text(v.StepName)
 	e.text("input")
 	e.bytes(v.Input)
 	e.text("inline")
@@ -8734,8 +9468,8 @@ func (v *CommandScheduleStep) encodeFields(e *encoder) {
 	}
 }
 
-func (v *CommandScheduleStep) decodeCBOR(d *decoder) {
-	*v = CommandScheduleStep{}
+func (v *CommandStep) decodeCBOR(d *decoder) {
+	*v = CommandStep{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -8743,8 +9477,8 @@ func (v *CommandScheduleStep) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "name":
-			v.Name = d.text()
+		case "stepName":
+			v.StepName = d.text()
 		case "input":
 			v.Input = d.bytes()
 		case "inline":
@@ -8755,7 +9489,7 @@ func (v *CommandScheduleStep) decodeCBOR(d *decoder) {
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("CommandScheduleStep", key)
+			d.err = d.fieldError("CommandStep", key)
 			return
 		}
 	}
@@ -9351,8 +10085,8 @@ func (v *CommandReplyStepScheduled) fieldCount() int {
 }
 
 func (v *CommandReplyStepScheduled) encodeFields(e *encoder) {
-	e.text("stepId")
-	e.text(string(v.StepID))
+	e.text("correlationId")
+	e.text(string(v.CorrelationID))
 }
 
 func (v *CommandReplyStepScheduled) decodeCBOR(d *decoder) {
@@ -9364,8 +10098,8 @@ func (v *CommandReplyStepScheduled) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "stepId":
-			v.StepID = StepID(d.text())
+		case "correlationId":
+			v.CorrelationID = StepID(d.text())
 		default:
 			d.skip()
 		}
@@ -9387,8 +10121,8 @@ func (v *CommandReplyWaitScheduled) fieldCount() int {
 }
 
 func (v *CommandReplyWaitScheduled) encodeFields(e *encoder) {
-	e.text("waitId")
-	e.text(string(v.WaitID))
+	e.text("correlationId")
+	e.text(string(v.CorrelationID))
 }
 
 func (v *CommandReplyWaitScheduled) decodeCBOR(d *decoder) {
@@ -9400,8 +10134,8 @@ func (v *CommandReplyWaitScheduled) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "waitId":
-			v.WaitID = WaitID(d.text())
+		case "correlationId":
+			v.CorrelationID = WaitID(d.text())
 		default:
 			d.skip()
 		}
@@ -10152,6 +10886,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.Environment != "" {
 		n++
 	}
+	if v.BaseURL != "" {
+		n++
+	}
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
@@ -10177,6 +10914,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.Environment != "" {
 		e.text("environment")
 		e.text(v.Environment)
+	}
+	if v.BaseURL != "" {
+		e.text("baseUrl")
+		e.text(v.BaseURL)
 	}
 	e.text("capabilities")
 	if v.Capabilities == nil {
@@ -10234,6 +10975,8 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.DeploymentID = d.text()
 		case "environment":
 			v.Environment = d.text()
+		case "baseUrl":
+			v.BaseURL = d.text()
 		case "capabilities":
 			if d.null() {
 				v.Capabilities = nil
@@ -10285,86 +11028,6 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("DeliveryStart", key)
-			return
-		}
-	}
-}
-
-func (v *Effect) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *Effect) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *Effect) encodeFields(e *encoder) {
-	e.text("id")
-	e.uint(uint64(v.ID))
-	e.text("call")
-	v.Call.encodeCBOR(e)
-}
-
-func (v *Effect) decodeCBOR(d *decoder) {
-	*v = Effect{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "id":
-			v.ID = EffectID(d.uint32())
-		case "call":
-			v.Call.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("Effect", key)
-			return
-		}
-	}
-}
-
-func (v *EffectCompletion) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *EffectCompletion) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *EffectCompletion) encodeFields(e *encoder) {
-	e.text("id")
-	e.uint(uint64(v.ID))
-	e.text("result")
-	v.Result.encodeCBOR(e)
-}
-
-func (v *EffectCompletion) decodeCBOR(d *decoder) {
-	*v = EffectCompletion{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "id":
-			v.ID = EffectID(d.uint32())
-		case "result":
-			v.Result.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("EffectCompletion", key)
 			return
 		}
 	}
@@ -11625,6 +12288,58 @@ func (v *Features) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *Feed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Feed) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *Feed) encodeFields(e *encoder) {
+	e.text("now")
+	e.time(int64(v.Now))
+	e.text("answers")
+	e.arrayHeader(len(v.Answers))
+	for i0 := range v.Answers {
+		v.Answers[i0].encodeCBOR(e)
+	}
+}
+
+func (v *Feed) decodeCBOR(d *decoder) {
+	*v = Feed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "now":
+			v.Now = Timestamp(d.time())
+		case "answers":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Answer, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Answer{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Answers = list0
+			} else {
+				v.Answers = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Feed", key)
+			return
+		}
+	}
+}
+
 func (v *HealthCheckPayload) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -12577,312 +13292,6 @@ func (v *HooksListInput) decodeCBOR(d *decoder) {
 	}
 }
 
-func (u *HostInput) encodeCBOR(e *encoder) {
-	switch {
-	case u.EffectsCompleted != nil:
-		e.mapHeader(1 + u.EffectsCompleted.fieldCount())
-		e.text("type")
-		e.text("effectsCompleted")
-		u.EffectsCompleted.encodeFields(e)
-	case u.Yield != nil:
-		e.mapHeader(1 + u.Yield.fieldCount())
-		e.text("type")
-		e.text("yield")
-		u.Yield.encodeFields(e)
-	case u.StepsCompleted != nil:
-		e.mapHeader(1 + u.StepsCompleted.fieldCount())
-		e.text("type")
-		e.text("stepsCompleted")
-		u.StepsCompleted.encodeFields(e)
-	case u.Store != nil:
-		e.mapHeader(1 + u.Store.fieldCount())
-		e.text("type")
-		e.text("store")
-		u.Store.encodeFields(e)
-	case u.Woke != nil:
-		e.mapHeader(1 + u.Woke.fieldCount())
-		e.text("type")
-		e.text("woke")
-		u.Woke.encodeFields(e)
-	default:
-		e.fail(errNoVariant("HostInput"))
-	}
-}
-
-func (u *HostInput) decodeCBOR(d *decoder) {
-	*u = HostInput{}
-	switch tag := d.tag("type"); tag {
-	case "effectsCompleted":
-		u.EffectsCompleted = new(HostInputEffectsCompleted)
-		u.EffectsCompleted.decodeCBOR(d)
-	case "yield":
-		u.Yield = new(HostInputYield)
-		u.Yield.decodeCBOR(d)
-	case "stepsCompleted":
-		u.StepsCompleted = new(HostInputStepsCompleted)
-		u.StepsCompleted.decodeCBOR(d)
-	case "store":
-		u.Store = new(HostInputStore)
-		u.Store.decodeCBOR(d)
-	case "woke":
-		u.Woke = new(HostInputWoke)
-		u.Woke.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("HostInput", tag))
-		}
-	}
-}
-
-func (v *HostInputEffectsCompleted) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *HostInputEffectsCompleted) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *HostInputEffectsCompleted) encodeFields(e *encoder) {
-	e.text("completed")
-	e.arrayHeader(len(v.Completed))
-	for i0 := range v.Completed {
-		v.Completed[i0].encodeCBOR(e)
-	}
-}
-
-func (v *HostInputEffectsCompleted) decodeCBOR(d *decoder) {
-	*v = HostInputEffectsCompleted{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "completed":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]EffectCompletion, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, EffectCompletion{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Completed = list0
-			} else {
-				v.Completed = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("HostInputEffectsCompleted", key)
-			return
-		}
-	}
-}
-
-func (v *HostInputYield) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *HostInputYield) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *HostInputYield) encodeFields(e *encoder) {
-	e.text("result")
-	v.Result.encodeCBOR(e)
-}
-
-func (v *HostInputYield) decodeCBOR(d *decoder) {
-	*v = HostInputYield{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "result":
-			v.Result.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("HostInputYield", key)
-			return
-		}
-	}
-}
-
-func (v *HostInputStepsCompleted) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *HostInputStepsCompleted) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *HostInputStepsCompleted) encodeFields(e *encoder) {
-	e.text("completed")
-	e.arrayHeader(len(v.Completed))
-	for i0 := range v.Completed {
-		v.Completed[i0].encodeCBOR(e)
-	}
-}
-
-func (v *HostInputStepsCompleted) decodeCBOR(d *decoder) {
-	*v = HostInputStepsCompleted{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "completed":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]StepCompletion, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, StepCompletion{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Completed = list0
-			} else {
-				v.Completed = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("HostInputStepsCompleted", key)
-			return
-		}
-	}
-}
-
-func (v *HostInputStore) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *HostInputStore) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *HostInputStore) encodeFields(e *encoder) {
-	e.text("answer")
-	v.Answer.encodeCBOR(e)
-}
-
-func (v *HostInputStore) decodeCBOR(d *decoder) {
-	*v = HostInputStore{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "answer":
-			v.Answer.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("HostInputStore", key)
-			return
-		}
-	}
-}
-
-func (v *HostInputWoke) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *HostInputWoke) fieldCount() int {
-	n := 0
-	if v.LogGrew {
-		n++
-	}
-	return n
-}
-
-func (v *HostInputWoke) encodeFields(e *encoder) {
-	if v.LogGrew {
-		e.text("logGrew")
-		e.bool(bool(v.LogGrew))
-	}
-}
-
-func (v *HostInputWoke) decodeCBOR(d *decoder) {
-	*v = HostInputWoke{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "logGrew":
-			v.LogGrew = d.boolean()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("HostInputWoke", key)
-			return
-		}
-	}
-}
-
-func (v *HostMessage) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *HostMessage) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *HostMessage) encodeFields(e *encoder) {
-	e.text("now")
-	e.time(int64(v.Now))
-	e.text("input")
-	v.Input.encodeCBOR(e)
-}
-
-func (v *HostMessage) decodeCBOR(d *decoder) {
-	*v = HostMessage{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "now":
-			v.Now = Timestamp(d.time())
-		case "input":
-			v.Input.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("HostMessage", key)
-			return
-		}
-	}
-}
-
 func (u *Job) encodeCBOR(e *encoder) {
 	switch {
 	case u.StartWorkflow != nil:
@@ -12890,16 +13299,21 @@ func (u *Job) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("startWorkflow")
 		u.StartWorkflow.encodeFields(e)
-	case u.ResolveStep != nil:
-		e.mapHeader(1 + u.ResolveStep.fieldCount())
+	case u.StepCompleted != nil:
+		e.mapHeader(1 + u.StepCompleted.fieldCount())
 		e.text("type")
-		e.text("resolveStep")
-		u.ResolveStep.encodeFields(e)
-	case u.FireWait != nil:
-		e.mapHeader(1 + u.FireWait.fieldCount())
+		e.text("stepCompleted")
+		u.StepCompleted.encodeFields(e)
+	case u.StepFailed != nil:
+		e.mapHeader(1 + u.StepFailed.fieldCount())
 		e.text("type")
-		e.text("fireWait")
-		u.FireWait.encodeFields(e)
+		e.text("stepFailed")
+		u.StepFailed.encodeFields(e)
+	case u.WaitCompleted != nil:
+		e.mapHeader(1 + u.WaitCompleted.fieldCount())
+		e.text("type")
+		e.text("waitCompleted")
+		u.WaitCompleted.encodeFields(e)
 	case u.HookCreated != nil:
 		e.mapHeader(1 + u.HookCreated.fieldCount())
 		e.text("type")
@@ -12966,12 +13380,15 @@ func (u *Job) decodeCBOR(d *decoder) {
 	case "startWorkflow":
 		u.StartWorkflow = new(JobStartWorkflow)
 		u.StartWorkflow.decodeCBOR(d)
-	case "resolveStep":
-		u.ResolveStep = new(JobResolveStep)
-		u.ResolveStep.decodeCBOR(d)
-	case "fireWait":
-		u.FireWait = new(JobFireWait)
-		u.FireWait.decodeCBOR(d)
+	case "stepCompleted":
+		u.StepCompleted = new(JobStepCompleted)
+		u.StepCompleted.decodeCBOR(d)
+	case "stepFailed":
+		u.StepFailed = new(JobStepFailed)
+		u.StepFailed.decodeCBOR(d)
+	case "waitCompleted":
+		u.WaitCompleted = new(JobWaitCompleted)
+		u.WaitCompleted.decodeCBOR(d)
 	case "hookCreated":
 		u.HookCreated = new(JobHookCreated)
 		u.HookCreated.decodeCBOR(d)
@@ -13056,27 +13473,27 @@ func (v *JobStartWorkflow) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *JobResolveStep) encodeCBOR(e *encoder) {
+func (v *JobStepCompleted) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *JobResolveStep) fieldCount() int {
+func (v *JobStepCompleted) fieldCount() int {
 	n := 3
 	return n
 }
 
-func (v *JobResolveStep) encodeFields(e *encoder) {
+func (v *JobStepCompleted) encodeFields(e *encoder) {
 	e.text("at")
 	e.time(int64(v.At))
-	e.text("stepId")
-	e.text(string(v.StepID))
-	e.text("result")
-	v.Result.encodeCBOR(e)
+	e.text("correlationId")
+	e.text(string(v.CorrelationID))
+	e.text("output")
+	e.bytes(v.Output)
 }
 
-func (v *JobResolveStep) decodeCBOR(d *decoder) {
-	*v = JobResolveStep{}
+func (v *JobStepCompleted) decodeCBOR(d *decoder) {
+	*v = JobStepCompleted{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -13086,39 +13503,41 @@ func (v *JobResolveStep) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "at":
 			v.At = Timestamp(d.time())
-		case "stepId":
-			v.StepID = StepID(d.text())
-		case "result":
-			v.Result.decodeCBOR(d)
+		case "correlationId":
+			v.CorrelationID = StepID(d.text())
+		case "output":
+			v.Output = d.bytes()
 		default:
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("JobResolveStep", key)
+			d.err = d.fieldError("JobStepCompleted", key)
 			return
 		}
 	}
 }
 
-func (v *JobFireWait) encodeCBOR(e *encoder) {
+func (v *JobStepFailed) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *JobFireWait) fieldCount() int {
-	n := 2
+func (v *JobStepFailed) fieldCount() int {
+	n := 3
 	return n
 }
 
-func (v *JobFireWait) encodeFields(e *encoder) {
+func (v *JobStepFailed) encodeFields(e *encoder) {
 	e.text("at")
 	e.time(int64(v.At))
-	e.text("waitId")
-	e.text(string(v.WaitID))
+	e.text("correlationId")
+	e.text(string(v.CorrelationID))
+	e.text("error")
+	e.bytes(v.Error)
 }
 
-func (v *JobFireWait) decodeCBOR(d *decoder) {
-	*v = JobFireWait{}
+func (v *JobStepFailed) decodeCBOR(d *decoder) {
+	*v = JobStepFailed{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -13128,13 +13547,55 @@ func (v *JobFireWait) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "at":
 			v.At = Timestamp(d.time())
-		case "waitId":
-			v.WaitID = WaitID(d.text())
+		case "correlationId":
+			v.CorrelationID = StepID(d.text())
+		case "error":
+			v.Error = d.bytes()
 		default:
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("JobFireWait", key)
+			d.err = d.fieldError("JobStepFailed", key)
+			return
+		}
+	}
+}
+
+func (v *JobWaitCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobWaitCompleted) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *JobWaitCompleted) encodeFields(e *encoder) {
+	e.text("at")
+	e.time(int64(v.At))
+	e.text("correlationId")
+	e.text(string(v.CorrelationID))
+}
+
+func (v *JobWaitCompleted) decodeCBOR(d *decoder) {
+	*v = JobWaitCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.time())
+		case "correlationId":
+			v.CorrelationID = WaitID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobWaitCompleted", key)
 			return
 		}
 	}
@@ -13659,9 +14120,6 @@ func (v *Limits) fieldCount() int {
 	if v.InlineStepDeadlineMargin != nil {
 		n++
 	}
-	if v.RunAheadDepth != nil {
-		n++
-	}
 	if v.ReplayTimeout != nil {
 		n++
 	}
@@ -13683,6 +14141,12 @@ func (v *Limits) fieldCount() int {
 	if v.NearElapsedWaitThreshold != nil {
 		n++
 	}
+	if v.OrchestratorPollInterval != nil {
+		n++
+	}
+	if v.OrchestratorFeedPollInterval != nil {
+		n++
+	}
 	return n
 }
 
@@ -13698,10 +14162,6 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.InlineStepDeadlineMargin != nil {
 		e.text("inlineStepDeadlineMargin")
 		e.int(int64((*v.InlineStepDeadlineMargin)))
-	}
-	if v.RunAheadDepth != nil {
-		e.text("runAheadDepth")
-		e.uint(uint64((*v.RunAheadDepth)))
 	}
 	if v.ReplayTimeout != nil {
 		e.text("replayTimeout")
@@ -13730,6 +14190,14 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.NearElapsedWaitThreshold != nil {
 		e.text("nearElapsedWaitThreshold")
 		e.int(int64((*v.NearElapsedWaitThreshold)))
+	}
+	if v.OrchestratorPollInterval != nil {
+		e.text("orchestratorPollInterval")
+		e.int(int64((*v.OrchestratorPollInterval)))
+	}
+	if v.OrchestratorFeedPollInterval != nil {
+		e.text("orchestratorFeedPollInterval")
+		e.int(int64((*v.OrchestratorFeedPollInterval)))
 	}
 }
 
@@ -13765,14 +14233,6 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.InlineStepDeadlineMargin = p0
-			}
-		case "runAheadDepth":
-			if d.null() {
-				v.RunAheadDepth = nil
-			} else {
-				p0 := new(uint32)
-				(*p0) = uint32(d.uint32())
-				v.RunAheadDepth = p0
 			}
 		case "replayTimeout":
 			if d.null() {
@@ -13829,6 +14289,22 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(Millis)
 				(*p0) = Millis(d.millis())
 				v.NearElapsedWaitThreshold = p0
+			}
+		case "orchestratorPollInterval":
+			if d.null() {
+				v.OrchestratorPollInterval = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.OrchestratorPollInterval = p0
+			}
+		case "orchestratorFeedPollInterval":
+			if d.null() {
+				v.OrchestratorFeedPollInterval = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.OrchestratorFeedPollInterval = p0
 			}
 		default:
 			d.skip()
@@ -15072,380 +15548,6 @@ func (v *NewEvent) decodeCBOR(d *decoder) {
 	}
 }
 
-func (u *Next) encodeCBOR(e *encoder) {
-	switch {
-	case u.Effects != nil:
-		e.mapHeader(1 + u.Effects.fieldCount())
-		e.text("type")
-		e.text("effects")
-		u.Effects.encodeFields(e)
-	case u.Read != nil:
-		e.mapHeader(1 + u.Read.fieldCount())
-		e.text("type")
-		e.text("read")
-		u.Read.encodeFields(e)
-	case u.Commit != nil:
-		e.mapHeader(1 + u.Commit.fieldCount())
-		e.text("type")
-		e.text("commit")
-		u.Commit.encodeFields(e)
-	case u.Activate != nil:
-		e.mapHeader(1 + u.Activate.fieldCount())
-		e.text("type")
-		e.text("activate")
-		u.Activate.encodeFields(e)
-	case u.AwaitSteps != nil:
-		e.mapHeader(1 + u.AwaitSteps.fieldCount())
-		e.text("type")
-		e.text("awaitSteps")
-		u.AwaitSteps.encodeFields(e)
-	case u.Wait != nil:
-		e.mapHeader(1 + u.Wait.fieldCount())
-		e.text("type")
-		e.text("wait")
-		u.Wait.encodeFields(e)
-	case u.Done != nil:
-		e.mapHeader(1 + u.Done.fieldCount())
-		e.text("type")
-		e.text("done")
-		u.Done.encodeFields(e)
-	default:
-		e.fail(errNoVariant("Next"))
-	}
-}
-
-func (u *Next) decodeCBOR(d *decoder) {
-	*u = Next{}
-	switch tag := d.tag("type"); tag {
-	case "effects":
-		u.Effects = new(NextEffects)
-		u.Effects.decodeCBOR(d)
-	case "read":
-		u.Read = new(NextRead)
-		u.Read.decodeCBOR(d)
-	case "commit":
-		u.Commit = new(NextCommit)
-		u.Commit.decodeCBOR(d)
-	case "activate":
-		u.Activate = new(Activation)
-		u.Activate.decodeCBOR(d)
-	case "awaitSteps":
-		u.AwaitSteps = new(NextAwaitSteps)
-		u.AwaitSteps.decodeCBOR(d)
-	case "wait":
-		u.Wait = new(NextWait)
-		u.Wait.decodeCBOR(d)
-	case "done":
-		u.Done = new(NextDone)
-		u.Done.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("Next", tag))
-		}
-	}
-}
-
-func (v *NextEffects) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *NextEffects) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *NextEffects) encodeFields(e *encoder) {
-	e.text("effects")
-	e.arrayHeader(len(v.Effects))
-	for i0 := range v.Effects {
-		v.Effects[i0].encodeCBOR(e)
-	}
-}
-
-func (v *NextEffects) decodeCBOR(d *decoder) {
-	*v = NextEffects{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "effects":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Effect, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, Effect{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Effects = list0
-			} else {
-				v.Effects = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("NextEffects", key)
-			return
-		}
-	}
-}
-
-func (v *NextRead) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *NextRead) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *NextRead) encodeFields(e *encoder) {
-	e.text("reads")
-	e.arrayHeader(len(v.Reads))
-	for i0 := range v.Reads {
-		v.Reads[i0].encodeCBOR(e)
-	}
-}
-
-func (v *NextRead) decodeCBOR(d *decoder) {
-	*v = NextRead{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "reads":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]RulesRead, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, RulesRead{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Reads = list0
-			} else {
-				v.Reads = nil
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("NextRead", key)
-			return
-		}
-	}
-}
-
-func (v *NextCommit) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *NextCommit) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *NextCommit) encodeFields(e *encoder) {
-	e.text("commit")
-	v.Commit.encodeCBOR(e)
-}
-
-func (v *NextCommit) decodeCBOR(d *decoder) {
-	*v = NextCommit{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "commit":
-			v.Commit.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("NextCommit", key)
-			return
-		}
-	}
-}
-
-func (v *NextAwaitSteps) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *NextAwaitSteps) fieldCount() int {
-	n := 1
-	if v.Until != nil {
-		n++
-	}
-	return n
-}
-
-func (v *NextAwaitSteps) encodeFields(e *encoder) {
-	e.text("start")
-	e.arrayHeader(len(v.Start))
-	for i0 := range v.Start {
-		v.Start[i0].encodeCBOR(e)
-	}
-	if v.Until != nil {
-		e.text("until")
-		e.time(int64((*v.Until)))
-	}
-}
-
-func (v *NextAwaitSteps) decodeCBOR(d *decoder) {
-	*v = NextAwaitSteps{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "start":
-			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]StepInvocation, 0, capacity(n0))
-				for d.more(&n0) {
-					list0 = append(list0, StepInvocation{})
-					list0[len(list0)-1].decodeCBOR(d)
-				}
-				v.Start = list0
-			} else {
-				v.Start = nil
-			}
-		case "until":
-			if d.null() {
-				v.Until = nil
-			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.time())
-				v.Until = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("NextAwaitSteps", key)
-			return
-		}
-	}
-}
-
-func (v *NextWait) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *NextWait) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *NextWait) encodeFields(e *encoder) {
-	e.text("until")
-	e.time(int64(v.Until))
-}
-
-func (v *NextWait) decodeCBOR(d *decoder) {
-	*v = NextWait{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "until":
-			v.Until = Timestamp(d.time())
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("NextWait", key)
-			return
-		}
-	}
-}
-
-func (v *NextDone) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *NextDone) fieldCount() int {
-	n := 1
-	if v.NotifyParent != nil {
-		n++
-	}
-	if v.Refusal != nil {
-		n++
-	}
-	return n
-}
-
-func (v *NextDone) encodeFields(e *encoder) {
-	e.text("outcome")
-	v.Outcome.encodeCBOR(e)
-	if v.NotifyParent != nil {
-		e.text("notifyParent")
-		if v.NotifyParent == nil {
-			e.null()
-		} else {
-			v.NotifyParent.encodeCBOR(e)
-		}
-	}
-	if v.Refusal != nil {
-		e.text("refusal")
-		e.text((*v.Refusal))
-	}
-}
-
-func (v *NextDone) decodeCBOR(d *decoder) {
-	*v = NextDone{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "outcome":
-			v.Outcome.decodeCBOR(d)
-		case "notifyParent":
-			if d.null() {
-				v.NotifyParent = nil
-			} else {
-				p0 := new(ParentNotice)
-				p0.decodeCBOR(d)
-				v.NotifyParent = p0
-			}
-		case "refusal":
-			if d.null() {
-				v.Refusal = nil
-			} else {
-				p0 := new(string)
-				(*p0) = d.text()
-				v.Refusal = p0
-			}
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("NextDone", key)
-			return
-		}
-	}
-}
-
 func (v *PageInfo) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -16546,71 +16648,186 @@ func (v *ReplayDivergence) decodeCBOR(d *decoder) {
 	}
 }
 
-func (u *ResultEncodedValueOrEncodedValue) encodeCBOR(e *encoder) {
+func (u *ReplayResult) encodeCBOR(e *encoder) {
 	switch {
-	case u.Ok != nil:
-		e.mapHeader(1)
-		e.text("ok")
-		if u.Ok == nil {
-			e.null()
-		} else {
-			e.bytes((*u.Ok))
-		}
-	case u.Err != nil:
-		e.mapHeader(1)
-		e.text("err")
-		if u.Err == nil {
-			e.null()
-		} else {
-			e.bytes((*u.Err))
-		}
+	case u.Suspended != nil:
+		e.mapHeader(1 + u.Suspended.fieldCount())
+		e.text("type")
+		e.text("suspended")
+		u.Suspended.encodeFields(e)
+	case u.Completed != nil:
+		e.mapHeader(1 + u.Completed.fieldCount())
+		e.text("type")
+		e.text("completed")
+		u.Completed.encodeFields(e)
+	case u.Failed != nil:
+		e.mapHeader(1 + u.Failed.fieldCount())
+		e.text("type")
+		e.text("failed")
+		u.Failed.encodeFields(e)
+	case u.Stopped != nil:
+		e.mapHeader(1 + u.Stopped.fieldCount())
+		e.text("type")
+		e.text("stopped")
+		u.Stopped.encodeFields(e)
 	default:
-		e.fail(errNoVariant("ResultEncodedValueOrEncodedValue"))
+		e.fail(errNoVariant("ReplayResult"))
 	}
 }
 
-func (u *ResultEncodedValueOrEncodedValue) decodeCBOR(d *decoder) {
-	*u = ResultEncodedValueOrEncodedValue{}
-	if d.peek()>>5 == majorText {
-		switch unit := d.text(); unit {
-		default:
-			if d.err == nil {
-				d.fail(errUnknownVariant("ResultEncodedValueOrEncodedValue", unit))
-			}
+func (u *ReplayResult) decodeCBOR(d *decoder) {
+	*u = ReplayResult{}
+	switch tag := d.tag("type"); tag {
+	case "suspended":
+		u.Suspended = new(ReplayResultSuspended)
+		u.Suspended.decodeCBOR(d)
+	case "completed":
+		u.Completed = new(ReplayResultCompleted)
+		u.Completed.decodeCBOR(d)
+	case "failed":
+		u.Failed = new(ReplayResultFailed)
+		u.Failed.decodeCBOR(d)
+	case "stopped":
+		u.Stopped = new(ReplayResultStopped)
+		u.Stopped.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("ReplayResult", tag))
 		}
-		return
 	}
+}
+
+func (v *ReplayResultSuspended) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ReplayResultSuspended) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *ReplayResultSuspended) encodeFields(e *encoder) {
+}
+
+func (v *ReplayResultSuspended) decodeCBOR(d *decoder) {
+	*v = ReplayResultSuspended{}
 	n, ok := d.mapHeader()
 	if !ok {
-		if d.err == nil {
-			d.fail(errNoVariant("ResultEncodedValueOrEncodedValue"))
-		}
 		return
 	}
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "ok":
-			if d.null() {
-				u.Ok = nil
-			} else {
-				p0 := new(EncodedValue)
-				(*p0) = d.bytes()
-				u.Ok = p0
-			}
-		case "err":
-			if d.null() {
-				u.Err = nil
-			} else {
-				p0 := new(EncodedValue)
-				(*p0) = d.bytes()
-				u.Err = p0
-			}
 		default:
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("ResultEncodedValueOrEncodedValue", key)
+			d.err = d.fieldError("ReplayResultSuspended", key)
+			return
+		}
+	}
+}
+
+func (v *ReplayResultCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ReplayResultCompleted) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ReplayResultCompleted) encodeFields(e *encoder) {
+	e.text("output")
+	e.bytes(v.Output)
+}
+
+func (v *ReplayResultCompleted) decodeCBOR(d *decoder) {
+	*v = ReplayResultCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "output":
+			v.Output = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ReplayResultCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *ReplayResultFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ReplayResultFailed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ReplayResultFailed) encodeFields(e *encoder) {
+	e.text("error")
+	e.bytes(v.Error)
+}
+
+func (v *ReplayResultFailed) decodeCBOR(d *decoder) {
+	*v = ReplayResultFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ReplayResultFailed", key)
+			return
+		}
+	}
+}
+
+func (v *ReplayResultStopped) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ReplayResultStopped) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *ReplayResultStopped) encodeFields(e *encoder) {
+}
+
+func (v *ReplayResultStopped) decodeCBOR(d *decoder) {
+	*v = ReplayResultStopped{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ReplayResultStopped", key)
 			return
 		}
 	}
@@ -20685,7 +20902,7 @@ func (v *RunInfo) encodeCBOR(e *encoder) {
 }
 
 func (v *RunInfo) fieldCount() int {
-	n := 5
+	n := 8
 	return n
 }
 
@@ -20700,6 +20917,12 @@ func (v *RunInfo) encodeFields(e *encoder) {
 	e.time(int64(v.StartedAt))
 	e.text("rootRunId")
 	e.text(string(v.RootRunID))
+	e.text("url")
+	e.text(v.URL)
+	e.text("encryption")
+	e.bool(bool(v.Encryption))
+	e.text("streamPrefix")
+	e.text(v.StreamPrefix)
 }
 
 func (v *RunInfo) decodeCBOR(d *decoder) {
@@ -20721,6 +20944,12 @@ func (v *RunInfo) decodeCBOR(d *decoder) {
 			v.StartedAt = Timestamp(d.time())
 		case "rootRunId":
 			v.RootRunID = RunID(d.text())
+		case "url":
+			v.URL = d.text()
+		case "encryption":
+			v.Encryption = d.boolean()
+		case "streamPrefix":
+			v.StreamPrefix = d.text()
 		default:
 			d.skip()
 		}
@@ -21782,46 +22011,6 @@ func (v *StepCommand) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("StepCommand", key)
-			return
-		}
-	}
-}
-
-func (v *StepCompletion) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *StepCompletion) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *StepCompletion) encodeFields(e *encoder) {
-	e.text("stepId")
-	e.text(string(v.StepID))
-	e.text("outcome")
-	v.Outcome.encodeCBOR(e)
-}
-
-func (v *StepCompletion) decodeCBOR(d *decoder) {
-	*v = StepCompletion{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "stepId":
-			v.StepID = StepID(d.text())
-		case "outcome":
-			v.Outcome.decodeCBOR(d)
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("StepCompletion", key)
 			return
 		}
 	}
@@ -23477,6 +23666,54 @@ func (v *TokenOwner) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *Turn) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *Turn) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *Turn) encodeFields(e *encoder) {
+	e.text("actions")
+	e.arrayHeader(len(v.Actions))
+	for i0 := range v.Actions {
+		v.Actions[i0].encodeCBOR(e)
+	}
+}
+
+func (v *Turn) decodeCBOR(d *decoder) {
+	*v = Turn{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "actions":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Action, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Action{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Actions = list0
+			} else {
+				v.Actions = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("Turn", key)
+			return
+		}
+	}
+}
+
 func (v *Wait) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -24010,191 +24247,6 @@ func (v *WorkflowInvokePayload) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("WorkflowInvokePayload", key)
-			return
-		}
-	}
-}
-
-func (u *WorkflowYield) encodeCBOR(e *encoder) {
-	switch {
-	case u.Blocked != nil:
-		e.mapHeader(1 + u.Blocked.fieldCount())
-		e.text("type")
-		e.text("blocked")
-		u.Blocked.encodeFields(e)
-	case u.Completed != nil:
-		e.mapHeader(1 + u.Completed.fieldCount())
-		e.text("type")
-		e.text("completed")
-		u.Completed.encodeFields(e)
-	case u.Failed != nil:
-		e.mapHeader(1 + u.Failed.fieldCount())
-		e.text("type")
-		e.text("failed")
-		u.Failed.encodeFields(e)
-	case u.Stopped != nil:
-		e.mapHeader(1 + u.Stopped.fieldCount())
-		e.text("type")
-		e.text("stopped")
-		u.Stopped.encodeFields(e)
-	default:
-		e.fail(errNoVariant("WorkflowYield"))
-	}
-}
-
-func (u *WorkflowYield) decodeCBOR(d *decoder) {
-	*u = WorkflowYield{}
-	switch tag := d.tag("type"); tag {
-	case "blocked":
-		u.Blocked = new(WorkflowYieldBlocked)
-		u.Blocked.decodeCBOR(d)
-	case "completed":
-		u.Completed = new(WorkflowYieldCompleted)
-		u.Completed.decodeCBOR(d)
-	case "failed":
-		u.Failed = new(WorkflowYieldFailed)
-		u.Failed.decodeCBOR(d)
-	case "stopped":
-		u.Stopped = new(WorkflowYieldStopped)
-		u.Stopped.decodeCBOR(d)
-	default:
-		if d.err == nil {
-			d.fail(errUnknownVariant("WorkflowYield", tag))
-		}
-	}
-}
-
-func (v *WorkflowYieldBlocked) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *WorkflowYieldBlocked) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *WorkflowYieldBlocked) encodeFields(e *encoder) {
-}
-
-func (v *WorkflowYieldBlocked) decodeCBOR(d *decoder) {
-	*v = WorkflowYieldBlocked{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("WorkflowYieldBlocked", key)
-			return
-		}
-	}
-}
-
-func (v *WorkflowYieldCompleted) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *WorkflowYieldCompleted) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *WorkflowYieldCompleted) encodeFields(e *encoder) {
-	e.text("output")
-	e.bytes(v.Output)
-}
-
-func (v *WorkflowYieldCompleted) decodeCBOR(d *decoder) {
-	*v = WorkflowYieldCompleted{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "output":
-			v.Output = d.bytes()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("WorkflowYieldCompleted", key)
-			return
-		}
-	}
-}
-
-func (v *WorkflowYieldFailed) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *WorkflowYieldFailed) fieldCount() int {
-	n := 1
-	return n
-}
-
-func (v *WorkflowYieldFailed) encodeFields(e *encoder) {
-	e.text("error")
-	e.bytes(v.Error)
-}
-
-func (v *WorkflowYieldFailed) decodeCBOR(d *decoder) {
-	*v = WorkflowYieldFailed{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "error":
-			v.Error = d.bytes()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("WorkflowYieldFailed", key)
-			return
-		}
-	}
-}
-
-func (v *WorkflowYieldStopped) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *WorkflowYieldStopped) fieldCount() int {
-	n := 0
-	return n
-}
-
-func (v *WorkflowYieldStopped) encodeFields(e *encoder) {
-}
-
-func (v *WorkflowYieldStopped) decodeCBOR(d *decoder) {
-	*v = WorkflowYieldStopped{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("WorkflowYieldStopped", key)
 			return
 		}
 	}
@@ -25064,9 +25116,67 @@ func (u *WorldResult) decodeCBOR(d *decoder) {
 // for a value of another type.
 func encodeGenerated(e *encoder, value any) bool {
 	switch v := value.(type) {
-	case Activation:
+	case Action:
 		v.encodeCBOR(e)
-	case *Activation:
+	case *Action:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionCommit:
+		v.encodeCBOR(e)
+	case *ActionCommit:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionDone:
+		v.encodeCBOR(e)
+	case *ActionDone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionID:
+		e.uint(uint64(v))
+	case ActionRead:
+		v.encodeCBOR(e)
+	case *ActionRead:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionReplay:
+		v.encodeCBOR(e)
+	case *ActionReplay:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionTimer:
+		v.encodeCBOR(e)
+	case *ActionTimer:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionWatch:
+		v.encodeCBOR(e)
+	case *ActionWatch:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionWorldCall:
+		v.encodeCBOR(e)
+	case *ActionWorldCall:
 		if v == nil {
 			e.null()
 		} else {
@@ -25261,6 +25371,70 @@ func encodeGenerated(e *encoder, value any) bool {
 	case AnalyticsWaitsListInput:
 		v.encodeCBOR(e)
 	case *AnalyticsWaitsListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Answer:
+		v.encodeCBOR(e)
+	case *Answer:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerEvents:
+		v.encodeCBOR(e)
+	case *AnswerEvents:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerFired:
+		v.encodeCBOR(e)
+	case *AnswerFired:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerReplayed:
+		v.encodeCBOR(e)
+	case *AnswerReplayed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerStepDone:
+		v.encodeCBOR(e)
+	case *AnswerStepDone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerStore:
+		v.encodeCBOR(e)
+	case *AnswerStore:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerWatched:
+		v.encodeCBOR(e)
+	case *AnswerWatched:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerWorldResult:
+		v.encodeCBOR(e)
+	case *AnswerWorldResult:
 		if v == nil {
 			e.null()
 		} else {
@@ -25722,14 +25896,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case CommandScheduleStep:
-		v.encodeCBOR(e)
-	case *CommandScheduleStep:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case CommandSetAttributes:
 		v.encodeCBOR(e)
 	case *CommandSetAttributes:
@@ -25741,6 +25907,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case CommandSleep:
 		v.encodeCBOR(e)
 	case *CommandSleep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandStep:
+		v.encodeCBOR(e)
+	case *CommandStep:
 		if v == nil {
 			e.null()
 		} else {
@@ -25820,24 +25994,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case Effect:
-		v.encodeCBOR(e)
-	case *Effect:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case EffectCompletion:
-		v.encodeCBOR(e)
-	case *EffectCompletion:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case EffectID:
-		e.uint(uint64(v))
 	case EncodedValue:
 		e.bytes(v)
 	case Event:
@@ -25943,6 +26099,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case Features:
 		v.encodeCBOR(e)
 	case *Features:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case Feed:
+		v.encodeCBOR(e)
+	case *Feed:
 		if v == nil {
 			e.null()
 		} else {
@@ -26062,62 +26226,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case HostInput:
-		v.encodeCBOR(e)
-	case *HostInput:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case HostInputEffectsCompleted:
-		v.encodeCBOR(e)
-	case *HostInputEffectsCompleted:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case HostInputStepsCompleted:
-		v.encodeCBOR(e)
-	case *HostInputStepsCompleted:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case HostInputStore:
-		v.encodeCBOR(e)
-	case *HostInputStore:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case HostInputWoke:
-		v.encodeCBOR(e)
-	case *HostInputWoke:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case HostInputYield:
-		v.encodeCBOR(e)
-	case *HostInputYield:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case HostMessage:
-		v.encodeCBOR(e)
-	case *HostMessage:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case InlinePolicy:
 		e.text(string(v))
 	case Job:
@@ -26139,14 +26247,6 @@ func encodeGenerated(e *encoder, value any) bool {
 	case JobCancel:
 		v.encodeCBOR(e)
 	case *JobCancel:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case JobFireWait:
-		v.encodeCBOR(e)
-	case *JobFireWait:
 		if v == nil {
 			e.null()
 		} else {
@@ -26224,17 +26324,33 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case JobResolveStep:
+	case JobStartWorkflow:
 		v.encodeCBOR(e)
-	case *JobResolveStep:
+	case *JobStartWorkflow:
 		if v == nil {
 			e.null()
 		} else {
 			v.encodeCBOR(e)
 		}
-	case JobStartWorkflow:
+	case JobStepCompleted:
 		v.encodeCBOR(e)
-	case *JobStartWorkflow:
+	case *JobStepCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobStepFailed:
+		v.encodeCBOR(e)
+	case *JobStepFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobWaitCompleted:
+		v.encodeCBOR(e)
+	case *JobWaitCompleted:
 		if v == nil {
 			e.null()
 		} else {
@@ -26384,62 +26500,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case Next:
-		v.encodeCBOR(e)
-	case *Next:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case NextAwaitSteps:
-		v.encodeCBOR(e)
-	case *NextAwaitSteps:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case NextCommit:
-		v.encodeCBOR(e)
-	case *NextCommit:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case NextDone:
-		v.encodeCBOR(e)
-	case *NextDone:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case NextEffects:
-		v.encodeCBOR(e)
-	case *NextEffects:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case NextRead:
-		v.encodeCBOR(e)
-	case *NextRead:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case NextWait:
-		v.encodeCBOR(e)
-	case *NextWait:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case PageInfo:
 		v.encodeCBOR(e)
 	case *PageInfo:
@@ -26570,16 +26630,48 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case ResolveData:
-		e.text(string(v))
-	case ResultEncodedValueOrEncodedValue:
+	case ReplayResult:
 		v.encodeCBOR(e)
-	case *ResultEncodedValueOrEncodedValue:
+	case *ReplayResult:
 		if v == nil {
 			e.null()
 		} else {
 			v.encodeCBOR(e)
 		}
+	case ReplayResultCompleted:
+		v.encodeCBOR(e)
+	case *ReplayResultCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ReplayResultFailed:
+		v.encodeCBOR(e)
+	case *ReplayResultFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ReplayResultStopped:
+		v.encodeCBOR(e)
+	case *ReplayResultStopped:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ReplayResultSuspended:
+		v.encodeCBOR(e)
+	case *ReplayResultSuspended:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ResolveData:
+		e.text(string(v))
 	case ResultEventResultOrWorldError:
 		v.encodeCBOR(e)
 	case *ResultEventResultOrWorldError:
@@ -27386,14 +27478,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case StepCompletion:
-		v.encodeCBOR(e)
-	case *StepCompletion:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case StepCreatedData:
 		v.encodeCBOR(e)
 	case *StepCreatedData:
@@ -27614,6 +27698,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case Turn:
+		v.encodeCBOR(e)
+	case *Turn:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Wait:
 		v.encodeCBOR(e)
 	case *Wait:
@@ -27653,46 +27745,6 @@ func encodeGenerated(e *encoder, value any) bool {
 	case WorkflowInvokePayload:
 		v.encodeCBOR(e)
 	case *WorkflowInvokePayload:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case WorkflowYield:
-		v.encodeCBOR(e)
-	case *WorkflowYield:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case WorkflowYieldBlocked:
-		v.encodeCBOR(e)
-	case *WorkflowYieldBlocked:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case WorkflowYieldCompleted:
-		v.encodeCBOR(e)
-	case *WorkflowYieldCompleted:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case WorkflowYieldFailed:
-		v.encodeCBOR(e)
-	case *WorkflowYieldFailed:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
-	case WorkflowYieldStopped:
-		v.encodeCBOR(e)
-	case *WorkflowYieldStopped:
 		if v == nil {
 			e.null()
 		} else {
@@ -27814,7 +27866,23 @@ func encodeGenerated(e *encoder, value any) bool {
 // false for a pointer to another type.
 func decodeGenerated(d *decoder, value any) bool {
 	switch v := value.(type) {
-	case *Activation:
+	case *Action:
+		v.decodeCBOR(d)
+	case *ActionCommit:
+		v.decodeCBOR(d)
+	case *ActionDone:
+		v.decodeCBOR(d)
+	case *ActionID:
+		*v = ActionID(d.uint32())
+	case *ActionRead:
+		v.decodeCBOR(d)
+	case *ActionReplay:
+		v.decodeCBOR(d)
+	case *ActionTimer:
+		v.decodeCBOR(d)
+	case *ActionWatch:
+		v.decodeCBOR(d)
+	case *ActionWorldCall:
 		v.decodeCBOR(d)
 	case *Active:
 		v.decodeCBOR(d)
@@ -27865,6 +27933,22 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *AnalyticsWaitRef:
 		v.decodeCBOR(d)
 	case *AnalyticsWaitsListInput:
+		v.decodeCBOR(d)
+	case *Answer:
+		v.decodeCBOR(d)
+	case *AnswerEvents:
+		v.decodeCBOR(d)
+	case *AnswerFired:
+		v.decodeCBOR(d)
+	case *AnswerReplayed:
+		v.decodeCBOR(d)
+	case *AnswerStepDone:
+		v.decodeCBOR(d)
+	case *AnswerStore:
+		v.decodeCBOR(d)
+	case *AnswerWatched:
+		v.decodeCBOR(d)
+	case *AnswerWorldResult:
 		v.decodeCBOR(d)
 	case *AttrSetData:
 		v.decodeCBOR(d)
@@ -27980,11 +28064,11 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *CommandReplyWaitScheduled:
 		v.decodeCBOR(d)
-	case *CommandScheduleStep:
-		v.decodeCBOR(d)
 	case *CommandSetAttributes:
 		v.decodeCBOR(d)
 	case *CommandSleep:
+		v.decodeCBOR(d)
+	case *CommandStep:
 		v.decodeCBOR(d)
 	case *CommandULID:
 		v.decodeCBOR(d)
@@ -28006,12 +28090,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *DeliveryStart:
 		v.decodeCBOR(d)
-	case *Effect:
-		v.decodeCBOR(d)
-	case *EffectCompletion:
-		v.decodeCBOR(d)
-	case *EffectID:
-		*v = EffectID(d.uint32())
 	case *EncodedValue:
 		*v = d.bytes()
 	case *Event:
@@ -28044,6 +28122,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Features:
 		v.decodeCBOR(d)
+	case *Feed:
+		v.decodeCBOR(d)
 	case *HealthCheckPayload:
 		v.decodeCBOR(d)
 	case *Hook:
@@ -28074,20 +28154,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *HooksListInput:
 		v.decodeCBOR(d)
-	case *HostInput:
-		v.decodeCBOR(d)
-	case *HostInputEffectsCompleted:
-		v.decodeCBOR(d)
-	case *HostInputStepsCompleted:
-		v.decodeCBOR(d)
-	case *HostInputStore:
-		v.decodeCBOR(d)
-	case *HostInputWoke:
-		v.decodeCBOR(d)
-	case *HostInputYield:
-		v.decodeCBOR(d)
-	case *HostMessage:
-		v.decodeCBOR(d)
 	case *InlinePolicy:
 		*v = InlinePolicy(d.text())
 	case *Job:
@@ -28095,8 +28161,6 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *JobAttributesSet:
 		v.decodeCBOR(d)
 	case *JobCancel:
-		v.decodeCBOR(d)
-	case *JobFireWait:
 		v.decodeCBOR(d)
 	case *JobHookClaimed:
 		v.decodeCBOR(d)
@@ -28116,9 +28180,13 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *JobRateFailed:
 		v.decodeCBOR(d)
-	case *JobResolveStep:
-		v.decodeCBOR(d)
 	case *JobStartWorkflow:
+		v.decodeCBOR(d)
+	case *JobStepCompleted:
+		v.decodeCBOR(d)
+	case *JobStepFailed:
+		v.decodeCBOR(d)
+	case *JobWaitCompleted:
 		v.decodeCBOR(d)
 	case *Limits:
 		v.decodeCBOR(d)
@@ -28162,20 +28230,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = Millis(d.millis())
 	case *NewEvent:
 		v.decodeCBOR(d)
-	case *Next:
-		v.decodeCBOR(d)
-	case *NextAwaitSteps:
-		v.decodeCBOR(d)
-	case *NextCommit:
-		v.decodeCBOR(d)
-	case *NextDone:
-		v.decodeCBOR(d)
-	case *NextEffects:
-		v.decodeCBOR(d)
-	case *NextRead:
-		v.decodeCBOR(d)
-	case *NextWait:
-		v.decodeCBOR(d)
 	case *PageInfo:
 		v.decodeCBOR(d)
 	case *Pagination:
@@ -28212,10 +28266,18 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *ReplayDivergence:
 		v.decodeCBOR(d)
+	case *ReplayResult:
+		v.decodeCBOR(d)
+	case *ReplayResultCompleted:
+		v.decodeCBOR(d)
+	case *ReplayResultFailed:
+		v.decodeCBOR(d)
+	case *ReplayResultStopped:
+		v.decodeCBOR(d)
+	case *ReplayResultSuspended:
+		v.decodeCBOR(d)
 	case *ResolveData:
 		*v = ResolveData(d.text())
-	case *ResultEncodedValueOrEncodedValue:
-		v.decodeCBOR(d)
 	case *ResultEventResultOrWorldError:
 		v.decodeCBOR(d)
 	case *ResultQueueResultOrWorldError:
@@ -28422,8 +28484,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *StepCommand:
 		v.decodeCBOR(d)
-	case *StepCompletion:
-		v.decodeCBOR(d)
 	case *StepCreatedData:
 		v.decodeCBOR(d)
 	case *StepDispatchInput:
@@ -28482,6 +28542,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = Timestamp(d.time())
 	case *TokenOwner:
 		v.decodeCBOR(d)
+	case *Turn:
+		v.decodeCBOR(d)
 	case *Wait:
 		v.decodeCBOR(d)
 	case *WaitCompletedData:
@@ -28495,16 +28557,6 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *WaitStatus:
 		*v = WaitStatus(d.text())
 	case *WorkflowInvokePayload:
-		v.decodeCBOR(d)
-	case *WorkflowYield:
-		v.decodeCBOR(d)
-	case *WorkflowYieldBlocked:
-		v.decodeCBOR(d)
-	case *WorkflowYieldCompleted:
-		v.decodeCBOR(d)
-	case *WorkflowYieldFailed:
-		v.decodeCBOR(d)
-	case *WorkflowYieldStopped:
 		v.decodeCBOR(d)
 	case *WorldCall:
 		v.decodeCBOR(d)
@@ -28541,14 +28593,98 @@ func decodeGenerated(d *decoder, value any) bool {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v Activation) MarshalCBOR() ([]byte, error) {
+func (v Action) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *Activation) UnmarshalCBOR(data []byte) error {
+func (v *Action) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionWorldCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionWorldCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionRead) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionRead) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionCommit) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionCommit) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionReplay) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionReplay) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionTimer) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionTimer) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionWatch) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionWatch) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionDone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionDone) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -28837,6 +28973,102 @@ func (v AnalyticsWaitsListInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *AnalyticsWaitsListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Answer) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Answer) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerWorldResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerWorldResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerStore) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerStore) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerReplayed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerReplayed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerStepDone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerStepDone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerFired) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerFired) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerEvents) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerEvents) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerWatched) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerWatched) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -29285,14 +29517,14 @@ func (v *Command) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v CommandScheduleStep) MarshalCBOR() ([]byte, error) {
+func (v CommandStep) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *CommandScheduleStep) UnmarshalCBOR(data []byte) error {
+func (v *CommandStep) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -29669,30 +29901,6 @@ func (v *DeliveryStart) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v Effect) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *Effect) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v EffectCompletion) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *EffectCompletion) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Event) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -29845,6 +30053,18 @@ func (v Features) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *Features) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Feed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Feed) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -30017,90 +30237,6 @@ func (v *HooksListInput) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostInput) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostInput) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostInputEffectsCompleted) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostInputEffectsCompleted) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostInputYield) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostInputYield) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostInputStepsCompleted) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostInputStepsCompleted) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostInputStore) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostInputStore) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostInputWoke) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostInputWoke) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostMessage) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostMessage) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Job) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -30125,26 +30261,38 @@ func (v *JobStartWorkflow) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v JobResolveStep) MarshalCBOR() ([]byte, error) {
+func (v JobStepCompleted) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *JobResolveStep) UnmarshalCBOR(data []byte) error {
+func (v *JobStepCompleted) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v JobFireWait) MarshalCBOR() ([]byte, error) {
+func (v JobStepFailed) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *JobFireWait) UnmarshalCBOR(data []byte) error {
+func (v *JobStepFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobWaitCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobWaitCompleted) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -30485,90 +30633,6 @@ func (v *NewEvent) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v Next) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *Next) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v NextEffects) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *NextEffects) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v NextRead) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *NextRead) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v NextCommit) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *NextCommit) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v NextAwaitSteps) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *NextAwaitSteps) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v NextWait) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *NextWait) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v NextDone) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *NextDone) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v PageInfo) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -30761,14 +30825,62 @@ func (v *ReplayDivergence) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v ResultEncodedValueOrEncodedValue) MarshalCBOR() ([]byte, error) {
+func (v ReplayResult) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *ResultEncodedValueOrEncodedValue) UnmarshalCBOR(data []byte) error {
+func (v *ReplayResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ReplayResultSuspended) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ReplayResultSuspended) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ReplayResultCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ReplayResultCompleted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ReplayResultFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ReplayResultFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ReplayResultStopped) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ReplayResultStopped) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -31973,18 +32085,6 @@ func (v *StepCommand) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v StepCompletion) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *StepCompletion) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v StepCreatedData) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -32309,6 +32409,18 @@ func (v *TokenOwner) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v Turn) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *Turn) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Wait) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -32365,66 +32477,6 @@ func (v WorkflowInvokePayload) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *WorkflowInvokePayload) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v WorkflowYield) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *WorkflowYield) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v WorkflowYieldBlocked) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *WorkflowYieldBlocked) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v WorkflowYieldCompleted) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *WorkflowYieldCompleted) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v WorkflowYieldFailed) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *WorkflowYieldFailed) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v WorkflowYieldStopped) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *WorkflowYieldStopped) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

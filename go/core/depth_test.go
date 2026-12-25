@@ -154,7 +154,7 @@ func TestRulesNestedEventData(t *testing.T) {
 // inputDepth deep, fails the step's only attempt with an error nested
 // errorDepth deep, and returns the error its step_failed records.
 func stepFailure(ctx context.Context, instance *core.Instance, inputDepth, errorDepth int) ([]byte, error) {
-	outcome := map[string]any{"type": "failed", "error": []byte(nestedDevalue(errorDepth)), "message": "boom", "fatal": false}
+	outcome := map[string]any{"type": "failed", "error": []byte("devl" + nestedDevalue(errorDepth)), "message": "boom", "fatal": false}
 	_, event, err := stepDelivery(ctx, instance, []byte("devl"+nestedDevalue(inputDepth)), outcome)
 	if err != nil {
 		return nil, err
@@ -206,42 +206,42 @@ func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, ou
 	}
 	defer session.Free(ctx)
 	var stepInput []byte
-	inputs := []map[string]any{
-		{"type": "effectsCompleted", "completed": []any{map[string]any{"id": 1, "result": map[string]any{"ok": map[string]any{"event": map[string]any{"event": map[string]any{
+	answers := []map[string]any{
+		{"type": "worldResult", "id": 1, "result": map[string]any{"ok": map[string]any{"event": map[string]any{"event": map[string]any{
 			"runId": benchRunID, "eventId": "evnt_01JQ8Z5K3M0000000000000074", "eventType": "step_started",
 			"data":          map[string]any{"stepName": "charge", "attempt": 1},
 			"correlationId": stepID, "createdAt": now + 5, "specVersion": 9,
-		}}}}}}},
-		{"type": "effectsCompleted", "completed": []any{map[string]any{"id": 2, "result": map[string]any{"ok": map[string]any{"encryptionKey": nil}}}}},
-		{"type": "stepsCompleted", "completed": []any{map[string]any{"stepId": stepID, "outcome": outcome}}},
+		}}}}},
+		{"type": "worldResult", "id": 2, "result": map[string]any{"ok": map[string]any{"encryptionKey": nil}}},
+		{"type": "stepDone", "stepId": stepID, "outcome": outcome},
 	}
-	for _, input := range inputs {
-		message, err := protocol.Marshal(map[string]any{"now": now, "input": input})
+	var turn protocol.Turn
+	for _, answer := range answers {
+		feed, err := protocol.Marshal(map[string]any{"now": now, "answers": []any{answer}})
 		if err != nil {
 			return nil, protocol.NewEvent{}, err
 		}
-		if output, err = session.Send(ctx, message); err != nil {
+		if output, err = session.Feed(ctx, feed); err != nil {
 			return nil, protocol.NewEvent{}, err
 		}
-		var next protocol.Next
-		if err := protocol.Unmarshal(output, &next); err != nil {
+		turn = protocol.Turn{}
+		if err := protocol.Unmarshal(output, &turn); err != nil {
 			return nil, protocol.NewEvent{}, err
 		}
-		if next.AwaitSteps != nil {
-			stepInput = next.AwaitSteps.Start[0].Input
+		for _, action := range turn.Actions {
+			if action.StartStep != nil {
+				stepInput = action.StartStep.Input
+			}
 		}
 	}
-	var next protocol.Next
-	if err := protocol.Unmarshal(output, &next); err != nil {
-		return nil, protocol.NewEvent{}, err
-	}
-	if next.Effects == nil || len(next.Effects.Effects) != 1 || next.Effects.Effects[0].Call.EventsCreate == nil {
+	if len(turn.Actions) != 1 || turn.Actions[0].WorldCall == nil || turn.Actions[0].WorldCall.Call.EventsCreate == nil {
 		return nil, protocol.NewEvent{}, errors.New("the step's end did not write its event")
 	}
-	return stepInput, next.Effects.Effects[0].Call.EventsCreate.Input.Event, nil
+	return stepInput, turn.Actions[0].WorldCall.Call.EventsCreate.Input.Event, nil
 }
 
-// opened returns a payload's devalue text, decompressing a zstd layer.
+// opened returns a payload's devalue value, `devl` and the text,
+// decompressing a zstd layer.
 func opened(payload []byte) ([]byte, error) {
 	if !bytes.HasPrefix(payload, []byte("zstd")) {
 		return payload, nil

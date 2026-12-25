@@ -552,12 +552,11 @@ fn a_database_from_a_newer_release_is_refused() {
 /// core write one event at a time.
 #[test]
 fn steps_scheduled_together_are_written_one_at_a_time() {
-    use workflow_native_core::delivery::Delivery;
+    use workflow_native_core::session::Session;
     use workflow_native_protocol::event::EventType;
     use workflow_native_protocol::queue::QueueResult;
     use workflow_native_protocol::worker::{
-        Command, DeliveryOutcome, DeliveryStart, EffectCompletion, HostInput, HostMessage, Next,
-        WorkflowYield,
+        Action, Answer, Command, DeliveryOutcome, DeliveryStart, Feed, ReplayResult,
     };
     use workflow_native_protocol::world::{
         EventsCreateInput, EventsListInput, RunsGetEncryptionKeyInput,
@@ -597,56 +596,58 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
         .call(now, WorldCall::EventsCreate(Box::new(created)))
         .unwrap();
 
-    let mut delivery = Delivery::start(start);
+    let (mut session, turn) = Session::start(start);
+    let mut actions: std::collections::VecDeque<Action> = turn.actions.into();
     let mut writes = Vec::new();
     let outcome = loop {
-        match delivery.next() {
-            Next::Effects { effects } => {
-                for effect in effects {
-                    let result = match effect.call {
-                        WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput { .. }) => {
-                            Ok(WorldResult::EncryptionKey(None))
+        let Some(action) = actions.pop_front() else {
+            panic!("the session asked for nothing");
+        };
+        let answer = match action {
+            Action::WorldCall { id, call } => {
+                let result = match call {
+                    WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput { .. }) => {
+                        Ok(WorldResult::EncryptionKey(None))
+                    }
+                    WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
+                        batch
+                            .items
+                            .iter()
+                            .map(|_| Ok(QueueResult::default()))
+                            .collect(),
+                    )),
+                    call => {
+                        if let WorldCall::EventsCreateBatch(_) = call {
+                            panic!("the core sent events.createBatch to the Local World");
                         }
-                        WorldCall::QueueBatch(batch) => Ok(WorldResult::QueuedBatch(
-                            batch
-                                .items
-                                .iter()
-                                .map(|_| Ok(QueueResult::default()))
-                                .collect(),
-                        )),
-                        call => {
-                            if let WorldCall::EventsCreateBatch(_) = call {
-                                panic!("the core sent events.createBatch to the Local World");
-                            }
-                            if let WorldCall::EventsCreate(input) = &call {
-                                writes.push(input.event.kind.event_type());
-                            }
-                            world.call(now, call)
+                        if let WorldCall::EventsCreate(input) = &call {
+                            writes.push(input.event.kind.event_type());
                         }
-                    };
-                    let input = HostInput::EffectsCompleted {
-                        completed: vec![EffectCompletion {
-                            id: effect.id,
-                            result,
-                        }],
-                    };
-                    delivery.send(HostMessage { now, input }).unwrap();
-                }
-            }
-            Next::Activate(_) => {
-                for _ in 0..2 {
-                    let schedule = serde_json::json!({ "type": "scheduleStep", "name": "charge", "input": "W1s3XV0=" });
-                    let command: Command = serde_json::from_value(schedule).unwrap();
-                    delivery.command(command).unwrap();
-                }
-                let input = HostInput::Yield {
-                    result: WorkflowYield::Blocked,
+                        world.call(now, call)
+                    }
                 };
-                delivery.send(HostMessage { now, input }).unwrap();
+                Answer::WorldResult { id, result }
             }
-            Next::Done { outcome, .. } => break outcome,
+            Action::Replay { .. } => {
+                for _ in 0..2 {
+                    let step = serde_json::json!({ "type": "step", "stepName": "charge", "input": "ZGV2bFtbN11d" });
+                    let command: Command = serde_json::from_value(step).unwrap();
+                    session.command(command).unwrap();
+                }
+                Answer::Replayed {
+                    result: ReplayResult::Suspended,
+                }
+            }
+            Action::Done { outcome, .. } => break outcome,
             other => panic!("unexpected {other:?}"),
-        }
+        };
+        let turn = session
+            .feed(Feed {
+                now,
+                answers: vec![answer],
+            })
+            .unwrap();
+        actions.extend(turn.actions);
     };
 
     assert_eq!(outcome, DeliveryOutcome::Ack);

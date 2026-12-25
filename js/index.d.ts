@@ -35,7 +35,7 @@ export declare class Instance {
   protocolVersion(): number;
   /**
    * Starts a delivery from an encoded DeliveryStart; returns its session and
-   * the encoded first Next.
+   * the encoded first Turn.
    */
   start(start: Uint8Array): [Session, Uint8Array];
   /**
@@ -47,8 +47,8 @@ export declare class Instance {
 
 /** One delivery's session. */
 export declare class Session {
-  /** Answers the machine with an encoded HostMessage; returns the encoded Next. */
-  send(message: Uint8Array): Uint8Array;
+  /** Feeds the session an encoded Feed of answers; returns the encoded next Turn. */
+  feed(feed: Uint8Array): Uint8Array;
   /** Answers a Command the workflow sent; returns the encoded CommandReply. */
   command(command: Uint8Array): Uint8Array;
   /** Answers a StepCommand a running step sent; returns the encoded CommandReply. */

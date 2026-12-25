@@ -138,10 +138,10 @@ consume these, never build the core.
 ## Rules
 
 - The core stays sans-IO: no clocks, threads, randomness, network or file
-  access, and no calls into user code. Time comes in host messages,
-  randomness from the run's seed, and everything else through `Effect`s and
-  `Activation`s. This is what lets one core run natively, behind the C ABI
-  and in WebAssembly.
+  access, and no calls into user code. Time comes in each feed, randomness
+  from the run's seed, and everything else through the actions of its turns
+  and the answers the host feeds back. This is what lets one core run
+  natively, behind the C ABI and in WebAssembly.
 - Follow the Workflow SDK's formats and behavior. When go-workflow and the SDK
   differ, the SDK wins; read its source before deciding. Changes to stored
   data need the SDK's agreement, since the SDK reads it.

@@ -45,7 +45,7 @@ uint32_t wfn_spec_version(void);
 WfnSession *wfn_delivery_new(uint32_t format);
 
 // Starts the session's delivery from the encoded `DeliveryStart` at
-// `input`, `len` bytes long, and returns the first `Next`.
+// `input`, `len` bytes long, and returns the first `Turn`.
 //
 // # Safety
 //
@@ -53,16 +53,16 @@ WfnSession *wfn_delivery_new(uint32_t format);
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
 WfnOutput wfn_delivery_start(WfnSession *session, const uint8_t *input, size_t len);
 
-// Answers the session's delivery with the encoded `HostMessage` at `input`,
-// `len` bytes long, and returns the next `Next`.
+// Feeds the session's delivery the encoded `Feed` at `input`, `len` bytes
+// long, and returns the next `Turn`.
 //
 // # Safety
 //
 // As for `wfn_delivery_start`.
-WfnOutput wfn_delivery_send(WfnSession *session, const uint8_t *input, size_t len);
+WfnOutput wfn_delivery_feed(WfnSession *session, const uint8_t *input, size_t len);
 
 // Sends the encoded `Command` at `input`, `len` bytes long, of the workflow
-// the delivery has activated, and returns the `CommandReply`.
+// the delivery replays, and returns the `CommandReply`.
 //
 // # Safety
 //

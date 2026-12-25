@@ -2,13 +2,13 @@
 //! core.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use workflow_native_core::protocol::world::StreamsWriteMultiInput;
 
-use futures_util::future::join_all;
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use futures_util::{FutureExt, future::BoxFuture as LocalCall};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use workflow_native_core::protocol::entities::Run;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
@@ -20,19 +20,18 @@ use workflow_native_core::protocol::rules::{RulesRecord, RulesWrite};
 use workflow_native_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
 use workflow_native_core::protocol::time::{Millis, Timestamp};
 use workflow_native_core::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, EffectCompletion, HostInput, HostMessage, Job, Next,
-    ParentNotice, StepCompletion, StepInvocation, StepOutcome, WorkflowYield,
+    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, ParentNotice, ReplayResult,
+    StepInvocation, StepOutcome,
 };
 use workflow_native_core::protocol::world::{
-    EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
+    EventBatchResult, EventResult, StreamsWriteMultiInput, WorldCall, WorldError, WorldResult,
 };
 use workflow_native_core::session::Session as Machine;
 
 use crate::error::timestamp;
-use crate::live_feed::{Intervals, LogTail, Seen};
 use crate::registry::Registry;
 use crate::warnings::RunLog;
-use crate::worlds::{BoxFuture, StoreTransaction, StreamRef, World};
+use crate::worlds::{BoxFuture, EventsSubscribeInput, StoreTransaction, StreamRef, World};
 use crate::{Error, executor, lifecycle, step, telemetry};
 
 /// Executes each message a World's queue delivers, as a queue handler.
@@ -76,9 +75,11 @@ impl<E: Executor + ?Sized> Executor for Arc<E> {
 }
 
 /// Executes a World's deliveries through the core: starts the core's
-/// machine for each, makes the World calls it asks for, runs workflow code
-/// when it activates the workflow and step functions on tokio when it
-/// awaits steps. A World builds one and hands it to its [`Executor`].
+/// session for each and carries out each turn's actions as they come: makes
+/// the World calls, replays workflow code, runs step functions on tokio,
+/// arms timers and follows the World's push of the run's events, feeding
+/// back each answer once it has one. A World builds one and hands it to its
+/// [`Executor`].
 pub struct Runtime {
     pub(crate) world: Arc<dyn World>,
     /// The near-due timers this process sent, by key.
@@ -176,21 +177,25 @@ impl Watch {
 
     /// Ends the span of the workflow the delivery holds, with its result
     /// when it returned or failed.
-    fn end_workflow(&self, result: Option<&WorkflowYield>) {
+    fn end_workflow(&self, result: Option<&ReplayResult>) {
         if let Some(span) = lock(&self.run_span).take() {
             span.end(result, lock(&self.log).count());
         }
     }
 }
 
-/// One of a delivery's writes as a Store transaction: what the delivery's
+/// A delivery's writes as a Store transaction: the reads and commits its
 /// session asks of the Store, and the events it committed, which the host
 /// observes as it would a World's answer.
 struct DeliveryWrite<'a> {
     delivery: &'a Arc<Mutex<Machine>>,
+    /// The Store's reads and commits the session asked for, in order.
+    asked: VecDeque<Action>,
+    /// The turns' other actions, which the delivery carries out after.
+    rest: Vec<Action>,
     /// The commit asked for last.
     commit: Option<StoreCommit>,
-    observed: Vec<(Seen, Result<WorldResult, WorldError>)>,
+    observed: Vec<WorldResult>,
     /// The session's refusal of an answer.
     failed: Option<String>,
 }
@@ -200,9 +205,9 @@ impl StoreTransaction for DeliveryWrite<'_> {
         if self.failed.is_some() {
             return None;
         }
-        match lock(self.delivery).next() {
-            Next::Read { reads } => Some(StoreRequest::Read { reads }),
-            Next::Commit { commit } => {
+        match self.asked.pop_front()? {
+            Action::Read { reads } => Some(StoreRequest::Read { reads }),
+            Action::Commit { commit } => {
                 self.commit = Some(commit.clone());
                 Some(StoreRequest::Commit { commit })
             }
@@ -222,33 +227,40 @@ impl StoreTransaction for DeliveryWrite<'_> {
                     if let RulesRecord::Events { events } = record
                         && !events.is_empty()
                     {
-                        self.observed.push((
-                            Seen::Write,
-                            Ok(WorldResult::EventBatch(EventBatchResult {
+                        self.observed
+                            .push(WorldResult::EventBatch(EventBatchResult {
                                 results: Vec::new(),
                                 events: events.clone(),
                                 has_more: false,
                                 allocated: None,
-                            })),
-                        ));
+                            }));
                     }
                 }
             }
             _ => {}
         }
-        let sent = lock(self.delivery).send(HostMessage {
+        let turn = lock(self.delivery).feed(Feed {
             now: now(),
-            input: HostInput::Store { answer },
+            answers: vec![Answer::Store { answer }],
         });
-        if let Err(error) = sent {
-            self.failed = Some(error.to_string());
+        match turn {
+            Ok(turn) => {
+                for action in turn.actions {
+                    if matches!(action, Action::Read { .. } | Action::Commit { .. }) {
+                        self.asked.push_back(action);
+                    } else {
+                        self.rest.push(action);
+                    }
+                }
+            }
+            Err(error) => self.failed = Some(error.to_string()),
         }
     }
 }
 
 /// A commit's events as the answer the host observes: each appended event
 /// with the run the commit wrote, by run.
-fn committed(commit: StoreCommit) -> Vec<(Seen, Result<WorldResult, WorldError>)> {
+fn committed(commit: StoreCommit) -> Vec<WorldResult> {
     let runs: std::collections::HashMap<RunId, Run> = commit
         .writes
         .iter()
@@ -275,7 +287,7 @@ fn committed(commit: StoreCommit) -> Vec<(Seen, Result<WorldResult, WorldError>)
                 lock_handoffs: Vec::new(),
                 lock_tick: None,
             };
-            (Seen::Write, Ok(WorldResult::Event(Box::new(result))))
+            WorldResult::Event(Box::new(result))
         })
         .collect()
 }
@@ -320,15 +332,6 @@ impl Runtime {
             .invoke()
             .map(|message| message.run_id.clone())
             .unwrap_or_default();
-        // An orchestrator delivery watches its run's log while it waits, so
-        // another writer's event wakes the core with `logGrew`.
-        let mut tail = LogTail::new(
-            message
-                .invoke()
-                .filter(|message| message.step_id.is_none())
-                .map(|message| message.run_id.clone()),
-            Intervals::from_env(),
-        );
         let mut entropy = vec![0u8; 32];
         getrandom::fill(&mut entropy).expect("the system has no randomness");
         let features = self.world.features();
@@ -340,6 +343,7 @@ impl Runtime {
             entropy: Payload::from(entropy),
             deployment_id: self.world.get_deployment_id(),
             environment: self.world.get_environment(),
+            base_url: self.world.base_url(),
             capabilities: self.world.capabilities(),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
@@ -347,158 +351,131 @@ impl Runtime {
             registry: registry.protocol(),
             limits: crate::limits::with_env(&registry.limits),
         };
-        let delivery = Arc::new(Mutex::new(Machine::start(start)));
-        let (completed_tx, mut completed_rx) = mpsc::unbounded_channel();
-        let mut held: VecDeque<StepCompletion> = VecDeque::new();
-        // The delivery's workflow, held between its activations and
-        // discarded with the delivery.
+        let (machine, first) = Machine::start(start);
+        let delivery = Arc::new(Mutex::new(machine));
+        let mut actions: VecDeque<Action> = first.actions.into();
+        // The World calls in flight.
+        let mut calls: FuturesUnordered<LocalCall<'_, Answer>> = FuturesUnordered::new();
+        // The steps, timers and push send their answers here; dropping the
+        // tasks stops the timers and the push.
+        let (answer_tx, mut answer_rx) = mpsc::unbounded_channel();
+        let mut tasks = JoinSet::new();
+        let mut answers = Vec::new();
+        // The delivery's workflow, held between its replays and discarded
+        // with the delivery.
         let mut workflow: Option<executor::Workflow> = None;
-        // Set once the core read the run's key, which workflow and step
-        // code read as the run's `features.encryption`.
-        let encrypted = Arc::new(AtomicBool::new(false));
         loop {
-            let next = lock(&delivery).next();
-            let inputs = match next {
-                Next::Effects { effects } => {
-                    let results = join_all(effects.into_iter().map(|effect| async move {
-                        let seen = Seen::of(&effect.call);
-                        (effect.id, seen, self.call(watch, effect.call).await)
-                    }))
-                    .await;
-                    if results.iter().any(|(_, _, result)| {
-                        matches!(result, Ok(WorldResult::EncryptionKey(Some(_))))
-                    }) {
-                        encrypted.store(true, Ordering::SeqCst);
+            while let Some(action) = actions.pop_front() {
+                match action {
+                    Action::WorldCall { id, call } => {
+                        calls.push(Box::pin(async move {
+                            let result = self.call(watch, call).await;
+                            Answer::WorldResult { id, result }
+                        }));
                     }
-                    for (_, seen, result) in &results {
-                        tail.observe(seen, result);
-                    }
-                    let completed = results
-                        .into_iter()
-                        .map(|(id, _, result)| EffectCompletion { id, result })
-                        .collect();
-                    vec![HostInput::EffectsCompleted { completed }]
-                }
-                Next::Read { .. } | Next::Commit { .. } => {
-                    let Some(store) = self.world.store() else {
-                        return DeliveryOutcome::Retry {
-                            message: "the core asked a World without a Store to read".to_owned(),
+                    action @ (Action::Read { .. } | Action::Commit { .. }) => {
+                        let Some(store) = self.world.store() else {
+                            return DeliveryOutcome::Retry {
+                                message: "the core asked a World without a Store to read"
+                                    .to_owned(),
+                            };
                         };
-                    };
-                    let mut tx = DeliveryWrite {
-                        delivery: &delivery,
-                        commit: None,
-                        observed: Vec::new(),
-                        failed: None,
-                    };
-                    store.serve(&mut tx).await;
-                    if let Some(error) = tx.failed {
-                        return DeliveryOutcome::Retry { message: error };
-                    }
-                    for (seen, result) in tx.observed {
-                        tail.observe(&seen, &result);
-                        if let Ok(result) = &result {
+                        let mut tx = DeliveryWrite {
+                            delivery: &delivery,
+                            asked: VecDeque::from([action]),
+                            rest: Vec::new(),
+                            commit: None,
+                            observed: Vec::new(),
+                            failed: None,
+                        };
+                        store.serve(&mut tx).await;
+                        if let Some(error) = tx.failed {
+                            return DeliveryOutcome::Retry { message: error };
+                        }
+                        for result in &tx.observed {
                             watch.observe(true, result);
                         }
+                        actions.extend(tx.rest);
                     }
-                    Vec::new()
-                }
-                Next::Activate(activation) => {
-                    if let Some(Job::StartWorkflow { run, .. }) = activation.jobs.first() {
-                        // A fresh replay discards the workflow held before.
-                        watch.end_workflow(None);
-                        *lock(&watch.run_span) = Some(watch.trace.workflow_run(run));
-                    }
-                    if let Some(span) = lock(&watch.run_span).as_mut() {
-                        span.activated(activation.jobs.len());
-                    }
-                    let workflow = workflow.get_or_insert_with(|| {
-                        executor::Workflow::new(&self.world, &delivery, &encrypted)
-                    });
-                    let Some(result) = workflow.activate(registry, activation).await else {
-                        return DeliveryOutcome::Retry {
-                            message: "the workflow's thread ended".to_owned(),
+                    Action::Replay { jobs } => {
+                        if let Some(Job::StartWorkflow { run, .. }) = jobs.first() {
+                            // A fresh replay discards the workflow held before.
+                            watch.end_workflow(None);
+                            *lock(&watch.run_span) = Some(watch.trace.workflow_run(run));
+                        }
+                        if let Some(span) = lock(&watch.run_span).as_mut() {
+                            span.replayed(jobs.len());
+                        }
+                        let workflow = workflow
+                            .get_or_insert_with(|| executor::Workflow::new(&self.world, &delivery));
+                        let Some(result) = workflow.replay(registry, jobs).await else {
+                            return DeliveryOutcome::Retry {
+                                message: "the workflow's thread ended".to_owned(),
+                            };
                         };
-                    };
-                    if !matches!(result, WorkflowYield::Blocked) {
-                        watch.end_workflow(Some(&result));
+                        if !matches!(result, ReplayResult::Suspended) {
+                            watch.end_workflow(Some(&result));
+                        }
+                        answers.push(Answer::Replayed { result });
                     }
-                    vec![HostInput::Yield { result }]
-                }
-                Next::AwaitSteps { start, until } => {
-                    for invocation in start {
+                    Action::StartStep(invocation) => {
                         self.spawn_step(
                             registry,
                             invocation,
                             &delivery,
-                            encrypted.load(Ordering::SeqCst),
                             &watch.trace,
-                            completed_tx.clone(),
+                            answer_tx.clone(),
                         );
                     }
-                    // Returns once a step returns, `until` passes or another
-                    // writer adds to the run's log, as the Workflow SDK's
-                    // `awaitInlineProgress` waits.
-                    tail.watch(&self.world);
-                    if held.is_empty() && !tail.has_grown() {
-                        let completed = async {
-                            match until {
-                                Some(until) => {
-                                    tokio::time::timeout(until_duration(until), completed_rx.recv())
-                                        .await
-                                        .ok()
-                                        .flatten()
-                                }
-                                None => completed_rx.recv().await,
-                            }
-                        };
-                        tokio::select! {
-                            biased;
-                            first = completed => held.extend(first),
-                            () = tail.grown() => {}
+                    Action::Timer { id, at } => {
+                        let fired = answer_tx.clone();
+                        tasks.spawn(async move {
+                            tokio::time::sleep(until_duration(at)).await;
+                            let _ = fired.send(Answer::Fired { id });
+                        });
+                    }
+                    Action::Watch { run_id, after_slot } => {
+                        tasks.spawn(push(
+                            self.world.clone(),
+                            EventsSubscribeInput { run_id, after_slot },
+                            answer_tx.clone(),
+                        ));
+                    }
+                    Action::Done {
+                        outcome,
+                        notify_parent,
+                        refusal,
+                    } => {
+                        if let Some(notice) = notify_parent {
+                            self.notify_parent(notice).await;
                         }
-                    }
-                    while let Ok(completion) = completed_rx.try_recv() {
-                        held.push_back(completion);
-                    }
-                    if held.is_empty() {
-                        vec![HostInput::Woke {
-                            log_grew: tail.take_grown(),
-                        }]
-                    } else {
-                        vec![HostInput::StepsCompleted {
-                            completed: held.drain(..).collect(),
-                        }]
+                        if let Some(refusal) = refusal {
+                            tracing::error!(run_id = %run_id, "{refusal}");
+                        }
+                        return outcome;
                     }
                 }
-                Next::Wait { until } => {
-                    tail.watch(&self.world);
-                    let grown = tokio::select! {
-                        biased;
-                        () = tokio::time::sleep(until_duration(until)) => false,
-                        () = tail.grown() => true,
-                    };
-                    vec![HostInput::Woke {
-                        log_grew: grown && tail.take_grown(),
-                    }]
+            }
+            if answers.is_empty() {
+                tokio::select! {
+                    Some(answer) = calls.next(), if !calls.is_empty() => answers.push(answer),
+                    Some(answer) = answer_rx.recv() => answers.push(answer),
                 }
-                Next::Done {
-                    outcome,
-                    notify_parent,
-                    refusal,
-                } => {
-                    if let Some(notice) = notify_parent {
-                        self.notify_parent(notice).await;
-                    }
-                    if let Some(refusal) = refusal {
-                        tracing::error!(run_id = %run_id, "{refusal}");
-                    }
-                    return outcome;
-                }
-            };
-            for input in inputs {
-                let sent = lock(&delivery).send(HostMessage { now: now(), input });
-                if let Err(error) = sent {
+            }
+            // Everything else already answered goes in the same feed.
+            while let Some(Some(answer)) = calls.next().now_or_never() {
+                answers.push(answer);
+            }
+            while let Ok(answer) = answer_rx.try_recv() {
+                answers.push(answer);
+            }
+            let fed = lock(&delivery).feed(Feed {
+                now: now(),
+                answers: std::mem::take(&mut answers),
+            });
+            match fed {
+                Ok(turn) => actions.extend(turn.actions),
+                Err(error) => {
                     return DeliveryOutcome::Retry {
                         message: error.to_string(),
                     };
@@ -512,9 +489,8 @@ impl Runtime {
         registry: &Registry,
         invocation: StepInvocation,
         delivery: &Arc<Mutex<Machine>>,
-        encrypted: bool,
         trace: &telemetry::DeliveryTrace,
-        completed: mpsc::UnboundedSender<StepCompletion>,
+        answers: mpsc::UnboundedSender<Answer>,
     ) {
         let step_id = invocation.step_id.clone();
         let Some(entry) = registry.step_entry(&invocation.step_name) else {
@@ -522,7 +498,7 @@ impl Runtime {
             // it changed under the delivery.
             let error =
                 crate::Error::new(format!("step {:?} is not registered", invocation.step_name));
-            let _ = completed.send(StepCompletion {
+            let _ = answers.send(Answer::StepDone {
                 step_id,
                 outcome: StepOutcome::Failed {
                     error: executor::encoded(error.to_devalue()),
@@ -539,10 +515,10 @@ impl Runtime {
         let span = trace.step(&invocation);
         tokio::spawn(async move {
             let outcome = span
-                .instrument(step::run(entry, invocation, world, delivery, encrypted))
+                .instrument(step::run(entry, invocation, world, delivery))
                 .await;
             span.end(&outcome);
-            let _ = completed.send(StepCompletion { step_id, outcome });
+            let _ = answers.send(Answer::StepDone { step_id, outcome });
         });
     }
 
@@ -632,6 +608,42 @@ fn health_check_answer(check: &HealthCheckPayload) -> String {
         workflow_native_core::protocol::SPEC_VERSION,
         now().0,
     )
+}
+
+/// Follows the World's push of a run's events, `events.subscribe`, and
+/// sends the core what it pushes and whether it is up.
+async fn push(
+    world: Arc<dyn World>,
+    input: EventsSubscribeInput,
+    answers: mpsc::UnboundedSender<Answer>,
+) {
+    let run_id = input.run_id.clone();
+    let mut feed = match world.events().subscribe(input).await {
+        Ok(Some(feed)) => feed,
+        Ok(None) => {
+            let _ = answers.send(Answer::Watched { live: false });
+            return;
+        }
+        Err(error) => {
+            tracing::debug!(run_id = %run_id, error = %error.message, "live event feed unavailable; polling only");
+            let _ = answers.send(Answer::Watched { live: false });
+            return;
+        }
+    };
+    let _ = answers.send(Answer::Watched { live: true });
+    let error = loop {
+        match feed.next().await {
+            Some(Ok(event)) => {
+                let _ = answers.send(Answer::Events {
+                    events: vec![event],
+                });
+            }
+            Some(Err(error)) => break Some(error),
+            None => break None,
+        }
+    };
+    tracing::debug!(run_id = %run_id, error = ?error.map(|error| error.message), "live event feed stopped; polling only");
+    let _ = answers.send(Answer::Watched { live: false });
 }
 
 /// Reports whether `key` is a timer's key by the second it was sent,

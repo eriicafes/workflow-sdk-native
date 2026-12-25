@@ -69,6 +69,14 @@ test("a World is described by its declared capabilities and its methods", () => 
   assert.deepEqual(describeWorld({}), { methods: [] });
 });
 
+test("the poll intervals are read from the environment in milliseconds", () => {
+  assert.deepEqual(
+    limits({ WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS: "0", WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS: "2500.5" }),
+    { orchestratorPollInterval: 0, orchestratorFeedPollInterval: 2_500 },
+  );
+  assert.deepEqual(limits({ WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS: "-1", WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS: "soon" }), {});
+});
+
 test("the wait limits are read from the environment as the SDK reads them", () => {
   assert.deepEqual(limits({}), {});
   assert.deepEqual(
@@ -92,18 +100,18 @@ test("the core takes a delivery start with a World's description as it is", asyn
   session.free();
 });
 
-// Plays a vector up to the first effect calling `method`, and returns its
+// Plays a vector up to the first World call of `method`, and returns its
 // input as the core wrote it.
 async function firstCall(name, method) {
   const instance = await Instance.create();
   const { start, script } = vector(name);
   const [session, first] = instance.start(encode(start));
   try {
-    let next = decode(first);
+    let turn = decode(first);
     for (const step of script) {
-      const effect = next.type === "effects" && next.effects.find((effect) => effect.call.method === method);
-      if (effect) return effect.call.input;
-      if (step.send) next = decode(session.send(encode(step.send)));
+      const call = turn.actions.find((action) => action.type === "worldCall" && action.call.method === method);
+      if (call) return call.call.input;
+      if (step.feed) turn = decode(session.feed(encode(step.feed)));
       else if (step.command) session.command(encode(step.command));
     }
   } finally {

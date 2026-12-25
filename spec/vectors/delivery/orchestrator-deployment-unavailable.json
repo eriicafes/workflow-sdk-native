@@ -41,10 +41,10 @@
   },
   "script": [
     {
-      "expect": {
-        "type": "effects",
-        "effects": [
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 1,
             "call": {
               "method": "runs.get",
@@ -57,36 +57,32 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 1,
-              "result": {
-                "ok": {
-                  "run": {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "workflowName": "order",
-                    "status": "running",
-                    "specVersion": 9,
-                    "createdAt": 1742984105076,
-                    "updatedAt": 1742984105076,
-                    "deploymentId": "dpl_a"
-                  }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076,
+                  "deploymentId": "dpl_a"
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 2,
             "call": {
               "method": "events.list",
@@ -96,6 +92,7 @@
             }
           },
           {
+            "type": "worldCall",
             "id": 3,
             "call": {
               "method": "runs.getEncryptionKey",
@@ -109,62 +106,59 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 2,
-              "result": {
-                "ok": {
-                  "events": {
-                    "data": [
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_01JQ8Z5K3M00000000000000123",
-                        "eventType": "run_created",
-                        "data": {
-                          "workflowName": "order",
-                          "input": "ZGV2bFtbMV0sMTAwXQ=="
-                        },
-                        "createdAt": 1742984105076,
-                        "specVersion": 9
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000123",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
                       },
-                      {
-                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_01JQ8Z5K3M00000000000000124",
-                        "eventType": "run_started",
-                        "createdAt": 1742984105126,
-                        "specVersion": 9
-                      }
-                    ],
-                    "hasMore": false,
-                    "snapshot": {
-                      "seq": 2,
-                      "seqInBand": 2
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000124",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
                     }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 2,
+                    "seqInBand": 2
                   }
                 }
               }
-            },
-            {
-              "id": 3,
-              "result": {
-                "ok": {
-                  "encryptionKey": null
-                }
+            }
+          },
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "encryptionKey": null
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 4,
             "call": {
               "method": "queue.queue",
@@ -187,30 +181,26 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 4,
-              "result": {
-                "err": {
-                  "code": "not_found",
-                  "message": "deployment dpl_a not found",
-                  "sentinel": "deployment_unavailable"
-                }
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 4,
+            "result": {
+              "err": {
+                "code": "not_found",
+                "message": "deployment dpl_a not found",
+                "sentinel": "deployment_unavailable"
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "effects",
-        "effects": [
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
           {
+            "type": "worldCall",
             "id": 5,
             "call": {
               "method": "events.create",
@@ -237,42 +227,42 @@
       }
     },
     {
-      "send": {
+      "feed": {
         "now": 1742984115076,
-        "input": {
-          "type": "effectsCompleted",
-          "completed": [
-            {
-              "id": 5,
-              "result": {
-                "ok": {
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 5,
+            "result": {
+              "ok": {
+                "event": {
                   "event": {
-                    "event": {
-                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000125",
-                      "eventType": "run_failed",
-                      "data": {
-                        "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6NX0sIldvcmtmbG93RGVwbG95bWVudE1pc21hdGNoRXJyb3IiLCJXb3JrZmxvdyBydW4gXCJ3cnVuXzAxSlE4WjVLM000TjVQNlE3UjhTOVQwVldYXCIgaXMgcGlubmVkIHRvIGRlcGxveW1lbnQgXCJkcGxfYVwiLCBidXQgd2FzIHJlY2VpdmVkIGJ5IGRlcGxveW1lbnQgXCJkcGxfYlwiLiBUaGUgcnVuIHdhcyBzdG9wcGVkIHRvIHByb3RlY3QgYWdhaW5zdCBjb2RlLXNrZXcgZXJyb3JzLiBWZXJpZnkgdGhhdCB0aGUgcnVuJ3MgZGVwbG95bWVudCBpcyBzdGlsbCBhdmFpbGFibGUgYW5kIHRoYXQgcXVldWUgY2FsbGJhY2tzIGFyZSByb3V0ZWQgdG8gaXQuXG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci9kZXBsb3ltZW50LW1pc21hdGNoIiwiRXJyb3I6IFdvcmtmbG93IHJ1biBcIndydW5fMDFKUThaNUszTTRONVA2UTdSOFM5VDBWV1hcIiBpcyBwaW5uZWQgdG8gZGVwbG95bWVudCBcImRwbF9hXCIsIGJ1dCB3YXMgcmVjZWl2ZWQgYnkgZGVwbG95bWVudCBcImRwbF9iXCIuIFRoZSBydW4gd2FzIHN0b3BwZWQgdG8gcHJvdGVjdCBhZ2FpbnN0IGNvZGUtc2tldyBlcnJvcnMuIFZlcmlmeSB0aGF0IHRoZSBydW4ncyBkZXBsb3ltZW50IGlzIHN0aWxsIGF2YWlsYWJsZSBhbmQgdGhhdCBxdWV1ZSBjYWxsYmFja3MgYXJlIHJvdXRlZCB0byBpdC5cbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL2RlcGxveW1lbnQtbWlzbWF0Y2hcbkNhdXNlZCBieTogRXJyb3I6IGRlcGxveW1lbnQgZHBsX2Egbm90IGZvdW5kIixbIkVycm9yIiw2XSx7Im5hbWUiOjcsIm1lc3NhZ2UiOjgsInN0YWNrIjo5fSwiRXJyb3IiLCJkZXBsb3ltZW50IGRwbF9hIG5vdCBmb3VuZCIsIkVycm9yOiBkZXBsb3ltZW50IGRwbF9hIG5vdCBmb3VuZCJd",
-                        "errorCode": "DEPLOYMENT_MISMATCH"
-                      },
-                      "createdAt": 1742984115076,
-                      "specVersion": 9
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000125",
+                    "eventType": "run_failed",
+                    "data": {
+                      "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6NX0sIldvcmtmbG93RGVwbG95bWVudE1pc21hdGNoRXJyb3IiLCJXb3JrZmxvdyBydW4gXCJ3cnVuXzAxSlE4WjVLM000TjVQNlE3UjhTOVQwVldYXCIgaXMgcGlubmVkIHRvIGRlcGxveW1lbnQgXCJkcGxfYVwiLCBidXQgd2FzIHJlY2VpdmVkIGJ5IGRlcGxveW1lbnQgXCJkcGxfYlwiLiBUaGUgcnVuIHdhcyBzdG9wcGVkIHRvIHByb3RlY3QgYWdhaW5zdCBjb2RlLXNrZXcgZXJyb3JzLiBWZXJpZnkgdGhhdCB0aGUgcnVuJ3MgZGVwbG95bWVudCBpcyBzdGlsbCBhdmFpbGFibGUgYW5kIHRoYXQgcXVldWUgY2FsbGJhY2tzIGFyZSByb3V0ZWQgdG8gaXQuXG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci9kZXBsb3ltZW50LW1pc21hdGNoIiwiRXJyb3I6IFdvcmtmbG93IHJ1biBcIndydW5fMDFKUThaNUszTTRONVA2UTdSOFM5VDBWV1hcIiBpcyBwaW5uZWQgdG8gZGVwbG95bWVudCBcImRwbF9hXCIsIGJ1dCB3YXMgcmVjZWl2ZWQgYnkgZGVwbG95bWVudCBcImRwbF9iXCIuIFRoZSBydW4gd2FzIHN0b3BwZWQgdG8gcHJvdGVjdCBhZ2FpbnN0IGNvZGUtc2tldyBlcnJvcnMuIFZlcmlmeSB0aGF0IHRoZSBydW4ncyBkZXBsb3ltZW50IGlzIHN0aWxsIGF2YWlsYWJsZSBhbmQgdGhhdCBxdWV1ZSBjYWxsYmFja3MgYXJlIHJvdXRlZCB0byBpdC5cbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL2RlcGxveW1lbnQtbWlzbWF0Y2hcbkNhdXNlZCBieTogRXJyb3I6IGRlcGxveW1lbnQgZHBsX2Egbm90IGZvdW5kIixbIkVycm9yIiw2XSx7Im5hbWUiOjcsIm1lc3NhZ2UiOjgsInN0YWNrIjo5fSwiRXJyb3IiLCJkZXBsb3ltZW50IGRwbF9hIG5vdCBmb3VuZCIsIkVycm9yOiBkZXBsb3ltZW50IGRwbF9hIG5vdCBmb3VuZCJd",
+                      "errorCode": "DEPLOYMENT_MISMATCH"
                     },
-                    "allocated": 1
-                  }
+                    "createdAt": 1742984115076,
+                    "specVersion": 9
+                  },
+                  "allocated": 1
                 }
               }
             }
-          ]
-        }
-      }
-    },
-    {
-      "expect": {
-        "type": "done",
-        "outcome": {
-          "type": "ack"
-        }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
       }
     }
   ]

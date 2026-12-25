@@ -1,11 +1,10 @@
 //! The machine that executes one delivery.
 //!
-//! A host starts a [`Delivery`] with the delivered message, then loops: it
-//! asks [`Delivery::next`] what the machine needs and answers with
-//! [`Delivery::send`], until `next` returns [`Next::Done`]. The machine does
-//! no I/O: every World call is an effect the host makes, and every step
-//! function is a [`Next::AwaitSteps`] the host hands to its SDK, which runs
-//! the steps concurrently.
+//! A `Delivery` runs one of the delivery machines (an orchestrator, a step
+//! or a lock tick delivery) one `Action` at a time. It does no I/O and
+//! keeps no clock: the [`Session`](crate::session::Session) that holds it
+//! turns its actions into the protocol's turns, answers them from the
+//! host's feeds, and tells it when its waits are over.
 
 use std::fmt;
 
@@ -14,15 +13,16 @@ use crate::lock_tick::LockTickDelivery;
 use crate::orchestrator::OrchestratorDelivery;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{Event, EventType};
-use crate::protocol::payload::Payload;
+use crate::protocol::ids::{RunId, StepId};
+use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunDispatchContext, WORKFLOW_QUEUE_PREFIX,
     WorkflowInvokePayload, queue_prefix, queue_workflow_name, workflow_queue_name,
 };
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
-    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput,
-    HostMessage, Next, ParentNotice, StepCommand, StepCompletion, StepInvocation,
+    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, ParentNotice,
+    ReplayResult, RunInfo, StepCommand, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -30,20 +30,38 @@ use crate::step::StepDelivery;
 /// The spec version from which a run's payloads are compressed.
 const SPEC_VERSION_COMPRESSION: u32 = 5;
 
+/// A World call of the delivery, and its result once answered.
+type CallState = (ActionId, WorldCall, Option<Result<WorldResult, WorldError>>);
+
 /// One delivery's machine.
-pub struct Delivery {
+pub(crate) struct Delivery {
     now: Timestamp,
     machine: Machine,
     action: Action,
     notify_parent: Option<ParentNotice>,
     refusal: Option<String>,
-    next_effect: u32,
-    effects: Vec<(Effect, Option<Result<WorldResult, WorldError>>)>,
+    /// The ID the next World call or timer of the delivery takes.
+    next_id: u32,
+    /// The World calls of the current [`Action::Effects`], and their
+    /// results once answered.
+    effects: Vec<CallState>,
     /// The steps the host runs for the machine.
     running: Vec<StepInvocation>,
+    /// What the delivery asks of the host since the session last took it.
+    asked: Vec<Asked>,
 }
 
-/// A host message the machine cannot accept in its state.
+/// Something new the delivery asks of the host.
+pub(crate) enum Asked {
+    /// A World call.
+    Call(ActionId, WorldCall),
+    /// A replay of the workflow.
+    Replay(Vec<Job>),
+    /// A step to start.
+    Step(StepInvocation),
+}
+
+/// A message the session cannot accept in the delivery's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProtocolError(pub String);
 
@@ -55,16 +73,28 @@ impl fmt::Display for ProtocolError {
 
 impl std::error::Error for ProtocolError {}
 
-/// What a delivery's machine asks for next, before effect IDs are assigned.
+/// What a delivery's machine waits on next.
 pub(crate) enum Action {
+    /// World calls, made at once; the machine takes their results together.
     Effects(Vec<WorldCall>),
-    Activate(Activation),
+    /// A replay of the workflow with these jobs.
+    Replay(Vec<Job>),
+    /// The steps it started, and those running, until one returns or, when
+    /// set, until the time passes or another writer appends to the run's
+    /// log.
     AwaitSteps {
         start: Vec<StepInvocation>,
         until: Option<Timestamp>,
     },
+    /// The time, or another writer's event.
     Wait(Timestamp),
     Done(DeliveryOutcome),
+}
+
+/// A step attempt that returned.
+pub(crate) struct StepCompletion {
+    pub(crate) step_id: StepId,
+    pub(crate) outcome: StepOutcome,
 }
 
 enum Machine {
@@ -76,7 +106,7 @@ enum Machine {
 
 impl Delivery {
     /// Starts the machine for a delivery.
-    pub fn start(start: DeliveryStart) -> Self {
+    pub(crate) fn start(start: DeliveryStart) -> Self {
         let now = start.now;
         let refusal = cross_environment(&start);
         let (machine, action) = if start.protocol_version != crate::PROTOCOL_VERSION {
@@ -116,169 +146,174 @@ impl Delivery {
             action: Action::Done(DeliveryOutcome::Ack),
             notify_parent: None,
             refusal,
-            next_effect: 1,
+            next_id: 1,
             effects: Vec::new(),
             running: Vec::new(),
+            asked: Vec::new(),
         };
         delivery.enter(action);
         delivery
     }
 
-    /// Returns what the machine needs next. Until the host answers, it
-    /// returns the same; while effects are outstanding, only those not yet
-    /// answered.
-    pub fn next(&self) -> Next {
+    /// What the machine waits on.
+    pub(crate) fn action(&self) -> &Action {
+        &self.action
+    }
+
+    /// Takes what the delivery asked of the host since the last take.
+    pub(crate) fn take_asked(&mut self) -> Vec<Asked> {
+        std::mem::take(&mut self.asked)
+    }
+
+    /// The delivery's end, once it ended: its outcome, the parent notice and
+    /// the refusal.
+    pub(crate) fn done(&self) -> Option<(DeliveryOutcome, Option<ParentNotice>, Option<String>)> {
         match &self.action {
-            Action::Effects(_) => Next::Effects {
-                effects: self
-                    .effects
-                    .iter()
-                    .filter(|(_, result)| result.is_none())
-                    .map(|(effect, _)| effect.clone())
-                    .collect(),
-            },
-            Action::Activate(activation) => Next::Activate(activation.clone()),
-            Action::AwaitSteps { start, until } => Next::AwaitSteps {
-                start: start.clone(),
-                until: *until,
-            },
-            Action::Wait(until) => Next::Wait { until: *until },
-            Action::Done(outcome) => Next::Done {
-                outcome: outcome.clone(),
-                notify_parent: self.notify_parent.clone(),
-                refusal: self.refusal.clone(),
-            },
+            Action::Done(outcome) => Some((
+                outcome.clone(),
+                self.notify_parent.clone(),
+                self.refusal.clone(),
+            )),
+            _ => None,
         }
     }
 
-    /// Answers what [`Delivery::next`] asked for.
-    pub fn send(&mut self, message: HostMessage) -> Result<(), ProtocolError> {
-        if message.now > self.now {
-            self.now = message.now;
-        }
-        match (message.input, &self.action) {
-            (HostInput::EffectsCompleted { completed }, Action::Effects(_)) => {
-                if completed.is_empty() {
-                    return Err(ProtocolError("effectsCompleted names no effect".into()));
-                }
-                for answer in &completed {
-                    match self
-                        .effects
-                        .iter()
-                        .find(|(effect, _)| effect.id == answer.id)
-                    {
-                        None => {
-                            return Err(ProtocolError(format!(
-                                "no effect {} is outstanding",
-                                answer.id.0
-                            )));
-                        }
-                        Some((_, Some(_))) => {
-                            return Err(ProtocolError(format!(
-                                "effect {} was already answered",
-                                answer.id.0
-                            )));
-                        }
-                        Some(_) => {}
-                    }
-                }
-                for answer in completed {
-                    let slot = self
-                        .effects
-                        .iter_mut()
-                        .find(|(effect, _)| effect.id == answer.id)
-                        .expect("every answer names an outstanding effect");
-                    if slot.1.is_some() {
-                        return Err(ProtocolError(format!(
-                            "effect {} was answered twice",
-                            answer.id.0
-                        )));
-                    }
-                    slot.1 = Some(answered(&slot.0.call, answer.result));
-                }
-                if self.effects.iter().all(|(_, result)| result.is_some()) {
-                    let results = self
-                        .effects
-                        .drain(..)
-                        .map(|(_, result)| result.expect("every effect is answered"))
-                        .collect();
-                    let action = match &mut self.machine {
-                        Machine::Step(step) => step.on_effects(self.now, results),
-                        Machine::Orchestrator(orchestrator) => {
-                            orchestrator.on_effects(self.now, results)
-                        }
-                        Machine::LockTick(tick) => tick.on_effects(self.now, results),
-                        Machine::Done => unreachable!("a done machine asks for no effects"),
-                    };
-                    self.enter(action);
-                }
-                Ok(())
-            }
-            (HostInput::StepsCompleted { completed }, Action::AwaitSteps { .. }) => {
-                let completed = self.take_completed(completed)?;
-                let action = match &mut self.machine {
-                    Machine::Step(step) => step.on_steps(self.now, completed),
-                    Machine::Orchestrator(orchestrator) => {
-                        orchestrator.on_steps(self.now, completed)
-                    }
-                    Machine::LockTick(_) | Machine::Done => {
-                        unreachable!("only a step or orchestrator runs steps")
-                    }
-                };
-                self.enter(action);
-                Ok(())
-            }
-            (HostInput::Woke { log_grew }, Action::Wait(_) | Action::AwaitSteps { .. }) => {
-                let action = match &mut self.machine {
-                    Machine::Orchestrator(orchestrator) => orchestrator.on_woke(self.now, log_grew),
-                    Machine::Step(_) => {
-                        // A step delivery waits on its step alone.
-                        return Err(ProtocolError("woke does not answer a step delivery".into()));
-                    }
-                    Machine::LockTick(_) | Machine::Done => {
-                        unreachable!("only an orchestrator waits")
-                    }
-                };
-                self.enter(action);
-                Ok(())
-            }
-            (HostInput::Yield { result }, Action::Activate(_)) => {
-                let action = match &mut self.machine {
-                    Machine::Orchestrator(orchestrator) => orchestrator
-                        .on_yield(self.now, result)
-                        .map_err(ProtocolError)?,
-                    Machine::Step(_) | Machine::LockTick(_) | Machine::Done => {
-                        unreachable!("only an orchestrator activates the workflow")
-                    }
-                };
-                self.enter(action);
-                Ok(())
-            }
-            (input, _) => Err(ProtocolError(format!(
-                "{} does not answer {}",
-                input_name(&input),
-                next_name(&self.next())
-            ))),
+    /// The run whose log an orchestrator delivery watches.
+    pub(crate) fn watched_run(&self) -> Option<&RunId> {
+        match &self.machine {
+            Machine::Orchestrator(orchestrator) => Some(orchestrator.run_id()),
+            _ => None,
         }
     }
 
-    /// Answers a command the workflow sends while the machine has it
-    /// activated.
-    pub fn command(&mut self, command: Command) -> Result<CommandReply, ProtocolError> {
+    /// Takes a new ID for a World call or a timer.
+    pub(crate) fn new_id(&mut self) -> ActionId {
+        let id = ActionId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    /// Reports whether `id` is a World call the delivery waits on.
+    pub(crate) fn awaits_call(&self, id: ActionId) -> bool {
+        self.effects
+            .iter()
+            .any(|(effect, _, result)| *effect == id && result.is_none())
+    }
+
+    /// Reports whether the host runs `step_id` for the machine.
+    pub(crate) fn runs_step(&self, step_id: &StepId) -> bool {
+        self.running
+            .iter()
+            .any(|invocation| &invocation.step_id == step_id)
+    }
+
+    /// Answers one of the delivery's World calls. Once every call of the
+    /// current effects is answered, the machine takes their results.
+    pub(crate) fn world_result(
+        &mut self,
+        now: Timestamp,
+        id: ActionId,
+        result: Result<WorldResult, WorldError>,
+    ) -> Result<(), ProtocolError> {
+        self.now = self.now.max(now);
+        let Some(slot) = self
+            .effects
+            .iter_mut()
+            .find(|(effect, _, result)| *effect == id && result.is_none())
+        else {
+            return Err(ProtocolError(format!(
+                "no World call {} is outstanding",
+                id.0
+            )));
+        };
+        slot.2 = Some(answered(&slot.1, result));
+        if self.effects.iter().any(|(_, _, result)| result.is_none()) {
+            return Ok(());
+        }
+        let results = self
+            .effects
+            .drain(..)
+            .map(|(_, _, result)| result.expect("every effect is answered"))
+            .collect();
+        let now = self.now;
+        let action = match &mut self.machine {
+            Machine::Step(step) => step.on_effects(now, results),
+            Machine::Orchestrator(orchestrator) => orchestrator.on_effects(now, results),
+            Machine::LockTick(tick) => tick.on_effects(now, results),
+            Machine::Done => unreachable!("a done machine asks for no effects"),
+        };
+        self.enter(action);
+        Ok(())
+    }
+
+    /// Answers a replay with where the workflow stopped.
+    pub(crate) fn replayed(
+        &mut self,
+        now: Timestamp,
+        result: ReplayResult,
+    ) -> Result<(), ProtocolError> {
+        self.now = self.now.max(now);
+        let (Action::Replay(_), Machine::Orchestrator(orchestrator)) =
+            (&self.action, &mut self.machine)
+        else {
+            return Err(ProtocolError("replayed answers no replay".into()));
+        };
+        let action = orchestrator
+            .on_replayed(self.now, result)
+            .map_err(ProtocolError)?;
+        self.enter(action);
+        Ok(())
+    }
+
+    /// Hands the machine the steps that returned while it awaits steps.
+    pub(crate) fn steps_done(&mut self, now: Timestamp, completed: Vec<StepCompletion>) {
+        self.now = self.now.max(now);
+        debug_assert!(matches!(self.action, Action::AwaitSteps { .. }));
+        self.running.retain(|invocation| {
+            !completed
+                .iter()
+                .any(|completion| completion.step_id == invocation.step_id)
+        });
+        let now = self.now;
+        let action = match &mut self.machine {
+            Machine::Step(step) => step.on_steps(now, completed),
+            Machine::Orchestrator(orchestrator) => orchestrator.on_steps(now, completed),
+            Machine::LockTick(_) | Machine::Done => {
+                unreachable!("only a step or orchestrator runs steps")
+            }
+        };
+        self.enter(action);
+    }
+
+    /// Wakes the orchestrator from its wait: its time passed, or another
+    /// writer appended to the run's log.
+    pub(crate) fn woke(&mut self, now: Timestamp, log_grew: bool) {
+        self.now = self.now.max(now);
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            unreachable!("only an orchestrator waits")
+        };
+        let action = orchestrator.on_woke(self.now, log_grew);
+        self.enter(action);
+    }
+
+    /// Answers a command the workflow sends while it replays.
+    pub(crate) fn command(&mut self, command: Command) -> Result<CommandReply, ProtocolError> {
         match (&mut self.machine, &self.action) {
-            (Machine::Orchestrator(orchestrator), Action::Activate(_)) => {
+            (Machine::Orchestrator(orchestrator), Action::Replay(_)) => {
                 orchestrator.on_command(command).map_err(ProtocolError)
             }
-            _ => Err(ProtocolError(format!(
-                "a command does not answer {}",
-                next_name(&self.next())
-            ))),
+            _ => Err(ProtocolError(
+                "a command comes only while the workflow replays".into(),
+            )),
         }
     }
 
     /// Answers a command step code sends while its step runs. It may come at
     /// any point of the loop: the step runs alongside the machine.
-    pub fn step_command(&mut self, command: StepCommand) -> Result<CommandReply, ProtocolError> {
+    pub(crate) fn step_command(
+        &mut self,
+        command: StepCommand,
+    ) -> Result<CommandReply, ProtocolError> {
         let invocation = self
             .running
             .iter()
@@ -309,66 +344,44 @@ impl Delivery {
         }
     }
 
-    /// Takes the steps that returned off the running ones, refusing a step
-    /// that is not running or an empty answer.
-    fn take_completed(
-        &mut self,
-        completed: Vec<StepCompletion>,
-    ) -> Result<Vec<StepCompletion>, ProtocolError> {
-        if completed.is_empty() {
-            return Err(ProtocolError("stepsCompleted names no step".into()));
-        }
-        for completion in &completed {
-            let index = self
-                .running
-                .iter()
-                .position(|invocation| invocation.step_id == completion.step_id)
-                .ok_or_else(|| {
-                    ProtocolError(format!("step {} is not running", completion.step_id.0))
-                })?;
-            self.running.remove(index);
-        }
-        Ok(completed)
-    }
-
     fn enter(&mut self, action: Action) {
-        if let Action::Effects(calls) = &action {
-            debug_assert!(!calls.is_empty(), "an effects action holds calls");
-            for call in calls {
-                let id = EffectId(self.next_effect);
-                self.next_effect += 1;
-                self.effects.push((
-                    Effect {
-                        id,
-                        call: call.clone(),
-                    },
-                    None,
-                ));
-            }
-        }
-        if let Action::AwaitSteps { start, .. } = &action {
-            self.running.extend(start.iter().cloned());
-            debug_assert!(!self.running.is_empty(), "a machine awaits running steps");
-        }
-        if let Action::Done(outcome) = &action {
-            if !self.running.is_empty() {
-                // Every step the host runs returns before the delivery ends,
-                // and its outcome is written, as the SDK settles its inline
-                // steps before it acknowledges.
-                let Machine::Orchestrator(orchestrator) = &mut self.machine else {
-                    unreachable!("only an orchestrator ends with steps running")
-                };
-                let action = orchestrator.drain_inline(outcome.clone());
-                return self.enter(action);
-            }
-            if let Machine::Orchestrator(orchestrator) = &mut self.machine {
-                // However the orchestrator ends, it first sends what it owes.
-                if let Some(owed) = orchestrator.owed_sends(self.now, outcome) {
-                    return self.enter(owed);
+        match &action {
+            Action::Effects(calls) => {
+                debug_assert!(!calls.is_empty(), "an effects action holds calls");
+                for call in calls {
+                    let id = self.new_id();
+                    self.effects.push((id, call.clone(), None));
+                    self.asked.push(Asked::Call(id, call.clone()));
                 }
-                self.notify_parent = orchestrator.take_parent_notice();
             }
-            self.machine = Machine::Done;
+            Action::Replay(jobs) => self.asked.push(Asked::Replay(jobs.clone())),
+            Action::AwaitSteps { start, .. } => {
+                self.running.extend(start.iter().cloned());
+                self.asked.extend(start.iter().cloned().map(Asked::Step));
+                debug_assert!(!self.running.is_empty(), "a machine awaits running steps");
+            }
+            Action::Wait(_) => {}
+            Action::Done(outcome) => {
+                if !self.running.is_empty() {
+                    // Every step the host runs returns before the delivery
+                    // ends, and its outcome is written, as the SDK settles
+                    // its inline steps before it acknowledges.
+                    let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+                        unreachable!("only an orchestrator ends with steps running")
+                    };
+                    let action = orchestrator.drain_inline(outcome.clone());
+                    return self.enter(action);
+                }
+                if let Machine::Orchestrator(orchestrator) = &mut self.machine {
+                    // However the orchestrator ends, it first sends what it
+                    // owes.
+                    if let Some(owed) = orchestrator.owed_sends(self.now, outcome) {
+                        return self.enter(owed);
+                    }
+                    self.notify_parent = orchestrator.take_parent_notice();
+                }
+                self.machine = Machine::Done;
+            }
         }
         self.action = action;
     }
@@ -427,6 +440,14 @@ pub(crate) fn wrap_payload(
     };
     let encryption = keys.map_or(Encryption::None, Encryption::Run);
     Payload::from(envelope::wrap(text, compression, encryption, entropy))
+}
+
+/// The devalue text of a value from the SDK, after its `devl` prefix, which
+/// the session checks every value it takes for.
+pub(crate) fn devalue_text(value: &EncodedValue) -> &[u8] {
+    value
+        .devalue()
+        .expect("the session takes only values with the devl prefix")
 }
 
 /// Describes a failed World call.
@@ -530,19 +551,9 @@ fn answered(
     }
 }
 
-pub(crate) fn input_name(input: &HostInput) -> &'static str {
-    match input {
-        HostInput::Store { .. } => "store",
-        HostInput::EffectsCompleted { .. } => "effectsCompleted",
-        HostInput::Yield { .. } => "yield",
-        HostInput::StepsCompleted { .. } => "stepsCompleted",
-        HostInput::Woke { .. } => "woke",
-    }
-}
-
 fn command_name(command: &Command) -> &'static str {
     match command {
-        Command::ScheduleStep { .. } => "scheduleStep",
+        Command::Step { .. } => "step",
         Command::Sleep { .. } => "sleep",
         Command::CreateHook { .. } => "createHook",
         Command::DisposeHook { .. } => "disposeHook",
@@ -556,16 +567,32 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
-pub(crate) fn next_name(next: &Next) -> &'static str {
-    match next {
-        Next::Effects { .. } => "effects",
-        Next::Read { .. } => "read",
-        Next::Commit { .. } => "commit",
-        Next::Activate(_) => "activate",
-        Next::AwaitSteps { .. } => "awaitSteps",
-        Next::Wait { .. } => "wait",
-        Next::Done { .. } => "done",
+/// Returns what workflow and step code read about a run.
+pub(crate) fn run_info(
+    start: &DeliveryStart,
+    run: &Run,
+    started_at: Timestamp,
+    encryption: bool,
+) -> RunInfo {
+    let context = run_context(run);
+    RunInfo {
+        run_id: run.run_id.clone(),
+        workflow_name: run.workflow_name.clone(),
+        deployment_id: run.deployment_id.clone(),
+        started_at: context.started_at.unwrap_or(started_at),
+        root_run_id: RunId(context.root_run_id),
+        url: workflow_url(&start.base_url),
+        encryption,
+        stream_prefix: format!("{}_user", run.run_id.0.replacen("wrun_", "strm_", 1)),
     }
+}
+
+/// The app's URL as the Workflow SDK's `createWorkflowBaseUrl` makes it
+/// from its origin and base path: without the query, the fragment and
+/// trailing slashes.
+fn workflow_url(base_url: &str) -> String {
+    let end = base_url.find(['?', '#']).unwrap_or(base_url.len());
+    base_url[..end].trim_end_matches('/').to_owned()
 }
 
 /// The attribute naming the first run of a run's lineage.
@@ -621,82 +648,6 @@ fn cross_environment(start: &DeliveryStart) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::worker::EffectCompletion;
-
-    fn step_start() -> DeliveryStart {
-        DeliveryStart {
-            protocol_version: crate::PROTOCOL_VERSION,
-            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
-                run_id: crate::protocol::ids::RunId("wrun_1".into()),
-                step_id: Some(crate::protocol::ids::StepId("step_1".into())),
-                step_name: "s".into(),
-                ..Default::default()
-            })),
-            meta: crate::protocol::queue::QueueMeta {
-                queue_name: "__wkf_workflow_w".into(),
-                ..Default::default()
-            },
-            now: Timestamp(0),
-            entropy: crate::protocol::payload::Payload::from(vec![0; 32]),
-            deployment_id: String::new(),
-            environment: String::new(),
-            capabilities: Default::default(),
-            methods: Vec::new(),
-            max_queue_delay_ms: None,
-            store: None,
-            registry: Default::default(),
-            limits: Default::default(),
-        }
-    }
-
-    fn answer(id: u32) -> HostMessage {
-        HostMessage {
-            now: Timestamp(0),
-            input: HostInput::EffectsCompleted {
-                completed: vec![EffectCompletion {
-                    id: EffectId(id),
-                    result: Ok(WorldResult::Done),
-                }],
-            },
-        }
-    }
-
-    #[test]
-    fn refuses_answers_to_what_it_did_not_ask() {
-        let mut delivery = Delivery::start(step_start());
-        let step = HostMessage {
-            now: Timestamp(0),
-            input: HostInput::StepsCompleted {
-                completed: vec![StepCompletion {
-                    step_id: crate::protocol::ids::StepId("step_1".into()),
-                    outcome: crate::protocol::worker::StepOutcome::Completed {
-                        output: crate::protocol::payload::EncodedValue::from(&b"[1]"[..]),
-                    },
-                }],
-            },
-        };
-        assert!(delivery.send(step).is_err());
-        assert!(delivery.send(answer(9)).is_err());
-        assert!(delivery.send(answer(1)).is_ok());
-        assert!(delivery.send(answer(1)).is_err());
-    }
-
-    #[test]
-    fn ends_deliveries_it_cannot_run() {
-        let mut other_protocol = step_start();
-        other_protocol.protocol_version += 1;
-        let mut short_entropy = step_start();
-        short_entropy.entropy = short_entropy.entropy.0[..31].into();
-        for start in [other_protocol, short_entropy] {
-            assert!(matches!(
-                Delivery::start(start).next(),
-                Next::Done {
-                    outcome: DeliveryOutcome::Retry { .. },
-                    ..
-                }
-            ));
-        }
-    }
 
     #[test]
     fn redelivers_in_whole_seconds() {
@@ -708,5 +659,15 @@ mod tests {
         assert_eq!(after(1), 1000);
         assert_eq!(after(1000), 1000);
         assert_eq!(after(1001), 2000);
+    }
+
+    #[test]
+    fn workflow_urls_drop_their_query_and_trailing_slashes() {
+        assert_eq!(workflow_url("https://app.example/"), "https://app.example");
+        assert_eq!(
+            workflow_url("https://app.example/base//?x=1#y"),
+            "https://app.example/base"
+        );
+        assert_eq!(workflow_url(""), "");
     }
 }

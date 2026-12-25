@@ -31,8 +31,8 @@ their first source.
 - **Delivery vectors** (`vectors/delivery/`): a scripted delivery. The
   vector lists:
   - the starting log and delivery;
-  - the exact `Next` sequence the core must produce;
-  - the `HostInput` and `Command` answers to feed it, interleaved.
+  - the exact `Turn` sequence the core must produce;
+  - the `Feed`s and `Command`s to answer it with, interleaved.
 
   They pin execution, and run against the core alone, with no World, SDK or
   language code.
@@ -69,12 +69,12 @@ Each vector is one JSON file:
   "kind": "delivery",
   "start": { "...": "DeliveryStart" },
   "script": [
-    { "expect": { "type": "effects", "effects": ["..."] } },
-    { "send": { "now": 0, "input": { "type": "effectsCompleted", "completed": [{ "id": 1, "result": { "ok": "..." } }] } } },
-    { "expect": { "type": "activate", "...": "..." } },
-    { "command": { "type": "scheduleStep", "...": "..." }, "reply": { "type": "stepScheduled", "...": "..." } },
-    { "send": { "now": 0, "input": { "type": "yield", "result": { "type": "blocked" } } } },
-    { "expect": { "type": "done", "outcome": { "type": "ack" } } }
+    { "turn": { "actions": [{ "type": "worldCall", "id": 1, "call": { "...": "..." } }] } },
+    { "feed": { "now": 0, "answers": [{ "type": "worldResult", "id": 1, "result": { "ok": "..." } }] },
+      "turn": { "actions": [{ "type": "replay", "jobs": ["..."] }] } },
+    { "command": { "type": "step", "...": "..." }, "reply": { "type": "stepScheduled", "...": "..." } },
+    { "feed": { "now": 0, "answers": [{ "type": "replayed", "result": { "type": "suspended" } }] },
+      "turn": { "actions": [{ "type": "done", "outcome": { "type": "ack" } }] } }
   ]
 }
 ```
@@ -87,14 +87,14 @@ Each vector is one JSON file:
 A delivery vector's `start` is a `DeliveryStart`, and its `script` plays the
 delivery in order:
 
-- `expect` holds the `Next` the machine must return at that point, compared
-  as decoded values. Effects are numbered from 1 in the order the machine
-  asks for them, across the delivery.
-- `send` holds a `HostMessage` to feed it.
+- The first entry's `turn` holds the `Turn` the machine starts with.
+- `feed` holds a `Feed` to feed it, and `turn` the `Turn` the machine must
+  return, compared as decoded values. World calls and timers are numbered
+  from 1 in the order the machine asks for them, across the delivery.
 - `command` and `reply` hold a `Command` the SDK sends while the workflow
-  runs and the `CommandReply` the machine must answer with. After an
-  activation that does not start with `StartWorkflow`, they are only the
-  commands the workflow sends from where it blocked.
+  runs and the `CommandReply` the machine must answer with. After a replay
+  that does not start with `StartWorkflow`, they are only the commands the
+  workflow sends from where it suspended.
 - `stepCommand` and `reply` hold a `StepCommand` step code sends while its
   step runs and the `CommandReply` the machine must answer with.
 

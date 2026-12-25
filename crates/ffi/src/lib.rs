@@ -6,22 +6,24 @@
 //! 1. `wfn_delivery_new` creates a session in a format: 0 for CBOR, or 1
 //!    for JSON when built with the `json` feature.
 //! 2. `wfn_delivery_start` starts it from an encoded `DeliveryStart` and
-//!    returns the first `Next`.
-//! 3. The host does what `Next` asks and answers with `wfn_delivery_send`
-//!    and an encoded `HostMessage`, which returns the next `Next`. It loops
-//!    until `Next` is `done`.
+//!    returns the first `Turn`.
+//! 3. The host carries out the turn's actions and feeds their answers with
+//!    `wfn_delivery_feed` and an encoded `Feed`, which returns the next
+//!    `Turn`. While the workflow replays and while steps run, it sends their
+//!    commands with `wfn_delivery_command` and `wfn_delivery_step_command`.
+//!    It loops until a turn holds `done`.
 //! 4. `wfn_delivery_free` frees the session.
 //!
-//! On a Store World, a delivery's `Next` may also ask to `read` records or
-//! `commit` a write on the Store, which the host answers with a `store`
-//! input. A Store World decides each client write in a `call` session the
+//! On a Store World, a turn may also ask to `read` records or `commit` a
+//! write on the Store, which the host answers with a `store` answer. A
+//! Store World decides each client write in a `call` session the
 //! same way: `wfn_call_new`, `wfn_call_start` with an encoded `CallStart`,
 //! then `wfn_call_send` with an encoded `StoreAnswer` for each `read` or
 //! `commit` the output asks for, until it is `done`, and `wfn_call_free`.
 //!
 //! Every call returns its output, a [`WfnOutput`]: a status byte, then on
 //! success the encoded reply, and otherwise the error as UTF-8 text. Status
-//! 0 succeeded, 1 the input did not decode, 2 the machine refused the
+//! 0 succeeded, 1 the input did not decode, 2 the session refused the
 //! message, 3 the call was out of order or its arguments were invalid, and
 //! 4 the core panicked. Input buffers stay the caller's; the output belongs
 //! to the session and stays valid until its next call. Every exported
@@ -86,7 +88,7 @@ pub extern "C" fn wfn_delivery_new(format: u32) -> *mut Session {
 }
 
 /// Starts the session's delivery from the encoded `DeliveryStart` at
-/// `input`, `len` bytes long, and returns the first `Next`.
+/// `input`, `len` bytes long, and returns the first `Turn`.
 ///
 /// # Safety
 ///
@@ -103,24 +105,24 @@ pub unsafe extern "C" fn wfn_delivery_start(
     unsafe { call(session, input, len, Session::start) }
 }
 
-/// Answers the session's delivery with the encoded `HostMessage` at `input`,
-/// `len` bytes long, and returns the next `Next`.
+/// Feeds the session's delivery the encoded `Feed` at `input`, `len` bytes
+/// long, and returns the next `Turn`.
 ///
 /// # Safety
 ///
 /// As for `wfn_delivery_start`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_send(
+pub unsafe extern "C" fn wfn_delivery_feed(
     session: *mut Session,
     input: *const u8,
     len: usize,
 ) -> WfnOutput {
     // SAFETY: as in `wfn_delivery_start`.
-    unsafe { call(session, input, len, Session::send) }
+    unsafe { call(session, input, len, Session::feed) }
 }
 
 /// Sends the encoded `Command` at `input`, `len` bytes long, of the workflow
-/// the delivery has activated, and returns the `CommandReply`.
+/// the delivery replays, and returns the `CommandReply`.
 ///
 /// # Safety
 ///

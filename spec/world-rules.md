@@ -124,8 +124,8 @@ loop:
 - **A delivery's writes.** A delivery on a Store World
   (`DeliveryStart.store`) decides its `events.create`,
   `events.createBatch` and `locks.tick` itself, one at a time, before its
-  other World calls: it asks with `Next::Read` and `Next::Commit`, and the
-  host answers with `HostInput::Store`.
+  other World calls: it asks with `Action::Read` and `Action::Commit`, and
+  the host answers with `Answer::Store`.
 - **A client's writes.** A client's `events.create` and
   `events.createBatch` (a run's creation, a cancel, a hook resume), and a
   World's own `locks.tick`, `runs.deleteData` and `runs.expire`, go through

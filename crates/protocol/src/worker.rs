@@ -5,54 +5,67 @@
 //! - The **core**, a sans-IO state machine. It owns every rule of execution:
 //!   reading the event log, deriving IDs from the run's seed, matching the
 //!   workflow's commands against the log, detecting divergence, deciding
-//!   retries, timers, hooks and inline steps, fencing writes, and wrapping
-//!   values in payload envelopes. It does no I/O and calls no user code.
-//! - The **host**, the language binding's driver loop. It feeds the core a
-//!   delivery, makes the World calls the core asks for, and passes
-//!   activations and step invocations to the SDK.
+//!   retries, timers, hooks and inline steps, when to replay and whether an
+//!   event is another writer's, fencing writes, and wrapping values in
+//!   payload envelopes. It does no I/O and calls no user code.
+//! - The **host**, the language binding's driver loop. It carries out the
+//!   actions the core asks for: World calls, Store reads and commits,
+//!   timers and the run's live event feed. It passes replays and step
+//!   functions to the SDK.
 //! - The **SDK**, the language-facing library. It runs workflow code and step
 //!   functions, serializes its language's values to devalue text, and keeps
 //!   workflow code deterministic in its language's own way.
 //!
-//! A delivery runs as a loop. The host starts a machine with a
-//! [`DeliveryStart`], then repeatedly asks it what [`Next`] and answers with
-//! a [`HostInput`]:
+//! A delivery runs as a loop of turns. The host starts a session with a
+//! [`DeliveryStart`] and gets the first [`Turn`]; it carries out the turn's
+//! [`Action`]s and feeds what came of them back as [`Answer`]s in a
+//! [`Feed`], which returns the next turn:
 //!
 //! ```text
-//! start(DeliveryStart)
+//! turn = start(DeliveryStart)
 //! loop {
-//!     match next() {
-//!         Effects(calls)  => make the World calls, answer EffectsCompleted with
-//!                            their results
-//!         Read(reads)     => (Store Worlds) read the records in the write's
-//!                            transaction, opening it, and answer Store
-//!         Commit(commit)  => (Store Worlds) commit the write, closing its
-//!                            transaction, and answer Store
-//!         Activate(act)   => SDK applies the jobs to the workflow it holds, or to
-//!                            a new one when the first job is StartWorkflow,
-//!                            and runs workflow code until it can make no
-//!                            progress, sending Commands as it goes, each
-//!                            answered at once by a CommandReply, then
-//!                            answer Yield
-//!         AwaitSteps(new) => SDK starts each new step function alongside those
-//!                            already running, then answers StepsCompleted
-//!                            once at least one has returned, or Woke at
-//!                            `until` or when the run's log grows
-//!         Done{outcome}   => resume the parent's hook if asked, then
-//!                            acknowledge or redeliver the message; stop
+//!     for action in turn.actions {
+//!         WorldCall(id, call)  => make the call;     later WorldResult(id, result)
+//!         Read(reads)          => (Store Worlds) read in the write's
+//!                                 transaction, opening it; Store(records)
+//!         Commit(commit)       => (Store Worlds) commit, closing it; Store(answer)
+//!         Replay(jobs)         => SDK applies the jobs to the workflow it holds,
+//!                                 or to a new one when the first job is
+//!                                 StartWorkflow, and runs workflow code until
+//!                                 it can make no progress, sending Commands as
+//!                                 it goes, each answered at once by a
+//!                                 CommandReply;                 Replayed(result)
+//!         StartStep(step)      => SDK starts the step function;  later StepDone
+//!         Timer(id, at)        => arm a timer;                   later Fired(id)
+//!         Watch(run, slot)     => subscribe to the World's push of the run's
+//!                                 events;          later Events, Watched(live)
+//!         Done(outcome)        => resume the parent's hook if asked, then
+//!                                 acknowledge or redeliver the message; stop
 //!     }
+//!     turn = feed(Feed { now, answers })   // what is ready, waiting for one
+//!                                          // answer when nothing is
 //! }
 //! ```
 //!
+//! A turn holds any number of actions, which are independent: the host may
+//! carry them out concurrently and in any order, and feeds their answers as
+//! they come, any number at a time and in any order. While a Store
+//! transaction is open, the turns that answer its reads hold only its next
+//! read or its commit. The core decides everything else: it keeps the steps
+//! that returned until it takes them, compares the events the feed brings
+//! with those it knows, polls the run's log itself, and replays when it
+//! decides.
+//!
 //! [`Command`]s are synchronous because workflow code needs their answers at
-//! once: a step's ID, a hook's token, random bytes. Everything that waits on
-//! the outside world arrives later as a [`Job`] in an [`Activation`].
+//! once: a step's correlation ID, a hook's token, random bytes. Everything
+//! that waits on the outside world arrives later as a [`Job`] of a replay.
 //!
 //! Across the C ABI and WebAssembly every message is CBOR.
 
 use serde::{Deserialize, Serialize};
 
 use crate::entities::{AttributeChange, HookForceClaim};
+use crate::event::Event;
 use crate::ids::{HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
@@ -64,7 +77,7 @@ use crate::world::{Capabilities, WorldCall, WorldError, WorldResult};
 #[cfg(doc)]
 use crate::world::Features;
 
-/// Starts the machine for one delivery.
+/// The start of one delivery's session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +107,11 @@ pub struct DeliveryStart {
     /// acknowledged without running it, so the run isn't created twice.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub environment: String,
+    /// The app's absolute public URL, its origin and any base path, which
+    /// the run's [`RunInfo::url`] is made from; empty when the host has
+    /// none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
     /// What the World supports: the Workflow SDK World's `capabilities`
     /// object as the World declares it. The core reads it as the SDK does,
     /// tolerantly: an unknown key is ignored and a malformed one reads as
@@ -113,7 +131,7 @@ pub struct DeliveryStart {
     /// When the World is a Store World: how it is configured. The core then
     /// decides the delivery's writes (`events.create`, `events.createBatch`,
     /// `locks.tick`) itself, asking the host to read and commit them on the
-    /// Store with [`Next::Read`] and [`Next::Commit`], instead of making
+    /// Store with [`Action::Read`] and [`Action::Commit`], instead of making
     /// them as World calls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<StoreConfig>,
@@ -175,10 +193,6 @@ pub struct Limits {
     /// finish within it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inline_step_deadline_margin: Option<Millis>,
-    /// How many inline results an orchestrator hands to the workflow ahead of
-    /// their writes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_ahead_depth: Option<u32>,
     /// How long one replay may run before the delivery gives up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay_timeout: Option<Millis>,
@@ -196,7 +210,7 @@ pub struct Limits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment_mismatch_max_retries: Option<u32>,
     /// How far ahead a rate limit call's slot may be for an orchestrator to
-    /// wait for it in the delivery with [`Next::Wait`] instead of ending and
+    /// wait for it in the delivery with an [`Action::Timer`] instead of ending and
     /// leaving it to the call's timer: 5 seconds by default, as the Workflow
     /// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,9 +230,31 @@ pub struct Limits {
     /// when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near_elapsed_wait_threshold: Option<Millis>,
+    /// How often an orchestrator that waits in its delivery polls its run's
+    /// log for other writers' events while no live push covers the run, as
+    /// the Workflow SDK's `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` sets it:
+    /// 2 seconds when unset. `0` turns the poll off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestrator_poll_interval: Option<Millis>,
+    /// How often it polls while the World's live push covers the run, as
+    /// `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` sets it: 10 seconds
+    /// when unset, and never less than `orchestrator_poll_interval`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestrator_feed_poll_interval: Option<Millis>,
 }
 
-/// What the machine needs next.
+/// What the host does next: the actions of a session's start or of a
+/// [`Feed`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Turn {
+    /// The actions, independent of each other. A turn holds at least one
+    /// unless the session waits on answers to actions of earlier turns.
+    pub actions: Vec<Action>,
+}
+
+/// One thing the core asks the host to do.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -226,52 +262,68 @@ pub struct Limits {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum Next {
-    /// World calls to make. They are independent: the host may make them
-    /// concurrently, and answers them with [`HostInput::EffectsCompleted`],
-    /// all at once or as they finish. Until all are answered, the machine
-    /// lists those not yet answered.
-    Effects {
-        /// The calls.
-        effects: Vec<Effect>,
+pub enum Action {
+    /// A World call to make, answered with [`Answer::WorldResult`].
+    WorldCall {
+        /// Identifies the call in its answer.
+        id: ActionId,
+        /// The call.
+        call: WorldCall,
     },
     /// Records to read on the Store, in the transaction of the write the
     /// core decides, which the first read of it opens. The host answers
-    /// with [`HostInput::Store`].
+    /// with [`Answer::Store`].
     Read {
         /// The reads.
         reads: Vec<RulesRead>,
     },
     /// A write to commit on the Store, closing its transaction. The host
-    /// answers with [`HostInput::Store`].
+    /// answers with [`Answer::Store`].
     Commit {
         /// The commit.
         commit: StoreCommit,
     },
-    /// Workflow code to run. The host answers with [`HostInput::Yield`],
-    /// and keeps the workflow for the delivery's next activation.
-    Activate(Activation),
-    /// Step functions to run. The host starts each step in `start`
-    /// alongside the steps it already runs for the machine, then waits until
-    /// at least one of them returns, and answers with
-    /// [`HostInput::StepsCompleted`] holding every step that returned. It
-    /// answers [`HostInput::Woke`] instead when `until` passes first, or
-    /// sooner when it learns the run's log grew; the steps run on, and a
-    /// step that returns meanwhile is held for the next `AwaitSteps`. Step
-    /// code sends its commands with [`StepCommand`] while it runs.
-    AwaitSteps {
-        /// The steps to start.
-        start: Vec<StepInvocation>,
-        /// When the machine goes on without a step returning, if ever.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        until: Option<Timestamp>,
+    /// Workflow code to run: jobs to apply, in order, before running the
+    /// workflow until it can make no more progress. The host answers with
+    /// [`Answer::Replayed`], and keeps the workflow for the delivery's next
+    /// replay.
+    ///
+    /// The SDK holds one workflow per delivery between replays, parked
+    /// where it last suspended. A replay whose first job is
+    /// [`Job::StartWorkflow`] replays the run from its start: the SDK
+    /// discards the workflow it holds and calls the workflow function
+    /// again. Every other replay holds only the jobs that came since the
+    /// last one, which the SDK applies to the workflow it holds.
+    Replay {
+        /// The jobs, in event-log order. The SDK applies each in turn and
+        /// lets the workflow code it unblocks run before applying the
+        /// next, so concurrent awaits resolve in the order the log recorded
+        /// them.
+        jobs: Vec<Job>,
     },
-    /// Nothing to do before `until`. The host waits, then answers with
-    /// [`HostInput::Woke`]; it may answer sooner when it learns the run's
-    /// log grew.
-    Wait {
-        /// When the machine goes on.
-        until: Timestamp,
+    /// A step function to start, alongside the steps already running. The
+    /// host answers [`Answer::StepDone`] once it returns; its code sends its
+    /// commands with [`StepCommand`] while it runs.
+    StartStep(StepInvocation),
+    /// A timer to arm, answered with [`Answer::Fired`] at `at`. A timer the
+    /// core no longer needs may still fire; the core ignores it.
+    Timer {
+        /// Identifies the timer in its answer.
+        id: ActionId,
+        /// When it fires.
+        at: Timestamp,
+    },
+    /// Subscribe to the World's live push of the run's events after
+    /// `after_slot` (`events.subscribe`), for the rest of the delivery. The
+    /// host feeds the events it pushes, as they come, with
+    /// [`Answer::Events`], and the push's state with [`Answer::Watched`].
+    /// A host without a push ignores it: the core polls the run's log
+    /// itself.
+    Watch {
+        /// The run.
+        run_id: RunId,
+        /// The slot after which the push starts.
+        after_slot: u64,
     },
     /// The delivery is over.
     Done {
@@ -306,35 +358,25 @@ pub struct ParentNotice {
     pub payload: EncodedValue,
 }
 
-/// One World call the machine asks for.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct Effect {
-    /// Identifies the call in its answer.
-    pub id: EffectId,
-    /// The call.
-    pub call: WorldCall,
-}
-
-/// Identifies an effect within one delivery.
+/// The identifier of a World call or a timer within one delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
-pub struct EffectId(pub u32);
+pub struct ActionId(pub u32);
 
-/// A message from the host to the machine.
+/// What the host feeds the session: the answers to its actions that are
+/// ready.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct HostMessage {
+pub struct Feed {
     /// The host's current time.
     pub now: Timestamp,
-    /// The message.
-    pub input: HostInput,
+    /// The answers, in any order; at least one.
+    pub answers: Vec<Answer>,
 }
 
-/// The host's answer to [`Next`].
+/// The host's answer to an [`Action`], or something that came of one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -342,69 +384,53 @@ pub struct HostMessage {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum HostInput {
-    /// The results of effects, at least one.
-    EffectsCompleted {
-        /// The effects that finished since the last answer.
-        completed: Vec<EffectCompletion>,
+pub enum Answer {
+    /// The result of an [`Action::WorldCall`].
+    WorldResult {
+        /// The call.
+        id: ActionId,
+        /// Its result.
+        #[serde(with = "crate::result")]
+        #[cfg_attr(
+            feature = "schema",
+            schemars(with = "crate::result::Wire<WorldResult, WorldError>")
+        )]
+        result: Result<WorldResult, WorldError>,
     },
-    /// The workflow ran as far as it could.
-    Yield {
-        /// Where it stopped.
-        result: WorkflowYield,
-    },
-    /// Step functions returned.
-    StepsCompleted {
-        /// The steps that returned since the last answer, at least one.
-        completed: Vec<StepCompletion>,
-    },
-    /// The Store's answer to [`Next::Read`] or [`Next::Commit`].
+    /// The Store's answer to [`Action::Read`] or [`Action::Commit`].
     Store {
         /// The answer.
         answer: StoreAnswer,
     },
-    /// The wait is over.
-    Woke {
-        /// The host woke the machine early because another writer appended
-        /// to the run's log, which the machine then reads again.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        log_grew: bool,
+    /// Where the workflow stopped after an [`Action::Replay`].
+    Replayed {
+        /// Where it stopped.
+        result: ReplayResult,
     },
-}
-
-/// The result of one effect.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct EffectCompletion {
-    /// The effect.
-    pub id: EffectId,
-    /// Its result.
-    #[serde(with = "crate::result")]
-    #[cfg_attr(
-        feature = "schema",
-        schemars(with = "crate::result::Wire<WorldResult, WorldError>")
-    )]
-    pub result: Result<WorldResult, WorldError>,
-}
-
-/// Workflow code for the SDK to run: jobs to apply, in order, before running
-/// the workflow until it can make no more progress.
-///
-/// The SDK holds one workflow per delivery between activations, parked where
-/// it last yielded. An activation whose first job is [`Job::StartWorkflow`]
-/// replays the run from its start: the SDK discards the workflow it holds
-/// and calls the workflow function again. Every other activation holds only
-/// the jobs that came since the last one, which the SDK applies to the
-/// workflow it holds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct Activation {
-    /// The jobs, in event-log order. The SDK applies each in turn and lets
-    /// the workflow code it unblocks run before applying the next, so
-    /// concurrent awaits resolve in the order the log recorded them.
-    pub jobs: Vec<Job>,
+    /// A step started with [`Action::StartStep`] returned.
+    StepDone {
+        /// The step.
+        step_id: StepId,
+        /// How the attempt ended.
+        outcome: StepOutcome,
+    },
+    /// The timer of an [`Action::Timer`] fired.
+    Fired {
+        /// The timer.
+        id: ActionId,
+    },
+    /// Events the World's push brought after an [`Action::Watch`], as it
+    /// brought them: the core keeps those it doesn't know.
+    Events {
+        /// The events.
+        events: Vec<Event>,
+    },
+    /// The state of the World's push after an [`Action::Watch`]: `true`
+    /// once it is subscribed, `false` when it fails or ends.
+    Watched {
+        /// Whether the push is up.
+        live: bool,
+    },
 }
 
 /// What workflow code may read about its run.
@@ -424,6 +450,21 @@ pub struct RunInfo {
     pub started_at: Timestamp,
     /// The first run of the run's lineage, which step code reads.
     pub root_run_id: RunId,
+    /// The app's URL, as workflow and step code read it in the Workflow
+    /// SDK's `workflowMetadata.url`: the host's
+    /// [`DeliveryStart::base_url`] without its query, fragment and
+    /// trailing slashes.
+    #[serde(default)]
+    pub url: String,
+    /// Whether the run's payloads are encrypted: it has a key. Workflow
+    /// and step code read it as `workflowMetadata.features.encryption`.
+    #[serde(default)]
+    pub encryption: bool,
+    /// The prefix of the names of the run's user streams,
+    /// `strm_<ULID>_user`: a stream with a namespace is named the prefix,
+    /// `_`, then the namespace in base64url without padding.
+    #[serde(default)]
+    pub stream_prefix: String,
 }
 
 /// One thing that happened to the workflow. Each job carries `at`, the replay
@@ -439,9 +480,9 @@ pub struct RunInfo {
 pub enum Job {
     /// Discard the workflow the SDK holds for this delivery, if any, and
     /// call the workflow function from its start: the replay of the run
-    /// from its log. The first activation of a delivery starts with it, and
-    /// so does an activation after the core found the workflow it holds
-    /// out of step with the log; no other job is ever first.
+    /// from its log. The first replay of a delivery starts with it, and
+    /// so does a replay after the core found the workflow it holds out of
+    /// step with the log; no other job is ever first.
     StartWorkflow {
         /// The replay clock: the run's creation time.
         at: Timestamp,
@@ -450,26 +491,30 @@ pub enum Job {
         /// The run.
         run: RunInfo,
     },
-    /// A step finished.
-    ResolveStep {
+    /// A step returned: its `step_completed`.
+    StepCompleted {
         /// The replay clock.
         at: Timestamp,
         /// The step.
-        step_id: StepId,
-        /// Its return value, or its error.
-        #[serde(with = "crate::result")]
-        #[cfg_attr(
-            feature = "schema",
-            schemars(with = "crate::result::Wire<EncodedValue, EncodedValue>")
-        )]
-        result: Result<EncodedValue, EncodedValue>,
+        correlation_id: StepId,
+        /// Its return value.
+        output: EncodedValue,
     },
-    /// A wait is due.
-    FireWait {
+    /// A step failed for good: its `step_failed`.
+    StepFailed {
+        /// The replay clock.
+        at: Timestamp,
+        /// The step.
+        correlation_id: StepId,
+        /// Its error.
+        error: EncodedValue,
+    },
+    /// A wait is due: its `wait_completed`.
+    WaitCompleted {
         /// The replay clock.
         at: Timestamp,
         /// The wait.
-        wait_id: WaitId,
+        correlation_id: WaitId,
     },
     /// A hook's creation is recorded: it holds its token. Settles what
     /// waits on the creation, such as the SDK's `hook.getConflict()`.
@@ -591,18 +636,18 @@ pub enum Job {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
-    /// Declare a step call.
-    ScheduleStep {
+    /// Declare a step call, as the Workflow SDK's `useStep` does.
+    Step {
         /// The step's registered name.
-        name: String,
+        step_name: String,
         /// The step's argument list.
         input: EncodedValue,
         /// Whether the orchestrator may run the step itself.
         #[serde(default)]
         inline: InlinePolicy,
         /// The `SerializationError` the step's arguments failed to
-        /// serialize with, as devalue text. The core then records the step
-        /// as failed with it, as the SDK does, and doesn't read `input`.
+        /// serialize with. The core then records the step as failed with
+        /// it, as the SDK does, and doesn't read `input`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_error: Option<EncodedValue>,
     },
@@ -732,15 +777,16 @@ pub enum InlinePolicy {
     rename_all_fields = "camelCase"
 )]
 pub enum CommandReply {
-    /// The step's ID, which its [`Job::ResolveStep`] names.
+    /// The step's correlation ID, which its [`Job::StepCompleted`] or
+    /// [`Job::StepFailed`] names.
     StepScheduled {
         /// The step.
-        step_id: StepId,
+        correlation_id: StepId,
     },
-    /// The wait's ID, which its [`Job::FireWait`] names.
+    /// The wait's correlation ID, which its [`Job::WaitCompleted`] names.
     WaitScheduled {
         /// The wait.
-        wait_id: WaitId,
+        correlation_id: WaitId,
     },
     /// The hook's ID and the token it claims.
     HookCreated {
@@ -791,15 +837,16 @@ pub enum CommandReply {
     Ok,
     /// The command does not match what the run's log recorded at this point,
     /// so workflow code is not deterministic or changed under a running run.
-    /// The SDK stops running workflow code and yields; the machine replays
-    /// again from a fresh read of the log.
+    /// The SDK stops running workflow code and answers
+    /// [`ReplayResult::Stopped`]; the core replays again from a fresh read
+    /// of the log.
     Diverged {
         /// What the log recorded and what the replay reached.
         reason: String,
     },
 }
 
-/// Where the workflow stopped.
+/// Where the workflow stopped after a replay.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -807,10 +854,10 @@ pub enum CommandReply {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum WorkflowYield {
-    /// It waits on jobs it has not received. The SDK keeps it, parked, for
-    /// the delivery's next activation.
-    Blocked,
+pub enum ReplayResult {
+    /// It suspended, waiting on jobs it has not received. The SDK keeps it,
+    /// parked, for the delivery's next replay.
+    Suspended,
     /// It returned.
     Completed {
         /// The return value.
@@ -847,17 +894,6 @@ pub struct StepInvocation {
     pub started_at: Timestamp,
     /// Reports that the orchestrator runs the attempt inline.
     pub inline: bool,
-}
-
-/// A step attempt that returned.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct StepCompletion {
-    /// The step.
-    pub step_id: StepId,
-    /// How the attempt ended.
-    pub outcome: StepOutcome,
 }
 
 /// A command step code sends while its step runs, naming the step.
