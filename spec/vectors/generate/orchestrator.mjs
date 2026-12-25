@@ -2942,11 +2942,116 @@ hopVector('orchestrator-wait-hops-capped', "a wait's timer hops at the World's q
   { maxQueueDelayMs: 23 * HOUR, limits: { maxInlineSteps: 0, waitContinuationMaxDelay: 48 * HOUR } }, NOW + 50 * HOUR, 23 * HOUR,
   `${WAIT_SOURCE} > waitTimerHopAtMs; spec/worker-protocol.md Waits: a World's queue limit caps the hop`);
 
+// Awaiting runs. The core reads a run's return value with its built-in
+// step, and a child's once the child resumes the workflow's completion hook
+// or the core's read of finished children names it.
+const READ_FINISHED_RUNS = 'step//workflow//read_finished_runs';
+const READ_RETURN_VALUE = 'step//workflow//read_return_value';
+const CHILD_SOURCE = '@workflow/core 5.13.0 runtime/run.js > Run#returnValue; runtime/child-run-completion.js';
+// The devalue text of a built-in step's input, `{ args: [value] }`.
+const argsOf = (value) => `[{"args":1},[2],${JSON.stringify(value)}]`;
+const listArgsOf = (values) => `[{"args":1},[2],[${values.map((_, i) => 3 + i).join(',')}]${values.map((v) => ',' + JSON.stringify(v)).join('')}]`;
+const builtinCreated = (id, name, input, at) => event('step_created', { stepName: name, workflowName: WORKFLOW, input: b64('devl' + input) }, at, id);
+const builtinCompleted = (id, name, result, at) => event('step_completed', { stepName: name, workflowName: WORKFLOW, result: b64('devl' + result) }, at, id);
+const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
+const CHILD_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0CHD';
+const awaitRun = (runId, child) => ({ type: 'awaitChildRun', runId, child });
+const runAwaited = (awaitId) => ({ type: 'childRunAwaited', awaitId });
+
+// A run the workflow did not start is read by one step, whose result
+// reaches the workflow as the run's outcome.
+{
+  const [s] = idsOf('step');
+  const v = new Vector('orchestrator-await-run', "a run the workflow did not start is awaited by reading its return value in a step", deliveryStart());
+  const log = [runCreated(), runStarted(), builtinCreated(s, READ_RETURN_VALUE, argsOf(OTHER_RUN), T0 + 60), builtinCompleted(s, READ_RETURN_VALUE, '[42]', T0 + 80)];
+  read(v, {}, log, 4);
+  v.replay(activation({ type: 'childRunCompleted', at: T0 + 80, awaitId: s, output: val('[42]') }));
+  v.command(awaitRun(OTHER_RUN, false), runAwaited(s));
+  completeRun(v, 5, 4);
+  v.write(`${CHILD_SOURCE}; ${GW} workflow_test.go`);
+}
+
+// A child is awaited on the completion hook: once the hook's creation is
+// recorded the core reads the child, finds it finished, and reads its
+// value. While the log holds the hook, the workflow takes one job at a
+// time.
+{
+  const [h, check, value] = drawsOf('hook!', 'step', 'step');
+  const token = `wkf_child_run_completion:${RUN_ID}`;
+  const v = new Vector('orchestrator-await-child', "a child is awaited on the workflow's completion hook, and its value is read once a read of finished children names it", deliveryStart());
+  const log = [
+    runCreated(), runStarted(),
+    hookCreatedEvent(h, { token, isSystem: true }, T0 + 60),
+    builtinCreated(check, READ_FINISHED_RUNS, listArgsOf([CHILD_RUN]), T0 + 70),
+    builtinCompleted(check, READ_FINISHED_RUNS, `[[1],${JSON.stringify(CHILD_RUN)}]`, T0 + 80),
+    builtinCreated(value, READ_RETURN_VALUE, argsOf(CHILD_RUN), T0 + 90),
+    builtinCompleted(value, READ_RETURN_VALUE, '[7]', T0 + 100),
+  ];
+  read(v, {}, log, 7);
+  v.replay(activation());
+  v.command(awaitRun(CHILD_RUN, true), runAwaited(CHILD_RUN));
+  v.replayed({ type: 'suspended' });
+  v.replay(resumed({ type: 'childRunCompleted', at: T0 + 100, awaitId: CHILD_RUN, output: val('[7]') }));
+  completeRun(v, 8, 7);
+  v.write(`${CHILD_SOURCE} (ChildRunCompletionDispatcher); ${GW} workflow_test.go`);
+}
+
+// Abort controllers. A controller is a system hook whose first payload is
+// the abort; the workflow sees it where the log holds it.
+const ABORT_SOURCE = '@workflow/core 5.13.0 workflow/abort-controller.js and runtime/suspension-hooks.js';
+const abortPayload = (reason) => reason === undefined ? '[{"aborted":1,"reason":-1},true]' : `[{"aborted":1,"reason":2},true${reason.slice(1, -1) ? ',' + reason.slice(1, -1) : ''}]`;
+const createController = () => ({ type: 'createAbortController' });
+const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', hookId, token, streamName: `strm_${token.slice('abrt_'.length)}_system_abort` });
+
+// An abort the workflow makes is recorded once it suspends: its payload as
+// the hook's, then as a frame of the controller's stream, which is closed.
+// The workflow then sees the abort.
+{
+  const [ulid, h] = drawsOf('abrt', 'hook!');
+  const token = ulid;
+  const v = new Vector('orchestrator-abort-recorded', "an abort is recorded as its controller hook's payload and its stream's frame once the workflow suspends", deliveryStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.replay(activation());
+  v.command(createController(), controllerCreated(h, token));
+  v.command({ type: 'abort', token }, { type: 'ok' });
+  v.replayed({ type: 'suspended' });
+  writeHook(v, newEvent('hook_created', { token, isWebhook: false, isSystem: true }, h), 2, 2);
+  const payload = abortPayload();
+  writeHook(v, newEvent('hook_received', { payload: b64('devl' + payload), token }, h), 3, 3);
+  const wrapped = Buffer.from('devl' + payload);
+  const frame = Buffer.concat([Buffer.from([0, 0, 0, wrapped.length]), wrapped]);
+  const stream = { runId: RUN_ID, name: `strm_${token.slice('abrt_'.length)}_system_abort` };
+  const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(frame)] } });
+  v.answer(w, ok('done'));
+  const [c] = v.calls({ method: 'streams.close', input: stream });
+  v.answer(c, ok('done'));
+  v.replay(resumed({ type: 'aborted', at: NOW, hookId: h }));
+  v.replayed({ type: 'suspended' });
+  v.done({ type: 'ack' }).write(`${ABORT_SOURCE}; ${GW} cancellation_test.go`);
+}
+
+// A replay hands the workflow the abort the log holds, once, with its
+// reason, and an abort it makes again records nothing.
+{
+  const [ulid, h] = drawsOf('abrt', 'hook!');
+  const token = ulid;
+  const reason = '["stop"]';
+  const payload = abortPayload(reason);
+  const v = new Vector('orchestrator-abort-replayed', "a replay hands the workflow its recorded abort once, and the abort made again records nothing", deliveryStart());
+  const log = [runCreated(), runStarted(), hookCreatedEvent(h, { token, isSystem: true }), hookReceived(h, token, payload, T0 + 70), hookReceived(h, token, payload, T0 + 71)];
+  read(v, {}, log, 5);
+  v.replay(activation({ type: 'aborted', at: T0 + 70, hookId: h, reason: val('["stop",true,{"aborted":1,"reason":0}]') }));
+  v.command(createController(), controllerCreated(h, token));
+  v.command({ type: 'abort', token, reason: val(reason) }, { type: 'ok' });
+  completeRun(v, 6, 5);
+  v.write(`${ABORT_SOURCE}; ${GW} cancellation_test.go`);
+}
+
 // A health check is answered by the core: it writes the answer to the
 // check's stream, with the public key of the run the prober is about to
-// create, then closes the stream. Its fields are the SDK's, but for
-// `workflowCoreVersion` and `nodeVersion`, which name the SDK's package and
-// runtime.
+// create, then closes the stream. Its fields are the SDK's, with the
+// `@workflow/core` release whose formats the core reads as its
+// `workflowCoreVersion`, and without `nodeVersion`.
 {
   const { deriveRunKeyPair, bytesToBase64 } = await import(`${SDK}/@workflow/core/dist/sealed-box.js`);
   const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage';
@@ -2957,7 +3062,7 @@ hopVector('orchestrator-wait-hops-capped', "a wait's timer hops at the World's q
   };
   const stream = { runId: `wrun_hc_${CHECK}`, name: `__health_check__${CHECK}` };
   const answerOf = (publicKey) => JSON.stringify({
-    healthy: true, correlationId: CHECK, specVersion: 9, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
+    healthy: true, correlationId: CHECK, specVersion: 9, workflowCoreVersion: '5.13.0', hookResumeInputVersion: 1, childRunCompletionVersion: 1,
     ...(publicKey ? { encryptionPublicKey: publicKey } : {}), capabilities: { inBandFence: true }, timestamp: NOW,
   });
   {

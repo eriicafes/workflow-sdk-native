@@ -129,13 +129,125 @@ impl Spliceable {
                 let offset = items.len() as i64;
                 for node in nodes {
                     let mut out = String::new();
-                    write_item(node, offset, &mut out);
+                    write_item(node, &|index| index + offset, &mut out);
                     items.push(out);
                 }
                 offset
             }
         }
     }
+}
+
+/// The devalue text of a step's argument list holding one string,
+/// `{ args: [value] }`.
+pub fn string_args(value: &str) -> String {
+    format!(r#"[{{"args":1}},[2],{}]"#, quote(value))
+}
+
+/// The devalue text of a step's argument list holding one list of strings,
+/// `{ args: [values] }`.
+pub fn string_list_args(values: &[&str]) -> String {
+    let refs: Vec<String> = (0..values.len()).map(|at| (3 + at).to_string()).collect();
+    let mut items = vec![
+        r#"{"args":1}"#.to_owned(),
+        "[2]".to_owned(),
+        format!("[{}]", refs.join(",")),
+    ];
+    items.extend(values.iter().map(|value| quote(value)));
+    format!("[{}]", items.join(","))
+}
+
+/// The devalue text of an abort's payload, `{ aborted: true, reason }`,
+/// with `reason`'s devalue text, or undefined without one.
+pub fn abort_payload(reason: Option<&[u8]>) -> Result<String, DevalueError> {
+    let mut items = vec![String::new(), "true".to_owned()];
+    let reason = match reason {
+        Some(reason) => Spliceable::parse(reason)?.append_to(&mut items),
+        None => -1,
+    };
+    items[0] = format!(r#"{{"aborted":1,"reason":{reason}}}"#);
+    Ok(format!("[{}]", items.join(",")))
+}
+
+/// Reads devalue text of a list of strings.
+pub fn strings(text: &[u8]) -> Option<Vec<String>> {
+    let Root::Items(items) = Spliceable::parse(text).ok()?.root else {
+        return None;
+    };
+    let Some(Node::Array(refs)) = items.first() else {
+        return None;
+    };
+    refs.iter()
+        .map(|node| match node {
+            Node::Int(_, index) => string_at(&items, *index),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Reads the string an object's `key` holds, in devalue text.
+pub fn string_key(text: &[u8], key: &str) -> Option<String> {
+    let Root::Items(items) = Spliceable::parse(text).ok()?.root else {
+        return None;
+    };
+    string_at(&items, key_index(&items, key)?)
+}
+
+/// Returns, as devalue text of its own, the value an object's `key` holds
+/// in devalue text: none when the key is missing or holds undefined.
+pub fn key_value(text: &[u8], key: &str) -> Option<String> {
+    let Root::Items(items) = Spliceable::parse(text).ok()?.root else {
+        return None;
+    };
+    let index = key_index(&items, key)?;
+    if index < 0 {
+        // A constant other than undefined, such as null or NaN.
+        return (index != -1).then(|| index.to_string());
+    }
+    // The value becomes the root by swapping its item with the object's;
+    // devalue ignores the items its root does not reach.
+    let target = index;
+    let swap = move |at: i64| match at {
+        0 => target,
+        at if at == target => 0,
+        at => at,
+    };
+    let order: Vec<usize> = (0..items.len())
+        .map(|at| swap(at as i64) as usize)
+        .collect();
+    let written: Vec<String> = order
+        .iter()
+        .map(|&at| {
+            let mut out = String::new();
+            write_item(&items[at], &swap, &mut out);
+            out
+        })
+        .collect();
+    Some(format!("[{}]", written.join(",")))
+}
+
+/// The index a root object's `key` holds.
+fn key_index(items: &[Node], key: &str) -> Option<i64> {
+    let Some(Node::Object(entries)) = items.first() else {
+        return None;
+    };
+    let quoted = quote(key);
+    entries.iter().find_map(|(name, value)| match value {
+        Node::Int(_, index) if *name == quoted => Some(*index),
+        _ => None,
+    })
+}
+
+/// The string at an index.
+fn string_at(items: &[Node], index: i64) -> Option<String> {
+    match item(items, index)? {
+        Node::Leaf(leaf) if leaf.starts_with('"') => serde_json::from_str(leaf).ok(),
+        _ => None,
+    }
+}
+
+fn quote(value: &str) -> String {
+    serde_json::to_string(value).expect("a string encodes")
 }
 
 /// Returns the item at an index, none for devalue's constants.
@@ -145,11 +257,11 @@ fn item(items: &[Node], index: i64) -> Option<&Node> {
         .and_then(|index| items.get(index))
 }
 
-/// Writes one top-level item with its indices shifted by `offset`.
-fn write_item(node: &Node, offset: i64, out: &mut String) {
+/// Writes one top-level item with its indices mapped by `map`.
+fn write_item(node: &Node, map: &dyn Fn(i64) -> i64, out: &mut String) {
     match node {
-        Node::Leaf(_) | Node::Int(..) => write_node(node, out, &|_| false, offset),
-        Node::Object(_) => write_node(node, out, &|_| true, offset),
+        Node::Leaf(_) | Node::Int(..) => write_node(node, out, &|_| false, map),
+        Node::Object(_) => write_node(node, out, &|_| true, map),
         Node::Array(items) => {
             let is_ref: Box<dyn Fn(usize) -> bool> = match items.first() {
                 Some(Node::Leaf(tag)) if tag.starts_with('"') => match tag.as_str() {
@@ -168,13 +280,18 @@ fn write_item(node: &Node, offset: i64, out: &mut String) {
                 }
                 _ => Box::new(|_| true),
             };
-            write_node(node, out, &is_ref, offset);
+            write_node(node, out, &is_ref, map);
         }
     }
 }
 
 /// Writes a node; `is_ref` says which of its children are indices.
-fn write_node(node: &Node, out: &mut String, is_ref: &dyn Fn(usize) -> bool, offset: i64) {
+fn write_node(
+    node: &Node,
+    out: &mut String,
+    is_ref: &dyn Fn(usize) -> bool,
+    map: &dyn Fn(i64) -> i64,
+) {
     match node {
         Node::Leaf(raw) => out.push_str(raw),
         Node::Int(raw, _) => out.push_str(raw),
@@ -184,7 +301,7 @@ fn write_node(node: &Node, out: &mut String, is_ref: &dyn Fn(usize) -> bool, off
                 if position > 0 {
                     out.push(',');
                 }
-                write_child(item, is_ref(position), offset, out);
+                write_child(item, is_ref(position), map, out);
             }
             out.push(']');
         }
@@ -196,19 +313,19 @@ fn write_node(node: &Node, out: &mut String, is_ref: &dyn Fn(usize) -> bool, off
                 }
                 out.push_str(key);
                 out.push(':');
-                write_child(value, is_ref(position), offset, out);
+                write_child(value, is_ref(position), map, out);
             }
             out.push('}');
         }
     }
 }
 
-fn write_child(node: &Node, is_ref: bool, offset: i64, out: &mut String) {
+fn write_child(node: &Node, is_ref: bool, map: &dyn Fn(i64) -> i64, out: &mut String) {
     match node {
-        Node::Int(_, value) if is_ref && *value >= 0 => out.push_str(&(value + offset).to_string()),
+        Node::Int(_, value) if is_ref && *value >= 0 => out.push_str(&map(*value).to_string()),
         // Children of items are indices or plain strings and numbers; nested
         // structures never hold indices.
-        _ => write_node(node, out, &|_| false, offset),
+        _ => write_node(node, out, &|_| false, map),
     }
 }
 
@@ -395,6 +512,47 @@ mod tests {
         assert_eq!(
             splice(r#"[["FatalError",1],{"message":2},"m"]"#, 4),
             r#"4 ["FatalError",5],{"message":6},"m""#
+        );
+    }
+
+    #[test]
+    fn writes_argument_lists() {
+        assert_eq!(string_args("wrun_1"), r#"[{"args":1},[2],"wrun_1"]"#);
+        assert_eq!(
+            string_list_args(&["a", "b"]),
+            r#"[{"args":1},[2],[3,4],"a","b"]"#
+        );
+        assert_eq!(string_list_args(&[]), r#"[{"args":1},[2],[]]"#);
+    }
+
+    #[test]
+    fn writes_and_reads_abort_payloads() {
+        let payload = abort_payload(None).unwrap();
+        assert_eq!(payload, r#"[{"aborted":1,"reason":-1},true]"#);
+        assert_eq!(key_value(payload.as_bytes(), "reason"), None);
+        let reason = r#"[["Error",1],{"message":2},"stop"]"#;
+        let payload = abort_payload(Some(reason.as_bytes())).unwrap();
+        assert_eq!(
+            payload,
+            r#"[{"aborted":1,"reason":2},true,["Error",3],{"message":4},"stop"]"#
+        );
+        assert_eq!(
+            key_value(payload.as_bytes(), "reason").unwrap(),
+            r#"[["Error",3],true,{"aborted":1,"reason":0},{"message":4},"stop"]"#
+        );
+    }
+
+    #[test]
+    fn reads_strings() {
+        assert_eq!(
+            strings(br#"[[1,2],"a","b"]"#),
+            Some(vec!["a".to_owned(), "b".to_owned()])
+        );
+        assert_eq!(strings(br#"[[]]"#), Some(vec![]));
+        assert_eq!(strings(br#"[[1],2]"#), None);
+        assert_eq!(
+            string_key(br#"[{"runId":1,"status":2},"wrun_1","completed"]"#, "runId"),
+            Some("wrun_1".to_owned())
         );
     }
 

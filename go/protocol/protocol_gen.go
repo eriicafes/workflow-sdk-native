@@ -928,6 +928,39 @@ type Command struct {
 	// Draw a version 4 UUID from the run's seed, as the Workflow SDK's
 	// `crypto.randomUUID` does from 31 Command::Random values.
 	UUID *CommandUUID `cbor:"-"`
+	// Await a run's return value, as the Workflow SDK's `run.returnValue`
+	// does in workflow code. Answered with
+	// CommandReply::ChildRunAwaited; the value comes as
+	// Job::ChildRunCompleted or Job::ChildRunFailed naming the
+	// await.
+	//
+	// A run the workflow started (`child`) is awaited on the run's
+	// child-run completion hook, as the SDK does: the core creates the
+	// hook, the system hook CHILD_RUN_COMPLETION_TOKEN_PREFIX and the
+	// run's ID, on the first await, reads the awaited runs that finished
+	// with the built-in step READ_FINISHED_RUNS_STEP, waits for the
+	// payloads finished children resume the hook with, and keeps a wait
+	// that reads every awaited run again in case a resume was lost: 5
+	// minutes after the wait starts, then doubling up to 6 hours. Once a
+	// child finished, and for any other run at once, the core reads its
+	// return value with the built-in step READ_RETURN_VALUE_STEP. A
+	// child awaited again is the same await.
+	AwaitChildRun *CommandAwaitChildRun `cbor:"-"`
+	// Create an abort controller, as the Workflow SDK's `new
+	// AbortController()` does in workflow code: the core draws a ULID and
+	// creates the system hook `abrt_` and the ULID. Answered with
+	// CommandReply::AbortControllerCreated; an abort recorded on the
+	// hook comes as Job::Aborted.
+	CreateAbortController *CommandCreateAbortController `cbor:"-"`
+	// Abort a controller, as the Workflow SDK's `controller.abort(reason)`
+	// does. Workflow code sends it for a controller it created: the core
+	// records the abort as the SDK does once the workflow suspends, a
+	// `hook_received` of `{ aborted: true, reason }` on its hook, then that
+	// payload as one frame of its stream, which it closes, and answers
+	// CommandReply::Ok. An abort the log holds, or one already sent,
+	// changes nothing. Step code sends it for a controller it was handed,
+	// and is answered with CommandReply::AbortRecord.
+	Abort *CommandAbort `cbor:"-"`
 }
 
 type CommandStep struct {
@@ -1031,6 +1064,24 @@ type CommandRandomBytes struct {
 type CommandUUID struct {
 }
 
+type CommandAwaitChildRun struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The workflow started the run, so it resumes the workflow's
+	// completion hook when it ends.
+	Child bool `cbor:"child"`
+}
+
+type CommandCreateAbortController struct {
+}
+
+type CommandAbort struct {
+	// The controller's hook token.
+	Token string `cbor:"token"`
+	// The abort's reason; none reads as an `AbortError`.
+	Reason EncodedValue `cbor:"reason,omitempty"`
+}
+
 // CommandReply is the machine's answer to a Command.
 type CommandReply struct {
 	// The step's correlation ID, which its Job::StepCompleted or
@@ -1052,6 +1103,19 @@ type CommandReply struct {
 	Bytes *CommandReplyBytes `cbor:"-"`
 	// The drawn UUID.
 	UUID *CommandReplyUUID `cbor:"-"`
+	// The await of a Command::AwaitChildRun, which its
+	// Job::ChildRunCompleted or Job::ChildRunFailed names: the
+	// run's ID for a child, and the ID of the step that reads the value
+	// for another run.
+	ChildRunAwaited *CommandReplyChildRunAwaited `cbor:"-"`
+	// The abort controller workflow code created.
+	AbortControllerCreated *CommandReplyAbortControllerCreated `cbor:"-"`
+	// The abort step code made, for the host to record as the Workflow
+	// SDK's `resumeHook` does: resume the hook `token` with `payload`,
+	// writing the run's wake message unless `wake` is false, then write
+	// `payload` as one frame of `stream_name` and close it. A retry finds
+	// the stream closed.
+	AbortRecord *CommandReplyAbortRecord `cbor:"-"`
 	// The attribute write's ID, which its Job::AttributesSet names.
 	AttributesScheduled *CommandReplyAttributesScheduled `cbor:"-"`
 	// The command is invalid; the SDK throws an error with the message
@@ -1116,6 +1180,33 @@ type CommandReplyBytes struct {
 type CommandReplyUUID struct {
 	// The UUID, in lowercase hex with hyphens.
 	UUID string `cbor:"uuid"`
+}
+
+type CommandReplyChildRunAwaited struct {
+	// The await.
+	AwaitID string `cbor:"awaitId"`
+}
+
+type CommandReplyAbortControllerCreated struct {
+	// Its hook.
+	HookID HookID `cbor:"hookId"`
+	// Its hook token, `abrt_` and a ULID.
+	Token string `cbor:"token"`
+	// The stream steps that hold its signal follow.
+	StreamName string `cbor:"streamName"`
+}
+
+type CommandReplyAbortRecord struct {
+	// The controller's hook token.
+	Token string `cbor:"token"`
+	// The payload, `{ aborted: true, reason }`.
+	Payload EncodedValue `cbor:"payload"`
+	// The controller's stream.
+	StreamName string `cbor:"streamName"`
+	// The resume queues the run's orchestrator. An inline step runs in
+	// the orchestrator, which reads the abort as it writes the step's
+	// outcome.
+	Wake bool `cbor:"wake"`
 }
 
 type CommandReplyAttributesScheduled struct {
@@ -1232,8 +1323,7 @@ type DeliveryStart struct {
 	// The worker protocol version the host speaks; the core refuses
 	// another.
 	ProtocolVersion uint32 `cbor:"protocolVersion"`
-	// The delivered message: a run's or a lock tick. The host answers a
-	// health check itself.
+	// The delivered message: a run's, a lock tick or a health check.
 	Message QueuePayload `cbor:"message"`
 	// The delivery, as the queue describes it. Its `queueName` names the
 	// message's workflow and the queues the core sends to.
@@ -1834,6 +1924,16 @@ type Job struct {
 	LockFailed *JobLockFailed `cbor:"-"`
 	// A held slot was given back; the SDK resolves the release.
 	LockReleased *JobLockReleased `cbor:"-"`
+	// An awaited run returned: the output of its
+	// READ_RETURN_VALUE_STEP.
+	ChildRunCompleted *JobChildRunCompleted `cbor:"-"`
+	// An awaited run failed or was cancelled, or its value could not be
+	// read: the error of its READ_RETURN_VALUE_STEP.
+	ChildRunFailed *JobChildRunFailed `cbor:"-"`
+	// An abort controller's abort is recorded: the first `hook_received`
+	// of its hook. The SDK aborts the controller's signal here, unless it
+	// already did, and fires its listeners.
+	Aborted *JobAborted `cbor:"-"`
 	// The run was cancelled. Workflow code sees cancellation where it
 	// awaits.
 	Cancel *JobCancel `cbor:"-"`
@@ -1960,6 +2060,33 @@ type JobLockReleased struct {
 	Released bool `cbor:"released"`
 	// Whether its lease had run out.
 	LeaseExpired bool `cbor:"leaseExpired"`
+}
+
+type JobChildRunCompleted struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The await, as CommandReply::ChildRunAwaited named it.
+	AwaitID string `cbor:"awaitId"`
+	// The run's return value.
+	Output EncodedValue `cbor:"output"`
+}
+
+type JobChildRunFailed struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The await.
+	AwaitID string `cbor:"awaitId"`
+	// The error.
+	Error EncodedValue `cbor:"error"`
+}
+
+type JobAborted struct {
+	// The replay clock.
+	At Timestamp `cbor:"at"`
+	// The controller's hook.
+	HookID HookID `cbor:"hookId"`
+	// The abort's reason; none reads as an `AbortError`.
+	Reason EncodedValue `cbor:"reason,omitempty"`
 }
 
 type JobCancel struct {
@@ -4355,8 +4482,10 @@ var FieldKinds = map[string]map[string]string{
 	"ClientCallStreamsGetChunks":                   {"input": "object:StreamsGetChunksInput"},
 	"ClientCallStreamsGetInfo":                     {"input": "object:StreamRef"},
 	"ClientCallStreamsList":                        {"input": "object:RunRef"},
+	"CommandAbort":                                 {"reason": "bytes"},
 	"CommandCreateHook":                            {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"CommandRateLimit":                             {"expiresAt": "time"},
+	"CommandReplyAbortRecord":                      {"payload": "bytes"},
 	"CommandReplyBytes":                            {"bytes": "bytes"},
 	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                                 {"until": "time"},
@@ -4381,7 +4510,10 @@ var FieldKinds = map[string]map[string]string{
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:Pagination"},
+	"JobAborted":                                   {"at": "time", "reason": "bytes"},
 	"JobCancel":                                    {"at": "time"},
+	"JobChildRunCompleted":                         {"at": "time", "output": "bytes"},
+	"JobChildRunFailed":                            {"at": "time", "error": "bytes"},
 	"JobHookClaimed":                               {"at": "time", "claimedBy": "object:HookForceClaim"},
 	"JobHookConflict":                              {"at": "time"},
 	"JobHookCreated":                               {"at": "time"},
@@ -9704,6 +9836,21 @@ func (u *Command) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("uuid")
 		u.UUID.encodeFields(e)
+	case u.AwaitChildRun != nil:
+		e.mapHeader(1 + u.AwaitChildRun.fieldCount())
+		e.text("type")
+		e.text("awaitChildRun")
+		u.AwaitChildRun.encodeFields(e)
+	case u.CreateAbortController != nil:
+		e.mapHeader(1 + u.CreateAbortController.fieldCount())
+		e.text("type")
+		e.text("createAbortController")
+		u.CreateAbortController.encodeFields(e)
+	case u.Abort != nil:
+		e.mapHeader(1 + u.Abort.fieldCount())
+		e.text("type")
+		e.text("abort")
+		u.Abort.encodeFields(e)
 	default:
 		e.fail(errNoVariant("Command"))
 	}
@@ -9751,6 +9898,15 @@ func (u *Command) decodeCBOR(d *decoder) {
 	case "uuid":
 		u.UUID = new(CommandUUID)
 		u.UUID.decodeCBOR(d)
+	case "awaitChildRun":
+		u.AwaitChildRun = new(CommandAwaitChildRun)
+		u.AwaitChildRun.decodeCBOR(d)
+	case "createAbortController":
+		u.CreateAbortController = new(CommandCreateAbortController)
+		u.CreateAbortController.decodeCBOR(d)
+	case "abort":
+		u.Abort = new(CommandAbort)
+		u.Abort.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("Command", tag))
@@ -10349,6 +10505,127 @@ func (v *CommandUUID) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *CommandAwaitChildRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandAwaitChildRun) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *CommandAwaitChildRun) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("child")
+	e.bool(bool(v.Child))
+}
+
+func (v *CommandAwaitChildRun) decodeCBOR(d *decoder) {
+	*v = CommandAwaitChildRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "child":
+			v.Child = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandAwaitChildRun", key)
+			return
+		}
+	}
+}
+
+func (v *CommandCreateAbortController) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandCreateAbortController) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *CommandCreateAbortController) encodeFields(e *encoder) {
+}
+
+func (v *CommandCreateAbortController) decodeCBOR(d *decoder) {
+	*v = CommandCreateAbortController{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandCreateAbortController", key)
+			return
+		}
+	}
+}
+
+func (v *CommandAbort) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandAbort) fieldCount() int {
+	n := 1
+	if len(v.Reason) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *CommandAbort) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	if len(v.Reason) != 0 {
+		e.text("reason")
+		if v.Reason == nil {
+			e.null()
+		} else {
+			e.bytes(v.Reason)
+		}
+	}
+}
+
+func (v *CommandAbort) decodeCBOR(d *decoder) {
+	*v = CommandAbort{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "reason":
+			v.Reason = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandAbort", key)
+			return
+		}
+	}
+}
+
 func (u *CommandReply) encodeCBOR(e *encoder) {
 	switch {
 	case u.StepScheduled != nil:
@@ -10396,6 +10673,21 @@ func (u *CommandReply) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("uuid")
 		u.UUID.encodeFields(e)
+	case u.ChildRunAwaited != nil:
+		e.mapHeader(1 + u.ChildRunAwaited.fieldCount())
+		e.text("type")
+		e.text("childRunAwaited")
+		u.ChildRunAwaited.encodeFields(e)
+	case u.AbortControllerCreated != nil:
+		e.mapHeader(1 + u.AbortControllerCreated.fieldCount())
+		e.text("type")
+		e.text("abortControllerCreated")
+		u.AbortControllerCreated.encodeFields(e)
+	case u.AbortRecord != nil:
+		e.mapHeader(1 + u.AbortRecord.fieldCount())
+		e.text("type")
+		e.text("abortRecord")
+		u.AbortRecord.encodeFields(e)
 	case u.AttributesScheduled != nil:
 		e.mapHeader(1 + u.AttributesScheduled.fieldCount())
 		e.text("type")
@@ -10456,6 +10748,15 @@ func (u *CommandReply) decodeCBOR(d *decoder) {
 	case "uuid":
 		u.UUID = new(CommandReplyUUID)
 		u.UUID.decodeCBOR(d)
+	case "childRunAwaited":
+		u.ChildRunAwaited = new(CommandReplyChildRunAwaited)
+		u.ChildRunAwaited.decodeCBOR(d)
+	case "abortControllerCreated":
+		u.AbortControllerCreated = new(CommandReplyAbortControllerCreated)
+		u.AbortControllerCreated.decodeCBOR(d)
+	case "abortRecord":
+		u.AbortRecord = new(CommandReplyAbortRecord)
+		u.AbortRecord.decodeCBOR(d)
 	case "attributesScheduled":
 		u.AttributesScheduled = new(CommandReplyAttributesScheduled)
 		u.AttributesScheduled.decodeCBOR(d)
@@ -10814,6 +11115,134 @@ func (v *CommandReplyUUID) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("CommandReplyUUID", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyChildRunAwaited) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyChildRunAwaited) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyChildRunAwaited) encodeFields(e *encoder) {
+	e.text("awaitId")
+	e.text(v.AwaitID)
+}
+
+func (v *CommandReplyChildRunAwaited) decodeCBOR(d *decoder) {
+	*v = CommandReplyChildRunAwaited{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "awaitId":
+			v.AwaitID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyChildRunAwaited", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyAbortControllerCreated) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyAbortControllerCreated) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *CommandReplyAbortControllerCreated) encodeFields(e *encoder) {
+	e.text("hookId")
+	e.text(string(v.HookID))
+	e.text("token")
+	e.text(v.Token)
+	e.text("streamName")
+	e.text(v.StreamName)
+}
+
+func (v *CommandReplyAbortControllerCreated) decodeCBOR(d *decoder) {
+	*v = CommandReplyAbortControllerCreated{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "token":
+			v.Token = d.text()
+		case "streamName":
+			v.StreamName = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyAbortControllerCreated", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyAbortRecord) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyAbortRecord) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *CommandReplyAbortRecord) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	e.text("payload")
+	e.bytes(v.Payload)
+	e.text("streamName")
+	e.text(v.StreamName)
+	e.text("wake")
+	e.bool(bool(v.Wake))
+}
+
+func (v *CommandReplyAbortRecord) decodeCBOR(d *decoder) {
+	*v = CommandReplyAbortRecord{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "payload":
+			v.Payload = d.bytes()
+		case "streamName":
+			v.StreamName = d.text()
+		case "wake":
+			v.Wake = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyAbortRecord", key)
 			return
 		}
 	}
@@ -13885,6 +14314,21 @@ func (u *Job) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("lockReleased")
 		u.LockReleased.encodeFields(e)
+	case u.ChildRunCompleted != nil:
+		e.mapHeader(1 + u.ChildRunCompleted.fieldCount())
+		e.text("type")
+		e.text("childRunCompleted")
+		u.ChildRunCompleted.encodeFields(e)
+	case u.ChildRunFailed != nil:
+		e.mapHeader(1 + u.ChildRunFailed.fieldCount())
+		e.text("type")
+		e.text("childRunFailed")
+		u.ChildRunFailed.encodeFields(e)
+	case u.Aborted != nil:
+		e.mapHeader(1 + u.Aborted.fieldCount())
+		e.text("type")
+		e.text("aborted")
+		u.Aborted.encodeFields(e)
 	case u.Cancel != nil:
 		e.mapHeader(1 + u.Cancel.fieldCount())
 		e.text("type")
@@ -13940,6 +14384,15 @@ func (u *Job) decodeCBOR(d *decoder) {
 	case "lockReleased":
 		u.LockReleased = new(JobLockReleased)
 		u.LockReleased.decodeCBOR(d)
+	case "childRunCompleted":
+		u.ChildRunCompleted = new(JobChildRunCompleted)
+		u.ChildRunCompleted.decodeCBOR(d)
+	case "childRunFailed":
+		u.ChildRunFailed = new(JobChildRunFailed)
+		u.ChildRunFailed.decodeCBOR(d)
+	case "aborted":
+		u.Aborted = new(JobAborted)
+		u.Aborted.decodeCBOR(d)
 	case "cancel":
 		u.Cancel = new(JobCancel)
 		u.Cancel.decodeCBOR(d)
@@ -14575,6 +15028,147 @@ func (v *JobLockReleased) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("JobLockReleased", key)
+			return
+		}
+	}
+}
+
+func (v *JobChildRunCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobChildRunCompleted) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *JobChildRunCompleted) encodeFields(e *encoder) {
+	e.text("at")
+	e.time(int64(v.At))
+	e.text("awaitId")
+	e.text(v.AwaitID)
+	e.text("output")
+	e.bytes(v.Output)
+}
+
+func (v *JobChildRunCompleted) decodeCBOR(d *decoder) {
+	*v = JobChildRunCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.time())
+		case "awaitId":
+			v.AwaitID = d.text()
+		case "output":
+			v.Output = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobChildRunCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *JobChildRunFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobChildRunFailed) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *JobChildRunFailed) encodeFields(e *encoder) {
+	e.text("at")
+	e.time(int64(v.At))
+	e.text("awaitId")
+	e.text(v.AwaitID)
+	e.text("error")
+	e.bytes(v.Error)
+}
+
+func (v *JobChildRunFailed) decodeCBOR(d *decoder) {
+	*v = JobChildRunFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.time())
+		case "awaitId":
+			v.AwaitID = d.text()
+		case "error":
+			v.Error = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobChildRunFailed", key)
+			return
+		}
+	}
+}
+
+func (v *JobAborted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *JobAborted) fieldCount() int {
+	n := 2
+	if len(v.Reason) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *JobAborted) encodeFields(e *encoder) {
+	e.text("at")
+	e.time(int64(v.At))
+	e.text("hookId")
+	e.text(string(v.HookID))
+	if len(v.Reason) != 0 {
+		e.text("reason")
+		if v.Reason == nil {
+			e.null()
+		} else {
+			e.bytes(v.Reason)
+		}
+	}
+}
+
+func (v *JobAborted) decodeCBOR(d *decoder) {
+	*v = JobAborted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "at":
+			v.At = Timestamp(d.time())
+		case "hookId":
+			v.HookID = HookID(d.text())
+		case "reason":
+			v.Reason = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("JobAborted", key)
 			return
 		}
 	}
@@ -27321,9 +27915,33 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case CommandAbort:
+		v.encodeCBOR(e)
+	case *CommandAbort:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandAwaitChildRun:
+		v.encodeCBOR(e)
+	case *CommandAwaitChildRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case CommandAwaitHookCreation:
 		v.encodeCBOR(e)
 	case *CommandAwaitHookCreation:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandCreateAbortController:
+		v.encodeCBOR(e)
+	case *CommandCreateAbortController:
 		if v == nil {
 			e.null()
 		} else {
@@ -27393,6 +28011,22 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case CommandReplyAbortControllerCreated:
+		v.encodeCBOR(e)
+	case *CommandReplyAbortControllerCreated:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyAbortRecord:
+		v.encodeCBOR(e)
+	case *CommandReplyAbortRecord:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case CommandReplyAttributesScheduled:
 		v.encodeCBOR(e)
 	case *CommandReplyAttributesScheduled:
@@ -27412,6 +28046,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case CommandReplyCall:
 		v.encodeCBOR(e)
 	case *CommandReplyCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyChildRunAwaited:
+		v.encodeCBOR(e)
+	case *CommandReplyChildRunAwaited:
 		if v == nil {
 			e.null()
 		} else {
@@ -27861,6 +28503,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case JobAborted:
+		v.encodeCBOR(e)
+	case *JobAborted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case JobAttributesSet:
 		v.encodeCBOR(e)
 	case *JobAttributesSet:
@@ -27872,6 +28522,22 @@ func encodeGenerated(e *encoder, value any) bool {
 	case JobCancel:
 		v.encodeCBOR(e)
 	case *JobCancel:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobChildRunCompleted:
+		v.encodeCBOR(e)
+	case *JobChildRunCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case JobChildRunFailed:
+		v.encodeCBOR(e)
+	case *JobChildRunFailed:
 		if v == nil {
 			e.null()
 		} else {
@@ -29819,7 +30485,13 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = Codec(d.text())
 	case *Command:
 		v.decodeCBOR(d)
+	case *CommandAbort:
+		v.decodeCBOR(d)
+	case *CommandAwaitChildRun:
+		v.decodeCBOR(d)
 	case *CommandAwaitHookCreation:
+		v.decodeCBOR(d)
+	case *CommandCreateAbortController:
 		v.decodeCBOR(d)
 	case *CommandCreateHook:
 		v.decodeCBOR(d)
@@ -29837,11 +30509,17 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *CommandReply:
 		v.decodeCBOR(d)
+	case *CommandReplyAbortControllerCreated:
+		v.decodeCBOR(d)
+	case *CommandReplyAbortRecord:
+		v.decodeCBOR(d)
 	case *CommandReplyAttributesScheduled:
 		v.decodeCBOR(d)
 	case *CommandReplyBytes:
 		v.decodeCBOR(d)
 	case *CommandReplyCall:
+		v.decodeCBOR(d)
+	case *CommandReplyChildRunAwaited:
 		v.decodeCBOR(d)
 	case *CommandReplyDiverged:
 		v.decodeCBOR(d)
@@ -29963,9 +30641,15 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = InlinePolicy(d.text())
 	case *Job:
 		v.decodeCBOR(d)
+	case *JobAborted:
+		v.decodeCBOR(d)
 	case *JobAttributesSet:
 		v.decodeCBOR(d)
 	case *JobCancel:
+		v.decodeCBOR(d)
+	case *JobChildRunCompleted:
+		v.decodeCBOR(d)
+	case *JobChildRunFailed:
 		v.decodeCBOR(d)
 	case *JobHookClaimed:
 		v.decodeCBOR(d)
@@ -31520,6 +32204,42 @@ func (v *CommandUUID) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandAwaitChildRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandAwaitChildRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandCreateAbortController) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandCreateAbortController) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandAbort) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandAbort) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v CommandReply) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -31636,6 +32356,42 @@ func (v CommandReplyUUID) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *CommandReplyUUID) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyChildRunAwaited) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyChildRunAwaited) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyAbortControllerCreated) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyAbortControllerCreated) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyAbortRecord) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyAbortRecord) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -32320,6 +33076,42 @@ func (v JobLockReleased) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *JobLockReleased) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobChildRunCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobChildRunCompleted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobChildRunFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobChildRunFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v JobAborted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *JobAborted) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

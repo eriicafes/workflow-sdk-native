@@ -287,9 +287,11 @@ impl Health {
 }
 
 /// The JSON a health check answers with, its fields in the Workflow SDK's
-/// order. The SDK's `workflowCoreVersion` and `nodeVersion` name its own
-/// package and runtime, which a native host is not, so the answer leaves
-/// them out, as the SDK leaves out a `nodeVersion` it cannot read.
+/// order. Its `workflowCoreVersion` is
+/// [`WORKFLOW_CORE_VERSION`](crate::protocol::WORKFLOW_CORE_VERSION), the
+/// release whose formats the core reads, which callers detect a run's
+/// capabilities by. It leaves out `nodeVersion`, as the SDK does where it
+/// cannot read one: a native host is no Node.js runtime.
 pub fn health_answer(
     correlation_id: &str,
     encryption_public_key: Option<&str>,
@@ -298,8 +300,9 @@ pub fn health_answer(
 ) -> String {
     let json = |value: serde_json::Value| value.to_string();
     let mut answer = format!(
-        "{{\"healthy\":true,\"correlationId\":{},\"specVersion\":{SPEC_VERSION},\"hookResumeInputVersion\":{HOOK_RESUME_INPUT_VERSION},\"childRunCompletionVersion\":{CHILD_RUN_COMPLETION_VERSION}",
-        json(correlation_id.into())
+        "{{\"healthy\":true,\"correlationId\":{},\"specVersion\":{SPEC_VERSION},\"workflowCoreVersion\":{},\"hookResumeInputVersion\":{HOOK_RESUME_INPUT_VERSION},\"childRunCompletionVersion\":{CHILD_RUN_COMPLETION_VERSION}",
+        json(correlation_id.into()),
+        json(crate::protocol::WORKFLOW_CORE_VERSION.into())
     );
     if let Some(key) = encryption_public_key {
         answer.push_str(&format!(",\"encryptionPublicKey\":{}", json(key.into())));
@@ -627,7 +630,7 @@ mod tests {
         let answer = health_answer("c1", Some("a2V5"), &Capabilities::default(), Timestamp(5));
         assert_eq!(
             answer,
-            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"hookResumeInputVersion":1,"childRunCompletionVersion":1,"encryptionPublicKey":"a2V5","capabilities":{},"timestamp":5}"#
+            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"workflowCoreVersion":"5.13.0","hookResumeInputVersion":1,"childRunCompletionVersion":1,"encryptionPublicKey":"a2V5","capabilities":{},"timestamp":5}"#
         );
     }
 }

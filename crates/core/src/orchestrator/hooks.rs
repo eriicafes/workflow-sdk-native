@@ -48,6 +48,9 @@ pub(super) struct PassHook {
     pub(super) retained: bool,
     /// The workflow waits on the hook's creation.
     pub(super) awaited: bool,
+    /// The payload of the abort to record, for an abort controller's hook
+    /// the workflow aborted, as devalue text.
+    pub(super) abort: Option<String>,
 }
 
 /// The hook writes of one pass, made one at a time.
@@ -69,7 +72,14 @@ pub(super) struct HookWrites {
     pub(super) end: Option<Box<NewEvent>>,
     /// The hooks the pass wrote whose disposal is skipped: their creation
     /// conflicted, or the World already held it.
-    skipped: HashSet<String>,
+    pub(super) skipped: HashSet<String>,
+    /// The hook whose abort is recorded next, once the creations and
+    /// disposals are written.
+    pub(super) aborting: usize,
+    /// Where the record of the abort being written stands, and its hook's
+    /// token.
+    pub(super) abort: Option<super::aborts::AbortStage>,
+    pub(super) abort_token: String,
 }
 
 /// The options of a `CreateHook` command.
@@ -122,6 +132,7 @@ impl OrchestratorDelivery {
                 dispose: false,
                 retained: false,
                 awaited: false,
+                abort: None,
             });
             return Ok(CommandReply::HookCreated {
                 hook_id: start_id.clone(),
@@ -171,6 +182,7 @@ impl OrchestratorDelivery {
                 dispose: false,
                 retained,
                 awaited: false,
+                abort: None,
             });
             return Ok(CommandReply::HookCreated { hook_id: id, token });
         }
@@ -196,6 +208,7 @@ impl OrchestratorDelivery {
             dispose: false,
             retained: options.token_retention_until.is_some(),
             awaited: false,
+            abort: None,
         });
         Ok(CommandReply::HookCreated { hook_id: id, token })
     }
@@ -241,7 +254,7 @@ impl OrchestratorDelivery {
     pub(super) fn has_hook_writes(pass: &Pass) -> bool {
         pass.hooks
             .iter()
-            .any(|hook| hook.create.is_some() || hook.dispose)
+            .any(|hook| hook.create.is_some() || hook.dispose || hook.abort.is_some())
     }
 
     /// Starts writing the pass's hooks: first wakes the runs whose tokens
@@ -261,6 +274,9 @@ impl OrchestratorDelivery {
             reload: false,
             end: end.map(Box::new),
             skipped: HashSet::new(),
+            aborting: 0,
+            abort: None,
+            abort_token: String::new(),
         };
         let own = self.run().run_id.clone();
         let prefix = delivery_prefix(&self.start);
@@ -317,6 +333,10 @@ impl OrchestratorDelivery {
                 self.state = State::WriteHooks(Box::new(writes));
                 return Action::Effects(vec![call]);
             }
+        }
+        if let Some(call) = self.write_abort(now, &mut writes) {
+            self.state = State::WriteAborts(Box::new(writes));
+            return Action::Effects(vec![call]);
         }
         let HookWrites {
             mut pass,

@@ -199,6 +199,9 @@ in the order the code reaches it, and gets a `CommandReply` at once:
 | `ReleaseLock{lockId}` | `Ok` | `LockReleased` |
 | `Random{count}` | `Random{values}` | — |
 | `Ulid` | `Ulid{ulid}` | — |
+| `AwaitChildRun{runId, child}` | `ChildRunAwaited{awaitId}` | `ChildRunCompleted` or `ChildRunFailed` |
+| `CreateAbortController` | `AbortControllerCreated{hookId, token, streamName}` | `Aborted` |
+| `Abort{token, reason?}` | `Ok` | — |
 
 Commands are synchronous because workflow code needs the answers straight
 away (a hook's token, a step's ID, random values), and because every ID comes
@@ -219,10 +222,10 @@ so a workflow draws the same values in every language:
   from bytes or values in order.
 
 `Ulid` draws the next ID from the stream the run's correlation IDs come
-from, as the SDK's `generateUlid` does for the token of an abort signal's
-hook (`abrt_` and the ULID). A hook the SDK makes for itself, such as that
-one or a parent's child-run completion hook, sets `system`, which
-`hook_created` records as `isSystem`.
+from, as the SDK's `generateUlid` does. A hook made for the SDK itself
+sets `system`, which `hook_created` records as `isSystem`; the core makes
+its own, an abort controller's and a parent's child-run completion hook,
+that way.
 
 When the SDK can make no more progress, it answers the replay with its
 result:
@@ -831,6 +834,27 @@ because the hook or the run is gone (`hook_not_found` or `run_expired`) ends
 with `Ack`, a fence refusal asks for the message again, and anything else
 retries.
 
+### Abort controllers
+
+Workflow code creates an abort controller, as the SDK's `new
+AbortController()` does, with `CreateAbortController`: the core draws a
+ULID, then creates the system hook `abrt_` and the ULID, and answers its
+hook, token and stream, `strm_<ULID>_system_abort`. `Abort{token, reason?}`
+aborts it, `reason` being the abort's reason as a value (none reads as an
+`AbortError`): the core records it as the SDK's suspension does, after the
+pass's hook creations and disposals, with an in-band `hook_received` of the
+payload `{ aborted: true, reason }`, skipped for a hook whose creation
+conflicted or that the workflow disposed of, or when the run ended
+(`entity_conflict`, `run_expired`). It then writes the payload, in the
+payload envelope, as one frame of the controller's stream and closes the
+stream, best-effort, so steps that hold the signal stop. An abort the log
+already holds, or one already sent, changes nothing.
+
+The replay hands the workflow the abort where the log holds the hook's
+first `hook_received`, whoever made it, as `Aborted{hookId, reason?}`. The
+hook's other events are the core's own. The SDK aborts the controller's
+signal there, unless workflow code already did.
+
 ### Rate limits and locks
 
 Rate limits (spec version 10) and locks (spec version 11) are calls the
@@ -990,10 +1014,48 @@ while the run holds the slot, nothing more may run under it:
 
 Workflow code starts a child run from a step, with the SDK's `start()`,
 which stamps the child's `executionContext` with `completionParentRunId`,
-the parent's run ID. The parent waits for its children through one hook
-of its own, with the token `wkf_child_run_completion:` and its run ID
-(`isSystem`), and through safety-net sleeps and a step that reads the
-children's status, all of them ordinary hooks, waits and steps to the core.
+the parent's run ID. It awaits a run's value, as the SDK's
+`run.returnValue` does, with `AwaitChildRun{runId, child}`, `child` set for
+a run it started. The core answers `ChildRunAwaited{awaitId}` and later
+hands over the value as `ChildRunCompleted{awaitId, output}` or the run's
+error as `ChildRunFailed{awaitId, error}`. The core does what the SDK's
+child-run completion dispatcher does (`orchestrator/children.rs`):
+
+- A child is awaited on one hook of the parent's, with the token
+  `wkf_child_run_completion:` and its run ID (`isSystem`), which the first
+  await creates and waits on (`AwaitHookCreation`), and which stays open
+  for the rest of the run. Every child resumes it with `{ runId, status }`
+  once its end is recorded (below).
+- Once the hook's creation is applied, the core reads the children awaited
+  since the last read with the inline built-in step
+  `step//workflow//read_finished_runs`, whose argument list is
+  `[runIds]` and which returns the IDs of those that are completed, failed,
+  cancelled or not found, in their order. Children awaited while the core
+  waits are read together, when the workflow next waits.
+- It then waits for the hook's payloads, each of which releases the child
+  it names, and keeps a safety sleep that reads every waiting child again
+  in case a resume was lost: 5 minutes from the replay clock when the wait
+  starts, doubling with each that fires, up to 6 hours. A sleep that fires
+  while the core is not waiting is dropped.
+- A conflict on the hook, a claim of its token, or a payload without a
+  `runId` releases every child, current and later, at once; a read that
+  fails for good releases the waiting ones.
+- A released child's value, and at once that of a run the workflow did not
+  start, is read with the inline built-in step
+  `step//workflow//read_return_value`, whose argument list is `[runId]`:
+  it waits for the run to end and returns its output, or fails for good
+  with its error, a cancellation as the SDK's `WorkflowRunCancelledError`.
+  Its outcome is the job. `awaitId` is the run ID for a child, which a
+  second await of the same child shares, and the step's ID for another run.
+
+These steps and sleeps are recorded as any other; their jobs, and the
+hook's, are the core's own. The core applies each where the log holds it,
+after the workflow took the jobs before it, so the workflow runs on those
+first, as the SDK's events consumer orders them. While the log holds the
+completion hook, the core only knows which waits and steps are its own once
+the workflow took the jobs before them, so it hands the workflow one job
+per replay. Every SDK registers both built-in steps under these names, with
+the argument lists the Workflow SDK's steps take, `{ args: [...] }`.
 
 An orchestrator that writes its run's `run_completed` or `run_failed` (any
 of them: the workflow's result, a failure of the core's own, or a deployment
@@ -1152,10 +1214,18 @@ Step code talks to the World without the core, except for attributes:
 - **Cancellation.** A step's attempt runs to its end: the SDK gives step code
   no signal of the run's cancellation, and the World refuses the outcome of
   a run that ended (`run_expired`, then `Ack`). An `AbortSignal` the
-  workflow passes to a step is a value of the SDK's, backed by a stream and
-  a hook. A step that throws an `AbortError` fails for good: the SDK sends
-  `failed` with `fatal`, as the Workflow SDK makes it a
-  `FatalError("Aborted: <message>")`.
+  workflow passes to a step is a value of the SDK's, backed by its
+  controller's stream and hook (Abort controllers, below), which the step's
+  copy follows while it runs. Step code that aborts a controller it was
+  handed sends `Abort{token, reason?}` as a `StepCommand` and is answered
+  `AbortRecord{token, payload, streamName, wake}`; the host records the
+  abort as the SDK's `resumeHook` does, before the step's outcome: it
+  appends `payload` to the hook as a `hook_received`, queueing the run's
+  orchestrator when `wake` is set (a step delivery; an inline step's
+  orchestrator reads it as it writes the outcome), then writes `payload`
+  as one frame of the stream and closes it. A step that throws an
+  `AbortError` fails for good: the SDK sends `failed` with `fatal`, as the
+  Workflow SDK makes it a `FatalError("Aborted: <message>")`.
 
 go-workflow replays the workflow to reach the step. Its Go binding will
 register steps by name instead.
@@ -1191,11 +1261,14 @@ JSON chunk, to the stream `__health_check__<correlationId>` of the run
 `wrun_hc_<correlationId>` (`streams.writeMulti`), then closes the stream
 (`streams.close`), and ends with `Ack`; a failed write ends with `Retry`.
 The answer holds, in order, `healthy: true`, `correlationId`,
-`specVersion`, `hookResumeInputVersion` and `childRunCompletionVersion`
-(both 1), `encryptionPublicKey` when published, the World's
-`capabilities`, and `timestamp`, the delivery's `now`. The SDK's
-`workflowCoreVersion` and `nodeVersion` name its own package and runtime,
-so a native host's answer leaves them out.
+`specVersion`, `workflowCoreVersion`, `hookResumeInputVersion` and
+`childRunCompletionVersion` (both 1), `encryptionPublicKey` when
+published, the World's `capabilities`, and `timestamp`, the delivery's
+`now`. `workflowCoreVersion` is the `@workflow/core` release whose payload
+formats the core reads (`WORKFLOW_CORE_VERSION`, 5.13.0), which callers
+detect the deployment's formats by. `nodeVersion` is left out, as the SDK
+leaves it out where it cannot read one, so callers write a native
+deployment gzip rather than zstd.
 
 ## Delivery outcomes
 

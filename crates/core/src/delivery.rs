@@ -360,6 +360,9 @@ impl Delivery {
                 changes,
                 allow_reserved_attributes,
             )),
+            (Command::Abort { token, reason }, _) => Ok(crate::orchestrator::aborts::step_abort(
+                invocation, token, reason,
+            )),
             (command, _) => Err(ProtocolError(format!(
                 "step code cannot send {}",
                 command_name(&command)
@@ -646,6 +649,9 @@ fn command_name(command: &Command) -> &'static str {
         Command::RateLimit { .. } => "rateLimit",
         Command::Lock { .. } => "lock",
         Command::ReleaseLock { .. } => "releaseLock",
+        Command::AwaitChildRun { .. } => "awaitChildRun",
+        Command::CreateAbortController => "createAbortController",
+        Command::Abort { .. } => "abort",
     }
 }
 

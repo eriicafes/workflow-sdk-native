@@ -13,7 +13,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(crate) mod attributes;
 pub use attributes::check_changes as check_attribute_changes;
+pub(crate) mod aborts;
 mod ahead;
+mod children;
 mod first;
 mod hooks;
 mod inline;
@@ -46,8 +48,8 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, ReplayResult, RunInfo,
-    StepOutcome,
+    CHILD_RUN_COMPLETION_TOKEN_PREFIX, Command, CommandReply, DeliveryOutcome, DeliveryStart,
+    InlinePolicy, ReplayResult, RunInfo, StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -86,16 +88,13 @@ pub const SINGLE_ORCHESTRATOR_SPEC: u32 = 9;
 /// The execution context key naming the workflow that started a run and
 /// waits for it through its child-run completion hook.
 const COMPLETION_PARENT_RUN_ID: &str = "completionParentRunId";
-/// The prefix of a parent's child-run completion hook token, before its run
-/// ID.
-const CHILD_RUN_COMPLETION_TOKEN_PREFIX: &str = "wkf_child_run_completion:";
 
 /// The SDK's advice to runs that outgrow their event ceiling.
 const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.";
 /// The run error code of a failure the workflow's code or its World caused.
 pub(super) const USER_ERROR: &str = "USER_ERROR";
 /// The World refused a write because another orchestrator wrote first.
-const IN_BAND_SUPERSEDED: &str = "in_band_superseded";
+pub(super) const IN_BAND_SUPERSEDED: &str = "in_band_superseded";
 /// The World already holds the write, or the run ended.
 pub(super) const ENTITY_CONFLICT: &str = "entity_conflict";
 /// The run ended and passed its retention.
@@ -288,6 +287,8 @@ enum State {
     WriteHooks(Box<HookWrites>),
     /// Waiting for the wakes of runs whose tokens a forced claim took.
     WakeVictims(Box<HookWrites>),
+    /// Waiting for a write of the record of an abort.
+    WriteAborts(Box<HookWrites>),
     /// Waiting for the timer queued before the declarations, `chunks`.
     ArmBeforeDeclare { chunks: Vec<Vec<NewEvent>> },
     /// Waiting for a write of the declarations; `rest` follow it.
@@ -372,6 +373,17 @@ struct Pass {
     /// The events of the log the workflow's replies and jobs account for:
     /// those the log held when it last took jobs.
     seen: HashSet<EventId>,
+    /// The log's events whose jobs the activation has yet to hand over, in
+    /// order, and the replay clock: the time of the last job handed over.
+    queued: VecDeque<usize>,
+    clock: Timestamp,
+    /// The log holds the workflow's child-run completion hook, so the
+    /// activation hands the workflow one job at a time.
+    serial: bool,
+    /// The waits for runs.
+    children: children::Children,
+    /// The abort controllers whose abort the workflow was handed.
+    aborted: HashSet<String>,
 }
 
 struct PendingStep {
@@ -692,6 +704,7 @@ impl OrchestratorDelivery {
             State::WriteHooks(writes) => self.hook_written(now, *writes, results.next()),
             // A run that is not woken reads its loss on its next orchestrator.
             State::WakeVictims(writes) => self.write_hooks(now, *writes),
+            State::WriteAborts(writes) => self.abort_written(now, *writes, results.next()),
             State::Replaying => unreachable!("a replaying orchestrator waits for the SDK"),
             State::Declare { mut rest } => {
                 if let Err(action) = self.written_batch(now, results.next(), false) {
@@ -809,6 +822,11 @@ impl OrchestratorDelivery {
             }
             Command::DisposeHook { hook_id } => return self.dispose_hook(hook_id),
             Command::AwaitHookCreation { hook_id } => return self.await_hook_creation(hook_id),
+            Command::AwaitChildRun { run_id, child } => {
+                return self.await_child_run(run_id, child);
+            }
+            Command::CreateAbortController => return self.create_abort_controller(),
+            Command::Abort { token, reason } => return self.abort(token, reason),
             Command::SetAttributes {
                 changes,
                 allow_reserved_attributes,
@@ -964,8 +982,11 @@ impl OrchestratorDelivery {
             Command::CreateHook { .. }
             | Command::DisposeHook { .. }
             | Command::AwaitHookCreation { .. }
-            | Command::SetAttributes { .. } => {
-                unreachable!("hook and attribute commands are answered above")
+            | Command::SetAttributes { .. }
+            | Command::AwaitChildRun { .. }
+            | Command::CreateAbortController
+            | Command::Abort { .. } => {
+                unreachable!("hook, attribute, run and abort commands are answered above")
             }
         }
     }
@@ -976,6 +997,11 @@ impl OrchestratorDelivery {
         now: Timestamp,
         result: ReplayResult,
     ) -> Result<Action, String> {
+        if matches!(result, ReplayResult::Suspended)
+            && let Some(jobs) = self.next_activation()?
+        {
+            return Ok(Action::Replay(jobs));
+        }
         let pass = self
             .pass
             .take()
@@ -2077,7 +2103,7 @@ pub(super) fn world_error(error: &WorldError) -> ErrorRecord {
     }
 }
 
-fn superseded() -> Action {
+pub(super) fn superseded() -> Action {
     Action::Done(DeliveryOutcome::Redeliver {
         after: FENCE_REFUSAL_REDELIVERY,
     })

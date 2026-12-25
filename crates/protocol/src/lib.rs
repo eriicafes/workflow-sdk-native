@@ -51,6 +51,13 @@ pub const SPEC_VERSION_RATE_LIMITS: u32 = 10;
 /// written with it.
 pub const SPEC_VERSION_LOCKS: u32 = 11;
 
+/// The `@workflow/core` release whose payload formats and capabilities the
+/// core follows. A health check answers with it as its
+/// `workflowCoreVersion`, and a host records it as a run's
+/// `executionContext.workflowCoreVersion`: the Workflow SDK detects a
+/// deployment's and a run's formats by it.
+pub const WORKFLOW_CORE_VERSION: &str = "5.13.0";
+
 /// The spec version of a run that does not name one.
 pub const SPEC_VERSION_LEGACY: u32 = 1;
 

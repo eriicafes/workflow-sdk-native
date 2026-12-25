@@ -589,7 +589,7 @@ impl Client {
         );
         execution_context.insert(
             "workflowCoreVersion".to_owned(),
-            JsonValue::String(env!("CARGO_PKG_VERSION").to_owned()),
+            JsonValue::String(workflow_native_core::protocol::WORKFLOW_CORE_VERSION.to_owned()),
         );
         execution_context.insert(
             "features".to_owned(),

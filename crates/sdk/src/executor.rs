@@ -171,9 +171,6 @@ struct Live {
     root: Option<WorkflowFuture>,
     woken: Arc<Flag>,
     waker: Waker,
-    /// Where the workflow function ended, held while the steps that record
-    /// its aborts settle.
-    finished: Option<ReplayResult>,
 }
 
 impl Live {
@@ -185,7 +182,6 @@ impl Live {
             root: Some(root),
             woken,
             waker,
-            finished: None,
         }
     }
 
@@ -199,7 +195,6 @@ impl Live {
         }
         for job in jobs {
             replay.apply(job);
-            replay.children_progress();
             if let Some(result) = self.poll() {
                 return result;
             }
@@ -211,18 +206,6 @@ impl Live {
     /// `None` while it waits.
     fn poll(&mut self) -> Option<ReplayResult> {
         let replay = &self.replay;
-        if self.finished.is_some() {
-            if replay.stopped.get() {
-                return Some(ReplayResult::Stopped);
-            }
-            if let Some(error) = replay.failure.borrow_mut().take() {
-                return Some(ReplayResult::Failed { error });
-            }
-            if replay.aborts.borrow().recording() {
-                return None;
-            }
-            return self.finished.take();
-        }
         let future = self.root.as_mut().expect("a live workflow has its future");
         while self.woken.0.swap(false, Ordering::SeqCst) {
             let mut cx = Context::from_waker(&self.waker);
@@ -241,10 +224,7 @@ impl Live {
                 Ok(Poll::Ready(Err(error))) => ReplayResult::Failed {
                     error: encoded(error),
                 },
-                Ok(Poll::Pending) => {
-                    replay.children_before_wait();
-                    continue;
-                }
+                Ok(Poll::Pending) => continue,
                 Err(panic) => {
                     let error = Error::new(panic_message(panic.as_ref()));
                     return Some(ReplayResult::Failed {
@@ -252,12 +232,6 @@ impl Live {
                     });
                 }
             };
-            // The run ends once the aborts it made are recorded, so the
-            // steps that follow them learn of them.
-            if replay.aborts.borrow().recording() {
-                self.finished = Some(ended);
-                return None;
-            }
             return Some(ended);
         }
         None
@@ -292,8 +266,8 @@ pub(crate) struct Replay {
     pub(crate) steps: RefCell<HashMap<StepId, Result<EncodedValue, EncodedValue>>>,
     pub(crate) waits: RefCell<HashMap<WaitId, ()>>,
     pub(crate) hooks: RefCell<HashMap<HookId, HookState>>,
-    /// The run's waits for the children it started.
-    pub(crate) children: RefCell<crate::children::ChildRuns>,
+    /// The values of the runs workflow code awaits, by await.
+    runs: RefCell<HashMap<String, Result<EncodedValue, EncodedValue>>>,
     attributes: RefCell<HashMap<String, ()>>,
     rates: RefCell<HashMap<String, RateOutcome>>,
     locks: RefCell<HashMap<String, LockState>>,
@@ -347,8 +321,8 @@ pub(crate) enum Key {
     Attributes(String),
     Rate(String),
     Lock(String),
-    /// A wait for a child run.
-    Child(RunId),
+    /// An await of a run's value.
+    Run(String),
 }
 
 impl Replay {
@@ -364,7 +338,7 @@ impl Replay {
             steps: RefCell::default(),
             waits: RefCell::default(),
             hooks: RefCell::default(),
-            children: RefCell::default(),
+            runs: RefCell::default(),
             attributes: RefCell::default(),
             rates: RefCell::default(),
             locks: RefCell::default(),
@@ -428,6 +402,20 @@ impl Replay {
         let result = self.steps.borrow_mut().remove(step);
         if result.is_none() {
             self.register(Key::Step(step.clone()), cx);
+        }
+        result
+    }
+
+    /// Returns an awaited run's value once its job arrived, registering the
+    /// waker otherwise.
+    pub(crate) fn run_awaited(
+        &self,
+        await_id: &str,
+        cx: &Context<'_>,
+    ) -> Option<Result<EncodedValue, EncodedValue>> {
+        let result = self.runs.borrow_mut().remove(await_id);
+        if result.is_none() {
+            self.register(Key::Run(await_id.to_owned()), cx);
         }
         result
     }
@@ -519,28 +507,28 @@ impl Replay {
         self.wakers.borrow_mut().insert(key, cx.waker().clone());
     }
 
-    /// Wakes the future that waits on `key`.
-    pub(crate) fn wake(&self, key: &Key) {
-        let waker = self.wakers.borrow_mut().remove(key);
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    /// Records a step's result, unless it settles an abort; returns the key
-    /// of what it wakes.
+    /// Records a step's result; returns the key of what it wakes.
     fn step_resolved(
         &self,
         at: Timestamp,
         step_id: StepId,
         result: Result<EncodedValue, EncodedValue>,
-    ) -> Option<Key> {
+    ) -> Key {
         self.now.set(at);
-        if crate::cancel::step_resolved(self, &step_id) {
-            return None;
-        }
         self.steps.borrow_mut().insert(step_id.clone(), result);
-        Some(Key::Step(step_id))
+        Key::Step(step_id)
+    }
+
+    /// Records an awaited run's value; returns the key of what it wakes.
+    fn run_resolved(
+        &self,
+        at: Timestamp,
+        await_id: String,
+        result: Result<EncodedValue, EncodedValue>,
+    ) -> Key {
+        self.now.set(at);
+        self.runs.borrow_mut().insert(await_id.clone(), result);
+        Key::Run(await_id)
     }
 
     fn apply(&self, job: Job) {
@@ -550,18 +538,31 @@ impl Replay {
                 at,
                 correlation_id: step_id,
                 output,
-            } => match self.step_resolved(at, step_id, Ok(output)) {
-                Some(key) => key,
-                None => return,
-            },
+            } => self.step_resolved(at, step_id, Ok(output)),
             Job::StepFailed {
                 at,
                 correlation_id: step_id,
                 error,
-            } => match self.step_resolved(at, step_id, Err(error)) {
-                Some(key) => key,
-                None => return,
-            },
+            } => self.step_resolved(at, step_id, Err(error)),
+            Job::ChildRunCompleted {
+                at,
+                await_id,
+                output,
+            } => self.run_resolved(at, await_id, Ok(output)),
+            Job::ChildRunFailed {
+                at,
+                await_id,
+                error,
+            } => self.run_resolved(at, await_id, Err(error)),
+            Job::Aborted {
+                at,
+                hook_id,
+                reason,
+            } => {
+                self.now.set(at);
+                crate::cancel::aborted(self, &hook_id, reason.as_ref());
+                return;
+            }
             Job::WaitCompleted {
                 at,
                 correlation_id: wait_id,
@@ -582,9 +583,6 @@ impl Replay {
                 payload,
             } => {
                 self.now.set(at);
-                if crate::cancel::hook_received(self, &hook_id, &payload) {
-                    return;
-                }
                 self.hook(&hook_id, |hook| hook.payloads.push_back(payload));
                 Key::Hook(hook_id)
             }

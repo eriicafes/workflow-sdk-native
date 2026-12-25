@@ -157,6 +157,10 @@ impl Session {
                 metadata: Some(metadata),
                 ..
             } => check_value(metadata)?,
+            Command::Abort {
+                reason: Some(reason),
+                ..
+            } => check_value(reason)?,
             _ => {}
         }
         self.delivery.command(command)
@@ -164,6 +168,13 @@ impl Session {
 
     /// Answers a command step code sends while its step runs.
     pub fn step_command(&mut self, command: StepCommand) -> Result<CommandReply, ProtocolError> {
+        if let Command::Abort {
+            reason: Some(reason),
+            ..
+        } = &command.command
+        {
+            check_value(reason)?;
+        }
         self.delivery.step_command(command)
     }
 

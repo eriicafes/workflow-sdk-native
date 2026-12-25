@@ -129,7 +129,9 @@ async fn start_options_are_set_on_the_created_run() {
     use workflow_native_core::protocol::event::JsonValue;
     assert_eq!(
         stored.execution_context.get("workflowCoreVersion"),
-        Some(&JsonValue::String(env!("CARGO_PKG_VERSION").into()))
+        Some(&JsonValue::String(
+            workflow_native_core::protocol::WORKFLOW_CORE_VERSION.into()
+        ))
     );
     assert!(matches!(
         stored.execution_context.get("traceCarrier"),

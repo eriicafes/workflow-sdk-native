@@ -84,8 +84,7 @@ pub struct DeliveryStart {
     /// The worker protocol version the host speaks; the core refuses
     /// another.
     pub protocol_version: u32,
-    /// The delivered message: a run's or a lock tick. The host answers a
-    /// health check itself.
+    /// The delivered message: a run's, a lock tick or a health check.
     pub message: QueuePayload,
     /// The delivery, as the queue describes it. Its `queueName` names the
     /// message's workflow and the queues the core sends to.
@@ -622,6 +621,38 @@ pub enum Job {
         /// Whether its lease had run out.
         lease_expired: bool,
     },
+    /// An awaited run returned: the output of its
+    /// [`READ_RETURN_VALUE_STEP`].
+    ChildRunCompleted {
+        /// The replay clock.
+        at: Timestamp,
+        /// The await, as [`CommandReply::ChildRunAwaited`] named it.
+        await_id: String,
+        /// The run's return value.
+        output: EncodedValue,
+    },
+    /// An awaited run failed or was cancelled, or its value could not be
+    /// read: the error of its [`READ_RETURN_VALUE_STEP`].
+    ChildRunFailed {
+        /// The replay clock.
+        at: Timestamp,
+        /// The await.
+        await_id: String,
+        /// The error.
+        error: EncodedValue,
+    },
+    /// An abort controller's abort is recorded: the first `hook_received`
+    /// of its hook. The SDK aborts the controller's signal here, unless it
+    /// already did, and fires its listeners.
+    Aborted {
+        /// The replay clock.
+        at: Timestamp,
+        /// The controller's hook.
+        hook_id: HookId,
+        /// The abort's reason; none reads as an `AbortError`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<EncodedValue>,
+    },
     /// The run was cancelled. Workflow code sees cancellation where it
     /// awaits.
     Cancel {
@@ -771,6 +802,78 @@ pub enum Command {
     /// Draw a version 4 UUID from the run's seed, as the Workflow SDK's
     /// `crypto.randomUUID` does from 31 [`Command::Random`] values.
     Uuid,
+    /// Await a run's return value, as the Workflow SDK's `run.returnValue`
+    /// does in workflow code. Answered with
+    /// [`CommandReply::ChildRunAwaited`]; the value comes as
+    /// [`Job::ChildRunCompleted`] or [`Job::ChildRunFailed`] naming the
+    /// await.
+    ///
+    /// A run the workflow started (`child`) is awaited on the run's
+    /// child-run completion hook, as the SDK does: the core creates the
+    /// hook, the system hook [`CHILD_RUN_COMPLETION_TOKEN_PREFIX`] and the
+    /// run's ID, on the first await, reads the awaited runs that finished
+    /// with the built-in step [`READ_FINISHED_RUNS_STEP`], waits for the
+    /// payloads finished children resume the hook with, and keeps a wait
+    /// that reads every awaited run again in case a resume was lost: 5
+    /// minutes after the wait starts, then doubling up to 6 hours. Once a
+    /// child finished, and for any other run at once, the core reads its
+    /// return value with the built-in step [`READ_RETURN_VALUE_STEP`]. A
+    /// child awaited again is the same await.
+    AwaitChildRun {
+        /// The run.
+        run_id: RunId,
+        /// The workflow started the run, so it resumes the workflow's
+        /// completion hook when it ends.
+        #[serde(default)]
+        child: bool,
+    },
+    /// Create an abort controller, as the Workflow SDK's `new
+    /// AbortController()` does in workflow code: the core draws a ULID and
+    /// creates the system hook `abrt_` and the ULID. Answered with
+    /// [`CommandReply::AbortControllerCreated`]; an abort recorded on the
+    /// hook comes as [`Job::Aborted`].
+    CreateAbortController,
+    /// Abort a controller, as the Workflow SDK's `controller.abort(reason)`
+    /// does. Workflow code sends it for a controller it created: the core
+    /// records the abort as the SDK does once the workflow suspends, a
+    /// `hook_received` of `{ aborted: true, reason }` on its hook, then that
+    /// payload as one frame of its stream, which it closes, and answers
+    /// [`CommandReply::Ok`]. An abort the log holds, or one already sent,
+    /// changes nothing. Step code sends it for a controller it was handed,
+    /// and is answered with [`CommandReply::AbortRecord`].
+    Abort {
+        /// The controller's hook token.
+        token: String,
+        /// The abort's reason; none reads as an `AbortError`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<EncodedValue>,
+    },
+}
+
+/// The prefix of a workflow's child-run completion hook token, before its
+/// run's ID.
+pub const CHILD_RUN_COMPLETION_TOKEN_PREFIX: &str = "wkf_child_run_completion:";
+
+/// The prefix of an abort controller's hook token, before its ULID.
+pub const ABORT_TOKEN_PREFIX: &str = "abrt_";
+
+/// The built-in step that reports which of a list of runs finished. Its
+/// argument list is `[runIds]`; it returns the IDs of the runs that are
+/// completed, failed or cancelled, in their order, counting a run that
+/// cannot be found as finished. Every SDK registers it.
+pub const READ_FINISHED_RUNS_STEP: &str = "step//workflow//read_finished_runs";
+
+/// The built-in step that reads a run's return value. Its argument list is
+/// `[runId]`; it waits for the run to end and returns its output, and fails
+/// for good with the run's failure or cancellation, as the Workflow SDK's
+/// `run.returnValue` rejects. Every SDK registers it.
+pub const READ_RETURN_VALUE_STEP: &str = "step//workflow//read_return_value";
+
+/// The name of an abort controller's stream: `strm_`, the ULID of its hook
+/// token, `_system_abort`.
+pub fn abort_stream_name(token: &str) -> String {
+    let ulid = token.strip_prefix(ABORT_TOKEN_PREFIX).unwrap_or(token);
+    format!("strm_{ulid}_system_abort")
 }
 
 /// Whether an orchestrator may run a step's attempts itself.
@@ -843,6 +946,40 @@ pub enum CommandReply {
     Uuid {
         /// The UUID, in lowercase hex with hyphens.
         uuid: String,
+    },
+    /// The await of a [`Command::AwaitChildRun`], which its
+    /// [`Job::ChildRunCompleted`] or [`Job::ChildRunFailed`] names: the
+    /// run's ID for a child, and the ID of the step that reads the value
+    /// for another run.
+    ChildRunAwaited {
+        /// The await.
+        await_id: String,
+    },
+    /// The abort controller workflow code created.
+    AbortControllerCreated {
+        /// Its hook.
+        hook_id: HookId,
+        /// Its hook token, `abrt_` and a ULID.
+        token: String,
+        /// The stream steps that hold its signal follow.
+        stream_name: String,
+    },
+    /// The abort step code made, for the host to record as the Workflow
+    /// SDK's `resumeHook` does: resume the hook `token` with `payload`,
+    /// writing the run's wake message unless `wake` is false, then write
+    /// `payload` as one frame of `stream_name` and close it. A retry finds
+    /// the stream closed.
+    AbortRecord {
+        /// The controller's hook token.
+        token: String,
+        /// The payload, `{ aborted: true, reason }`.
+        payload: EncodedValue,
+        /// The controller's stream.
+        stream_name: String,
+        /// The resume queues the run's orchestrator. An inline step runs in
+        /// the orchestrator, which reads the abort as it writes the step's
+        /// outcome.
+        wake: bool,
     },
     /// The attribute write's ID, which its [`Job::AttributesSet`] names.
     AttributesScheduled {

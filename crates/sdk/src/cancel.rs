@@ -1,27 +1,28 @@
 //! Cancellation: abort controllers and their signals, as the Workflow SDK's
 //! `AbortController` and `AbortSignal` work in workflow and step code.
 //!
-//! In workflow code an [`AbortController`] is durable. It draws a ULID from
-//! the run's seed and creates a system hook with the token `abrt_` and the
-//! ULID; its abort is recorded as a payload `{ aborted: true, reason }` to
-//! that hook and written to the stream `strm_<ULID>_system_abort`, which
-//! steps that were handed its signal follow while they run. Every replay
-//! aborts the signal at the same point: where workflow code aborts it, or
-//! where the replay reaches the hook's payload when a step or a caller
-//! aborted it. Workflow code waits on a signal with
-//! [`AbortSignal::aborted`], or runs a future until the signal aborts with
-//! [`AbortSignal::run`].
+//! In workflow code an [`AbortController`] is durable: the core creates it
+//! (`CreateAbortController`), a system hook whose token is `abrt_` and a
+//! ULID drawn from the run's seed, and records its abort (`Abort`) as a
+//! payload `{ aborted: true, reason }` to that hook and a frame of the
+//! stream `strm_<ULID>_system_abort`, which steps that were handed its
+//! signal follow while they run. Every replay aborts the signal at the same
+//! point: where workflow code aborts it, or where the replay reaches the
+//! hook's payload (`Job::Aborted`) when a step or a caller aborted it.
+//! Workflow code waits on a signal with [`AbortSignal::aborted`], or runs a
+//! future until the signal aborts with [`AbortSignal::run`].
 //!
 //! A step's signal argument follows the abort as the step runs, and step
-//! code aborts a controller argument, which records the abort for the
-//! workflow before the step's result. A step that returns an `AbortError`
-//! fails for good, with `FatalError("Aborted: <message>")`.
+//! code aborts a controller argument, which records the abort, with the
+//! payload and stream the core gives it, for the workflow before the
+//! step's result. A step that returns an `AbortError` fails for good, with
+//! `FatalError("Aborted: <message>")`.
 //!
 //! The run's own cancellation (`Run::cancel`) never reaches workflow code:
 //! the World refuses the cancelled run's writes, and the delivery drops the
 //! workflow, running the destructors of what it held.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -32,21 +33,19 @@ use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope::{self, Encryption, RunKeys};
 use workflow_native_core::protocol::SPEC_VERSION;
 use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
-use workflow_native_core::protocol::ids::{HookId, RunId, StepId, WaitId};
+use workflow_native_core::protocol::ids::{HookId, RunId, WaitId};
 use workflow_native_core::protocol::payload::{EncodedValue, Payload};
 use workflow_native_core::protocol::time::Millis;
-use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy, RunInfo};
+use workflow_native_core::protocol::worker::{Command, CommandReply, RunInfo, StepCommand};
 use workflow_native_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, StreamsWriteMultiInput,
 };
 
 use crate::Error;
-use crate::builtin_steps::BUILTIN_STEPS;
 use crate::client::{Client, world_failure, wrap_with};
 use crate::devalue::node::{self, Node};
 use crate::devalue::{RAW_TOKEN, Raw};
 use crate::executor::{Replay, encoded, text, with_replay};
-use crate::registry::StepEntry;
 use crate::worlds::{HooksGetByTokenInput, StreamRef, StreamsGetChunksInput, World};
 
 /// Aborts work that takes its [`AbortSignal`], as the Workflow SDK's
@@ -337,9 +336,6 @@ struct State {
     wakers: Vec<Waker>,
     /// The composites that follow the signal.
     children: Vec<Weak<Inner>>,
-    /// Workflow code serialized the signal, so a step may follow it: its
-    /// abort is recorded.
-    shared: bool,
 }
 
 impl Inner {
@@ -379,29 +375,21 @@ impl Inner {
     }
 }
 
-/// Creates a durable signal in workflow code: draws its ULID and creates
-/// its system hook, as the Workflow SDK's `AbortController` does. `None`
-/// when the replay stopped.
+/// Creates a durable signal in workflow code, as the Workflow SDK's
+/// `AbortController` does. `None` when the replay stopped.
 fn durable(replay: &Replay) -> Option<Arc<Inner>> {
     if replay.closing.get() {
         return None;
     }
-    let Some(CommandReply::Ulid { ulid }) = replay.command(Command::Ulid) else {
+    let Some(CommandReply::AbortControllerCreated {
+        hook_id,
+        token,
+        stream_name,
+    }) = replay.command(Command::CreateAbortController)
+    else {
         return None;
     };
-    let token = format!("abrt_{ulid}");
-    let command = Command::CreateHook {
-        token: Some(token.clone()),
-        metadata: None,
-        webhook: false,
-        force: false,
-        system: true,
-        token_retention_until: None,
-    };
-    let Some(CommandReply::HookCreated { hook_id, .. }) = replay.command(command) else {
-        return None;
-    };
-    let inner = Inner::recorded(token.clone(), format!("strm_{ulid}_system_abort"));
+    let inner = Inner::recorded(token.clone(), stream_name);
     let mut aborts = replay.aborts.borrow_mut();
     aborts.hooks.insert(hook_id, Arc::downgrade(&inner));
     aborts.tokens.insert(token, Arc::downgrade(&inner));
@@ -409,11 +397,10 @@ fn durable(replay: &Replay) -> Option<Arc<Inner>> {
 }
 
 /// Aborts a signal and what follows it. With `record`, an abort made in
-/// workflow code is recorded when a step may follow the signal, and one
-/// made in step code is recorded for the workflow before the step's
-/// result.
+/// workflow code is recorded by the core, and one made in step code is
+/// recorded for the workflow before the step's result.
 fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
-    let (wakers, children, shared) = {
+    let (wakers, children) = {
         let mut state = inner.lock();
         if state.aborted {
             return;
@@ -423,7 +410,6 @@ fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
         (
             std::mem::take(&mut state.wakers),
             std::mem::take(&mut state.children),
-            state.shared,
         )
     };
     for waker in wakers {
@@ -437,100 +423,65 @@ fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
     if !record || inner.token.is_empty() {
         return;
     }
-    let payload = abort_payload(reason.as_ref());
+    let reason = reason.map(|reason| encoded(reason.to_devalue()));
     if with_replay(|replay| {
-        if shared && !replay.closing.get() {
-            schedule_record(replay, &inner.token, &inner.stream, payload.clone());
+        if !replay.closing.get() {
+            replay.command(Command::Abort {
+                token: inner.token.clone(),
+                reason: reason.clone(),
+            });
         }
     })
     .is_some()
     {
         return;
     }
-    if let Some(step) = crate::step::scope() {
-        let world = step.world.clone();
-        let run = step.invocation.run.clone();
-        let (token, stream) = (inner.token.clone(), inner.stream.clone());
-        // An inline step runs in the run's orchestrator, which reads the
-        // payload as it writes the step's result.
-        let wake = !step.invocation.inline;
-        let task = tokio::spawn(async move {
-            if let Err(error) = record_abort(&world, &run, &token, &stream, &payload, wake).await {
-                tracing::warn!(run_id = %run.run_id, %token, "the abort was not recorded: {error}");
-            }
-        });
-        step.pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(task);
-    }
-}
-
-/// Schedules the built-in step that records an abort of workflow code,
-/// inline. The run does not end before it settles.
-fn schedule_record(replay: &Replay, token: &str, stream: &str, payload: String) {
-    let input = RecordInput {
-        token: token.to_owned(),
-        stream: stream.to_owned(),
-        payload,
-    };
-    let Ok(input) = crate::devalue::to_string(&input) else {
+    let Some(step) = crate::step::scope() else {
         return;
     };
-    let command = Command::Step {
-        step_name: RECORD_ABORT.name.to_owned(),
-        input: encoded(input),
-        inline: InlinePolicy::Always,
-        input_error: None,
+    let reply = step
+        .delivery
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .step_command(StepCommand {
+            step_id: step.invocation.step_id.clone(),
+            command: Command::Abort {
+                token: inner.token.clone(),
+                reason,
+            },
+        });
+    let Ok(CommandReply::AbortRecord {
+        token,
+        payload,
+        stream_name,
+        wake,
+    }) = reply
+    else {
+        tracing::warn!(token = %inner.token, "the abort was not recorded: {reply:?}");
+        return;
     };
-    if let Some(CommandReply::StepScheduled {
-        correlation_id: step_id,
-    }) = replay.command(command)
-    {
-        replay.aborts.borrow_mut().background.insert(step_id);
-    }
+    let world = step.world.clone();
+    let run = step.invocation.run.clone();
+    let payload = text(&payload);
+    let task = tokio::spawn(async move {
+        if let Err(error) = record_abort(&world, &run, &token, &stream_name, &payload, wake).await {
+            tracing::warn!(run_id = %run.run_id, %token, "the abort was not recorded: {error}");
+        }
+    });
+    step.pending
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(task);
 }
 
-/// The input of the built-in step that records an abort.
-#[derive(Serialize, Deserialize)]
-struct RecordInput {
-    /// The signal's hook token.
-    token: String,
-    /// The signal's stream.
-    stream: String,
-    /// The abort's payload, `{ aborted: true, reason }`, as devalue text.
-    payload: String,
-}
-
-#[linkme::distributed_slice(BUILTIN_STEPS)]
-static RECORD_ABORT: StepEntry = StepEntry {
-    name: "step//workflow//abort",
-    max_retries: None,
-    run: |input| Box::pin(crate::builtin_steps::run(input, record_step)),
-};
-
-/// Records an abort workflow code made, from its built-in step.
-async fn record_step(_client: Client, input: RecordInput) -> Result<(), Error> {
-    let step = crate::step::scope().ok_or_else(|| Error::new("the abort runs outside a step"))?;
-    record_abort(
-        &step.world,
-        &step.invocation.run,
-        &input.token,
-        &input.stream,
-        &input.payload,
-        false,
-    )
-    .await
-}
-
-/// Records an abort as the Workflow SDK records it: aborts the signals
-/// this process's steps follow, appends the payload to the signal's hook,
-/// and writes it to the signal's stream and closes the stream. With
-/// `wake`, for an abort of a step that runs in a step delivery, the append
-/// also queues the run's orchestrator, as the SDK's `resumeHook` does; one
-/// made in an orchestrator, by workflow code or an inline step, is read by
-/// that orchestrator as it writes the step's result. A retry appends the payload again, which
-/// replays read as the abort it already is.
+/// Records an abort step code made, as the Workflow SDK's `resumeHook`
+/// records it: aborts the signals this process's steps follow, appends the
+/// payload to the signal's hook, and writes it to the signal's stream and
+/// closes the stream. With `wake`, for a step that runs in a step
+/// delivery, the append also queues the run's orchestrator; an inline
+/// step runs in the orchestrator, which reads the payload as it writes the
+/// step's result. A retry appends the payload again, which replays read as
+/// the abort it already is.
 async fn record_abort(
     world: &Arc<dyn World>,
     run: &RunInfo,
@@ -618,18 +569,6 @@ async fn append_receipt(
     Ok(())
 }
 
-/// The abort payload `{ aborted: true, reason }` as devalue text, the
-/// reason undefined when there is none.
-fn abort_payload(reason: Option<&Error>) -> String {
-    let reason = reason
-        .and_then(|reason| node::parse(&reason.to_devalue()).ok())
-        .unwrap_or(Node::Undefined);
-    node::write(&Node::Object(vec![
-        ("aborted".to_owned(), Node::Bool(true)),
-        ("reason".to_owned(), reason),
-    ]))
-}
-
 /// Reads the reason of an abort payload.
 fn decode_reason(payload: &str) -> Option<Error> {
     let Ok(Node::Object(entries)) = node::parse(payload) else {
@@ -657,8 +596,7 @@ fn timeout_error() -> Error {
     Error::named("TimeoutError", "The operation was aborted due to timeout")
 }
 
-/// The signals workflow code made durable in a replay, and the steps that
-/// record their aborts.
+/// The signals workflow code made durable in a replay.
 #[derive(Default)]
 pub(crate) struct Aborts {
     /// The signals by their hook.
@@ -668,29 +606,15 @@ pub(crate) struct Aborts {
     /// The timeouts by their wait, kept until it fires: a step that took
     /// the signal follows it after workflow code dropped it.
     timers: HashMap<WaitId, Arc<Inner>>,
-    /// The steps that record aborts and have not settled. The run does not
-    /// end before they settle.
-    background: HashSet<StepId>,
 }
 
-impl Aborts {
-    /// Reports whether a step that records an abort has not settled.
-    pub(crate) fn recording(&self) -> bool {
-        !self.background.is_empty()
-    }
-}
-
-/// Applies a hook payload to the signal it aborts; `false` when the hook
-/// is no signal's.
-pub(crate) fn hook_received(replay: &Replay, hook: &HookId, payload: &EncodedValue) -> bool {
+/// Aborts the signal of a recorded abort the replay reached.
+pub(crate) fn aborted(replay: &Replay, hook: &HookId, reason: Option<&EncodedValue>) {
     let signal = replay.aborts.borrow().hooks.get(hook).cloned();
-    let Some(signal) = signal else {
-        return false;
-    };
-    if let Some(inner) = signal.upgrade() {
-        abort(&inner, decode_reason(&text(payload)), false);
+    if let Some(inner) = signal.and_then(|signal| signal.upgrade()) {
+        let reason = reason.map(|reason| Error::from_devalue(&text(reason)));
+        abort(&inner, reason, false);
     }
-    true
 }
 
 /// Aborts the timeout a fired wait belongs to.
@@ -699,12 +623,6 @@ pub(crate) fn wait_fired(replay: &Replay, wait: &WaitId) {
     if let Some(inner) = signal {
         abort(&inner, Some(timeout_error()), true);
     }
-}
-
-/// Settles a step that recorded an abort; `false` when the step is not
-/// one.
-pub(crate) fn step_resolved(replay: &Replay, step: &StepId) -> bool {
-    replay.aborts.borrow_mut().background.remove(step)
 }
 
 /// What a signal serializes as: the SDK's `AbortSignal` and
@@ -733,14 +651,7 @@ struct WireSource {
 
 impl AbortSignal {
     fn to_wire(&self) -> Wire {
-        let in_workflow = crate::executor::in_workflow();
-        let mut state = self.inner.lock();
-        if in_workflow {
-            state.shared = true;
-            for source in &self.inner.sources {
-                source.lock().shared = true;
-            }
-        }
+        let state = self.inner.lock();
         Wire {
             stream_name: self.inner.stream.clone(),
             hook_token: self.inner.token.clone(),
@@ -991,6 +902,13 @@ fn read_frames(bytes: &[u8], keys: Option<&RunKeys>) -> Option<Option<Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The abort payload `{ aborted: true, reason }` as devalue text, as
+    /// the core writes it.
+    fn abort_payload(reason: Option<&Error>) -> String {
+        let reason = reason.map(|reason| reason.to_devalue());
+        workflow_native_core::devalue::abort_payload(reason.as_deref().map(str::as_bytes)).unwrap()
+    }
 
     #[test]
     fn payloads_carry_their_reason() {

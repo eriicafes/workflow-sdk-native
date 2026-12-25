@@ -7,41 +7,38 @@
 //! notify when it finishes, as the Workflow SDK's `start()` in a workflow
 //! does.
 //!
-//! A parent waits for its children on its child-run completion hook,
-//! whose token is [`COMPLETION_TOKEN_PREFIX`] and the parent's ID, and
-//! which every child resumes when it finishes, so waiting holds no worker.
-//! The hook is created by the first wait and stays open for the rest of
-//! the run. While children are awaited the run reads the newly awaited ones
-//! in one step, waits for the payloads finished children resume the hook
-//! with, and keeps a timer that reads every awaited child again in case a
-//! resume was lost: 5 minutes after the wait starts, then doubling up to 6
-//! hours. The hook is created before the children are read, and a child
-//! resumes it after its terminal event is recorded, so a resume that finds
-//! no hook means the read sees the child finished. Once a child is
-//! released, a step reads its outcome. A run that is not a child of the
-//! waiting run is read by a step that waits for it.
+//! Workflow code awaits a run's value with the core's `AwaitChildRun`. A
+//! child is awaited on the parent's child-run completion hook, whose token
+//! is [`COMPLETION_TOKEN_PREFIX`] and the parent's ID, and which every
+//! child resumes when it finishes, so waiting holds no worker; the core
+//! creates the hook, reads finished children with the built-in step
+//! `step//workflow//read_finished_runs`, keeps the safety timer, and reads
+//! a released child's value with `step//workflow//read_return_value`, as it
+//! reads any other run's at once. The SDK runs those two steps.
 
-use std::collections::{BTreeMap, HashMap};
-use std::task::{Context, Poll};
+use std::collections::BTreeMap;
+use std::task::Poll;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use workflow_native_core::protocol::ids::{HookId, RunId, StepId, WaitId};
-use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::worker::{Command, CommandReply, InlinePolicy};
+use workflow_native_core::protocol::ids::RunId;
+use workflow_native_core::protocol::worker::{
+    Command, CommandReply, READ_FINISHED_RUNS_STEP, READ_RETURN_VALUE_STEP,
+};
 
 use crate::Error;
 use crate::argument_streams::{ArgumentStreams, ChildStream};
 use crate::builtin_steps::{BUILTIN_STEPS, schedule};
 use crate::client::{Client, RunOutcome};
-use crate::executor::{Key, Replay, encoded, text, with_replay};
+use crate::executor::{text, with_replay};
 use crate::reader::Binding;
 use crate::registry::{StepEntry, StepReturn};
 use crate::start::{DeploymentId, RunRetention, StartHookOptions, StartOptions};
 
 /// The prefix of a child-run completion hook's token, which the parent's
 /// run ID follows.
-pub const COMPLETION_TOKEN_PREFIX: &str = "wkf_child_run_completion:";
+pub const COMPLETION_TOKEN_PREFIX: &str =
+    workflow_native_core::protocol::worker::CHILD_RUN_COMPLETION_TOKEN_PREFIX;
 
 /// The attribute naming a child run's parent.
 pub(crate) const PARENT_RUN_ID_ATTRIBUTE: &str = "$parentRunId";
@@ -58,17 +55,32 @@ static START_CHILD: StepEntry = StepEntry {
 
 #[linkme::distributed_slice(BUILTIN_STEPS)]
 static READ_FINISHED_RUNS: StepEntry = StepEntry {
-    name: "step//workflow//read_finished_runs",
+    name: READ_FINISHED_RUNS_STEP,
     max_retries: None,
     run: |input| Box::pin(read_finished_runs_step(input)),
 };
 
 #[linkme::distributed_slice(BUILTIN_STEPS)]
-static WAIT_FOR_RUN: StepEntry = StepEntry {
-    name: "step//workflow//wait_for_run",
+static READ_RETURN_VALUE: StepEntry = StepEntry {
+    name: READ_RETURN_VALUE_STEP,
     max_retries: None,
-    run: |input| Box::pin(wait_for_run_step(input)),
+    run: |input| Box::pin(read_return_value_step(input)),
 };
+
+/// The argument list of a step the core schedules, `{ args: [...] }`.
+#[derive(Deserialize)]
+struct Args<T> {
+    args: Vec<T>,
+}
+
+impl<T> Args<T> {
+    fn first(self) -> Result<T, Error> {
+        self.args
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::new("the step has no argument"))
+    }
+}
 
 /// A child run's start, as the start step takes it.
 #[derive(Serialize, Deserialize)]
@@ -163,16 +175,29 @@ pub(crate) async fn start(
 /// Waits for `run_id` to finish and returns its output as devalue text, or
 /// the error it failed with. `child` says that the run waiting started it.
 pub(crate) async fn wait(run_id: &RunId, child: bool) -> Result<String, Error> {
-    if child {
-        std::future::poll_fn(
-            |cx| match with_replay(|replay| replay.child_released(run_id, cx)) {
-                Some(true) => Poll::Ready(()),
-                _ => Poll::Pending,
-            },
-        )
-        .await;
-    }
-    schedule(WAIT_FOR_RUN.name, &run_id.0).await
+    let command = Command::AwaitChildRun {
+        run_id: run_id.clone(),
+        child,
+    };
+    let awaited = with_replay(|replay| match replay.command(command) {
+        Some(CommandReply::ChildRunAwaited { await_id }) => Some(await_id),
+        _ => None,
+    })
+    .flatten();
+    let Some(await_id) = awaited else {
+        crate::api::halt().await;
+        unreachable!("a halted replay never resumes")
+    };
+    let result = std::future::poll_fn(|cx| {
+        match with_replay(|replay| replay.run_awaited(&await_id, cx)).flatten() {
+            Some(result) => Poll::Ready(result),
+            None => Poll::Pending,
+        }
+    })
+    .await;
+    result
+        .map(|output| text(&output))
+        .map_err(|error| Error::from_devalue(&text(&error)))
 }
 
 /// Creates a child run, with the ID its step's ID gives it, so every
@@ -247,7 +272,8 @@ pub(crate) struct Lineage {
 /// it.
 async fn read_finished_runs_step(input: String) -> StepReturn {
     let returned = async {
-        let run_ids: Vec<String> = crate::devalue::from_str(&input)?;
+        let run_ids: Vec<String> =
+            crate::devalue::from_str::<Args<Vec<String>>>(&input)?.first()?;
         let world =
             crate::step::world().ok_or_else(|| Error::new("the read step runs outside a step"))?;
         let client = Client::from_arc(world);
@@ -270,9 +296,9 @@ async fn read_finished_runs_step(input: String) -> StepReturn {
 
 /// Waits for a run to finish and returns its output. Its failure and its
 /// cancellation fail the step without a retry.
-async fn wait_for_run_step(input: String) -> StepReturn {
+async fn read_return_value_step(input: String) -> StepReturn {
     let returned = async {
-        let run_id: String = crate::devalue::from_str(&input)?;
+        let run_id: String = crate::devalue::from_str::<Args<String>>(&input)?.first()?;
         let world =
             crate::step::world().ok_or_else(|| Error::new("the wait step runs outside a step"))?;
         let outcome = Client::from_arc(world.clone())
@@ -298,372 +324,5 @@ async fn wait_for_run_step(input: String) -> StepReturn {
         Ok(RunOutcome::Completed(text)) => StepReturn::Ok(text),
         Ok(RunOutcome::Failed(error)) => StepReturn::Err(error.into_fatal()),
         Err(error) => StepReturn::Err(error),
-    }
-}
-
-/// A run's waits for its children.
-#[derive(Default)]
-pub(crate) struct ChildRuns {
-    /// The awaited children, true while one is not released, and their
-    /// order of first wait.
-    waiting: HashMap<RunId, bool>,
-    order: Vec<RunId>,
-    /// The children awaited since the last read.
-    to_check: Vec<RunId>,
-    /// Set while the loop waits for children, `parked` while it waits for
-    /// a payload or the timer, and `nudged` when a child is awaited while
-    /// it is parked. `busy` guards against re-entry.
-    running: bool,
-    parked: bool,
-    nudged: bool,
-    busy: bool,
-    /// The completion hook, once created; `registered` once its creation is
-    /// recorded. `conflicted` is set when the hook cannot be used, after
-    /// which every wait is over at once.
-    hook: Option<HookId>,
-    registered: bool,
-    conflicted: bool,
-    /// The read in flight.
-    check: Option<StepId>,
-    /// The open timer, and the number of timers that fired in this wait.
-    safety: Option<WaitId>,
-    safety_index: u32,
-}
-
-/// How long the n-th timer of a wait runs: 5 minutes, then doubling,
-/// capped at 6 hours.
-fn safety_check_delay(n: u32) -> Duration {
-    let cap = Duration::from_secs(6 * 60 * 60);
-    if n >= 7 {
-        return cap;
-    }
-    (Duration::from_secs(5 * 60) * (1 << n)).min(cap)
-}
-
-impl Replay {
-    /// Reports whether the wait for `child` is over, starting it on the
-    /// first call and registering the waker otherwise.
-    pub(crate) fn child_released(&self, child: &RunId, cx: &Context<'_>) -> bool {
-        let start = {
-            let mut runs = self.children.borrow_mut();
-            if !runs.waiting.contains_key(child) {
-                if runs.conflicted {
-                    return true;
-                }
-                runs.waiting.insert(child.clone(), true);
-                runs.order.push(child.clone());
-                runs.to_check.push(child.clone());
-                if runs.parked {
-                    // A parked loop takes the new child once the workflow
-                    // waits, so children awaited together are read together.
-                    runs.nudged = true;
-                    false
-                } else if !runs.running {
-                    runs.running = true;
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        };
-        if start {
-            self.children_start();
-            self.children_progress();
-        }
-        let released = !self
-            .children
-            .borrow()
-            .waiting
-            .get(child)
-            .copied()
-            .unwrap_or(false);
-        if !released {
-            self.register(Key::Child(child.clone()), cx);
-        }
-        released
-    }
-
-    /// Creates the completion hook on the first loop.
-    fn children_start(&self) {
-        if self.children.borrow().hook.is_some() {
-            return;
-        }
-        let command = Command::CreateHook {
-            token: Some(format!("{COMPLETION_TOKEN_PREFIX}{}", self.run.run_id.0)),
-            metadata: None,
-            webhook: false,
-            force: false,
-            system: true,
-            token_retention_until: None,
-        };
-        let Some(CommandReply::HookCreated { hook_id, .. }) = self.command(command) else {
-            self.children_fail();
-            return;
-        };
-        self.children.borrow_mut().hook = Some(hook_id.clone());
-        // The children are read once the hook is recorded, so the workflow
-        // waits on its creation.
-        let created = self
-            .hooks
-            .borrow()
-            .get(&hook_id)
-            .is_some_and(|hook| hook.created);
-        if !created {
-            self.command(Command::AwaitHookCreation { hook_id });
-        }
-    }
-
-    /// Lets a parked loop take the children awaited since it parked, before
-    /// the workflow waits.
-    pub(crate) fn children_before_wait(&self) {
-        let nudged = {
-            let mut runs = self.children.borrow_mut();
-            let nudged = runs.nudged;
-            if nudged {
-                runs.nudged = false;
-                runs.parked = false;
-            }
-            nudged
-        };
-        if nudged {
-            self.children_progress();
-        }
-    }
-
-    /// Runs the loop as far as the applied jobs allow.
-    pub(crate) fn children_progress(&self) {
-        {
-            let mut runs = self.children.borrow_mut();
-            if runs.busy || (runs.hook.is_none() && !runs.running) {
-                return;
-            }
-            runs.busy = true;
-        }
-        self.children_advance();
-        self.children.borrow_mut().busy = false;
-        self.children_wake();
-    }
-
-    fn children_advance(&self) {
-        let fired = {
-            let runs = self.children.borrow();
-            runs.safety
-                .as_ref()
-                .is_some_and(|wait| self.waits.borrow().contains_key(wait))
-        };
-        if fired {
-            // A timer that fires while the loop waits reads every awaited
-            // child again. One that fires at another time is dropped.
-            let mut runs = self.children.borrow_mut();
-            if runs.running && runs.parked {
-                runs.safety_index += 1;
-                runs.parked = false;
-                let again: Vec<_> = runs
-                    .order
-                    .iter()
-                    .filter(|child| runs.waiting[*child])
-                    .cloned()
-                    .collect();
-                runs.to_check.extend(again);
-            }
-            runs.safety = None;
-        }
-        // A payload wakes the parked loop.
-        if self.children.borrow().parked && self.hook_payloads() > 0 {
-            self.children.borrow_mut().parked = false;
-        }
-        loop {
-            let (running, parked) = {
-                let runs = self.children.borrow();
-                (runs.running, runs.parked)
-            };
-            if !running || parked {
-                return;
-            }
-            let (registered, hook) = {
-                let runs = self.children.borrow();
-                (runs.registered, runs.hook.clone())
-            };
-            let Some(hook) = hook else { return };
-            if !registered {
-                // The hook's registration arrives as its creation or
-                // conflict job.
-                let (created, conflict) = self
-                    .hooks
-                    .borrow()
-                    .get(&hook)
-                    .map_or((false, false), |state| {
-                        (state.created, state.conflict.is_some())
-                    });
-                if conflict {
-                    self.children_fail();
-                    return;
-                }
-                if !created {
-                    return;
-                }
-                let mut runs = self.children.borrow_mut();
-                runs.registered = true;
-                if runs.safety.is_none() {
-                    runs.safety_index = 0;
-                }
-                continue;
-            }
-            let check = self.children.borrow().check.clone();
-            if let Some(check) = check {
-                let Some(result) = self.steps.borrow_mut().remove(&check) else {
-                    return;
-                };
-                self.children.borrow_mut().check = None;
-                let finished = result.ok().and_then(|output| {
-                    crate::devalue::from_str::<Vec<String>>(&text(&output)).ok()
-                });
-                match finished {
-                    Some(finished) => {
-                        for child in finished {
-                            self.children_release(&RunId(child));
-                        }
-                    }
-                    None => {
-                        // The read failed for good: every waiting child reads
-                        // its own outcome, which reports any error of its own.
-                        let mut runs = self.children.borrow_mut();
-                        runs.to_check.clear();
-                        drop(runs);
-                        self.children_release_all();
-                        self.children_stop();
-                        return;
-                    }
-                }
-                continue;
-            }
-            if !self
-                .children
-                .borrow()
-                .waiting
-                .values()
-                .any(|waiting| *waiting)
-            {
-                self.children_stop();
-                return;
-            }
-            let to_check = std::mem::take(&mut self.children.borrow_mut().to_check);
-            if !to_check.is_empty() {
-                let ids: Vec<&str> = to_check.iter().map(|id| id.0.as_str()).collect();
-                let input = crate::devalue::to_string(&ids).expect("run IDs encode");
-                let command = Command::Step {
-                    step_name: READ_FINISHED_RUNS.name.to_owned(),
-                    input: encoded(input),
-                    inline: InlinePolicy::Always,
-                    input_error: None,
-                };
-                let Some(CommandReply::StepScheduled {
-                    correlation_id: step_id,
-                }) = self.command(command)
-                else {
-                    self.children_release_all();
-                    self.children_stop();
-                    return;
-                };
-                self.children.borrow_mut().check = Some(step_id);
-                continue;
-            }
-            if let Some(payload) = self.hook_payload(&hook) {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Completion {
-                    run_id: String,
-                }
-                match crate::devalue::from_str::<Completion>(&text(&payload)) {
-                    Ok(completion) => self.children_release(&RunId(completion.run_id)),
-                    Err(_) => {
-                        self.children_fail();
-                        return;
-                    }
-                }
-                continue;
-            }
-            if self.children.borrow().safety.is_none() {
-                let index = self.children.borrow().safety_index;
-                let until =
-                    Timestamp(self.now.get().0 + safety_check_delay(index).as_millis() as i64);
-                if let Some(CommandReply::WaitScheduled {
-                    correlation_id: wait_id,
-                }) = self.command(Command::Sleep { until })
-                {
-                    self.children.borrow_mut().safety = Some(wait_id);
-                }
-            }
-            self.children.borrow_mut().parked = true;
-        }
-    }
-
-    /// The number of payloads the completion hook holds.
-    fn hook_payloads(&self) -> usize {
-        let Some(hook) = self.children.borrow().hook.clone() else {
-            return 0;
-        };
-        self.hooks
-            .borrow()
-            .get(&hook)
-            .map_or(0, |state| state.payloads.len())
-    }
-
-    fn hook_payload(
-        &self,
-        hook: &HookId,
-    ) -> Option<workflow_native_core::protocol::payload::EncodedValue> {
-        self.hooks
-            .borrow_mut()
-            .get_mut(hook)
-            .and_then(|state| state.payloads.pop_front())
-    }
-
-    fn children_release(&self, child: &RunId) {
-        if let Some(waiting) = self.children.borrow_mut().waiting.get_mut(child) {
-            *waiting = false;
-        }
-    }
-
-    fn children_release_all(&self) {
-        let mut runs = self.children.borrow_mut();
-        for waiting in runs.waiting.values_mut() {
-            *waiting = false;
-        }
-    }
-
-    /// Ends the loop. The hook stays open, but nothing looks for its
-    /// payloads until the next loop.
-    fn children_stop(&self) {
-        let mut runs = self.children.borrow_mut();
-        runs.running = false;
-        runs.parked = false;
-        runs.nudged = false;
-    }
-
-    /// Stops using the hook: every wait, current and later, is over at
-    /// once, and each child's outcome is read by its own step.
-    fn children_fail(&self) {
-        self.children.borrow_mut().conflicted = true;
-        self.children.borrow_mut().to_check.clear();
-        self.children_release_all();
-        self.children_stop();
-    }
-
-    /// Wakes the children whose wait is over.
-    fn children_wake(&self) {
-        let released: Vec<RunId> = self
-            .children
-            .borrow()
-            .waiting
-            .iter()
-            .filter(|(_, waiting)| !**waiting)
-            .map(|(child, _)| child.clone())
-            .collect();
-        for child in released {
-            self.wake(&Key::Child(child));
-        }
     }
 }

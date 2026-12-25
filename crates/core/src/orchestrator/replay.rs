@@ -16,17 +16,32 @@
 //! answered one of its commands otherwise. When either fails, or the log was
 //! read again after an incomplete report, the activation starts the workflow
 //! over with [`Job::StartWorkflow`].
+//!
+//! Some of the log's jobs are the core's own: those of the waits for runs
+//! the workflow awaits ([`super::children`]), which the core applies where
+//! the log holds them, and those of abort controllers, which reach the
+//! workflow as [`Job::Aborted`]. An activation hands the workflow the jobs
+//! before the first of the core's own, applies that one once the workflow
+//! took them, and goes on. While the log holds the workflow's child-run
+//! completion hook, the core only knows which of the log's waits and steps
+//! are its own once the workflow took the jobs before them, so it hands the
+//! workflow one job at a time.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use super::children::{ChildJob, Children, OwnJob};
 use super::{OrchestratorDelivery, Pass, State, attributes, event_correlation_ulid, locks};
 use crate::delivery::{Action, retry};
+use crate::devalue;
 use crate::envelope;
 use crate::protocol::event::{Event, EventKind, LockAcquiredData, WaitCompletedData};
 use crate::protocol::ids::{HookId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{Job, ReplayResult};
+use crate::protocol::worker::{
+    ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Job, READ_FINISHED_RUNS_STEP,
+    READ_RETURN_VALUE_STEP, ReplayResult,
+};
 use crate::seed::{RunSeed, run_created_at};
 
 impl OrchestratorDelivery {
@@ -70,17 +85,12 @@ impl OrchestratorDelivery {
             Ok(input) => EncodedValue::from(input),
             Err(error) => return retry(format!("run {}'s input: {error}", run.run_id.0)),
         };
-        let mut jobs = vec![Job::StartWorkflow {
+        let start = Job::StartWorkflow {
             at: started,
             input,
             run: self.run_info(),
-        }];
-        for &index in indexes {
-            match self.job(index) {
-                Ok(job) => jobs.push(job),
-                Err(action) => return action,
-            }
-        }
+        };
+        let serial = self.holds_completion_hook();
         self.pass = Some(Pass {
             seed,
             reached: HashSet::new(),
@@ -103,9 +113,23 @@ impl OrchestratorDelivery {
                 .iter()
                 .map(|event| event.event_id.clone())
                 .collect(),
+            queued: indexes.iter().copied().collect(),
+            clock: started,
+            serial,
+            children: Children::default(),
+            aborted: HashSet::new(),
         });
         self.unseen_events = false;
         self.state = State::Replaying;
+        // The workflow starts before it takes a job, so its first
+        // activation holds none when the first is the core's own.
+        let mut jobs = vec![start];
+        if !serial {
+            match self.segment() {
+                Ok(segment) => jobs.extend(segment),
+                Err(message) => return retry(message),
+            }
+        }
         Action::Replay(jobs)
     }
 
@@ -113,12 +137,8 @@ impl OrchestratorDelivery {
     /// With none, the workflow stays blocked where it is, so the delivery
     /// goes on as if it yielded, without activating it.
     fn resume(&mut self, now: Timestamp, mut pass: Pass, indexes: &[usize]) -> Action {
-        let mut jobs = Vec::new();
         for &index in &indexes[pass.taken.len()..] {
-            match self.job(index) {
-                Ok(job) => jobs.push(job),
-                Err(action) => return action,
-            }
+            pass.queued.push_back(index);
             pass.taken.push(self.log.events[index].event_id.clone());
         }
         for event in &self.log.events {
@@ -126,15 +146,205 @@ impl OrchestratorDelivery {
                 pass.seen.insert(event.event_id.clone());
             }
         }
+        pass.serial = pass.serial || self.holds_completion_hook();
         self.pass = Some(pass);
         self.unseen_events = false;
         self.state = State::Replaying;
-        if jobs.is_empty() {
-            return self
-                .on_replayed(now, ReplayResult::Suspended)
-                .unwrap_or_else(retry);
+        self.on_replayed(now, ReplayResult::Suspended)
+            .unwrap_or_else(retry)
+    }
+
+    /// Returns the workflow's next activation within the replay: the jobs
+    /// it has yet to take up to the next of the core's own, applying the
+    /// core's own jobs before them. None once the workflow took every job,
+    /// or the core's own replay diverged, which the caller finds on the
+    /// pass.
+    pub(super) fn next_activation(&mut self) -> Result<Option<Vec<Job>>, String> {
+        loop {
+            self.children_before_wait()?;
+            let pass = self
+                .pass
+                .as_ref()
+                .expect("a replaying orchestrator has a pass");
+            if pass.divergence.is_some() || pass.queued.is_empty() {
+                return Ok(None);
+            }
+            let jobs = self.segment()?;
+            if !jobs.is_empty() {
+                return Ok(Some(jobs));
+            }
         }
-        Action::Replay(jobs)
+    }
+
+    /// Takes the queued jobs up to the next of the core's own, or applies
+    /// that one when it is first; one job at a time while the pass is
+    /// serial.
+    fn segment(&mut self) -> Result<Vec<Job>, String> {
+        let mut jobs = Vec::new();
+        loop {
+            let pass = self
+                .pass
+                .as_mut()
+                .expect("a replaying orchestrator has a pass");
+            if pass.divergence.is_some() || (pass.serial && !jobs.is_empty()) {
+                return Ok(jobs);
+            }
+            let Some(&index) = pass.queued.front() else {
+                return Ok(jobs);
+            };
+            let job = self.classify(index)?;
+            if matches!(job, Classified::Own(_)) && !jobs.is_empty() {
+                return Ok(jobs);
+            }
+            let pass = self
+                .pass
+                .as_mut()
+                .expect("a replaying orchestrator has a pass");
+            pass.queued.pop_front();
+            pass.clock = self.log.events[index].created_at;
+            match job {
+                Classified::Job(job) => jobs.push(job),
+                Classified::Own(job) => {
+                    self.children_job(job)?;
+                    return Ok(jobs);
+                }
+                Classified::Silent => {}
+            }
+        }
+    }
+
+    /// What the job of the event at `index` is: the workflow's, the core's
+    /// own, or nothing to anyone.
+    fn classify(&mut self, index: usize) -> Result<Classified, String> {
+        let event = &self.log.events[index];
+        let at = event.created_at;
+        let id = event.correlation_id.clone();
+        let open = |payload: Option<&Payload>| match payload {
+            Some(payload) => envelope::open_value(&payload.0, self.keys.as_ref())
+                .map(|value| value.to_vec())
+                .map_err(|error| format!("{id}'s payload: {error}")),
+            None => Ok(b"devl[-1]".to_vec()),
+        };
+        let pass = self
+            .pass
+            .as_ref()
+            .expect("a replaying orchestrator has a pass");
+        match &event.kind {
+            EventKind::StepCompleted(_) | EventKind::StepFailed(_) => {
+                let read = match self.declared_step(&id) {
+                    Some(READ_FINISHED_RUNS_STEP) => ChildJob::Own,
+                    Some(READ_RETURN_VALUE_STEP) => match pass.children.job(&id) {
+                        ChildJob::Value(await_id) => ChildJob::Value(await_id),
+                        _ => ChildJob::Value(id.clone()),
+                    },
+                    _ => ChildJob::None,
+                };
+                let (output, failed) = match &event.kind {
+                    EventKind::StepCompleted(data) => (data.result.as_ref(), false),
+                    EventKind::StepFailed(data) => (data.error.as_ref(), true),
+                    _ => unreachable!("matched above"),
+                };
+                Ok(match read {
+                    ChildJob::None => Classified::Job(self.job(index).map_err(job_error)?),
+                    ChildJob::Own if failed => Classified::Own(OwnJob::StepFailed),
+                    ChildJob::Own => {
+                        let value = open(output)?;
+                        Classified::Own(OwnJob::StepCompleted(strip_devl(value)))
+                    }
+                    ChildJob::Value(await_id) => {
+                        let value = EncodedValue::from(open(output)?);
+                        Classified::Job(if failed {
+                            Job::ChildRunFailed {
+                                at,
+                                await_id,
+                                error: value,
+                            }
+                        } else {
+                            Job::ChildRunCompleted {
+                                at,
+                                await_id,
+                                output: value,
+                            }
+                        })
+                    }
+                })
+            }
+            EventKind::WaitCompleted(_) if matches!(pass.children.job(&id), ChildJob::Own) => {
+                Ok(Classified::Own(OwnJob::WaitCompleted))
+            }
+            EventKind::HookCreated(_)
+            | EventKind::HookConflict(_)
+            | EventKind::HookReceived(_)
+            | EventKind::HookDisposed(_) => {
+                let token = self.hook_token(&id).unwrap_or_default();
+                if token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX) {
+                    return Ok(Classified::Own(match &event.kind {
+                        EventKind::HookCreated(_) => OwnJob::HookCreated,
+                        EventKind::HookConflict(_) => OwnJob::HookConflict,
+                        EventKind::HookReceived(data) => {
+                            OwnJob::HookReceived(strip_devl(open(data.payload.as_ref())?))
+                        }
+                        _ => OwnJob::HookClaimed,
+                    }));
+                }
+                if !token.starts_with(ABORT_TOKEN_PREFIX) {
+                    return Ok(Classified::Job(self.job(index).map_err(job_error)?));
+                }
+                let EventKind::HookReceived(data) = &event.kind else {
+                    return Ok(Classified::Silent);
+                };
+                if pass.aborted.contains(&id) {
+                    return Ok(Classified::Silent);
+                }
+                let payload = strip_devl(open(data.payload.as_ref())?);
+                let reason = devalue::key_value(&payload, "reason")
+                    .map(|reason| EncodedValue::from_devalue(reason.as_bytes()));
+                self.pass
+                    .as_mut()
+                    .expect("a replaying orchestrator has a pass")
+                    .aborted
+                    .insert(id.clone());
+                Ok(Classified::Job(Job::Aborted {
+                    at,
+                    hook_id: HookId(id),
+                    reason,
+                }))
+            }
+            _ => Ok(Classified::Job(self.job(index).map_err(job_error)?)),
+        }
+    }
+
+    /// The name the log declares a step with.
+    fn declared_step(&self, id: &str) -> Option<&str> {
+        self.log.events.iter().find_map(|event| match &event.kind {
+            EventKind::StepCreated(data) if event.correlation_id == id => {
+                Some(data.step_name.as_str())
+            }
+            _ => None,
+        })
+    }
+
+    /// The token the log creates a hook with.
+    fn hook_token(&self, id: &str) -> Option<String> {
+        self.log.events.iter().find_map(|event| match &event.kind {
+            EventKind::HookCreated(data) if event.correlation_id == id => Some(data.token.clone()),
+            EventKind::HookConflict(data) if event.correlation_id == id => Some(data.token.clone()),
+            _ => None,
+        })
+    }
+
+    /// Reports whether the log holds the workflow's child-run completion
+    /// hook.
+    fn holds_completion_hook(&self) -> bool {
+        self.log.events.iter().any(|event| match &event.kind {
+            EventKind::HookCreated(data) => {
+                data.token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX)
+            }
+            EventKind::HookConflict(data) => {
+                data.token.starts_with(CHILD_RUN_COMPLETION_TOKEN_PREFIX)
+            }
+            _ => false,
+        })
     }
 
     /// Reports whether the workflow the pass holds is the one a replay from
@@ -324,6 +534,33 @@ impl OrchestratorDelivery {
             }
             _ => unreachable!("only events that activate the workflow have jobs"),
         })
+    }
+}
+
+/// What the job of one of the log's events is.
+enum Classified {
+    /// The workflow's.
+    Job(Job),
+    /// The core's own.
+    Own(OwnJob),
+    /// Nothing to anyone: an abort controller's hook creation, or a
+    /// receipt after its first.
+    Silent,
+}
+
+/// The devalue text of an opened value, after its `devl` prefix.
+fn strip_devl(value: Vec<u8>) -> Vec<u8> {
+    match value.strip_prefix(b"devl") {
+        Some(text) => text.to_vec(),
+        None => value,
+    }
+}
+
+/// The message of a failed job, which retries the delivery.
+fn job_error(action: Action) -> String {
+    match action {
+        Action::Done(crate::protocol::worker::DeliveryOutcome::Retry { message, .. }) => message,
+        _ => "a job of the log could not be read".to_owned(),
     }
 }
 

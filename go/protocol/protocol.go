@@ -25,6 +25,27 @@ const maxNestedLevels = 512
 // DevaluePrefix is the prefix of an EncodedValue's devalue text.
 const DevaluePrefix = "devl"
 
+// The built-in steps the core schedules for CommandAwaitChildRun, which
+// every SDK registers under these names: ReadFinishedRunsStep takes the
+// argument list [runIds] and returns the IDs of the runs that are
+// completed, failed, cancelled or not found, in their order;
+// ReadReturnValueStep takes [runID], waits for the run to end and returns
+// its output, or fails for good with its error.
+const (
+	ReadFinishedRunsStep = "step//workflow//read_finished_runs"
+	ReadReturnValueStep  = "step//workflow//read_return_value"
+)
+
+// WorkflowCoreVersion is the @workflow/core release whose payload formats
+// and capabilities the core follows: a health check answers with it, and a
+// host records it as a run's executionContext workflowCoreVersion, which the
+// Workflow SDK detects a run's formats by.
+const WorkflowCoreVersion = "5.13.0"
+
+// ChildRunCompletionTokenPrefix is the prefix of a workflow's child-run
+// completion hook token, before its run ID.
+const ChildRunCompletionTokenPrefix = "wkf_child_run_completion:"
+
 // DevalueValue returns the value of devalue text: DevaluePrefix, then the
 // text.
 func DevalueValue(text []byte) EncodedValue {

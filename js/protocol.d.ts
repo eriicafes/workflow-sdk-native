@@ -1288,6 +1288,29 @@ export type Command = {
   count: number;
 } | {
   type: "uuid";
+} | {
+  type: "awaitChildRun";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The workflow started the run, so it resumes the workflow's
+   * completion hook when it ends.
+   */
+  child?: boolean;
+} | {
+  type: "createAbortController";
+} | {
+  type: "abort";
+  /**
+   * The controller's hook token.
+   */
+  token: string;
+  /**
+   * The abort's reason; none reads as an `AbortError`.
+   */
+  reason?: EncodedValue | null;
 };
 
 /**
@@ -1351,6 +1374,46 @@ export type CommandReply = {
    * The UUID, in lowercase hex with hyphens.
    */
   uuid: string;
+} | {
+  type: "childRunAwaited";
+  /**
+   * The await.
+   */
+  awaitId: string;
+} | {
+  type: "abortControllerCreated";
+  /**
+   * Its hook.
+   */
+  hookId: HookId;
+  /**
+   * Its hook token, `abrt_` and a ULID.
+   */
+  token: string;
+  /**
+   * The stream steps that hold its signal follow.
+   */
+  streamName: string;
+} | {
+  type: "abortRecord";
+  /**
+   * The controller's hook token.
+   */
+  token: string;
+  /**
+   * The payload, `{ aborted: true, reason }`.
+   */
+  payload: EncodedValue;
+  /**
+   * The controller's stream.
+   */
+  streamName: string;
+  /**
+   * The resume queues the run's orchestrator. An inline step runs in
+   * the orchestrator, which reads the abort as it writes the step's
+   * outcome.
+   */
+  wake: boolean;
 } | {
   type: "attributesScheduled";
   /**
@@ -1493,8 +1556,7 @@ export type DeliveryStart = {
    */
   protocolVersion: number;
   /**
-   * The delivered message: a run's or a lock tick. The host answers a
-   * health check itself.
+   * The delivered message: a run's, a lock tick or a health check.
    */
   message: QueuePayload;
   /**
@@ -2609,6 +2671,48 @@ export type Job = {
    * Whether its lease had run out.
    */
   leaseExpired: boolean;
+} | {
+  type: "childRunCompleted";
+  /**
+   * The replay clock.
+   */
+  at: Timestamp;
+  /**
+   * The await, as [`CommandReply::ChildRunAwaited`] named it.
+   */
+  awaitId: string;
+  /**
+   * The run's return value.
+   */
+  output: EncodedValue;
+} | {
+  type: "childRunFailed";
+  /**
+   * The replay clock.
+   */
+  at: Timestamp;
+  /**
+   * The await.
+   */
+  awaitId: string;
+  /**
+   * The error.
+   */
+  error: EncodedValue;
+} | {
+  type: "aborted";
+  /**
+   * The replay clock.
+   */
+  at: Timestamp;
+  /**
+   * The controller's hook.
+   */
+  hookId: HookId;
+  /**
+   * The abort's reason; none reads as an `AbortError`.
+   */
+  reason?: EncodedValue | null;
 } | {
   type: "cancel";
   /**

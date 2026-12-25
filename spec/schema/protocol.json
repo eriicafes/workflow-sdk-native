@@ -2897,6 +2897,71 @@
             "type"
           ],
           "description": "Draw a version 4 UUID from the run's seed, as the Workflow SDK's\n`crypto.randomUUID` does from 31 [`Command::Random`] values."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "awaitChildRun"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "child": {
+              "type": "boolean",
+              "description": "The workflow started the run, so it resumes the workflow's\ncompletion hook when it ends.",
+              "default": false
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "Await a run's return value, as the Workflow SDK's `run.returnValue`\ndoes in workflow code. Answered with\n[`CommandReply::ChildRunAwaited`]; the value comes as\n[`Job::ChildRunCompleted`] or [`Job::ChildRunFailed`] naming the\nawait.\n\nA run the workflow started (`child`) is awaited on the run's\nchild-run completion hook, as the SDK does: the core creates the\nhook, the system hook [`CHILD_RUN_COMPLETION_TOKEN_PREFIX`] and the\nrun's ID, on the first await, reads the awaited runs that finished\nwith the built-in step [`READ_FINISHED_RUNS_STEP`], waits for the\npayloads finished children resume the hook with, and keeps a wait\nthat reads every awaited run again in case a resume was lost: 5\nminutes after the wait starts, then doubling up to 6 hours. Once a\nchild finished, and for any other run at once, the core reads its\nreturn value with the built-in step [`READ_RETURN_VALUE_STEP`]. A\nchild awaited again is the same await."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "createAbortController"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "Create an abort controller, as the Workflow SDK's `new\nAbortController()` does in workflow code: the core draws a ULID and\ncreates the system hook `abrt_` and the ULID. Answered with\n[`CommandReply::AbortControllerCreated`]; an abort recorded on the\nhook comes as [`Job::Aborted`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "abort"
+            },
+            "token": {
+              "type": "string",
+              "description": "The controller's hook token."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The abort's reason; none reads as an `AbortError`."
+            }
+          },
+          "required": [
+            "type",
+            "token"
+          ],
+          "description": "Abort a controller, as the Workflow SDK's `controller.abort(reason)`\ndoes. Workflow code sends it for a controller it created: the core\nrecords the abort as the SDK does once the workflow suspends, a\n`hook_received` of `{ aborted: true, reason }` on its hook, then that\npayload as one frame of its stream, which it closes, and answers\n[`CommandReply::Ok`]. An abort the log holds, or one already sent,\nchanges nothing. Step code sends it for a controller it was handed,\nand is answered with [`CommandReply::AbortRecord`]."
         }
       ],
       "description": "A durable operation workflow code declares. The machine answers each at\nonce with a [`CommandReply`]. Commands must be sent in the order the\nworkflow code reaches them; that order is what replay matches against the\nlog."
@@ -3073,6 +3138,85 @@
             "uuid"
           ],
           "description": "The drawn UUID."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "childRunAwaited"
+            },
+            "awaitId": {
+              "type": "string",
+              "description": "The await."
+            }
+          },
+          "required": [
+            "type",
+            "awaitId"
+          ],
+          "description": "The await of a [`Command::AwaitChildRun`], which its\n[`Job::ChildRunCompleted`] or [`Job::ChildRunFailed`] names: the\nrun's ID for a child, and the ID of the step that reads the value\nfor another run."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "abortControllerCreated"
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "Its hook."
+            },
+            "token": {
+              "type": "string",
+              "description": "Its hook token, `abrt_` and a ULID."
+            },
+            "streamName": {
+              "type": "string",
+              "description": "The stream steps that hold its signal follow."
+            }
+          },
+          "required": [
+            "type",
+            "hookId",
+            "token",
+            "streamName"
+          ],
+          "description": "The abort controller workflow code created."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "abortRecord"
+            },
+            "token": {
+              "type": "string",
+              "description": "The controller's hook token."
+            },
+            "payload": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The payload, `{ aborted: true, reason }`."
+            },
+            "streamName": {
+              "type": "string",
+              "description": "The controller's stream."
+            },
+            "wake": {
+              "type": "boolean",
+              "description": "The resume queues the run's orchestrator. An inline step runs in\nthe orchestrator, which reads the abort as it writes the step's\noutcome."
+            }
+          },
+          "required": [
+            "type",
+            "token",
+            "payload",
+            "streamName",
+            "wake"
+          ],
+          "description": "The abort step code made, for the host to record as the Workflow\nSDK's `resumeHook` does: resume the hook `token` with `payload`,\nwriting the run's wake message unless `wake` is false, then write\n`payload` as one frame of `stream_name` and close it. A retry finds\nthe stream closed."
         },
         {
           "type": "object",
@@ -3390,7 +3534,7 @@
         },
         "message": {
           "$ref": "#/$defs/QueuePayload",
-          "description": "The delivered message: a run's or a lock tick. The host answers a\nhealth check itself."
+          "description": "The delivered message: a run's, a lock tick or a health check."
         },
         "meta": {
           "$ref": "#/$defs/QueueMeta",
@@ -5557,6 +5701,96 @@
             "leaseExpired"
           ],
           "description": "A held slot was given back; the SDK resolves the release."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "childRunCompleted"
+            },
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "awaitId": {
+              "type": "string",
+              "description": "The await, as [`CommandReply::ChildRunAwaited`] named it."
+            },
+            "output": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The run's return value."
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "awaitId",
+            "output"
+          ],
+          "description": "An awaited run returned: the output of its\n[`READ_RETURN_VALUE_STEP`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "childRunFailed"
+            },
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "awaitId": {
+              "type": "string",
+              "description": "The await."
+            },
+            "error": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The error."
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "awaitId",
+            "error"
+          ],
+          "description": "An awaited run failed or was cancelled, or its value could not be\nread: the error of its [`READ_RETURN_VALUE_STEP`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "aborted"
+            },
+            "at": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The replay clock."
+            },
+            "hookId": {
+              "$ref": "#/$defs/HookId",
+              "description": "The controller's hook."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The abort's reason; none reads as an `AbortError`."
+            }
+          },
+          "required": [
+            "type",
+            "at",
+            "hookId"
+          ],
+          "description": "An abort controller's abort is recorded: the first `hook_received`\nof its hook. The SDK aborts the controller's signal here, unless it\nalready did, and fires its listeners."
         },
         {
           "type": "object",
