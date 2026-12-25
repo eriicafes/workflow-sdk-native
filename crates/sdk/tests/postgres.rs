@@ -71,6 +71,18 @@ async fn exclusive(name: String) -> Result<(String, bool, bool), workflow::Error
     Ok((entered, release.released, release.lease_expired))
 }
 
+/// Holds the lock `exclusive` until the hook `token` is resumed.
+#[workflow]
+async fn exclusive_held(token: String) -> Result<bool, workflow::Error> {
+    let slot = workflow::lock("exclusive", workflow::LockOptions::default()).await?;
+    workflow::create_hook_with::<bool>(workflow::HookOptions {
+        token: Some(token),
+        ..Default::default()
+    })
+    .await?;
+    Ok(slot.release().await.released)
+}
+
 #[workflow]
 async fn limited(calls: u32) -> Result<u32, workflow::Error> {
     let mut passed = 0;
@@ -475,37 +487,67 @@ async fn waiting_runs_arm_their_lock_tick_on_the_grid() {
     let Some(config) = config("tick_armed") else {
         return;
     };
-    let graphile = config.graphile_schema.clone();
+    let (schema, graphile) = (config.schema.clone(), config.graphile_schema.clone());
     let one = PostgresWorld::open(config.clone(), Registry::registered())
         .await
         .unwrap();
     let two = PostgresWorld::open(config, Registry::registered())
         .await
         .unwrap();
-    let mut runs = Vec::new();
-    for i in 0..4 {
-        let world = if i % 2 == 0 { &one } else { &two };
-        runs.push(
-            Client::new(world.clone())
-                .start(exclusive, format!("t{i}"))
-                .await
-                .unwrap(),
-        );
-    }
-    for run in runs {
-        let (_, released, expired) = timeout(run.return_value()).await.unwrap();
-        assert!(released && !expired);
-    }
-    // The runs that waited armed the key's tick: one job, waiting on the
-    // grid, in its own Graphile queue.
-    let jobs = tick_jobs(&one, &graphile).await;
+    // The holder keeps the key until its hook is resumed, so the run
+    // started next waits on it, and keeps its tick armed, until then.
+    let holder = Client::new(one.clone())
+        .start(exclusive_held, "tick_armed:holder".to_owned())
+        .await
+        .unwrap();
+    wait_for_lock_holder(&one, &schema, holder.run_id()).await;
+    let waiter = Client::new(two.clone())
+        .start(exclusive, "waiter".to_owned())
+        .await
+        .unwrap();
+    // The waiter armed the key's tick: one job, waiting on the grid, in its
+    // own Graphile queue.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let jobs = loop {
+        let jobs = tick_jobs(&one, &graphile).await;
+        if !jobs.is_empty() {
+            break jobs;
+        }
+        assert!(Instant::now() < deadline, "no lock tick was armed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     let (key, at, queue) = &jobs[0];
     assert!(key.starts_with("lock-tick:lk:"), "{key}");
     assert_eq!(at % 5_000, 0, "{at}");
     assert_eq!(queue.as_ref(), Some(key));
+    Client::new(one.clone())
+        .resume_hook("tick_armed:holder", &true)
+        .await
+        .unwrap();
+    assert!(timeout(holder.return_value()).await.unwrap());
+    let (_, released, expired) = timeout(waiter.return_value()).await.unwrap();
+    assert!(released && !expired);
     one.close().await;
     two.close().await;
+}
+
+/// Waits until run `run_id` holds a lock: its `lock_acquired` is in its log.
+async fn wait_for_lock_holder(world: &PostgresWorld, schema: &str, run_id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let row = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {schema}.workflow_events WHERE run_id = '{run_id}' AND type = 'lock_acquired'"
+        )))
+        .fetch_one(world.pool())
+        .await
+        .unwrap();
+        if row.get::<i64, _>(0) > 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the run never held the lock");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// The time now, in epoch milliseconds.
