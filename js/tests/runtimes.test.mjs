@@ -17,7 +17,7 @@ const bun = spawnSync("bun", ["--version"]).status === 0;
 
 test("the package runs in Bun", { skip: !bun && "bun is not installed" }, () => {
   const out = execFileSync("bun", [join(here, "runtimes/bun.mjs")], { encoding: "utf8" });
-  assert.equal(out.trim(), `played ${vectorCount}`);
+  assert.equal(out.trim(), `played ${vectorCount}, zstd`);
 });
 
 const workerd = await import("workerd").then((module) => module.default.default ?? module.default, () => undefined);
@@ -74,7 +74,8 @@ const worker :Workerd.Worker = (
       const response = await Promise.race([fetchWhenUp(`http://127.0.0.1:${port}/`), exited]);
       const body = await response.text();
       assert.equal(response.status, 200, body);
-      assert.equal(body, `played ${vectorCount}`);
+      // workerd without nodejs_compat has no zstd: the module writes gzip.
+      assert.equal(body, `played ${vectorCount}, gzip`);
     } finally {
       server.kill();
     }

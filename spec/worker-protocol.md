@@ -62,7 +62,8 @@ loop:
 
 Hosts outside Rust drive the machine through `crates/ffi`, whose header is
 `crates/ffi/include/workflow_native.h`; `crates/wasm` exports the same
-functions from a module with no imports. One session holds one delivery:
+functions from a module that imports its zstd from the host (below). One
+session holds one delivery:
 
 | Call | Does |
 |---|---|
@@ -94,6 +95,23 @@ functions from a module with no imports. One session holds one delivery:
   one in a rules start's event data decodes up to 123 arrays or maps deep.
   Deeper input does not decode (status 1). The wasm module's stack is
   256 KiB; the deepest input the core reads needs under 64 KiB of it.
+- The wasm module has no zstd of its own: it imports `zstd_compress` and
+  `zstd_decompress` from the module `wfn`, which compress and decompress
+  payloads where the native build uses libzstd. The Go module
+  answers them with klauspost/compress and the JavaScript package with
+  `node:zlib`. Both write one frame with its content size and no
+  checksum, at level 3, as the Workflow SDK does, so the core never
+  compresses in WebAssembly. Their pointers and lengths are `i32` offsets
+  and sizes in the module's memory, and each returns an `i32`.
+
+  | Import | Does |
+  |---|---|
+  | `zstd_compress(data, len, out)` | Compresses the `len` bytes at `data`. Allocates the frame's `n` bytes with `wfn_alloc(n)`, writes them there and their address at `out`, and returns `n`; -1 when the host has no zstd, and the core then writes the payload with gzip, as the SDK does where its runtime lacks zstd. |
+  | `zstd_decompress(data, len, max, out)` | Decompresses the frames in the `len` bytes at `data` in the same way, leaving `out` alone for 0 bytes. Returns -1 when the host has no zstd, and the module then decodes them itself; -2 when they are not valid zstd; -3 when they open to more than `max` bytes. |
+
+  The host reads `data` before it calls `wfn_alloc`, which can grow the
+  memory. Payload bytes cross once each way: the host compresses from the
+  module's memory and writes only the result into it.
 - Commands cross one per call. A call costs decoding its message and
   encoding the next, not the crossing, which takes nanoseconds, so batching
   them would save nothing.

@@ -145,3 +145,23 @@ What they show:
   time, most of which is the CBOR codec on both sides of the boundary.
 - A batch decides each event on the writes of those before it in place,
   so an event costs the same however long the batch.
+
+## Payload compression
+
+Taken on 2026-12-25 on the same machine, while other work ran on it. The
+native core compresses payloads with libzstd and the wasm module with its
+host's zstd, both at level 3, as the Workflow SDK does. For 100 KB of
+devalue text holding base64, which zstd shrinks by entropy coding alone:
+
+| zstd | Compress | Decompress | Stored size |
+|---|---|---|---|
+| `node:zlib` (Node 24, libzstd) | 0.20 ms | 0.20 ms | 0.752 |
+| klauspost/compress in Go | 0.21 ms | 0.08 ms | 0.752 |
+| ruzstd inside the wasm module, for hosts without zstd | | 0.58 ms | |
+
+A run of ten steps that each pass on 100 KB of base64 stores 1.47 MB of
+events, through the port of the Workflow SDK's runtime to the core,
+through go-workflow and through the SDK itself. On that run the module
+spends 18 ms in its calls from JavaScript, 10 ms of them in the host's
+zstd, and makes 19 compressions and 10 decompressions, where the SDK
+makes 19 of each.

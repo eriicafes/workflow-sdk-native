@@ -24,6 +24,8 @@
 //! output belongs to the session and stays valid until its next call. Every
 //! exported symbol starts with `wfn_`.
 
+#[cfg(target_arch = "wasm32")]
+mod host_zstd;
 pub mod session;
 
 use std::slice;
@@ -51,9 +53,12 @@ pub extern "C" fn wfn_spec_version() -> u32 {
 /// Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
 /// for JSON when the library is built with JSON. Returns null for another
 /// format. Free it with
-/// `wfn_delivery_free`.
+/// `wfn_delivery_free`. In WebAssembly it first installs the host's zstd in
+/// the core.
 #[unsafe(no_mangle)]
 pub extern "C" fn wfn_delivery_new(format: u32) -> *mut Session {
+    #[cfg(target_arch = "wasm32")]
+    host_zstd::install();
     match Format::from_code(format) {
         Some(format) => Box::into_raw(Box::new(Session::new(format))),
         None => std::ptr::null_mut(),

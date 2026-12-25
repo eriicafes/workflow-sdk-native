@@ -5,7 +5,9 @@
 // starts it with a RulesStart and answers the reads it asks for.
 //
 // New loads the embedded module, and Load loads another build. Both cache
-// the compiled module on disk (Load).
+// the compiled module on disk (Load). The module compresses payloads with
+// the zstd it imports, which this package answers with
+// klauspost/compress.
 package core
 
 import (
@@ -113,6 +115,10 @@ func compile(ctx context.Context, module []byte, cache wazero.CompilationCache) 
 		config = config.WithCompilationCache(cache)
 	}
 	runtime := wazero.NewRuntimeWithConfig(ctx, config)
+	if err := instantiateZstd(ctx, runtime); err != nil {
+		runtime.Close(ctx)
+		return nil, fmt.Errorf("instantiate the core's zstd: %w", err)
+	}
 	compiled, err := runtime.CompileModule(ctx, module)
 	if err != nil {
 		runtime.Close(ctx)

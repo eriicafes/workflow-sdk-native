@@ -14,7 +14,12 @@ let next = decode(first);
 session.free();
 ```
 
-An instance runs one delivery at a time. The protocol is described in
+An instance runs one delivery at a time. It compresses and decompresses
+payloads with `node:zlib`'s zstd at level 3, as the Workflow SDK does, where
+the runtime has it (Node from 22.15, Bun, Deno). In runtimes without it,
+such as workerd and browsers, the module writes payloads with gzip, as the
+SDK does there, and opens zstd payloads with its own decoder. The protocol
+is described in
 [spec/worker-protocol.md](https://github.com/eriicafes/workflow-sdk-native/blob/main/spec/worker-protocol.md).
 
 `@workflow/native/world` answers the core's World calls with a Workflow SDK

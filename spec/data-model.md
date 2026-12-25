@@ -119,9 +119,12 @@ The envelope's layers, from the outside in:
 
 Layers nest only in that order, each at most once, as the Workflow SDK writes
 them; anything else is refused. The codec follows the run being written to:
-zstd, or gzip when its readers lack zstd. The core's zstd encoder may pick
-other matches than the SDK's, so compressed bytes differ while opening to the
-same text. Nonces and ephemeral keys come from ChaCha20 seeded with the
+zstd, or gzip when its readers lack zstd or the core has no zstd to write
+with. zstd is written at level 3 in one frame with its content size and no
+checksum, as the SDK writes it: the native core with libzstd, whose bytes
+are the SDK's, and the wasm module with its host's zstd (see
+[worker-protocol.md](worker-protocol.md)), whose bytes may differ from the
+SDK's while opening to the same text. Nonces and ephemeral keys come from ChaCha20 seeded with the
 host's `DeliveryStart.entropy`; workflow code never draws from it.
 
 A run's argument list is stored as `[input]`, and a step's the same way.

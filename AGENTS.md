@@ -57,11 +57,13 @@ run of the Workflow SDK's e2e suite check the core from Go.
   (`wfn_delivery_*`) and a World rules session (`wfn_rules_*`). Symbols
   start with `wfn_`.
 - `crates/wasm`: the WebAssembly module for JavaScript runtimes and for Go
-  through wazero. Exports start with `wfn_`.
+  through wazero. Exports start with `wfn_`; it imports zstd from its host
+  (`crates/ffi/src/host_zstd.rs`).
 - `go/`: the Go module Go SDKs build on
   (`github.com/eriicafes/workflow-sdk-native/go`). `go/core` runs the wasm
   module on wazero, deliveries and World rules decisions
-  (`Instance.StartRules`), and embeds it from `go/core/wasm/core.wasm`.
+  (`Instance.StartRules`), answers its zstd imports with
+  klauspost/compress, and embeds it from `go/core/wasm/core.wasm`.
   `go/protocol` holds the protocol types and their CBOR codec
   (`protocol_gen.go`), generated from the schema by `go/internal/protogen`
   over the CBOR reader and writer in `cbor.go`, without reflection.

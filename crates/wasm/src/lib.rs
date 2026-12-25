@@ -3,9 +3,10 @@
 //!
 //! The module exports the C ABI of `workflow-native-ffi` over linear memory,
 //! plus `wfn_alloc` and `wfn_free`, so a host can place its input in the
-//! module's memory. It needs no JavaScript
-//! glue and no imports, and loads the same in every runtime. A panic traps.
-//! It speaks CBOR only, unless built with the `json` feature.
+//! module's memory. It imports only zstd from its host, `zstd_compress` and
+//! `zstd_decompress` from the module `wfn` (`workflow-native-ffi`'s
+//! `host_zstd`), and loads the same in every runtime. A panic traps. It
+//! speaks CBOR only, unless built with the `json` feature.
 
 pub use workflow_native_ffi::*;
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/eriicafes/workflow-sdk-native/go/core"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+	"github.com/klauspost/compress/zstd"
 )
 
 // The core's CBOR decoder reads 256 levels, counting a value of no fixed
@@ -150,6 +151,25 @@ func TestRulesNestedEventData(t *testing.T) {
 // inputDepth deep, fails the step's only attempt with an error nested
 // errorDepth deep, and returns the error its step_failed records.
 func stepFailure(ctx context.Context, instance *core.Instance, inputDepth, errorDepth int) ([]byte, error) {
+	outcome := map[string]any{"type": "failed", "error": []byte(nestedDevalue(errorDepth)), "message": "boom", "fatal": false}
+	_, event, err := stepDelivery(ctx, instance, []byte("devl"+nestedDevalue(inputDepth)), outcome)
+	if err != nil {
+		return nil, err
+	}
+	if event.EventType != "step_failed" {
+		return nil, errors.New("the step's failure did not write its step_failed")
+	}
+	var data protocol.StepResultData
+	if err := protocol.Unmarshal(event.Data, &data); err != nil {
+		return nil, err
+	}
+	return opened(data.Error)
+}
+
+// stepDelivery runs a step delivery whose step input is the payload input,
+// ends the step's only attempt with outcome, and returns the input the core
+// handed the step and the event it then writes.
+func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, outcome map[string]any) ([]byte, protocol.NewEvent, error) {
 	const (
 		stepID = "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE"
 		now    = 1742984115076
@@ -162,7 +182,7 @@ func stepFailure(ctx context.Context, instance *core.Instance, inputDepth, error
 			"stepName":           "charge",
 			"stepCreatedEventId": "evnt_01JQ8Z5K3M0000000000000073",
 			"stepCreatedAt":      1742984105176,
-			"stepInput":          map[string]any{"input": []byte("devl" + nestedDevalue(inputDepth))},
+			"stepInput":          map[string]any{"input": input},
 			"runContext": map[string]any{
 				"deploymentId": "", "specVersion": 9, "startedAt": 1742984105126, "rootRunId": benchRunID,
 			},
@@ -175,13 +195,14 @@ func stepFailure(ctx context.Context, instance *core.Instance, inputDepth, error
 		"registry": map[string]any{"workflows": []string{"order"}, "steps": []any{map[string]any{"name": "charge", "maxRetries": 0}}},
 	})
 	if err != nil {
-		return nil, err
+		return nil, protocol.NewEvent{}, err
 	}
 	session, output, err := instance.Start(ctx, start)
 	if err != nil {
-		return nil, err
+		return nil, protocol.NewEvent{}, err
 	}
 	defer session.Free(ctx)
+	var stepInput []byte
 	inputs := []map[string]any{
 		{"type": "effectCompleted", "id": 1, "result": map[string]any{"ok": map[string]any{"event": map[string]any{"event": map[string]any{
 			"runId": benchRunID, "eventId": "evnt_01JQ8Z5K3M0000000000000074", "eventType": "step_started",
@@ -189,36 +210,45 @@ func stepFailure(ctx context.Context, instance *core.Instance, inputDepth, error
 			"correlationId": stepID, "createdAt": now + 5, "specVersion": 9,
 		}}}}},
 		{"type": "effectCompleted", "id": 2, "result": map[string]any{"ok": map[string]any{"encryptionKey": nil}}},
-		{"type": "stepsCompleted", "completed": []any{map[string]any{
-			"stepId":  stepID,
-			"outcome": map[string]any{"type": "failed", "error": []byte(nestedDevalue(errorDepth)), "message": "boom", "fatal": false},
-		}}},
+		{"type": "stepsCompleted", "completed": []any{map[string]any{"stepId": stepID, "outcome": outcome}}},
 	}
 	for _, input := range inputs {
 		message, err := protocol.Marshal(map[string]any{"now": now, "input": input})
 		if err != nil {
-			return nil, err
+			return nil, protocol.NewEvent{}, err
 		}
 		if output, err = session.Send(ctx, message); err != nil {
-			return nil, err
+			return nil, protocol.NewEvent{}, err
+		}
+		var next protocol.Next
+		if err := protocol.Unmarshal(output, &next); err != nil {
+			return nil, protocol.NewEvent{}, err
+		}
+		if next.AwaitSteps != nil {
+			stepInput = next.AwaitSteps.Start[0].Input
 		}
 	}
 	var next protocol.Next
 	if err := protocol.Unmarshal(output, &next); err != nil {
-		return nil, err
+		return nil, protocol.NewEvent{}, err
 	}
 	if next.Effects == nil || len(next.Effects.Effects) != 1 || next.Effects.Effects[0].Call.EventsCreate == nil {
-		return nil, errors.New("the step's failure did not write its step_failed")
+		return nil, protocol.NewEvent{}, errors.New("the step's end did not write its event")
 	}
-	event := next.Effects.Effects[0].Call.EventsCreate.Input.Event
-	if event.EventType != "step_failed" {
-		return nil, errors.New("the step's failure did not write its step_failed")
+	return stepInput, next.Effects.Effects[0].Call.EventsCreate.Input.Event, nil
+}
+
+// opened returns a payload's devalue text, decompressing a zstd layer.
+func opened(payload []byte) ([]byte, error) {
+	if !bytes.HasPrefix(payload, []byte("zstd")) {
+		return payload, nil
 	}
-	var data protocol.StepResultData
-	if err := protocol.Unmarshal(event.Data, &data); err != nil {
+	decoder, err := zstd.NewReader(nil)
+	if err != nil {
 		return nil, err
 	}
-	return data.Error, nil
+	defer decoder.Close()
+	return decoder.DecodeAll(payload[4:], nil)
 }
 
 // A step's devalue input and error nest as deep as the core's devalue

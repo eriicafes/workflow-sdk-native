@@ -13,11 +13,14 @@ flate2.workspace = true
 hkdf.workspace = true
 rand_chacha.workspace = true
 rand_core.workspace = true
-ruzstd.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
 workflow-native-protocol.workspace = true
 x25519-dalek.workspace = true
+
+# The WebAssembly build takes its zstd from the host (envelope::set_zstd).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zstd.workspace = true
 
 [dev-dependencies]
 base64.workspace = true

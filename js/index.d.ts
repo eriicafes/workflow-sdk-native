@@ -26,7 +26,10 @@ export declare class CoreError extends Error {
 
 /** An instance of the module, running one delivery at a time. */
 export declare class Instance {
-  /** Instantiates `module`, or the packaged module. */
+  /**
+   * Instantiates `module`, or the packaged module, with `node:zlib`'s zstd
+   * as its zstd where the runtime has it.
+   */
   static create(module?: WebAssembly.Module): Promise<Instance>;
   /** The worker protocol version the module speaks. */
   protocolVersion(): number;

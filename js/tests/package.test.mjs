@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decode, encode, Instance, PROTOCOL_VERSION } from "@workflow/native";
+import zlib from "node:zlib";
+import { decode, encode, Instance, loadModule, PROTOCOL_VERSION } from "@workflow/native";
 import { environment } from "@workflow/native/world";
-import { play } from "./play.mjs";
+import { completeStep, play } from "./play.mjs";
 
 const dir = new URL("../../spec/vectors/delivery/", import.meta.url);
 const vectors = readdirSync(dir)
@@ -57,4 +58,27 @@ test("fields left undefined are left out", async () => {
   const start = { ...vectors[0].start, limits: undefined, deploymentId: undefined, capabilities: { lockTicks: undefined } };
   const [session] = instance.start(encode(start));
   session.free();
+});
+
+const stepVector = JSON.parse(readFileSync(new URL("step-completes.json", dir), "utf8"));
+const text = new TextEncoder().encode(JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ item: i, name: `item ${i}` }))));
+const devl = (bytes) => Buffer.concat([Buffer.from("devl"), bytes]);
+const zstdLevel3 = { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } };
+const zstdInput = Buffer.concat([Buffer.from("zstd"), zlib.zstdCompressSync(devl(text), zstdLevel3)]);
+
+test("payloads are compressed with node:zlib's zstd at the Workflow SDK's level", async () => {
+  const instance = await Instance.create();
+  const { stepInput, result } = completeStep(instance, stepVector, zstdInput, text);
+  assert.deepEqual(Buffer.from(stepInput), Buffer.from(text));
+  assert.deepEqual(Buffer.from(result), zstdInput);
+});
+
+test("without the host's zstd, payloads are compressed with gzip and zstd opens with the module's decoder", async () => {
+  const module = await loadModule();
+  const imports = { wfn: { zstd_compress: () => -1, zstd_decompress: () => -1 } };
+  const instance = new Instance((await WebAssembly.instantiate(module, imports)).exports);
+  const { stepInput, result } = completeStep(instance, stepVector, zstdInput, text);
+  assert.deepEqual(Buffer.from(stepInput), Buffer.from(text));
+  assert.equal(Buffer.from(result.subarray(0, 4)).toString(), "gzip");
+  assert.deepEqual(zlib.gunzipSync(result.subarray(4)), devl(text));
 });

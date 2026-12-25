@@ -59,10 +59,17 @@ export class CoreError extends Error {
 
 /** An instance of the module, running one delivery at a time. */
 export class Instance {
-  /** Instantiates `module`, or the packaged module. */
+  /**
+   * Instantiates `module`, or the packaged module, with `node:zlib`'s zstd
+   * as its zstd where the runtime has it.
+   */
   static async create(module) {
-    const instance = await WebAssembly.instantiate(module ?? (await loadModule()), {});
-    return new Instance(instance.exports);
+    let exports;
+    const instance = await WebAssembly.instantiate(module ?? (await loadModule()), {
+      wfn: zstdImports(() => exports),
+    });
+    exports = instance.exports;
+    return new Instance(exports);
   }
 
   constructor(exports) {
@@ -174,6 +181,65 @@ export class RulesSession {
     const exports = this.instance.exports;
     return call(this, fn, exports.wfn_rules_output, exports.wfn_rules_output_len, bytes);
   }
+}
+
+// node:zlib, where the runtime has its zstd: Node from 22.15, Bun and Deno.
+// It is resolved without a static import, so bundles for workerd and
+// browsers load without it.
+const zlib = (() => {
+  try {
+    const zlib = globalThis.process?.getBuiltinModule?.("node:zlib");
+    return typeof zlib?.zstdCompressSync === "function" && typeof zlib.zstdDecompressSync === "function"
+      ? zlib
+      : undefined;
+  } catch {
+    return undefined;
+  }
+})();
+
+// Level 3, as the Workflow SDK compresses payloads.
+const zstdOptions = zlib && { params: { [zlib.constants.ZSTD_c_compressionLevel]: 3 } };
+
+// The zstd the module imports (crates/ffi/src/host_zstd.rs): node:zlib's.
+// Without it the imports answer -1, and the module compresses payloads with
+// gzip, as the Workflow SDK does where its runtime has no zstd, and opens
+// zstd payloads with its own decoder.
+function zstdImports(exports) {
+  // Copies bytes into memory the module allocates, and stores its address
+  // at out.
+  function give(bytes, out) {
+    const length = bytes.length;
+    if (length > 0) {
+      const { wfn_alloc, memory } = exports();
+      const pointer = wfn_alloc(length) >>> 0;
+      new Uint8Array(memory.buffer, pointer, length).set(bytes);
+      new DataView(memory.buffer).setUint32(out >>> 0, pointer, true);
+    }
+    return length;
+  }
+  function view(data, length) {
+    return new Uint8Array(exports().memory.buffer, data >>> 0, length >>> 0);
+  }
+  return {
+    zstd_compress(data, length, out) {
+      if (!zlib) return -1;
+      try {
+        return give(zlib.zstdCompressSync(view(data, length), zstdOptions), out);
+      } catch {
+        return -1;
+      }
+    },
+    zstd_decompress(data, length, max, out) {
+      if (!zlib) return -1;
+      let bytes;
+      try {
+        bytes = zlib.zstdDecompressSync(view(data, length), { maxOutputLength: max >>> 0 });
+      } catch (error) {
+        return error?.code === "ERR_BUFFER_TOO_LARGE" ? -3 : -2;
+      }
+      return give(bytes, out);
+    },
+  };
 }
 
 // Calls a session's fn with bytes as its input, and returns a copy of the

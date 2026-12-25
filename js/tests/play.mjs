@@ -28,6 +28,41 @@ export function play(instance, vector) {
   }
 }
 
+// Plays step-completes (`vector`) with `input` as its step input, up to the
+// step_completed write of `output`, and returns the step input the core
+// handed out and the result payload it wrote.
+export function completeStep(instance, vector, input, output) {
+  const start = structuredClone(vector.start);
+  start.message.stepInput.input = input;
+  const [session, first] = instance.start(encode(start));
+  try {
+    let next = decode(first);
+    for (const step of vector.script) {
+      if (next.type === "awaitSteps") break;
+      if (step.send) next = decode(session.send(encode(step.send)));
+    }
+    expect(next.type, "awaitSteps", vector.name);
+    const { stepId, input: stepInput } = next.start[0];
+    const completed = [{ stepId, outcome: { type: "completed", output } }];
+    next = decode(session.send(encode({ now: vector.start.now, input: { type: "stepsCompleted", completed } })));
+    return { stepInput, result: next.effects[0].call.input.event.data.result };
+  } finally {
+    session.free();
+  }
+}
+
+// Completes step-completes' step with a compressible output, then gives the
+// payload the core wrote back as a step input, which must open to the
+// output. Returns the payload's compression prefix.
+export function roundTrip(instance, vectors) {
+  const vector = vectors.find((vector) => vector.name.startsWith("a step completes on its first attempt"));
+  const output = new TextEncoder().encode(JSON.stringify(Array.from({ length: 400 }, (_, i) => `item ${i}`)));
+  const { result } = completeStep(instance, vector, vector.start.message.stepInput.input, output);
+  const { stepInput } = completeStep(instance, vector, result, output);
+  if (!equal([...stepInput], [...output])) throw new Error("a compressed payload opens to another text");
+  return new TextDecoder().decode(result.subarray(0, 4));
+}
+
 function expect(got, want, at) {
   if (got !== want) throw new Error(`${at}: got ${got}, want ${want}`);
 }

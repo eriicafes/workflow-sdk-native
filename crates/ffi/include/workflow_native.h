@@ -34,7 +34,8 @@ uint32_t wfn_spec_version(void);
 // Creates a session whose messages are encoded in `format`: 0 for CBOR, 1
 // for JSON when the library is built with JSON. Returns null for another
 // format. Free it with
-// `wfn_delivery_free`.
+// `wfn_delivery_free`. In WebAssembly it first installs the host's zstd in
+// the core.
 WfnSession *wfn_delivery_new(uint32_t format);
 
 // Starts the session's delivery from the encoded `DeliveryStart` at

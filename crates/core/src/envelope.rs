@@ -6,9 +6,15 @@
 //! sealed to its public key behind `encp`. Layers nest in that order only:
 //! encryption outside compression outside `devl`, as the Workflow SDK
 //! writes them.
+//!
+//! zstd is libzstd, through the `zstd` crate, in native builds. A
+//! WebAssembly build has no zstd of its own: its host installs one with
+//! [`set_zstd`], and without one the envelope compresses with gzip, as the
+//! Workflow SDK does where its runtime lacks zstd.
 
 use std::fmt;
 use std::io::{Read, Write};
+use std::sync::OnceLock;
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -28,6 +34,10 @@ pub const PREFIX_GZIP: &[u8; 4] = b"gzip";
 pub const PREFIX_ENCRYPTED: &[u8; 4] = b"encr";
 /// The prefix of bytes sealed to the run's public key.
 pub const PREFIX_SEALED: &[u8; 4] = b"encp";
+
+/// The zstd level payloads are compressed at, as the Workflow SDK writes
+/// them.
+pub const ZSTD_LEVEL: i32 = 3;
 
 /// Bytes shorter than this are not compressed.
 pub const COMPRESSION_MIN_BYTES: usize = 1024;
@@ -50,6 +60,58 @@ pub enum Compression {
     Gzip,
     /// zstd.
     Zstd,
+}
+
+/// A zstd implementation the envelope compresses and decompresses with.
+pub trait Zstd: Sync {
+    /// Compresses `data` into one zstd frame at [`ZSTD_LEVEL`], with its
+    /// content size and no checksum, as the Workflow SDK writes it. Returns
+    /// `None` when this implementation cannot compress.
+    fn compress(&self, data: &[u8]) -> Option<Vec<u8>>;
+
+    /// Decompresses zstd frames, failing with [`EnvelopeError::TooLarge`]
+    /// when they open to more than `max` bytes.
+    fn decompress(&self, data: &[u8], max: usize) -> Result<Vec<u8>, EnvelopeError>;
+}
+
+/// Installs the zstd the envelope uses in place of the build's own: the
+/// host's, in a WebAssembly build. Returns `false`, changing nothing, when
+/// one is already installed.
+pub fn set_zstd(zstd: &'static dyn Zstd) -> bool {
+    INSTALLED_ZSTD.set(zstd).is_ok()
+}
+
+static INSTALLED_ZSTD: OnceLock<&'static dyn Zstd> = OnceLock::new();
+
+/// The zstd the envelope uses: the installed one, or the build's own.
+fn zstd() -> Option<&'static dyn Zstd> {
+    INSTALLED_ZSTD.get().copied().or(BUILD_ZSTD)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const BUILD_ZSTD: Option<&'static dyn Zstd> = Some(&LibZstd);
+#[cfg(target_arch = "wasm32")]
+const BUILD_ZSTD: Option<&'static dyn Zstd> = None;
+
+/// libzstd, through the `zstd` crate.
+#[cfg(not(target_arch = "wasm32"))]
+struct LibZstd;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Zstd for LibZstd {
+    fn compress(&self, data: &[u8]) -> Option<Vec<u8>> {
+        zstd::bulk::compress(data, ZSTD_LEVEL).ok()
+    }
+
+    fn decompress(&self, data: &[u8], max: usize) -> Result<Vec<u8>, EnvelopeError> {
+        let decoder = zstd::stream::read::Decoder::with_buffer(data)
+            .map_err(|_| EnvelopeError::Decompress)?;
+        let size = zstd::zstd_safe::get_frame_content_size(data)
+            .ok()
+            .flatten()
+            .map_or(0, |size| size.min(max as u64 + 1) as usize);
+        read_bounded(decoder, size, max)
+    }
 }
 
 /// How to encrypt a payload.
@@ -215,14 +277,17 @@ pub fn open(payload: &[u8], keys: Option<&RunKeys>) -> Result<Vec<u8>, EnvelopeE
     let decompressed;
     match prefix {
         PREFIX_ZSTD => {
-            decompressed = read_bounded(
-                ruzstd::decoding::StreamingDecoder::new(rest)
-                    .map_err(|_| EnvelopeError::Decompress)?,
-            )?;
+            decompressed = zstd()
+                .ok_or(EnvelopeError::Decompress)?
+                .decompress(rest, DECOMPRESSED_MAX_BYTES)?;
             data = &decompressed;
         }
         PREFIX_GZIP => {
-            decompressed = read_bounded(flate2::read::GzDecoder::new(rest))?;
+            decompressed = read_bounded(
+                flate2::read::GzDecoder::new(rest),
+                0,
+                DECOMPRESSED_MAX_BYTES,
+            )?;
             data = &decompressed;
         }
         _ => {}
@@ -255,28 +320,28 @@ fn prefixed(prefix: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 /// Compresses data, returning `None` when it is too short or the
-/// compressed layer would not save at least 5%.
+/// compressed layer would not save at least 5%. zstd falls back to gzip
+/// when there is no zstd to compress with.
 fn compress(data: &[u8], compression: Compression) -> Option<Vec<u8>> {
+    compress_with(data, compression, zstd())
+}
+
+/// Compresses data as `compress` does, with `zstd` as the zstd.
+fn compress_with(
+    data: &[u8],
+    compression: Compression,
+    zstd: Option<&dyn Zstd>,
+) -> Option<Vec<u8>> {
     if data.len() < COMPRESSION_MIN_BYTES {
         return None;
     }
     let (prefix, compressed) = match compression {
         Compression::None => return None,
-        Compression::Zstd => (
-            PREFIX_ZSTD,
-            ruzstd::encoding::compress_to_vec(data, ruzstd::encoding::CompressionLevel::Fastest),
-        ),
-        Compression::Gzip => {
-            let mut encoder =
-                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-            encoder
-                .write_all(data)
-                .expect("writing to a Vec does not fail");
-            (
-                PREFIX_GZIP,
-                encoder.finish().expect("writing to a Vec does not fail"),
-            )
-        }
+        Compression::Zstd => match zstd.and_then(|zstd| zstd.compress(data)) {
+            Some(compressed) => (PREFIX_ZSTD, compressed),
+            None => (PREFIX_GZIP, gzip(data)),
+        },
+        Compression::Gzip => (PREFIX_GZIP, gzip(data)),
     };
     // Kept only when the wrapped layer is under 95% of the input, as the
     // SDK computes it.
@@ -287,13 +352,30 @@ fn compress(data: &[u8], compression: Compression) -> Option<Vec<u8>> {
     Some(prefixed(prefix, &compressed))
 }
 
-fn read_bounded(reader: impl Read) -> Result<Vec<u8>, EnvelopeError> {
-    let mut out = Vec::new();
+/// gzip at the default level, as the Workflow SDK's `CompressionStream`
+/// writes it.
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder
+        .write_all(data)
+        .expect("writing to a Vec does not fail");
+    encoder.finish().expect("writing to a Vec does not fail")
+}
+
+/// Reads a decompressing reader to its end, into a buffer of `capacity`
+/// bytes to start with, failing with [`EnvelopeError::TooLarge`] past
+/// `max` bytes.
+pub fn read_bounded(
+    reader: impl Read,
+    capacity: usize,
+    max: usize,
+) -> Result<Vec<u8>, EnvelopeError> {
+    let mut out = Vec::with_capacity(capacity);
     reader
-        .take(DECOMPRESSED_MAX_BYTES as u64 + 1)
+        .take(max as u64 + 1)
         .read_to_end(&mut out)
         .map_err(|_| EnvelopeError::Decompress)?;
-    if out.len() > DECOMPRESSED_MAX_BYTES {
+    if out.len() > max {
         return Err(EnvelopeError::TooLarge);
     }
     Ok(out)
@@ -370,6 +452,40 @@ mod tests {
         encoder.write_all(&data).unwrap();
         let payload = prefixed(PREFIX_GZIP, &encoder.finish().unwrap());
         assert_eq!(open(&payload, None), Err(EnvelopeError::TooLarge));
+    }
+
+    #[test]
+    fn zstd_is_one_frame_with_its_content_size_and_no_checksum() {
+        let text: Vec<u8> = (0..4000u32).flat_map(|i| i.to_le_bytes()).collect();
+        let data = prefixed(PREFIX_DEVALUE, &text);
+        let compressed = compress(&data, Compression::Zstd).unwrap();
+        let (prefix, frame) = split(&compressed).unwrap();
+        assert_eq!(prefix, PREFIX_ZSTD);
+        assert_eq!(
+            zstd::zstd_safe::get_frame_content_size(frame).ok(),
+            Some(Some(data.len() as u64))
+        );
+        // The frame header descriptor's checksum flag.
+        assert_eq!(frame[4] & 0b100, 0);
+        assert_eq!(open(&compressed, None), Ok(text));
+    }
+
+    #[test]
+    fn without_zstd_payloads_are_compressed_with_gzip() {
+        let data = prefixed(PREFIX_DEVALUE, &[b'a'; 4096]);
+        let compressed = compress_with(&data, Compression::Zstd, None).unwrap();
+        assert_eq!(outer_prefix(&compressed), Some(PREFIX_GZIP));
+        assert_eq!(open(&compressed, None), Ok(vec![b'a'; 4096]));
+    }
+
+    #[test]
+    fn zstd_decompression_is_bounded() {
+        let frame = zstd::bulk::compress(&vec![b'a'; 2048], ZSTD_LEVEL).unwrap();
+        assert_eq!(
+            LibZstd.decompress(&frame, 2047),
+            Err(EnvelopeError::TooLarge)
+        );
+        assert_eq!(LibZstd.decompress(&frame, 2048), Ok(vec![b'a'; 2048]));
     }
 
     #[test]
