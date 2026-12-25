@@ -1072,14 +1072,18 @@ mismatch) tells the parent, when the run names a non-empty
 `notifyParentOfRunCompletion` does: it resumes the hook with the token
 `wkf_child_run_completion:` and the parent's run ID with the payload
 `{ runId, status }`, `status` being `completed` or `failed`, as a client's
-resume does. It reads the hook (`hooks.getByToken`), wraps the payload for
+resume does. It reads the hook (`hooks.getByToken`), and for a hook the
+World answers without a resume context, the hook's run (`runs.get`), whose
+resume context it takes as the SDK's `resumeContextFromRun` derives it, and
+ends the notice when that run has ended; it wraps the payload for
 the parent's run in the formats its runtime reads, as the SDK's
 `getRunCapabilities` detects them from the `workflowCoreVersion` and
 `nodeVersion` its resume context records: sealed to the public key the
 context names, or else encrypted with the run's key
 (`runs.getEncryptionKey`) when the run reads that, and compressed from spec
-version 5 with zstd when its Node.js has it, gzip when it reads only that,
-and not at all without a release it knows; appends the `hook_received` at
+version 5 with the host's `DeliveryStart.codec` when the run reads it,
+gzip when it reads only that or the codec is gzip, and not at all without a
+release it knows or with the codec `none`; appends the `hook_received` at
 the parent's spec version, with the token and, from spec 9, the workflow's
 name (on a World that deduplicates resumes, or attests it on the hook as
 `resumeCapabilities`, with a resume ID and the payload's SHA-256, so a
@@ -1208,7 +1212,10 @@ ended (`run_expired`) ends the delivery with `Ack`. Any other failed World
 call ends it with `Retry`.
 
 Outputs and errors are wrapped in the run's envelope: encrypted when the run
-has a key, and compressed from spec version 5.
+has a key, and compressed from spec version 5 with the host's
+`DeliveryStart.codec` (`zstd`, or `gzip` or `none` as
+`WORKFLOW_COMPRESSION_CODEC` and `WORKFLOW_DISABLE_COMPRESSION` choose,
+zstd when unset), as the orchestrator wraps the run's payloads.
 
 ### While a step runs
 

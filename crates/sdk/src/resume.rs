@@ -15,7 +15,6 @@ use workflow_native_core::protocol::entities::Hook;
 use workflow_native_core::protocol::event::{EventKind, HookReceivedData, NewEvent};
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
-use workflow_native_core::protocol::pure::Codec;
 use workflow_native_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
@@ -167,7 +166,8 @@ async fn resume_traced(
         // SDK's resumeHook detects them from its recorded runtime.
         let context = &hook.resume_context;
         let formats = run_formats(&context.workflow_core_version, &context.node_version);
-        let compression = compression_for(context.run_spec_version, formats, Codec::Zstd);
+        let compression =
+            compression_for(context.run_spec_version, formats, crate::limits::codec());
         let encryption = match key.encryption() {
             Encryption::Run(_) if !formats.encrypted => Encryption::None,
             encryption => encryption,

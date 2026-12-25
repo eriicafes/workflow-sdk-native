@@ -25,6 +25,7 @@ use crate::protocol::event::{
 };
 use crate::protocol::ids::StepId;
 use crate::protocol::payload::{EncodedValue, Payload};
+use crate::protocol::pure::Codec;
 use crate::protocol::queue::{QueueInput, QueueOptions, RunDispatchContext, WorkflowInvokePayload};
 use crate::protocol::status::Status;
 use crate::protocol::time::Timestamp;
@@ -64,6 +65,8 @@ pub(crate) struct StepDelivery {
     max_retries: u32,
     registered: bool,
     entropy: Entropy,
+    /// The codec the host compresses payloads with.
+    codec: Codec,
     run: Option<Run>,
     keys: Option<RunKeys>,
     /// The run's key was asked for.
@@ -190,6 +193,7 @@ impl StepDelivery {
             registered: registration.is_some(),
             step_name,
             entropy: Entropy::new(seed),
+            codec: start.codec,
             run: None,
             keys: None,
             key_requested: false,
@@ -817,7 +821,13 @@ impl StepDelivery {
     /// deployment.
     fn fail_mismatch(&mut self, error: ErrorRecord) -> Action {
         let run = self.run.as_ref().expect("the run was read");
-        let error = wrap_payload(run, None, &mut self.entropy, error.to_devalue().as_bytes());
+        let error = wrap_payload(
+            run,
+            None,
+            self.codec,
+            &mut self.entropy,
+            error.to_devalue().as_bytes(),
+        );
         let event = NewEvent {
             kind: EventKind::RunFailed(RunFailedData {
                 error: Some(error),
@@ -837,7 +847,7 @@ impl StepDelivery {
     /// Wraps devalue text in the run's envelope.
     fn wrap(&mut self, text: &[u8]) -> Payload {
         let run = self.run.as_ref().expect("the run was read");
-        wrap_payload(run, self.keys.as_ref(), &mut self.entropy, text)
+        wrap_payload(run, self.keys.as_ref(), self.codec, &mut self.entropy, text)
     }
 
     fn step_events(&self) -> impl Iterator<Item = &Event> {

@@ -333,6 +333,7 @@ impl Runtime {
             deployment_id: self.world.get_deployment_id(),
             environment: self.world.get_environment(),
             base_url: self.world.base_url(),
+            codec: crate::limits::codec(),
             capabilities: self.world.capabilities(),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),

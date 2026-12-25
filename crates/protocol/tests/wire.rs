@@ -16,7 +16,7 @@ use workflow_native_protocol::event::{
 };
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
-use workflow_native_protocol::pure::{PureCall, PureReply};
+use workflow_native_protocol::pure::{Codec, PureCall, PureReply};
 use workflow_native_protocol::queue::{
     HookResumeInput, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueInput, QueueMeta,
     QueueOptions, QueuePayload, RunDispatchContext, RunInput, StepDispatchInput,
@@ -364,6 +364,7 @@ fn worker_messages_round_trip() {
         deployment_id: String::new(),
         environment: "production".into(),
         base_url: "https://app.example".into(),
+        codec: Codec::Gzip,
         capabilities: Default::default(),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),

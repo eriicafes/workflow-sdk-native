@@ -28,10 +28,11 @@ use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{ActionId, DeliveryOutcome};
 use crate::protocol::world::StreamsWriteMultiInput;
 use crate::protocol::world::{
-    Capabilities, EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, WorldCall,
-    WorldError, WorldResult,
+    Capabilities, EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, RunsGetInput,
+    WorldCall, WorldError, WorldResult,
 };
 use crate::protocol::{SPEC_VERSION, SPEC_VERSION_LEGACY};
+use crate::rules;
 
 /// The waits before each retry of a parent notice, in milliseconds, as the
 /// Workflow SDK's `notifyParentOfRunCompletion` spaces them.
@@ -78,6 +79,7 @@ pub(crate) struct ParentNotice {
 /// What every aside needs of the delivery's start.
 pub(crate) struct Context {
     pub(crate) capabilities: Capabilities,
+    pub(crate) codec: Codec,
     pub(crate) deployment_id: String,
     pub(crate) queue_prefix: String,
     pub(crate) entropy: Entropy,
@@ -328,6 +330,8 @@ pub fn health_answer(
 enum NotifyStep {
     /// Reading the hook by its token.
     Start,
+    /// Reading the hook's run, for a hook without a resume context.
+    Run,
     /// Reading the hook's run's key, for a run that published no public key.
     Key,
     /// Writing the hook_received.
@@ -348,9 +352,12 @@ enum NotifyStep {
 /// is tried again after 250 ms, 1 s, 3 s and 6 s before the notice gives
 /// up. It never fails the delivery: its failures are errors the host logs.
 ///
-/// It resumes the hook as a client does: it seals the payload to the
-/// run's public key, or encrypts it with the run's key for a run that
-/// published none; on a World that deduplicates resumes it names the
+/// It resumes the hook as a client does: it reads the hook's run for a
+/// hook the World answers without a resume context, and ends the notice
+/// when that run ended; it seals the payload to the run's public key, or
+/// encrypts it with the run's key for a run that published none, and
+/// compresses it with the host's codec in a format the run reads; on a
+/// World that deduplicates resumes it names the
 /// resume, so its retries record the payload once; and it queues the
 /// run's wake, also when the World answers that the hook is gone, since
 /// an earlier attempt may have recorded the payload without queueing it.
@@ -396,23 +403,40 @@ impl Notify {
                     resolve_data: ResolveData::None,
                 })
             }
-            // The hook's answer.
+            // The hook's answer. A hook without a resume context, which
+            // always names its workflow, has its run read for it.
             (NotifyStep::Key, Some(result)) if self.hook.is_none() => match result {
-                Ok(WorldResult::Hook(hook)) => {
-                    let public_key = decode_public_key(&hook.resume_context.encryption_public_key);
+                Ok(WorldResult::Hook(hook)) if hook.resume_context.workflow_name.is_empty() => {
                     let run_id = hook.run_id.clone();
-                    let deployment_id = hook.resume_context.deployment_id.clone();
                     self.hook = Some(hook);
-                    match public_key {
-                        Some(public_key) => self.create(Encryption::Sealed(&public_key)),
-                        None => WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
-                            run_id,
-                            deployment_id,
-                        }),
-                    }
+                    self.step = NotifyStep::Run;
+                    WorldCall::RunsGet(RunsGetInput { run_id })
+                }
+                Ok(WorldResult::Hook(hook)) => {
+                    self.hook = Some(hook);
+                    self.protect()
                 }
                 Ok(_) => return self.fail(now, "hooks.getByToken returned no hook", false, new_id),
                 Err(error) => return self.failed(now, "hooks.getByToken", error, new_id),
+            },
+            // The run's answer: an ended run's hook can no longer be
+            // resumed, which ends the notice, and otherwise the hook takes
+            // the run's resume context.
+            (NotifyStep::Run, Some(result)) => match result {
+                Ok(WorldResult::Run(run)) if run.status.is_terminal() => {
+                    self.step = NotifyStep::Done;
+                    return Vec::new();
+                }
+                Ok(WorldResult::Run(run)) => {
+                    self.hook
+                        .as_mut()
+                        .expect("the notice read its hook")
+                        .resume_context = rules::resume_context(&run);
+                    self.step = NotifyStep::Key;
+                    self.protect()
+                }
+                Ok(_) => return self.fail(now, "runs.get returned no run", false, new_id),
+                Err(error) => return self.failed(now, "runs.get", error, new_id),
             },
             // The run's key's answer.
             // A run that does not read payloads encrypted with its key gets
@@ -482,6 +506,19 @@ impl Notify {
         vec![Asked::Call(id, call)]
     }
 
+    /// The write of the payload sealed to the public key the hook's resume
+    /// context names, or else the read of the run's key.
+    fn protect(&mut self) -> WorldCall {
+        let hook = self.hook.as_ref().expect("the notice read its hook");
+        match decode_public_key(&hook.resume_context.encryption_public_key) {
+            Some(public_key) => self.create(Encryption::Sealed(&public_key)),
+            None => WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
+                run_id: hook.run_id.clone(),
+                deployment_id: hook.resume_context.deployment_id.clone(),
+            }),
+        }
+    }
+
     /// The payload formats the hook's run reads, as its resume context
     /// records its runtime.
     fn formats(&self) -> RunFormats {
@@ -501,8 +538,11 @@ impl Notify {
         self.step = NotifyStep::Create;
         let formats = self.formats();
         let hook = self.hook.as_ref().expect("the notice read its hook");
-        let compression =
-            formats::compression_for(hook.resume_context.run_spec_version, formats, Codec::Zstd);
+        let compression = formats::compression_for(
+            hook.resume_context.run_spec_version,
+            formats,
+            self.context.codec,
+        );
         let payload = envelope::wrap(
             &self.notice.payload,
             compression,

@@ -611,6 +611,7 @@ fn aside_context(start: &DeliveryStart) -> aside::Context {
     let seed: [u8; 32] = hasher.finalize().into();
     aside::Context {
         capabilities: start.capabilities.clone(),
+        codec: start.codec,
         deployment_id: start.deployment_id.clone(),
         queue_prefix: queue_prefix(&start.meta.queue_name)
             .unwrap_or(WORKFLOW_QUEUE_PREFIX)
@@ -645,6 +646,7 @@ mod tests {
             deployment_id: String::new(),
             environment: String::new(),
             base_url: String::new(),
+            codec: Default::default(),
             capabilities: Default::default(),
             methods: Vec::new(),
             max_queue_delay_ms: None,

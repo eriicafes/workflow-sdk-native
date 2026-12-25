@@ -9,13 +9,14 @@
 use std::fmt;
 
 use crate::aside::ParentNotice;
-use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use crate::envelope::{self, Encryption, Entropy, RunKeys};
 use crate::lock_tick::LockTickDelivery;
 use crate::orchestrator::OrchestratorDelivery;
 use crate::protocol::entities::Run;
 use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::ids::{RunId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
+use crate::protocol::pure::Codec;
 use crate::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunDispatchContext, WORKFLOW_QUEUE_PREFIX,
     WorkflowInvokePayload, queue_prefix, queue_workflow_name, workflow_queue_name,
@@ -28,9 +29,6 @@ use crate::protocol::worker::{
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
-
-/// The spec version from which a run's payloads are compressed.
-const SPEC_VERSION_COMPRESSION: u32 = 5;
 
 /// A World call of the delivery, and its result once answered.
 type CallState = (ActionId, WorldCall, Option<Result<WorldResult, WorldError>>);
@@ -508,19 +506,16 @@ pub(crate) fn redeliver_after(after: i64) -> Action {
     })
 }
 
-/// Wraps devalue text in the run's payload envelope: compressed from spec
-/// version 5, and encrypted when the run has a key.
+/// Wraps devalue text in the run's payload envelope: compressed with the
+/// host's codec from spec version 5, and encrypted when the run has a key.
 pub(crate) fn wrap_payload(
     run: &Run,
     keys: Option<&RunKeys>,
+    codec: Codec,
     entropy: &mut Entropy,
     text: &[u8],
 ) -> Payload {
-    let compression = if run.spec_version >= SPEC_VERSION_COMPRESSION {
-        Compression::Zstd
-    } else {
-        Compression::None
-    };
+    let compression = crate::pure::compression(run.spec_version, codec);
     let encryption = keys.map_or(Encryption::None, Encryption::Run);
     Payload::from(envelope::wrap(text, compression, encryption, entropy))
 }

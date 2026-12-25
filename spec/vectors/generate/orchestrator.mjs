@@ -1954,10 +1954,11 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
   // recorded, from the SDK's own code on a World answering as the vectors
   // do, at the vectors' time.
   const { resumeHookOnWorld } = await import(`${SDK}/@workflow/core/dist/runtime/resume-hook.js`);
-  const sdkWake = async (status) => {
+  const sdkWake = async (status, answered = hook, parentRun) => {
     let wake;
     const world = {
-      hooks: { getByToken: async () => hook },
+      hooks: { getByToken: async () => answered },
+      runs: { get: async () => parentRun },
       getEncryptionKeyForRun: async () => undefined,
       events: { create: async () => ({ event: { eventId: WAKE_EVENT } }) },
       queue: async (queueName, message, opts) => {
@@ -1978,6 +1979,13 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     return queueCall(JSON.parse(JSON.stringify(wake.message)), opts, wake.queueName);
   };
   const wakes = { completed: await sdkWake('completed'), failed: await sdkWake('failed') };
+  // A hook without a resume context, whose run the resume reads instead.
+  const { resumeContext: _, ...bareHook } = hook;
+  const parentRun = {
+    runId: PARENT, workflowName: PARENT_WORKFLOW, status: 'running', specVersion: 9, deploymentId: 'dpl_1', createdAt: T0, updatedAt: T0,
+    executionContext: { workflowCoreVersion: '5.13.0', nodeVersion: '24.0.0', traceCarrier: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' } },
+  };
+  const bareWake = await sdkWake('completed', bareHook, parentRun);
   const notify = (v, status) => {
     const [g] = v.calls(getHook);
     v.answer(g, ok({ hook }));
@@ -2011,6 +2019,38 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     const [c] = v.calls(call.create(end, 2, 2));
     v.answer(c, eventResult(event('run_failed', end.data, NOW)));
     notify(v, 'failed');
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('orchestrator-child-run-notice-reads-run', "a parent's hook without a resume context has its run read, whose trace context its wake carries", deliveryStart());
+    ending(v);
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
+    const [c] = v.calls(call.create(end, 2, 2));
+    v.answer(c, eventResult(event('run_completed', end.data, NOW)));
+    const [g] = v.calls(getHook);
+    v.answer(g, ok({ hook: bareHook }));
+    const [r] = v.calls({ method: 'runs.get', input: { runId: PARENT } });
+    v.answer(r, ok({ run: parentRun }));
+    const [k] = v.calls(getKey);
+    v.answer(k, ok({ encryptionKey: null }));
+    const [h] = v.calls(received('completed'));
+    v.answer(h, eventResult({ runId: PARENT, eventId: WAKE_EVENT, eventType: 'hook_received', data: received('completed').input.event.data, correlationId: HOOK, createdAt: NOW, specVersion: 9 }));
+    const [q] = v.calls(bareWake);
+    v.answer(q, ok({ queued: {} }));
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('orchestrator-child-run-notice-ended-parent', "a parent's hook without a resume context, whose run ended, is not resumed", deliveryStart());
+    ending(v);
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
+    const [c] = v.calls(call.create(end, 2, 2));
+    v.answer(c, eventResult(event('run_completed', end.data, NOW)));
+    const [g] = v.calls(getHook);
+    v.answer(g, ok({ hook: bareHook }));
+    const [r] = v.calls({ method: 'runs.get', input: { runId: PARENT } });
+    v.answer(r, ok({ run: { ...parentRun, status: 'completed', completedAt: NOW } }));
     v.done({ type: 'ack' }).write(SOURCE);
   }
   {

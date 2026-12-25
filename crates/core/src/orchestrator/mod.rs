@@ -8,6 +8,7 @@
 //! writes are in-band, fenced by the run's in-band count, so of two overlapping
 //! orchestrators only one writes.
 
+use crate::protocol::pure::Codec;
 use crate::protocol::world::{RunsGetEncryptionKeyInput, RunsGetInput};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -144,6 +145,8 @@ pub(crate) struct OrchestratorDelivery {
     /// The delivered message.
     message: WorkflowInvokePayload,
     entropy: Entropy,
+    /// The codec the host compresses payloads with.
+    codec: Codec,
     registered: bool,
     run: Option<Run>,
     keys: Option<RunKeys>,
@@ -430,6 +433,7 @@ impl OrchestratorDelivery {
         let mut machine = OrchestratorDelivery {
             create_batch: Features::from_methods(&start.methods).create_batch,
             entropy: Entropy::new(seed),
+            codec: start.codec,
             registered,
             run: None,
             keys: None,
@@ -1474,7 +1478,13 @@ impl OrchestratorDelivery {
     /// deployment.
     fn fail_mismatch(&mut self, now: Timestamp, error: ErrorRecord) -> Action {
         let run = self.run.as_ref().expect("the run was read");
-        let error = wrap_payload(run, None, &mut self.entropy, error.to_devalue().as_bytes());
+        let error = wrap_payload(
+            run,
+            None,
+            self.codec,
+            &mut self.entropy,
+            error.to_devalue().as_bytes(),
+        );
         let kind = EventKind::RunFailed(RunFailedData {
             error: Some(error),
             error_code: affinity::DEPLOYMENT_MISMATCH.into(),
@@ -1865,7 +1875,7 @@ impl OrchestratorDelivery {
 
     fn wrap(&mut self, text: &[u8]) -> Payload {
         let run = self.run.as_ref().expect("the run was read");
-        wrap_payload(run, self.keys.as_ref(), &mut self.entropy, text)
+        wrap_payload(run, self.keys.as_ref(), self.codec, &mut self.entropy, text)
     }
 
     fn run(&self) -> &Run {

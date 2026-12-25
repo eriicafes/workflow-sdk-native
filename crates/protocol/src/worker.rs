@@ -67,6 +67,7 @@ use serde::{Deserialize, Serialize};
 use crate::entities::{AttributeChange, HookForceClaim};
 use crate::ids::{EventId, HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
+use crate::pure::Codec;
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
 use crate::rules::RulesRead;
 use crate::store::{StoreAnswer, StoreCommit, StoreConfig};
@@ -110,6 +111,11 @@ pub struct DeliveryStart {
     /// none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base_url: String,
+    /// The codec the host compresses payloads with, as its environment
+    /// chooses it: the core compresses the run's payloads and those it
+    /// writes into other runs with it, as the Workflow SDK's writers do.
+    #[serde(default, skip_serializing_if = "is_zstd")]
+    pub codec: Codec,
     /// What the World supports: the Workflow SDK World's `capabilities`
     /// object as the World declares it. The core reads it as the SDK does,
     /// tolerantly: an unknown key is ignored and a malformed one reads as
@@ -1178,4 +1184,9 @@ fn default_lock_concurrency() -> u64 {
 
 fn default_lock_lease() -> u64 {
     DEFAULT_LOCK_LEASE_MS
+}
+
+/// Reports whether a codec is zstd, the default.
+fn is_zstd(codec: &Codec) -> bool {
+    *codec == Codec::Zstd
 }

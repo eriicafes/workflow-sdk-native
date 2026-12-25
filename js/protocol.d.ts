@@ -1593,6 +1593,12 @@ export type DeliveryStart = {
    */
   baseUrl?: string;
   /**
+   * The codec the host compresses payloads with, as its environment
+   * chooses it: the core compresses the run's payloads and those it
+   * writes into other runs with it, as the Workflow SDK's writers do.
+   */
+  codec?: Codec;
+  /**
    * What the World supports: the Workflow SDK World's `capabilities`
    * object as the World declares it. The core reads it as the SDK does,
    * tolerantly: an unknown key is ignored and a malformed one reads as
@@ -2167,8 +2173,10 @@ export type Hook = {
   token: string;
   /**
    * What a resume needs to address the hook's run without reading it.
+   * A World that answers without it leaves it empty, without the
+   * workflow name it always has, and a resume then reads the hook's run.
    */
-  resumeContext: HookResumeContext;
+  resumeContext?: HookResumeContext;
   /**
    * The hook's metadata payload.
    */

@@ -1,10 +1,11 @@
-//! The execution limits a delivery reads from the environment, as the
-//! Workflow SDK sets them.
+//! The execution limits and the payload codec a delivery reads from the
+//! environment, as the Workflow SDK sets them.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use crate::Limits;
+use workflow_native_core::protocol::pure::Codec;
 use workflow_native_core::protocol::time::Millis;
 
 /// The most steps `WORKFLOW_MAX_INLINE_STEPS` may set, as the Workflow SDK's
@@ -15,6 +16,24 @@ const MAX_INLINE_STEPS_LIMIT: u32 = 16;
 /// sets filled in from it.
 pub(crate) fn with_env(limits: &Limits) -> Limits {
     with_vars(limits, |name| std::env::var(name).ok())
+}
+
+/// The codec payloads are compressed with, as the environment chooses it.
+pub(crate) fn codec() -> Codec {
+    codec_from(|name| std::env::var(name).ok())
+}
+
+/// The codec the variables `var` reads choose, as the Workflow SDK's
+/// writers read them: none with `WORKFLOW_DISABLE_COMPRESSION=1`, gzip with
+/// `WORKFLOW_COMPRESSION_CODEC=gzip`, and zstd otherwise.
+fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
+    if var("WORKFLOW_DISABLE_COMPRESSION").as_deref() == Some("1") {
+        Codec::None
+    } else if var("WORKFLOW_COMPRESSION_CODEC").as_deref() == Some("gzip") {
+        Codec::Gzip
+    } else {
+        Codec::Zstd
+    }
 }
 
 /// Returns `limits` with each limit it leaves unset filled in from the
@@ -174,6 +193,34 @@ fn warn_once(raw: &str, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_codec_from_the_environment() {
+        let vars = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            }
+        };
+        assert_eq!(codec_from(vars(&[])), Codec::Zstd);
+        assert_eq!(
+            codec_from(vars(&[("WORKFLOW_COMPRESSION_CODEC", "gzip")])),
+            Codec::Gzip
+        );
+        assert_eq!(
+            codec_from(vars(&[("WORKFLOW_COMPRESSION_CODEC", "zstd")])),
+            Codec::Zstd
+        );
+        assert_eq!(
+            codec_from(vars(&[
+                ("WORKFLOW_DISABLE_COMPRESSION", "1"),
+                ("WORKFLOW_COMPRESSION_CODEC", "gzip")
+            ])),
+            Codec::None
+        );
+    }
 
     #[test]
     fn reads_the_limits_from_the_environment() {

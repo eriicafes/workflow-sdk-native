@@ -3561,6 +3561,10 @@
           "type": "string",
           "description": "The app's absolute public URL, its origin and any base path, which\nthe run's [`RunInfo::url`] is made from; empty when the host has\nnone."
         },
+        "codec": {
+          "$ref": "#/$defs/Codec",
+          "description": "The codec the host compresses payloads with, as its environment\nchooses it: the core compresses the run's payloads and those it\nwrites into other runs with it, as the Workflow SDK's writers do."
+        },
         "capabilities": {
           "$ref": "#/$defs/Capabilities",
           "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it. The core reads it as the SDK does,\ntolerantly: an unknown key is ignored and a malformed one reads as\nunsupported.",
@@ -4836,7 +4840,11 @@
         },
         "resumeContext": {
           "$ref": "#/$defs/HookResumeContext",
-          "description": "What a resume needs to address the hook's run without reading it."
+          "description": "What a resume needs to address the hook's run without reading it.\nA World that answers without it leaves it empty, without the\nworkflow name it always has, and a resume then reads the hook's run.",
+          "default": {
+            "workflowName": "",
+            "runSpecVersion": 0
+          }
         },
         "metadata": {
           "anyOf": [
@@ -4907,7 +4915,6 @@
         "runId",
         "hookId",
         "token",
-        "resumeContext",
         "specVersion",
         "createdAt"
       ],

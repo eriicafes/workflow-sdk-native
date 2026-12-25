@@ -1346,6 +1346,10 @@ type DeliveryStart struct {
 	// tolerantly: an unknown key is ignored and a malformed one reads as
 	// unsupported.
 	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
+	// The codec the host compresses payloads with, as its environment
+	// chooses it: the core compresses the run's payloads and those it
+	// writes into other runs with it, as the Workflow SDK's writers do.
+	Codec Codec `cbor:"codec,omitempty"`
 	// The deployment whose code the host runs; empty when the World has no
 	// deployments.
 	DeploymentID string `cbor:"deploymentId"`
@@ -1699,8 +1703,6 @@ type Hook struct {
 	HookID HookID `cbor:"hookId"`
 	// The token that resumes the hook.
 	Token string `cbor:"token"`
-	// What a resume needs to address the hook's run without reading it.
-	ResumeContext HookResumeContext `cbor:"resumeContext"`
 	// The spec version of the hook's creation.
 	SpecVersion uint32 `cbor:"specVersion"`
 	// When the hook was created.
@@ -1716,6 +1718,10 @@ type Hook struct {
 	// What the World attests of resumes on this read: present when it
 	// deduplicates them.
 	ResumeCapabilities *HookResumeCapabilities `cbor:"resumeCapabilities,omitempty"`
+	// What a resume needs to address the hook's run without reading it.
+	// A World that answers without it leaves it empty, without the
+	// workflow name it always has, and a resume then reads the hook's run.
+	ResumeContext *HookResumeContext `cbor:"resumeContext,omitempty"`
 	// The earliest time cleanup of a finished run may release the token.
 	TokenRetentionUntil *Timestamp `cbor:"tokenRetentionUntil,omitempty"`
 }
@@ -11873,6 +11879,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.BaseURL != "" {
 		n++
 	}
+	if v.Codec != "" {
+		n++
+	}
 	if v.Capabilities != nil {
 		n++
 	}
@@ -11908,6 +11917,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.BaseURL != "" {
 		e.text("baseUrl")
 		e.text(v.BaseURL)
+	}
+	if v.Codec != "" {
+		e.text("codec")
+		e.text(string(v.Codec))
 	}
 	if v.Capabilities != nil {
 		e.text("capabilities")
@@ -11971,6 +11984,8 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.Environment = d.text()
 		case "baseUrl":
 			v.BaseURL = d.text()
+		case "codec":
+			v.Codec = Codec(d.text())
 		case "capabilities":
 			if d.null() {
 				v.Capabilities = nil
@@ -13405,7 +13420,10 @@ func (v *Hook) encodeCBOR(e *encoder) {
 }
 
 func (v *Hook) fieldCount() int {
-	n := 8
+	n := 7
+	if v.ResumeContext != nil {
+		n++
+	}
 	if len(v.Metadata) != 0 {
 		n++
 	}
@@ -13428,8 +13446,14 @@ func (v *Hook) encodeFields(e *encoder) {
 	e.text(string(v.HookID))
 	e.text("token")
 	e.text(v.Token)
-	e.text("resumeContext")
-	v.ResumeContext.encodeCBOR(e)
+	if v.ResumeContext != nil {
+		e.text("resumeContext")
+		if v.ResumeContext == nil {
+			(&HookResumeContext{}).encodeCBOR(e)
+		} else {
+			v.ResumeContext.encodeCBOR(e)
+		}
+	}
 	if len(v.Metadata) != 0 {
 		e.text("metadata")
 		if v.Metadata == nil {
@@ -13484,7 +13508,13 @@ func (v *Hook) decodeCBOR(d *decoder) {
 		case "token":
 			v.Token = d.text()
 		case "resumeContext":
-			v.ResumeContext.decodeCBOR(d)
+			if d.null() {
+				v.ResumeContext = nil
+			} else {
+				p0 := new(HookResumeContext)
+				p0.decodeCBOR(d)
+				v.ResumeContext = p0
+			}
 		case "metadata":
 			v.Metadata = d.bytes()
 		case "isWebhook":

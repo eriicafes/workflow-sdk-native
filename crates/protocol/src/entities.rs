@@ -121,6 +121,9 @@ pub struct Hook {
     /// The token that resumes the hook.
     pub token: String,
     /// What a resume needs to address the hook's run without reading it.
+    /// A World that answers without it leaves it empty, without the
+    /// workflow name it always has, and a resume then reads the hook's run.
+    #[serde(default)]
     pub resume_context: HookResumeContext,
     /// The hook's metadata payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
