@@ -171,7 +171,8 @@ fn a_call_over_the_c_abi() {
 #[cfg(feature = "json")]
 #[test]
 fn errors_leave_their_message_in_the_output() {
-    let vector = &vectors()[0];
+    // An orchestrator's delivery, which reads its run first.
+    let vector = &vector("orchestrator-abort-recorded");
     let mut session = Session::new(Format::Json);
 
     assert_eq!(session.feed(b"{}"), Status::Decode);
@@ -327,6 +328,15 @@ fn play(vector: &Vector, format: Format) {
             }
         }
     }
+}
+
+#[cfg(feature = "json")]
+fn vector(file: &str) -> Vector {
+    let path = format!(
+        "{}/../../spec/vectors/delivery/{file}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
 fn vectors() -> Vec<Vector> {
