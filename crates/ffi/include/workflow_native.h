@@ -118,7 +118,8 @@ WfnOutput wfn_call_send(CallSession *session, const uint8_t *input, size_t len);
 void wfn_call_free(CallSession *session);
 
 // Creates a session for pure calls encoded in `format`, as
-// `wfn_delivery_new` does. Free it with `wfn_pure_free`.
+// `wfn_delivery_new` does, installing the host's zstd in WebAssembly as it
+// does. Free it with `wfn_pure_free`.
 PureSession *wfn_pure_new(uint32_t format);
 
 // Answers the encoded `PureCall` at `input`, `len` bytes long, with its
