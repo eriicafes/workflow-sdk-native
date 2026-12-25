@@ -641,8 +641,7 @@ replay's; a `wait_completed` that names another `resumeAt` than its
 
 A wait is armed by a timer: an orchestrator message `notBefore` the wait's
 `resumeAt`, with a `waitContinuation` naming the wait. A wait further ahead
-than the World's `maxQueueDelayMs` is reached in hops anchored on its
-deadline: the last hop is due with the wait and each earlier one a maximum
+than the longest hop is reached in hops anchored on its deadline: the last hop is due with the wait and each earlier one a maximum
 delay before the next, and a sender sends the earliest hop still ahead of
 it. Every hop but the last carries the wait's `resumeAt` and its own
 `hopAt`, and its delivery only queues the next hop. A hop is keyed
@@ -651,22 +650,24 @@ message. This is the SDK's spec 9 scheme (`spec9/wait-timer.ts`); the
 SDK's spec 8 runtime keys its continuations by correlation ID and hop index
 instead (`wait-continuation.ts`).
 
-Each World declares its limit, and the core has none of its own: a World
-that declares none has each timer queued for when it is due. The SDK hops
-every 23 hours on every World (`WAIT_CONTINUATION_MAX_DELAY_SECONDS`), and
-the Worlds that match it declare that limit: the JavaScript package's for
-the SDK's Worlds, the Local, Postgres and Vercel Worlds of the Rust SDK and
-go-workflow, and go-workflow's AWS World with EventBridge Scheduler.
-go-workflow's AWS World without Scheduler declares SQS's 15 minutes.
+The longest hop is the SDK's: 23 hours on every World
+(`WAIT_CONTINUATION_MAX_DELAY_SECONDS`), or what the host sets with
+`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS`, higher or lower. A World
+whose queue reaches less far declares its limit as `maxQueueDelayMs`, which
+caps the hop: the Vercel World of the Rust SDK and go-workflow declares 23
+hours, or `VERCEL_QUEUE_MAX_DELAY_SECONDS`, and go-workflow's AWS World
+without EventBridge Scheduler SQS's 15 minutes. The JavaScript package's
+glue for the SDK's Worlds, the Local and Postgres Worlds of the Rust SDK and
+go-workflow, and go-workflow's AWS World with Scheduler declare none.
 
-A host may lower the hop with the SDK's environment variables, which it
-reads as the SDK's `envNumber` does (a value that isn't a finite number, or
+A host passes the SDK's environment variables, which it reads as the SDK's
+`envNumber` does (a value that isn't a finite number, or
 an integer where one is wanted, is ignored; one below the minimum is
 clamped to it) and passes in `DeliveryStart.limits`:
 
 | Variable | Limit | Default |
 |---|---|---|
-| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | `waitContinuationMaxDelay`: the longest hop, an integer of at least 1 second. A timer hops at the smaller of it and the World's limit, so it never lifts a World's. | The World's limit |
+| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | `waitContinuationMaxDelay`: the longest hop, an integer of at least 1 second. A timer hops at the smaller of it and the World's limit, so it never lifts a World's. | 23 hours |
 | `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` | `nearElapsedWaitThreshold`: a nonnegative number of seconds. A delivery that may hold a coalesced timer arms every open wait due within the larger of it and 5 seconds (see below). | 2 seconds |
 
 A World may refuse a message due further ahead than its queue reaches,
@@ -1156,8 +1157,8 @@ them by the World having the method:
 | `events.createBatch` | The orchestrator writes its events in batches, else one at a time. |
 
 `DeliveryStart.maxQueueDelayMs` is the furthest ahead the World's queue
-takes a message, when it has a limit: a later wait's timer goes in hops
-of it (see Waits). Unset, a timer is queued for when it is due.
+takes a message, when it has a limit, which caps the hops of a wait's
+timer (see Waits). Unset, the queue takes a message due any time ahead.
 
 A host declares its World's: the JavaScript package passes a Workflow SDK
 World's `capabilities` and its methods, and the Rust SDK's and

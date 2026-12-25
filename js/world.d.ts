@@ -1,20 +1,14 @@
 import type { Capabilities, WorldCall, WorldError, WorldResult } from "./protocol.js";
 
 /**
- * The furthest ahead the Workflow SDK queues a timer on every World: 23
- * hours. A later wait is reached in hops of it.
- */
-export declare const MAX_QUEUE_DELAY_MS: number;
-
-/**
  * Describes a Workflow SDK World for `DeliveryStart`: its `capabilities` as
- * it declares them, its methods by their dotted names, the furthest ahead
- * its queue takes a message, and the environment it writes in.
+ * it declares them, its methods by their dotted names, and the environment
+ * it writes in. It declares no queue limit, as the SDK's Worlds declare
+ * none.
  */
 export declare function describeWorld(world: object): {
   capabilities?: Capabilities | object;
   methods: string[];
-  maxQueueDelayMs: number;
   environment?: string;
 };
 

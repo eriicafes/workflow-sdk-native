@@ -24,7 +24,7 @@ use crate::delivery::{Action, delay_seconds};
 use crate::protocol::event::{EventKind, WaitCompletedData};
 use crate::protocol::queue::{QueueInput, QueueOptions, WaitContinuation, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
-use crate::protocol::world::{WorldCall, WorldError, WorldResult};
+use crate::protocol::world::{WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult};
 
 /// How close to due an open wait is, at least, when a delivery that may hold
 /// a coalesced timer arms it, whatever chain it is in, as the SDK's
@@ -346,18 +346,18 @@ impl OrchestratorDelivery {
         self.start.limits.rate_wait.unwrap_or(DEFAULT_RATE_WAIT).0 as i64
     }
 
-    /// The longest hop of a wait's timer: the smaller of the World's queue
-    /// limit and the limit the host sets, or none when neither is set.
+    /// The longest hop of a wait's timer: the host's
+    /// `waitContinuationMaxDelay`, or the Workflow SDK's 23 hours, capped by
+    /// the World's queue limit when it declares one.
     fn max_hop(&self) -> Option<u64> {
-        let world = self.start.max_queue_delay_ms.map(|delay| delay.0);
-        let host = self
+        let hop = self
             .start
             .limits
             .wait_continuation_max_delay
-            .map(|delay| delay.0);
-        match (world, host) {
-            (Some(world), Some(host)) => Some(world.min(host)),
-            (world, host) => world.or(host),
+            .map_or(WAIT_CONTINUATION_MAX_DELAY_MS, |delay| delay.0);
+        match self.start.max_queue_delay_ms.map(|delay| delay.0) {
+            Some(world) if world > 0 => Some(hop.min(world)),
+            _ => Some(hop),
         }
         .filter(|delay| *delay > 0)
     }

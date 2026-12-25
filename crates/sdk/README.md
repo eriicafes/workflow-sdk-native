@@ -556,7 +556,7 @@ Workflow SDK does. A limit set with `Registry::limits` takes precedence.
 | `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` | 60 seconds | How long before the end of that window it stops starting steps inline. |
 | `WORKFLOW_REPLAY_TIMEOUT_MS` | 240 seconds | How long one replay may run, from 30 seconds to 13 minutes. |
 | `WORKFLOW_MAX_EVENTS_OVERRIDE` | the World's | The most events a run may record. It only lowers the World's limit. |
-| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | the World's | The longest hop of a wait's timer, an integer of at least 1 second. It only lowers the World's limit, 23 hours on the Local, Postgres and Vercel Worlds. |
+| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | 23 hours | The longest hop of a wait's timer, an integer of at least 1 second. The Vercel World's queue limit, 23 hours or `VERCEL_QUEUE_MAX_DELAY_SECONDS`, caps it; the Local and Postgres Worlds have none. |
 | `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` | 2 seconds | How close to due a wait is for a redelivered orchestrator to arm its timer again whatever delivery owns it, when above 5 seconds. |
 
 ## Live event feed

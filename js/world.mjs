@@ -6,20 +6,16 @@
 // `WorldError`s.
 
 /**
- * The furthest ahead the Workflow SDK queues a timer on every World: 23
- * hours. A later wait is reached in hops of it.
- */
-export const MAX_QUEUE_DELAY_MS = 23 * 60 * 60 * 1000;
-
-/**
  * Describes a World for `DeliveryStart`: its `capabilities` as it declares
- * them, its methods by their dotted names, the furthest ahead its queue
- * takes a message, and the environment it writes in.
+ * them, its methods by their dotted names, and the environment it writes
+ * in. It declares no queue limit, as the Workflow SDK's Worlds declare
+ * none: a wait's timer hops at the SDK's 23 hours, or the host's
+ * `waitContinuationMaxDelay`.
  *
  * @param {any} world
  */
 export function describeWorld(world) {
-  const description = { methods: methods(world), maxQueueDelayMs: MAX_QUEUE_DELAY_MS };
+  const description = { methods: methods(world) };
   if (world?.capabilities != null) description.capabilities = world.capabilities;
   const environment = world?.getEnvironment?.();
   if (typeof environment === "string" && environment !== "") description.environment = environment;
@@ -32,8 +28,7 @@ export function describeWorld(world) {
  * `wait-continuation.ts`:
  *
  * - `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS`: the longest hop of a
- *   wait's timer, an integer of at least 1 second, which applies when it is
- *   below the World's `maxQueueDelayMs`.
+ *   wait's timer, an integer of at least 1 second, 23 hours unset.
  * - `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`: the near-elapsed
  *   threshold of waits, a nonnegative number of seconds.
  *

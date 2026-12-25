@@ -3017,7 +3017,7 @@
               "type": "null"
             }
           ],
-          "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit: a wait due later is reached in hops of it. Unset, a wait's\nmessage is queued for when the wait is due."
+          "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit, which caps the hops a wait's timer takes. Unset, the World's\nqueue takes a message due any time ahead."
         },
         "store": {
           "anyOf": [
@@ -4220,7 +4220,7 @@
           ],
           "format": "uint64",
           "minimum": 0,
-          "description": "The furthest ahead the queue accepts a message, in milliseconds;\nlater timers are reached in hops. `None` means no limit."
+          "description": "The furthest ahead the queue accepts a message, in milliseconds,\nwhich caps the hops of a wait's timer. `None` means no limit."
         },
         "manifest": {
           "type": "boolean",
@@ -5356,7 +5356,7 @@
               "type": "null"
             }
           ],
-          "description": "The longest hop of a wait's timer, as the Workflow SDK's\n`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's\ntimer hops at the smaller of it and the World's\n[`DeliveryStart::max_queue_delay_ms`]; unset, at the World's."
+          "description": "The longest hop of a wait's timer, as the Workflow SDK's\n`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours\nunset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's\n[`DeliveryStart::max_queue_delay_ms`] caps it.\n\n[`WAIT_CONTINUATION_MAX_DELAY_MS`]: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS"
         },
         "nearElapsedWaitThreshold": {
           "anyOf": [

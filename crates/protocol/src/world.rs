@@ -727,8 +727,8 @@ pub struct Features {
     /// with `events.create`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub create_batch: bool,
-    /// The furthest ahead the queue accepts a message, in milliseconds;
-    /// later timers are reached in hops. `None` means no limit.
+    /// The furthest ahead the queue accepts a message, in milliseconds,
+    /// which caps the hops of a wait's timer. `None` means no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay_ms: Option<u64>,
     /// `deployments.manifest`.
@@ -754,11 +754,10 @@ pub struct Features {
     pub events_feed: bool,
 }
 
-/// The furthest ahead the Workflow SDK queues a wait's timer on any World,
-/// its `WAIT_CONTINUATION_MAX_DELAY_SECONDS`: 23 hours, an hour under
-/// Vercel Queues' message retention. A World whose queue reaches further
-/// declares it as its [`Features::max_queue_delay_ms`] to hop as the SDK
-/// does.
+/// The longest hop of a wait's timer unless the host sets another, as the
+/// Workflow SDK's `WAIT_CONTINUATION_MAX_DELAY_SECONDS`: 23 hours, an hour
+/// under Vercel Queues' message retention. A World whose queue reaches less
+/// far declares its limit as its [`Features::max_queue_delay_ms`].
 pub const WAIT_CONTINUATION_MAX_DELAY_MS: u64 = 82_800_000;
 
 impl Features {

@@ -52,8 +52,8 @@ use workflow_native_core::protocol::event::Event;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::time::Timestamp;
 use workflow_native_core::protocol::world::{
-    Capabilities, Features, RunsGetEncryptionKeyInput, RunsGetInput,
-    WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    Capabilities, Features, RunsGetEncryptionKeyInput, RunsGetInput, WorldCall, WorldError,
+    WorldErrorCode, WorldResult,
 };
 
 use self::storage::Storage;
@@ -485,8 +485,6 @@ impl LocalWorld {
             analytics: self.inner.analytics,
             set_attributes: true,
             delete_data: true,
-            // Long waits hop as the Workflow SDK's do on every World.
-            max_queue_delay_ms: Some(WAIT_CONTINUATION_MAX_DELAY_MS),
             ..Features::default()
         }
     }

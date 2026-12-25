@@ -1389,8 +1389,8 @@ export type DeliveryStart = {
   methods?: string[];
   /**
    * The furthest ahead the World's queue takes a message, when it has a
-   * limit: a wait due later is reached in hops of it. Unset, a wait's
-   * message is queued for when the wait is due.
+   * limit, which caps the hops a wait's timer takes. Unset, the World's
+   * queue takes a message due any time ahead.
    */
   maxQueueDelayMs?: Millis | null;
   /**
@@ -1893,8 +1893,8 @@ export type Features = {
    */
   createBatch?: boolean;
   /**
-   * The furthest ahead the queue accepts a message, in milliseconds;
-   * later timers are reached in hops. `None` means no limit.
+   * The furthest ahead the queue accepts a message, in milliseconds,
+   * which caps the hops of a wait's timer. `None` means no limit.
    */
   maxQueueDelayMs?: number | null;
   /**
@@ -2558,9 +2558,11 @@ export type Limits = {
   rateWait?: Millis | null;
   /**
    * The longest hop of a wait's timer, as the Workflow SDK's
-   * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's
-   * timer hops at the smaller of it and the World's
-   * [`DeliveryStart::max_queue_delay_ms`]; unset, at the World's.
+   * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
+   * unset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's
+   * [`DeliveryStart::max_queue_delay_ms`] caps it.
+   *
+   * [`WAIT_CONTINUATION_MAX_DELAY_MS`]: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS
    */
   waitContinuationMaxDelay?: Millis | null;
   /**

@@ -1074,8 +1074,8 @@ type DeliveryStart struct {
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits"`
 	// The furthest ahead the World's queue takes a message, when it has a
-	// limit: a wait due later is reached in hops of it. Unset, a wait's
-	// message is queued for when the wait is due.
+	// limit, which caps the hops a wait's timer takes. Unset, the World's
+	// queue takes a message due any time ahead.
 	MaxQueueDelayMs *Millis `cbor:"maxQueueDelayMs,omitempty"`
 	// The World's methods, by their dotted names in the Workflow SDK's
 	// World (`events.createBatch`, `runs.getMany`), from which the core
@@ -1390,8 +1390,8 @@ type Features struct {
 	GetMany bool `cbor:"getMany,omitempty"`
 	// `deployments.manifest`.
 	Manifest bool `cbor:"manifest,omitempty"`
-	// The furthest ahead the queue accepts a message, in milliseconds;
-	// later timers are reached in hops. `None` means no limit.
+	// The furthest ahead the queue accepts a message, in milliseconds,
+	// which caps the hops of a wait's timer. `None` means no limit.
 	MaxQueueDelayMs *uint64 `cbor:"maxQueueDelayMs,omitempty"`
 	// Run IDs carry the region that created them.
 	RegionalRunIDs bool `cbor:"regionalRunIds,omitempty"`
@@ -1853,9 +1853,11 @@ type Limits struct {
 	// their writes.
 	RunAheadDepth *uint32 `cbor:"runAheadDepth,omitempty"`
 	// The longest hop of a wait's timer, as the Workflow SDK's
-	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's
-	// timer hops at the smaller of it and the World's
-	// DeliveryStart::max_queue_delay_ms; unset, at the World's.
+	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
+	// unset (WAIT_CONTINUATION_MAX_DELAY_MS). A World's
+	// DeliveryStart::max_queue_delay_ms caps it.
+	//
+	// WAIT_CONTINUATION_MAX_DELAY_MS: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS
 	WaitContinuationMaxDelay *Millis `cbor:"waitContinuationMaxDelay,omitempty"`
 }
 

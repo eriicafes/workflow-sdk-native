@@ -102,7 +102,7 @@ use workflow_native_core::protocol::queue::{
 };
 use workflow_native_core::protocol::rules::{RulesCall, RulesLimits};
 use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::{Active, WAIT_CONTINUATION_MAX_DELAY_MS};
+use workflow_native_core::protocol::world::Active;
 use workflow_native_core::protocol::world::{
     Capabilities, EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput,
     StreamsWriteMultiInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
@@ -735,8 +735,6 @@ impl PostgresWorld {
             set_attributes: true,
             delete_data: true,
             analytics: true,
-            // Long waits hop as the Workflow SDK's do on every World.
-            max_queue_delay_ms: Some(WAIT_CONTINUATION_MAX_DELAY_MS),
             ..Features::default()
         }
     }

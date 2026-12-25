@@ -1,6 +1,6 @@
 {
-  "name": "a wait on a World that declares no queue limit is armed with one timer, due with it",
-  "source": "spec/worker-protocol.md Waits: a World without a queue limit",
+  "name": "a wait's timer hops at the World's queue limit when the host raises its maximum above it",
+  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs; spec/worker-protocol.md Waits: a World's queue limit caps the hop",
   "kind": "delivery",
   "start": {
     "protocolVersion": 0,
@@ -28,14 +28,16 @@
       ]
     },
     "limits": {
-      "maxInlineSteps": 0
+      "maxInlineSteps": 0,
+      "waitContinuationMaxDelay": 172800000
     },
     "capabilities": {
       "inBandFence": true
     },
     "methods": [
       "events.createBatch"
-    ]
+    ],
+    "maxQueueDelayMs": 82800000
   },
   "script": [
     {
@@ -119,7 +121,7 @@
                     "data": [
                       {
                         "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_01JQ8Z5K3M0000000000000087",
+                        "eventId": "evnt_01JQ8Z5K3M00000000000000441",
                         "eventType": "run_created",
                         "data": {
                           "workflowName": "order",
@@ -130,7 +132,7 @@
                       },
                       {
                         "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                        "eventId": "evnt_01JQ8Z5K3M0000000000000088",
+                        "eventId": "evnt_01JQ8Z5K3M00000000000000442",
                         "eventType": "run_started",
                         "createdAt": 1742984105126,
                         "specVersion": 9
@@ -212,12 +214,14 @@
                   "runSpecVersion": 9,
                   "waitContinuation": {
                     "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                    "attempt": 0
+                    "attempt": 0,
+                    "resumeAtMs": 1743164115076,
+                    "hopAtMs": 1742998515076
                   }
                 },
                 "opts": {
-                  "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1743164115076:1743164115076",
-                  "delaySeconds": 180000,
+                  "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1743164115076:1742998515076",
+                  "delaySeconds": 14400,
                   "specVersion": 9
                 }
               }
@@ -291,7 +295,7 @@
                         "ok": {
                           "event": {
                             "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                            "eventId": "evnt_01JQ8Z5K3M0000000000000089",
+                            "eventId": "evnt_01JQ8Z5K3M00000000000000443",
                             "eventType": "wait_created",
                             "data": {
                               "resumeAt": 1743164115076,

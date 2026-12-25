@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { decode, encode, Instance } from "@workflow/native";
-import { callWorld, describeWorld, limits, MAX_QUEUE_DELAY_MS, methods } from "@workflow/native/world";
+import { callWorld, describeWorld, limits, methods } from "@workflow/native/world";
 import { CreateEventSchema, QueuePayloadSchema } from "@workflow/world";
 
 const vectorDir = new URL("../../spec/vectors/delivery/", import.meta.url);
@@ -51,7 +51,8 @@ test("a World is described by its declared capabilities and its methods", () => 
   const description = describeWorld(fullWorld);
   assert.equal(description.capabilities, fullWorld.capabilities);
   assert.equal(description.environment, "production");
-  assert.equal(description.maxQueueDelayMs, MAX_QUEUE_DELAY_MS);
+  // The SDK's Worlds declare no queue limit.
+  assert.equal(description.maxQueueDelayMs, undefined);
   for (const name of ["events.createBatch", "runs.getMany", "streams.get", "analytics.usage", "regionForRunId", "getManifest"]) {
     assert.ok(description.methods.includes(name), name);
   }
@@ -65,7 +66,7 @@ test("a World is described by its declared capabilities and its methods", () => 
     "analytics.runs.list",
     "analytics.usage.getRun",
   ]);
-  assert.deepEqual(describeWorld({}), { methods: [], maxQueueDelayMs: MAX_QUEUE_DELAY_MS });
+  assert.deepEqual(describeWorld({}), { methods: [] });
 });
 
 test("the wait limits are read from the environment as the SDK reads them", () => {

@@ -106,8 +106,8 @@ pub struct DeliveryStart {
     #[serde(default)]
     pub methods: Vec<String>,
     /// The furthest ahead the World's queue takes a message, when it has a
-    /// limit: a wait due later is reached in hops of it. Unset, a wait's
-    /// message is queued for when the wait is due.
+    /// limit, which caps the hops a wait's timer takes. Unset, the World's
+    /// queue takes a message due any time ahead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_queue_delay_ms: Option<Millis>,
     /// When the World is a Store World: how it is configured. The core then
@@ -202,9 +202,11 @@ pub struct Limits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_wait: Option<Millis>,
     /// The longest hop of a wait's timer, as the Workflow SDK's
-    /// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's
-    /// timer hops at the smaller of it and the World's
-    /// [`DeliveryStart::max_queue_delay_ms`]; unset, at the World's.
+    /// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
+    /// unset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's
+    /// [`DeliveryStart::max_queue_delay_ms`] caps it.
+    ///
+    /// [`WAIT_CONTINUATION_MAX_DELAY_MS`]: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_continuation_max_delay: Option<Millis>,
     /// How close to due an open wait is, at most, for a delivery that may

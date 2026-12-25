@@ -583,56 +583,32 @@ const completeRun = (v, eventCount, seqInBand) => {
   v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > continueWaitHop; ${GW} timers.go continueWaitHop`);
 }
 
-// The hop schedule follows what the World declares: the Workflow SDK's 23 h
-// on Local, Postgres and Vercel, and none on a World whose queue reaches any
-// time, such as AWS with Scheduler.
-{
+// A timer hops at the Workflow SDK's 23 h, or the host's
+// waitContinuationMaxDelay, on every World, capped by the limit a World
+// whose queue reaches less far declares.
+const hopVector = (name, title, start, resumeAt, max, source) => {
   const [w] = idsOf('wait');
-  const MAX = 23 * HOUR;
-  const resumeAt = NOW + 50 * HOUR;
-  const v = new Vector('orchestrator-wait-hops-sdk', "a wait further away than the SDK's 23 h is armed with its first hop on a World that declares it",
-    deliveryStart({ maxQueueDelayMs: MAX }));
+  const v = new Vector(name, title, deliveryStart(start));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
   v.command(sleep(resumeAt), waitScheduled(w));
   v.yield({ type: 'blocked' });
-  queued(v, v.effects(timer(w, resumeAt, { hopAt: resumeAt - 2 * MAX })));
+  const hops = Math.ceil((resumeAt - NOW) / max);
+  queued(v, v.effects(timer(w, resumeAt, { hopAt: resumeAt - (hops - 1) * max })));
   const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
   const [b] = v.effects(call.batch([created], 2, 2));
   v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
-  v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > waitTimerHopAtMs (WAIT_CONTINUATION_MAX_DELAY_SECONDS); ${GW} worlds/local, worlds/postgres, worlds/aws Features`);
-}
-{
-  const [w] = idsOf('wait');
-  const MAX = 60 * 1000;
-  const resumeAt = NOW + 150 * 1000;
-  const v = new Vector('orchestrator-wait-hops-tuned', "a wait's timer hops at a maximum the host tunes below the World's limit",
-    deliveryStart({ maxQueueDelayMs: 23 * HOUR, limits: { maxInlineSteps: 0, waitContinuationMaxDelay: MAX } }));
-  read(v, {}, [runCreated(), runStarted()]);
-  v.expect(activation());
-  v.command(sleep(resumeAt), waitScheduled(w));
-  v.yield({ type: 'blocked' });
-  queued(v, v.effects(timer(w, resumeAt, { hopAt: resumeAt - 2 * MAX })));
-  const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
-  const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
-  v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > waitTimerHopAtMs (WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS)`);
-}
-{
-  const [w] = idsOf('wait');
-  const resumeAt = NOW + 50 * HOUR;
-  const v = new Vector('orchestrator-wait-unlimited', 'a wait on a World that declares no queue limit is armed with one timer, due with it',
-    deliveryStart());
-  read(v, {}, [runCreated(), runStarted()]);
-  v.expect(activation());
-  v.command(sleep(resumeAt), waitScheduled(w));
-  v.yield({ type: 'blocked' });
-  queued(v, v.effects(timer(w, resumeAt)));
-  const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
-  const [b] = v.effects(call.batch([created], 2, 2));
-  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
-  v.done({ type: 'ack' }).write('spec/worker-protocol.md Waits: a World without a queue limit');
-}
+  v.done({ type: 'ack' }).write(source);
+};
+hopVector('orchestrator-wait-hops-sdk', "a wait further away than the SDK's 23 h is armed with its first hop on a World that declares no queue limit",
+  {}, NOW + 50 * HOUR, 23 * HOUR,
+  `${WAIT_SOURCE} > waitTimerHopAtMs (WAIT_CONTINUATION_MAX_DELAY_SECONDS); ${GW} worlds/local, worlds/postgres, worlds/aws Features`);
+hopVector('orchestrator-wait-hops-tuned', "a wait's timer hops at a maximum the host tunes below the World's limit",
+  { maxQueueDelayMs: 23 * HOUR, limits: { maxInlineSteps: 0, waitContinuationMaxDelay: 60 * 1000 } }, NOW + 150 * 1000, 60 * 1000,
+  `${WAIT_SOURCE} > waitTimerHopAtMs (WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS)`);
+hopVector('orchestrator-wait-hops-raised', "a wait's timer hops at a maximum the host raises above 23 h on a World that declares no queue limit",
+  { limits: { maxInlineSteps: 0, waitContinuationMaxDelay: 48 * HOUR } }, NOW + 100 * HOUR, 48 * HOUR,
+  `${WAIT_SOURCE} > waitTimerHopAtMs (WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS)`);
 
 // A message may complete waits before they are due.
 {
@@ -2785,3 +2761,8 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.reply(c, batchResult([event('step_completed', done2.data, NOW, s2), event('run_completed', end.data, NOW)]));
   v.done({ type: 'ack' }).write(RUN_AHEAD_SOURCE);
 }
+
+// A raised hop is capped by the limit a World declares.
+hopVector('orchestrator-wait-hops-capped', "a wait's timer hops at the World's queue limit when the host raises its maximum above it",
+  { maxQueueDelayMs: 23 * HOUR, limits: { maxInlineSteps: 0, waitContinuationMaxDelay: 48 * HOUR } }, NOW + 50 * HOUR, 23 * HOUR,
+  `${WAIT_SOURCE} > waitTimerHopAtMs; spec/worker-protocol.md Waits: a World's queue limit caps the hop`);

@@ -270,8 +270,8 @@ that implements `@workflow/world`'s `Storage`, passing the World's values
 through: the core reads the SDK's shapes as they are, ignoring fields the
 protocol doesn't define (`ownerId`, `projectId`, `environment` on hooks),
 and reads an event's `eventData` as its `data`. `describeWorld` gives the
-core the World's `capabilities` object, its methods and the SDK's 23-hour
-`maxQueueDelayMs`, and `limits` reads the SDK's wait hop variables from the
+core the World's `capabilities` object and its methods, and no
+`maxQueueDelayMs`, as the SDK's Worlds declare no queue limit, and `limits` reads the SDK's wait hop variables from the
 environment (see Waits in the worker protocol). The calls map as follows:
 
 - An event's `data` is the SDK's `eventData`, and its `occurredAt`,
