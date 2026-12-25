@@ -2226,9 +2226,19 @@ const creationData = (input) => {
   return data;
 };
 const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', message: 'run not found' } });
+// The first delivery of a run's first message writes its run_started
+// without reading the run or its log, with the run's key; the World
+// answers with the run, and reports the events after run_created.
+const slotId = (slot) => `evnt_${String(slot).padStart(26, '0')}`;
+const slotEvent = (slot, eventType, data, createdAt) => ({ runId: RUN_ID, eventId: slotId(slot), eventType, ...(data ? { data } : {}), createdAt, specVersion: 9 });
+const startFirst = (v, input, reported = []) => {
+  const [s, k] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const started = slotEvent(2 + reported.length, 'run_started', undefined, T0 + 50);
+  v.reply(s, ok({ event: { event: started, events: reported, run: run(), allocated: 1 } })).reply(k, ok({ encryptionKey: null }));
+};
 {
   const input = runInput({ attributes: { region: 'eu' } });
-  const v = new Vector('orchestrator-resilient-start', "a first message whose run_created never landed creates the run from its run_started, takes the run it answers with, then reads its log", deliveryStart({ message: { runInput: input } }));
+  const v = new Vector('orchestrator-resilient-start', "a redelivered first message whose run_created never landed creates the run from its run_started, takes the run it answers with, then reads its log", deliveryStart({ meta: { attempt: 2, deliveryCount: 2 }, message: { runInput: input } }));
   const [get] = v.effects(call.runsGet());
   v.reply(get, notFound());
   const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 0, 1));
@@ -2241,7 +2251,7 @@ const notFound = () => ({ err: { code: 'not_found', sentinel: 'run_not_found', m
 }
 {
   const input = runInput();
-  const v = new Vector('orchestrator-resilient-start-run-data', "a pending run's run_started carries the creation data of the run's first message", deliveryStart({ message: { runInput: input } }));
+  const v = new Vector('orchestrator-resilient-start-run-data', "a pending run's run_started carries the creation data of the run's first message, redelivered", deliveryStart({ meta: { attempt: 2, deliveryCount: 2 }, message: { runInput: input } }));
   read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1));
   v.reply(s, eventResult(runStarted()));
@@ -2283,12 +2293,49 @@ for (const [file, name, environment, creator] of [
 ]) {
   const input = runInput({ environment: creator });
   const v = new Vector(file, name, deliveryStart({ ...(environment ? { environment } : {}), message: { runInput: input } }));
-  read(v, { status: 'pending' }, [runCreated()], 1);
-  const [s] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1));
-  v.reply(s, eventResult(runStarted()));
+  startFirst(v, input);
   v.expect(activation());
   v.yield({ type: 'blocked' });
   v.done({ type: 'ack' }).write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
+}
+
+// The first delivery of a run's first message starts the run without
+// reading it, and replays from what the run_started's answer holds.
+{
+  const input = runInput();
+  const v = new Vector('orchestrator-first-start', "the first delivery of a run's first message writes run_started without reading the run or its log, and replays from the run the World answers with", deliveryStart({ message: { runInput: input } }));
+  startFirst(v, input);
+  v.expect(activation());
+  v.yield({ type: 'blocked' });
+  v.done({ type: 'ack' }).write(`${SPEC9} > startTurbo, turboRunCreatedEvent (the log holds run_created at the first slot, rebuilt from runInput), absorbWrite`);
+}
+{
+  const input = runInput();
+  const at = T0 + 20;
+  const attrs = slotEvent(2, 'attr_set', { changes: [{ key: 'region', value: 'eu' }], writer: { type: 'client' } }, at);
+  const v = new Vector('orchestrator-first-start-reported', "an event another writer appended before the first delivery's run_started, which its answer reports, is in the log the workflow replays", deliveryStart({ message: { runInput: input } }));
+  startFirst(v, input, [attrs]);
+  v.expect(activation());
+  completeRun(v, 3, 2);
+  v.write(`${SPEC9} > absorbWrite (the run_started's report joins the log)`);
+}
+for (const [file, name, answer] of [
+  ['orchestrator-first-start-started', "a first delivery whose run_started finds the run started reads the run and its log", { err: { code: 'conflict', sentinel: 'run_already_started', message: 'run already started' } }],
+  ['orchestrator-first-start-superseded', "a first delivery whose run_started another orchestrator's write fenced off reads the run and its log", { err: { code: 'conflict', sentinel: 'in_band_superseded', message: 'in-band position moved' } }],
+  ['orchestrator-first-start-partial', "a first delivery whose run_started reports only part of the log behind it reads the run and its log", ok({ event: { event: slotEvent(4, 'run_started', undefined, T0 + 50), events: [], hasMore: true, run: run(), allocated: 1 } })],
+]) {
+  const input = runInput();
+  const v = new Vector(file, name, deliveryStart({ message: { runInput: input } }));
+  const [s, k] = v.effects(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key());
+  v.reply(s, answer).reply(k, ok({ encryptionKey: null }));
+  // The key is read: the log is read alone.
+  const [get] = v.effects(call.runsGet());
+  v.reply(get, ok({ run: run() }));
+  const [list] = v.effects(call.list());
+  v.reply(list, ok({ events: eventsPage({ data: [slotEvent(1, 'run_created', { workflowName: WORKFLOW, input: b64('devl' + INPUT) }, T0), slotEvent(2, 'run_started', undefined, T0 + 50)], seqInBand: 2 }) }));
+  v.expect(activation());
+  v.yield({ type: 'blocked' });
+  v.done({ type: 'ack' }).write(`${SPEC9} > restartAfterStartConflict, fullLoad`);
 }
 
 // A step whose arguments failed to serialize is recorded as failed, as the

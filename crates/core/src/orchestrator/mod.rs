@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 pub(crate) mod attributes;
 pub use attributes::check_changes as check_attribute_changes;
 mod ahead;
+mod first;
 mod hooks;
 mod inline;
 pub(crate) mod locks;
@@ -241,6 +242,10 @@ enum State {
     /// Waiting for the `run_started` that creates a run whose `run_created`
     /// never landed.
     ResilientStart,
+    /// Waiting for the `run_started` of the first delivery of the run's
+    /// first message, written without reading the run, and for the run's
+    /// key.
+    FirstStart,
     /// Waiting for the next hop of a wait's timer to queue.
     Hop,
     /// Waiting for the timers of the chains of the waits `due`, which
@@ -451,7 +456,11 @@ impl OrchestratorDelivery {
         if let Some(action) = timers::continue_hop(&mut machine) {
             return Ok((machine, action));
         }
-        let action = machine.read_run();
+        let now = machine.start.now;
+        let action = match machine.start_first(now) {
+            Some(action) => action,
+            None => machine.read_run(),
+        };
         Ok((machine, action))
     }
 
@@ -599,6 +608,10 @@ impl OrchestratorDelivery {
             // with is the run read, and the delivery reads its key and log
             // as any delivery does; a World that answers without the run
             // has it read.
+            State::FirstStart => {
+                let started = results.next();
+                self.first_started(now, started, results.next())
+            }
             State::ResilientStart => match results.next() {
                 Some(Ok(WorldResult::Event(result))) if result.run.is_some() => {
                     let run = result.run.expect("the answer holds the run");

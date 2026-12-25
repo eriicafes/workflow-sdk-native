@@ -276,6 +276,24 @@ writer.
    second copy of it. The check is skipped when either environment is
    unknown, as the SDK's runtime skips it (`refuseCrossEnvironmentDelivery`).
 
+   The first delivery of the run's first message (`runInput`, attempt and
+   delivery count 1) starts the run without reading it, as the SDK's turbo
+   delivery does, unless `runInput` carries a start hook, the message a
+   hook payload, its spec version is before 9, the World lacks
+   `inBandFence`, or the World has deployment affinity and `runInput`'s
+   deployment is not the host's. Such a delivery finds the run pending with
+   only its `run_created`, so it writes the `run_started` of step 4 with
+   `runInput`'s creation data first, fenced at the in-band count right
+   after the run's creation (1) and `eventCount` 1, and reads the run's key
+   beside it. The World answers with the run and reports the events another
+   writer appended after `run_created`, and the delivery holds the log as
+   `run_created` at slot 1, rebuilt from `runInput` as the SDK's
+   `turboRunCreatedEvent` rebuilds it, then the report and its own event,
+   and goes on to step 5. An answer without the run, with an incomplete
+   report (`hasMore`), or whose event's slot leaves a gap, and a refusal
+   with `run_already_started` or `in_band_superseded`, have the delivery
+   read the run from step 1 with the key it read; a refusal because the
+   run ended ends with `Ack`.
 2. Read the whole log and the run's key, the first page and the key
    together. The first page's `snapshot.seqInBand` fences the
    orchestrator's writes. The read
