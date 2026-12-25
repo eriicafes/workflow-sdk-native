@@ -11,6 +11,8 @@
 //! A [`CallSession`] does the same for one [`core::CallSession`]: its
 //! output is the session's
 //! [`CallNext`](workflow_native_core::protocol::store::CallNext).
+//!
+//! A [`PureSession`] answers the core's pure calls.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -246,6 +248,56 @@ impl CallSession {
                 fail(&mut self.output, Status::Panic, "the core panicked")
             }
         }
+    }
+}
+
+/// The core's pure functions, called over bytes.
+pub struct PureSession {
+    format: Format,
+    output: Vec<u8>,
+}
+
+impl PureSession {
+    /// Returns a session for pure calls encoded in `format`.
+    pub fn new(format: Format) -> Self {
+        PureSession {
+            format,
+            output: Vec::new(),
+        }
+    }
+
+    /// Answers an encoded [`PureCall`] with its [`PureReply`].
+    ///
+    /// [`PureCall`]: workflow_native_protocol::pure::PureCall
+    /// [`PureReply`]: workflow_native_protocol::pure::PureReply
+    pub fn call(&mut self, input: &[u8]) -> Status {
+        let format = self.format;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let call = decode(format, input).map_err(|error| (Status::Decode, error))?;
+            let reply =
+                workflow_native_core::pure::call(call).map_err(|error| (Status::Misuse, error))?;
+            succeed(&mut self.output, format, &reply)
+        }));
+        match result {
+            Ok(Ok(())) => Status::Ok,
+            Ok(Err((status, message))) => fail(&mut self.output, status, &message),
+            Err(_) => fail(&mut self.output, Status::Panic, "the core panicked"),
+        }
+    }
+
+    /// Returns the output of the last call.
+    pub fn output(&self) -> &[u8] {
+        &self.output
+    }
+
+    /// Returns the reply or error of the last call, after its status byte.
+    pub fn reply(&self) -> &[u8] {
+        self.output.get(1..).unwrap_or_default()
+    }
+
+    /// Writes a misuse of the session, such as a null input, to the output.
+    pub fn misuse(&mut self, message: &str) {
+        fail(&mut self.output, Status::Misuse, message);
     }
 }
 

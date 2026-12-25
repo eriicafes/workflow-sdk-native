@@ -18,9 +18,7 @@ use workflow_native_core::protocol::world::{RunsGetInput, WorldError};
 use crate::argument_streams::Pipe;
 use crate::client::{Client, Run, world_failure};
 use crate::devalue::{Uint8Array, Value};
-use crate::stream::{
-    Marker, StreamWriter, open_writer, reduced, run_stream_name, step_scope, user_stream_name,
-};
+use crate::stream::{Marker, StreamWriter, open_writer, reduced, step_scope, user_stream_name};
 use crate::telemetry::{SpanValue, stream_span};
 use crate::worlds::World;
 use crate::{Error, executor};
@@ -173,7 +171,7 @@ pub fn reader<T>(
 ) -> Result<WorkflowReadableStream<T>, Error> {
     let step = step_scope("workflow::step::reader", "read streams")?;
     let run = &step.invocation.run;
-    let name = run_stream_name(&run.stream_prefix, &options.namespace);
+    let name = user_stream_name(&run.run_id, &options.namespace);
     Ok(WorkflowReadableStream::of_stream(
         step.world.clone(),
         run.run_id.clone(),

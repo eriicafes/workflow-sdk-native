@@ -270,6 +270,14 @@ impl RemoteWorld {
                 let output = self.rpc("locks.tick", to_wire(&input)).await?;
                 Ok(WorldResult::LockTick(read(output)?))
             }
+            WorldCall::StreamsClose(input) => {
+                self.rpc("streams.close", to_wire(&input)).await?;
+                Ok(WorldResult::Done)
+            }
+            WorldCall::HooksGetByToken(input) => {
+                let output = self.rpc("hooks.getByToken", to_wire(&input)).await?;
+                Ok(WorldResult::Hook(Box::new(read(fill_hook(output))?)))
+            }
         }
     }
 

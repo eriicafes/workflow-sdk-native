@@ -101,8 +101,9 @@ export function methods(world) {
  * Makes a World call against a World and answers it as the protocol's
  * `{ok: WorldResult}` or `{err: WorldError}`. Calls the World has no method
  * for answer `unimplemented`, except `queue.queueBatch`, which queues one
- * message at a time without `queueBatch`, as the SDK does, and
- * `runs.getEncryptionKey`, which answers no key without
+ * message at a time without `queueBatch`, as the SDK does,
+ * `streams.writeMulti`, which writes one chunk at a time without
+ * `writeMulti`, and `runs.getEncryptionKey`, which answers no key without
  * `getEncryptionKeyForRun`.
  *
  * @param {object} world The World: an object with the SDK's `runs`, `events` and `queue`.
@@ -189,6 +190,17 @@ async function answer(world, { method, input }) {
       const key = await world.getEncryptionKeyForRun(input.runId, context);
       return { encryptionKey: key ?? null };
     }
+    case "streams.writeMulti": {
+      const { runId, name, chunks } = input;
+      if (typeof world.streams.writeMulti === "function") await world.streams.writeMulti(runId, name, chunks);
+      else for (const chunk of chunks) await world.streams.write(runId, name, chunk);
+      return "done";
+    }
+    case "streams.close":
+      await world.streams.close(input.runId, input.name);
+      return "done";
+    case "hooks.getByToken":
+      return { hook: await world.hooks.getByToken(input.token, { resolveData: input.resolveData ?? "all" }) };
     case "locks.tick": {
       // Only a World that runs lock ticks has `locks`.
       if (typeof world.locks?.tick !== "function") throw unimplemented("locks.tick is not implemented");

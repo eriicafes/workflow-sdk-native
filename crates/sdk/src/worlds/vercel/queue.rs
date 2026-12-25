@@ -80,7 +80,7 @@ pub fn topic(queue_name: &str) -> String {
 /// The run spec version a message carries: its `runInput`'s, else its
 /// `runContext`'s, else its `runSpecVersion`.
 pub fn spec_version(message: &WorkflowInvokePayload) -> Option<u32> {
-    crate::worlds::serial::run_spec_version(message)
+    workflow_native_core::pure::run_spec_version(message)
 }
 
 /// Whether a message belongs to a run with one orchestrator at a time.
@@ -106,15 +106,7 @@ pub fn concurrency_key(queue_name: &str, payload: &QueuePayload) -> Option<Strin
     if !is_flow_queue(queue_name) {
         return None;
     }
-    match payload {
-        QueuePayload::LockTick(tick) => Some(format!("lock-tick:{}", tick.id)),
-        QueuePayload::Invoke(message)
-            if is_single_orchestrator(message) && is_orchestrator(message) =>
-        {
-            Some(message.run_id.as_str().to_owned())
-        }
-        _ => None,
-    }
+    workflow_native_core::pure::route(payload, None).concurrency_key
 }
 
 /// The message that continues a single-orchestrator run's orchestrator

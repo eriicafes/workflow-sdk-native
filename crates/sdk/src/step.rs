@@ -135,17 +135,6 @@ pub(crate) async fn run(
     for pending in pending {
         let _ = pending.await;
     }
-    // A step that returns an `AbortError` fails for good, as the Workflow
-    // SDK's `promoteAbortErrorToFatal` makes it a `FatalError`.
-    if let StepReturn::Err(error) = &returned
-        && error.name() == "AbortError"
-    {
-        let mut fatal = Error::named("FatalError", format!("Aborted: {}", error.message()));
-        if let Some(cause) = error.cause() {
-            fatal = fatal.with_cause(cause.clone());
-        }
-        returned = StepReturn::Err(fatal.into_fatal());
-    }
     // A completed step's chunks are stored before its result is recorded.
     let writers = std::mem::take(
         &mut *scope
@@ -162,13 +151,16 @@ pub(crate) async fn run(
         StepReturn::Ok(output) => StepOutcome::Completed {
             output: encoded(output),
         },
+        // A step that returns an `AbortError` fails for good: the core
+        // records it as the Workflow SDK's `promoteAbortErrorToFatal` does.
         StepReturn::Err(error) => StepOutcome::Failed {
             error: encoded(error.to_devalue()),
-            message: error.to_string(),
+            message: error.message().to_owned(),
             fatal: error.is_fatal(),
-            retry_after: error
-                .retry_after()
-                .map(|delay| crate::error::timestamp(crate::clock::system_now() + delay)),
+            retry_after_ms: error.retry_after().map(|delay| {
+                workflow_native_core::protocol::time::Millis(delay.as_millis() as u64)
+            }),
+            aborted: error.name() == "AbortError",
         },
     }
 }

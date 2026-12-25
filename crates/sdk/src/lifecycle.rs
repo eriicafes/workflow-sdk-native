@@ -6,10 +6,9 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 
 use futures_util::FutureExt;
-use workflow_native_core::protocol::event::{Event, EventKind};
 use workflow_native_core::protocol::ids::RunId;
-use workflow_native_core::protocol::queue::queue_workflow_name;
-use workflow_native_core::protocol::world::{RunsGetInput, WorldResult};
+use workflow_native_core::protocol::status::Status;
+use workflow_native_core::protocol::worker::RunEnded;
 
 use crate::client::{Client, Run, RunOutcome};
 use crate::devalue::Value;
@@ -143,64 +142,9 @@ pub fn register_lifecycle_hooks(
     Ok(LifecycleRegistration { id })
 }
 
-/// A `run_completed` or `run_failed` a delivery wrote.
-#[derive(Debug)]
-pub(crate) struct RunEnd {
-    run_id: RunId,
-    /// The run's workflow, when the World's answer named it.
-    workflow_name: Option<String>,
-    /// The run_failed's error code, or `None` for a run that completed.
-    failed: Option<String>,
-}
-
-/// Appends to `ends` the run ends a delivery's `events.create` or
-/// `events.createBatch` wrote, as `result` reports them. A write that
-/// converged on an end the log already held wrote none.
-pub(crate) fn observe(ends: &mut Vec<RunEnd>, result: &WorldResult) {
-    let mut add = |event: &Event, allocated: Option<u64>, name: Option<&str>| {
-        if allocated == Some(0) {
-            return;
-        }
-        let failed = match &event.kind {
-            EventKind::RunCompleted(_) => None,
-            EventKind::RunFailed(data) => Some(data.error_code.clone()),
-            _ => return,
-        };
-        ends.push(RunEnd {
-            run_id: event.run_id.clone(),
-            workflow_name: name.map(str::to_owned),
-            failed,
-        });
-    };
-    match result {
-        WorldResult::Event(result) => {
-            if let Some(event) = &result.event {
-                add(
-                    event,
-                    result.allocated,
-                    result.run.as_ref().map(|run| run.workflow_name.as_str()),
-                );
-            }
-        }
-        WorldResult::EventBatch(batch) => {
-            for result in batch.results.iter().flatten() {
-                if let Some(event) = &result.event {
-                    add(
-                        event,
-                        result.allocated,
-                        result.run.as_ref().map(|run| run.workflow_name.as_str()),
-                    );
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Calls the registered hooks of each run end on a task of its own, naming
-/// each run's workflow from the queue the delivery came from, the World's
-/// answer, or the run.
-pub(crate) fn dispatch(world: &Arc<dyn World>, queue_name: &str, ends: Vec<RunEnd>) {
+/// Calls the registered hooks of each run end a delivery wrote, as the core
+/// reports them, on a task of its own.
+pub(crate) fn dispatch(world: &Arc<dyn World>, ends: Vec<RunEnded>) {
     if ends.is_empty() {
         return;
     }
@@ -213,76 +157,50 @@ pub(crate) fn dispatch(world: &Arc<dyn World>, queue_name: &str, ends: Vec<RunEn
         return;
     }
     let world = world.clone();
-    let queued = queue_workflow_name(queue_name).map(str::to_owned);
     tokio::spawn(async move {
         for end in ends {
-            report(&world, queued.as_deref(), &hooks, end).await;
+            report(&world, &hooks, end).await;
         }
     });
 }
 
-async fn report(
-    world: &Arc<dyn World>,
-    queued: Option<&str>,
-    hooks: &[WorkflowLifecycleHooks],
-    end: RunEnd,
-) {
-    let wanted = hooks.iter().any(|hooks| match end.failed {
-        None => hooks.on_run_completed.is_some(),
-        Some(_) => hooks.on_run_failed.is_some(),
+async fn report(world: &Arc<dyn World>, hooks: &[WorkflowLifecycleHooks], end: RunEnded) {
+    let failed = end.status == Status::Failed;
+    let wanted = hooks.iter().any(|hooks| match failed {
+        false => hooks.on_run_completed.is_some(),
+        true => hooks.on_run_failed.is_some(),
     });
     if !wanted {
         return;
     }
-    let workflow_name = match queued.map(str::to_owned).or(end.workflow_name.clone()) {
-        Some(name) => name,
-        None => {
-            let input = RunsGetInput {
-                run_id: end.run_id.clone(),
-            };
-            match world.runs().get(input).await {
-                Ok(run) => run.workflow_name,
-                Err(error) => {
-                    tracing::error!(
-                        run_id = %end.run_id,
-                        error = %error.message,
-                        "workflow: read the run to report its end"
-                    );
-                    return;
-                }
-            }
-        }
-    };
+    let workflow_name = end.workflow_name;
     let run = Client::from_arc(world.clone()).get_run::<Value>(end.run_id.0.clone());
-    match end.failed {
-        None => {
-            let params = RunCompletedHookParams { workflow_name, run };
-            for handler in hooks
-                .iter()
-                .filter_map(|hooks| hooks.on_run_completed.as_ref())
-            {
-                call(&end.run_id, "onRunCompleted", || handler(params.clone())).await;
-            }
+    if !failed {
+        let params = RunCompletedHookParams { workflow_name, run };
+        for handler in hooks
+            .iter()
+            .filter_map(|hooks| hooks.on_run_completed.as_ref())
+        {
+            call(&end.run_id, "onRunCompleted", || handler(params.clone())).await;
         }
-        Some(error_code) => {
-            let error = match run.outcome().await {
-                Ok(RunOutcome::Failed(error)) => error,
-                Ok(RunOutcome::Completed(_)) => Error::new("the run's error could not be read"),
-                Err(error) => Error::new(format!("the run's error could not be read: {error}")),
-            };
-            let params = RunFailedHookParams {
-                workflow_name,
-                run,
-                error,
-                error_code,
-            };
-            for handler in hooks
-                .iter()
-                .filter_map(|hooks| hooks.on_run_failed.as_ref())
-            {
-                call(&end.run_id, "onRunFailed", || handler(params.clone())).await;
-            }
-        }
+        return;
+    }
+    let error = match run.outcome().await {
+        Ok(RunOutcome::Failed(error)) => error,
+        Ok(RunOutcome::Completed(_)) => Error::new("the run's error could not be read"),
+        Err(error) => Error::new(format!("the run's error could not be read: {error}")),
+    };
+    let params = RunFailedHookParams {
+        workflow_name,
+        run,
+        error,
+        error_code: end.error_code,
+    };
+    for handler in hooks
+        .iter()
+        .filter_map(|hooks| hooks.on_run_failed.as_ref())
+    {
+        call(&end.run_id, "onRunFailed", || handler(params.clone())).await;
     }
 }
 

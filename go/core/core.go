@@ -156,7 +156,10 @@ type Instance struct {
 	fns    struct {
 		version, new, start, feed, command, stepCommand, free, alloc, dealloc api.Function
 		callNew, callStart, callSend, callFree                                api.Function
+		pureNew, pureCall                                                     api.Function
 	}
+	// pure is the instance's pure session, made on its first pure call.
+	pure uint32
 	// input is a buffer in the module's memory that inputs are written to,
 	// grown as needed.
 	input    uint32
@@ -183,6 +186,8 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 		"wfn_call_start":            &instance.fns.callStart,
 		"wfn_call_send":             &instance.fns.callSend,
 		"wfn_call_free":             &instance.fns.callFree,
+		"wfn_pure_new":              &instance.fns.pureNew,
+		"wfn_pure_call":             &instance.fns.pureCall,
 		"wfn_alloc":                 &instance.fns.alloc,
 		"wfn_free":                  &instance.fns.dealloc,
 	} {
@@ -239,6 +244,21 @@ func (i *Instance) StartCall(ctx context.Context, start []byte) (*CallSession, [
 		return nil, nil, err
 	}
 	return session, next, nil
+}
+
+// Pure answers an encoded PureCall, one of the core's pure functions, with
+// its encoded PureReply.
+func (i *Instance) Pure(ctx context.Context, call []byte) ([]byte, error) {
+	if i.pure == 0 {
+		i.stack[0] = 0
+		if err := i.fns.pureNew.CallWithStack(ctx, i.stack); err != nil {
+			return nil, err
+		}
+		if i.pure = uint32(i.stack[0]); i.pure == 0 {
+			return nil, errors.New("the core refused the session's format")
+		}
+	}
+	return i.call(ctx, i.pure, i.fns.pureCall, call)
 }
 
 // MemorySize returns the size of the instance's memory in bytes. The

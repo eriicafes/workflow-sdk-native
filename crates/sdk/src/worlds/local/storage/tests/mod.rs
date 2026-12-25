@@ -604,7 +604,7 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
             panic!("the session asked for nothing");
         };
         let answer = match action {
-            Action::WorldCall { id, call } => {
+            Action::WorldCall { id, call, .. } => {
                 let result = match call {
                     WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput { .. }) => {
                         Ok(WorldResult::EncryptionKey(None))

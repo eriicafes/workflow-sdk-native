@@ -40,38 +40,31 @@ pub fn random() -> f64 {
 /// Returns random bytes: in workflow code, drawn from the run's seed as the
 /// Workflow SDK's `crypto.getRandomValues` draws them.
 pub fn random_bytes(len: usize) -> Vec<u8> {
-    if executor::in_workflow() {
-        return random_values(len)
-            .into_iter()
-            .map(|value| (value * 256.0).floor() as u8)
-            .collect();
-    }
-    let mut bytes = vec![0; len];
-    getrandom::fill(&mut bytes).expect("the system has no randomness");
-    bytes
+    let drawn =
+        with_replay(
+            |replay| match replay.command(Command::RandomBytes { count: len as u32 }) {
+                Some(CommandReply::Bytes { bytes }) => bytes.as_bytes().to_vec(),
+                _ => vec![0; len],
+            },
+        );
+    drawn.unwrap_or_else(|| {
+        let mut bytes = vec![0; len];
+        getrandom::fill(&mut bytes).expect("the system has no randomness");
+        bytes
+    })
 }
 
 /// Returns a random version 4 UUID: in workflow code, drawn from the run's
 /// seed as the Workflow SDK's `crypto.randomUUID` draws it.
 pub fn uuid() -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut values = random_values(31).into_iter();
-    let mut out = String::with_capacity(36);
-    for position in 0..36 {
-        match position {
-            8 | 13 | 18 | 23 => out.push('-'),
-            14 => out.push('4'),
-            19 => {
-                let value = values.next().unwrap_or_default();
-                out.push(HEX[8 + (value * 4.0).floor() as usize] as char);
-            }
-            _ => {
-                let value = values.next().unwrap_or_default();
-                out.push(HEX[(value * 16.0).floor() as usize] as char);
-            }
-        }
-    }
-    out
+    let drawn = with_replay(|replay| match replay.command(Command::Uuid) {
+        Some(CommandReply::Uuid { uuid }) => uuid,
+        _ => String::new(),
+    });
+    drawn.unwrap_or_else(|| {
+        let mut values = random_values(31).into_iter();
+        workflow_native_core::seed::uuid(|| values.next().unwrap_or_default())
+    })
 }
 
 /// Waits for a duration: in workflow code, a durable timer, which survives

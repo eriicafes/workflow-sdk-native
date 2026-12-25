@@ -108,12 +108,19 @@ class Vector {
     this.watching = false;
     this.wake = undefined;
     this.knownSlot = 0;
+    this.sent = new Map();
+    this.runEnded = [];
   }
-  // World calls in the current turn.
+  // World calls in the current turn. A near-due timer, keyed by the second
+  // it was sent, is made once per process, as the SDK's
+  // sendNearDueTimerOnce sends it: the core names its key as `once`.
   calls(...calls) {
     return calls.map((call) => {
       const id = ++this.id;
-      this.turn.actions.push({ type: 'worldCall', id, call });
+      const key = call.method === 'queue.queue' ? call.input.opts?.idempotencyKey : undefined;
+      const once = typeof key === 'string' && /^wait:.*:s\d+$/.test(key) ? { once: key } : {};
+      this.turn.actions.push({ type: 'worldCall', id, call, ...once });
+      this.sent.set(id, call);
       return id;
     });
   }
@@ -130,7 +137,25 @@ class Vector {
     this.know(answer);
     return this;
   }
-  answer(id, result) { return this.feed({ type: 'worldResult', id, result }); }
+  answer(id, result) { this.ended(this.sent.get(id), result); return this.feed({ type: 'worldResult', id, result }); }
+  // The run ends a write the World took records, which the delivery's end
+  // reports for the host's lifecycle hooks.
+  ended(call, result) {
+    const end = (e) => {
+      const type = e.eventType;
+      if (type !== 'run_completed' && type !== 'run_failed') return;
+      const failed = type === 'run_failed';
+      this.runEnded.push({
+        runId: call.input.runId, workflowName: WORKFLOW, status: failed ? 'failed' : 'completed',
+        ...(failed && e.data?.error ? { error: e.data.error } : {}),
+        ...(failed && e.data?.errorCode ? { errorCode: e.data.errorCode } : {}),
+      });
+    };
+    if (call?.method === 'events.create' && result.ok?.event?.event) end(call.input.event);
+    if (call?.method === 'events.createBatch' && result.ok?.eventBatch) {
+      call.input.events.forEach((e, i) => { if (result.ok.eventBatch.results?.[i]?.ok) end(e); });
+    }
+  }
   replay(jobs) { this.turn.actions.push({ type: 'replay', jobs }); return this; }
   replayed(result) { return this.feed({ type: 'replayed', result }); }
   command(command, reply) { this.script.push({ command, reply }); return this; }
@@ -158,8 +183,12 @@ class Vector {
     return this;
   }
   // The World pushes another writer's events at `now`.
-  pushed(now, events) { this.now = now; return this.feed({ type: 'events', events }); }
-  done(outcome, fields = {}) { this.turn.actions.push({ type: 'done', outcome, ...fields }); return this; }
+  pushed(now, events) { this.now = now; return this.feed({ type: 'events', eventIds: events.map((e) => e.eventId) }); }
+  done(outcome, fields = {}) {
+    const runEnded = this.runEnded.length > 0 ? { runEnded: this.runEnded } : {};
+    this.turn.actions.push({ type: 'done', outcome, ...fields, ...runEnded });
+    return this;
+  }
   watch() {
     if (this.watching) return;
     this.watching = true;
@@ -494,12 +523,26 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const first = g.random(3);
   const step = g.stepId();
   const after = g.random(2);
-  const v = new Vector('orchestrator-random', "random values and step IDs are drawn from the run's seed in order", deliveryStart());
+  // crypto.getRandomValues and crypto.randomUUID, as the SDK's sandbox
+  // makes them from Math.random.
+  const bytes = g.random(4).map((r) => Math.floor(r * 256));
+  const hex = '0123456789abcdef';
+  const uuidDraws = g.random(31);
+  let drawn = 0;
+  const uuid = Array.from({ length: 36 }, (_, i) => {
+    if ([8, 13, 18, 23].includes(i)) return '-';
+    if (i === 14) return '4';
+    const r = uuidDraws[drawn++];
+    return i === 19 ? hex[8 + Math.floor(r * 4)] : hex[Math.floor(r * 16)];
+  }).join('');
+  const v = new Vector('orchestrator-random', "random values, bytes, UUIDs and step IDs are drawn from the run's seed in order", deliveryStart());
   read(v, {}, [runCreated(), runStarted()]);
   v.replay(activation());
   v.command({ type: 'random', count: 3 }, { type: 'random', values: first });
   v.command(schedule(), scheduled(step));
   v.command({ type: 'random', count: 2 }, { type: 'random', values: after });
+  v.command({ type: 'randomBytes', count: 4 }, { type: 'bytes', bytes: Buffer.from(bytes).toString('base64') });
+  v.command({ type: 'uuid' }, { type: 'uuid', uuid });
   v.replayed({ type: 'completed', output: val('[1]') });
   const created = newEvent('step_created', { stepName: STEP, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT) }, step);
   const [b] = v.calls(call.batch([created], 2, 2));
@@ -1886,38 +1929,91 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
 }
 
 // A run another workflow started tells its parent it ended, through the
-// parent's child-run completion hook.
+// parent's child-run completion hook: the core reads the hook by its token,
+// records the payload on the parent's run (sealed to the run's public key,
+// or encrypted with its key) and queues the parent's wake. A hook gone ends
+// the notice, a conflict is tried again after 250 ms, 1 s, 3 s and 6 s, and
+// a failure never fails the delivery: the host logs it.
 {
   const devalue = await import(`${SDK}/devalue/src/index.js`);
   const { childRunCompletionToken, CHILD_RUN_COMPLETION_CONTEXT_KEY } = await import(`${SDK}/@workflow/core/dist/runtime/child-run-completion.js`);
   const PARENT = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9PARNT';
-  const notice = (status) => ({ parentRunId: PARENT, token: childRunCompletionToken(PARENT), payload: val(devalue.stringify({ runId: RUN_ID, status })) });
-  const SOURCE = 'runtime/after-terminal-write.js > afterRunCompleted, afterRunFailed; runtime/child-run-completion-notify.js > notifyParentOfRunCompletion';
-  {
-    const v = new Vector('orchestrator-child-run-completes', 'a run another workflow started tells its parent it completed', deliveryStart());
+  const PARENT_WORKFLOW = 'checkout';
+  const HOOK = 'hook_01JQ8Z5K3M4N5P6Q7R8S9PARNT';
+  const TOKEN = childRunCompletionToken(PARENT);
+  const SOURCE = 'runtime/after-terminal-write.js > afterRunCompleted, afterRunFailed; runtime/child-run-completion-notify.js > notifyParentOfRunCompletion; runtime/resume-hook.js > resumeHook';
+  const hook = { runId: PARENT, hookId: HOOK, token: TOKEN, resumeContext: { deploymentId: 'dpl_1', workflowName: PARENT_WORKFLOW, runSpecVersion: 9 }, isSystem: true, specVersion: 9, createdAt: T0 };
+  const getHook = { method: 'hooks.getByToken', input: { token: TOKEN, resolveData: 'none' } };
+  const getKey = { method: 'runs.getEncryptionKey', input: { runId: PARENT, deploymentId: 'dpl_1' } };
+  // The payload of an unencrypted run of spec 9, under 1 KiB: not compressed.
+  const received = (status) => ({ method: 'events.create', input: { runId: PARENT, event: { eventType: 'hook_received', data: { payload: b64('devl' + devalue.stringify({ runId: RUN_ID, status })), workflowName: PARENT_WORKFLOW, token: TOKEN }, correlationId: HOOK, specVersion: 9 }, options: {} } });
+  const wakeParent = queueCall({ runId: PARENT, runSpecVersion: 9 }, { specVersion: 9 }, `__wkf_workflow_${PARENT_WORKFLOW}`);
+  const notify = (v, status) => {
+    const [g] = v.calls(getHook);
+    v.answer(g, ok({ hook }));
+    const [k] = v.calls(getKey);
+    v.answer(k, ok({ encryptionKey: null }));
+    const [c] = v.calls(received(status));
+    v.answer(c, eventResult({ runId: PARENT, eventId: 'evnt_00000000000000000000000004', eventType: 'hook_received', correlationId: HOOK, createdAt: NOW, specVersion: 9 }));
+    const [q] = v.calls(wakeParent);
+    v.answer(q, ok({ queued: {} }));
+  };
+  const ending = (v, status) => {
     read(v, { executionContext: { [CHILD_RUN_COMPLETION_CONTEXT_KEY]: PARENT } }, [runCreated(), runStarted()]);
     v.replay(activation());
+  };
+  {
+    const v = new Vector('orchestrator-child-run-completes', 'a run another workflow started tells its parent it completed', deliveryStart());
+    ending(v);
     v.replayed({ type: 'completed', output: val('[1]') });
     const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [c] = v.calls(call.create(end, 2, 2));
     v.answer(c, eventResult(event('run_completed', end.data, NOW)));
-    v.done({ type: 'ack' }, { notifyParent: notice('completed') }).write(SOURCE);
+    notify(v, 'completed');
+    v.done({ type: 'ack' }).write(SOURCE);
   }
   {
     const v = new Vector('orchestrator-child-run-fails', 'a run another workflow started tells its parent it failed', deliveryStart());
-    read(v, { executionContext: { [CHILD_RUN_COMPLETION_CONTEXT_KEY]: PARENT } }, [runCreated(), runStarted()]);
-    v.replay(activation());
+    ending(v);
     const thrown = await stepErrorText(new Error('order failed'));
     v.replayed({ type: 'failed', error: val(thrown) });
     const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' });
     const [c] = v.calls(call.create(end, 2, 2));
     v.answer(c, eventResult(event('run_failed', end.data, NOW)));
-    v.done({ type: 'ack' }, { notifyParent: notice('failed') }).write(SOURCE);
+    notify(v, 'failed');
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('orchestrator-child-run-notice-retried', "a conflict on the parent's hook is tried again after 250 ms, and a hook gone ends the notice", deliveryStart());
+    ending(v);
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
+    const [c] = v.calls(call.create(end, 2, 2));
+    v.answer(c, eventResult(event('run_completed', end.data, NOW)));
+    const [g] = v.calls(getHook);
+    v.answer(g, err('entity_conflict', 'the hook is being written'));
+    const retry = { id: ++v.id, at: NOW + 250 };
+    v.turn.actions.push({ type: 'timer', ...retry });
+    v.now = NOW + 250;
+    v.feed({ type: 'fired', id: retry.id });
+    const [again] = v.calls(getHook);
+    v.answer(again, { err: { code: 'not_found', sentinel: 'hook_not_found', message: 'Hook not found' } });
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('orchestrator-child-run-notice-fails', "a parent's hook that cannot be resumed is logged, and the delivery still succeeds", deliveryStart());
+    ending(v);
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') });
+    const [c] = v.calls(call.create(end, 2, 2));
+    v.answer(c, eventResult(event('run_completed', end.data, NOW)));
+    const [g] = v.calls(getHook);
+    v.answer(g, { err: { code: 'invalid_argument', message: 'bad token' } });
+    v.done({ type: 'ack' }, { errors: [`Failed to resume the parent workflow's child-run completion hook (parent run ${PARENT}): hooks.getByToken failed: bad token`] }).write(SOURCE);
   }
   {
     const v = new Vector('orchestrator-child-run-ended-first', 'a run whose end another writer recorded leaves its parent to that writer', deliveryStart());
-    read(v, { executionContext: { [CHILD_RUN_COMPLETION_CONTEXT_KEY]: PARENT } }, [runCreated(), runStarted()]);
-    v.replay(activation());
+    ending(v);
     v.replayed({ type: 'completed', output: val('[1]') });
     const end = newEvent('run_completed', { output: b64('devl[1]') });
     const [c] = v.calls(call.create(end, 2, 2));
@@ -2412,7 +2508,7 @@ const crossEnvironment = (creator, current) =>
 {
   const v = new Vector('orchestrator-environment-mismatch', "a run's first message created in another environment is acknowledged without a write",
     deliveryStart({ environment: 'preview', message: { runInput: runInput({ environment: 'production' }) } }));
-  v.done({ type: 'ack' }, { refusal: crossEnvironment('production', 'preview') });
+  v.done({ type: 'ack' }, { errors: [crossEnvironment('production', 'preview')] });
   v.write(`@workflow/core 5.13.0 runtime.js refuseCrossEnvironmentDelivery`);
 }
 for (const [file, name, environment, creator] of [
@@ -2845,3 +2941,41 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
 hopVector('orchestrator-wait-hops-capped', "a wait's timer hops at the World's queue limit when the host raises its maximum above it",
   { maxQueueDelayMs: 23 * HOUR, limits: { maxInlineSteps: 0, waitContinuationMaxDelay: 48 * HOUR } }, NOW + 50 * HOUR, 23 * HOUR,
   `${WAIT_SOURCE} > waitTimerHopAtMs; spec/worker-protocol.md Waits: a World's queue limit caps the hop`);
+
+// A health check is answered by the core: it writes the answer to the
+// check's stream, with the public key of the run the prober is about to
+// create, then closes the stream. Its fields are the SDK's, but for
+// `workflowCoreVersion` and `nodeVersion`, which name the SDK's package and
+// runtime.
+{
+  const { deriveRunKeyPair, bytesToBase64 } = await import(`${SDK}/@workflow/core/dist/sealed-box.js`);
+  const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage';
+  const CHECK = 'hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
+  const check = (probe) => {
+    const start = deliveryStart();
+    return { ...start, message: { __healthCheck: true, correlationId: CHECK, ...(probe ? { probeRunId: RUN_ID } : {}) }, meta: meta({ queueName: '__wkf_workflow_health_check' }) };
+  };
+  const stream = { runId: `wrun_hc_${CHECK}`, name: `__health_check__${CHECK}` };
+  const answerOf = (publicKey) => JSON.stringify({
+    healthy: true, correlationId: CHECK, specVersion: 9, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
+    ...(publicKey ? { encryptionPublicKey: publicKey } : {}), capabilities: { inBandFence: true }, timestamp: NOW,
+  });
+  {
+    const v = new Vector('health-check-probe', "a health check publishes the probed run's public key", check(true));
+    const key = Buffer.alloc(32, 9);
+    const publicKey = bytesToBase64((await deriveRunKeyPair(new Uint8Array(key))).publicKey);
+    const [k] = v.calls({ method: 'runs.getEncryptionKey', input: { runId: RUN_ID, deploymentId: '' } });
+    v.answer(k, ok({ encryptionKey: b64(key) }));
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(publicKey))] } });
+    v.answer(w, ok('done'));
+    const [c] = v.calls({ method: 'streams.close', input: stream });
+    v.answer(c, ok('done'));
+    v.done({ type: 'ack' }).write(SOURCE);
+  }
+  {
+    const v = new Vector('health-check-write-fails', 'a health check whose answer cannot be written is retried', check(false));
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf())] } });
+    v.answer(w, { err: { code: 'internal', message: 'down' } });
+    v.done({ type: 'retry', message: 'streams.writeMulti failed: down' }).write(SOURCE);
+  }
+}

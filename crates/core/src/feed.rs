@@ -61,7 +61,7 @@ struct LiveFeed {
     live: bool,
     next_slot: u64,
     cursor: Option<String>,
-    pending: BTreeMap<u64, Event>,
+    pending: BTreeMap<u64, EventId>,
     /// The interval of the next poll.
     current: i64,
     /// The poll's timer, while one is armed.
@@ -242,7 +242,14 @@ impl LogWatch {
             feed.current = self.poll_interval;
             return self.arm(now, new_id);
         };
-        let offered = self.offer(page.data);
+        let run_id = self.run_id.clone();
+        let ids = page
+            .data
+            .into_iter()
+            .filter(|event| event.run_id == run_id)
+            .map(|event| event.event_id)
+            .collect();
+        let offered = self.offer(ids);
         let feed = self.feed.as_mut().expect("a poll's feed");
         let poll = feed.poll.as_mut().expect("a poll in flight");
         // An event only the poll passed on is one the push missed.
@@ -275,13 +282,13 @@ impl LogWatch {
     pub(crate) fn pushed(
         &mut self,
         now: Timestamp,
-        events: Vec<Event>,
+        event_ids: Vec<EventId>,
         new_id: &mut dyn FnMut() -> ActionId,
     ) -> Vec<Action> {
         if self.feed.is_none() {
             return Vec::new();
         }
-        self.offer(events);
+        self.offer(event_ids);
         // A pushed event above a gap: the push skipped a slot.
         if self
             .feed
@@ -349,29 +356,29 @@ impl LogWatch {
     /// Takes events in and passes on what continues the slot sequence,
     /// returning how many it passed on. An event it passes on that the
     /// delivery does not know is another writer's.
-    fn offer(&mut self, events: Vec<Event>) -> usize {
+    fn offer(&mut self, event_ids: Vec<EventId>) -> usize {
         let feed = self.feed.as_mut().expect("a started feed");
-        for event in events {
-            match event.event_id.slot() {
+        for event_id in event_ids {
+            match event_id.slot() {
                 Some(slot) if slot >= feed.next_slot => {
-                    feed.pending.insert(slot, event);
+                    feed.pending.insert(slot, event_id);
                 }
                 Some(_) => {}
                 // An event without a slot has no place in the sequence; the
                 // delivery reads the log for one it does not know.
                 None => {
-                    if event.run_id == self.run_id && !self.known.contains(&event.event_id) {
-                        self.unseen.push(event.event_id);
+                    if !self.known.contains(&event_id) {
+                        self.unseen.push(event_id);
                     }
                 }
             }
         }
         let mut passed = 0;
-        while let Some(event) = feed.pending.remove(&feed.next_slot) {
+        while let Some(event_id) = feed.pending.remove(&feed.next_slot) {
             feed.next_slot += 1;
             passed += 1;
-            if event.run_id == self.run_id && !self.known.contains(&event.event_id) {
-                self.unseen.push(event.event_id);
+            if !self.known.contains(&event_id) {
+                self.unseen.push(event_id);
             }
         }
         passed
@@ -394,6 +401,7 @@ impl LogWatch {
 fn list(id: ActionId, run_id: &RunId, cursor: Option<String>) -> Action {
     Action::WorldCall {
         id,
+        once: None,
         call: WorldCall::EventsList(EventsListInput {
             run_id: run_id.clone(),
             pagination: Pagination {

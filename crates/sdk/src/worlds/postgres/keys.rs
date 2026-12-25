@@ -23,10 +23,8 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use sha2::Sha256;
 
 use crate::Error;
 use crate::worlds::BoxFuture;
@@ -226,14 +224,10 @@ impl KeyList {
     }
 }
 
-/// A run's key: HKDF-SHA256 of the root key, with 32 zero bytes as salt
-/// and `workflow-postgres|<runId>` as info.
+/// A run's key: the core's derivation of the root key scoped by
+/// `workflow-postgres`.
 pub fn derive_run_key(root: &[u8; 32], run_id: &str) -> [u8; 32] {
-    let hkdf = Hkdf::<Sha256>::new(Some(&[0u8; 32]), root);
-    let mut key = [0u8; 32];
-    hkdf.expand(format!("workflow-postgres|{run_id}").as_bytes(), &mut key)
-        .expect("32 bytes is a valid HKDF-SHA256 length");
-    key
+    workflow_native_core::pure::derive_run_key(root, "workflow-postgres", run_id)
 }
 
 /// Parses the JSON key list of `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, `None`

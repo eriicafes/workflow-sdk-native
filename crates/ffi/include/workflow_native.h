@@ -12,6 +12,9 @@
 // One client write decided on a Store, driven over bytes.
 typedef struct CallSession CallSession;
 
+// The core's pure functions, called over bytes.
+typedef struct PureSession PureSession;
+
 // One delivery driven over bytes.
 typedef struct WfnSession WfnSession;
 
@@ -113,6 +116,27 @@ WfnOutput wfn_call_send(CallSession *session, const uint8_t *input, size_t len);
 // `session` is null or a live session from `wfn_call_new`, not used again
 // after this call.
 void wfn_call_free(CallSession *session);
+
+// Creates a session for pure calls encoded in `format`, as
+// `wfn_delivery_new` does. Free it with `wfn_pure_free`.
+PureSession *wfn_pure_new(uint32_t format);
+
+// Answers the encoded `PureCall` at `input`, `len` bytes long, with its
+// `PureReply`.
+//
+// # Safety
+//
+// `session` is null or a live session from `wfn_pure_new`, used by one
+// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
+WfnOutput wfn_pure_call(PureSession *session, const uint8_t *input, size_t len);
+
+// Frees a pure session. Null is ignored.
+//
+// # Safety
+//
+// `session` is null or a live session from `wfn_pure_new`, not used again
+// after this call.
+void wfn_pure_free(PureSession *session);
 
 #ifdef __cplusplus
 }  // extern "C"

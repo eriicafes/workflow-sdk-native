@@ -32,7 +32,9 @@ next turn:
 turn = start(DeliveryStart)
 loop:
   for action in turn.actions:
-    WorldCall{id, call}  -> make the call;               later WorldResult{id, result}
+    WorldCall{id, call, once}
+                         -> make the call, at most once
+                            per process under `once`;    later WorldResult{id, result}
     Read{reads}          -> (Store Worlds) read in the write's transaction,
                             opening it;                  Store{records}
     Commit{commit}       -> (Store Worlds) commit, closing it;
@@ -45,11 +47,11 @@ loop:
     Timer{id, at}        -> arm a timer;                 later Fired{id}
     Watch{runId, afterSlot}
                          -> subscribe to the World's push of the run's
-                            events after the slot;       later Events{events},
+                            events after the slot;       later Events{eventIds},
                                                          Watched{live}
-    Done{outcome, notifyParent, refusal}
-                         -> resume the parent's hook if asked (see Child runs);
-                            log a refusal as an error;
+    Done{outcome, errors, runEnded}
+                         -> log the errors; call the lifecycle hooks of
+                            the runs that ended;
                             ack, redeliver or fail the message; stop
   turn = feed(Feed{now, answers})   // what is ready, waiting for one answer
                                     // when nothing is
@@ -76,6 +78,15 @@ loop:
   answered with `Store`); its `WorldCall`s are then only the other World
   calls. A World that serves its own writes leaves it out, and its writes
   are World calls. `spec/world-rules.md` describes Stores.
+- The core does a delivery's work beside its machine the same way, with
+  World calls and timers: it answers a health check (below) and tells the
+  workflow that started a run that the run ended (see Child runs).
+- `Done.errors` are what the host logs as errors, and `Done.runEnded` the
+  runs whose `run_completed` or `run_failed` the delivery wrote, a write the
+  World took: their workflow, status, and for a failure its stored error and
+  code, which the host's lifecycle hooks report.
+- The push's `Events` carry only the events' IDs, which hold their slots:
+  the core reads the events it does not know from the log.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,
   with each step's `maxRetries`. The core fails a run of an unregistered
   workflow, or a step of an unregistered name, without replaying it.
@@ -95,6 +106,7 @@ session holds one delivery:
 | `wfn_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while a `Replay` is outstanding. |
 | `wfn_delivery_step_command(session, input, len)` | Answers a `StepCommand` with its `CommandReply`, while the step it names runs. |
 | `wfn_delivery_free(session)` | Frees the session. |
+| `wfn_pure_new(format)`, `wfn_pure_call(session, input, len)`, `wfn_pure_free(session)` | Answers a `PureCall` with its `PureReply`: the core's pure functions (below). |
 | `wfn_alloc(len)`, `wfn_free(ptr, len)` | wasm only: memory for the host's input. |
 
 - Each call returns its output in one value, `WfnOutput`: its address and
@@ -197,11 +209,12 @@ Workflow SDK's `Math.random` reads, interleaved with the run's IDs. Every
 SDK builds its randomness from these values the way the SDK's sandbox does,
 so a workflow draws the same values in every language:
 
-- a byte is the floor of a value times 256 (`crypto.getRandomValues`);
+- a byte is the floor of a value times 256 (`crypto.getRandomValues`),
+  which `RandomBytes{count}` draws;
 - a UUID takes 31 values: for each of its 36 characters, a `-` at 8, 13, 18
   and 23, a `4` at 14 without a draw, `0123456789abcdef`[8 + floor(r × 4)]
   at 19, and `0123456789abcdef`[floor(r × 16)] elsewhere
-  (`crypto.randomUUID`);
+  (`crypto.randomUUID`), which `Uuid` draws;
 - any other value (an integer in a range, a shuffle) is the SDK's own, made
   from bytes or values in order.
 
@@ -735,9 +748,9 @@ A delivery arms each wait once. The core keeps nothing between deliveries,
 so the re-runs of a busy run's deliveries each send their near-due timers.
 The SDK skips a near-due timer its process already sent under the same key,
 remembering the 10,000 newest keys and forgetting a key whose send failed.
-A host does the same for every `queue.queue` keyed `wait:…:s<second>`,
-answering a repeat with success without sending it; the queue would drop
-it by its key anyway.
+The core names such a call's key as the `WorldCall`'s `once`, and the host
+keeps the keys, without reading them, as the SDK does: it answers a repeat
+with `queued` without making it; the queue would drop it by its key anyway.
 
 ### Hooks
 
@@ -985,17 +998,25 @@ children's status, all of them ordinary hooks, waits and steps to the core.
 An orchestrator that writes its run's `run_completed` or `run_failed` (any
 of them: the workflow's result, a failure of the core's own, or a deployment
 mismatch) tells the parent, when the run names a non-empty
-`completionParentRunId`: its `Done` carries `notifyParent`, with the
-parent's run ID, the hook's token and the payload `{ runId, status }` as an
-`EncodedValue`, `status` being `completed` or `failed`. The host resumes the
-hook by its token before it acknowledges, as a client's resume does: it
-looks the hook up, wraps the payload for the parent's run, appends the
-`hook_received` and queues the parent's orchestrator. A hook or run that is
-gone ends the notice; a conflict or retryable failure is tried again after
-250 ms, 1 s, 3 s and 6 s; any other failure is logged. The delivery's
-outcome never depends on it. A write refused because another writer ended
-the run first leaves the notice to that writer, and step deliveries, which
-fail a run only for its deployment, send none, as in the SDK.
+`completionParentRunId`, before the delivery ends, as the SDK's
+`notifyParentOfRunCompletion` does: it resumes the hook with the token
+`wkf_child_run_completion:` and the parent's run ID with the payload
+`{ runId, status }`, `status` being `completed` or `failed`, as a client's
+resume does. It reads the hook (`hooks.getByToken`), wraps the payload for
+the parent's run: sealed to the public key its resume context names, or
+else encrypted with the run's key (`runs.getEncryptionKey`), compressed
+from spec version 5; appends the `hook_received` (on a World that
+deduplicates resumes, with a resume ID and the payload's SHA-256, so a
+retry records it once; on a Store, decided as a client's write); and
+queues the parent's orchestrator, addressed from the hook's resume context,
+also when the World answers that the hook is gone, since an earlier attempt
+may have recorded the payload. A hook or run that is gone ends the notice;
+a conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
+6 s on the core's timers; any other failure is one of `Done.errors`. The
+delivery's outcome never depends on it. A write refused because another
+writer ended the run first leaves the notice to that writer, and step
+deliveries, which fail a run only for its deployment, send none, as in the
+SDK.
 
 The core runs no compensations: the SDK has none, and go-workflow's
 rollbacks are its own.
@@ -1079,12 +1100,17 @@ knows them without the workflow.
    when the run has none, and its `rootRunId`.
 6. Append the outcome the SDK returned:
    - `completed`: `step_completed` with the output;
+   - `failed` and `aborted` (the step's abort signal ended it):
+     `step_failed` with a `FatalError`, `Aborted: ` and the error's
+     message, with the error's stack and no cause, as the SDK's
+     `promoteAbortErrorToFatal` makes it;
    - `failed` and `fatal`: `step_failed` with the error;
    - `failed` on the last attempt: `step_failed` with a `FatalError`,
      `Step "<name>" failed after <n> retries: <message>`, whose cause is the
      step's error and whose stack is that error's, when it has one;
-   - otherwise `step_retrying`, due at the error's `retryAfter`, or one
-     second after `now`. A retry due after the step's message expires (7
+   - otherwise `step_retrying`, due `retryAfterMs` (the error's
+     `retryAfter`, which the host sends as a delay) after the `now` of the
+     feed that brings the outcome, or one second after it. A retry due after the step's message expires (7
      days after it was queued, 1 day for a step without retries, less 30
      minutes) fails the step instead, like the last attempt.
 7. Queue an orchestrator to consume the outcome (`queue.queue`, unkeyed),
@@ -1153,6 +1179,24 @@ it splices no cause from deeper text, which no devalue encoder writes, and
 does not take deeper step input for the SDK's placeholder of arguments that
 failed to serialize.
 
+## Health checks
+
+A health check message (`{__healthCheck: true, correlationId,
+probeRunId?}`) is answered by the core, as the SDK's
+`handleHealthCheckMessage` answers it. For a `probeRunId`, it reads the
+run's key (`runs.getEncryptionKey`, under the host's deployment) and
+publishes its public key in base64; a failure there is one of
+`Done.errors`, and the answer goes without it. It writes the answer, one
+JSON chunk, to the stream `__health_check__<correlationId>` of the run
+`wrun_hc_<correlationId>` (`streams.writeMulti`), then closes the stream
+(`streams.close`), and ends with `Ack`; a failed write ends with `Retry`.
+The answer holds, in order, `healthy: true`, `correlationId`,
+`specVersion`, `hookResumeInputVersion` and `childRunCompletionVersion`
+(both 1), `encryptionPublicKey` when published, the World's
+`capabilities`, and `timestamp`, the delivery's `now`. The SDK's
+`workflowCoreVersion` and `nodeVersion` name its own package and runtime,
+so a native host's answer leaves them out.
+
 ## Delivery outcomes
 
 - `Ack`: done.
@@ -1201,6 +1245,24 @@ with a hook, rate limit and lock admission at `start()`, run-ahead
 beside other writers (`consumedThrough`), rate events in batches, and the
 queue's concurrency.
 
+## Pure functions
+
+What every host needs outside a delivery, and must do exactly as the SDK
+does, is a pure function of the core, which a host calls (`wfn_pure_call`
+with a `PureCall`) rather than keep a copy of:
+
+| Call | Answers |
+|---|---|
+| `route{message, specVersion?}` | How a World's queue routes a message: its gate (a run's orchestrator message, other than an intermediate hop of a wait's timer, its run's ID; a lock tick `lock-tick:` and its ID), its concurrency key (the gate, for a run's message only from spec version 9 by its own or its options'), the run's spec version as `messageRunSpecVersion` reads it, and whether a message waiting behind its run's delivery may be coalesced into it. |
+| `streamName{runId, namespace?}` | The stored name of a run's user stream, as `getWorkflowRunStreamId` names it. |
+| `writeFrame{value, protection, entropy}`, `readFrames{bytes, runKey?}` | An object stream's frames: a big-endian `u32` length and the value's payload, never compressed; reading returns the whole frames' values and the bytes after them. |
+| `deriveRunKey{key, scope, runId}` | A run's key: HKDF-SHA256 of the key, 32 zero bytes as salt, `<scope>|<runId>` as info (Vercel's project ID, or `workflow-postgres`). |
+| `publicKey{runKey}` | The run's X25519 public key, which payloads written from outside the run are sealed to. |
+| `wrap{value, specVersion?, codec, protection, entropy}`, `open{payload, runKey?}` | The payload envelope: compressed with the host's `codec` (`zstd`, or `gzip` or `none` as `WORKFLOW_COMPRESSION_CODEC` and `WORKFLOW_DISABLE_COMPRESSION` choose) from spec version 5, at 1 KiB and a 5% saving; encrypted with the run's key or sealed to its public key. |
+
+`spec/vectors/pure` holds a call and its reply for each, which every host's
+core gives.
+
 ## What a binding implements
 
 - **Host**:
@@ -1212,8 +1274,11 @@ queue's concurrency.
     converts it to the protocol's form and back;
   - the queue consumer that turns deliveries, lock tick messages among
     them, into `DeliveryStart` and outcomes into acks;
-  - the resume of a parent's completion hook that `Done` asks for (see
-    Child runs).
+  - logging `Done.errors` and calling its lifecycle hooks for
+    `Done.runEnded`;
+  - keeping the `once` keys of World calls (see Waits);
+  - the core's pure functions for what it does outside a delivery (see
+    Pure functions).
 - **SDK**:
   - workflow and step registration;
   - value conversion to and from devalue text, behind its `devl` prefix;

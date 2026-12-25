@@ -148,6 +148,13 @@ enum Decision {
 }
 
 impl StepDelivery {
+    pub(crate) fn workflow_name(&self) -> &str {
+        match &self.run {
+            Some(run) => &run.workflow_name,
+            None => crate::delivery::delivery_workflow(&self.start),
+        }
+    }
+
     /// Returns the run, once the delivery has read or been told it.
     pub(crate) fn run_read(&self) -> Option<&Run> {
         self.run.as_ref()
@@ -930,15 +937,25 @@ pub(crate) fn attempt_result(
 ) -> AttemptResult {
     let (error, message, retry_after) = match outcome {
         StepOutcome::Completed { output } => return AttemptResult::Completed(output),
+        StepOutcome::Failed {
+            error,
+            message,
+            aborted: true,
+            ..
+        } => return AttemptResult::Failed(aborted(&message, &error)),
         StepOutcome::Failed { error, fatal, .. } if fatal => {
             return AttemptResult::Failed(error);
         }
         StepOutcome::Failed {
             error,
             message,
-            retry_after,
+            retry_after_ms,
             ..
-        } => (error, message, retry_after),
+        } => (
+            error,
+            message,
+            retry_after_ms.map(|after| Timestamp(now.0 + after.0 as i64)),
+        ),
     };
     if attempt > max_retries {
         let message = format!(
@@ -1033,6 +1050,20 @@ fn wrapped(message: String, error: &EncodedValue) -> EncodedValue {
             record = record.with_stack(stack);
         }
         record = record.with_encoded_cause(cause);
+    }
+    EncodedValue::from_devalue(record.to_devalue().as_bytes())
+}
+
+/// The error a step aborted by its signal records, as the Workflow SDK's
+/// `promoteAbortErrorToFatal` makes it: a `FatalError` whose message is
+/// `Aborted: ` and the abort's, with the abort's stack.
+fn aborted(message: &str, error: &EncodedValue) -> EncodedValue {
+    let mut record = ErrorRecord::typed("FatalError", format!("Aborted: {message}"));
+    if let Some(stack) = Spliceable::parse(devalue_text(error))
+        .ok()
+        .and_then(|error| error.error_stack())
+    {
+        record = record.with_stack(stack);
     }
     EncodedValue::from_devalue(record.to_devalue().as_bytes())
 }

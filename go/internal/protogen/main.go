@@ -1154,7 +1154,7 @@ func stringList(value any) []string {
 
 var (
 	wordBreak  = regexp.MustCompile(`[._\-\s]+`)
-	initialism = regexp.MustCompile(`(Id|Url|Ulid)([A-Z]|s?$)`)
+	initialism = regexp.MustCompile(`(Id|Url|Ulid|Uuid)([A-Z]|s?$)`)
 	docLink    = regexp.MustCompile("\\[`([^`]+)`\\]")
 )
 

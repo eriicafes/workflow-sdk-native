@@ -13,25 +13,24 @@ use workflow_native_core::protocol::entities::Run;
 use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::payload::Payload;
 use workflow_native_core::protocol::queue::{
-    HealthCheckPayload, QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
-    queue_workflow_name,
+    QueueHandlerResult, QueueMeta, QueuePayload, QueueResult, queue_workflow_name,
 };
 use workflow_native_core::protocol::rules::{RulesRecord, RulesWrite};
 use workflow_native_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
 use workflow_native_core::protocol::time::{Millis, Timestamp};
 use workflow_native_core::protocol::worker::{
-    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, ParentNotice, ReplayResult,
+    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, ReplayResult, RunEnded,
     StepInvocation, StepOutcome,
 };
 use workflow_native_core::protocol::world::{
-    EventBatchResult, EventResult, StreamsWriteMultiInput, WorldCall, WorldError, WorldResult,
+    EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
 };
 use workflow_native_core::session::Session as Machine;
 
 use crate::error::timestamp;
 use crate::registry::Registry;
 use crate::warnings::RunLog;
-use crate::worlds::{BoxFuture, EventsSubscribeInput, StoreTransaction, StreamRef, World};
+use crate::worlds::{BoxFuture, EventsSubscribeInput, StoreTransaction, World};
 use crate::{Error, executor, lifecycle, step, telemetry};
 
 /// Executes each message a World's queue delivers, as a queue handler.
@@ -82,8 +81,8 @@ impl<E: Executor + ?Sized> Executor for Arc<E> {
 /// [`Executor`].
 pub struct Runtime {
     pub(crate) world: Arc<dyn World>,
-    /// The near-due timers this process sent, by key.
-    sent_timers: Mutex<SentKeys>,
+    /// The keys of the World calls this process made at most once.
+    sent_once: Mutex<SentKeys>,
 }
 
 impl Runtime {
@@ -98,25 +97,18 @@ impl Runtime {
         crate::client::set_default_world(world.clone(), false);
         Runtime {
             world,
-            sent_timers: Mutex::default(),
+            sent_once: Mutex::default(),
         }
     }
 
     /// Executes a message with the workflows and steps `registry` lists,
-    /// and answers a health check.
+    /// or answers a health check.
     pub async fn execute(
         &self,
         registry: &Registry,
         message: QueuePayload,
         meta: QueueMeta,
     ) -> Result<QueueHandlerResult, Error> {
-        if let QueuePayload::HealthCheck(check) = &message {
-            return self
-                .health_check(check)
-                .await
-                .map(|()| QueueHandlerResult::default())
-                .map_err(|error| Error::new(error.message));
-        }
         match self.deliver(registry, message, meta).await {
             DeliveryOutcome::Ack => Ok(QueueHandlerResult::default()),
             DeliveryOutcome::Redeliver { after } => Ok(QueueHandlerResult {
@@ -161,18 +153,15 @@ struct Watch {
     /// The `workflow.run` span of the workflow the delivery holds.
     run_span: Mutex<Option<telemetry::RunSpan>>,
     log: Mutex<RunLog>,
-    ends: Mutex<Vec<lifecycle::RunEnd>>,
+    /// The run ends the delivery wrote.
+    ends: Mutex<Vec<RunEnded>>,
 }
 
 impl Watch {
-    /// Records what a World call returned. `created` reports that the call
-    /// appended events.
-    fn observe(&self, created: bool, result: &WorldResult) {
+    /// Records what a World call returned.
+    fn observe(&self, result: &WorldResult) {
         self.trace.observe(result);
         lock(&self.log).observe(result);
-        if created {
-            lifecycle::observe(&mut lock(&self.ends), result);
-        }
     }
 
     /// Ends the span of the workflow the delivery holds, with its result
@@ -316,7 +305,7 @@ impl Runtime {
         let workflow_name = queue_workflow_name(&queue_name).unwrap_or_default();
         lock(&watch.log).warn(registry, workflow_name);
         let ends = std::mem::take(&mut *lock(&watch.ends));
-        lifecycle::dispatch(&self.world, &queue_name, ends);
+        lifecycle::dispatch(&self.world, ends);
         watch.trace.end(&outcome);
         outcome
     }
@@ -367,9 +356,9 @@ impl Runtime {
         loop {
             while let Some(action) = actions.pop_front() {
                 match action {
-                    Action::WorldCall { id, call } => {
+                    Action::WorldCall { id, call, once } => {
                         calls.push(Box::pin(async move {
-                            let result = self.call(watch, call).await;
+                            let result = self.call(watch, call, once).await;
                             Answer::WorldResult { id, result }
                         }));
                     }
@@ -393,7 +382,7 @@ impl Runtime {
                             return DeliveryOutcome::Retry { message: error };
                         }
                         for result in &tx.observed {
-                            watch.observe(true, result);
+                            watch.observe(result);
                         }
                         actions.extend(tx.rest);
                     }
@@ -443,15 +432,13 @@ impl Runtime {
                     }
                     Action::Done {
                         outcome,
-                        notify_parent,
-                        refusal,
+                        errors,
+                        run_ended,
                     } => {
-                        if let Some(notice) = notify_parent {
-                            self.notify_parent(notice).await;
+                        for error in errors {
+                            tracing::error!(run_id = %run_id, "{error}");
                         }
-                        if let Some(refusal) = refusal {
-                            tracing::error!(run_id = %run_id, "{refusal}");
-                        }
+                        lock(&watch.ends).extend(run_ended);
                         return outcome;
                     }
                 }
@@ -504,7 +491,8 @@ impl Runtime {
                     error: executor::encoded(error.to_devalue()),
                     message: error.to_string(),
                     fatal: true,
-                    retry_after: None,
+                    retry_after_ms: None,
+                    aborted: false,
                 },
             });
             return;
@@ -525,89 +513,41 @@ impl Runtime {
     /// Makes a World call of a delivery in its span: the run messages it
     /// queues carry the delivery's trace context, and the delivery records
     /// what it returned.
-    async fn call(&self, watch: &Watch, mut call: WorldCall) -> Result<WorldResult, WorldError> {
+    async fn call(
+        &self,
+        watch: &Watch,
+        mut call: WorldCall,
+        once: Option<String>,
+    ) -> Result<WorldResult, WorldError> {
         watch.trace.prepare(&mut call);
-        let created = matches!(
-            call,
-            WorldCall::EventsCreate(_) | WorldCall::EventsCreateBatch(_)
-        );
         let span = watch.trace.call(&call);
-        let result = span.instrument(self.call_world(call)).await;
+        let result = span.instrument(self.call_world(call, once)).await;
         span.end(&result);
         if let Ok(result) = &result {
-            watch.observe(created, result);
+            watch.observe(result);
         }
         result
     }
 
-    /// Makes a World call, skipping a near-due timer this process already
-    /// sent, as the Workflow SDK's `sendNearDueTimerOnce` does: the queue
-    /// would drop the repeat by its key anyway.
-    async fn call_world(&self, call: WorldCall) -> Result<WorldResult, WorldError> {
-        let key = match &call {
-            WorldCall::Queue(input) if near_due_key(&input.opts.idempotency_key) => {
-                Some(input.opts.idempotency_key.clone())
-            }
-            _ => None,
-        };
-        if let Some(key) = &key
-            && !lock(&self.sent_timers).add(key)
+    /// Makes a World call, at most once per process for a call the core
+    /// keys: the World answers a repeat as queued, as the Workflow SDK's
+    /// `sendNearDueTimerOnce` skips a timer it sent.
+    async fn call_world(
+        &self,
+        call: WorldCall,
+        once: Option<String>,
+    ) -> Result<WorldResult, WorldError> {
+        if let Some(key) = &once
+            && !lock(&self.sent_once).add(key)
         {
             return Ok(WorldResult::Queued(QueueResult::default()));
         }
         let result = crate::worlds::call(&*self.world, call).await;
-        if let (Some(key), Err(_)) = (&key, &result) {
-            lock(&self.sent_timers).remove(key);
+        if let (Some(key), Err(_)) = (&once, &result) {
+            lock(&self.sent_once).remove(key);
         }
         result
     }
-
-    /// Resumes the child-run completion hook of the run that started the
-    /// run this delivery ended. The delivery never fails for it.
-    async fn notify_parent(&self, notice: ParentNotice) {
-        crate::runs::resume_parent(&self.world, notice).await;
-    }
-}
-
-impl Runtime {
-    /// Answers a health check as the Workflow SDK's
-    /// `handleHealthCheckMessage` does: writes the result to the check's
-    /// stream and closes it.
-    async fn health_check(&self, check: &HealthCheckPayload) -> Result<(), WorldError> {
-        let run_id = RunId(check.stream_run_id());
-        let name = check.stream_name();
-        let result = health_check_answer(check);
-        let streams = self.world.streams();
-        streams
-            .write_multi(StreamsWriteMultiInput {
-                run_id: run_id.clone(),
-                name: name.clone(),
-                chunks: vec![Payload::from(result.into_bytes())],
-            })
-            .await?;
-        streams.close(StreamRef { run_id, name }).await
-    }
-}
-
-/// A health check's answer: `{"healthy":true,"correlationId":…,
-/// "specVersion":…,"timestamp":…}`.
-fn health_check_answer(check: &HealthCheckPayload) -> String {
-    let mut id = String::with_capacity(check.correlation_id.len() + 2);
-    id.push('"');
-    for char in check.correlation_id.chars() {
-        match char {
-            '"' => id.push_str("\\\""),
-            '\\' => id.push_str("\\\\"),
-            char if (char as u32) < 0x20 => id.push_str(&format!("\\u{:04x}", char as u32)),
-            char => id.push(char),
-        }
-    }
-    id.push('"');
-    format!(
-        "{{\"healthy\":true,\"correlationId\":{id},\"specVersion\":{},\"timestamp\":{}}}",
-        workflow_native_core::protocol::SPEC_VERSION,
-        now().0,
-    )
 }
 
 /// Follows the World's push of a run's events, `events.subscribe`, and
@@ -635,7 +575,7 @@ async fn push(
         match feed.next().await {
             Some(Ok(event)) => {
                 let _ = answers.send(Answer::Events {
-                    events: vec![event],
+                    event_ids: vec![event.event_id],
                 });
             }
             Some(Err(error)) => break Some(error),
@@ -646,23 +586,7 @@ async fn push(
     let _ = answers.send(Answer::Watched { live: false });
 }
 
-/// Reports whether `key` is a timer's key by the second it was sent,
-/// `wait:<id>:<resumeAtMs>:s<second>`.
-fn near_due_key(key: &str) -> bool {
-    let Some(rest) = key.strip_prefix("wait:") else {
-        return false;
-    };
-    match rest.rfind(":s") {
-        Some(index) => {
-            let digits = &rest[index + 2..];
-            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-        }
-        None => false,
-    }
-}
-
-/// A set of the newest keys, as the SDK's `SENT_NEAR_DUE_TIMER_KEYS_LIMIT`
-/// bounds it.
+/// A set of the newest keys, bounded as the core asks for its keyed calls.
 #[derive(Default)]
 struct SentKeys {
     keys: HashSet<String>,
@@ -704,17 +628,4 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn near_due_keys() {
-        assert!(near_due_key("wait:wait_1:100:s5"));
-        assert!(!near_due_key("wait:wait_1:100:200"));
-        assert!(!near_due_key("wait:wait_1:100:s"));
-        assert!(!near_due_key("hook-force-claim-x"));
-    }
 }

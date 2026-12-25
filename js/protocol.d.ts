@@ -13,6 +13,14 @@ export type Action = {
    * The call.
    */
   call: WorldCall;
+  /**
+   * Makes the call at most once per process while the key is among
+   * the newest the host keeps (10,000, as the Workflow SDK keeps
+   * its sent near-due timers): the host answers a repeat with
+   * `queued` and no message ID without making it, and forgets a key
+   * whose call fails. The host keeps the keys without reading them.
+   */
+  once?: string | null;
 } | {
   type: "read";
   /**
@@ -63,15 +71,16 @@ export type Action = {
    */
   outcome: DeliveryOutcome;
   /**
-   * The resume the host makes before it acknowledges, when this
-   * delivery ended a run another workflow started.
+   * Errors the host logs: why the delivery discarded its message
+   * without running it, or why it could not tell the workflow that
+   * started its run that the run ended.
    */
-  notifyParent?: ParentNotice | null;
+  errors?: string[];
   /**
-   * Why the delivery discarded its message without running it, which
-   * the host logs as an error.
+   * The runs whose end the delivery wrote, for the host's lifecycle
+   * hooks.
    */
-  refusal?: string | null;
+  runEnded?: RunEnded[];
 };
 
 /**
@@ -798,9 +807,9 @@ export type Answer = {
 } | {
   type: "events";
   /**
-   * The events.
+   * Their IDs, which hold their slots.
    */
-  events: Event[];
+  eventIds: EventId[];
 } | {
   type: "watched";
   /**
@@ -1123,6 +1132,13 @@ export type ClientResult = {
 } | "done";
 
 /**
+ * The codec payloads are compressed with, as the host's environment
+ * chooses it: `zstd` unless `WORKFLOW_COMPRESSION_CODEC=gzip` chooses gzip
+ * or `WORKFLOW_DISABLE_COMPRESSION=1` turns compression off.
+ */
+export type Codec = "zstd" | "gzip" | "none";
+
+/**
  * A durable operation workflow code declares. The machine answers each at
  * once with a [`CommandReply`]. Commands must be sent in the order the
  * workflow code reaches them; that order is what replay matches against the
@@ -1264,6 +1280,14 @@ export type Command = {
   count: number;
 } | {
   type: "ulid";
+} | {
+  type: "randomBytes";
+  /**
+   * How many bytes.
+   */
+  count: number;
+} | {
+  type: "uuid";
 };
 
 /**
@@ -1315,6 +1339,18 @@ export type CommandReply = {
    * The ULID.
    */
   ulid: string;
+} | {
+  type: "bytes";
+  /**
+   * The bytes.
+   */
+  bytes: Payload;
+} | {
+  type: "uuid";
+  /**
+   * The UUID, in lowercase hex with hyphens.
+   */
+  uuid: string;
 } | {
   type: "attributesScheduled";
   /**
@@ -2329,6 +2365,20 @@ export type HookResumeInput = {
 };
 
 /**
+ * The arguments of `hooks.getByToken`.
+ */
+export type HooksGetByTokenInput = {
+  /**
+   * The hook's token.
+   */
+  token: string;
+  /**
+   * Whether the hook carries its metadata.
+   */
+  resolveData?: ResolveData;
+};
+
+/**
  * The arguments of `hooks.get`.
  */
 export type HooksGetInput = {
@@ -3183,32 +3233,197 @@ export type Pagination = {
 };
 
 /**
- * Tells the workflow that started a run that the run ended, through the
- * parent's child-run completion hook. The host resumes the hook by its
- * token with the payload, as the client's hook resume does, and never fails
- * the delivery for it: a hook or run that is gone ends the notice, and a
- * conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
- * 6 s before the host logs it and gives up.
- */
-export type ParentNotice = {
-  /**
-   * The parent run.
-   */
-  parentRunId: RunId;
-  /**
-   * The token of the parent's child-run completion hook.
-   */
-  token: string;
-  /**
-   * The hook's payload, `{ runId, status }`.
-   */
-  payload: EncodedValue;
-};
-
-/**
  * Bytes: a byte string in CBOR, standard base64 in JSON.
  */
 export type Payload = Uint8Array;
+
+/**
+ * How a payload or frame is protected.
+ */
+export type Protection = {
+  type: "none";
+} | {
+  type: "run";
+  /**
+   * The run's 32-byte key.
+   */
+  runKey: Payload;
+} | {
+  type: "sealed";
+  /**
+   * The run's 32-byte X25519 public key.
+   */
+  publicKey: Payload;
+};
+
+/**
+ * A pure function of the core.
+ */
+export type PureCall = {
+  type: "route";
+  /**
+   * The message.
+   */
+  message: QueuePayload;
+  /**
+   * The spec version its queue options carry.
+   */
+  specVersion?: number | null;
+} | {
+  type: "streamName";
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The stream's namespace; none for the run's default stream.
+   */
+  namespace?: string | null;
+} | {
+  type: "writeFrame";
+  /**
+   * The value.
+   */
+  value: EncodedValue;
+  /**
+   * How to protect it.
+   */
+  protection?: Protection;
+  /**
+   * 32 random bytes, which seed the frame's nonce and ephemeral key.
+   */
+  entropy: Payload;
+} | {
+  type: "readFrames";
+  /**
+   * The bytes: chunks as the stream stored them, joined, after the
+   * frames read before.
+   */
+  bytes: Payload;
+  /**
+   * The run's key, for encrypted or sealed frames.
+   */
+  runKey?: Payload | null;
+} | {
+  type: "deriveRunKey";
+  /**
+   * The key.
+   */
+  key: Payload;
+  /**
+   * The scope: a Vercel project ID, or `workflow-postgres`.
+   */
+  scope: string;
+  /**
+   * The run.
+   */
+  runId: RunId;
+} | {
+  type: "publicKey";
+  /**
+   * The run's key.
+   */
+  runKey: Payload;
+} | {
+  type: "wrap";
+  /**
+   * The value.
+   */
+  value: EncodedValue;
+  /**
+   * The spec version of the run the payload is written into; the
+   * core's when unset.
+   */
+  specVersion?: number | null;
+  /**
+   * The codec the host's environment chooses.
+   */
+  codec?: Codec;
+  /**
+   * How to protect it.
+   */
+  protection?: Protection;
+  /**
+   * 32 random bytes, which seed the payload's nonce and ephemeral
+   * key.
+   */
+  entropy: Payload;
+} | {
+  type: "open";
+  /**
+   * The payload.
+   */
+  payload: Payload;
+  /**
+   * The run's key, for an encrypted or sealed payload.
+   */
+  runKey?: Payload | null;
+};
+
+/**
+ * The answer to a [`PureCall`].
+ */
+export type PureReply = {
+  type: "route";
+  /**
+   * The gate the message takes, which lets one delivery of it run
+   * at a time: a run's orchestrator message takes its run's ID, a
+   * lock tick `lock-tick:` and its ID. None for a step's message, an
+   * intermediate hop of a wait's timer and a health check, which run
+   * beside any other.
+   */
+  gateKey?: string | null;
+  /**
+   * The concurrency key a queue that runs one message per key at a
+   * time gives the message, as the Workflow SDK's Vercel World keys
+   * it: a lock tick's gate, and a run's orchestrator message's only
+   * for a run with one orchestrator at a time, of spec version 9 or
+   * later by its own or its options'.
+   */
+  concurrencyKey?: string | null;
+  /**
+   * The spec version of the run the message belongs to, as
+   * `@workflow/world`'s `messageRunSpecVersion` reads it: its
+   * `runInput`'s, else its `runContext`'s, else its
+   * `runSpecVersion`. A World's lease on the run's deliveries
+   * records it.
+   */
+  specVersion?: number | null;
+  /**
+   * An orchestrator message waiting behind its run's delivery may be
+   * coalesced into it: it carries nothing the run's log does not
+   * hold.
+   */
+  coalescible: boolean;
+} | {
+  type: "name";
+  /**
+   * The name.
+   */
+  name: string;
+} | {
+  type: "bytes";
+  /**
+   * The bytes.
+   */
+  bytes: Payload;
+} | {
+  type: "value";
+  /**
+   * The value.
+   */
+  value: EncodedValue;
+} | {
+  type: "frames";
+  /**
+   * The values.
+   */
+  values: EncodedValue[];
+  /**
+   * The bytes after the last whole frame.
+   */
+  rest: Payload;
+};
 
 /**
  * `queue.queueBatch`'s input: messages for one queue.
@@ -4267,6 +4482,33 @@ export type RunDispatchContext = {
 };
 
 /**
+ * A run whose `run_completed` or `run_failed` a delivery wrote: a write the
+ * World took, not one that converged on an end the log already held.
+ */
+export type RunEnded = {
+  /**
+   * The run.
+   */
+  runId: RunId;
+  /**
+   * The run's workflow.
+   */
+  workflowName: string;
+  /**
+   * `completed` or `failed`.
+   */
+  status: Status;
+  /**
+   * The `run_failed`'s error, as the World stored it.
+   */
+  error?: Payload | null;
+  /**
+   * The `run_failed`'s error code, such as `USER_ERROR`.
+   */
+  errorCode?: string;
+};
+
+/**
  * What `runs.expire` did to a run, and when it next has something due.
  */
 export type RunExpireResult = {
@@ -4858,9 +5100,19 @@ export type StepOutcome = {
    */
   fatal?: boolean;
   /**
-   * When to retry, when the error asked for a time.
+   * How long after it returned to retry the step, when the error
+   * asked for a delay, such as a `RetryableError`'s `retryAfter`.
+   * The core adds it to the `now` of the feed that brings the
+   * outcome.
    */
-  retryAfter?: Timestamp | null;
+  retryAfterMs?: Millis | null;
+  /**
+   * The step ended because its abort signal fired: the error is the
+   * abort itself, such as an `AbortError`. The core records it as
+   * the Workflow SDK does, as a `FatalError` whose message is
+   * `Aborted: ` and the error's, with the error's stack.
+   */
+  aborted?: boolean;
 };
 
 /**
@@ -5456,6 +5708,12 @@ export type WorldCall = {
 } | {
   method: "streams.writeMulti";
   input: StreamsWriteMultiInput;
+} | {
+  method: "streams.close";
+  input: StreamRef;
+} | {
+  method: "hooks.getByToken";
+  input: HooksGetByTokenInput;
 };
 
 /**
@@ -5537,6 +5795,8 @@ export type WorldResult = {
   queued: QueueResult;
 } | {
   queuedBatch: Result_QueueResult_or_WorldError[];
+} | {
+  hook: Hook;
 } | {
   encryptionKey: Payload | null;
 } | {

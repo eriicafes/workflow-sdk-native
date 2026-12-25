@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde::Serialize;
+use workflow_native_core::aside::NOTIFY_RETRY_DELAYS;
 use workflow_native_core::protocol::client::{
     DeleteDataOutcome, DeleteDataResult, DeleteDataSummary, DeleteRunDataResult, Pagination,
     ResolveData, RunsDeleteDataManyInput, SortOrder,
@@ -19,7 +20,6 @@ use workflow_native_core::protocol::ids::RunId;
 use workflow_native_core::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload, workflow_queue_name,
 };
-use workflow_native_core::protocol::worker::ParentNotice;
 use workflow_native_core::protocol::world::{
     EventsCreateInput, EventsCreateOptions, EventsListInput, LockHandoff, RunsGetInput, WorldError,
     WorldErrorCode,
@@ -133,29 +133,26 @@ pub(crate) async fn notify_parent(world: &Arc<dyn World>, run: &entities::Run, s
         status,
     })
     .expect("a completion encodes");
-    let notice = ParentNotice {
-        token: format!("{COMPLETION_TOKEN_PREFIX}{parent}"),
-        parent_run_id: RunId(parent),
-        payload: crate::executor::encoded(payload),
-    };
-    resume_parent(world, notice).await;
+    let token = format!("{COMPLETION_TOKEN_PREFIX}{parent}");
+    resume_parent(world, &RunId(parent), &token, payload).await;
 }
 
-/// Resumes a parent's child-run completion hook with a notice. A hook or
-/// run that is gone ends it, a conflict or retryable failure is tried again
-/// after 250 ms, 1 s, 3 s and 6 s, and any other failure is logged: it
-/// never fails, since the parent reads its children again at its next
-/// safety check.
-pub(crate) async fn resume_parent(world: &Arc<dyn World>, notice: ParentNotice) {
-    const DELAYS: [u64; 4] = [250, 1000, 3000, 6000];
+/// Resumes a parent's child-run completion hook with `payload`, devalue
+/// text, after a client's cancel, as a delivery's core does after the run
+/// ends: a hook or run that is gone ends it, a conflict or retryable
+/// failure is tried again after the core's delays, and any other failure is
+/// logged: it never fails, since the parent reads its children again at its
+/// next safety check.
+async fn resume_parent(
+    world: &Arc<dyn World>,
+    parent_run_id: &RunId,
+    token: &str,
+    payload: String,
+) {
     let client = Client::from_arc(world.clone());
-    let payload = crate::executor::text(&notice.payload);
-    let mut delays = DELAYS.iter();
+    let mut delays = NOTIFY_RETRY_DELAYS.iter();
     loop {
-        let error = match client
-            .resume_hook_text(&notice.token, payload.clone())
-            .await
-        {
+        let error = match client.resume_hook_text(token, payload.clone()).await {
             Ok(()) => return,
             Err(error) => error,
         };
@@ -167,13 +164,13 @@ pub(crate) async fn resume_parent(world: &Arc<dyn World>, notice: ParentNotice) 
         let delay = delays.next().filter(|_| retryable(&error));
         let Some(delay) = delay else {
             tracing::error!(
-                parent_run_id = %notice.parent_run_id,
+                parent_run_id = %parent_run_id,
                 error = %error.message,
                 "Failed to resume the parent workflow's child-run completion hook"
             );
             return;
         };
-        tokio::time::sleep(Duration::from_millis(*delay)).await;
+        tokio::time::sleep(Duration::from_millis(*delay as u64)).await;
     }
 }
 

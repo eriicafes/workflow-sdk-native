@@ -96,3 +96,22 @@ test("without the host's zstd, payloads are compressed with gzip and zstd opens 
   assert.equal(Buffer.from(result.subarray(0, 4)).toString(), "gzip");
   assert.deepEqual(zlib.gunzipSync(result.subarray(4)), devl(text));
 });
+
+test("the pure vectors answer through the package as through every host's core", async () => {
+  const instance = await Instance.create();
+  const dir = new URL("../../spec/vectors/pure/", import.meta.url);
+  const names = readdirSync(dir).sort();
+  assert.ok(names.length > 0, "no pure vectors");
+  // Byte strings as the vectors write them, in base64.
+  const plain = (value) => {
+    if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
+    if (Array.isArray(value)) return value.map(plain);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, plain(item)]));
+    return value;
+  };
+  for (const name of names) {
+    const vector = JSON.parse(readFileSync(new URL(name, dir), "utf8"));
+    const reply = plain(decode(instance.pure(encode(vector.call))));
+    assert.deepEqual(reply, vector.reply, vector.name);
+  }
+});

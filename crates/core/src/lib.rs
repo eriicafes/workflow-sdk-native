@@ -18,6 +18,7 @@
 //! `spec/world-rules.md` describes it.
 
 pub mod affinity;
+pub mod aside;
 pub mod delivery;
 pub mod devalue;
 pub mod envelope;
@@ -25,6 +26,7 @@ pub mod error;
 mod feed;
 mod lock_tick;
 pub mod orchestrator;
+pub mod pure;
 pub mod rules;
 pub mod seed;
 pub mod session;

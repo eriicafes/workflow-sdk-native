@@ -165,7 +165,7 @@ impl Entropy {
         Entropy(ChaCha20Rng::from_seed(seed))
     }
 
-    fn fill(&mut self, out: &mut [u8]) {
+    pub(crate) fn fill(&mut self, out: &mut [u8]) {
         self.0.fill_bytes(out);
     }
 }

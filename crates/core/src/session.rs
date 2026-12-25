@@ -22,9 +22,12 @@
 
 use std::collections::VecDeque;
 
-use crate::delivery::{self, Asked, Delivery, ProtocolError, StepCompletion};
+use crate::aside::{self, Aside};
+use crate::delivery::{self, Asked, Delivery, ProtocolError, StepCompletion, once_key};
+use crate::envelope::Entropy;
 use crate::feed::LogWatch;
 use crate::protocol::payload::EncodedValue;
+use crate::protocol::queue::{QueuePayload, WORKFLOW_QUEUE_PREFIX, queue_prefix};
 use crate::protocol::rules::RulesCall;
 use crate::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig, StoreRequest};
 use crate::protocol::time::Timestamp;
@@ -46,11 +49,11 @@ pub struct Session {
     store: Option<StoreConfig>,
     now: Timestamp,
     /// The write being decided on the Store, and its World call.
-    current: Option<(ActionId, StoreCall)>,
+    current: Option<Write>,
     /// The current write's request is out, waiting on the Store's answer.
     store_asked: bool,
     /// The writes waiting to be decided.
-    queue: VecDeque<(ActionId, RulesCall)>,
+    queue: VecDeque<(ActionId, RulesCall, Caller)>,
     /// The records the delivery's last write left.
     held: Option<Committed>,
     /// The delivery's World calls that go out once its Store writes are
@@ -64,8 +67,19 @@ pub struct Session {
     watch: Option<LogWatch>,
     /// The World pushes a run's events.
     push: bool,
+    /// The work beside the delivery's machine, and whether it started.
+    aside: Option<(Aside, bool)>,
+    /// What an aside needs of the delivery's start, until one starts.
+    aside_context: Option<aside::Context>,
     /// The delivery's end went out.
     ended: bool,
+}
+
+/// A Store write being decided.
+struct Write {
+    id: ActionId,
+    call: StoreCall,
+    caller: Caller,
 }
 
 impl Session {
@@ -78,6 +92,13 @@ impl Session {
             .iter()
             .any(|method| method == EVENTS_SUBSCRIBE);
         let limits = start.limits.clone();
+        let mut aside_context = Some(aside_context(&start));
+        let aside = match &start.message {
+            QueuePayload::HealthCheck(check) => aside_context
+                .take()
+                .map(|context| (Aside::health(context, check.clone()), false)),
+            _ => None,
+        };
         let delivery = Delivery::start(start);
         let watch = delivery
             .watched_run()
@@ -95,6 +116,8 @@ impl Session {
             wake: None,
             watch,
             push,
+            aside,
+            aside_context,
             ended: false,
         };
         let actions = session.advance();
@@ -151,13 +174,18 @@ impl Session {
         let mut new_id = || delivery.new_id();
         match answer {
             Answer::WorldResult { id, result } => {
+                if let Some((aside, _)) = self.aside.as_mut().filter(|(aside, _)| aside.owns(id)) {
+                    let asked = aside.result(now, result, &mut new_id);
+                    self.route_aside(asked, actions);
+                    return Ok(());
+                }
                 if let Some(watch) = self.watch.as_mut().filter(|watch| watch.owns(id)) {
                     actions.extend(watch.polled(now, result, &mut new_id));
                     return Ok(());
                 }
                 if !self.delivery.awaits_call(id)
-                    || self.current.as_ref().is_some_and(|(write, _)| *write == id)
-                    || self.queue.iter().any(|(write, _)| *write == id)
+                    || self.current.as_ref().is_some_and(|write| write.id == id)
+                    || self.queue.iter().any(|(write, ..)| *write == id)
                 {
                     return Err(ProtocolError(format!(
                         "no World call {} is outstanding",
@@ -171,10 +199,12 @@ impl Session {
                 self.delivery.world_result(now, id, result)
             }
             Answer::Store { answer } => {
-                let Some((_, call)) = self.current.as_mut().filter(|_| self.store_asked) else {
+                let Some(Write { call, caller, .. }) =
+                    self.current.as_mut().filter(|_| self.store_asked)
+                else {
                     return Err(ProtocolError("store answers no Store request".into()));
                 };
-                if let Some(watch) = &mut self.watch {
+                if let Some(watch) = self.watch.as_mut().filter(|_| *caller == Caller::Delivery) {
                     match (&answer, call.request()) {
                         (StoreAnswer::Records { records }, _) => watch.know_records(records),
                         (StoreAnswer::Committed, Some(StoreRequest::Commit { commit })) => {
@@ -211,6 +241,11 @@ impl Session {
                 Ok(())
             }
             Answer::Fired { id } => {
+                if let Some((aside, _)) = self.aside.as_mut().filter(|(aside, _)| aside.owns(id)) {
+                    let asked = aside.fired(now, &mut new_id);
+                    self.route_aside(asked, actions);
+                    return Ok(());
+                }
                 match (&self.wake, &mut self.watch) {
                     (Some((wake, at)), _) if *wake == id => {
                         // The wait is over, however the host's clock reads.
@@ -222,9 +257,9 @@ impl Session {
                 }
                 Ok(())
             }
-            Answer::Events { events } => {
+            Answer::Events { event_ids } => {
                 if let Some(watch) = &mut self.watch {
-                    actions.extend(watch.pushed(now, events, &mut new_id));
+                    actions.extend(watch.pushed(now, event_ids, &mut new_id));
                 }
                 Ok(())
             }
@@ -246,21 +281,88 @@ impl Session {
             if self.write(&mut actions) {
                 continue;
             }
-            if !self.wait(&mut actions) {
+            if self.wait(&mut actions) {
+                continue;
+            }
+            if !self.start_aside(&mut actions) {
                 break;
             }
         }
-        if let Some((outcome, notify_parent, refusal)) = self.delivery.done()
-            && !self.ended
-        {
-            self.ended = true;
-            actions.push(Action::Done {
-                outcome,
-                notify_parent,
-                refusal,
-            });
-        }
+        self.end(&mut actions);
         actions
+    }
+
+    /// Starts the delivery's aside once its machine is done: a health
+    /// check's answer, or the notice for the workflow that started the run
+    /// the delivery ended. Returns true when it started one.
+    fn start_aside(&mut self, actions: &mut Vec<Action>) -> bool {
+        if self.delivery.done().is_none() || self.current.is_some() || !self.queue.is_empty() {
+            return false;
+        }
+        if self.aside.is_none()
+            && let Some(notice) = self.delivery.take_parent_notice()
+            && let Some(context) = self.aside_context.take()
+        {
+            self.aside = Some((Aside::notify(context, notice, self.now), false));
+        }
+        let Some((aside, started)) = self.aside.as_mut().filter(|(_, started)| !started) else {
+            return false;
+        };
+        *started = true;
+        let delivery = &mut self.delivery;
+        let asked = aside.start(self.now, &mut || delivery.new_id());
+        self.route_aside(asked, actions);
+        true
+    }
+
+    /// Ends the delivery once its machine, its Store writes and its aside
+    /// are done.
+    fn end(&mut self, actions: &mut Vec<Action>) {
+        if self.ended || self.current.is_some() || !self.queue.is_empty() {
+            return;
+        }
+        let Some(mut outcome) = self.delivery.done().cloned() else {
+            return;
+        };
+        let mut aside_errors = Vec::new();
+        match &self.aside {
+            Some((aside, true)) => match aside.done() {
+                Some((given, errors)) => {
+                    outcome = given.unwrap_or(outcome);
+                    aside_errors = errors;
+                }
+                None => return,
+            },
+            Some((_, false)) => return,
+            None => {}
+        }
+        let (mut errors, run_ended) = self.delivery.take_report();
+        errors.append(&mut aside_errors);
+        self.ended = true;
+        actions.push(Action::Done {
+            outcome,
+            errors,
+            run_ended,
+        });
+    }
+
+    /// Carries out what the aside asks: its writes on a Store are decided
+    /// as a client's, its other World calls and its timers go to the host.
+    fn route_aside(&mut self, asked: Vec<aside::Asked>, actions: &mut Vec<Action>) {
+        for asked in asked {
+            match asked {
+                aside::Asked::Call(id, WorldCall::EventsCreate(input)) if self.store.is_some() => {
+                    self.queue
+                        .push_back((id, RulesCall::EventsCreate(input), Caller::Client));
+                }
+                aside::Asked::Call(id, call) => actions.push(Action::WorldCall {
+                    id,
+                    once: None,
+                    call,
+                }),
+                aside::Asked::Timer(id, at) => actions.push(Action::Timer { id, at }),
+            }
+        }
     }
 
     /// Takes what the delivery asked for: Store writes to decide, World
@@ -270,16 +372,28 @@ impl Session {
             match asked {
                 Asked::Call(id, call) => match (&self.store, call) {
                     (Some(_), WorldCall::EventsCreate(input)) => {
-                        self.queue.push_back((id, RulesCall::EventsCreate(input)));
+                        self.queue.push_back((
+                            id,
+                            RulesCall::EventsCreate(input),
+                            Caller::Delivery,
+                        ));
                     }
                     (Some(_), WorldCall::EventsCreateBatch(input)) => {
-                        self.queue
-                            .push_back((id, RulesCall::EventsCreateBatch(input)));
+                        self.queue.push_back((
+                            id,
+                            RulesCall::EventsCreateBatch(input),
+                            Caller::Delivery,
+                        ));
                     }
                     (Some(_), WorldCall::LocksTick(input)) => {
-                        self.queue.push_back((id, RulesCall::LocksTick(input)));
+                        self.queue
+                            .push_back((id, RulesCall::LocksTick(input), Caller::Delivery));
                     }
-                    (_, call) => self.deferred.push(Action::WorldCall { id, call }),
+                    (_, call) => self.deferred.push(Action::WorldCall {
+                        id,
+                        once: once_key(&call),
+                        call,
+                    }),
                 },
                 Asked::Replay(jobs) => actions.push(Action::Replay { jobs }),
                 Asked::Step(invocation) => actions.push(Action::StartStep(invocation)),
@@ -292,19 +406,24 @@ impl Session {
     /// moved the delivery on.
     fn write(&mut self, actions: &mut Vec<Action>) -> bool {
         if self.current.is_none()
-            && let Some((id, call)) = self.queue.pop_front()
+            && let Some((id, call, caller)) = self.queue.pop_front()
         {
             let config = self.store.clone().expect("a Store World");
-            let seed = matches!(
-                call,
-                RulesCall::EventsCreate(_) | RulesCall::EventsCreateBatch(_)
-            )
+            let seed = (caller == Caller::Delivery
+                && matches!(
+                    call,
+                    RulesCall::EventsCreate(_) | RulesCall::EventsCreateBatch(_)
+                ))
             .then_some(self.held.as_ref())
             .flatten();
-            let decided = StoreCall::start(Caller::Delivery, config, self.now, call, seed);
-            self.current = Some((id, decided));
+            let decided = StoreCall::start(caller, config, self.now, call, seed);
+            self.current = Some(Write {
+                id,
+                call: decided,
+                caller,
+            });
         }
-        let Some((id, call)) = &self.current else {
+        let Some(Write { id, call, caller }) = &self.current else {
             actions.append(&mut self.deferred);
             return false;
         };
@@ -323,8 +442,17 @@ impl Session {
             }
             return false;
         };
-        let id = *id;
+        let (id, caller) = (*id, *caller);
         let result = answered.result.clone();
+        if caller == Caller::Client {
+            self.current = None;
+            if let Some((aside, _)) = self.aside.as_mut() {
+                let delivery = &mut self.delivery;
+                let asked = aside.result(self.now, result, &mut || delivery.new_id());
+                self.route_aside(asked, actions);
+            }
+            return true;
+        }
         match call.committed() {
             Some(committed) => self.held = Some(committed.clone()),
             // A refusal may come from records the session no longer knows.
@@ -557,5 +685,23 @@ mod tests {
     fn refuses_values_without_their_prefix() {
         assert!(check_value(&EncodedValue::from_devalue(b"[1]")).is_ok());
         assert!(check_value(&EncodedValue::from(&b"[1]"[..])).is_err());
+    }
+}
+
+/// What the delivery's aside needs of its start, with entropy of its own,
+/// apart from what the delivery's machine draws.
+fn aside_context(start: &DeliveryStart) -> aside::Context {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(start.entropy.as_bytes());
+    hasher.update(b"aside");
+    let seed: [u8; 32] = hasher.finalize().into();
+    aside::Context {
+        capabilities: start.capabilities.clone(),
+        deployment_id: start.deployment_id.clone(),
+        queue_prefix: queue_prefix(&start.meta.queue_name)
+            .unwrap_or(WORKFLOW_QUEUE_PREFIX)
+            .to_owned(),
+        entropy: Entropy::new(seed),
     }
 }

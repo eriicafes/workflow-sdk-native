@@ -37,6 +37,16 @@ pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResu
             .write_multi(input)
             .await
             .map(|()| WorldResult::Done),
+        WorldCall::StreamsClose(input) => world
+            .streams()
+            .close(input)
+            .await
+            .map(|()| WorldResult::Done),
+        WorldCall::HooksGetByToken(input) => world
+            .hooks()
+            .get_by_token(input)
+            .await
+            .map(|x| WorldResult::Hook(Box::new(x))),
         WorldCall::LocksTick(input) => world
             .locks()
             .ok_or_else(|| unsupported("locks.tick"))?

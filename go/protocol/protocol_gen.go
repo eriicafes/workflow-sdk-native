@@ -48,6 +48,12 @@ type ActionWorldCall struct {
 	ID ActionID `cbor:"id"`
 	// The call.
 	Call WorldCall `cbor:"call"`
+	// Makes the call at most once per process while the key is among
+	// the newest the host keeps (10,000, as the Workflow SDK keeps
+	// its sent near-due timers): the host answers a repeat with
+	// `queued` and no message ID without making it, and forgets a key
+	// whose call fails. The host keeps the keys without reading them.
+	Once *string `cbor:"once,omitempty"`
 }
 
 type ActionRead struct {
@@ -85,12 +91,13 @@ type ActionWatch struct {
 type ActionDone struct {
 	// What to do with the message.
 	Outcome DeliveryOutcome `cbor:"outcome"`
-	// The resume the host makes before it acknowledges, when this
-	// delivery ended a run another workflow started.
-	NotifyParent *ParentNotice `cbor:"notifyParent,omitempty"`
-	// Why the delivery discarded its message without running it, which
-	// the host logs as an error.
-	Refusal *string `cbor:"refusal,omitempty"`
+	// Errors the host logs: why the delivery discarded its message
+	// without running it, or why it could not tell the workflow that
+	// started its run that the run ended.
+	Errors []string `cbor:"errors,omitempty"`
+	// The runs whose end the delivery wrote, for the host's lifecycle
+	// hooks.
+	RunEnded []RunEnded `cbor:"runEnded,omitempty"`
 }
 
 // ActionID is the identifier of a World call or a timer within one delivery.
@@ -484,8 +491,8 @@ type Answer struct {
 	StepDone *AnswerStepDone `cbor:"-"`
 	// The timer of an Action::Timer fired.
 	Fired *AnswerFired `cbor:"-"`
-	// Events the World's push brought after an Action::Watch, as it
-	// brought them: the core keeps those it doesn't know.
+	// The events the World's push brought after an Action::Watch, as
+	// it brought them: the core reads those it doesn't know.
 	Events *AnswerEvents `cbor:"-"`
 	// The state of the World's push after an Action::Watch: `true`
 	// once it is subscribed, `false` when it fails or ends.
@@ -522,8 +529,8 @@ type AnswerFired struct {
 }
 
 type AnswerEvents struct {
-	// The events.
-	Events []Event `cbor:"events"`
+	// Their IDs, which hold their slots.
+	EventIDs []EventID `cbor:"eventIds"`
 }
 
 type AnswerWatched struct {
@@ -863,6 +870,20 @@ type ClientResult struct {
 	Done bool `cbor:"-"`
 }
 
+// Codec is the codec payloads are compressed with, as the host's environment
+// chooses it: `zstd` unless `WORKFLOW_COMPRESSION_CODEC=gzip` chooses gzip
+// or `WORKFLOW_DISABLE_COMPRESSION=1` turns compression off.
+type Codec string
+
+const (
+	// zstd.
+	CodecZstd Codec = "zstd"
+	// gzip.
+	CodecGzip Codec = "gzip"
+	// No compression.
+	CodecNone Codec = "none"
+)
+
 // Command is a durable operation workflow code declares. The machine answers each at
 // once with a CommandReply. Commands must be sent in the order the
 // workflow code reaches them; that order is what replay matches against the
@@ -900,6 +921,13 @@ type Command struct {
 	// `generateUlid` does for the IDs its abort signals name. It advances
 	// the stream the run's correlation IDs come from.
 	ULID *CommandULID `cbor:"-"`
+	// Draw random bytes from the run's seed, as the Workflow SDK's
+	// `crypto.getRandomValues` does: each byte is the floor of a
+	// Command::Random value times 256.
+	RandomBytes *CommandRandomBytes `cbor:"-"`
+	// Draw a version 4 UUID from the run's seed, as the Workflow SDK's
+	// `crypto.randomUUID` does from 31 Command::Random values.
+	UUID *CommandUUID `cbor:"-"`
 }
 
 type CommandStep struct {
@@ -995,6 +1023,14 @@ type CommandRandom struct {
 type CommandULID struct {
 }
 
+type CommandRandomBytes struct {
+	// How many bytes.
+	Count uint32 `cbor:"count"`
+}
+
+type CommandUUID struct {
+}
+
 // CommandReply is the machine's answer to a Command.
 type CommandReply struct {
 	// The step's correlation ID, which its Job::StepCompleted or
@@ -1012,6 +1048,10 @@ type CommandReply struct {
 	Random *CommandReplyRandom `cbor:"-"`
 	// The drawn ULID.
 	ULID *CommandReplyULID `cbor:"-"`
+	// The drawn bytes.
+	Bytes *CommandReplyBytes `cbor:"-"`
+	// The drawn UUID.
+	UUID *CommandReplyUUID `cbor:"-"`
 	// The attribute write's ID, which its Job::AttributesSet names.
 	AttributesScheduled *CommandReplyAttributesScheduled `cbor:"-"`
 	// The command is invalid; the SDK throws an error with the message
@@ -1066,6 +1106,16 @@ type CommandReplyRandom struct {
 type CommandReplyULID struct {
 	// The ULID.
 	ULID string `cbor:"ulid"`
+}
+
+type CommandReplyBytes struct {
+	// The bytes.
+	Bytes Payload `cbor:"bytes"`
+}
+
+type CommandReplyUUID struct {
+	// The UUID, in lowercase hex with hyphens.
+	UUID string `cbor:"uuid"`
 }
 
 type CommandReplyAttributesScheduled struct {
@@ -1704,6 +1754,14 @@ type HookResumeInput struct {
 	DeploymentID *string `cbor:"deploymentId,omitempty"`
 }
 
+// HooksGetByTokenInput is the arguments of `hooks.getByToken`.
+type HooksGetByTokenInput struct {
+	// The hook's token.
+	Token string `cbor:"token"`
+	// Whether the hook carries its metadata.
+	ResolveData ResolveData `cbor:"resolveData,omitempty"`
+}
+
 // HooksGetInput is the arguments of `hooks.get`.
 type HooksGetInput struct {
 	// The hook.
@@ -2245,23 +2303,194 @@ type Pagination struct {
 	SortOrder *SortOrder `cbor:"sortOrder,omitempty"`
 }
 
-// ParentNotice is tells the workflow that started a run that the run ended, through the
-// parent's child-run completion hook. The host resumes the hook by its
-// token with the payload, as the client's hook resume does, and never fails
-// the delivery for it: a hook or run that is gone ends the notice, and a
-// conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
-// 6 s before the host logs it and gives up.
-type ParentNotice struct {
-	// The parent run.
-	ParentRunID RunID `cbor:"parentRunId"`
-	// The token of the parent's child-run completion hook.
-	Token string `cbor:"token"`
-	// The hook's payload, `{ runId, status }`.
-	Payload EncodedValue `cbor:"payload"`
-}
-
 // Payload is bytes: a byte string in CBOR, standard base64 in JSON.
 type Payload []byte
+
+// Protection is how a payload or frame is protected.
+type Protection struct {
+	// Not encrypted.
+	None *ProtectionNone `cbor:"-"`
+	// Encrypted with the run's key, behind `encr`.
+	Run *ProtectionRun `cbor:"-"`
+	// Sealed to the run's public key, behind `encp`.
+	Sealed *ProtectionSealed `cbor:"-"`
+}
+
+type ProtectionNone struct {
+}
+
+type ProtectionRun struct {
+	// The run's 32-byte key.
+	RunKey Payload `cbor:"runKey"`
+}
+
+type ProtectionSealed struct {
+	// The run's 32-byte X25519 public key.
+	PublicKey Payload `cbor:"publicKey"`
+}
+
+// PureCall is a pure function of the core.
+type PureCall struct {
+	// How a World's queue routes a message, answered with
+	// PureReply::Route.
+	Route *PureCallRoute `cbor:"-"`
+	// The name of a run's user stream, as the Workflow SDK's
+	// `getWorkflowStreamId` names it, answered with PureReply::Name.
+	StreamName *PureCallStreamName `cbor:"-"`
+	// One frame of an object stream, answered with PureReply::Bytes:
+	// a big-endian `u32` length, then the value's payload, never
+	// compressed, encrypted with the run's key or sealed to its public key
+	// when asked.
+	WriteFrame *PureCallWriteFrame `cbor:"-"`
+	// The values of the whole frames at the start of a stream's bytes,
+	// answered with PureReply::Frames.
+	ReadFrames *PureCallReadFrames `cbor:"-"`
+	// A run's 32-byte key derived from a 32-byte key, such as a
+	// deployment's or a World's root key: HKDF-SHA256 with 32 zero bytes
+	// as salt and `<scope>|<runId>` as info. Answered with
+	// PureReply::Bytes.
+	DeriveRunKey *PureCallDeriveRunKey `cbor:"-"`
+	// The X25519 public key a run's key derives, which payloads written
+	// into the run from outside it are sealed to. Answered with
+	// PureReply::Bytes.
+	PublicKey *PureCallPublicKey `cbor:"-"`
+	// A value wrapped in the payload envelope for a run, answered with
+	// PureReply::Bytes. The core chooses its compression as the
+	// Workflow SDK does: none before spec version 5 or below 1 KiB,
+	// otherwise `codec` when that saves at least 5%.
+	Wrap *PureCallWrap `cbor:"-"`
+	// The value a payload holds, answered with PureReply::Value.
+	Open *PureCallOpen `cbor:"-"`
+}
+
+type PureCallRoute struct {
+	// The message.
+	Message QueuePayload `cbor:"message"`
+	// The spec version its queue options carry.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+}
+
+type PureCallStreamName struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The stream's namespace; none for the run's default stream.
+	Namespace *string `cbor:"namespace,omitempty"`
+}
+
+type PureCallWriteFrame struct {
+	// The value.
+	Value EncodedValue `cbor:"value"`
+	// 32 random bytes, which seed the frame's nonce and ephemeral key.
+	Entropy Payload `cbor:"entropy"`
+	// How to protect it.
+	Protection *Protection `cbor:"protection"`
+}
+
+type PureCallReadFrames struct {
+	// The bytes: chunks as the stream stored them, joined, after the
+	// frames read before.
+	Bytes Payload `cbor:"bytes"`
+	// The run's key, for encrypted or sealed frames.
+	RunKey Payload `cbor:"runKey,omitempty"`
+}
+
+type PureCallDeriveRunKey struct {
+	// The key.
+	Key Payload `cbor:"key"`
+	// The scope: a Vercel project ID, or `workflow-postgres`.
+	Scope string `cbor:"scope"`
+	// The run.
+	RunID RunID `cbor:"runId"`
+}
+
+type PureCallPublicKey struct {
+	// The run's key.
+	RunKey Payload `cbor:"runKey"`
+}
+
+type PureCallWrap struct {
+	// The value.
+	Value EncodedValue `cbor:"value"`
+	// 32 random bytes, which seed the payload's nonce and ephemeral
+	// key.
+	Entropy Payload `cbor:"entropy"`
+	// The codec the host's environment chooses.
+	Codec Codec `cbor:"codec"`
+	// How to protect it.
+	Protection *Protection `cbor:"protection"`
+	// The spec version of the run the payload is written into; the
+	// core's when unset.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+}
+
+type PureCallOpen struct {
+	// The payload.
+	Payload Payload `cbor:"payload"`
+	// The run's key, for an encrypted or sealed payload.
+	RunKey Payload `cbor:"runKey,omitempty"`
+}
+
+// PureReply is the answer to a PureCall.
+type PureReply struct {
+	// How a queue routes a message.
+	Route *PureReplyRoute `cbor:"-"`
+	// A name.
+	Name *PureReplyName `cbor:"-"`
+	// Bytes: a frame, a key or a payload.
+	Bytes *PureReplyBytes `cbor:"-"`
+	// A value.
+	Value *PureReplyValue `cbor:"-"`
+	// The values of whole frames, in order, and the bytes after them,
+	// which start a frame a later chunk ends.
+	Frames *PureReplyFrames `cbor:"-"`
+}
+
+type PureReplyRoute struct {
+	// An orchestrator message waiting behind its run's delivery may be
+	// coalesced into it: it carries nothing the run's log does not
+	// hold.
+	Coalescible bool `cbor:"coalescible"`
+	// The concurrency key a queue that runs one message per key at a
+	// time gives the message, as the Workflow SDK's Vercel World keys
+	// it: a lock tick's gate, and a run's orchestrator message's only
+	// for a run with one orchestrator at a time, of spec version 9 or
+	// later by its own or its options'.
+	ConcurrencyKey *string `cbor:"concurrencyKey,omitempty"`
+	// The gate the message takes, which lets one delivery of it run
+	// at a time: a run's orchestrator message takes its run's ID, a
+	// lock tick `lock-tick:` and its ID. None for a step's message, an
+	// intermediate hop of a wait's timer and a health check, which run
+	// beside any other.
+	GateKey *string `cbor:"gateKey,omitempty"`
+	// The spec version of the run the message belongs to, as
+	// `@workflow/world`'s `messageRunSpecVersion` reads it: its
+	// `runInput`'s, else its `runContext`'s, else its
+	// `runSpecVersion`. A World's lease on the run's deliveries
+	// records it.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+}
+
+type PureReplyName struct {
+	// The name.
+	Name string `cbor:"name"`
+}
+
+type PureReplyBytes struct {
+	// The bytes.
+	Bytes Payload `cbor:"bytes"`
+}
+
+type PureReplyValue struct {
+	// The value.
+	Value EncodedValue `cbor:"value"`
+}
+
+type PureReplyFrames struct {
+	// The values.
+	Values []EncodedValue `cbor:"values"`
+	// The bytes after the last whole frame.
+	Rest Payload `cbor:"rest"`
+}
 
 // QueueBatchInput is `queue.queueBatch`'s input: messages for one queue.
 type QueueBatchInput struct {
@@ -3168,6 +3397,21 @@ type RunDispatchContext struct {
 	StartedAt *UnixMillis `cbor:"startedAt,omitempty"`
 }
 
+// RunEnded is a run whose `run_completed` or `run_failed` a delivery wrote: a write the
+// World took, not one that converged on an end the log already held.
+type RunEnded struct {
+	// The run.
+	RunID RunID `cbor:"runId"`
+	// The run's workflow.
+	WorkflowName string `cbor:"workflowName"`
+	// `completed` or `failed`.
+	Status Status `cbor:"status"`
+	// The `run_failed`'s error, as the World stored it.
+	Error Payload `cbor:"error,omitempty"`
+	// The `run_failed`'s error code, such as `USER_ERROR`.
+	ErrorCode string `cbor:"errorCode,omitempty"`
+}
+
 // RunExpireResult is what `runs.expire` did to a run, and when it next has something due.
 type RunExpireResult struct {
 	// Reports that the decision deletes the run and every record of it
@@ -3525,13 +3769,21 @@ type StepOutcomeCompleted struct {
 type StepOutcomeFailed struct {
 	// The error.
 	Error EncodedValue `cbor:"error"`
+	// The step ended because its abort signal fired: the error is the
+	// abort itself, such as an `AbortError`. The core records it as
+	// the Workflow SDK does, as a `FatalError` whose message is
+	// `Aborted: ` and the error's, with the error's stack.
+	Aborted bool `cbor:"aborted"`
 	// The error is fatal: no retry.
 	Fatal bool `cbor:"fatal"`
 	// The error's message, which the core quotes when it fails the step
 	// for using its attempts.
 	Message string `cbor:"message"`
-	// When to retry, when the error asked for a time.
-	RetryAfter *Timestamp `cbor:"retryAfter,omitempty"`
+	// How long after it returned to retry the step, when the error
+	// asked for a delay, such as a `RetryableError`'s `retryAfter`.
+	// The core adds it to the `now` of the feed that brings the
+	// outcome.
+	RetryAfterMs *Millis `cbor:"retryAfterMs,omitempty"`
 }
 
 // StepResultData is the data of a step_completed, step_failed or step_retrying event.
@@ -3907,6 +4159,10 @@ type WorldCall struct {
 	RunsGetEncryptionKey *WorldCallRunsGetEncryptionKey `cbor:"-"`
 	// Appends chunks to a run's stream.
 	StreamsWriteMulti *WorldCallStreamsWriteMulti `cbor:"-"`
+	// Closes a run's stream.
+	StreamsClose *WorldCallStreamsClose `cbor:"-"`
+	// Reads the hook that holds a token.
+	HooksGetByToken *WorldCallHooksGetByToken `cbor:"-"`
 }
 
 type WorldCallRunsGet struct {
@@ -3947,6 +4203,14 @@ type WorldCallRunsGetEncryptionKey struct {
 
 type WorldCallStreamsWriteMulti struct {
 	Input StreamsWriteMultiInput `cbor:"input"`
+}
+
+type WorldCallStreamsClose struct {
+	Input StreamRef `cbor:"input"`
+}
+
+type WorldCallHooksGetByToken struct {
+	Input HooksGetByTokenInput `cbor:"input"`
 }
 
 // WorldError is a failed World call, as the World RPC reports one.
@@ -4021,6 +4285,8 @@ type WorldResult struct {
 	Queued *QueueResult `cbor:"queued,omitempty"`
 	// The result of `queue.queueBatch`: one result per message.
 	QueuedBatch *[]ResultQueueResultOrWorldError `cbor:"queuedBatch,omitempty"`
+	// The result of `hooks.getByToken`.
+	Hook *Hook `cbor:"hook,omitempty"`
 	// The result of `runs.getEncryptionKey`: the key, or `None` when the run is
 	// not encrypted.
 	EncryptionKey    Payload `cbor:"-"`
@@ -4039,7 +4305,7 @@ type WorldResult struct {
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
-	"ActionDone":                                   {"notifyParent": "object:ParentNotice"},
+	"ActionDone":                                   {"runEnded": "array:object:RunEnded"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
@@ -4059,7 +4325,6 @@ var FieldKinds = map[string]map[string]string{
 	"AnalyticsWait":                                {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
 	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
-	"AnswerEvents":                                 {"events": "array:object:Event"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
 	"CallNextCommit":                               {"commit": "object:StoreCommit"},
 	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
@@ -4092,6 +4357,7 @@ var FieldKinds = map[string]map[string]string{
 	"ClientCallStreamsList":                        {"input": "object:RunRef"},
 	"CommandCreateHook":                            {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"CommandRateLimit":                             {"expiresAt": "time"},
+	"CommandReplyBytes":                            {"bytes": "bytes"},
 	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                                 {"until": "time"},
 	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
@@ -4137,7 +4403,17 @@ var FieldKinds = map[string]map[string]string{
 	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
 	"NewEvent":                                     {"occurredAt": "time"},
 	"PageInfo":                                     {"currentWindowStart": "time", "maxWindowStart": "time"},
-	"ParentNotice":                                 {"payload": "bytes"},
+	"ProtectionRun":                                {"runKey": "bytes"},
+	"ProtectionSealed":                             {"publicKey": "bytes"},
+	"PureCallDeriveRunKey":                         {"key": "bytes"},
+	"PureCallOpen":                                 {"payload": "bytes", "runKey": "bytes"},
+	"PureCallPublicKey":                            {"runKey": "bytes"},
+	"PureCallReadFrames":                           {"bytes": "bytes", "runKey": "bytes"},
+	"PureCallWrap":                                 {"entropy": "bytes", "value": "bytes"},
+	"PureCallWriteFrame":                           {"entropy": "bytes", "value": "bytes"},
+	"PureReplyBytes":                               {"bytes": "bytes"},
+	"PureReplyFrames":                              {"rest": "bytes", "values": "array:bytes"},
+	"PureReplyValue":                               {"value": "bytes"},
 	"QueueBatchInput":                              {"items": "array:object:QueueBatchItem"},
 	"QueueBatchItem":                               {"opts": "object:QueueOptions"},
 	"QueueInput":                                   {"opts": "object:QueueOptions"},
@@ -4184,6 +4460,7 @@ var FieldKinds = map[string]map[string]string{
 	"Run":                                          {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
 	"RunCompletedData":                             {"output": "bytes"},
 	"RunCreatedData":                               {"input": "bytes", "startHook": "object:StartHook"},
+	"RunEnded":                                     {"error": "bytes"},
 	"RunExpireResult":                              {"nextAt": "time"},
 	"RunExpiry":                                    {"at": "time"},
 	"RunFailedData":                                {"error": "bytes"},
@@ -4201,7 +4478,7 @@ var FieldKinds = map[string]map[string]string{
 	"StepInvocation":                               {"input": "bytes", "run": "object:RunInfo", "startedAt": "time"},
 	"StepList":                                     {"data": "array:object:Step", "pageInfo": "object:PageInfo"},
 	"StepOutcomeCompleted":                         {"output": "bytes"},
-	"StepOutcomeFailed":                            {"error": "bytes", "retryAfter": "time"},
+	"StepOutcomeFailed":                            {"error": "bytes"},
 	"StepResultData":                               {"error": "bytes", "result": "bytes", "retryAfter": "time"},
 	"StepStartedData":                              {"input": "bytes"},
 	"StepsListInput":                               {"pagination": "object:Pagination"},
@@ -4220,11 +4497,13 @@ var FieldKinds = map[string]map[string]string{
 	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"WorldCallEventsGet":                           {"input": "object:EventsGetInput"},
 	"WorldCallEventsList":                          {"input": "object:EventsListInput"},
+	"WorldCallHooksGetByToken":                     {"input": "object:HooksGetByTokenInput"},
 	"WorldCallLocksTick":                           {"input": "object:LockTickParams"},
 	"WorldCallQueueQueue":                          {"input": "object:QueueInput"},
 	"WorldCallQueueQueueBatch":                     {"input": "object:QueueBatchInput"},
 	"WorldCallRunsGet":                             {"input": "object:RunsGetInput"},
 	"WorldCallRunsGetEncryptionKey":                {"input": "object:RunsGetEncryptionKeyInput"},
+	"WorldCallStreamsClose":                        {"input": "object:StreamRef"},
 	"WorldCallStreamsWriteMulti":                   {"input": "object:StreamsWriteMultiInput"},
 	"WorldError":                                   {"lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "retryAt": "time"},
 }
@@ -4376,6 +4655,9 @@ func (v *ActionWorldCall) encodeCBOR(e *encoder) {
 
 func (v *ActionWorldCall) fieldCount() int {
 	n := 2
+	if v.Once != nil {
+		n++
+	}
 	return n
 }
 
@@ -4384,6 +4666,10 @@ func (v *ActionWorldCall) encodeFields(e *encoder) {
 	e.uint(uint64(v.ID))
 	e.text("call")
 	v.Call.encodeCBOR(e)
+	if v.Once != nil {
+		e.text("once")
+		e.text((*v.Once))
+	}
 }
 
 func (v *ActionWorldCall) decodeCBOR(d *decoder) {
@@ -4399,6 +4685,14 @@ func (v *ActionWorldCall) decodeCBOR(d *decoder) {
 			v.ID = ActionID(d.uint32())
 		case "call":
 			v.Call.decodeCBOR(d)
+		case "once":
+			if d.null() {
+				v.Once = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Once = p0
+			}
 		default:
 			d.skip()
 		}
@@ -4628,10 +4922,10 @@ func (v *ActionDone) encodeCBOR(e *encoder) {
 
 func (v *ActionDone) fieldCount() int {
 	n := 1
-	if v.NotifyParent != nil {
+	if len(v.Errors) != 0 {
 		n++
 	}
-	if v.Refusal != nil {
+	if len(v.RunEnded) != 0 {
 		n++
 	}
 	return n
@@ -4640,17 +4934,19 @@ func (v *ActionDone) fieldCount() int {
 func (v *ActionDone) encodeFields(e *encoder) {
 	e.text("outcome")
 	v.Outcome.encodeCBOR(e)
-	if v.NotifyParent != nil {
-		e.text("notifyParent")
-		if v.NotifyParent == nil {
-			e.null()
-		} else {
-			v.NotifyParent.encodeCBOR(e)
+	if len(v.Errors) != 0 {
+		e.text("errors")
+		e.arrayHeader(len(v.Errors))
+		for _, item := range v.Errors {
+			e.text(item)
 		}
 	}
-	if v.Refusal != nil {
-		e.text("refusal")
-		e.text((*v.Refusal))
+	if len(v.RunEnded) != 0 {
+		e.text("runEnded")
+		e.arrayHeader(len(v.RunEnded))
+		for i0 := range v.RunEnded {
+			v.RunEnded[i0].encodeCBOR(e)
+		}
 	}
 }
 
@@ -4665,21 +4961,28 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "outcome":
 			v.Outcome.decodeCBOR(d)
-		case "notifyParent":
-			if d.null() {
-				v.NotifyParent = nil
+		case "errors":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.Errors = list0
 			} else {
-				p0 := new(ParentNotice)
-				p0.decodeCBOR(d)
-				v.NotifyParent = p0
+				v.Errors = nil
 			}
-		case "refusal":
-			if d.null() {
-				v.Refusal = nil
+		case "runEnded":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]RunEnded, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, RunEnded{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.RunEnded = list0
 			} else {
-				p0 := new(string)
-				(*p0) = d.text()
-				v.Refusal = p0
+				v.RunEnded = nil
 			}
 		default:
 			d.skip()
@@ -7123,10 +7426,10 @@ func (v *AnswerEvents) fieldCount() int {
 }
 
 func (v *AnswerEvents) encodeFields(e *encoder) {
-	e.text("events")
-	e.arrayHeader(len(v.Events))
-	for i0 := range v.Events {
-		v.Events[i0].encodeCBOR(e)
+	e.text("eventIds")
+	e.arrayHeader(len(v.EventIDs))
+	for i0 := range v.EventIDs {
+		e.text(string(v.EventIDs[i0]))
 	}
 }
 
@@ -7139,16 +7442,17 @@ func (v *AnswerEvents) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "events":
+		case "eventIds":
 			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Event, 0, capacity(n0))
+				list0 := make([]EventID, 0, capacity(n0))
 				for d.more(&n0) {
-					list0 = append(list0, Event{})
-					list0[len(list0)-1].decodeCBOR(d)
+					var value0 EventID
+					value0 = EventID(d.text())
+					list0 = append(list0, value0)
 				}
-				v.Events = list0
+				v.EventIDs = list0
 			} else {
-				v.Events = nil
+				v.EventIDs = nil
 			}
 		default:
 			d.skip()
@@ -9390,6 +9694,16 @@ func (u *Command) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("ulid")
 		u.ULID.encodeFields(e)
+	case u.RandomBytes != nil:
+		e.mapHeader(1 + u.RandomBytes.fieldCount())
+		e.text("type")
+		e.text("randomBytes")
+		u.RandomBytes.encodeFields(e)
+	case u.UUID != nil:
+		e.mapHeader(1 + u.UUID.fieldCount())
+		e.text("type")
+		e.text("uuid")
+		u.UUID.encodeFields(e)
 	default:
 		e.fail(errNoVariant("Command"))
 	}
@@ -9431,6 +9745,12 @@ func (u *Command) decodeCBOR(d *decoder) {
 	case "ulid":
 		u.ULID = new(CommandULID)
 		u.ULID.decodeCBOR(d)
+	case "randomBytes":
+		u.RandomBytes = new(CommandRandomBytes)
+		u.RandomBytes.decodeCBOR(d)
+	case "uuid":
+		u.UUID = new(CommandUUID)
+		u.UUID.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("Command", tag))
@@ -9961,6 +10281,74 @@ func (v *CommandULID) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *CommandRandomBytes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandRandomBytes) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandRandomBytes) encodeFields(e *encoder) {
+	e.text("count")
+	e.uint(uint64(v.Count))
+}
+
+func (v *CommandRandomBytes) decodeCBOR(d *decoder) {
+	*v = CommandRandomBytes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "count":
+			v.Count = uint32(d.uint32())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandRandomBytes", key)
+			return
+		}
+	}
+}
+
+func (v *CommandUUID) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandUUID) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *CommandUUID) encodeFields(e *encoder) {
+}
+
+func (v *CommandUUID) decodeCBOR(d *decoder) {
+	*v = CommandUUID{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandUUID", key)
+			return
+		}
+	}
+}
+
 func (u *CommandReply) encodeCBOR(e *encoder) {
 	switch {
 	case u.StepScheduled != nil:
@@ -9998,6 +10386,16 @@ func (u *CommandReply) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("ulid")
 		u.ULID.encodeFields(e)
+	case u.Bytes != nil:
+		e.mapHeader(1 + u.Bytes.fieldCount())
+		e.text("type")
+		e.text("bytes")
+		u.Bytes.encodeFields(e)
+	case u.UUID != nil:
+		e.mapHeader(1 + u.UUID.fieldCount())
+		e.text("type")
+		e.text("uuid")
+		u.UUID.encodeFields(e)
 	case u.AttributesScheduled != nil:
 		e.mapHeader(1 + u.AttributesScheduled.fieldCount())
 		e.text("type")
@@ -10052,6 +10450,12 @@ func (u *CommandReply) decodeCBOR(d *decoder) {
 	case "ulid":
 		u.ULID = new(CommandReplyULID)
 		u.ULID.decodeCBOR(d)
+	case "bytes":
+		u.Bytes = new(CommandReplyBytes)
+		u.Bytes.decodeCBOR(d)
+	case "uuid":
+		u.UUID = new(CommandReplyUUID)
+		u.UUID.decodeCBOR(d)
 	case "attributesScheduled":
 		u.AttributesScheduled = new(CommandReplyAttributesScheduled)
 		u.AttributesScheduled.decodeCBOR(d)
@@ -10338,6 +10742,78 @@ func (v *CommandReplyULID) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("CommandReplyULID", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyBytes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyBytes) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyBytes) encodeFields(e *encoder) {
+	e.text("bytes")
+	e.bytes(v.Bytes)
+}
+
+func (v *CommandReplyBytes) decodeCBOR(d *decoder) {
+	*v = CommandReplyBytes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "bytes":
+			v.Bytes = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyBytes", key)
+			return
+		}
+	}
+}
+
+func (v *CommandReplyUUID) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CommandReplyUUID) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *CommandReplyUUID) encodeFields(e *encoder) {
+	e.text("uuid")
+	e.text(v.UUID)
+}
+
+func (v *CommandReplyUUID) decodeCBOR(d *decoder) {
+	*v = CommandReplyUUID{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "uuid":
+			v.UUID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CommandReplyUUID", key)
 			return
 		}
 	}
@@ -13177,6 +13653,51 @@ func (v *HookResumeInput) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *HooksGetByTokenInput) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HooksGetByTokenInput) fieldCount() int {
+	n := 1
+	if v.ResolveData != "" {
+		n++
+	}
+	return n
+}
+
+func (v *HooksGetByTokenInput) encodeFields(e *encoder) {
+	e.text("token")
+	e.text(v.Token)
+	if v.ResolveData != "" {
+		e.text("resolveData")
+		e.text(string(v.ResolveData))
+	}
+}
+
+func (v *HooksGetByTokenInput) decodeCBOR(d *decoder) {
+	*v = HooksGetByTokenInput{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "token":
+			v.Token = d.text()
+		case "resolveData":
+			v.ResolveData = ResolveData(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HooksGetByTokenInput", key)
+			return
+		}
+	}
+}
+
 func (v *HooksGetInput) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -15677,27 +16198,62 @@ func (v *Pagination) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *ParentNotice) encodeCBOR(e *encoder) {
+func (u *Protection) encodeCBOR(e *encoder) {
+	switch {
+	case u.None != nil:
+		e.mapHeader(1 + u.None.fieldCount())
+		e.text("type")
+		e.text("none")
+		u.None.encodeFields(e)
+	case u.Run != nil:
+		e.mapHeader(1 + u.Run.fieldCount())
+		e.text("type")
+		e.text("run")
+		u.Run.encodeFields(e)
+	case u.Sealed != nil:
+		e.mapHeader(1 + u.Sealed.fieldCount())
+		e.text("type")
+		e.text("sealed")
+		u.Sealed.encodeFields(e)
+	default:
+		e.fail(errNoVariant("Protection"))
+	}
+}
+
+func (u *Protection) decodeCBOR(d *decoder) {
+	*u = Protection{}
+	switch tag := d.tag("type"); tag {
+	case "none":
+		u.None = new(ProtectionNone)
+		u.None.decodeCBOR(d)
+	case "run":
+		u.Run = new(ProtectionRun)
+		u.Run.decodeCBOR(d)
+	case "sealed":
+		u.Sealed = new(ProtectionSealed)
+		u.Sealed.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("Protection", tag))
+		}
+	}
+}
+
+func (v *ProtectionNone) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *ParentNotice) fieldCount() int {
-	n := 3
+func (v *ProtectionNone) fieldCount() int {
+	n := 0
 	return n
 }
 
-func (v *ParentNotice) encodeFields(e *encoder) {
-	e.text("parentRunId")
-	e.text(string(v.ParentRunID))
-	e.text("token")
-	e.text(v.Token)
-	e.text("payload")
-	e.bytes(v.Payload)
+func (v *ProtectionNone) encodeFields(e *encoder) {
 }
 
-func (v *ParentNotice) decodeCBOR(d *decoder) {
-	*v = ParentNotice{}
+func (v *ProtectionNone) decodeCBOR(d *decoder) {
+	*v = ProtectionNone{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -15705,17 +16261,870 @@ func (v *ParentNotice) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "parentRunId":
-			v.ParentRunID = RunID(d.text())
-		case "token":
-			v.Token = d.text()
-		case "payload":
-			v.Payload = d.bytes()
 		default:
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("ParentNotice", key)
+			d.err = d.fieldError("ProtectionNone", key)
+			return
+		}
+	}
+}
+
+func (v *ProtectionRun) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ProtectionRun) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ProtectionRun) encodeFields(e *encoder) {
+	e.text("runKey")
+	e.bytes(v.RunKey)
+}
+
+func (v *ProtectionRun) decodeCBOR(d *decoder) {
+	*v = ProtectionRun{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runKey":
+			v.RunKey = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ProtectionRun", key)
+			return
+		}
+	}
+}
+
+func (v *ProtectionSealed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ProtectionSealed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *ProtectionSealed) encodeFields(e *encoder) {
+	e.text("publicKey")
+	e.bytes(v.PublicKey)
+}
+
+func (v *ProtectionSealed) decodeCBOR(d *decoder) {
+	*v = ProtectionSealed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "publicKey":
+			v.PublicKey = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ProtectionSealed", key)
+			return
+		}
+	}
+}
+
+func (u *PureCall) encodeCBOR(e *encoder) {
+	switch {
+	case u.Route != nil:
+		e.mapHeader(1 + u.Route.fieldCount())
+		e.text("type")
+		e.text("route")
+		u.Route.encodeFields(e)
+	case u.StreamName != nil:
+		e.mapHeader(1 + u.StreamName.fieldCount())
+		e.text("type")
+		e.text("streamName")
+		u.StreamName.encodeFields(e)
+	case u.WriteFrame != nil:
+		e.mapHeader(1 + u.WriteFrame.fieldCount())
+		e.text("type")
+		e.text("writeFrame")
+		u.WriteFrame.encodeFields(e)
+	case u.ReadFrames != nil:
+		e.mapHeader(1 + u.ReadFrames.fieldCount())
+		e.text("type")
+		e.text("readFrames")
+		u.ReadFrames.encodeFields(e)
+	case u.DeriveRunKey != nil:
+		e.mapHeader(1 + u.DeriveRunKey.fieldCount())
+		e.text("type")
+		e.text("deriveRunKey")
+		u.DeriveRunKey.encodeFields(e)
+	case u.PublicKey != nil:
+		e.mapHeader(1 + u.PublicKey.fieldCount())
+		e.text("type")
+		e.text("publicKey")
+		u.PublicKey.encodeFields(e)
+	case u.Wrap != nil:
+		e.mapHeader(1 + u.Wrap.fieldCount())
+		e.text("type")
+		e.text("wrap")
+		u.Wrap.encodeFields(e)
+	case u.Open != nil:
+		e.mapHeader(1 + u.Open.fieldCount())
+		e.text("type")
+		e.text("open")
+		u.Open.encodeFields(e)
+	default:
+		e.fail(errNoVariant("PureCall"))
+	}
+}
+
+func (u *PureCall) decodeCBOR(d *decoder) {
+	*u = PureCall{}
+	switch tag := d.tag("type"); tag {
+	case "route":
+		u.Route = new(PureCallRoute)
+		u.Route.decodeCBOR(d)
+	case "streamName":
+		u.StreamName = new(PureCallStreamName)
+		u.StreamName.decodeCBOR(d)
+	case "writeFrame":
+		u.WriteFrame = new(PureCallWriteFrame)
+		u.WriteFrame.decodeCBOR(d)
+	case "readFrames":
+		u.ReadFrames = new(PureCallReadFrames)
+		u.ReadFrames.decodeCBOR(d)
+	case "deriveRunKey":
+		u.DeriveRunKey = new(PureCallDeriveRunKey)
+		u.DeriveRunKey.decodeCBOR(d)
+	case "publicKey":
+		u.PublicKey = new(PureCallPublicKey)
+		u.PublicKey.decodeCBOR(d)
+	case "wrap":
+		u.Wrap = new(PureCallWrap)
+		u.Wrap.decodeCBOR(d)
+	case "open":
+		u.Open = new(PureCallOpen)
+		u.Open.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("PureCall", tag))
+		}
+	}
+}
+
+func (v *PureCallRoute) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallRoute) fieldCount() int {
+	n := 1
+	if v.SpecVersion != nil {
+		n++
+	}
+	return n
+}
+
+func (v *PureCallRoute) encodeFields(e *encoder) {
+	e.text("message")
+	e.any(v.Message)
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+}
+
+func (v *PureCallRoute) decodeCBOR(d *decoder) {
+	*v = PureCallRoute{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "message":
+			v.Message = d.any()
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallRoute", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallStreamName) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallStreamName) fieldCount() int {
+	n := 1
+	if v.Namespace != nil {
+		n++
+	}
+	return n
+}
+
+func (v *PureCallStreamName) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	if v.Namespace != nil {
+		e.text("namespace")
+		e.text((*v.Namespace))
+	}
+}
+
+func (v *PureCallStreamName) decodeCBOR(d *decoder) {
+	*v = PureCallStreamName{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "namespace":
+			if d.null() {
+				v.Namespace = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Namespace = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallStreamName", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallWriteFrame) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallWriteFrame) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *PureCallWriteFrame) encodeFields(e *encoder) {
+	e.text("value")
+	e.bytes(v.Value)
+	e.text("protection")
+	if v.Protection == nil {
+		(&Protection{}).encodeCBOR(e)
+	} else {
+		v.Protection.encodeCBOR(e)
+	}
+	e.text("entropy")
+	e.bytes(v.Entropy)
+}
+
+func (v *PureCallWriteFrame) decodeCBOR(d *decoder) {
+	*v = PureCallWriteFrame{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "value":
+			v.Value = d.bytes()
+		case "protection":
+			if d.null() {
+				v.Protection = nil
+			} else {
+				p0 := new(Protection)
+				p0.decodeCBOR(d)
+				v.Protection = p0
+			}
+		case "entropy":
+			v.Entropy = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallWriteFrame", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallReadFrames) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallReadFrames) fieldCount() int {
+	n := 1
+	if len(v.RunKey) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *PureCallReadFrames) encodeFields(e *encoder) {
+	e.text("bytes")
+	e.bytes(v.Bytes)
+	if len(v.RunKey) != 0 {
+		e.text("runKey")
+		if v.RunKey == nil {
+			e.null()
+		} else {
+			e.bytes(v.RunKey)
+		}
+	}
+}
+
+func (v *PureCallReadFrames) decodeCBOR(d *decoder) {
+	*v = PureCallReadFrames{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "bytes":
+			v.Bytes = d.bytes()
+		case "runKey":
+			v.RunKey = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallReadFrames", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallDeriveRunKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallDeriveRunKey) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *PureCallDeriveRunKey) encodeFields(e *encoder) {
+	e.text("key")
+	e.bytes(v.Key)
+	e.text("scope")
+	e.text(v.Scope)
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *PureCallDeriveRunKey) decodeCBOR(d *decoder) {
+	*v = PureCallDeriveRunKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "key":
+			v.Key = d.bytes()
+		case "scope":
+			v.Scope = d.text()
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallDeriveRunKey", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallPublicKey) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallPublicKey) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *PureCallPublicKey) encodeFields(e *encoder) {
+	e.text("runKey")
+	e.bytes(v.RunKey)
+}
+
+func (v *PureCallPublicKey) decodeCBOR(d *decoder) {
+	*v = PureCallPublicKey{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runKey":
+			v.RunKey = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallPublicKey", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallWrap) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallWrap) fieldCount() int {
+	n := 4
+	if v.SpecVersion != nil {
+		n++
+	}
+	return n
+}
+
+func (v *PureCallWrap) encodeFields(e *encoder) {
+	e.text("value")
+	e.bytes(v.Value)
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+	e.text("codec")
+	e.text(string(v.Codec))
+	e.text("protection")
+	if v.Protection == nil {
+		(&Protection{}).encodeCBOR(e)
+	} else {
+		v.Protection.encodeCBOR(e)
+	}
+	e.text("entropy")
+	e.bytes(v.Entropy)
+}
+
+func (v *PureCallWrap) decodeCBOR(d *decoder) {
+	*v = PureCallWrap{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "value":
+			v.Value = d.bytes()
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		case "codec":
+			v.Codec = Codec(d.text())
+		case "protection":
+			if d.null() {
+				v.Protection = nil
+			} else {
+				p0 := new(Protection)
+				p0.decodeCBOR(d)
+				v.Protection = p0
+			}
+		case "entropy":
+			v.Entropy = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallWrap", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallOpen) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallOpen) fieldCount() int {
+	n := 1
+	if len(v.RunKey) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *PureCallOpen) encodeFields(e *encoder) {
+	e.text("payload")
+	e.bytes(v.Payload)
+	if len(v.RunKey) != 0 {
+		e.text("runKey")
+		if v.RunKey == nil {
+			e.null()
+		} else {
+			e.bytes(v.RunKey)
+		}
+	}
+}
+
+func (v *PureCallOpen) decodeCBOR(d *decoder) {
+	*v = PureCallOpen{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "payload":
+			v.Payload = d.bytes()
+		case "runKey":
+			v.RunKey = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallOpen", key)
+			return
+		}
+	}
+}
+
+func (u *PureReply) encodeCBOR(e *encoder) {
+	switch {
+	case u.Route != nil:
+		e.mapHeader(1 + u.Route.fieldCount())
+		e.text("type")
+		e.text("route")
+		u.Route.encodeFields(e)
+	case u.Name != nil:
+		e.mapHeader(1 + u.Name.fieldCount())
+		e.text("type")
+		e.text("name")
+		u.Name.encodeFields(e)
+	case u.Bytes != nil:
+		e.mapHeader(1 + u.Bytes.fieldCount())
+		e.text("type")
+		e.text("bytes")
+		u.Bytes.encodeFields(e)
+	case u.Value != nil:
+		e.mapHeader(1 + u.Value.fieldCount())
+		e.text("type")
+		e.text("value")
+		u.Value.encodeFields(e)
+	case u.Frames != nil:
+		e.mapHeader(1 + u.Frames.fieldCount())
+		e.text("type")
+		e.text("frames")
+		u.Frames.encodeFields(e)
+	default:
+		e.fail(errNoVariant("PureReply"))
+	}
+}
+
+func (u *PureReply) decodeCBOR(d *decoder) {
+	*u = PureReply{}
+	switch tag := d.tag("type"); tag {
+	case "route":
+		u.Route = new(PureReplyRoute)
+		u.Route.decodeCBOR(d)
+	case "name":
+		u.Name = new(PureReplyName)
+		u.Name.decodeCBOR(d)
+	case "bytes":
+		u.Bytes = new(PureReplyBytes)
+		u.Bytes.decodeCBOR(d)
+	case "value":
+		u.Value = new(PureReplyValue)
+		u.Value.decodeCBOR(d)
+	case "frames":
+		u.Frames = new(PureReplyFrames)
+		u.Frames.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("PureReply", tag))
+		}
+	}
+}
+
+func (v *PureReplyRoute) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyRoute) fieldCount() int {
+	n := 1
+	if v.GateKey != nil {
+		n++
+	}
+	if v.ConcurrencyKey != nil {
+		n++
+	}
+	if v.SpecVersion != nil {
+		n++
+	}
+	return n
+}
+
+func (v *PureReplyRoute) encodeFields(e *encoder) {
+	if v.GateKey != nil {
+		e.text("gateKey")
+		e.text((*v.GateKey))
+	}
+	if v.ConcurrencyKey != nil {
+		e.text("concurrencyKey")
+		e.text((*v.ConcurrencyKey))
+	}
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+	e.text("coalescible")
+	e.bool(bool(v.Coalescible))
+}
+
+func (v *PureReplyRoute) decodeCBOR(d *decoder) {
+	*v = PureReplyRoute{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "gateKey":
+			if d.null() {
+				v.GateKey = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.GateKey = p0
+			}
+		case "concurrencyKey":
+			if d.null() {
+				v.ConcurrencyKey = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ConcurrencyKey = p0
+			}
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		case "coalescible":
+			v.Coalescible = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyRoute", key)
+			return
+		}
+	}
+}
+
+func (v *PureReplyName) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyName) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *PureReplyName) encodeFields(e *encoder) {
+	e.text("name")
+	e.text(v.Name)
+}
+
+func (v *PureReplyName) decodeCBOR(d *decoder) {
+	*v = PureReplyName{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "name":
+			v.Name = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyName", key)
+			return
+		}
+	}
+}
+
+func (v *PureReplyBytes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyBytes) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *PureReplyBytes) encodeFields(e *encoder) {
+	e.text("bytes")
+	e.bytes(v.Bytes)
+}
+
+func (v *PureReplyBytes) decodeCBOR(d *decoder) {
+	*v = PureReplyBytes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "bytes":
+			v.Bytes = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyBytes", key)
+			return
+		}
+	}
+}
+
+func (v *PureReplyValue) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyValue) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *PureReplyValue) encodeFields(e *encoder) {
+	e.text("value")
+	e.bytes(v.Value)
+}
+
+func (v *PureReplyValue) decodeCBOR(d *decoder) {
+	*v = PureReplyValue{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "value":
+			v.Value = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyValue", key)
+			return
+		}
+	}
+}
+
+func (v *PureReplyFrames) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyFrames) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *PureReplyFrames) encodeFields(e *encoder) {
+	e.text("values")
+	e.arrayHeader(len(v.Values))
+	for i0 := range v.Values {
+		e.bytes(v.Values[i0])
+	}
+	e.text("rest")
+	e.bytes(v.Rest)
+}
+
+func (v *PureReplyFrames) decodeCBOR(d *decoder) {
+	*v = PureReplyFrames{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "values":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]EncodedValue, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 EncodedValue
+					value0 = d.bytes()
+					list0 = append(list0, value0)
+				}
+				v.Values = list0
+			} else {
+				v.Values = nil
+			}
+		case "rest":
+			v.Rest = d.bytes()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyFrames", key)
 			return
 		}
 	}
@@ -20728,6 +22137,72 @@ func (v *RunDispatchContext) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *RunEnded) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *RunEnded) fieldCount() int {
+	n := 3
+	if len(v.Error) != 0 {
+		n++
+	}
+	if v.ErrorCode != "" {
+		n++
+	}
+	return n
+}
+
+func (v *RunEnded) encodeFields(e *encoder) {
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("workflowName")
+	e.text(v.WorkflowName)
+	e.text("status")
+	e.text(string(v.Status))
+	if len(v.Error) != 0 {
+		e.text("error")
+		if v.Error == nil {
+			e.null()
+		} else {
+			e.bytes(v.Error)
+		}
+	}
+	if v.ErrorCode != "" {
+		e.text("errorCode")
+		e.text(v.ErrorCode)
+	}
+}
+
+func (v *RunEnded) decodeCBOR(d *decoder) {
+	*v = RunEnded{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "workflowName":
+			v.WorkflowName = d.text()
+		case "status":
+			v.Status = Status(d.text())
+		case "error":
+			v.Error = d.bytes()
+		case "errorCode":
+			v.ErrorCode = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("RunEnded", key)
+			return
+		}
+	}
+}
+
 func (v *RunExpireResult) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -22344,8 +23819,8 @@ func (v *StepOutcomeFailed) encodeCBOR(e *encoder) {
 }
 
 func (v *StepOutcomeFailed) fieldCount() int {
-	n := 3
-	if v.RetryAfter != nil {
+	n := 4
+	if v.RetryAfterMs != nil {
 		n++
 	}
 	return n
@@ -22358,10 +23833,12 @@ func (v *StepOutcomeFailed) encodeFields(e *encoder) {
 	e.text(v.Message)
 	e.text("fatal")
 	e.bool(bool(v.Fatal))
-	if v.RetryAfter != nil {
-		e.text("retryAfter")
-		e.time(int64((*v.RetryAfter)))
+	if v.RetryAfterMs != nil {
+		e.text("retryAfterMs")
+		e.int(int64((*v.RetryAfterMs)))
 	}
+	e.text("aborted")
+	e.bool(bool(v.Aborted))
 }
 
 func (v *StepOutcomeFailed) decodeCBOR(d *decoder) {
@@ -22379,14 +23856,16 @@ func (v *StepOutcomeFailed) decodeCBOR(d *decoder) {
 			v.Message = d.text()
 		case "fatal":
 			v.Fatal = d.boolean()
-		case "retryAfter":
+		case "retryAfterMs":
 			if d.null() {
-				v.RetryAfter = nil
+				v.RetryAfterMs = nil
 			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.time())
-				v.RetryAfter = p0
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.RetryAfterMs = p0
 			}
+		case "aborted":
+			v.Aborted = d.boolean()
 		default:
 			d.skip()
 		}
@@ -24304,6 +25783,16 @@ func (u *WorldCall) encodeCBOR(e *encoder) {
 		e.text("method")
 		e.text("streams.writeMulti")
 		u.StreamsWriteMulti.encodeFields(e)
+	case u.StreamsClose != nil:
+		e.mapHeader(1 + u.StreamsClose.fieldCount())
+		e.text("method")
+		e.text("streams.close")
+		u.StreamsClose.encodeFields(e)
+	case u.HooksGetByToken != nil:
+		e.mapHeader(1 + u.HooksGetByToken.fieldCount())
+		e.text("method")
+		e.text("hooks.getByToken")
+		u.HooksGetByToken.encodeFields(e)
 	default:
 		e.fail(errNoVariant("WorldCall"))
 	}
@@ -24342,6 +25831,12 @@ func (u *WorldCall) decodeCBOR(d *decoder) {
 	case "streams.writeMulti":
 		u.StreamsWriteMulti = new(WorldCallStreamsWriteMulti)
 		u.StreamsWriteMulti.decodeCBOR(d)
+	case "streams.close":
+		u.StreamsClose = new(WorldCallStreamsClose)
+		u.StreamsClose.decodeCBOR(d)
+	case "hooks.getByToken":
+		u.HooksGetByToken = new(WorldCallHooksGetByToken)
+		u.HooksGetByToken.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("WorldCall", tag))
@@ -24709,6 +26204,78 @@ func (v *WorldCallStreamsWriteMulti) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *WorldCallStreamsClose) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallStreamsClose) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallStreamsClose) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallStreamsClose) decodeCBOR(d *decoder) {
+	*v = WorldCallStreamsClose{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallStreamsClose", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallHooksGetByToken) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallHooksGetByToken) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallHooksGetByToken) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallHooksGetByToken) decodeCBOR(d *decoder) {
+	*v = WorldCallHooksGetByToken{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallHooksGetByToken", key)
+			return
+		}
+	}
+}
+
 func (v *WorldError) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -24956,6 +26523,14 @@ func (u *WorldResult) encodeCBOR(e *encoder) {
 				(*u.QueuedBatch)[i0].encodeCBOR(e)
 			}
 		}
+	case u.Hook != nil:
+		e.mapHeader(1)
+		e.text("hook")
+		if u.Hook == nil {
+			(&Hook{}).encodeCBOR(e)
+		} else {
+			u.Hook.encodeCBOR(e)
+		}
 	case u.EncryptionKeySet:
 		e.mapHeader(1)
 		e.text("encryptionKey")
@@ -25074,6 +26649,14 @@ func (u *WorldResult) decodeCBOR(d *decoder) {
 					(*p0) = nil
 				}
 				u.QueuedBatch = p0
+			}
+		case "hook":
+			if d.null() {
+				u.Hook = nil
+			} else {
+				p0 := new(Hook)
+				p0.decodeCBOR(d)
+				u.Hook = p0
 			}
 		case "encryptionKey":
 			u.EncryptionKeySet = true
@@ -25728,6 +27311,8 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case Codec:
+		e.text(string(v))
 	case Command:
 		v.encodeCBOR(e)
 	case *Command:
@@ -25776,6 +27361,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case CommandRandomBytes:
+		v.encodeCBOR(e)
+	case *CommandRandomBytes:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case CommandRateLimit:
 		v.encodeCBOR(e)
 	case *CommandRateLimit:
@@ -25803,6 +27396,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case CommandReplyAttributesScheduled:
 		v.encodeCBOR(e)
 	case *CommandReplyAttributesScheduled:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandReplyBytes:
+		v.encodeCBOR(e)
+	case *CommandReplyBytes:
 		if v == nil {
 			e.null()
 		} else {
@@ -25888,6 +27489,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case CommandReplyUUID:
+		v.encodeCBOR(e)
+	case *CommandReplyUUID:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case CommandReplyWaitScheduled:
 		v.encodeCBOR(e)
 	case *CommandReplyWaitScheduled:
@@ -25923,6 +27532,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case CommandULID:
 		v.encodeCBOR(e)
 	case *CommandULID:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CommandUUID:
+		v.encodeCBOR(e)
+	case *CommandUUID:
 		if v == nil {
 			e.null()
 		} else {
@@ -26205,6 +27822,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case HookResumeInput:
 		v.encodeCBOR(e)
 	case *HookResumeInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HooksGetByTokenInput:
+		v.encodeCBOR(e)
+	case *HooksGetByTokenInput:
 		if v == nil {
 			e.null()
 		} else {
@@ -26516,16 +28141,160 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case ParentNotice:
+	case Payload:
+		e.bytes(v)
+	case Protection:
 		v.encodeCBOR(e)
-	case *ParentNotice:
+	case *Protection:
 		if v == nil {
 			e.null()
 		} else {
 			v.encodeCBOR(e)
 		}
-	case Payload:
-		e.bytes(v)
+	case ProtectionNone:
+		v.encodeCBOR(e)
+	case *ProtectionNone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ProtectionRun:
+		v.encodeCBOR(e)
+	case *ProtectionRun:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ProtectionSealed:
+		v.encodeCBOR(e)
+	case *ProtectionSealed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCall:
+		v.encodeCBOR(e)
+	case *PureCall:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallDeriveRunKey:
+		v.encodeCBOR(e)
+	case *PureCallDeriveRunKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallOpen:
+		v.encodeCBOR(e)
+	case *PureCallOpen:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallPublicKey:
+		v.encodeCBOR(e)
+	case *PureCallPublicKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallReadFrames:
+		v.encodeCBOR(e)
+	case *PureCallReadFrames:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallRoute:
+		v.encodeCBOR(e)
+	case *PureCallRoute:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallStreamName:
+		v.encodeCBOR(e)
+	case *PureCallStreamName:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallWrap:
+		v.encodeCBOR(e)
+	case *PureCallWrap:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallWriteFrame:
+		v.encodeCBOR(e)
+	case *PureCallWriteFrame:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReply:
+		v.encodeCBOR(e)
+	case *PureReply:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReplyBytes:
+		v.encodeCBOR(e)
+	case *PureReplyBytes:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReplyFrames:
+		v.encodeCBOR(e)
+	case *PureReplyFrames:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReplyName:
+		v.encodeCBOR(e)
+	case *PureReplyName:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReplyRoute:
+		v.encodeCBOR(e)
+	case *PureReplyRoute:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReplyValue:
+		v.encodeCBOR(e)
+	case *PureReplyValue:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case QueueBatchInput:
 		v.encodeCBOR(e)
 	case *QueueBatchInput:
@@ -27304,6 +29073,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case RunEnded:
+		v.encodeCBOR(e)
+	case *RunEnded:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case RunExpireResult:
 		v.encodeCBOR(e)
 	case *RunExpireResult:
@@ -27790,6 +29567,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case WorldCallHooksGetByToken:
+		v.encodeCBOR(e)
+	case *WorldCallHooksGetByToken:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case WorldCallLocksTick:
 		v.encodeCBOR(e)
 	case *WorldCallLocksTick:
@@ -27825,6 +29610,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case WorldCallRunsGetEncryptionKey:
 		v.encodeCBOR(e)
 	case *WorldCallRunsGetEncryptionKey:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case WorldCallStreamsClose:
+		v.encodeCBOR(e)
+	case *WorldCallStreamsClose:
 		if v == nil {
 			e.null()
 		} else {
@@ -28022,6 +29815,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *ClientResult:
 		v.decodeCBOR(d)
+	case *Codec:
+		*v = Codec(d.text())
 	case *Command:
 		v.decodeCBOR(d)
 	case *CommandAwaitHookCreation:
@@ -28034,6 +29829,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *CommandRandom:
 		v.decodeCBOR(d)
+	case *CommandRandomBytes:
+		v.decodeCBOR(d)
 	case *CommandRateLimit:
 		v.decodeCBOR(d)
 	case *CommandReleaseLock:
@@ -28041,6 +29838,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *CommandReply:
 		v.decodeCBOR(d)
 	case *CommandReplyAttributesScheduled:
+		v.decodeCBOR(d)
+	case *CommandReplyBytes:
 		v.decodeCBOR(d)
 	case *CommandReplyCall:
 		v.decodeCBOR(d)
@@ -28062,6 +29861,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *CommandReplyULID:
 		v.decodeCBOR(d)
+	case *CommandReplyUUID:
+		v.decodeCBOR(d)
 	case *CommandReplyWaitScheduled:
 		v.decodeCBOR(d)
 	case *CommandSetAttributes:
@@ -28071,6 +29872,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *CommandStep:
 		v.decodeCBOR(d)
 	case *CommandULID:
+		v.decodeCBOR(d)
+	case *CommandUUID:
 		v.decodeCBOR(d)
 	case *DeleteDataOutcome:
 		*v = DeleteDataOutcome(d.text())
@@ -28149,6 +29952,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *HookResumeContext:
 		v.decodeCBOR(d)
 	case *HookResumeInput:
+		v.decodeCBOR(d)
+	case *HooksGetByTokenInput:
 		v.decodeCBOR(d)
 	case *HooksGetInput:
 		v.decodeCBOR(d)
@@ -28234,10 +30039,46 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Pagination:
 		v.decodeCBOR(d)
-	case *ParentNotice:
-		v.decodeCBOR(d)
 	case *Payload:
 		*v = d.bytes()
+	case *Protection:
+		v.decodeCBOR(d)
+	case *ProtectionNone:
+		v.decodeCBOR(d)
+	case *ProtectionRun:
+		v.decodeCBOR(d)
+	case *ProtectionSealed:
+		v.decodeCBOR(d)
+	case *PureCall:
+		v.decodeCBOR(d)
+	case *PureCallDeriveRunKey:
+		v.decodeCBOR(d)
+	case *PureCallOpen:
+		v.decodeCBOR(d)
+	case *PureCallPublicKey:
+		v.decodeCBOR(d)
+	case *PureCallReadFrames:
+		v.decodeCBOR(d)
+	case *PureCallRoute:
+		v.decodeCBOR(d)
+	case *PureCallStreamName:
+		v.decodeCBOR(d)
+	case *PureCallWrap:
+		v.decodeCBOR(d)
+	case *PureCallWriteFrame:
+		v.decodeCBOR(d)
+	case *PureReply:
+		v.decodeCBOR(d)
+	case *PureReplyBytes:
+		v.decodeCBOR(d)
+	case *PureReplyFrames:
+		v.decodeCBOR(d)
+	case *PureReplyName:
+		v.decodeCBOR(d)
+	case *PureReplyRoute:
+		v.decodeCBOR(d)
+	case *PureReplyValue:
+		v.decodeCBOR(d)
 	case *QueueBatchInput:
 		v.decodeCBOR(d)
 	case *QueueBatchItem:
@@ -28436,6 +30277,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RunDispatchContext:
 		v.decodeCBOR(d)
+	case *RunEnded:
+		v.decodeCBOR(d)
 	case *RunExpireResult:
 		v.decodeCBOR(d)
 	case *RunExpiry:
@@ -28568,6 +30411,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *WorldCallEventsList:
 		v.decodeCBOR(d)
+	case *WorldCallHooksGetByToken:
+		v.decodeCBOR(d)
 	case *WorldCallLocksTick:
 		v.decodeCBOR(d)
 	case *WorldCallQueueQueue:
@@ -28577,6 +30422,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *WorldCallRunsGet:
 		v.decodeCBOR(d)
 	case *WorldCallRunsGetEncryptionKey:
+		v.decodeCBOR(d)
+	case *WorldCallStreamsClose:
 		v.decodeCBOR(d)
 	case *WorldCallStreamsWriteMulti:
 		v.decodeCBOR(d)
@@ -29649,6 +31496,30 @@ func (v *CommandULID) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandRandomBytes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandRandomBytes) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandUUID) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandUUID) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v CommandReply) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -29741,6 +31612,30 @@ func (v CommandReplyULID) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *CommandReplyULID) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyBytes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyBytes) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CommandReplyUUID) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CommandReplyUUID) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -30213,6 +32108,18 @@ func (v *HookResumeInput) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HooksGetByTokenInput) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HooksGetByTokenInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v HooksGetInput) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -30657,14 +32564,230 @@ func (v *Pagination) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v ParentNotice) MarshalCBOR() ([]byte, error) {
+func (v Protection) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *ParentNotice) UnmarshalCBOR(data []byte) error {
+func (v *Protection) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ProtectionNone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ProtectionNone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ProtectionRun) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ProtectionRun) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ProtectionSealed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ProtectionSealed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCall) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCall) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallRoute) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallRoute) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallStreamName) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallStreamName) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallWriteFrame) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallWriteFrame) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallReadFrames) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallReadFrames) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallDeriveRunKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallDeriveRunKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallPublicKey) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallPublicKey) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallWrap) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallWrap) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallOpen) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallOpen) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReply) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReply) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyRoute) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyRoute) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyName) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyName) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyBytes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyBytes) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyValue) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyValue) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyFrames) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyFrames) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -31833,6 +33956,18 @@ func (v *RunDispatchContext) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v RunEnded) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *RunEnded) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v RunExpireResult) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -32609,6 +34744,30 @@ func (v WorldCallStreamsWriteMulti) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *WorldCallStreamsWriteMulti) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallStreamsClose) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallStreamsClose) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallHooksGetByToken) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallHooksGetByToken) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

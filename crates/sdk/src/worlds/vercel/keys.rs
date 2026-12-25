@@ -2,23 +2,16 @@
 //! deployment a run of that deployment has its key derived from the
 //! deployment's key; any other run's key is fetched from Vercel's API.
 
-use hkdf::Hkdf;
-use sha2::Sha256;
 use workflow_native_protocol::time::Timestamp;
 use workflow_native_protocol::world::WorldError;
 
 use super::errors;
 use super::fetch::{Method, Request, Response, component, form};
 
-/// Derives a run's key from its deployment's 32-byte key: HKDF-SHA256 with
-/// a zero salt and `"{project_id}|{run_id}"` as its info, as `deriveRunKey`
-/// does.
+/// Derives a run's key from its deployment's 32-byte key, as
+/// `deriveRunKey` does: the core's derivation scoped by the project.
 pub fn derive_run_key(deployment_key: &[u8; 32], project_id: &str, run_id: &str) -> [u8; 32] {
-    let hkdf = Hkdf::<Sha256>::new(Some(&[0u8; 32]), deployment_key);
-    let mut key = [0u8; 32];
-    hkdf.expand(format!("{project_id}|{run_id}").as_bytes(), &mut key)
-        .expect("32 bytes is a valid HKDF-SHA256 length");
-    key
+    workflow_native_core::pure::derive_run_key(deployment_key, project_id, run_id)
 }
 
 /// The request of a run's key from Vercel's API:

@@ -39,7 +39,7 @@
 //!         Timer(id, at)        => arm a timer;                   later Fired(id)
 //!         Watch(run, slot)     => subscribe to the World's push of the run's
 //!                                 events;          later Events, Watched(live)
-//!         Done(outcome)        => resume the parent's hook if asked, then
+//!         Done(outcome)        => log its errors, report its run ends, then
 //!                                 acknowledge or redeliver the message; stop
 //!     }
 //!     turn = feed(Feed { now, answers })   // what is ready, waiting for one
@@ -65,8 +65,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::entities::{AttributeChange, HookForceClaim};
-use crate::event::Event;
-use crate::ids::{HookId, RunId, StepId, WaitId};
+use crate::ids::{EventId, HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
 use crate::rules::RulesRead;
@@ -269,6 +268,13 @@ pub enum Action {
         id: ActionId,
         /// The call.
         call: WorldCall,
+        /// Makes the call at most once per process while the key is among
+        /// the newest the host keeps (10,000, as the Workflow SDK keeps
+        /// its sent near-due timers): the host answers a repeat with
+        /// `queued` and no message ID without making it, and forgets a key
+        /// whose call fails. The host keeps the keys without reading them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        once: Option<String>,
     },
     /// Records to read on the Store, in the transaction of the write the
     /// core decides, which the first read of it opens. The host answers
@@ -329,33 +335,36 @@ pub enum Action {
     Done {
         /// What to do with the message.
         outcome: DeliveryOutcome,
-        /// The resume the host makes before it acknowledges, when this
-        /// delivery ended a run another workflow started.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        notify_parent: Option<ParentNotice>,
-        /// Why the delivery discarded its message without running it, which
-        /// the host logs as an error.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        refusal: Option<String>,
+        /// Errors the host logs: why the delivery discarded its message
+        /// without running it, or why it could not tell the workflow that
+        /// started its run that the run ended.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        errors: Vec<String>,
+        /// The runs whose end the delivery wrote, for the host's lifecycle
+        /// hooks.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        run_ended: Vec<RunEnded>,
     },
 }
 
-/// Tells the workflow that started a run that the run ended, through the
-/// parent's child-run completion hook. The host resumes the hook by its
-/// token with the payload, as the client's hook resume does, and never fails
-/// the delivery for it: a hook or run that is gone ends the notice, and a
-/// conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
-/// 6 s before the host logs it and gives up.
+/// A run whose `run_completed` or `run_failed` a delivery wrote: a write the
+/// World took, not one that converged on an end the log already held.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct ParentNotice {
-    /// The parent run.
-    pub parent_run_id: RunId,
-    /// The token of the parent's child-run completion hook.
-    pub token: String,
-    /// The hook's payload, `{ runId, status }`.
-    pub payload: EncodedValue,
+pub struct RunEnded {
+    /// The run.
+    pub run_id: RunId,
+    /// The run's workflow.
+    pub workflow_name: String,
+    /// `completed` or `failed`.
+    pub status: crate::status::Status,
+    /// The `run_failed`'s error, as the World stored it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Payload>,
+    /// The `run_failed`'s error code, such as `USER_ERROR`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error_code: String,
 }
 
 /// The identifier of a World call or a timer within one delivery.
@@ -419,11 +428,11 @@ pub enum Answer {
         /// The timer.
         id: ActionId,
     },
-    /// Events the World's push brought after an [`Action::Watch`], as it
-    /// brought them: the core keeps those it doesn't know.
+    /// The events the World's push brought after an [`Action::Watch`], as
+    /// it brought them: the core reads those it doesn't know.
     Events {
-        /// The events.
-        events: Vec<Event>,
+        /// Their IDs, which hold their slots.
+        event_ids: Vec<EventId>,
     },
     /// The state of the World's push after an [`Action::Watch`]: `true`
     /// once it is subscribed, `false` when it fails or ends.
@@ -752,6 +761,16 @@ pub enum Command {
     /// `generateUlid` does for the IDs its abort signals name. It advances
     /// the stream the run's correlation IDs come from.
     Ulid,
+    /// Draw random bytes from the run's seed, as the Workflow SDK's
+    /// `crypto.getRandomValues` does: each byte is the floor of a
+    /// [`Command::Random`] value times 256.
+    RandomBytes {
+        /// How many bytes.
+        count: u32,
+    },
+    /// Draw a version 4 UUID from the run's seed, as the Workflow SDK's
+    /// `crypto.randomUUID` does from 31 [`Command::Random`] values.
+    Uuid,
 }
 
 /// Whether an orchestrator may run a step's attempts itself.
@@ -814,6 +833,16 @@ pub enum CommandReply {
     Ulid {
         /// The ULID.
         ulid: String,
+    },
+    /// The drawn bytes.
+    Bytes {
+        /// The bytes.
+        bytes: Payload,
+    },
+    /// The drawn UUID.
+    Uuid {
+        /// The UUID, in lowercase hex with hyphens.
+        uuid: String,
     },
     /// The attribute write's ID, which its [`Job::AttributesSet`] names.
     AttributesScheduled {
@@ -932,9 +961,18 @@ pub enum StepOutcome {
         /// The error is fatal: no retry.
         #[serde(default)]
         fatal: bool,
-        /// When to retry, when the error asked for a time.
+        /// How long after it returned to retry the step, when the error
+        /// asked for a delay, such as a `RetryableError`'s `retryAfter`.
+        /// The core adds it to the `now` of the feed that brings the
+        /// outcome.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        retry_after: Option<Timestamp>,
+        retry_after_ms: Option<Millis>,
+        /// The step ended because its abort signal fired: the error is the
+        /// abort itself, such as an `AbortError`. The core records it as
+        /// the Workflow SDK does, as a `FatalError` whose message is
+        /// `Aborted: ` and the error's, with the error's stack.
+        #[serde(default)]
+        aborted: bool,
     },
 }
 

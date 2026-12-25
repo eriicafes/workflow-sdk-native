@@ -198,7 +198,8 @@ const boom = await stepError(new Error('boom'));
   startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
   const retryAfter = NOW + 5_500;
   const err = await stepError(new errs.RetryableError('later', { retryAfter: new Date(retryAfter) }));
-  v.stepDone({ type: 'failed', error: val(err), message: 'later', fatal: false, retryAfter });
+  // The host sends the delay; the core adds it to the feed's time.
+  v.stepDone({ type: 'failed', error: val(err), message: 'later', fatal: false, retryAfterMs: retryAfter - v.now });
   const data = { stepName: STEP, attempt: 1, error: b64('devl' + err), retryAfter };
   const [w] = v.calls(call.create('step_retrying', data));
   v.answer(w, eventResult(event('step_retrying', data, NOW + 21)));
@@ -219,6 +220,27 @@ const boom = await stepError(new Error('boom'));
   v.answer(w, eventResult(event('step_failed', data, NOW + 21)));
   wake(v);
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep`);
+}
+
+// 4b. A step its abort signal ended fails at once: the core records the
+// abort as the SDK's promoteAbortErrorToFatal makes it, a FatalError with
+// the abort's message and stack.
+{
+  const { promoteAbortErrorToFatal } = await import(`${SDK}/@workflow/core/dist/types.js`);
+  const creation = created();
+  const v = new Vector('step-aborted', "a step its abort signal ended fails without a retry, its abort recorded as a FatalError", deliveryStart({ message: { stepCreatedEventId: creation.eventId, stepCreatedAt: CREATED } }));
+  readRunAndInput(v, creation);
+  startAttempt(v, 1, { stepCreatedAt: CREATED }, NOW + 5);
+  const abort = noStack(Object.assign(new Error('the order was cancelled'), { name: 'AbortError' }));
+  abort.stack = 'AbortError: the order was cancelled';
+  const sent = await stepError(abort);
+  v.stepDone({ type: 'failed', error: val(sent), message: 'the order was cancelled', fatal: false, aborted: true });
+  const recorded = await stepError(promoteAbortErrorToFatal(abort));
+  const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 1, error: b64('devl' + recorded) };
+  const [w] = v.calls(call.create('step_failed', data, { afterStepBody: true }));
+  v.answer(w, eventResult(event('step_failed', data, NOW + 21)));
+  wake(v);
+  v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep; types.js > promoteAbortErrorToFatal`);
 }
 
 // 5. The last attempt fails: the step fails with the error as its cause.

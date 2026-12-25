@@ -43,6 +43,12 @@ export declare class Instance {
    * encoded CallStart; returns its session and the encoded first CallNext.
    */
   startCall(start: Uint8Array): [CallSession, Uint8Array];
+  /**
+   * Answers an encoded PureCall, one of the core's pure functions (a
+   * queue's routing, stream names and frames, run keys, the payload
+   * envelope); returns the encoded PureReply.
+   */
+  pure(call: Uint8Array): Uint8Array;
 }
 
 /** One delivery's session. */

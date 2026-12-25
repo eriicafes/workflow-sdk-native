@@ -109,6 +109,24 @@ impl RunSeed {
     }
 }
 
+/// A version 4 UUID made from values in [0, 1) as the Workflow SDK's
+/// sandbox makes `crypto.randomUUID`: 31 values, one for each of its 36
+/// characters but the hyphens at 8, 13, 18 and 23 and the `4` at 14; at 19
+/// one of `89ab`, and elsewhere a hex digit.
+pub fn uuid(mut value: impl FnMut() -> f64) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(36);
+    for position in 0..36 {
+        match position {
+            8 | 13 | 18 | 23 => out.push('-'),
+            14 => out.push('4'),
+            19 => out.push(HEX[8 + (value() * 4.0).floor() as usize % 4] as char),
+            _ => out.push(HEX[(value() * 16.0).floor() as usize % 16] as char),
+        }
+    }
+    out
+}
+
 /// Returns the creation time encoded in a run ID, in Unix milliseconds: the
 /// time of its ULID with the region tag bit cleared.
 pub fn run_created_at(run_id: &str) -> Result<u64, SeedError> {

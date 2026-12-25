@@ -503,6 +503,12 @@ mod imp {
                 attributes.push(KeyValue::new("workflow.stream.name", input.name.clone()));
                 internal("world.streams.writeMulti", attributes)
             }
+            WorldCall::StreamsClose(input) => {
+                let mut attributes = run(&input.run_id);
+                attributes.push(KeyValue::new("workflow.stream.name", input.name.clone()));
+                internal("world.streams.close", attributes)
+            }
+            WorldCall::HooksGetByToken(_) => internal("world.hooks.getByToken", Vec::new()),
             WorldCall::LocksTick(input) => internal(
                 "world.locks.tick",
                 vec![KeyValue::new("workflow.lock.tick.id", input.id.clone())],
@@ -633,13 +639,15 @@ mod imp {
                     error,
                     message,
                     fatal,
-                    retry_after,
+                    retry_after_ms,
+                    aborted,
                 } => {
+                    let fatal = &(*fatal || *aborted);
                     let error = Error::from_devalue(&crate::executor::text(error));
                     let name = error.name().to_owned();
                     let category = if *fatal {
                         "fatal"
-                    } else if retry_after.is_some() {
+                    } else if retry_after_ms.is_some() {
                         "retryable"
                     } else {
                         "transient"
@@ -663,10 +671,8 @@ mod imp {
                             KeyValue::new("step.retry.exhausted", true),
                         ]);
                     } else {
-                        let seconds = retry_after.map_or(1, |at| {
-                            let millis = at.0.saturating_sub(crate::runtime::now().0);
-                            ((millis + 999) / 1000).max(1)
-                        });
+                        let seconds = retry_after_ms
+                            .map_or(1, |after| (after.0.div_ceil(1000) as i64).max(1));
                         span.set_attributes([
                             KeyValue::new("step.retry.timeout_seconds", seconds),
                             KeyValue::new("step.retry.will_retry", true),

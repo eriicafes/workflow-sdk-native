@@ -36,6 +36,12 @@ their first source.
 
   They pin execution, and run against the core alone, with no World, SDK or
   language code.
+- **Pure vectors** (`vectors/pure/`): a call of one of the core's pure
+  functions (`PureCall`) and its reply: a queue's routing, stream names and
+  frames, run keys and the envelope's compression choice. Rust
+  (`crates/core/tests/pure_vectors.rs`), Go (`go/core`) and JavaScript
+  (`js/tests`) call them through the core each host links, so the three
+  give the same answers.
 - **World vectors** (`vectors/world/`): World calls, each with the time it
   is made at and the answer of the Workflow SDK's reference World. They pin
   what a World answers, for Worlds written for the core.
@@ -382,7 +388,7 @@ once its vectors are converted.
 |---|---|
 | go-workflow `durable_wait_test.go` `TestCancelledDeadlinesDoNotFireOnReplayAfterExpiry` | Cancellation contexts are go-workflow's own; cancellation in the core is a later topic. |
 | go-workflow `timers_test.go` `TestHandoffArmsTheEarliestOpenWaitOfItsOwnChainWhenItCreatedIt` | A handoff to a new message is part of lingering, which the core doesn't do. |
-| go-workflow `timers_test.go` `TestDeliveryThatMayHoldACoalescedTimerArmsNearDueWaitsByTheSecond`, its last check | A process remembering the near-due timers it sent needs state across deliveries; the core sends them again and the queue drops them by key (`orchestrator-wait-near-due` covers the rest). |
+| go-workflow `timers_test.go` `TestDeliveryThatMayHoldACoalescedTimerArmsNearDueWaitsByTheSecond`, its last check | A process remembering the near-due timers it sent needs state across deliveries: the core names the key as the call's `once` (`orchestrator-wait-near-due`), and the host keeps the keys. |
 
 ### Hooks
 

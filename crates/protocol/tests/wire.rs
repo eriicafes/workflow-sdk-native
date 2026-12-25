@@ -7,6 +7,7 @@ use workflow_native_protocol::world::EventsGetInput;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use workflow_native_protocol::client::StreamRef;
 use workflow_native_protocol::entities::{AttributeChange, StartHook};
 use workflow_native_protocol::event::{
     Event, EventKind, HookCreatedData, LockAcquiredData, LockCreatedData, LockFailedData,
@@ -15,15 +16,17 @@ use workflow_native_protocol::event::{
 };
 use workflow_native_protocol::ids::{EventId, HookId, RunId, StepId, WaitId};
 use workflow_native_protocol::payload::{EncodedValue, Payload};
+use workflow_native_protocol::pure::{PureCall, PureReply};
 use workflow_native_protocol::queue::{
     HookResumeInput, LockTickPayload, QueueBatchInput, QueueBatchItem, QueueInput, QueueMeta,
     QueueOptions, QueuePayload, RunDispatchContext, RunInput, StepDispatchInput,
     WorkflowInvokePayload,
 };
+use workflow_native_protocol::status::Status;
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, Feed,
-    InlinePolicy, Job, ParentNotice, RegisteredStep, Registry, ReplayResult, RunInfo, StepCommand,
+    InlinePolicy, Job, RegisteredStep, Registry, ReplayResult, RunEnded, RunInfo, StepCommand,
     StepOutcome, Turn,
 };
 use workflow_native_protocol::world::{
@@ -492,11 +495,14 @@ fn worker_messages_round_trip() {
                     error: EncodedValue::from(b"devl{}".to_vec()),
                     message: "boom".into(),
                     fatal: false,
-                    retry_after: Some(Timestamp(40)),
+                    retry_after_ms: Some(Millis(40)),
+                    aborted: true,
                 },
             },
             Answer::Fired { id: ActionId(3) },
-            Answer::Events { events: vec![] },
+            Answer::Events {
+                event_ids: vec![EventId::from("evnt_00000000000000000000000001")],
+            },
             Answer::Watched { live: true },
         ],
     });
@@ -533,19 +539,43 @@ fn worker_messages_round_trip() {
         outcome: DeliveryOutcome::Redeliver {
             after: Millis(1000),
         },
-        notify_parent: None,
-        refusal: Some("created in another environment".into()),
+        errors: vec!["created in another environment".into()],
+        run_ended: vec![],
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
-        notify_parent: Some(ParentNotice {
-            parent_run_id: RunId::from("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"),
-            token: "wkf_child_run_completion:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX".into(),
-            payload: EncodedValue::from(
-                br#"devl[{"runId":1,"status":2},"wrun_01J","completed"]"#.to_vec(),
-            ),
+        errors: vec![],
+        run_ended: vec![RunEnded {
+            run_id: RunId::from("wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"),
+            workflow_name: "workflow//flows//order".into(),
+            status: Status::Failed,
+            error: Some(Payload::from(b"devl[]".to_vec())),
+            error_code: "USER_ERROR".into(),
+        }],
+    });
+    round_trip(&Action::WorldCall {
+        id: ActionId(5),
+        call: WorldCall::StreamsClose(StreamRef {
+            run_id: RunId::from("wrun_hc_c1"),
+            name: "__health_check__c1".into(),
         }),
-        refusal: None,
+        once: Some("wait:wait_1:100:s5".into()),
+    });
+    round_trip(&Command::RandomBytes { count: 4 });
+    round_trip(&Command::Uuid);
+    round_trip(&CommandReply::Bytes {
+        bytes: Payload::from(vec![1, 2]),
+    });
+    round_trip(&CommandReply::Uuid {
+        uuid: "00000000-0000-4000-8000-000000000000".into(),
+    });
+    round_trip(&PureCall::Route {
+        message: QueuePayload::Invoke(Box::default()),
+        spec_version: Some(9),
+    });
+    round_trip(&PureReply::Frames {
+        values: vec![EncodedValue::from(b"devl[1]".to_vec())],
+        rest: Payload::from(vec![0, 0]),
     });
 }
 
@@ -555,11 +585,12 @@ fn variant_fields_are_camel_case() {
         error: EncodedValue::from(b"[1]".to_vec()),
         message: "boom".into(),
         fatal: false,
-        retry_after: Some(Timestamp(40)),
+        retry_after_ms: Some(Millis(40)),
+        aborted: false,
     };
     assert_eq!(
         serde_json::to_value(&outcome).unwrap(),
-        json!({"type": "failed", "error": "WzFd", "message": "boom", "fatal": false, "retryAfter": 40})
+        json!({"type": "failed", "error": "WzFd", "message": "boom", "fatal": false, "retryAfterMs": 40, "aborted": false})
     );
     let job = Job::WaitCompleted {
         at: Timestamp(1),

@@ -115,6 +115,19 @@ export class Instance {
     }
   }
 
+  /**
+   * Answers an encoded PureCall, one of the core's pure functions; returns
+   * the encoded PureReply.
+   */
+  pure(bytes) {
+    if (!this.pureSession) {
+      const handle = this.exports.wfn_pure_new(0);
+      if (handle === 0) throw new Error("the core refused CBOR");
+      this.pureSession = { instance: this, handle };
+    }
+    return call(this.pureSession, this.exports.wfn_pure_call, bytes);
+  }
+
   // Copies bytes into the module's input buffer, growing it as needed.
   write(bytes) {
     if (bytes.length > this.inputCap) {

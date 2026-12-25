@@ -21,6 +21,12 @@
 //! then `wfn_call_send` with an encoded `StoreAnswer` for each `read` or
 //! `commit` the output asks for, until it is `done`, and `wfn_call_free`.
 //!
+//! The core's pure functions, which hosts call rather than keep copies of
+//! (a queue's routing, stream names and frames, run keys, the payload
+//! envelope), take a `pure` session: `wfn_pure_new`, then `wfn_pure_call`
+//! with an encoded `PureCall` for each, which returns its `PureReply`, and
+//! `wfn_pure_free`.
+//!
 //! Every call returns its output, a [`WfnOutput`]: a status byte, then on
 //! success the encoded reply, and otherwise the error as UTF-8 text. Status
 //! 0 succeeded, 1 the input did not decode, 2 the session refused the
@@ -35,7 +41,7 @@ pub mod session;
 
 use std::slice;
 
-use session::{CallSession, Format, Session, Status};
+use session::{CallSession, Format, PureSession, Session, Status};
 
 /// The output of a call: where it is in memory and its length in bytes. Its
 /// first byte is the call's status. In WebAssembly, where a function returns
@@ -227,6 +233,49 @@ pub unsafe extern "C" fn wfn_call_free(session: *mut CallSession) {
     }
 }
 
+/// Creates a session for pure calls encoded in `format`, as
+/// `wfn_delivery_new` does. Free it with `wfn_pure_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn wfn_pure_new(format: u32) -> *mut PureSession {
+    match Format::from_code(format) {
+        Some(format) => Box::into_raw(Box::new(PureSession::new(format))),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Answers the encoded `PureCall` at `input`, `len` bytes long, with its
+/// `PureReply`.
+///
+/// # Safety
+///
+/// `session` is null or a live session from `wfn_pure_new`, used by one
+/// thread at a time. `input` points to `len` readable bytes, or `len` is 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_pure_call(
+    session: *mut PureSession,
+    input: *const u8,
+    len: usize,
+) -> WfnOutput {
+    // SAFETY: the caller passes a live session or null, and `len` readable
+    // bytes at `input`.
+    unsafe { call(session, input, len, PureSession::call) }
+}
+
+/// Frees a pure session. Null is ignored.
+///
+/// # Safety
+///
+/// `session` is null or a live session from `wfn_pure_new`, not used again
+/// after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wfn_pure_free(session: *mut PureSession) {
+    if !session.is_null() {
+        // SAFETY: the session came from `Box::into_raw` in `wfn_pure_new`
+        // and the caller does not use it again.
+        drop(unsafe { Box::from_raw(session) });
+    }
+}
+
 /// Runs a session call on the bytes at `input` and returns its output.
 ///
 /// # Safety
@@ -266,6 +315,16 @@ impl Output for Session {
 
     fn misuse(&mut self, message: &str) {
         Session::misuse(self, message);
+    }
+}
+
+impl Output for PureSession {
+    fn output(&self) -> &[u8] {
+        PureSession::output(self)
+    }
+
+    fn misuse(&mut self, message: &str) {
+        PureSession::misuse(self, message);
     }
 }
 

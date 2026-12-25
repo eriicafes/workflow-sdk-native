@@ -11,7 +11,7 @@
 //!   once.
 //! - **One orchestrator per run.** The orchestrator messages of a run are
 //!   delivered one at a time, in the order they became due, under the keys
-//!   [`crate::worlds::serial`] gives, so the World declares
+//!   the core's routing (`workflow_native_core::pure::route`) gives, so the World declares
 //!   `maxConcurrency`. A step message and an intermediate hop of a long
 //!   wait's timer are not held back. An orchestrator message waiting behind its run's delivery that
 //!   carries nothing the run's log does not hold is coalesced into it: the
@@ -41,7 +41,7 @@ use workflow_native_core::protocol::queue::{
 use workflow_native_core::protocol::world::{WorldError, WorldErrorCode};
 
 use crate::runtime::{BoundExecutor, now};
-use crate::worlds::serial::{coalescible, gate_key};
+use workflow_native_core::pure::route;
 
 /// The deliveries that run at once unless `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`
 /// says otherwise.
@@ -287,8 +287,8 @@ impl MemoryQueue {
         if !self.sleep(wait).await {
             return;
         }
-        let gate = gate_key(&message.message);
-        let coalescible = coalescible(&message.message);
+        let route = route(&message.message, None);
+        let (gate, coalescible) = (route.gate_key, route.coalescible);
         let mut hold = Hold::default();
         let (mut deliveries, mut handoffs, mut reruns, mut failed, mut reruns_this_hold) =
             (0u32, 0u32, 0u32, 0u32, 0u32);

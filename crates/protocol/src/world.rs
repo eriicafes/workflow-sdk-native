@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::client::{HooksGetByTokenInput, StreamRef};
 use crate::entities::{Hook, Run, Step, Wait};
 use crate::event::{Event, NewEvent};
 use crate::ids::{EventId, RunId, StepId};
@@ -54,6 +55,12 @@ pub enum WorldCall {
     /// Appends chunks to a run's stream.
     #[serde(rename = "streams.writeMulti")]
     StreamsWriteMulti(StreamsWriteMultiInput),
+    /// Closes a run's stream.
+    #[serde(rename = "streams.close")]
+    StreamsClose(StreamRef),
+    /// Reads the hook that holds a token.
+    #[serde(rename = "hooks.getByToken")]
+    HooksGetByToken(HooksGetByTokenInput),
 }
 
 impl WorldCall {
@@ -70,6 +77,8 @@ impl WorldCall {
             Self::LocksTick(_) => "locks.tick",
             Self::RunsGetEncryptionKey(_) => "runs.getEncryptionKey",
             Self::StreamsWriteMulti(_) => "streams.writeMulti",
+            Self::StreamsClose(_) => "streams.close",
+            Self::HooksGetByToken(_) => "hooks.getByToken",
         }
     }
 }
@@ -232,6 +241,8 @@ pub enum WorldResult {
         )]
         Vec<Result<QueueResult, WorldError>>,
     ),
+    /// The result of `hooks.getByToken`.
+    Hook(Box<Hook>),
     /// The result of `runs.getEncryptionKey`: the key, or `None` when the run is
     /// not encrypted.
     EncryptionKey(Option<crate::payload::Payload>),

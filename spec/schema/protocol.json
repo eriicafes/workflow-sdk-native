@@ -56,6 +56,12 @@
     },
     "StoreAnswer": {
       "$ref": "#/$defs/StoreAnswer"
+    },
+    "PureCall": {
+      "$ref": "#/$defs/PureCall"
+    },
+    "PureReply": {
+      "$ref": "#/$defs/PureReply"
     }
   },
   "$defs": {
@@ -75,6 +81,13 @@
             "call": {
               "$ref": "#/$defs/WorldCall",
               "description": "The call."
+            },
+            "once": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Makes the call at most once per process while the key is among\nthe newest the host keeps (10,000, as the Workflow SDK keeps\nits sent near-due timers): the host answers a repeat with\n`queued` and no message ID without making it, and forgets a key\nwhose call fails. The host keeps the keys without reading them."
             }
           },
           "required": [
@@ -217,23 +230,19 @@
               "$ref": "#/$defs/DeliveryOutcome",
               "description": "What to do with the message."
             },
-            "notifyParent": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ParentNotice"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "The resume the host makes before it acknowledges, when this\ndelivery ended a run another workflow started."
+            "errors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Errors the host logs: why the delivery discarded its message\nwithout running it, or why it could not tell the workflow that\nstarted its run that the run ended."
             },
-            "refusal": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "Why the delivery discarded its message without running it, which\nthe host logs as an error."
+            "runEnded": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RunEnded"
+              },
+              "description": "The runs whose end the delivery wrote, for the host's lifecycle\nhooks."
             }
           },
           "required": [
@@ -1482,19 +1491,19 @@
               "type": "string",
               "const": "events"
             },
-            "events": {
+            "eventIds": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Event"
+                "$ref": "#/$defs/EventId"
               },
-              "description": "The events."
+              "description": "Their IDs, which hold their slots."
             }
           },
           "required": [
             "type",
-            "events"
+            "eventIds"
           ],
-          "description": "Events the World's push brought after an [`Action::Watch`], as it\nbrought them: the core keeps those it doesn't know."
+          "description": "The events the World's push brought after an [`Action::Watch`], as\nit brought them: the core reads those it doesn't know."
         },
         {
           "type": "object",
@@ -2519,6 +2528,26 @@
       ],
       "description": "The result of a client call, by call."
     },
+    "Codec": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "zstd",
+          "description": "zstd."
+        },
+        {
+          "type": "string",
+          "const": "gzip",
+          "description": "gzip."
+        },
+        {
+          "type": "string",
+          "const": "none",
+          "description": "No compression."
+        }
+      ],
+      "description": "The codec payloads are compressed with, as the host's environment\nchooses it: `zstd` unless `WORKFLOW_COMPRESSION_CODEC=gzip` chooses gzip\nor `WORKFLOW_DISABLE_COMPRESSION=1` turns compression off."
+    },
     "Command": {
       "oneOf": [
         {
@@ -2835,6 +2864,39 @@
             "type"
           ],
           "description": "Draw the next ULID from the run's seed, as the SDK's\n`generateUlid` does for the IDs its abort signals name. It advances\nthe stream the run's correlation IDs come from."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "randomBytes"
+            },
+            "count": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "description": "How many bytes."
+            }
+          },
+          "required": [
+            "type",
+            "count"
+          ],
+          "description": "Draw random bytes from the run's seed, as the Workflow SDK's\n`crypto.getRandomValues` does: each byte is the floor of a\n[`Command::Random`] value times 256."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "uuid"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "Draw a version 4 UUID from the run's seed, as the Workflow SDK's\n`crypto.randomUUID` does from 31 [`Command::Random`] values."
         }
       ],
       "description": "A durable operation workflow code declares. The machine answers each at\nonce with a [`CommandReply`]. Commands must be sent in the order the\nworkflow code reaches them; that order is what replay matches against the\nlog."
@@ -2975,6 +3037,42 @@
             "ulid"
           ],
           "description": "The drawn ULID."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "bytes": {
+              "$ref": "#/$defs/Payload",
+              "description": "The bytes."
+            }
+          },
+          "required": [
+            "type",
+            "bytes"
+          ],
+          "description": "The drawn bytes."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "uuid"
+            },
+            "uuid": {
+              "type": "string",
+              "description": "The UUID, in lowercase hex with hyphens."
+            }
+          },
+          "required": [
+            "type",
+            "uuid"
+          ],
+          "description": "The drawn UUID."
         },
         {
           "type": "object",
@@ -4984,6 +5082,23 @@
       ],
       "description": "A resume of a hook carried on an orchestrator message."
     },
+    "HooksGetByTokenInput": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "The hook's token."
+        },
+        "resolveData": {
+          "$ref": "#/$defs/ResolveData",
+          "description": "Whether the hook carries its metadata."
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "description": "The arguments of `hooks.getByToken`."
+    },
     "HooksGetInput": {
       "type": "object",
       "properties": {
@@ -6790,33 +6905,425 @@
       },
       "description": "The page of a list to read."
     },
-    "ParentNotice": {
-      "type": "object",
-      "properties": {
-        "parentRunId": {
-          "$ref": "#/$defs/RunId",
-          "description": "The parent run."
-        },
-        "token": {
-          "type": "string",
-          "description": "The token of the parent's child-run completion hook."
-        },
-        "payload": {
-          "$ref": "#/$defs/EncodedValue",
-          "description": "The hook's payload, `{ runId, status }`."
-        }
-      },
-      "required": [
-        "parentRunId",
-        "token",
-        "payload"
-      ],
-      "description": "Tells the workflow that started a run that the run ended, through the\nparent's child-run completion hook. The host resumes the hook by its\ntoken with the payload, as the client's hook resume does, and never fails\nthe delivery for it: a hook or run that is gone ends the notice, and a\nconflict or retryable failure is tried again after 250 ms, 1 s, 3 s and\n6 s before the host logs it and gives up."
-    },
     "Payload": {
       "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
       "type": "string",
       "contentEncoding": "base64"
+    },
+    "Protection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "none"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "Not encrypted."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "run"
+            },
+            "runKey": {
+              "$ref": "#/$defs/Payload",
+              "description": "The run's 32-byte key."
+            }
+          },
+          "required": [
+            "type",
+            "runKey"
+          ],
+          "description": "Encrypted with the run's key, behind `encr`."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "sealed"
+            },
+            "publicKey": {
+              "$ref": "#/$defs/Payload",
+              "description": "The run's 32-byte X25519 public key."
+            }
+          },
+          "required": [
+            "type",
+            "publicKey"
+          ],
+          "description": "Sealed to the run's public key, behind `encp`."
+        }
+      ],
+      "description": "How a payload or frame is protected."
+    },
+    "PureCall": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "route"
+            },
+            "message": {
+              "$ref": "#/$defs/QueuePayload",
+              "description": "The message."
+            },
+            "specVersion": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "The spec version its queue options carry."
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "description": "How a World's queue routes a message, answered with\n[`PureReply::Route`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "streamName"
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            },
+            "namespace": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The stream's namespace; none for the run's default stream."
+            }
+          },
+          "required": [
+            "type",
+            "runId"
+          ],
+          "description": "The name of a run's user stream, as the Workflow SDK's\n`getWorkflowStreamId` names it, answered with [`PureReply::Name`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "writeFrame"
+            },
+            "value": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The value."
+            },
+            "protection": {
+              "$ref": "#/$defs/Protection",
+              "description": "How to protect it.",
+              "default": {
+                "type": "none"
+              }
+            },
+            "entropy": {
+              "$ref": "#/$defs/Payload",
+              "description": "32 random bytes, which seed the frame's nonce and ephemeral key."
+            }
+          },
+          "required": [
+            "type",
+            "value",
+            "entropy"
+          ],
+          "description": "One frame of an object stream, answered with [`PureReply::Bytes`]:\na big-endian `u32` length, then the value's payload, never\ncompressed, encrypted with the run's key or sealed to its public key\nwhen asked."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "readFrames"
+            },
+            "bytes": {
+              "$ref": "#/$defs/Payload",
+              "description": "The bytes: chunks as the stream stored them, joined, after the\nframes read before."
+            },
+            "runKey": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Payload"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The run's key, for encrypted or sealed frames."
+            }
+          },
+          "required": [
+            "type",
+            "bytes"
+          ],
+          "description": "The values of the whole frames at the start of a stream's bytes,\nanswered with [`PureReply::Frames`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "deriveRunKey"
+            },
+            "key": {
+              "$ref": "#/$defs/Payload",
+              "description": "The key."
+            },
+            "scope": {
+              "type": "string",
+              "description": "The scope: a Vercel project ID, or `workflow-postgres`."
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "scope",
+            "runId"
+          ],
+          "description": "A run's 32-byte key derived from a 32-byte key, such as a\ndeployment's or a World's root key: HKDF-SHA256 with 32 zero bytes\nas salt and `<scope>|<runId>` as info. Answered with\n[`PureReply::Bytes`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "publicKey"
+            },
+            "runKey": {
+              "$ref": "#/$defs/Payload",
+              "description": "The run's key."
+            }
+          },
+          "required": [
+            "type",
+            "runKey"
+          ],
+          "description": "The X25519 public key a run's key derives, which payloads written\ninto the run from outside it are sealed to. Answered with\n[`PureReply::Bytes`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "wrap"
+            },
+            "value": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The value."
+            },
+            "specVersion": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "The spec version of the run the payload is written into; the\ncore's when unset."
+            },
+            "codec": {
+              "$ref": "#/$defs/Codec",
+              "description": "The codec the host's environment chooses.",
+              "default": "zstd"
+            },
+            "protection": {
+              "$ref": "#/$defs/Protection",
+              "description": "How to protect it.",
+              "default": {
+                "type": "none"
+              }
+            },
+            "entropy": {
+              "$ref": "#/$defs/Payload",
+              "description": "32 random bytes, which seed the payload's nonce and ephemeral\nkey."
+            }
+          },
+          "required": [
+            "type",
+            "value",
+            "entropy"
+          ],
+          "description": "A value wrapped in the payload envelope for a run, answered with\n[`PureReply::Bytes`]. The core chooses its compression as the\nWorkflow SDK does: none before spec version 5 or below 1 KiB,\notherwise `codec` when that saves at least 5%."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "open"
+            },
+            "payload": {
+              "$ref": "#/$defs/Payload",
+              "description": "The payload."
+            },
+            "runKey": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Payload"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The run's key, for an encrypted or sealed payload."
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "description": "The value a payload holds, answered with [`PureReply::Value`]."
+        }
+      ],
+      "description": "A pure function of the core."
+    },
+    "PureReply": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "route"
+            },
+            "gateKey": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The gate the message takes, which lets one delivery of it run\nat a time: a run's orchestrator message takes its run's ID, a\nlock tick `lock-tick:` and its ID. None for a step's message, an\nintermediate hop of a wait's timer and a health check, which run\nbeside any other."
+            },
+            "concurrencyKey": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The concurrency key a queue that runs one message per key at a\ntime gives the message, as the Workflow SDK's Vercel World keys\nit: a lock tick's gate, and a run's orchestrator message's only\nfor a run with one orchestrator at a time, of spec version 9 or\nlater by its own or its options'."
+            },
+            "specVersion": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "The spec version of the run the message belongs to, as\n`@workflow/world`'s `messageRunSpecVersion` reads it: its\n`runInput`'s, else its `runContext`'s, else its\n`runSpecVersion`. A World's lease on the run's deliveries\nrecords it."
+            },
+            "coalescible": {
+              "type": "boolean",
+              "description": "An orchestrator message waiting behind its run's delivery may be\ncoalesced into it: it carries nothing the run's log does not\nhold."
+            }
+          },
+          "required": [
+            "type",
+            "coalescible"
+          ],
+          "description": "How a queue routes a message."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "name"
+            },
+            "name": {
+              "type": "string",
+              "description": "The name."
+            }
+          },
+          "required": [
+            "type",
+            "name"
+          ],
+          "description": "A name."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "bytes": {
+              "$ref": "#/$defs/Payload",
+              "description": "The bytes."
+            }
+          },
+          "required": [
+            "type",
+            "bytes"
+          ],
+          "description": "Bytes: a frame, a key or a payload."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "value"
+            },
+            "value": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The value."
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "description": "A value."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "frames"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EncodedValue"
+              },
+              "description": "The values."
+            },
+            "rest": {
+              "$ref": "#/$defs/Payload",
+              "description": "The bytes after the last whole frame."
+            }
+          },
+          "required": [
+            "type",
+            "values",
+            "rest"
+          ],
+          "description": "The values of whole frames, in order, and the bytes after them,\nwhich start a frame a later chunk ends."
+        }
+      ],
+      "description": "The answer to a [`PureCall`]."
     },
     "QueueBatchInput": {
       "type": "object",
@@ -9125,6 +9632,44 @@
       ],
       "description": "The immutable identity of a step message's run."
     },
+    "RunEnded": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/RunId",
+          "description": "The run."
+        },
+        "workflowName": {
+          "type": "string",
+          "description": "The run's workflow."
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "description": "`completed` or `failed`."
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Payload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `run_failed`'s error, as the World stored it."
+        },
+        "errorCode": {
+          "type": "string",
+          "description": "The `run_failed`'s error code, such as `USER_ERROR`."
+        }
+      },
+      "required": [
+        "runId",
+        "workflowName",
+        "status"
+      ],
+      "description": "A run whose `run_completed` or `run_failed` a delivery wrote: a write the\nWorld took, not one that converged on an end the log already held."
+    },
     "RunExpireResult": {
       "type": "object",
       "properties": {
@@ -10001,16 +10546,21 @@
               "description": "The error is fatal: no retry.",
               "default": false
             },
-            "retryAfter": {
+            "retryAfterMs": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/Timestamp"
+                  "$ref": "#/$defs/Millis"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "When to retry, when the error asked for a time."
+              "description": "How long after it returned to retry the step, when the error\nasked for a delay, such as a `RetryableError`'s `retryAfter`.\nThe core adds it to the `now` of the feed that brings the\noutcome."
+            },
+            "aborted": {
+              "type": "boolean",
+              "description": "The step ended because its abort signal fired: the error is the\nabort itself, such as an `AbortError`. The core records it as\nthe Workflow SDK does, as a `FatalError` whose message is\n`Aborted: ` and the error's, with the error's stack.",
+              "default": false
             }
           },
           "required": [
@@ -11151,6 +11701,40 @@
             "input"
           ],
           "description": "Appends chunks to a run's stream."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "streams.close"
+            },
+            "input": {
+              "$ref": "#/$defs/StreamRef"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "description": "Closes a run's stream."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "hooks.getByToken"
+            },
+            "input": {
+              "$ref": "#/$defs/HooksGetByTokenInput"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "description": "Reads the hook that holds a token."
         }
       ],
       "description": "A World call."
@@ -11396,6 +11980,19 @@
           ],
           "additionalProperties": false,
           "description": "The result of `queue.queueBatch`: one result per message."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "hook": {
+              "$ref": "#/$defs/Hook"
+            }
+          },
+          "required": [
+            "hook"
+          ],
+          "additionalProperties": false,
+          "description": "The result of `hooks.getByToken`."
         },
         {
           "type": "object",

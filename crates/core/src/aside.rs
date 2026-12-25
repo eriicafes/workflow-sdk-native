@@ -1,0 +1,633 @@
+//! The work a delivery does beside its machine, the same for every host:
+//! answering a health check, and telling the workflow that started a run
+//! that the run ended.
+//!
+//! An [`Aside`] asks for World calls and timers as the delivery's machine
+//! does, and the [`Session`](crate::session::Session) that holds it carries
+//! them out: the delivery ends once its machine and its aside are done.
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use sha2::{Digest, Sha256};
+
+use crate::delivery::call_failed;
+use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
+use crate::protocol::SPEC_VERSION;
+use crate::protocol::client::ResolveData;
+use crate::protocol::client::{HooksGetByTokenInput, StreamRef};
+use crate::protocol::entities::Hook;
+use crate::protocol::event::{EventKind, HookReceivedData, NewEvent};
+use crate::protocol::ids::RunId;
+use crate::protocol::payload::Payload;
+use crate::protocol::queue::{
+    HealthCheckPayload, QueueInput, QueueOptions, QueuePayload, WorkflowInvokePayload,
+    workflow_queue_name,
+};
+use crate::protocol::time::Timestamp;
+use crate::protocol::worker::{ActionId, DeliveryOutcome};
+use crate::protocol::world::StreamsWriteMultiInput;
+use crate::protocol::world::{
+    Capabilities, EventsCreateInput, EventsCreateOptions, RunsGetEncryptionKeyInput, WorldCall,
+    WorldError, WorldResult,
+};
+
+/// The waits before each retry of a parent notice, in milliseconds, as the
+/// Workflow SDK's `notifyParentOfRunCompletion` spaces them.
+pub const NOTIFY_RETRY_DELAYS: [i64; 4] = [250, 1000, 3000, 6000];
+
+/// How often a recorded resume's wake is queued before the notice gives up,
+/// and the wait before each retry, times its attempt.
+const WAKE_ATTEMPTS: u32 = 3;
+const WAKE_RETRY_DELAY: i64 = 100;
+
+/// `HOOK_RESUME_INPUT_VERSION` of `@workflow/world`, which a health check
+/// answers with.
+pub const HOOK_RESUME_INPUT_VERSION: u32 = 1;
+/// `CHILD_RUN_COMPLETION_VERSION` of `@workflow/core`, which a health check
+/// answers with.
+pub const CHILD_RUN_COMPLETION_VERSION: u32 = 1;
+
+/// The spec version from which payloads are compressed.
+const SPEC_VERSION_COMPRESSION: u32 = 5;
+
+/// What an aside asks the host for.
+pub(crate) enum Asked {
+    /// A World call.
+    Call(ActionId, WorldCall),
+    /// A timer.
+    Timer(ActionId, Timestamp),
+}
+
+/// The notice for the workflow that started a run, after a delivery wrote
+/// the run's end.
+#[derive(Clone, Debug)]
+pub(crate) struct ParentNotice {
+    /// The parent run.
+    pub(crate) parent_run_id: RunId,
+    /// The token of the parent's child-run completion hook.
+    pub(crate) token: String,
+    /// The hook's payload, `{ runId, status }`, as devalue text.
+    pub(crate) payload: Vec<u8>,
+}
+
+/// What every aside needs of the delivery's start.
+pub(crate) struct Context {
+    pub(crate) capabilities: Capabilities,
+    pub(crate) deployment_id: String,
+    pub(crate) queue_prefix: String,
+    pub(crate) entropy: Entropy,
+}
+
+/// The work beside a delivery's machine.
+pub(crate) enum Aside {
+    Health(Health),
+    Notify(Notify),
+}
+
+impl Aside {
+    /// The aside that answers a health check.
+    pub(crate) fn health(context: Context, check: HealthCheckPayload) -> Self {
+        Aside::Health(Health {
+            context,
+            check,
+            step: HealthStep::Start,
+            call: None,
+            public_key: None,
+            outcome: None,
+            errors: Vec::new(),
+        })
+    }
+
+    /// The aside that tells a run's parent that the run ended.
+    pub(crate) fn notify(mut context: Context, notice: ParentNotice, now: Timestamp) -> Self {
+        let resume_id = new_ulid(now, &mut context.entropy);
+        Aside::Notify(Notify {
+            context,
+            notice,
+            resume_id,
+            attempt: 0,
+            wake_attempt: 0,
+            step: NotifyStep::Start,
+            pending: None,
+            hook: None,
+            errors: Vec::new(),
+        })
+    }
+
+    /// Starts the aside, returning what it asks for first.
+    pub(crate) fn start(
+        &mut self,
+        now: Timestamp,
+        new_id: &mut dyn FnMut() -> ActionId,
+    ) -> Vec<Asked> {
+        match self {
+            Aside::Health(health) => health.next(now, None, new_id),
+            Aside::Notify(notify) => notify.next(now, None, new_id),
+        }
+    }
+
+    /// Reports whether `id` is the aside's World call or timer.
+    pub(crate) fn owns(&self, id: ActionId) -> bool {
+        match self {
+            Aside::Health(health) => health.call == Some(id),
+            Aside::Notify(notify) => notify.pending == Some(id),
+        }
+    }
+
+    /// Takes the answer to its World call.
+    pub(crate) fn result(
+        &mut self,
+        now: Timestamp,
+        result: Result<WorldResult, WorldError>,
+        new_id: &mut dyn FnMut() -> ActionId,
+    ) -> Vec<Asked> {
+        match self {
+            Aside::Health(health) => health.next(now, Some(result), new_id),
+            Aside::Notify(notify) => notify.next(now, Some(result), new_id),
+        }
+    }
+
+    /// Takes its timer's firing.
+    pub(crate) fn fired(
+        &mut self,
+        now: Timestamp,
+        new_id: &mut dyn FnMut() -> ActionId,
+    ) -> Vec<Asked> {
+        match self {
+            Aside::Health(_) => Vec::new(),
+            Aside::Notify(notify) => notify.next(now, None, new_id),
+        }
+    }
+
+    /// The aside's end, once it is done: the outcome it gives the delivery,
+    /// when it decides one, and the errors the host logs.
+    pub(crate) fn done(&self) -> Option<(Option<DeliveryOutcome>, Vec<String>)> {
+        match self {
+            Aside::Health(health) => (health.step == HealthStep::Done)
+                .then(|| (health.outcome.clone(), health.errors.clone())),
+            Aside::Notify(notify) => {
+                (notify.step == NotifyStep::Done).then(|| (None, notify.errors.clone()))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HealthStep {
+    Start,
+    Key,
+    Write,
+    Close,
+    Done,
+}
+
+/// Answers a health check as the Workflow SDK's `handleHealthCheckMessage`
+/// does: it writes a JSON answer to the check's stream, with the public key
+/// of the run the prober is about to create when it names one, then closes
+/// the stream.
+pub(crate) struct Health {
+    context: Context,
+    check: HealthCheckPayload,
+    step: HealthStep,
+    call: Option<ActionId>,
+    public_key: Option<String>,
+    outcome: Option<DeliveryOutcome>,
+    errors: Vec<String>,
+}
+
+impl Health {
+    fn next(
+        &mut self,
+        now: Timestamp,
+        result: Option<Result<WorldResult, WorldError>>,
+        new_id: &mut dyn FnMut() -> ActionId,
+    ) -> Vec<Asked> {
+        self.call = None;
+        let call = match (self.step, result) {
+            (HealthStep::Start, _) => match &self.check.probe_run_id {
+                Some(run_id) => {
+                    self.step = HealthStep::Key;
+                    WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
+                        run_id: RunId::from(run_id.as_str()),
+                        deployment_id: self.context.deployment_id.clone(),
+                    })
+                }
+                None => self.write(now),
+            },
+            (HealthStep::Key, Some(result)) => {
+                match result {
+                    Ok(WorldResult::EncryptionKey(Some(key))) => match run_key(&key) {
+                        Some(key) => {
+                            self.public_key =
+                                Some(BASE64.encode(RunKeys::new(&key).public_key()));
+                        }
+                        None => self.errors.push(format!(
+                            "health check {}: the probed run's key is {} bytes, not 32",
+                            self.check.correlation_id,
+                            key.as_bytes().len()
+                        )),
+                    },
+                    Ok(_) => {}
+                    // The key is best-effort: the prober falls back to a
+                    // key lookup.
+                    Err(error) => self.errors.push(format!(
+                        "health check {} could not derive a run public key; the caller will fall back to a key lookup: {}",
+                        self.check.correlation_id,
+                        call_failed("runs.getEncryptionKey", &error)
+                    )),
+                }
+                self.write(now)
+            }
+            (HealthStep::Write, Some(Ok(_))) => {
+                self.step = HealthStep::Close;
+                WorldCall::StreamsClose(StreamRef {
+                    run_id: RunId::from(self.check.stream_run_id()),
+                    name: self.check.stream_name(),
+                })
+            }
+            (HealthStep::Close, Some(Ok(_))) => {
+                self.step = HealthStep::Done;
+                self.outcome = Some(DeliveryOutcome::Ack);
+                return Vec::new();
+            }
+            (step @ (HealthStep::Write | HealthStep::Close), Some(Err(error))) => {
+                let call = if step == HealthStep::Write {
+                    "streams.writeMulti"
+                } else {
+                    "streams.close"
+                };
+                self.step = HealthStep::Done;
+                self.outcome = Some(DeliveryOutcome::Retry {
+                    message: call_failed(call, &error),
+                });
+                return Vec::new();
+            }
+            _ => return Vec::new(),
+        };
+        let id = new_id();
+        self.call = Some(id);
+        vec![Asked::Call(id, call)]
+    }
+
+    /// The write of the answer.
+    fn write(&mut self, now: Timestamp) -> WorldCall {
+        self.step = HealthStep::Write;
+        let answer = health_answer(
+            &self.check.correlation_id,
+            self.public_key.as_deref(),
+            &self.context.capabilities,
+            now,
+        );
+        WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
+            run_id: RunId::from(self.check.stream_run_id()),
+            name: self.check.stream_name(),
+            chunks: vec![Payload::from(answer.into_bytes())],
+        })
+    }
+}
+
+/// The JSON a health check answers with, its fields in the Workflow SDK's
+/// order. The SDK's `workflowCoreVersion` and `nodeVersion` name its own
+/// package and runtime, which a native host is not, so the answer leaves
+/// them out, as the SDK leaves out a `nodeVersion` it cannot read.
+pub fn health_answer(
+    correlation_id: &str,
+    encryption_public_key: Option<&str>,
+    capabilities: &Capabilities,
+    now: Timestamp,
+) -> String {
+    let json = |value: serde_json::Value| value.to_string();
+    let mut answer = format!(
+        "{{\"healthy\":true,\"correlationId\":{},\"specVersion\":{SPEC_VERSION},\"hookResumeInputVersion\":{HOOK_RESUME_INPUT_VERSION},\"childRunCompletionVersion\":{CHILD_RUN_COMPLETION_VERSION}",
+        json(correlation_id.into())
+    );
+    if let Some(key) = encryption_public_key {
+        answer.push_str(&format!(",\"encryptionPublicKey\":{}", json(key.into())));
+    }
+    let capabilities = serde_json::to_string(capabilities).expect("capabilities serialize");
+    answer.push_str(&format!(
+        ",\"capabilities\":{capabilities},\"timestamp\":{}}}",
+        now.0
+    ));
+    answer
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NotifyStep {
+    /// Reading the hook by its token.
+    Start,
+    /// Reading the hook's run's key, for a run that published no public key.
+    Key,
+    /// Writing the hook_received.
+    Create,
+    /// Queueing the hook's run's wake.
+    Wake,
+    /// Waiting to try the notice again.
+    Retry,
+    /// Waiting to queue the wake again.
+    WakeRetry,
+    Done,
+}
+
+/// Tells the workflow that started a run that the run ended, as the
+/// Workflow SDK's `notifyParentOfRunCompletion` does: it resumes the
+/// parent's child-run completion hook with `{ runId, status }`. A hook or
+/// run that is gone ends the notice, and a conflict or retryable failure
+/// is tried again after 250 ms, 1 s, 3 s and 6 s before the notice gives
+/// up. It never fails the delivery: its failures are errors the host logs.
+///
+/// It resumes the hook as a client does: it seals the payload to the
+/// run's public key, or encrypts it with the run's key for a run that
+/// published none; on a World that deduplicates resumes it names the
+/// resume, so its retries record the payload once; and it queues the
+/// run's wake, also when the World answers that the hook is gone, since
+/// an earlier attempt may have recorded the payload without queueing it.
+pub(crate) struct Notify {
+    context: Context,
+    notice: ParentNotice,
+    resume_id: String,
+    attempt: usize,
+    wake_attempt: u32,
+    step: NotifyStep,
+    pending: Option<ActionId>,
+    hook: Option<Box<Hook>>,
+    errors: Vec<String>,
+}
+
+impl Notify {
+    fn next(
+        &mut self,
+        now: Timestamp,
+        result: Option<Result<WorldResult, WorldError>>,
+        new_id: &mut dyn FnMut() -> ActionId,
+    ) -> Vec<Asked> {
+        self.pending = None;
+        let call = match (self.step, result) {
+            (NotifyStep::Start | NotifyStep::Retry, _) => {
+                self.hook = None;
+                self.wake_attempt = 0;
+                // `Key` takes the hook's answer, then the run's key's.
+                self.step = NotifyStep::Key;
+                WorldCall::HooksGetByToken(HooksGetByTokenInput {
+                    token: self.notice.token.clone(),
+                    resolve_data: ResolveData::None,
+                })
+            }
+            // The hook's answer.
+            (NotifyStep::Key, Some(result)) if self.hook.is_none() => match result {
+                Ok(WorldResult::Hook(hook)) => {
+                    let public_key = decode_public_key(&hook.resume_context.encryption_public_key);
+                    let run_id = hook.run_id.clone();
+                    let deployment_id = hook.resume_context.deployment_id.clone();
+                    self.hook = Some(hook);
+                    match public_key {
+                        Some(public_key) => self.create(Encryption::Sealed(&public_key)),
+                        None => WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
+                            run_id,
+                            deployment_id,
+                        }),
+                    }
+                }
+                Ok(_) => return self.fail(now, "hooks.getByToken returned no hook", false, new_id),
+                Err(error) => return self.failed(now, "hooks.getByToken", error, new_id),
+            },
+            // The run's key's answer.
+            (NotifyStep::Key, Some(result)) => match result {
+                Ok(WorldResult::EncryptionKey(Some(key))) => match run_key(&key) {
+                    Some(key) => self.create(Encryption::Run(&RunKeys::new(&key))),
+                    None => {
+                        return self.fail(
+                            now,
+                            "the parent run's key is not 32 bytes",
+                            false,
+                            new_id,
+                        );
+                    }
+                },
+                Ok(_) => self.create(Encryption::None),
+                Err(error) => return self.failed(now, "runs.getEncryptionKey", error, new_id),
+            },
+            (NotifyStep::Create, Some(result)) => match result {
+                Ok(_) => self.wake(),
+                // An earlier attempt may have recorded the payload without
+                // queueing the wake, so a hook gone queues it all the same.
+                Err(error) if error.sentinel == "hook_not_found" => self.wake(),
+                Err(error) => return self.failed(now, "events.create", error, new_id),
+            },
+            (NotifyStep::Wake, Some(result)) => match result {
+                Ok(_) => {
+                    // A hook the World answered gone ends the notice too.
+                    self.step = NotifyStep::Done;
+                    return Vec::new();
+                }
+                Err(_) if self.wake_attempt + 1 < WAKE_ATTEMPTS => {
+                    self.wake_attempt += 1;
+                    self.step = NotifyStep::WakeRetry;
+                    let id = new_id();
+                    self.pending = Some(id);
+                    let at = Timestamp(now.0 + WAKE_RETRY_DELAY * i64::from(self.wake_attempt));
+                    return vec![Asked::Timer(id, at)];
+                }
+                Err(error) => {
+                    return self.fail(
+                        now,
+                        &format!(
+                            "the hook's payload was recorded but its run's wake was not queued: {}",
+                            call_failed("queue.queue", &error)
+                        ),
+                        false,
+                        new_id,
+                    );
+                }
+            },
+            (NotifyStep::WakeRetry, None) => self.wake(),
+            _ => return Vec::new(),
+        };
+        let id = new_id();
+        self.pending = Some(id);
+        vec![Asked::Call(id, call)]
+    }
+
+    /// The hook_received write, with the payload protected as given.
+    fn create(&mut self, encryption: Encryption<'_>) -> WorldCall {
+        self.step = NotifyStep::Create;
+        let hook = self.hook.as_ref().expect("the notice read its hook");
+        let compression = if hook.resume_context.run_spec_version >= SPEC_VERSION_COMPRESSION {
+            Compression::Zstd
+        } else {
+            Compression::None
+        };
+        let payload = envelope::wrap(
+            &self.notice.payload,
+            compression,
+            encryption,
+            &mut self.context.entropy,
+        );
+        let mut options = EventsCreateOptions::default();
+        if self.context.capabilities.hook_resume_dedup {
+            options.resume_id = Some(self.resume_id.clone());
+            options.resume_payload_digest = Some(hex(&Sha256::digest(&payload)));
+        }
+        WorldCall::EventsCreate(Box::new(EventsCreateInput {
+            run_id: hook.run_id.clone(),
+            event: NewEvent {
+                kind: EventKind::HookReceived(HookReceivedData {
+                    payload: Some(Payload::from(payload)),
+                    workflow_name: hook.resume_context.workflow_name.clone(),
+                    token: hook.token.clone(),
+                }),
+                correlation_id: hook.hook_id.0.clone(),
+                occurred_at: None,
+                consumed_through: None,
+                spec_version: SPEC_VERSION,
+            },
+            options,
+        }))
+    }
+
+    /// The wake of the hook's run, which it addresses from the hook's
+    /// resume context without reading the run.
+    fn wake(&mut self) -> WorldCall {
+        self.step = NotifyStep::Wake;
+        let hook = self.hook.as_ref().expect("the notice read its hook");
+        let deployment_id = if self.context.capabilities.deployment_affinity {
+            hook.resume_context.deployment_id.clone()
+        } else {
+            String::new()
+        };
+        WorldCall::Queue(Box::new(QueueInput {
+            queue_name: workflow_queue_name(
+                &self.context.queue_prefix,
+                &hook.resume_context.workflow_name,
+            ),
+            message: QueuePayload::Invoke(Box::new(WorkflowInvokePayload {
+                run_id: hook.run_id.clone(),
+                run_spec_version: SPEC_VERSION,
+                ..Default::default()
+            })),
+            opts: QueueOptions {
+                deployment_id,
+                spec_version: Some(SPEC_VERSION),
+                ..Default::default()
+            },
+        }))
+    }
+
+    /// Takes a failed call: a hook or run that is gone ends the notice, a
+    /// conflict or retryable failure is tried again, and any other ends it
+    /// with an error.
+    fn failed(
+        &mut self,
+        now: Timestamp,
+        call: &str,
+        error: WorldError,
+        new_id: &mut dyn FnMut() -> ActionId,
+    ) -> Vec<Asked> {
+        if error.sentinel == "hook_not_found" || error.sentinel == "run_expired" {
+            self.step = NotifyStep::Done;
+            return Vec::new();
+        }
+        let retryable = error.sentinel == "entity_conflict" || retryable(&error);
+        self.fail(now, &call_failed(call, &error), retryable, new_id)
+    }
+
+    /// Tries the notice again after its next delay when `retryable` and
+    /// one is left, and otherwise ends it with an error.
+    fn fail(
+        &mut self,
+        now: Timestamp,
+        message: &str,
+        retryable: bool,
+        new_id: &mut dyn FnMut() -> ActionId,
+    ) -> Vec<Asked> {
+        if retryable && let Some(delay) = NOTIFY_RETRY_DELAYS.get(self.attempt) {
+            self.attempt += 1;
+            self.step = NotifyStep::Retry;
+            let id = new_id();
+            self.pending = Some(id);
+            return vec![Asked::Timer(id, Timestamp(now.0 + delay))];
+        }
+        self.step = NotifyStep::Done;
+        self.errors.push(format!(
+            "Failed to resume the parent workflow's child-run completion hook (parent run {}): {message}",
+            self.notice.parent_run_id.0
+        ));
+        Vec::new()
+    }
+}
+
+/// Whether a World error is one the Workflow SDK retries: a throttle, a
+/// server failure, or a call that timed out or never produced an answer.
+fn retryable(error: &WorldError) -> bool {
+    use crate::protocol::world::WorldErrorCode;
+    error.sentinel == "throttled"
+        || matches!(
+            error.code,
+            WorldErrorCode::ResourceExhausted
+                | WorldErrorCode::Internal
+                | WorldErrorCode::DeadlineExceeded
+                | WorldErrorCode::Cancelled
+        )
+}
+
+/// A 32-byte run key, or `None` for a key of another length.
+fn run_key(key: &Payload) -> Option<[u8; 32]> {
+    key.as_bytes().try_into().ok()
+}
+
+/// A run's public key from its base64, or `None` when it is empty or not a
+/// 32-byte key.
+pub(crate) fn decode_public_key(encoded: &str) -> Option<[u8; 32]> {
+    if encoded.is_empty() {
+        return None;
+    }
+    BASE64.decode(encoded).ok()?.try_into().ok()
+}
+
+/// Lowercase hex.
+fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(DIGITS[usize::from(byte >> 4)] as char);
+        out.push(DIGITS[usize::from(byte & 15)] as char);
+    }
+    out
+}
+
+/// A ULID of `now` and random bits from `entropy`.
+fn new_ulid(now: Timestamp, entropy: &mut Entropy) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut random = [0u8; 10];
+    entropy.fill(&mut random);
+    let mut value = u128::from(now.0.max(0) as u64 & ((1 << 48) - 1));
+    for byte in random {
+        value = (value << 8) | u128::from(byte);
+    }
+    (0..26)
+        .rev()
+        .map(|index| ALPHABET[((value >> (index * 5)) & 31) as usize] as char)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mints_ulids_of_their_time() {
+        let mut entropy = Entropy::new([7; 32]);
+        let ulid = new_ulid(Timestamp(1_469_918_176_385), &mut entropy);
+        assert_eq!(ulid.len(), 26);
+        assert_eq!(&ulid[..10], "01ARYZ6S41");
+    }
+
+    #[test]
+    fn answers_health_checks_with_the_sdk_fields() {
+        let answer = health_answer("c1", Some("a2V5"), &Capabilities::default(), Timestamp(5));
+        assert_eq!(
+            answer,
+            r#"{"healthy":true,"correlationId":"c1","specVersion":9,"hookResumeInputVersion":1,"childRunCompletionVersion":1,"encryptionPublicKey":"a2V5","capabilities":{},"timestamp":5}"#
+        );
+    }
+}

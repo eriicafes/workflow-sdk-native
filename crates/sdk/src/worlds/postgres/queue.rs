@@ -64,7 +64,7 @@ use super::leases::{Claim, Continuation, LeftJob, LeftKind, RunLeases};
 use super::runner::Claimed;
 use crate::runtime::{BoundExecutor, now};
 use crate::wire::delivery::{MAX_REDELIVERY_SECONDS, decode_message, encode_message};
-use crate::worlds::serial::run_spec_version;
+use workflow_native_core::pure::run_spec_version;
 
 /// The Graphile task of the World's messages with the default job prefix
 /// and no deployment: world-postgres's `${jobPrefix}flows`.

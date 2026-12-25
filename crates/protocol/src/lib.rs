@@ -28,6 +28,7 @@ pub mod entities;
 pub mod event;
 pub mod ids;
 pub mod payload;
+pub mod pure;
 pub mod queue;
 pub mod result;
 pub mod rules;

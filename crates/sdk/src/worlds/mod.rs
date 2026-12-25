@@ -41,7 +41,6 @@ mod errors;
 mod inputs;
 mod locks;
 #[cfg(any(feature = "local", feature = "vercel", feature = "postgres"))]
-pub(crate) mod serial;
 pub mod store;
 mod streams;
 mod world;

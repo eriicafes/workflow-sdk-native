@@ -8,21 +8,23 @@
 
 use std::fmt;
 
+use crate::aside::ParentNotice;
 use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use crate::lock_tick::LockTickDelivery;
 use crate::orchestrator::OrchestratorDelivery;
 use crate::protocol::entities::Run;
-use crate::protocol::event::{Event, EventType};
+use crate::protocol::event::{Event, EventKind, EventType};
 use crate::protocol::ids::{RunId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunDispatchContext, WORKFLOW_QUEUE_PREFIX,
     WorkflowInvokePayload, queue_prefix, queue_workflow_name, workflow_queue_name,
 };
+use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
-    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, ParentNotice,
-    ReplayResult, RunInfo, StepCommand, StepInvocation, StepOutcome,
+    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, ReplayResult, RunEnded,
+    RunInfo, StepCommand, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -38,8 +40,13 @@ pub(crate) struct Delivery {
     now: Timestamp,
     machine: Machine,
     action: Action,
-    notify_parent: Option<ParentNotice>,
-    refusal: Option<String>,
+    /// The notice for the workflow that started the delivery's run, once
+    /// the delivery wrote the run's end.
+    parent_notice: Option<ParentNotice>,
+    /// Errors the host logs.
+    errors: Vec<String>,
+    /// The runs whose end the delivery wrote.
+    run_ended: Vec<RunEnded>,
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The World calls of the current [`Action::Effects`], and their
@@ -124,10 +131,8 @@ impl Delivery {
                     let (machine, action) = LockTickDelivery::start(start, tick);
                     (Machine::LockTick(Box::new(machine)), action)
                 }
-                QueuePayload::HealthCheck(_) => (
-                    Machine::Done,
-                    retry("the host answers health checks".to_owned()),
-                ),
+                // The session's aside answers a health check.
+                QueuePayload::HealthCheck(_) => (Machine::Done, Action::Done(DeliveryOutcome::Ack)),
                 QueuePayload::Invoke(message) if message.step_id.is_none() => {
                     match OrchestratorDelivery::start(start, *message) {
                         Ok((machine, action)) => (Machine::Orchestrator(Box::new(machine)), action),
@@ -144,8 +149,9 @@ impl Delivery {
             now,
             machine,
             action: Action::Done(DeliveryOutcome::Ack),
-            notify_parent: None,
-            refusal,
+            parent_notice: None,
+            errors: refusal.into_iter().collect(),
+            run_ended: Vec::new(),
             next_id: 1,
             effects: Vec::new(),
             running: Vec::new(),
@@ -165,17 +171,26 @@ impl Delivery {
         std::mem::take(&mut self.asked)
     }
 
-    /// The delivery's end, once it ended: its outcome, the parent notice and
-    /// the refusal.
-    pub(crate) fn done(&self) -> Option<(DeliveryOutcome, Option<ParentNotice>, Option<String>)> {
+    /// The delivery's outcome, once it ended.
+    pub(crate) fn done(&self) -> Option<&DeliveryOutcome> {
         match &self.action {
-            Action::Done(outcome) => Some((
-                outcome.clone(),
-                self.notify_parent.clone(),
-                self.refusal.clone(),
-            )),
+            Action::Done(outcome) => Some(outcome),
             _ => None,
         }
+    }
+
+    /// Takes the notice for the workflow that started the delivery's run.
+    pub(crate) fn take_parent_notice(&mut self) -> Option<ParentNotice> {
+        self.parent_notice.take()
+    }
+
+    /// Takes the errors the host logs and the runs whose end the delivery
+    /// wrote.
+    pub(crate) fn take_report(&mut self) -> (Vec<String>, Vec<RunEnded>) {
+        (
+            std::mem::take(&mut self.errors),
+            std::mem::take(&mut self.run_ended),
+        )
     }
 
     /// The run whose log an orchestrator delivery watches.
@@ -226,7 +241,15 @@ impl Delivery {
                 id.0
             )));
         };
-        slot.2 = Some(answered(&slot.1, result));
+        let result = answered(&slot.1, result);
+        if let Ok(result) = &result {
+            self.run_ended.extend(run_ends(
+                &slot.1,
+                result,
+                delivery_workflow_name(&self.machine),
+            ));
+        }
+        slot.2 = Some(result);
         if self.effects.iter().any(|(_, _, result)| result.is_none()) {
             return Ok(());
         }
@@ -378,7 +401,7 @@ impl Delivery {
                     if let Some(owed) = orchestrator.owed_sends(self.now, outcome) {
                         return self.enter(owed);
                     }
-                    self.notify_parent = orchestrator.take_parent_notice();
+                    self.parent_notice = orchestrator.take_parent_notice();
                 }
                 self.machine = Machine::Done;
             }
@@ -406,6 +429,63 @@ impl Appended for EventResult {
     fn into_appended(self) -> Event {
         self.event.expect("the delivery refuses eventless answers")
     }
+}
+
+/// The run ends a World call that succeeded with `result` wrote: its
+/// `run_completed` and `run_failed` events the World took.
+fn run_ends(call: &WorldCall, result: &WorldResult, workflow_name: &str) -> Vec<RunEnded> {
+    let end = |run_id: &RunId, kind: &EventKind| {
+        let (status, error, error_code) = match kind {
+            EventKind::RunCompleted(_) => (Status::Completed, None, String::new()),
+            EventKind::RunFailed(data) => {
+                (Status::Failed, data.error.clone(), data.error_code.clone())
+            }
+            _ => return None,
+        };
+        Some(RunEnded {
+            run_id: run_id.clone(),
+            workflow_name: workflow_name.to_owned(),
+            status,
+            error,
+            error_code,
+        })
+    };
+    match (call, result) {
+        (WorldCall::EventsCreate(input), WorldResult::Event(_)) => {
+            end(&input.run_id, &input.event.kind).into_iter().collect()
+        }
+        (WorldCall::EventsCreateBatch(input), WorldResult::EventBatch(batch)) => input
+            .events
+            .iter()
+            .zip(&batch.results)
+            .filter(|(_, result)| result.is_ok())
+            .filter_map(|(event, _)| end(&input.run_id, &event.kind))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The workflow of the run a delivery's machine runs.
+fn delivery_workflow_name(machine: &Machine) -> &str {
+    match machine {
+        Machine::Orchestrator(orchestrator) => orchestrator.workflow_name(),
+        Machine::Step(step) => step.workflow_name(),
+        _ => "",
+    }
+}
+
+/// The key a host sends a World call under at most once per process: a
+/// wait's timer keyed by the second it was sent (`wait:<id>:<resumeAt>:s<second>`),
+/// which the queue would drop as a repeat anyway, as the Workflow SDK's
+/// `sendNearDueTimerOnce` skips it.
+pub(crate) fn once_key(call: &WorldCall) -> Option<String> {
+    let WorldCall::Queue(input) = call else {
+        return None;
+    };
+    let key = &input.opts.idempotency_key;
+    let rest = key.strip_prefix("wait:")?;
+    let digits = &rest[rest.rfind(":s")? + 2..];
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| key.clone())
 }
 
 /// Ends a delivery with a failure the World retries as its queue retries
@@ -561,6 +641,8 @@ fn command_name(command: &Command) -> &'static str {
         Command::SetAttributes { .. } => "setAttributes",
         Command::Random { .. } => "random",
         Command::Ulid => "ulid",
+        Command::RandomBytes { .. } => "randomBytes",
+        Command::Uuid => "uuid",
         Command::RateLimit { .. } => "rateLimit",
         Command::Lock { .. } => "lock",
         Command::ReleaseLock { .. } => "releaseLock",
@@ -583,7 +665,7 @@ pub(crate) fn run_info(
         root_run_id: RunId(context.root_run_id),
         url: workflow_url(&start.base_url),
         encryption,
-        stream_prefix: format!("{}_user", run.run_id.0.replacen("wrun_", "strm_", 1)),
+        stream_prefix: crate::pure::stream_prefix(&run.run_id.0),
     }
 }
 

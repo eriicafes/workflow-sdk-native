@@ -46,8 +46,8 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, ParentNotice,
-    ReplayResult, RunInfo, StepOutcome,
+    Command, CommandReply, DeliveryOutcome, DeliveryStart, InlinePolicy, ReplayResult, RunInfo,
+    StepOutcome,
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
@@ -220,7 +220,7 @@ pub(crate) struct OrchestratorDelivery {
     /// Whether each event of the batch last written is an `attr_set`.
     batch_attributes: Vec<bool>,
     /// The notice for the parent of the run this delivery ended.
-    parent_notice: Option<ParentNotice>,
+    parent_notice: Option<crate::aside::ParentNotice>,
     /// The waiting lock calls this delivery asked for their slot, and when
     /// the World said each asks again; `None` when only a wake asks.
     lock_not_before: HashMap<String, Option<Timestamp>>,
@@ -473,6 +473,13 @@ impl OrchestratorDelivery {
 
     /// Returns the run, once the delivery has read or been told it.
     /// The run the delivery runs.
+    pub(crate) fn workflow_name(&self) -> &str {
+        match &self.run {
+            Some(run) => &run.workflow_name,
+            None => delivery_workflow(&self.start),
+        }
+    }
+
     pub(crate) fn run_id(&self) -> &RunId {
         &self.message.run_id
     }
@@ -482,7 +489,7 @@ impl OrchestratorDelivery {
     }
 
     /// Takes the notice for the parent of the run this delivery ended.
-    pub(crate) fn take_parent_notice(&mut self) -> Option<ParentNotice> {
+    pub(crate) fn take_parent_notice(&mut self) -> Option<crate::aside::ParentNotice> {
         self.parent_notice.take()
     }
 
@@ -868,6 +875,22 @@ impl OrchestratorDelivery {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
                 Ok(CommandReply::Ulid { ulid })
             }
+            Command::RandomBytes { count } => {
+                if count > MAX_RANDOM_DRAWS {
+                    return Err(format!(
+                        "a random draw of {count} bytes is over the most, {MAX_RANDOM_DRAWS}"
+                    ));
+                }
+                let bytes: Vec<u8> = (0..count)
+                    .map(|_| (pass.seed.float() * 256.0) as u8)
+                    .collect();
+                Ok(CommandReply::Bytes {
+                    bytes: bytes.into(),
+                })
+            }
+            Command::Uuid => Ok(CommandReply::Uuid {
+                uuid: crate::seed::uuid(|| pass.seed.float()),
+            }),
             Command::Sleep { until } => {
                 let ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
                 let id = WaitId(format!("wait_{ulid}"));
@@ -2096,7 +2119,7 @@ pub(super) fn carried_input(run: &Run, input: Option<&Payload>) -> Option<StepDi
 /// delivery wrote the run's end, as the Workflow SDK's `afterRunCompleted`
 /// and `afterRunFailed` send it: to the hook `wkf_child_run_completion:` and
 /// the parent's run ID, named by the run's execution context.
-fn parent_notice(run: &Run, end: &EventKind) -> Option<ParentNotice> {
+fn parent_notice(run: &Run, end: &EventKind) -> Option<crate::aside::ParentNotice> {
     let status = match end {
         EventKind::RunCompleted(_) => "completed",
         EventKind::RunFailed(_) => "failed",
@@ -2111,10 +2134,10 @@ fn parent_notice(run: &Run, end: &EventKind) -> Option<ParentNotice> {
         })?;
     let run_id = serde_json::to_string(run.run_id.as_str()).expect("a string serializes");
     let payload = format!(r#"[{{"runId":1,"status":2}},{run_id},"{status}"]"#);
-    Some(ParentNotice {
+    Some(crate::aside::ParentNotice {
         parent_run_id: RunId::from(parent),
         token: format!("{CHILD_RUN_COMPLETION_TOKEN_PREFIX}{parent}"),
-        payload: EncodedValue::from_devalue(payload.as_bytes()),
+        payload: payload.into_bytes(),
     })
 }
 
