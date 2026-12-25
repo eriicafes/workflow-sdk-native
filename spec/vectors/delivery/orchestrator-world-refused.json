@@ -311,7 +311,16 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "runEnded": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "failed",
+                "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6LTF9LCJXb3JrZmxvd1dvcmxkRXJyb3IiLCJiYWQgaW5wdXQiLCJXb3JrZmxvd1dvcmxkRXJyb3I6IGJhZCBpbnB1dCJd",
+                "errorCode": "USER_ERROR"
+              }
+            ]
           }
         ]
       }

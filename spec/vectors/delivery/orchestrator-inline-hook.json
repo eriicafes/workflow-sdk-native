@@ -340,64 +340,12 @@
         "answers": [
           {
             "type": "events",
-            "events": [
-              {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "eventId": "evnt_01JQ8Z5K3M0000000000000090",
-                "eventType": "run_created",
-                "data": {
-                  "workflowName": "order",
-                  "input": "ZGV2bFtbMV0sMTAwXQ=="
-                },
-                "createdAt": 1742984105076,
-                "specVersion": 9
-              },
-              {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "eventId": "evnt_01JQ8Z5K3M0000000000000091",
-                "eventType": "run_started",
-                "createdAt": 1742984105126,
-                "specVersion": 9
-              },
-              {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "eventId": "evnt_01JQ8Z5K3M0000000000000092",
-                "eventType": "hook_created",
-                "data": {
-                  "isWebhook": false,
-                  "token": "tZFlNPIzXC_cbWxOGKCYQ"
-                },
-                "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                "createdAt": 1742984105136,
-                "specVersion": 9
-              },
-              {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "eventId": "evnt_01JQ8Z5K3M0000000000000093",
-                "eventType": "step_started",
-                "data": {
-                  "stepName": "charge",
-                  "attempt": 1,
-                  "workflowName": "order",
-                  "input": "ZGV2bFtbN11d",
-                  "inline": true
-                },
-                "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
-                "createdAt": 1742984115076,
-                "specVersion": 9
-              },
-              {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "eventId": "evnt_01JQ8Z5K3M0000000000000094",
-                "eventType": "hook_received",
-                "data": {
-                  "payload": "ZGV2bFs1XQ==",
-                  "token": "tZFlNPIzXC_cbWxOGKCYQ"
-                },
-                "correlationId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                "createdAt": 1742984115081,
-                "specVersion": 9
-              }
+            "eventIds": [
+              "evnt_01JQ8Z5K3M0000000000000090",
+              "evnt_01JQ8Z5K3M0000000000000091",
+              "evnt_01JQ8Z5K3M0000000000000092",
+              "evnt_01JQ8Z5K3M0000000000000093",
+              "evnt_01JQ8Z5K3M0000000000000094"
             ]
           }
         ]
@@ -703,7 +651,14 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "runEnded": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "completed"
+              }
+            ]
           }
         ]
       }

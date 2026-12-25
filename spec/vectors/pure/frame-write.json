@@ -1,0 +1,14 @@
+{
+  "name": "a value written as one unprotected frame",
+  "source": "@workflow/core 5.13.0 serialization.js > getSerializeStream, getDeserializeStream",
+  "kind": "pure",
+  "call": {
+    "type": "writeFrame",
+    "value": "ZGV2bFsiYSJd",
+    "entropy": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
+  "reply": {
+    "type": "bytes",
+    "bytes": "AAAACWRldmxbImEiXQ=="
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "an intermediate hop of a wait's timer runs beside any other",
+  "source": "@workflow/world 5.5.1 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates",
+  "kind": "pure",
+  "call": {
+    "type": "route",
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+      "runSpecVersion": 9,
+      "waitContinuation": {
+        "correlationId": "wait_1",
+        "attempt": 0,
+        "resumeAtMs": 2,
+        "hopAtMs": 1
+      }
+    }
+  },
+  "reply": {
+    "type": "route",
+    "coalescible": false,
+    "specVersion": 9
+  }
+}

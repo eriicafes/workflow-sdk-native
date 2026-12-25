@@ -215,7 +215,16 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "runEnded": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "failed",
+                "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjN9LCJXb3JrZmxvdyByZXBsYXkgZXhjZWVkZWQgbWF4aW11bSBkdXJhdGlvbiAoMjQwcykgYWZ0ZXIgNCBhdHRlbXB0c1xu4pSc4pa2IGhpbnQ6IFJlcGxheSB0aW1lIGdyb3dzIHdpdGggdGhlIHNpemUgb2YgdGhlIGV2ZW50IGxvZy4gUnVuIGxvbmctcnVubmluZyB3b3JrZmxvd3Mgb24gdGhlIFF1aWNrSlMgVk0gd2l0aCBzbmFwc2hvdHRpbmcgYnkgc2V0dGluZyBXT1JLRkxPV19WTT1xdWlja2pzIGluIHRoZSBlbnZpcm9ubWVudCB0aGF0IHN0YXJ0cyBydW5zLiBTbmFwc2hvdHRlZCBRdWlja0pTIHJ1bnMgcmVzdW1lIHdpdGhvdXQgcmVwbGF5aW5nIHRoZSBmdWxsIGV2ZW50IGxvZyBhbmQgYXJlIGV4ZW1wdCBmcm9tIHRoZSBkZWZhdWx0IHBlci1ydW4gZXZlbnQgbGltaXQuIFJ1bnMga2VlcCB0aGUgVk0gdGhleSBzdGFydGVkIHdpdGguXG7ilbDilrYgZG9jczogaHR0cHM6Ly93b3JrZmxvdy1zZGsuZGV2L2Vyci9yZXBsYXktdGltZW91dCIsIkZhdGFsRXJyb3I6IFdvcmtmbG93IHJlcGxheSBleGNlZWRlZCBtYXhpbXVtIGR1cmF0aW9uICgyNDBzKSBhZnRlciA0IGF0dGVtcHRzXG7ilJzilrYgaGludDogUmVwbGF5IHRpbWUgZ3Jvd3Mgd2l0aCB0aGUgc2l6ZSBvZiB0aGUgZXZlbnQgbG9nLiBSdW4gbG9uZy1ydW5uaW5nIHdvcmtmbG93cyBvbiB0aGUgUXVpY2tKUyBWTSB3aXRoIHNuYXBzaG90dGluZyBieSBzZXR0aW5nIFdPUktGTE9XX1ZNPXF1aWNranMgaW4gdGhlIGVudmlyb25tZW50IHRoYXQgc3RhcnRzIHJ1bnMuIFNuYXBzaG90dGVkIFF1aWNrSlMgcnVucyByZXN1bWUgd2l0aG91dCByZXBsYXlpbmcgdGhlIGZ1bGwgZXZlbnQgbG9nIGFuZCBhcmUgZXhlbXB0IGZyb20gdGhlIGRlZmF1bHQgcGVyLXJ1biBldmVudCBsaW1pdC4gUnVucyBrZWVwIHRoZSBWTSB0aGV5IHN0YXJ0ZWQgd2l0aC5cbuKVsOKWtiBkb2NzOiBodHRwczovL3dvcmtmbG93LXNkay5kZXYvZXJyL3JlcGxheS10aW1lb3V0Il0=",
+                "errorCode": "REPLAY_TIMEOUT"
+              }
+            ]
           }
         ]
       }

@@ -278,7 +278,8 @@
                   "specVersion": 9
                 }
               }
-            }
+            },
+            "once": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742984117076:s1742984115"
           },
           {
             "type": "worldCall",
@@ -301,7 +302,8 @@
                   "specVersion": 9
                 }
               }
-            }
+            },
+            "once": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1D:1742987715076:s1742984115"
           }
         ]
       }

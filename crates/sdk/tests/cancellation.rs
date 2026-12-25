@@ -154,8 +154,9 @@ async fn count() -> Result<u32, workflow::Error> {
     Ok(ATTEMPTS.fetch_add(1, Ordering::SeqCst))
 }
 
-/// A controller that is never shared records nothing: its abort is local
-/// to workflow code, which reaches it on every replay.
+/// A controller that is never shared still records its abort, as the
+/// Workflow SDK's controller does: its hook is created with it, and the
+/// abort is the hook's payload.
 #[workflow]
 async fn local_abort() -> Result<(bool, u32), workflow::Error> {
     let controller = AbortController::new();
@@ -278,12 +279,12 @@ async fn races_abort_their_losers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn unshared_aborts_record_nothing() {
+async fn unshared_aborts_are_recorded() {
     let (world, client) = worker();
     let run = client.start(local_abort, ()).await.unwrap();
     let (aborted, _) = run.return_value().await.unwrap();
     assert!(aborted);
-    assert_eq!(abort_receipts(&world, run.run_id()).await, 0);
+    assert_eq!(abort_receipts(&world, run.run_id()).await, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

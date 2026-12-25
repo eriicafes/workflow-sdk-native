@@ -12,7 +12,7 @@ for (const f of readdirSync(OUT)) unlinkSync(`${OUT}/${f}`);
 
 const ser = await import(`${SDK}/@workflow/core/dist/serialization.js`);
 const { getWorkflowRunStreamId } = await import(`${SDK}/@workflow/core/dist/util.js`);
-const { messageRunSpecVersion } = await import(`${SDK}/@workflow/world/dist/queue.js`);
+const { messageRunSpecVersion, QueuePayloadSchema } = await import(`${SDK}/@workflow/world/dist/queue.js`);
 
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 const enc = new TextEncoder();
@@ -28,6 +28,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
 {
   const SOURCE = '@workflow/world 5.5.1 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates';
   const route = (file, name, message, specVersion, expect) => {
+    QueuePayloadSchema.parse(message);
     const spec = message.__healthCheck || message.__lockTick ? undefined : messageRunSpecVersion(message);
     write(file, name, SOURCE, { type: 'route', message, ...(specVersion ? { specVersion } : {}) }, {
       type: 'route', ...expect, ...(spec !== undefined ? { specVersion: spec } : {}),
@@ -41,7 +42,7 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
   route('route-step', "a step's message runs beside any other", { runId: RUN_ID, runSpecVersion: 9, stepId: 'step_1', stepName: 'charge' }, undefined, { coalescible: false });
   route('route-hop', "an intermediate hop of a wait's timer runs beside any other", { runId: RUN_ID, runSpecVersion: 9, waitContinuation: { correlationId: 'wait_1', attempt: 0, resumeAtMs: 2, hopAtMs: 1 } }, undefined, { coalescible: false });
   route('route-wake-waits', "a wake naming the waits it completes is never coalesced", { runId: RUN_ID, runSpecVersion: 9, completeWaits: ['wait_1'] }, undefined, { gateKey: RUN_ID, concurrencyKey: RUN_ID, coalescible: false });
-  route('route-lock-tick', 'a lock tick takes its tick\'s gate', { __lockTick: true, id: 'tick_1' }, undefined, { gateKey: 'lock-tick:tick_1', concurrencyKey: 'lock-tick:tick_1', coalescible: false });
+  route('route-lock-tick', 'a lock tick takes its tick\'s gate', { __lockTick: true, id: 'tick_1', deploymentId: 'dpl_1' }, undefined, { gateKey: 'lock-tick:tick_1', concurrencyKey: 'lock-tick:tick_1', coalescible: false });
   route('route-health-check', 'a health check runs beside any other', { __healthCheck: true, correlationId: 'c1' }, undefined, { coalescible: false });
 }
 
@@ -92,4 +93,26 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
   write('wrap-spec4', 'a run of spec 4 takes no compression', SOURCE, { type: 'wrap', value: b64(large), specVersion: 4, codec: 'zstd', entropy: b64(new Uint8Array(32)) }, { type: 'bytes', bytes: b64(large) });
   write('wrap-gzip', 'gzip, as WORKFLOW_COMPRESSION_CODEC=gzip chooses', SOURCE, { type: 'wrap', value: b64(large), specVersion: 9, codec: 'gzip', entropy: b64(new Uint8Array(32)) }, { type: 'bytes', bytes: b64(await ser.compress(large, 'gzip')) });
   write('wrap-none', 'no compression, as WORKFLOW_DISABLE_COMPRESSION=1 chooses', SOURCE, { type: 'wrap', value: b64(large), specVersion: 9, codec: 'none', entropy: b64(new Uint8Array(32)) }, { type: 'bytes', bytes: b64(large) });
+}
+
+// A payload written into another run uses only the formats that run reads,
+// as the SDK's writers detect them from the release and Node.js version its
+// execution context records: compression only with a codec its runtime
+// decodes, and encryption with its key only when it reads that.
+{
+  const SOURCE = '@workflow/core 5.13.0 capabilities.js > getRunCapabilities, getCompressionMode; runtime/resume-hook.js > resumeHook';
+  const { getRunCapabilities, getCompressionMode } = await import(`${SDK}/@workflow/core/dist/capabilities.js`);
+  const large = devl(JSON.stringify(['a'.repeat(4096)]));
+  const runKey = { type: 'run', runKey: b64(new Uint8Array(32).fill(7)) };
+  for (const [file, name, reader, protection] of [
+    ['wrap-reader-unknown', 'a run that records no release reads no compressed payload', {}],
+    ['wrap-reader-gzip', 'a run that records no Node.js version reads gzip', { workflowCoreVersion: '5.13.0' }],
+    ['wrap-reader-zstd', 'a run whose Node.js has zstd reads zstd', { workflowCoreVersion: '5.13.0', nodeVersion: '24.12.0' }],
+    ['wrap-reader-old-node', 'a run whose Node.js lacks zstd reads gzip', { workflowCoreVersion: '5.13.0', nodeVersion: '22.14.0' }],
+    ['wrap-reader-unencrypted', 'a run of a release before encryption gets the payload unencrypted', { workflowCoreVersion: '4.1.0' }, runKey],
+  ]) {
+    const capabilities = getRunCapabilities(reader.workflowCoreVersion, reader.nodeVersion);
+    const bytes = await ser.compress(large, getCompressionMode(capabilities));
+    write(file, name, SOURCE, { type: 'wrap', value: b64(large), specVersion: 9, codec: 'zstd', ...(protection ? { protection } : {}), entropy: b64(new Uint8Array(32)), reader }, { type: 'bytes', bytes: b64(bytes) });
+  }
 }

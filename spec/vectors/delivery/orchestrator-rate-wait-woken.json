@@ -292,23 +292,8 @@
         "answers": [
           {
             "type": "events",
-            "events": [
-              {
-                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                "eventId": "evnt_00000000000000000000000004",
-                "eventType": "rate_created",
-                "data": {
-                  "key": "api",
-                  "limit": 5,
-                  "periodMs": 60000,
-                  "expiresAt": 1742987715076,
-                  "creatorMessageId": "msg_1",
-                  "acquireAt": 1742984118076
-                },
-                "correlationId": "rate_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                "createdAt": 1742984105136,
-                "specVersion": 9
-              }
+            "eventIds": [
+              "evnt_00000000000000000000000004"
             ]
           }
         ]
@@ -561,7 +546,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000238",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000244",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="
@@ -582,7 +567,14 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "runEnded": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "completed"
+              }
+            ]
           }
         ]
       }

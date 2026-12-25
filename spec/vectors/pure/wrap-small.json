@@ -1,0 +1,16 @@
+{
+  "name": "a small value is not compressed",
+  "source": "@workflow/core 5.13.0 serialization/compression.js > compress",
+  "kind": "pure",
+  "call": {
+    "type": "wrap",
+    "value": "ZGV2bFsic21hbGwiXQ==",
+    "specVersion": 9,
+    "codec": "zstd",
+    "entropy": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  },
+  "reply": {
+    "type": "bytes",
+    "bytes": "ZGV2bFsic21hbGwiXQ=="
+  }
+}

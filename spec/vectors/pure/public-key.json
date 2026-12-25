@@ -1,0 +1,13 @@
+{
+  "name": "a run key's public key",
+  "source": "@workflow/core 5.13.0 sealed-box.js > deriveRunKeyPair",
+  "kind": "pure",
+  "call": {
+    "type": "publicKey",
+    "runKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+  },
+  "reply": {
+    "type": "bytes",
+    "bytes": "NsIaZUi6eyMOPlC8CVaxQ0F17V5ayoIm9DW+3doHLy8="
+  }
+}

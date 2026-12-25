@@ -1,0 +1,15 @@
+{
+  "name": "a run's key under prj_1",
+  "source": "@workflow/world-vercel encryption.js > deriveRunKey; @workflow/world-postgres encryption.js > deriveRunKey",
+  "kind": "pure",
+  "call": {
+    "type": "deriveRunKey",
+    "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "scope": "prj_1",
+    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+  },
+  "reply": {
+    "type": "bytes",
+    "bytes": "ZHP5U1u9+hvU60dnQXU5houvn0u/NVWzzlaCAeVevwQ="
+  }
+}

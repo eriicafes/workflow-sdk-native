@@ -1027,11 +1027,11 @@ child-run completion dispatcher does (`orchestrator/children.rs`):
   for the rest of the run. Every child resumes it with `{ runId, status }`
   once its end is recorded (below).
 - Once the hook's creation is applied, the core reads the children awaited
-  since the last read with the inline built-in step
-  `step//workflow//read_finished_runs`, whose argument list is
-  `[runIds]` and which returns the IDs of those that are completed, failed,
-  cancelled or not found, in their order. Children awaited while the core
-  waits are read together, when the workflow next waits.
+  since the last read with the Workflow SDK's step `Run.readFinishedRunIds`
+  (`step//@workflow/core/runtime/run@5.13.0//Run.readFinishedRunIds`),
+  which returns the IDs of those that are completed, failed, cancelled or
+  not found, in their order. Children awaited while the core waits are read
+  together, when the workflow next waits.
 - It then waits for the hook's payloads, each of which releases the child
   it names, and keeps a safety sleep that reads every waiting child again
   in case a resume was lost: 5 minutes from the replay clock when the wait
@@ -1041,21 +1041,29 @@ child-run completion dispatcher does (`orchestrator/children.rs`):
   `runId` releases every child, current and later, at once; a read that
   fails for good releases the waiting ones.
 - A released child's value, and at once that of a run the workflow did not
-  start, is read with the inline built-in step
-  `step//workflow//read_return_value`, whose argument list is `[runId]`:
-  it waits for the run to end and returns its output, or fails for good
-  with its error, a cancellation as the SDK's `WorkflowRunCancelledError`.
-  Its outcome is the job. `awaitId` is the run ID for a child, which a
-  second await of the same child shares, and the step's ID for another run.
+  start, is read with the SDK's step `Run#readReturnValue`
+  (`step//@workflow/core/runtime/run@5.13.0//Run#readReturnValue`): it
+  waits for the run to end and returns its output, or fails for good with
+  its error, a cancellation as the SDK's `WorkflowRunCancelledError`. Its
+  outcome is the job. `awaitId` is the run ID for a child, which a second
+  await of the same child shares, and the step's ID for another run.
 
+Both steps are named as the SDK's builders name its `Run` class's steps,
+under the `@workflow/core` release the core follows, and their inputs are
+what the SDK's `useStep` writes: `{ args, closureVars, thisVal }` with
+`closureVars` undefined, `Run.readFinishedRunIds` taking `args: [runIds]`
+with the `Run` class as `thisVal`, and `Run#readReturnValue` taking
+`args: []` with the run's `Run` instance as `thisVal`, whose data is
+`{ runId, resilientStart: false, parentRunId }`, `parentRunId` only for a
+child. They run inline within the inline limits, as the SDK runs them.
 These steps and sleeps are recorded as any other; their jobs, and the
 hook's, are the core's own. The core applies each where the log holds it,
 after the workflow took the jobs before it, so the workflow runs on those
 first, as the SDK's events consumer orders them. While the log holds the
-completion hook, the core only knows which waits and steps are its own once
-the workflow took the jobs before them, so it hands the workflow one job
-per replay. Every SDK registers both built-in steps under these names, with
-the argument lists the Workflow SDK's steps take, `{ args: [...] }`.
+completion hook, the core only knows whether a wait's completion, a read's
+outcome or an event of the hook is its own once the workflow sent the
+commands before it, so an activation ends before each such job. Every SDK
+registers both built-in steps under these names.
 
 An orchestrator that writes its run's `run_completed` or `run_failed` (any
 of them: the workflow's result, a failure of the core's own, or a deployment
@@ -1065,14 +1073,21 @@ mismatch) tells the parent, when the run names a non-empty
 `wkf_child_run_completion:` and the parent's run ID with the payload
 `{ runId, status }`, `status` being `completed` or `failed`, as a client's
 resume does. It reads the hook (`hooks.getByToken`), wraps the payload for
-the parent's run: sealed to the public key its resume context names, or
-else encrypted with the run's key (`runs.getEncryptionKey`), compressed
-from spec version 5; appends the `hook_received` (on a World that
-deduplicates resumes, with a resume ID and the payload's SHA-256, so a
+the parent's run in the formats its runtime reads, as the SDK's
+`getRunCapabilities` detects them from the `workflowCoreVersion` and
+`nodeVersion` its resume context records: sealed to the public key the
+context names, or else encrypted with the run's key
+(`runs.getEncryptionKey`) when the run reads that, and compressed from spec
+version 5 with zstd when its Node.js has it, gzip when it reads only that,
+and not at all without a release it knows; appends the `hook_received` at
+the parent's spec version, with the token and, from spec 9, the workflow's
+name (on a World that deduplicates resumes, or attests it on the hook as
+`resumeCapabilities`, with a resume ID and the payload's SHA-256, so a
 retry records it once; on a Store, decided as a client's write); and
-queues the parent's orchestrator, addressed from the hook's resume context,
-also when the World answers that the hook is gone, since an earlier attempt
-may have recorded the payload. A hook or run that is gone ends the notice;
+queues the parent's orchestrator at its spec version, addressed from the
+hook's resume context, also when the World answers that the hook is gone,
+since an earlier attempt may have recorded the payload. The wake carries
+neither the SDK's `wakeEventId` nor its `hookResumeTiming`. A hook or run that is gone ends the notice;
 a conflict or retryable failure is tried again after 250 ms, 1 s, 3 s and
 6 s on the core's timers; any other failure is one of `Done.errors`. The
 delivery's outcome never depends on it. A write refused because another
@@ -1331,10 +1346,12 @@ with a `PureCall`) rather than keep a copy of:
 | `writeFrame{value, protection, entropy}`, `readFrames{bytes, runKey?}` | An object stream's frames: a big-endian `u32` length and the value's payload, never compressed; reading returns the whole frames' values and the bytes after them. |
 | `deriveRunKey{key, scope, runId}` | A run's key: HKDF-SHA256 of the key, 32 zero bytes as salt, `<scope>|<runId>` as info (Vercel's project ID, or `workflow-postgres`). |
 | `publicKey{runKey}` | The run's X25519 public key, which payloads written from outside the run are sealed to. |
-| `wrap{value, specVersion?, codec, protection, entropy}`, `open{payload, runKey?}` | The payload envelope: compressed with the host's `codec` (`zstd`, or `gzip` or `none` as `WORKFLOW_COMPRESSION_CODEC` and `WORKFLOW_DISABLE_COMPRESSION` choose) from spec version 5, at 1 KiB and a 5% saving; encrypted with the run's key or sealed to its public key. |
+| `wrap{value, specVersion?, codec, protection, entropy, reader?}`, `open{payload, runKey?}` | The payload envelope: compressed with the host's `codec` (`zstd`, or `gzip` or `none` as `WORKFLOW_COMPRESSION_CODEC` and `WORKFLOW_DISABLE_COMPRESSION` choose) from spec version 5, at 1 KiB and a 5% saving; encrypted with the run's key or sealed to its public key. A payload written into another run names its `reader`, the `workflowCoreVersion` and `nodeVersion` that run records, and uses only the formats it reads, as the SDK's `getRunCapabilities` detects them: no compression without a release it knows, gzip without a Node.js that has zstd, and no run-key encryption before the release that reads it. |
 
 `spec/vectors/pure` holds a call and its reply for each, which every host's
-core gives.
+core gives. A wrapped payload's compressed bytes are its codec
+implementation's, so a payload is compared by its format and the value it
+opens to.
 
 ## What a binding implements
 

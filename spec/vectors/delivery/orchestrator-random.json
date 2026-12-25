@@ -1,5 +1,5 @@
 {
-  "name": "random values and step IDs are drawn from the run's seed in order",
+  "name": "random values, bytes, UUIDs and step IDs are drawn from the run's seed in order",
   "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > createContext (seedrandom, monotonicFactory); go-workflow worlds/core seed_test.go",
   "kind": "delivery",
   "start": {
@@ -216,6 +216,25 @@
       }
     },
     {
+      "command": {
+        "type": "randomBytes",
+        "count": 4
+      },
+      "reply": {
+        "type": "bytes",
+        "bytes": "c6bc1w=="
+      }
+    },
+    {
+      "command": {
+        "type": "uuid"
+      },
+      "reply": {
+        "type": "uuid",
+        "uuid": "6b4669dd-66da-4bb6-b536-9272237ffcbe"
+      }
+    },
+    {
       "feed": {
         "now": 1742984115076,
         "answers": [
@@ -356,7 +375,14 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "runEnded": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "completed"
+              }
+            ]
           }
         ]
       }

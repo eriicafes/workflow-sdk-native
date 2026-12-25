@@ -113,7 +113,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000259",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000265",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -124,7 +124,7 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M00000000000000260",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000266",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
@@ -258,7 +258,7 @@
                       "ok": {
                         "event": {
                           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000261",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000267",
                           "eventType": "step_created",
                           "data": {
                             "stepName": "charge",
@@ -278,7 +278,7 @@
                       "ok": {
                         "event": {
                           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                          "eventId": "evnt_01JQ8Z5K3M00000000000000262",
+                          "eventId": "evnt_01JQ8Z5K3M00000000000000268",
                           "eventType": "step_failed",
                           "data": {
                             "stepName": "charge",
@@ -368,7 +368,7 @@
                 "event": {
                   "event": {
                     "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                    "eventId": "evnt_01JQ8Z5K3M00000000000000263",
+                    "eventId": "evnt_01JQ8Z5K3M00000000000000269",
                     "eventType": "run_completed",
                     "data": {
                       "output": "ZGV2bFsxXQ=="
@@ -389,7 +389,14 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "runEnded": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "workflowName": "order",
+                "status": "completed"
+              }
+            ]
           }
         ]
       }

@@ -1954,7 +1954,7 @@ const AWAIT_SOURCE = `workflow/hook.js > getConflict; runtime/hook-creation.js >
     const [k] = v.calls(getKey);
     v.answer(k, ok({ encryptionKey: null }));
     const [c] = v.calls(received(status));
-    v.answer(c, eventResult({ runId: PARENT, eventId: 'evnt_00000000000000000000000004', eventType: 'hook_received', correlationId: HOOK, createdAt: NOW, specVersion: 9 }));
+    v.answer(c, eventResult({ runId: PARENT, eventId: 'evnt_00000000000000000000000004', eventType: 'hook_received', data: received(status).input.event.data, correlationId: HOOK, createdAt: NOW, specVersion: 9 }));
     const [q] = v.calls(wakeParent);
     v.answer(q, ok({ queued: {} }));
   };
@@ -2942,16 +2942,30 @@ hopVector('orchestrator-wait-hops-capped', "a wait's timer hops at the World's q
   { maxQueueDelayMs: 23 * HOUR, limits: { maxInlineSteps: 0, waitContinuationMaxDelay: 48 * HOUR } }, NOW + 50 * HOUR, 23 * HOUR,
   `${WAIT_SOURCE} > waitTimerHopAtMs; spec/worker-protocol.md Waits: a World's queue limit caps the hop`);
 
-// Awaiting runs. The core reads a run's return value with its built-in
-// step, and a child's once the child resumes the workflow's completion hook
-// or the core's read of finished children names it.
-const READ_FINISHED_RUNS = 'step//workflow//read_finished_runs';
-const READ_RETURN_VALUE = 'step//workflow//read_return_value';
+// Awaiting runs. The core reads a run's return value with the SDK's step
+// `Run#readReturnValue`, and a child's once the child resumes the
+// workflow's completion hook or the core's read of finished children, the
+// SDK's step `Run.readFinishedRunIds`, names it. Both are inline steps, as
+// the SDK runs them, recorded by their step_started. Their IDs are those
+// @workflow/builders' SWC transform gives `runtime/run.js`'s steps, and
+// their inputs are what `useStep` serializes, `{ args, closureVars,
+// thisVal }`, with the `Run` class or instance as `thisVal`.
+const RUN_MODULE = '@workflow/core/runtime/run@5.13.0';
+const RUN_CLASS_ID = `class//${RUN_MODULE}//Run`;
+const READ_FINISHED_RUNS = `step//${RUN_MODULE}//Run.readFinishedRunIds`;
+const READ_RETURN_VALUE = `step//${RUN_MODULE}//Run#readReturnValue`;
 const CHILD_SOURCE = '@workflow/core 5.13.0 runtime/run.js > Run#returnValue; runtime/child-run-completion.js';
-// The devalue text of a built-in step's input, `{ args: [value] }`.
-const argsOf = (value) => `[{"args":1},[2],${JSON.stringify(value)}]`;
-const listArgsOf = (values) => `[{"args":1},[2],[${values.map((_, i) => 3 + i).join(',')}]${values.map((v) => ',' + JSON.stringify(v)).join('')}]`;
-const builtinCreated = (id, name, input, at) => event('step_created', { stepName: name, workflowName: WORKFLOW, input: b64('devl' + input) }, at, id);
+const { Run } = await import(`${SDK}/@workflow/core/dist/runtime/run.js`);
+const { registerSerializationClass } = await import(`${SDK}/@workflow/core/dist/class-serialization.js`);
+registerSerializationClass(RUN_CLASS_ID, Run);
+const stepInput = async (value) => Buffer.from(await ser.dehydrateStepArguments(value, RUN_ID, undefined, globalThis)).toString().slice('devl'.length);
+const readFinishedInput = (runIds) => stepInput({ args: [runIds], closureVars: undefined, thisVal: Run });
+// A child's `Run` names the workflow as its parent; another run's does not.
+const readValueInput = (runId, child) => stepInput({
+  args: [], closureVars: undefined,
+  thisVal: new Run(runId, child ? { resilientStart: false, parentRunId: RUN_ID } : { resilientStart: false }),
+});
+const builtinStarted = (id, name, input, at) => event('step_started', { stepName: name, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + input), inline: true }, at, id);
 const builtinCompleted = (id, name, result, at) => event('step_completed', { stepName: name, workflowName: WORKFLOW, result: b64('devl' + result) }, at, id);
 const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
 const CHILD_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0CHD';
@@ -2963,18 +2977,19 @@ const runAwaited = (awaitId) => ({ type: 'childRunAwaited', awaitId });
 {
   const [s] = idsOf('step');
   const v = new Vector('orchestrator-await-run', "a run the workflow did not start is awaited by reading its return value in a step", deliveryStart());
-  const log = [runCreated(), runStarted(), builtinCreated(s, READ_RETURN_VALUE, argsOf(OTHER_RUN), T0 + 60), builtinCompleted(s, READ_RETURN_VALUE, '[42]', T0 + 80)];
+  const log = [runCreated(), runStarted(), builtinStarted(s, READ_RETURN_VALUE, await readValueInput(OTHER_RUN, false), T0 + 60), builtinCompleted(s, READ_RETURN_VALUE, '[42]', T0 + 80)];
   read(v, {}, log, 4);
   v.replay(activation({ type: 'childRunCompleted', at: T0 + 80, awaitId: s, output: val('[42]') }));
   v.command(awaitRun(OTHER_RUN, false), runAwaited(s));
-  completeRun(v, 5, 4);
+  completeRun(v, 4, 4);
   v.write(`${CHILD_SOURCE}; ${GW} workflow_test.go`);
 }
 
 // A child is awaited on the completion hook: once the hook's creation is
 // recorded the core reads the child, finds it finished, and reads its
-// value. While the log holds the hook, the workflow takes one job at a
-// time.
+// value. While the log holds the hook, an activation ends before each job
+// that may be the core's own, so the workflow first sends the commands
+// that tell whose it is.
 {
   const [h, check, value] = drawsOf('hook!', 'step', 'step');
   const token = `wkf_child_run_completion:${RUN_ID}`;
@@ -2982,9 +2997,9 @@ const runAwaited = (awaitId) => ({ type: 'childRunAwaited', awaitId });
   const log = [
     runCreated(), runStarted(),
     hookCreatedEvent(h, { token, isSystem: true }, T0 + 60),
-    builtinCreated(check, READ_FINISHED_RUNS, listArgsOf([CHILD_RUN]), T0 + 70),
+    builtinStarted(check, READ_FINISHED_RUNS, await readFinishedInput([CHILD_RUN]), T0 + 70),
     builtinCompleted(check, READ_FINISHED_RUNS, `[[1],${JSON.stringify(CHILD_RUN)}]`, T0 + 80),
-    builtinCreated(value, READ_RETURN_VALUE, argsOf(CHILD_RUN), T0 + 90),
+    builtinStarted(value, READ_RETURN_VALUE, await readValueInput(CHILD_RUN, true), T0 + 90),
     builtinCompleted(value, READ_RETURN_VALUE, '[7]', T0 + 100),
   ];
   read(v, {}, log, 7);
@@ -2992,20 +3007,21 @@ const runAwaited = (awaitId) => ({ type: 'childRunAwaited', awaitId });
   v.command(awaitRun(CHILD_RUN, true), runAwaited(CHILD_RUN));
   v.replayed({ type: 'suspended' });
   v.replay(resumed({ type: 'childRunCompleted', at: T0 + 100, awaitId: CHILD_RUN, output: val('[7]') }));
-  completeRun(v, 8, 7);
+  completeRun(v, 7, 7);
   v.write(`${CHILD_SOURCE} (ChildRunCompletionDispatcher); ${GW} workflow_test.go`);
 }
 
 // Abort controllers. A controller is a system hook whose first payload is
 // the abort; the workflow sees it where the log holds it.
 const ABORT_SOURCE = '@workflow/core 5.13.0 workflow/abort-controller.js and runtime/suspension-hooks.js';
+const { frameAbortStreamPayload } = await import(`${SDK}/@workflow/core/dist/serialization/abort-stream.js`);
 const abortPayload = (reason) => reason === undefined ? '[{"aborted":1,"reason":-1},true]' : `[{"aborted":1,"reason":2},true${reason.slice(1, -1) ? ',' + reason.slice(1, -1) : ''}]`;
 const createController = () => ({ type: 'createAbortController' });
 const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', hookId, token, streamName: `strm_${token.slice('abrt_'.length)}_system_abort` });
 
 // An abort the workflow makes is recorded once it suspends: its payload as
 // the hook's, then as a frame of the controller's stream, which is closed.
-// The workflow then sees the abort.
+// The workflow saw the abort when it made it, so nothing replays.
 {
   const [ulid, h] = drawsOf('abrt', 'hook!');
   const token = ulid;
@@ -3018,15 +3034,12 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   writeHook(v, newEvent('hook_created', { token, isWebhook: false, isSystem: true }, h), 2, 2);
   const payload = abortPayload();
   writeHook(v, newEvent('hook_received', { payload: b64('devl' + payload), token }, h), 3, 3);
-  const wrapped = Buffer.from('devl' + payload);
-  const frame = Buffer.concat([Buffer.from([0, 0, 0, wrapped.length]), wrapped]);
+  const frame = Buffer.from(frameAbortStreamPayload(Buffer.from('devl' + payload)));
   const stream = { runId: RUN_ID, name: `strm_${token.slice('abrt_'.length)}_system_abort` };
   const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(frame)] } });
   v.answer(w, ok('done'));
   const [c] = v.calls({ method: 'streams.close', input: stream });
   v.answer(c, ok('done'));
-  v.replay(resumed({ type: 'aborted', at: NOW, hookId: h }));
-  v.replayed({ type: 'suspended' });
   v.done({ type: 'ack' }).write(`${ABORT_SOURCE}; ${GW} cancellation_test.go`);
 }
 
@@ -3043,7 +3056,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.replay(activation({ type: 'aborted', at: T0 + 70, hookId: h, reason: val('["stop",true,{"aborted":1,"reason":0}]') }));
   v.command(createController(), controllerCreated(h, token));
   v.command({ type: 'abort', token, reason: val(reason) }, { type: 'ok' });
-  completeRun(v, 6, 5);
+  completeRun(v, 5, 5);
   v.write(`${ABORT_SOURCE}; ${GW} cancellation_test.go`);
 }
 

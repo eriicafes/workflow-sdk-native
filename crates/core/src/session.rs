@@ -601,6 +601,24 @@ impl CallSession {
     }
 }
 
+/// What the delivery's aside needs of its start, with entropy of its own,
+/// apart from what the delivery's machine draws.
+fn aside_context(start: &DeliveryStart) -> aside::Context {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(start.entropy.as_bytes());
+    hasher.update(b"aside");
+    let seed: [u8; 32] = hasher.finalize().into();
+    aside::Context {
+        capabilities: start.capabilities.clone(),
+        deployment_id: start.deployment_id.clone(),
+        queue_prefix: queue_prefix(&start.meta.queue_name)
+            .unwrap_or(WORKFLOW_QUEUE_PREFIX)
+            .to_owned(),
+        entropy: Entropy::new(seed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,23 +714,5 @@ mod tests {
     fn refuses_values_without_their_prefix() {
         assert!(check_value(&EncodedValue::from_devalue(b"[1]")).is_ok());
         assert!(check_value(&EncodedValue::from(&b"[1]"[..])).is_err());
-    }
-}
-
-/// What the delivery's aside needs of its start, with entropy of its own,
-/// apart from what the delivery's machine draws.
-fn aside_context(start: &DeliveryStart) -> aside::Context {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(start.entropy.as_bytes());
-    hasher.update(b"aside");
-    let seed: [u8; 32] = hasher.finalize().into();
-    aside::Context {
-        capabilities: start.capabilities.clone(),
-        deployment_id: start.deployment_id.clone(),
-        queue_prefix: queue_prefix(&start.meta.queue_name)
-            .unwrap_or(WORKFLOW_QUEUE_PREFIX)
-            .to_owned(),
-        entropy: Entropy::new(seed),
     }
 }

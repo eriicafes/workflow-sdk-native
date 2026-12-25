@@ -1,0 +1,16 @@
+{
+  "name": "a health check runs beside any other",
+  "source": "@workflow/world 5.5.1 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates",
+  "kind": "pure",
+  "call": {
+    "type": "route",
+    "message": {
+      "__healthCheck": true,
+      "correlationId": "c1"
+    }
+  },
+  "reply": {
+    "type": "route",
+    "coalescible": false
+  }
+}

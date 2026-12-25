@@ -1,0 +1,19 @@
+{
+  "name": "a lock tick takes its tick's gate",
+  "source": "@workflow/world 5.5.1 queue.js > messageRunSpecVersion; @workflow/world-vercel queue concurrency keys; @workflow/world-local queue gates",
+  "kind": "pure",
+  "call": {
+    "type": "route",
+    "message": {
+      "__lockTick": true,
+      "id": "tick_1",
+      "deploymentId": "dpl_1"
+    }
+  },
+  "reply": {
+    "type": "route",
+    "gateKey": "lock-tick:tick_1",
+    "concurrencyKey": "lock-tick:tick_1",
+    "coalescible": false
+  }
+}

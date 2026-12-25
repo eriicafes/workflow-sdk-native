@@ -1,0 +1,13 @@
+{
+  "name": "a run's default stream",
+  "source": "@workflow/core 5.13.0 util.js > getWorkflowRunStreamId",
+  "kind": "pure",
+  "call": {
+    "type": "streamName",
+    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+  },
+  "reply": {
+    "type": "name",
+    "name": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user"
+  }
+}
