@@ -90,7 +90,7 @@ test("writes and closes a stream over the socket", async () => {
 	});
 	const { url, calls, paths } = await listen(wss);
 	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
-	await new Promise((resolve) => setTimeout(resolve, 100));
+	await connected(session);
 	await session.write(0, ["a", "b"]);
 	await session.write(2, [new TextEncoder().encode("c")]);
 	await session.close();
@@ -108,7 +108,7 @@ test("writes and closes a stream over the socket", async () => {
 test("writes through RPC when the server declines the socket", async () => {
 	const { url, calls } = await listen();
 	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
-	await new Promise((resolve) => setTimeout(resolve, 100));
+	await connected(session);
 	await session.write(0, ["a"]);
 	await session.close();
 	expect(calls.map((call) => call.method)).toEqual(["streams.writeMulti", "streams.close"]);
@@ -124,7 +124,7 @@ test("reports a closed stream from the socket", async () => {
 	});
 	const { url } = await listen(wss);
 	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
-	await new Promise((resolve) => setTimeout(resolve, 100));
+	await connected(session);
 	await expect(session.write(0, ["a"])).rejects.toMatchObject({ code: "stream_closed" });
 	session.dispose();
 	wss.close();
@@ -151,7 +151,7 @@ test("waits out a rate limit on the socket and falls back to RPC past its budget
 		});
 		const { url, calls } = await listen(wss);
 		const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await connected(session);
 		// A refused write did not apply: it is sent again under a new
 		// request ID, and never through RPC.
 		await session.write(0, ["a"]);
@@ -184,7 +184,7 @@ test("closes through RPC a stream whose close the socket failed", async () => {
 	});
 	const { url, calls } = await listen(wss);
 	const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
-	await new Promise((resolve) => setTimeout(resolve, 100));
+	await connected(session);
 	await session.close();
 	expect(calls.map((call) => call.method)).toEqual(["streams.close"]);
 	wss.close();
@@ -204,7 +204,7 @@ test("opens the socket with ws where the runtime has no WebSocket", async () => 
 		});
 		const { url, calls } = await listen(wss);
 		const session = new RemoteStreamWriteSession(rpcClient(url), { runId: "wrun_1", name: "out", writerId: "wrtr_1" });
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await connected(session);
 		await session.write(0, ["a"]);
 		await session.close();
 		expect(calls).toEqual([]);
@@ -214,3 +214,9 @@ test("opens the socket with ws where the runtime has no WebSocket", async () => 
 		vi.unstubAllGlobals();
 	}
 });
+
+// connected waits until session has opened its socket or given up on it, so
+// its first write takes the path the test means.
+function connected(session: RemoteStreamWriteSession): Promise<unknown> {
+	return (session as unknown as { ready: Promise<unknown> }).ready;
+}
