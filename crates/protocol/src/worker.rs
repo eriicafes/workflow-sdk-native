@@ -22,7 +22,8 @@
 //! start(DeliveryStart)
 //! loop {
 //!     match next() {
-//!         Effects(calls)  => make each World call, answer EffectCompleted for each
+//!         Effects(calls)  => make the World calls, answer EffectsCompleted with
+//!                            their results
 //!         Activate(act)   => SDK applies the jobs to the workflow it holds, or to
 //!                            a new one when the first job is StartWorkflow,
 //!                            and runs workflow code until it can make no
@@ -52,7 +53,10 @@ use crate::ids::{HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
 use crate::time::{Millis, Timestamp};
-use crate::world::{Capabilities, Features, WorldCall, WorldError, WorldResult};
+use crate::world::{Capabilities, WorldCall, WorldError, WorldResult};
+
+#[cfg(doc)]
+use crate::world::Features;
 
 /// Starts the machine for one delivery.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,12 +88,22 @@ pub struct DeliveryStart {
     /// acknowledged without running it, so the run isn't created twice.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub environment: String,
-    /// What the World supports.
+    /// What the World supports: the Workflow SDK World's `capabilities`
+    /// object as the World declares it. The core reads it as the SDK does,
+    /// tolerantly: an unknown key is ignored and a malformed one reads as
+    /// unsupported.
     #[serde(default)]
     pub capabilities: Capabilities,
-    /// The optional World members the World has.
+    /// The World's methods, by their dotted names in the Workflow SDK's
+    /// World (`events.createBatch`, `runs.getMany`), from which the core
+    /// takes the optional members it uses ([`Features::from_methods`]).
     #[serde(default)]
-    pub features: Features,
+    pub methods: Vec<String>,
+    /// The furthest ahead the World's queue takes a message, when it has a
+    /// limit: a wait due later is reached in hops of it. Unset, a wait's
+    /// message is queued for when the wait is due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_queue_delay_ms: Option<Millis>,
     /// What the SDK has registered, so the core fails a run or step that
     /// names something unknown without activating the SDK.
     pub registry: Registry,
@@ -174,6 +188,19 @@ pub struct Limits {
     /// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_wait: Option<Millis>,
+    /// The longest hop of a wait's timer, as the Workflow SDK's
+    /// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's
+    /// timer hops at the smaller of it and the World's
+    /// [`DeliveryStart::max_queue_delay_ms`]; unset, at the World's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_continuation_max_delay: Option<Millis>,
+    /// How close to due an open wait is, at most, for a delivery that may
+    /// hold a coalesced timer to arm it whatever its chain, below the 5
+    /// seconds it always is, as the Workflow SDK's
+    /// `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds
+    /// when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near_elapsed_wait_threshold: Option<Millis>,
 }
 
 /// What the machine needs next.
@@ -186,7 +213,9 @@ pub struct Limits {
 )]
 pub enum Next {
     /// World calls to make. They are independent: the host may make them
-    /// concurrently, and answers each with [`HostInput::EffectCompleted`].
+    /// concurrently, and answers them with [`HostInput::EffectsCompleted`],
+    /// all at once or as they finish. Until all are answered, the machine
+    /// lists those not yet answered.
     Effects {
         /// The calls.
         effects: Vec<Effect>,
@@ -286,17 +315,10 @@ pub struct HostMessage {
     rename_all_fields = "camelCase"
 )]
 pub enum HostInput {
-    /// The result of an effect.
-    EffectCompleted {
-        /// The effect.
-        id: EffectId,
-        /// Its result.
-        #[serde(with = "crate::result")]
-        #[cfg_attr(
-            feature = "schema",
-            schemars(with = "crate::result::Wire<WorldResult, WorldError>")
-        )]
-        result: Result<WorldResult, WorldError>,
+    /// The results of effects, at least one.
+    EffectsCompleted {
+        /// The effects that finished since the last answer.
+        completed: Vec<EffectCompletion>,
     },
     /// The workflow ran as far as it could.
     Yield {
@@ -315,6 +337,22 @@ pub enum HostInput {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         log_grew: bool,
     },
+}
+
+/// The result of one effect.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EffectCompletion {
+    /// The effect.
+    pub id: EffectId,
+    /// Its result.
+    #[serde(with = "crate::result")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "crate::result::Wire<WorldResult, WorldError>")
+    )]
+    pub result: Result<WorldResult, WorldError>,
 }
 
 /// Workflow code for the SDK to run: jobs to apply, in order, before running

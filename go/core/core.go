@@ -153,8 +153,8 @@ type Instance struct {
 	module api.Module
 	memory api.Memory
 	fns    struct {
-		version, new, start, send, command, stepCommand, next, output, outputLen, free, alloc, dealloc api.Function
-		rulesNew, rulesStart, rulesSend, rulesOutput, rulesOutputLen, rulesFree                        api.Function
+		version, new, start, send, command, stepCommand, free, alloc, dealloc api.Function
+		rulesNew, rulesStart, rulesSend, rulesFree                            api.Function
 	}
 	// input is a buffer in the module's memory that inputs are written to,
 	// grown as needed.
@@ -177,15 +177,10 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 		"wfn_delivery_send":         &instance.fns.send,
 		"wfn_delivery_command":      &instance.fns.command,
 		"wfn_delivery_step_command": &instance.fns.stepCommand,
-		"wfn_delivery_next":         &instance.fns.next,
-		"wfn_delivery_output":       &instance.fns.output,
-		"wfn_delivery_output_len":   &instance.fns.outputLen,
 		"wfn_delivery_free":         &instance.fns.free,
 		"wfn_rules_new":             &instance.fns.rulesNew,
 		"wfn_rules_start":           &instance.fns.rulesStart,
 		"wfn_rules_send":            &instance.fns.rulesSend,
-		"wfn_rules_output":          &instance.fns.rulesOutput,
-		"wfn_rules_output_len":      &instance.fns.rulesOutputLen,
 		"wfn_rules_free":            &instance.fns.rulesFree,
 		"wfn_alloc":                 &instance.fns.alloc,
 		"wfn_free":                  &instance.fns.dealloc,
@@ -310,10 +305,9 @@ func (s *Session) Free(ctx context.Context) error {
 }
 
 // call writes input to the instance's input buffer, calls fn with the
-// session, and returns a copy of the output.
+// session, and returns a copy of its reply.
 func (s *Session) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
-	i := s.instance
-	return i.call(ctx, s.handle, fn, i.fns.output, i.fns.outputLen, input)
+	return s.instance.call(ctx, s.handle, fn, input)
 }
 
 // RulesSession is one World rules decision in an instance.
@@ -335,13 +329,14 @@ func (s *RulesSession) Free(ctx context.Context) error {
 }
 
 func (s *RulesSession) call(ctx context.Context, fn api.Function, input []byte) ([]byte, error) {
-	i := s.instance
-	return i.call(ctx, s.handle, fn, i.fns.rulesOutput, i.fns.rulesOutputLen, input)
+	return s.instance.call(ctx, s.handle, fn, input)
 }
 
 // call writes input to the instance's input buffer, calls fn with a
-// session's handle, and returns a copy of the session's output.
-func (i *Instance) call(ctx context.Context, handle uint32, fn, outputFn, outputLenFn api.Function, input []byte) ([]byte, error) {
+// session's handle, and returns a copy of its reply. fn returns where its
+// output is, the address in the low 32 bits and the length in the high 32:
+// a status byte, then the reply or the error.
+func (i *Instance) call(ctx context.Context, handle uint32, fn api.Function, input []byte) ([]byte, error) {
 	if err := i.reserve(ctx, uint32(len(input))); err != nil {
 		return nil, err
 	}
@@ -352,34 +347,15 @@ func (i *Instance) call(ctx context.Context, handle uint32, fn, outputFn, output
 	if err := fn.CallWithStack(ctx, i.stack); err != nil {
 		return nil, err
 	}
-	status := int32(uint32(i.stack[0]))
-	output, err := i.output(ctx, handle, outputFn, outputLenFn)
-	if err != nil {
-		return nil, err
-	}
-	if status != 0 {
-		return nil, &StatusError{Status: status, Message: string(output)}
-	}
-	return output, nil
-}
-
-// output returns a copy of a session's output.
-func (i *Instance) output(ctx context.Context, handle uint32, outputFn, outputLenFn api.Function) ([]byte, error) {
-	i.stack[0] = uint64(handle)
-	if err := outputFn.CallWithStack(ctx, i.stack); err != nil {
-		return nil, err
-	}
-	pointer := uint32(i.stack[0])
-	i.stack[0] = uint64(handle)
-	if err := outputLenFn.CallWithStack(ctx, i.stack); err != nil {
-		return nil, err
-	}
-	length := uint32(i.stack[0])
+	pointer, length := uint32(i.stack[0]), uint32(i.stack[0]>>32)
 	view, ok := i.memory.Read(pointer, length)
-	if !ok {
+	if !ok || length == 0 {
 		return nil, errors.New("read output out of range")
 	}
-	return append([]byte(nil), view...), nil
+	if status := view[0]; status != 0 {
+		return nil, &StatusError{Status: int32(status), Message: string(view[1:])}
+	}
+	return append([]byte(nil), view[1:]...), nil
 }
 
 // StatusError is a call the core refused, with its status and message.

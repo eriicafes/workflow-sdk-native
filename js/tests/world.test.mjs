@@ -1,34 +1,23 @@
 // The World adapter: its World calls against a Workflow SDK World, the
-// capabilities and features it reads from one, and its conversions.
+// description of a World it hands the core, and the core's messages in the
+// World's own shapes. How the core reads the World's shapes is pinned by
+// spec/vectors/wire-read.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { encode, Instance } from "@workflow/native";
-import { callWorld, capabilities, features, toProtocol, toWorld } from "@workflow/native/world";
-import { parseWorldCapabilities, QueuePayloadSchema, WorkflowInvokePayloadSchema } from "@workflow/world";
-import Ajv2020 from "ajv/dist/2020.js";
+import { decode, encode, Instance } from "@workflow/native";
+import { callWorld, describeWorld, limits, MAX_QUEUE_DELAY_MS, methods } from "@workflow/native/world";
+import { CreateEventSchema, QueuePayloadSchema } from "@workflow/world";
 
-const schema = JSON.parse(readFileSync(new URL("../../spec/schema/protocol.json", import.meta.url), "utf8"));
 const vectorDir = new URL("../../spec/vectors/delivery/", import.meta.url);
+const vector = (name) => JSON.parse(readFileSync(new URL(`${name}.json`, vectorDir), "utf8"));
 const firstVector = JSON.parse(readFileSync(new URL(readdirSync(vectorDir).sort()[0], vectorDir), "utf8"));
 
 const runId = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
 const createdAt = 1742984105076;
 
-// A step's queue message as the core writes it.
-const stepMessage = {
-  runId,
-  runSpecVersion: 9,
-  stepId: "step_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-  stepName: "charge",
-  stepAttempt: 1,
-  stepCreatedEventId: "evnt_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-  stepCreatedAt: createdAt,
-  runContext: { deploymentId: "dpl_1", specVersion: 9, startedAt: createdAt, rootRunId: runId },
-  waitContinuation: { correlationId: "wait_1", attempt: 1, resumeAtMs: createdAt, hopAtMs: createdAt },
-};
-
-// A World with every capability and optional member the protocol names.
+// A World with every capability and optional member the core reads, and
+// capabilities of the SDK the core doesn't.
 const fullWorld = {
   capabilities: {
     invoke: true,
@@ -49,122 +38,97 @@ const fullWorld = {
     deploymentAffinity: true,
     dynamicWorkflowCode: true,
   },
-  analytics: { usage: {} },
-  runs: { experimentalSetAttributes() {}, deleteDataMany() {}, getMany() {}, cancelMany() {} },
-  events: { createBatch() {}, subscribe() {} },
+  analytics: { usage() {} },
+  runs: { get() {}, experimentalSetAttributes() {}, deleteDataMany() {}, getMany() {}, cancelMany() {} },
+  events: { create() {}, createBatch() {}, subscribe() {} },
   streams: { get() {} },
   regionForRunId() {},
   getManifest() {},
+  getEnvironment: () => "production",
 };
 
-// Validates a value against a protocol type of the JSON schema, refusing
-// fields the type doesn't name.
-function validator(name) {
-  const strict = structuredClone(schema);
-  for (const def of [name, "Active"]) strict.$defs[def].additionalProperties = false;
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  return ajv.compile({ ...strict, $ref: `#/$defs/${name}` });
-}
-
-test("capabilities are the protocol's Capabilities, as the SDK declares them", () => {
-  const validate = validator("Capabilities");
-  for (const world of [fullWorld, {}, { capabilities: { hookRetention: { active: true }, lockTicks: true } }]) {
-    const got = capabilities(world);
-    assert.ok(validate(got), JSON.stringify(validate.errors));
+test("a World is described by its declared capabilities and its methods", () => {
+  const description = describeWorld(fullWorld);
+  assert.equal(description.capabilities, fullWorld.capabilities);
+  assert.equal(description.environment, "production");
+  assert.equal(description.maxQueueDelayMs, MAX_QUEUE_DELAY_MS);
+  for (const name of ["events.createBatch", "runs.getMany", "streams.get", "analytics.usage", "regionForRunId", "getManifest"]) {
+    assert.ok(description.methods.includes(name), name);
   }
-  // A World that declares every capability fills every field.
-  assert.deepEqual(Object.keys(capabilities(fullWorld)).sort(), Object.keys(schema.$defs.Capabilities.properties).sort());
-  assert.deepEqual(capabilities(fullWorld).hookRetention, { active: true });
-  assert.deepEqual(capabilities(fullWorld).atomicStartHook, { active: false });
-  assert.equal(capabilities(fullWorld).deploymentAffinity, true);
-  // Each is a capability of the SDK, in its name and shape.
-  const sdk = parseWorldCapabilities(capabilities(fullWorld));
-  assert.deepEqual(Object.keys(sdk).sort(), Object.keys(capabilities(fullWorld)).sort());
-  // Undeclared, each is off.
-  const none = capabilities({});
-  assert.equal(none.hookRetention, undefined);
-  assert.ok(Object.values(none).every((value) => value === false));
+  // A World's methods on its prototypes count.
+  class Events {
+    createBatch() {}
+  }
+  assert.deepEqual(methods({ events: new Events() }), ["events.createBatch"]);
+  // And those of a namespace's namespaces, as the SDK's analytics has them.
+  assert.deepEqual(methods({ analytics: { runs: { list() {} }, usage: { getRun() {} } } }), [
+    "analytics.runs.list",
+    "analytics.usage.getRun",
+  ]);
+  assert.deepEqual(describeWorld({}), { methods: [], maxQueueDelayMs: MAX_QUEUE_DELAY_MS });
 });
 
-test("features are the protocol's Features, from the World's members", () => {
-  const validate = validator("Features");
-  for (const world of [fullWorld, {}, { events: { createBatch() {} } }]) {
-    assert.ok(validate(features(world)), JSON.stringify(validate.errors));
-  }
-  const full = features(fullWorld);
-  assert.deepEqual(Object.keys(full).sort(), Object.keys(schema.$defs.Features.properties).sort());
-  for (const [key, value] of Object.entries(full)) {
-    if (key !== "maxQueueDelayMs") assert.equal(value, true, key);
-  }
-  assert.equal(full.maxQueueDelayMs, 23 * 60 * 60 * 1000);
-  assert.equal(features({}).createBatch, false);
-  assert.equal(features({ events: { createBatch() {} } }).createBatch, true);
-});
-
-test("the core takes a delivery start with a World's capabilities and features", async () => {
-  const instance = await Instance.create();
-  const [session] = instance.start(
-    encode({ ...firstVector.start, capabilities: capabilities(fullWorld), features: features(fullWorld) }),
+test("the wait limits are read from the environment as the SDK reads them", () => {
+  assert.deepEqual(limits({}), {});
+  assert.deepEqual(
+    limits({ WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS: "60", WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS: "7.5" }),
+    { waitContinuationMaxDelay: 60_000, nearElapsedWaitThreshold: 7_500 },
   );
+  // Below the minimum is clamped; not a number, or not an integer, is ignored.
+  assert.deepEqual(
+    limits({ WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS: "0", WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS: "-3" }),
+    { waitContinuationMaxDelay: 1_000, nearElapsedWaitThreshold: 0 },
+  );
+  assert.deepEqual(
+    limits({ WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS: "1.5", WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS: "soon" }),
+    {},
+  );
+});
+
+test("the core takes a delivery start with a World's description as it is", async () => {
+  const instance = await Instance.create();
+  const [session] = instance.start(encode({ ...firstVector.start, ...describeWorld(fullWorld) }));
   session.free();
 });
 
-test("a queue message converts to the variant its fields tell", () => {
-  assert.deepEqual(toProtocol({ __healthCheck: true, correlationId: "c" }, "QueuePayload"), {
-    __healthCheck: true,
-    correlationId: "c",
-  });
-  assert.deepEqual(toProtocol({ __lockTick: true, id: "lock:1", deploymentId: "dpl_1" }, "QueuePayload"), {
-    __lockTick: true,
-    id: "lock:1",
-    deploymentId: "dpl_1",
-  });
-  // The SDK stamps a `requestedAt` the protocol has no field for.
-  const step = toProtocol({ ...stepMessage, requestedAt: new Date() }, "QueuePayload");
-  assert.deepEqual(step, stepMessage);
-  // The World's Dates read as milliseconds.
-  const startHook = { token: "t", hookId: "hook_1", tokenRetentionUntil: new Date(createdAt) };
-  const runInput = { input: new Uint8Array([1]), deploymentId: "dpl_1", workflowName: "order", specVersion: 9, startHook };
-  assert.equal(toProtocol({ runId, runInput }, "QueuePayload").runInput.startHook.tokenRetentionUntil, createdAt);
-});
+// Plays a vector up to the first effect calling `method`, and returns its
+// input as the core wrote it.
+async function firstCall(name, method) {
+  const instance = await Instance.create();
+  const { start, script } = vector(name);
+  const [session, first] = instance.start(encode(start));
+  try {
+    let next = decode(first);
+    for (const step of script) {
+      const effect = next.type === "effects" && next.effects.find((effect) => effect.call.method === method);
+      if (effect) return effect.call.input;
+      if (step.send) next = decode(session.send(encode(step.send)));
+      else if (step.command) session.command(encode(step.command));
+    }
+  } finally {
+    session.free();
+  }
+  throw new Error(`${name} makes no ${method} call`);
+}
 
-test("an untagged result converts to the variant its fields tell", () => {
-  const err = { code: "internal", message: "down" };
-  assert.deepEqual(toProtocol({ err }, "Result_QueueResult_or_WorldError"), { err });
-  assert.deepEqual(toProtocol({ ok: { messageId: "m" } }, "Result_QueueResult_or_WorldError"), { ok: { messageId: "m" } });
-  assert.deepEqual(toProtocol({ queued: {} }, "WorldResult"), { queued: {} });
-  assert.deepEqual(toProtocol({ encryptionKey: null }, "WorldResult"), { encryptionKey: null });
-  assert.throws(() => toProtocol({ id: "x" }, "QueuePayload"), /QueuePayload: no variant fits/);
-});
-
-test("a queue message's times are in the World's form as the SDK types them", () => {
-  const world = toWorld(stepMessage, "QueuePayload");
+test("the core's queue messages are the SDK's, with Dates where it keeps Dates", async () => {
+  const input = await firstCall("orchestrator-first-step", "queue.queueBatch");
+  const { message } = input.items.find((item) => item.message.stepId);
+  assert.ok(QueuePayloadSchema.safeParse(message).success, JSON.stringify(QueuePayloadSchema.safeParse(message).error));
   // The SDK keeps these as numbers.
-  assert.equal(world.stepCreatedAt, createdAt);
-  assert.equal(world.runContext.startedAt, createdAt);
-  assert.equal(world.waitContinuation.resumeAtMs, createdAt);
-  assert.equal(world.waitContinuation.hopAtMs, createdAt);
-  assert.ok(WorkflowInvokePayloadSchema.safeParse(world).success);
-  assert.ok(QueuePayloadSchema.safeParse(world).success);
-  // And a start hook's retention as a Date.
-  const startHook = { token: "t", hookId: "hook_1", tokenRetentionUntil: createdAt };
-  const runInput = { input: new Uint8Array([1]), deploymentId: "dpl_1", workflowName: "order", specVersion: 9, startHook };
-  const first = toWorld({ runId, runInput }, "QueuePayload");
-  assert.deepEqual(first.runInput.startHook.tokenRetentionUntil, new Date(createdAt));
-  assert.ok(QueuePayloadSchema.safeParse(first).success);
+  assert.equal(typeof message.stepCreatedAt, "number");
 });
 
-test("an event's own times and its data's convert to Dates", () => {
-  const event = toWorld(
-    { runId, eventId: "evnt_1", createdAt, occurredAt: createdAt + 1, specVersion: 9, eventType: "wait_created", data: { resumeAt: createdAt + 2 } },
-    "Event",
-  );
-  assert.deepEqual(event.createdAt, new Date(createdAt));
-  assert.deepEqual(event.occurredAt, new Date(createdAt + 1));
-  assert.deepEqual(event.data.resumeAt, new Date(createdAt + 2));
+test("the core's new events are the SDK's, with Dates for its times", async () => {
+  const input = await firstCall("orchestrator-wait-hops", "events.createBatch");
+  const event = input.events.find((event) => event.eventType === "wait_created");
+  assert.ok(event.data.resumeAt instanceof Date);
+  const { data, occurredAt, consumedThrough, ...rest } = event;
+  const parsed = CreateEventSchema.safeParse({ ...rest, eventData: data });
+  assert.ok(parsed.success, JSON.stringify(parsed.error));
 });
 
-test("queue.queue queues the message in the World's form", async () => {
+test("queue.queue queues the message as the core wrote it", async () => {
   const sent = [];
   const world = {
     async queue(queueName, message, opts) {
@@ -172,12 +136,9 @@ test("queue.queue queues the message in the World's form", async () => {
       return { messageId: "msg_1" };
     },
   };
-  const input = { queueName: "__wkf_step_charge", message: { ...stepMessage, stepId: null }, opts: { idempotencyKey: "k", delaySeconds: null } };
+  const input = { queueName: "__wkf_workflow_order", message: { runId }, opts: { idempotencyKey: "k" } };
   assert.deepEqual(await callWorld(world, { method: "queue.queue", input }), { ok: { queued: { messageId: "msg_1" } } });
-  assert.equal(sent[0].queueName, "__wkf_step_charge");
-  assert.deepEqual(sent[0].opts, { idempotencyKey: "k" });
-  assert.equal("stepId" in sent[0].message, false);
-  assert.ok(QueuePayloadSchema.safeParse(sent[0].message).success);
+  assert.deepEqual(sent, [{ queueName: "__wkf_workflow_order", message: { runId }, opts: { idempotencyKey: "k" } }]);
   const anonymous = { async queue() { return { messageId: null }; } };
   assert.deepEqual(await callWorld(anonymous, { method: "queue.queue", input }), { ok: { queued: {} } });
 });
@@ -194,8 +155,8 @@ test("queue.queueBatch uses the World's queueBatch and reports each item", async
       ];
     },
   };
-  const item = { message: stepMessage, opts: { idempotencyKey: "k" } };
-  const input = { queueName: "__wkf_step_charge", items: [item, item, item] };
+  const item = { message: { runId }, opts: { idempotencyKey: "k" } };
+  const input = { queueName: "__wkf_workflow_order", items: [item, item, item] };
   assert.deepEqual(await callWorld(world, { method: "queue.queueBatch", input }), {
     ok: {
       queuedBatch: [
@@ -206,7 +167,6 @@ test("queue.queueBatch uses the World's queueBatch and reports each item", async
     },
   });
   assert.equal(batches[0].items.length, 3);
-  assert.ok(QueuePayloadSchema.safeParse(batches[0].items[0].message).success);
   // A batch that leaves out a result fails as a whole.
   const short = { async queueBatch() { return [{ messageId: "msg_1" }]; } };
   assert.equal((await callWorld(short, { method: "queue.queueBatch", input })).err.code, "internal");
@@ -227,26 +187,22 @@ test("queue.queueBatch queues one message at a time on a World without queueBatc
   });
 });
 
-test("events.createBatch writes through the World's createBatch", async () => {
+test("events.createBatch writes through the World's createBatch and answers its result as it is", async () => {
   const calls = [];
   const stored = (eventId, eventType, data) => ({ runId, eventId, eventType, eventData: data, createdAt: new Date(createdAt), specVersion: 9 });
+  const results = [
+    { status: 200, event: stored("evnt_1", "wait_completed", { resumeAt: new Date(createdAt) }) },
+    { status: 409, error: "entity_conflict", message: "taken" },
+  ];
   const world = {
     events: {
       async createBatch(id, requests, params) {
         calls.push({ id, requests, params });
-        return {
-          results: [
-            { status: 200, event: stored("evnt_1", "wait_completed", { resumeAt: new Date(createdAt) }) },
-            { status: 409, error: "entity_conflict", message: "taken" },
-          ],
-          events: [stored("evnt_0", "run_started")],
-          hasMore: true,
-          allocated: 2,
-        };
+        return { results, events: [stored("evnt_0", "run_started")], hasMore: true, allocated: 2 };
       },
     },
   };
-  const event = { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, occurredAt: createdAt, consumedThrough: 3, data: { resumeAt: createdAt } };
+  const event = { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, occurredAt: new Date(createdAt), consumedThrough: 3, data: { resumeAt: new Date(createdAt) } };
   const input = { runId, inBand: true, expectedSeqInBand: 4, eventCount: 5, events: [event, { ...event, correlationId: "wait_2" }] };
   const answer = await callWorld(world, { method: "events.createBatch", input });
   const [{ requests, params }] = calls;
@@ -257,32 +213,49 @@ test("events.createBatch writes through the World's createBatch", async () => {
     consumedThrough: 3,
   });
   const batch = answer.ok.eventBatch;
-  assert.equal(batch.results[0].ok.event.createdAt, createdAt);
-  assert.equal(batch.results[0].ok.event.data.resumeAt, createdAt);
+  assert.equal(batch.results[0].ok, results[0]);
   assert.deepEqual(batch.results[1].err, { code: "conflict", message: "taken", sentinel: "entity_conflict" });
   assert.equal(batch.events[0].eventId, "evnt_0");
   assert.equal(batch.hasMore, true);
   assert.equal(batch.allocated, 2);
-  // Without createBatch the World declares no features.createBatch.
+  // A World without createBatch has no events.createBatch method.
   const single = await callWorld({ events: {} }, { method: "events.createBatch", input });
   assert.equal(single.err.code, "unimplemented");
 });
 
-test("events.create passes the event's time and consumed slots as parameters", async () => {
+test("events.create passes the event's time, consumed slots and options as parameters", async () => {
   let call;
+  const result = { event: { runId, eventId: "evnt_1", createdAt: new Date(createdAt) } };
   const world = {
     events: {
       async create(id, event, params) {
         call = { id, event, params };
-        return { event: { runId, eventId: "evnt_1", ...event, createdAt: new Date(createdAt) } };
+        return result;
       },
     },
   };
-  const event = { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, occurredAt: createdAt, consumedThrough: 3, data: { resumeAt: createdAt } };
+  const event = { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, occurredAt: new Date(createdAt), consumedThrough: 3, data: { resumeAt: new Date(createdAt) } };
   const answer = await callWorld(world, { method: "events.create", input: { runId, event, options: { inBand: true, expectedSeqInBand: 4 } } });
-  assert.equal(answer.ok.event.event.eventId, "evnt_1");
+  assert.equal(answer.ok.event, result);
   assert.deepEqual(call.event, { eventType: "wait_completed", correlationId: "wait_1", specVersion: 9, eventData: { resumeAt: new Date(createdAt) } });
   assert.deepEqual(call.params, { skipPreload: true, inBand: true, expectedSeqInBand: 4, occurredAt: new Date(createdAt), consumedThrough: 3 });
+});
+
+test("a run_started of a running run passes to the core as the World answers it", async () => {
+  const run = { runId, status: "running" };
+  const world = { events: { async create() { return { run, maxEvents: 25000 }; } } };
+  const event = { eventType: "run_started", specVersion: 9 };
+  assert.deepEqual(await callWorld(world, { method: "events.create", input: { runId, event } }), { ok: { event: { run, maxEvents: 25000 } } });
+  // A World that refuses it with the SDK's code names it.
+  const refusing = {
+    events: {
+      async create() {
+        throw Object.assign(new Error("already started"), { name: "EntityConflictError", code: "run-already-started" });
+      },
+    },
+  };
+  const { err } = await callWorld(refusing, { method: "events.create", input: { runId, event } });
+  assert.equal(err.sentinel, "run_already_started");
 });
 
 test("runs.getEncryptionKey answers the World's key for the run's deployment", async () => {

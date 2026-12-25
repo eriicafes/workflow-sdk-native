@@ -682,7 +682,7 @@ fn parse_event_cursor(cursor: Option<&str>) -> Option<u64> {
 /// `events.get`'s answer.
 pub(super) fn event_result(event: Event) -> EventResult {
     EventResult {
-        event,
+        event: Some(event),
         events: Vec::new(),
         has_more: false,
         run: None,

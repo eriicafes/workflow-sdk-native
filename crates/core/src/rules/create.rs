@@ -84,7 +84,7 @@ impl Created {
             return Err(errors::run_already_started(run_id));
         };
         Ok(EventResult {
-            event,
+            event: Some(event),
             events: self.events,
             has_more: self.has_more,
             run: self.run,

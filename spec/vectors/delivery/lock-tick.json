@@ -48,39 +48,43 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 1,
-          "result": {
-            "ok": {
-              "lockTick": {
-                "lockHandoffs": [
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
-                    "correlationId": "lock_1",
-                    "fencingToken": 3,
-                    "workflowName": "order",
-                    "deploymentId": "dpl_b"
-                  },
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
-                    "correlationId": "lock_2",
-                    "fencingToken": 4,
-                    "workflowName": "order",
-                    "deploymentId": "dpl_b"
-                  },
-                  {
-                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWB",
-                    "correlationId": "lock_3",
-                    "fencingToken": 5
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 1,
+              "result": {
+                "ok": {
+                  "lockTick": {
+                    "lockHandoffs": [
+                      {
+                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
+                        "correlationId": "lock_1",
+                        "fencingToken": 3,
+                        "workflowName": "order",
+                        "deploymentId": "dpl_b"
+                      },
+                      {
+                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWA",
+                        "correlationId": "lock_2",
+                        "fencingToken": 4,
+                        "workflowName": "order",
+                        "deploymentId": "dpl_b"
+                      },
+                      {
+                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWB",
+                        "correlationId": "lock_3",
+                        "fencingToken": 5
+                      }
+                    ],
+                    "next": {
+                      "id": "q:db",
+                      "at": 1742984115276
+                    }
                   }
-                ],
-                "next": {
-                  "id": "q:db",
-                  "at": 1742984115276
                 }
               }
             }
-          }
+          ]
         }
       }
     },
@@ -112,14 +116,18 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 2,
-          "result": {
-            "err": {
-              "code": "internal",
-              "message": "queue down"
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 2,
+              "result": {
+                "err": {
+                  "code": "internal",
+                  "message": "queue down"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },
@@ -153,13 +161,17 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 3,
-          "result": {
-            "ok": {
-              "queued": {}
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 3,
+              "result": {
+                "ok": {
+                  "queued": {}
+                }
+              }
             }
-          }
+          ]
         }
       }
     },

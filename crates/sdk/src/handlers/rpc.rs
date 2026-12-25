@@ -191,7 +191,7 @@ impl Server {
                 };
                 let mut event = world.events().get(get).await?.event;
                 if resolve_none(&input) {
-                    event.strip_data();
+                    event.iter_mut().for_each(|event| event.strip_data());
                 }
                 Ok(to_wire(&event))
             }
@@ -711,7 +711,9 @@ fn batch_failure(failure: Failure) -> Value {
 
 /// Leaves out the payloads of an event write's result.
 fn strip_result(result: &mut EventResult) {
-    result.event.strip_data();
+    if let Some(event) = &mut result.event {
+        event.strip_data();
+    }
     for event in &mut result.events {
         event.strip_data();
     }

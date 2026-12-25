@@ -67,7 +67,10 @@ function expect(got, want, at) {
   if (got !== want) throw new Error(`${at}: got ${got}, want ${want}`);
 }
 
+// Compares a decoded message with a vector's JSON, where times are Unix
+// milliseconds.
 function equal(a, b) {
+  if (a instanceof Date) a = a.getTime();
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;

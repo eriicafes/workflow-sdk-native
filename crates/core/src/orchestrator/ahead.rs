@@ -37,7 +37,7 @@ use super::inline::log_steps;
 use super::{
     BATCH_EVENT_ALLOWANCE, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, OrchestratorDelivery, payload_size,
 };
-use crate::delivery::{Action, retry};
+use crate::delivery::{Action, Appended, retry};
 use crate::protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use crate::protocol::ids::EventId;
 use crate::protocol::time::Timestamp;
@@ -70,7 +70,7 @@ impl OrchestratorDelivery {
     pub(super) fn runs_ahead(&self, now: Timestamp) -> bool {
         let start = &self.start;
         if !start.capabilities.batch_outcome_barrier
-            || !start.features.create_batch
+            || !self.create_batch
             || self.outcomes.is_empty()
             || !self.ahead.is_empty()
             || self.pass.is_none()
@@ -269,7 +269,7 @@ impl OrchestratorDelivery {
             .iter()
             .chain(&rest)
             .flatten()
-            .map(|result| result.event.event_id.clone())
+            .map(|result| result.appended().event_id.clone())
             .collect();
         let reported = std::mem::take(&mut batch.events);
         self.merge_reported(reported, batch.has_more, |id| own.contains(id));
@@ -277,7 +277,7 @@ impl OrchestratorDelivery {
             match result {
                 Ok(result) => {
                     self.ahead_ids
-                        .push((outcome.provisional, result.event.event_id.clone()));
+                        .push((outcome.provisional, result.appended().event_id.clone()));
                     self.absorb(result);
                 }
                 Err(error) => return Err(self.refused(now, CALL, &error)),

@@ -42,9 +42,9 @@
     "capabilities": {
       "inBandFence": true
     },
-    "features": {
-      "createBatch": true
-    }
+    "methods": [
+      "events.createBatch"
+    ]
   },
   "script": [
     {
@@ -67,15 +67,19 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 1,
-          "result": {
-            "err": {
-              "code": "not_found",
-              "sentinel": "run_not_found",
-              "message": "run not found"
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 1,
+              "result": {
+                "err": {
+                  "code": "not_found",
+                  "sentinel": "run_not_found",
+                  "message": "run not found"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },
@@ -117,16 +121,20 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 2,
-          "result": {
-            "err": {
-              "code": "conflict",
-              "sentinel": "hook_conflict",
-              "message": "token taken",
-              "conflictingRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 2,
+              "result": {
+                "err": {
+                  "code": "conflict",
+                  "sentinel": "hook_conflict",
+                  "message": "token taken",
+                  "conflictingRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },

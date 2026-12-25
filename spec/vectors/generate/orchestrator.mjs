@@ -71,11 +71,13 @@ const deliveryStart = (fields = {}) => ({
   registry: { workflows: [WORKFLOW], steps: [{ name: STEP, maxRetries: 2 }] },
   // Steps are queued unless a vector runs them inline.
   limits: { maxInlineSteps: 0 },
-  ...Object.fromEntries(Object.entries(fields).filter(([k]) => !['message', 'meta', 'features'].includes(k))),
+  ...Object.fromEntries(Object.entries(fields).filter(([k]) => !['message', 'meta', 'methods', 'maxQueueDelayMs'].includes(k))),
   // The World fences in-band writes and takes batches unless a vector says.
   capabilities: { inBandFence: true, ...fields.capabilities },
-  features: { createBatch: true, ...fields.features },
+  ...withMethods(fields.methods ?? ['events.createBatch']),
+  ...(fields.maxQueueDelayMs !== undefined ? { maxQueueDelayMs: fields.maxQueueDelayMs } : {}),
 });
+const withMethods = (methods) => (methods.length > 0 ? { methods } : {});
 // A run message queued with `queue.queue`, delayed until `at` when it is
 // later than `now`.
 const queueCall = (message, opts = {}, queueName = QUEUE) => ({ method: 'queue.queue', input: { queueName, message, ...(Object.keys(opts).length ? { opts } : {}) } });
@@ -90,7 +92,14 @@ class Vector {
     this.script.push({ expect: { type: 'effects', effects } });
     return effects.map((e) => e.id);
   }
-  reply(id, result) { this.script.push({ send: { now: this.now, input: { type: 'effectCompleted', id, result } } }); return this; }
+  // Answers an effect. Answers in a row go in one effectsCompleted, as a
+  // host that makes the calls together answers them.
+  reply(id, result) {
+    const last = this.script.at(-1);
+    if (last?.send?.input.type === 'effectsCompleted' && last.send.now === this.now) last.send.input.completed.push({ id, result });
+    else this.script.push({ send: { now: this.now, input: { type: 'effectsCompleted', completed: [{ id, result }] } } });
+    return this;
+  }
   expect(next) { this.script.push({ expect: next }); return this; }
   command(command, reply) { this.script.push({ command, reply }); return this; }
   yield(result) { this.script.push({ send: { now: this.now, input: { type: 'yield', result } } }); return this; }
@@ -218,7 +227,7 @@ const queue = (v, messages) => {
 
 // 2a. On a World without batches, the events are written one at a time.
 {
-  const v = new Vector('orchestrator-no-batch', 'on a World without events.createBatch, steps scheduled together are declared one write at a time', deliveryStart({ features: { createBatch: false } }));
+  const v = new Vector('orchestrator-no-batch', 'on a World without events.createBatch, steps scheduled together are declared one write at a time', deliveryStart({ methods: [] }));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
   v.command(schedule(), scheduled(ids[0]));
@@ -553,7 +562,7 @@ const completeRun = (v, eventCount, seqInBand) => {
   const [w] = idsOf('wait');
   const resumeAt = NOW + 3 * HOUR;
   const v = new Vector('orchestrator-wait-hops', "a wait further away than the queue's maximum delay is armed with its first hop",
-    deliveryStart({ features: { maxQueueDelayMs: HOUR } }));
+    deliveryStart({ maxQueueDelayMs: HOUR }));
   read(v, {}, [runCreated(), runStarted()]);
   v.expect(activation());
   v.command(sleep(resumeAt), waitScheduled(w));
@@ -569,9 +578,60 @@ const completeRun = (v, eventCount, seqInBand) => {
   const resumeAt = NOW + 2 * HOUR;
   const hopAt = NOW;
   const v = new Vector('orchestrator-wait-next-hop', 'the delivery of an intermediate hop only queues the next hop',
-    deliveryStart({ features: { maxQueueDelayMs: HOUR }, meta: { messageId: 'msg_hop', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: w, attempt: 0, resumeAtMs: resumeAt, hopAtMs: hopAt } } }));
+    deliveryStart({ maxQueueDelayMs: HOUR, meta: { messageId: 'msg_hop', attempt: 1, deliveryCount: 1 }, message: { waitContinuation: { correlationId: w, attempt: 0, resumeAtMs: resumeAt, hopAtMs: hopAt } } }));
   queued(v, v.effects(timer(w, resumeAt, { hopAt: hopAt + HOUR })));
   v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > continueWaitHop; ${GW} timers.go continueWaitHop`);
+}
+
+// The hop schedule follows what the World declares: the Workflow SDK's 23 h
+// on Local, Postgres and Vercel, and none on a World whose queue reaches any
+// time, such as AWS with Scheduler.
+{
+  const [w] = idsOf('wait');
+  const MAX = 23 * HOUR;
+  const resumeAt = NOW + 50 * HOUR;
+  const v = new Vector('orchestrator-wait-hops-sdk', "a wait further away than the SDK's 23 h is armed with its first hop on a World that declares it",
+    deliveryStart({ maxQueueDelayMs: MAX }));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(sleep(resumeAt), waitScheduled(w));
+  v.yield({ type: 'blocked' });
+  queued(v, v.effects(timer(w, resumeAt, { hopAt: resumeAt - 2 * MAX })));
+  const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
+  const [b] = v.effects(call.batch([created], 2, 2));
+  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
+  v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > waitTimerHopAtMs (WAIT_CONTINUATION_MAX_DELAY_SECONDS); ${GW} worlds/local, worlds/postgres, worlds/aws Features`);
+}
+{
+  const [w] = idsOf('wait');
+  const MAX = 60 * 1000;
+  const resumeAt = NOW + 150 * 1000;
+  const v = new Vector('orchestrator-wait-hops-tuned', "a wait's timer hops at a maximum the host tunes below the World's limit",
+    deliveryStart({ maxQueueDelayMs: 23 * HOUR, limits: { maxInlineSteps: 0, waitContinuationMaxDelay: MAX } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(sleep(resumeAt), waitScheduled(w));
+  v.yield({ type: 'blocked' });
+  queued(v, v.effects(timer(w, resumeAt, { hopAt: resumeAt - 2 * MAX })));
+  const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
+  const [b] = v.effects(call.batch([created], 2, 2));
+  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
+  v.done({ type: 'ack' }).write(`${WAIT_SOURCE} > waitTimerHopAtMs (WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS)`);
+}
+{
+  const [w] = idsOf('wait');
+  const resumeAt = NOW + 50 * HOUR;
+  const v = new Vector('orchestrator-wait-unlimited', 'a wait on a World that declares no queue limit is armed with one timer, due with it',
+    deliveryStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(sleep(resumeAt), waitScheduled(w));
+  v.yield({ type: 'blocked' });
+  queued(v, v.effects(timer(w, resumeAt)));
+  const created = newEvent('wait_created', { resumeAt, creatorMessageId: MSG }, w);
+  const [b] = v.effects(call.batch([created], 2, 2));
+  v.reply(b, batchResult([event('wait_created', created.data, NOW, w)]));
+  v.done({ type: 'ack' }).write('spec/worker-protocol.md Waits: a World without a queue limit');
 }
 
 // A message may complete waits before they are due.
@@ -1506,6 +1566,21 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.reply(b, worldErr('invalid_argument', 'bad input'));
   await failWith(v, worldError('bad input', 400), 2, 2);
   v.write(`${SPEC9} > replay loop, failRun; classify-error.js > classifyRunError`);
+}
+{
+  const [w] = idsOf('wait');
+  const resumeAt = NOW + 2 * HOUR;
+  const refusal = 'workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler';
+  const v = new Vector('orchestrator-queue-refused', "a timer the World's queue refuses as due further ahead than it reaches fails the run",
+    deliveryStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.expect(activation());
+  v.command(sleep(resumeAt), waitScheduled(w));
+  v.yield({ type: 'blocked' });
+  const [q] = v.effects(timer(w, resumeAt));
+  v.reply(q, worldErr('invalid_argument', refusal, 'queue_delay_unsupported'));
+  await failWith(v, fatalOf(`queue.queue failed World validation: ${refusal}`, worldError(refusal, 400)), 2, 2);
+  v.write(`${GW} worlds/aws Queue (without Config.Scheduler)`);
 }
 {
   const v = new Vector('orchestrator-run-unreadable', 'a run the World cannot read again after a conflict fails with the conflict', deliveryStart());

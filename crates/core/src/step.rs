@@ -10,8 +10,8 @@
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
-    Action, ROOT_RUN_ID_ATTRIBUTE, call_failed, delivery_prefix, delivery_workflow, iso_8601,
-    redeliver_after, retry, run_context, run_queue_input, wake_message, wrap_payload,
+    Action, Appended, ROOT_RUN_ID_ATTRIBUTE, call_failed, delivery_prefix, delivery_workflow,
+    iso_8601, redeliver_after, retry, run_context, run_queue_input, wake_message, wrap_payload,
 };
 use crate::devalue::Spliceable;
 use crate::envelope::{self, Entropy, RunKeys};
@@ -257,7 +257,7 @@ impl StepDelivery {
                 first_started_at,
             } => match results.next() {
                 Some(Ok(WorldResult::Event(result))) => {
-                    let event = result.event;
+                    let event = result.into_appended();
                     let input = match &event.kind {
                         EventKind::StepCreated(data) => Some(data.input.clone()),
                         EventKind::StepStarted(data)
@@ -285,7 +285,7 @@ impl StepDelivery {
                 run,
             } => match results.next() {
                 Some(Ok(WorldResult::Event(result))) => {
-                    let started_at = first_started_at.unwrap_or(result.event.created_at);
+                    let started_at = first_started_at.unwrap_or(result.appended().created_at);
                     let then = AfterKey::Run {
                         attempt,
                         started_at,

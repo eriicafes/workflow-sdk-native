@@ -30,6 +30,7 @@ fn a_tick_expires_a_lease_and_hands_the_slot_to_the_queue_head() {
     assert_eq!(
         lock(&mut store, &a, "db", 1, T0)
             .event
+            .unwrap()
             .kind
             .event_type()
             .as_str(),
@@ -38,6 +39,7 @@ fn a_tick_expires_a_lease_and_hands_the_slot_to_the_queue_head() {
     assert_eq!(
         lock(&mut store, &b, "db", 1, T0)
             .event
+            .unwrap()
             .kind
             .event_type()
             .as_str(),
@@ -228,14 +230,15 @@ fn a_call_beyond_the_most_waiters_fails() {
     assert_eq!(
         lock(&mut store, &b, "db", 1, T0)
             .event
+            .unwrap()
             .kind
             .event_type()
             .as_str(),
         "lock_created"
     );
     let full = lock(&mut store, &c, "db", 1, T0);
-    let EventKind::LockFailed(data) = full.event.kind else {
-        panic!("lock_failed, got {:?}", full.event.kind);
+    let EventKind::LockFailed(data) = full.event.clone().unwrap().kind else {
+        panic!("lock_failed, got {:?}", full.event.as_ref().unwrap().kind);
     };
     assert_eq!(data.reason, "waitlist_full");
 }
@@ -247,8 +250,11 @@ fn a_call_asking_for_too_much_concurrency_fails_in_band() {
     let a = start(&mut store, 1);
     let before = store.runs[&a].seq_in_band;
     let refused = lock(&mut store, &a, "db", 5, T0);
-    let EventKind::LockFailed(data) = refused.event.kind else {
-        panic!("lock_failed, got {:?}", refused.event.kind);
+    let EventKind::LockFailed(data) = refused.event.clone().unwrap().kind else {
+        panic!(
+            "lock_failed, got {:?}",
+            refused.event.as_ref().unwrap().kind
+        );
     };
     assert_eq!(data.reason, "concurrency_too_high");
     assert_eq!(data.max_concurrency, Some(4));
@@ -260,7 +266,10 @@ fn a_call_asking_for_too_much_concurrency_fails_in_band() {
     assert!(store.lock_calls.is_empty());
     // At the maximum, the call holds.
     let held = lock_as(&mut store, &a, "lock_2", "db", 4, T0);
-    assert_eq!(held.event.kind.event_type().as_str(), "lock_acquired");
+    assert_eq!(
+        held.event.as_ref().unwrap().kind.event_type().as_str(),
+        "lock_acquired"
+    );
 }
 
 #[test]

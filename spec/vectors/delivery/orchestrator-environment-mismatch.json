@@ -41,9 +41,9 @@
     "capabilities": {
       "inBandFence": true
     },
-    "features": {
-      "createBatch": true
-    }
+    "methods": [
+      "events.createBatch"
+    ]
   },
   "script": [
     {

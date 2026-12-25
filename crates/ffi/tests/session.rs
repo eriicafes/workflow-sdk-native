@@ -11,10 +11,9 @@ use serde::{Deserialize, Serialize};
 use workflow_native_core::envelope;
 use workflow_native_ffi::session::{Format, Session, Status};
 use workflow_native_ffi::{
-    wfn_delivery_command, wfn_delivery_free, wfn_delivery_new, wfn_delivery_next,
-    wfn_delivery_output, wfn_delivery_output_len, wfn_delivery_send, wfn_delivery_start,
-    wfn_delivery_step_command, wfn_rules_free, wfn_rules_new, wfn_rules_output,
-    wfn_rules_output_len, wfn_rules_send, wfn_rules_start,
+    WfnOutput, wfn_delivery_command, wfn_delivery_free, wfn_delivery_new, wfn_delivery_send,
+    wfn_delivery_start, wfn_delivery_step_command, wfn_rules_free, wfn_rules_new, wfn_rules_send,
+    wfn_rules_start,
 };
 use workflow_native_protocol::worker::{
     Command, CommandReply, DeliveryStart, HostMessage, Next, StepCommand,
@@ -67,47 +66,38 @@ fn vectors_over_the_c_abi() {
         let start = cbor(&vector.start);
         // SAFETY: the session is live and the buffers are the test's.
         unsafe {
-            assert_eq!(wfn_delivery_start(session, start.as_ptr(), start.len()), 0);
+            let mut output = wfn_delivery_start(session, start.as_ptr(), start.len());
+            assert_eq!(status(output), 0, "{name}: {}", message(output));
             for (index, step) in vector.script.iter().enumerate() {
                 match step {
                     Entry::Expect { expect } => {
-                        let output = std::slice::from_raw_parts(
-                            wfn_delivery_output(session),
-                            wfn_delivery_output_len(session),
-                        );
-                        let next: Next = ciborium::from_reader(output).unwrap();
+                        let next: Next = reply(output);
                         assert_eq!(opened(&next), opened(expect), "{name}: step {index}");
                     }
                     Entry::Send { send } => {
                         let input = cbor(send);
-                        let status = wfn_delivery_send(session, input.as_ptr(), input.len());
-                        assert_eq!(status, 0, "{name}: step {index}");
+                        output = wfn_delivery_send(session, input.as_ptr(), input.len());
+                        assert_eq!(status(output), 0, "{name}: step {index}");
                     }
-                    Entry::Command { command, reply } => {
+                    Entry::Command {
+                        command,
+                        reply: want,
+                    } => {
                         let input = cbor(command);
-                        let status = wfn_delivery_command(session, input.as_ptr(), input.len());
-                        assert_eq!(status, 0, "{name}: step {index}");
-                        let output = std::slice::from_raw_parts(
-                            wfn_delivery_output(session),
-                            wfn_delivery_output_len(session),
-                        );
-                        let got: CommandReply = ciborium::from_reader(output).unwrap();
-                        assert_eq!(opened(&got), opened(reply), "{name}: step {index}");
+                        let got = wfn_delivery_command(session, input.as_ptr(), input.len());
+                        assert_eq!(status(got), 0, "{name}: step {index}");
+                        let got: CommandReply = reply(got);
+                        assert_eq!(opened(&got), opened(want), "{name}: step {index}");
                     }
                     Entry::StepCommand {
                         step_command,
-                        reply,
+                        reply: want,
                     } => {
                         let input = cbor(step_command);
-                        let status =
-                            wfn_delivery_step_command(session, input.as_ptr(), input.len());
-                        assert_eq!(status, 0, "{name}: step {index}");
-                        let output = std::slice::from_raw_parts(
-                            wfn_delivery_output(session),
-                            wfn_delivery_output_len(session),
-                        );
-                        let got: CommandReply = ciborium::from_reader(output).unwrap();
-                        assert_eq!(opened(&got), opened(reply), "{name}: step {index}");
+                        let got = wfn_delivery_step_command(session, input.as_ptr(), input.len());
+                        assert_eq!(status(got), 0, "{name}: step {index}");
+                        let got: CommandReply = reply(got);
+                        assert_eq!(opened(&got), opened(want), "{name}: step {index}");
                     }
                 }
             }
@@ -140,27 +130,16 @@ fn a_rules_decision_over_the_c_abi() {
     assert!(!session.is_null());
     // SAFETY: the session is live and the buffers are the test's.
     unsafe {
-        let output = |session| -> RulesNext {
-            let bytes = std::slice::from_raw_parts(
-                wfn_rules_output(session),
-                wfn_rules_output_len(session),
-            );
-            ciborium::from_reader(bytes).unwrap()
-        };
-        let status = wfn_rules_start(session, start.as_ptr(), start.len());
-        let message = String::from_utf8_lossy(std::slice::from_raw_parts(
-            wfn_rules_output(session),
-            wfn_rules_output_len(session),
-        ))
-        .into_owned();
-        assert_eq!(status, 0, "{message}");
+        let mut output = wfn_rules_start(session, start.as_ptr(), start.len());
+        assert_eq!(status(output), 0, "{}", message(output));
         let decision = loop {
-            match output(session) {
+            match reply(output) {
                 RulesNext::Read { reads } => {
                     let answer = cbor(&RulesAnswer {
                         answers: reads.iter().map(|_| RulesRecord::None).collect(),
                     });
-                    assert_eq!(wfn_rules_send(session, answer.as_ptr(), answer.len()), 0);
+                    output = wfn_rules_send(session, answer.as_ptr(), answer.len());
+                    assert_eq!(status(output), 0);
                 }
                 RulesNext::Done { decision } => break decision,
             }
@@ -185,9 +164,8 @@ fn errors_leave_their_message_in_the_output() {
     let vector = &vectors()[0];
     let mut session = Session::new(Format::Json);
 
-    assert_eq!(session.current(), Status::Misuse);
-    assert_eq!(text(&session), "the delivery has not started");
     assert_eq!(session.send(b"{}"), Status::Decode);
+    assert_eq!(session.command(br#"{"type":"noop"}"#), Status::Decode);
 
     assert_eq!(session.start(b"not json"), Status::Decode);
     let start = serde_json::to_vec(&vector.start).unwrap();
@@ -201,9 +179,10 @@ fn errors_leave_their_message_in_the_output() {
     assert!(text(&session).starts_with("worker protocol:"));
 
     // The session still answers after an error.
-    assert_eq!(session.current(), Status::Ok);
-    let next: Next = serde_json::from_slice(session.output()).unwrap();
-    assert!(matches!(next, Next::Effects { .. }));
+    let answer = br#"{"now":0,"input":{"type":"effectsCompleted","completed":[{"id":1,"result":{"err":{"code":"internal","message":"down"}}}]}}"#;
+    assert_eq!(session.send(answer), Status::Ok, "{}", text(&session));
+    let next: Next = serde_json::from_slice(session.reply()).unwrap();
+    assert!(matches!(next, Next::Done { .. }));
 }
 
 #[test]
@@ -231,16 +210,15 @@ fn invalid_arguments_are_refused() {
     assert!(wfn_delivery_new(1).is_null());
     // SAFETY: null sessions are allowed and nothing is read.
     unsafe {
-        assert_eq!(wfn_delivery_next(std::ptr::null_mut()), 3);
-        assert_eq!(
-            wfn_delivery_send(std::ptr::null_mut(), std::ptr::null(), 0),
-            3
-        );
-        assert_eq!(wfn_delivery_output_len(std::ptr::null()), 0);
+        let output = wfn_delivery_send(std::ptr::null_mut(), std::ptr::null(), 0);
+        assert_eq!(status(output), 3);
+        assert_eq!(message(output), "the session is null");
         wfn_delivery_free(std::ptr::null_mut());
 
         let session = wfn_delivery_new(0);
-        assert_eq!(wfn_delivery_start(session, std::ptr::null(), 4), 3);
+        let output = wfn_delivery_start(session, std::ptr::null(), 4);
+        assert_eq!(status(output), 3);
+        assert_eq!(message(output), "the input is null");
         wfn_delivery_free(session);
     }
 }
@@ -279,7 +257,7 @@ fn play(vector: &Vector, format: Format) {
     for (index, step) in vector.script.iter().enumerate() {
         match step {
             Entry::Expect { expect } => {
-                let next: Next = decode(format, session.output());
+                let next: Next = decode(format, session.reply());
                 assert_eq!(
                     opened(&next),
                     opened(expect),
@@ -297,7 +275,7 @@ fn play(vector: &Vector, format: Format) {
                     "{name}: step {index}: {}",
                     text(&session)
                 );
-                let got: CommandReply = decode(format, session.output());
+                let got: CommandReply = decode(format, session.reply());
                 assert_eq!(
                     opened(&got),
                     opened(reply),
@@ -312,7 +290,7 @@ fn play(vector: &Vector, format: Format) {
                     "{name}: step {index}: {}",
                     text(&session)
                 );
-                let got: CommandReply = decode(format, session.output());
+                let got: CommandReply = decode(format, session.reply());
                 assert_eq!(
                     opened(&got),
                     opened(reply),
@@ -355,7 +333,7 @@ fn encode<T: serde::Serialize>(format: Format, value: &T) -> Vec<u8> {
 
 fn decode<T: serde::de::DeserializeOwned>(format: Format, bytes: &[u8]) -> T {
     match format {
-        Format::Cbor => ciborium::from_reader(bytes).unwrap(),
+        Format::Cbor => workflow_native_protocol::cbor::from_slice(bytes).unwrap(),
         #[cfg(feature = "json")]
         Format::Json => serde_json::from_slice(bytes).unwrap(),
     }
@@ -368,7 +346,35 @@ fn cbor<T: serde::Serialize>(value: &T) -> Vec<u8> {
 }
 
 fn text(session: &Session) -> &str {
-    std::str::from_utf8(session.output()).unwrap()
+    std::str::from_utf8(session.reply()).unwrap()
+}
+
+/// The bytes of a call's output.
+///
+/// # Safety
+///
+/// The output is of a live session's last call.
+unsafe fn output_bytes<'a>(output: WfnOutput) -> &'a [u8] {
+    // SAFETY: the caller passes the output of a live session's last call.
+    unsafe { std::slice::from_raw_parts(output.ptr, output.len) }
+}
+
+/// The status of a call's output.
+unsafe fn status(output: WfnOutput) -> u8 {
+    // SAFETY: as in `output_bytes`.
+    unsafe { output_bytes(output)[0] }
+}
+
+/// The error of a call's output.
+unsafe fn message(output: WfnOutput) -> String {
+    // SAFETY: as in `output_bytes`.
+    String::from_utf8_lossy(unsafe { &output_bytes(output)[1..] }).into_owned()
+}
+
+/// The reply of a call's output, decoded.
+unsafe fn reply<T: serde::de::DeserializeOwned>(output: WfnOutput) -> T {
+    // SAFETY: as in `output_bytes`.
+    workflow_native_protocol::cbor::from_slice(unsafe { &output_bytes(output)[1..] }).unwrap()
 }
 
 /// Returns a message as JSON with each compressed payload replaced by its

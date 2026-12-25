@@ -154,10 +154,16 @@ The core's implementation is `crates/core/src/envelope.rs` and
 Across the C ABI and WebAssembly, every message is CBOR. JSON is supported for
 debugging and test vectors. In both, field names are camelCase and enum values
 are snake_case. Bytes are CBOR byte strings, or standard base64 strings in
-JSON. Timestamps are Unix milliseconds as integers, and durations are
-milliseconds. Readers also accept a timestamp or duration written as a float
-with no fractional part, since some CBOR encoders (cbor-x) write integers
-past 32 bits as floats. A `Result` is `{"ok": value}` or `{"err": error}`.
+JSON. In CBOR a time (`Timestamp`) is a tag 1 time of epoch seconds, an
+integer when it falls on a whole second and a float otherwise, as `cbor-x`
+writes a JavaScript `Date` and World Remote writes its times; in JSON it is
+Unix milliseconds as an integer. Readers take a time in any of these forms:
+a tag 1 time, a tag 0 RFC 3339 time, RFC 3339 text, or milliseconds as an
+integer or a float with no fractional part (cbor-x writes integers past 32
+bits as floats). The SDK's numeric times (`UnixMillis`: `stepCreatedAt`,
+`runContext.startedAt`, a wait continuation's `resumeAtMs` and `hopAtMs`,
+a lock tick's `at`) stay milliseconds. Durations are milliseconds. A
+`Result` is `{"ok": value}` or `{"err": error}`.
 
 `spec/schema/protocol.json` is a JSON Schema (draft 2020-12) of every
 message, derived from `crates/protocol` and checked against it in CI. Hosts
@@ -252,18 +258,21 @@ schema's marks for bytes and times:
   reads any RFC 3339 time, truncated to the millisecond. Numbers, strings
   and the rest of the JSON stay as they are.
 - **The SDK's own Worlds** (world-local, world-postgres, Vercel's) hand the
-  JavaScript host `Date`s and `Uint8Array`s. The host takes a time's
-  `getTime()` and writes `new Date(ms)`, and passes bytes through.
+  JavaScript host `Date`s and `Uint8Array`s, which cbor-x writes as the
+  core's tag 1 times and byte strings, so the host passes them through.
 
 Fields the schema doesn't mark as bytes or times keep their JSON values.
 
 ### The SDK's World interface
 
 `@workflow/native/world` (`js/world.mjs`) answers World calls with a World
-that implements `@workflow/world`'s `Storage`, walking the schema's shapes
-(`js/shapes.mjs`, generated from it). Its output keeps only the fields the
-protocol defines, so the SDK's extras (`ownerId`, `projectId`, `environment`
-on hooks) are dropped. The calls map as follows:
+that implements `@workflow/world`'s `Storage`, passing the World's values
+through: the core reads the SDK's shapes as they are, ignoring fields the
+protocol doesn't define (`ownerId`, `projectId`, `environment` on hooks),
+and reads an event's `eventData` as its `data`. `describeWorld` gives the
+core the World's `capabilities` object, its methods and the SDK's 23-hour
+`maxQueueDelayMs`, and `limits` reads the SDK's wait hop variables from the
+environment (see Waits in the worker protocol). The calls map as follows:
 
 - An event's `data` is the SDK's `eventData`, and its `occurredAt`,
   `consumedThrough` and the options of `events.create` are the SDK's create
@@ -272,15 +281,15 @@ on hooks) are dropped. The calls map as follows:
 - The in-band fence (`inBand`, `expectedSeqInBand`), a page's `snapshot`
   (`seq`, `seqInBand`) and a write's `allocated` and `hasMore` are the
   SDK's, passed as they are.
-- `events.list` reads the log in ascending order unless its pagination asks
+- `runs.get`, `events.list` and `events.get` read with `resolveData: "all"`.
+  `events.list` reads the log in ascending order unless its pagination asks
   for `desc`. `events.create` asks for no preload (`skipPreload`), so a
   `run_started` answers no events.
 - `events.create` with a `run_created`, or a `run_started` that carries the
   run's creation, is the SDK's `events.create` of that event, with a null
   run ID when the call's is empty.
 - The SDK answers a `run_started` of a running run with the run and no
-  event; the adapter answers it as `conflict` with the sentinel
-  `run_already_started`.
+  event; the core reads that answer as the run already started.
 - Calls the World has no method for answer `unimplemented`.
 
 A thrown error becomes a `WorldError`: its `name` is the error's class name,
@@ -298,7 +307,8 @@ and the classes the core branches on set the code and sentinel:
 | `ThrottleError` | `resource_exhausted` | `throttled` |
 
 Any other error takes its sentinel from the SDK's `code` (such as
-`wait-completion-in-band-only` or `lock-not-held`) and its code from its
+`wait-completion-in-band-only` or `lock-not-held`; `run-already-started` is
+`run_already_started`) and its code from its
 HTTP `status`: 400 and 422 `invalid_argument`, 404 `not_found`, 409, 410 and
 412 `conflict`, 425 `too_early`, 429 `resource_exhausted`, and `internal`
 otherwise. A `retryAfter` in seconds becomes milliseconds, and a

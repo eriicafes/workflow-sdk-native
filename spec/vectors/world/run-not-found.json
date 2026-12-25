@@ -40,10 +40,10 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105076,
+              "specVersion": 9
             }
           }
         }

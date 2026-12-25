@@ -1350,7 +1350,7 @@
           "description": "Deliveries can be addressed to a deployment, and runs replay only on\nthe deployment they are pinned to."
         }
       },
-      "description": "The World behavior the core adapts to, as the Workflow SDK's\n`WorldCapabilities` names it. Each is unsupported when unset, so a World\nthat declares nothing gets the conservative behavior."
+      "description": "The World behavior the core adapts to, as the Workflow SDK's\n`WorldCapabilities` names it. Each is unsupported when unset, so a World\nthat declares nothing gets the conservative behavior.\n\nIt reads a World's declaration as the SDK's `parseWorldCapabilities`\ndoes: an unknown key is ignored, and a capability of another shape than\nits own (a boolean, or `{active}` for `hookRetention` and\n`atomicStartHook`) reads as unset."
     },
     "ClientCall": {
       "oneOf": [
@@ -2898,13 +2898,27 @@
         },
         "capabilities": {
           "$ref": "#/$defs/Capabilities",
-          "description": "What the World supports.",
+          "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it. The core reads it as the SDK does,\ntolerantly: an unknown key is ignored and a malformed one reads as\nunsupported.",
           "default": {}
         },
-        "features": {
-          "$ref": "#/$defs/Features",
-          "description": "The optional World members the World has.",
-          "default": {}
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The World's methods, by their dotted names in the Workflow SDK's\nWorld (`events.createBatch`, `runs.getMany`), from which the core\ntakes the optional members it uses ([`Features::from_methods`]).",
+          "default": []
+        },
+        "maxQueueDelayMs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The furthest ahead the World's queue takes a message, when it has a\nlimit: a wait due later is reached in hops of it. Unset, a wait's\nmessage is queued for when the wait is due."
         },
         "registry": {
           "$ref": "#/$defs/Registry",
@@ -2943,6 +2957,24 @@
         "call"
       ],
       "description": "One World call the machine asks for."
+    },
+    "EffectCompletion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EffectId",
+          "description": "The effect."
+        },
+        "result": {
+          "$ref": "#/$defs/Result_WorldResult_or_WorldError",
+          "description": "Its result."
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "description": "The result of one effect."
     },
     "EffectId": {
       "type": "integer",
@@ -3573,8 +3605,15 @@
       "type": "object",
       "properties": {
         "event": {
-          "$ref": "#/$defs/Event",
-          "description": "The appended event, or the one already admitted for the same write."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Event"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The appended event, or the one already admitted for the same write.\nA `run_started` of a run that is already running appends none, and\nthe World answers with the run alone, as the Workflow SDK's Worlds\ndo."
         },
         "events": {
           "type": "array",
@@ -3672,9 +3711,6 @@
           "description": "On a lock write's answer, from a World that runs lock ticks: the tick\nthat serves the key's queue, which the writer arms."
         }
       },
-      "required": [
-        "event"
-      ],
       "description": "The result of appending one event."
     },
     "EventType": {
@@ -3919,7 +3955,7 @@
         "stepCreatedAt": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Timestamp"
+              "$ref": "#/$defs/UnixMillis"
             },
             {
               "type": "null"
@@ -4585,23 +4621,21 @@
           "properties": {
             "type": {
               "type": "string",
-              "const": "effectCompleted"
+              "const": "effectsCompleted"
             },
-            "id": {
-              "$ref": "#/$defs/EffectId",
-              "description": "The effect."
-            },
-            "result": {
-              "$ref": "#/$defs/Result_WorldResult_or_WorldError",
-              "description": "Its result."
+            "completed": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EffectCompletion"
+              },
+              "description": "The effects that finished since the last answer."
             }
           },
           "required": [
             "type",
-            "id",
-            "result"
+            "completed"
           ],
-          "description": "The result of an effect."
+          "description": "The results of effects, at least one."
         },
         {
           "type": "object",
@@ -5184,6 +5218,28 @@
             }
           ],
           "description": "How far ahead a rate limit call's slot may be for an orchestrator to\nwait for it in the delivery with [`Next::Wait`] instead of ending and\nleaving it to the call's timer: 5 seconds by default, as the Workflow\nSDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
+        },
+        "waitContinuationMaxDelay": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The longest hop of a wait's timer, as the Workflow SDK's\n`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's\ntimer hops at the smaller of it and the World's\n[`DeliveryStart::max_queue_delay_ms`]; unset, at the World's."
+        },
+        "nearElapsedWaitThreshold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How close to due an open wait is, at most, for a delivery that may\nhold a coalesced timer to arm it whatever its chain, below the 5\nseconds it always is, as the Workflow SDK's\n`WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds\nwhen unset."
         }
       },
       "description": "Execution limits."
@@ -5758,7 +5814,7 @@
           "description": "The tick, chosen by the World."
         },
         "at": {
-          "$ref": "#/$defs/Timestamp",
+          "$ref": "#/$defs/UnixMillis",
           "description": "When the tick should run."
         }
       },
@@ -6333,7 +6389,7 @@
             "type",
             "effects"
           ],
-          "description": "World calls to make. They are independent: the host may make them\nconcurrently, and answers each with [`HostInput::EffectCompleted`]."
+          "description": "World calls to make. They are independent: the host may make them\nconcurrently, and answers them with [`HostInput::EffectsCompleted`],\nall at once or as they finish. Until all are answered, the machine\nlists those not yet answered."
         },
         {
           "$ref": "#/$defs/Activation",
@@ -8838,7 +8894,7 @@
         "startedAt": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Timestamp"
+              "$ref": "#/$defs/UnixMillis"
             },
             {
               "type": "null"
@@ -10104,7 +10160,7 @@
       "description": "The arguments of `streams.writeMulti`."
     },
     "Timestamp": {
-      "description": "Unix milliseconds.",
+      "description": "A time: Unix milliseconds in JSON, and a tag 1 time in CBOR.",
       "type": "integer",
       "format": "int64"
     },
@@ -10136,6 +10192,11 @@
         "runId"
       ],
       "description": "The hook holding a token."
+    },
+    "UnixMillis": {
+      "description": "A time in Unix milliseconds, an integer in every format.",
+      "type": "integer",
+      "format": "int64"
     },
     "Value": {
       "anyOf": [
@@ -10274,7 +10335,7 @@
         "resumeAtMs": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Timestamp"
+              "$ref": "#/$defs/UnixMillis"
             },
             {
               "type": "null"
@@ -10285,7 +10346,7 @@
         "hopAtMs": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Timestamp"
+              "$ref": "#/$defs/UnixMillis"
             },
             {
               "type": "null"
@@ -10439,7 +10500,7 @@
         "stepCreatedAt": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Timestamp"
+              "$ref": "#/$defs/UnixMillis"
             },
             {
               "type": "null"

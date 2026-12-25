@@ -814,15 +814,9 @@ fn client_result(call: &ClientCall, output: Value) -> Result<ClientResult, World
     })
 }
 
-/// Reads an event write's result. A `run_started` of a running run, which
-/// the server answers with the run alone, is `run_already_started`.
+/// Reads an event write's result. A `run_started` of a running run is
+/// answered with the run alone, which the core reads as such.
 fn event_result(output: Value) -> Result<EventResult, WorldError> {
-    if get(&output, "event").is_none() {
-        let mut error = world_error(WorldErrorCode::Conflict, "the run has already started");
-        error.sentinel = "run_already_started".into();
-        error.name = Some("EntityConflictError".into());
-        return Err(error);
-    }
     read(fill_result(output))
 }
 

@@ -44,14 +44,13 @@
     "protocol.d.ts",
     "world.mjs",
     "world.d.ts",
-    "shapes.mjs",
     "vercel/",
     "module/",
     "core.wasm",
     "README.md"
   ],
   "scripts": {
-    "generate": "node scripts/typegen.mjs ../spec/schema/protocol.json protocol.d.ts && node scripts/shapes.mjs ../spec/schema/protocol.json shapes.mjs",
+    "generate": "node scripts/typegen.mjs ../spec/schema/protocol.json protocol.d.ts",
     "check": "tsc --noEmit --strict --module nodenext --target es2022 index.d.ts protocol.d.ts world.d.ts vercel/go/index.d.ts vercel/rust/index.d.ts",
     "test": "node --test tests/*.test.mjs"
   },

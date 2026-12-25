@@ -3660,6 +3660,7 @@ dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "cbor4ii",
+ "ciborium",
  "flate2",
  "hex",
  "hkdf 0.12.4",
@@ -3692,6 +3693,7 @@ name = "workflow-native-protocol"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "cbor4ii",
  "ciborium",
  "schemars",
  "serde",

@@ -31,18 +31,18 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "attributes": {
-                  "tier": "gold",
-                  "region": "us"
+                  "region": "us",
+                  "tier": "gold"
                 },
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -50,8 +50,8 @@
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "attributes": {
-                "tier": "gold",
-                "region": "us"
+                "region": "us",
+                "tier": "gold"
               },
               "deploymentId": "dpl_1",
               "specVersion": 9,
@@ -87,10 +87,10 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -98,8 +98,8 @@
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "attributes": {
-                "tier": "gold",
-                "region": "us"
+                "region": "us",
+                "tier": "gold"
               },
               "deploymentId": "dpl_1",
               "specVersion": 9,
@@ -155,8 +155,6 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000003",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "attr_set",
               "data": {
                 "changes": [
@@ -176,7 +174,9 @@
                 "writer": {
                   "type": "workflow"
                 }
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -184,8 +184,8 @@
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "attributes": {
-                "region": "eu",
-                "plan": "pro"
+                "plan": "pro",
+                "region": "eu"
               },
               "deploymentId": "dpl_1",
               "specVersion": 9,
@@ -215,8 +215,8 @@
             "status": "running",
             "input": "ZGV2bFtbMV0sMTAwXQ==",
             "attributes": {
-              "region": "eu",
-              "plan": "pro"
+              "plan": "pro",
+              "region": "eu"
             },
             "deploymentId": "dpl_1",
             "specVersion": 9,

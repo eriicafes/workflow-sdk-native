@@ -16,10 +16,10 @@ use workflow_native_core::protocol::queue::{
     HealthCheckPayload, QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
     queue_workflow_name,
 };
-use workflow_native_core::protocol::time::Timestamp;
+use workflow_native_core::protocol::time::{Millis, Timestamp};
 use workflow_native_core::protocol::worker::{
-    DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Job, Next, ParentNotice,
-    StepCompletion, StepInvocation, StepOutcome, WorkflowYield,
+    DeliveryOutcome, DeliveryStart, EffectCompletion, HostInput, HostMessage, Job, Next,
+    ParentNotice, StepCompletion, StepInvocation, StepOutcome, WorkflowYield,
 };
 use workflow_native_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -229,6 +229,7 @@ impl Runtime {
         );
         let mut entropy = vec![0u8; 32];
         getrandom::fill(&mut entropy).expect("the system has no randomness");
+        let features = self.world.features();
         let start = DeliveryStart {
             protocol_version: workflow_native_core::PROTOCOL_VERSION,
             message,
@@ -238,7 +239,8 @@ impl Runtime {
             deployment_id: self.world.get_deployment_id(),
             environment: self.world.get_environment(),
             capabilities: self.world.capabilities(),
-            features: self.world.features(),
+            methods: features.methods(),
+            max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
             registry: registry.protocol(),
             limits: crate::limits::with_env(&registry.limits),
         };
@@ -268,10 +270,11 @@ impl Runtime {
                     for (_, seen, result) in &results {
                         tail.observe(seen, result);
                     }
-                    results
+                    let completed = results
                         .into_iter()
-                        .map(|(id, _, result)| HostInput::EffectCompleted { id, result })
-                        .collect()
+                        .map(|(id, _, result)| EffectCompletion { id, result })
+                        .collect();
+                    vec![HostInput::EffectsCompleted { completed }]
                 }
                 Next::Activate(activation) => {
                     if let Some(Job::StartWorkflow { run, .. }) = activation.jobs.first() {

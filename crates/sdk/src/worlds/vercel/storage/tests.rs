@@ -263,7 +263,7 @@ async fn in_band_write_reports_its_allocation() {
     assert!(result.step_created);
     assert!(result.has_more);
     assert_eq!(result.events.len(), 1);
-    assert_eq!(result.event.event_id.to_string(), "evnt_4");
+    assert_eq!(result.event.unwrap().event_id.to_string(), "evnt_4");
 }
 
 #[tokio::test]

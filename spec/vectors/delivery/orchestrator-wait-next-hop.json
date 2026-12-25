@@ -39,10 +39,10 @@
     "capabilities": {
       "inBandFence": true
     },
-    "features": {
-      "createBatch": true,
-      "maxQueueDelayMs": 3600000
-    }
+    "methods": [
+      "events.createBatch"
+    ],
+    "maxQueueDelayMs": 3600000
   },
   "script": [
     {
@@ -80,13 +80,17 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 1,
-          "result": {
-            "ok": {
-              "queued": {}
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 1,
+              "result": {
+                "ok": {
+                  "queued": {}
+                }
+              }
             }
-          }
+          ]
         }
       }
     },

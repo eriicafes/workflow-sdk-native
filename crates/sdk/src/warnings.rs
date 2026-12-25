@@ -68,7 +68,7 @@ impl RunLog {
                 self.limit(page.max_events);
             }
             WorldResult::Event(result) => {
-                self.add(&result.event);
+                result.event.iter().for_each(|event| self.add(event));
                 result.events.iter().for_each(|event| self.add(event));
                 self.limit(result.max_events);
                 if let Some(run) = &result.run {
@@ -77,7 +77,7 @@ impl RunLog {
             }
             WorldResult::EventBatch(batch) => {
                 for result in batch.results.iter().flatten() {
-                    self.add(&result.event);
+                    result.event.iter().for_each(|event| self.add(event));
                     result.events.iter().for_each(|event| self.add(event));
                     self.limit(result.max_events);
                 }

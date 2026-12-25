@@ -5,24 +5,25 @@
 //!
 //! 1. `wfn_delivery_new` creates a session in a format: 0 for CBOR, or 1
 //!    for JSON when built with the `json` feature.
-//! 2. `wfn_delivery_start` starts it from an encoded `DeliveryStart`.
-//! 3. The host reads the output, an encoded `Next`, with
-//!    `wfn_delivery_output` and `wfn_delivery_output_len`, does what it
-//!    asks and answers with `wfn_delivery_send` and an encoded
-//!    `HostMessage`, which writes the next `Next`. It loops until `Next` is
-//!    `done`.
+//! 2. `wfn_delivery_start` starts it from an encoded `DeliveryStart` and
+//!    returns the first `Next`.
+//! 3. The host does what `Next` asks and answers with `wfn_delivery_send`
+//!    and an encoded `HostMessage`, which returns the next `Next`. It loops
+//!    until `Next` is `done`.
 //! 4. `wfn_delivery_free` frees the session.
 //!
 //! A World drives one World rules decision per `rules` session in the same
 //! way: `wfn_rules_new`, `wfn_rules_start` with an encoded `RulesStart`,
 //! then `wfn_rules_send` with an encoded `RulesAnswer` for each `read` the
-//! output asks for, until it is `done`; `wfn_rules_output`,
-//! `wfn_rules_output_len` and `wfn_rules_free` as for a delivery.
+//! output asks for, until it is `done`, and `wfn_rules_free`.
 //!
-//! Every call returns a status: 0 when it succeeded, and otherwise the
-//! output holds the error as UTF-8 text. Input buffers stay the caller's; the
-//! output belongs to the session and stays valid until its next call. Every
-//! exported symbol starts with `wfn_`.
+//! Every call returns its output, a [`WfnOutput`]: a status byte, then on
+//! success the encoded reply, and otherwise the error as UTF-8 text. Status
+//! 0 succeeded, 1 the input did not decode, 2 the machine refused the
+//! message, 3 the call was out of order or its arguments were invalid, and
+//! 4 the core panicked. Input buffers stay the caller's; the output belongs
+//! to the session and stays valid until its next call. Every exported
+//! symbol starts with `wfn_`.
 
 #[cfg(target_arch = "wasm32")]
 mod host_zstd;
@@ -32,10 +33,27 @@ use std::slice;
 
 use session::{Format, RulesSession, Session, Status};
 
-/// The status of a call: 0 succeeded, 1 the input did not decode, 2 the
-/// machine refused the message, 3 the call was out of order or its
-/// arguments were invalid, 4 the core panicked.
-pub type WfnStatus = i32;
+/// The output of a call: where it is in memory and its length in bytes. Its
+/// first byte is the call's status. In WebAssembly, where a function returns
+/// one value, it is a 64-bit integer instead, the address in its low 32 bits
+/// and the length in its high 32 bits.
+#[cfg(not(target_arch = "wasm32"))]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct WfnOutput {
+    /// The output's first byte.
+    pub ptr: *const u8,
+    /// The output's length in bytes, the status byte included.
+    pub len: usize,
+}
+
+/// The output of a call: its address in the low 32 bits and its length in
+/// bytes in the high 32 bits. Its first byte is the call's status.
+#[cfg(target_arch = "wasm32")]
+pub type WfnOutput = u64;
+
+/// The output of a call made on a null session.
+static NO_SESSION: &[u8] = b"\x03the session is null";
 
 /// Returns the worker protocol version the core speaks, so a host can refuse
 /// a core it does not match.
@@ -66,7 +84,7 @@ pub extern "C" fn wfn_delivery_new(format: u32) -> *mut Session {
 }
 
 /// Starts the session's delivery from the encoded `DeliveryStart` at
-/// `input`, `len` bytes long, and writes the first `Next` to the output.
+/// `input`, `len` bytes long, and returns the first `Next`.
 ///
 /// # Safety
 ///
@@ -77,14 +95,14 @@ pub unsafe extern "C" fn wfn_delivery_start(
     session: *mut Session,
     input: *const u8,
     len: usize,
-) -> WfnStatus {
+) -> WfnOutput {
     // SAFETY: the caller passes a live session or null, and `len` readable
     // bytes at `input`.
     unsafe { call(session, input, len, Session::start) }
 }
 
 /// Answers the session's delivery with the encoded `HostMessage` at `input`,
-/// `len` bytes long, and writes the next `Next` to the output.
+/// `len` bytes long, and returns the next `Next`.
 ///
 /// # Safety
 ///
@@ -94,13 +112,13 @@ pub unsafe extern "C" fn wfn_delivery_send(
     session: *mut Session,
     input: *const u8,
     len: usize,
-) -> WfnStatus {
+) -> WfnOutput {
     // SAFETY: as in `wfn_delivery_start`.
     unsafe { call(session, input, len, Session::send) }
 }
 
 /// Sends the encoded `Command` at `input`, `len` bytes long, of the workflow
-/// the delivery has activated, and writes the `CommandReply` to the output.
+/// the delivery has activated, and returns the `CommandReply`.
 ///
 /// # Safety
 ///
@@ -110,14 +128,13 @@ pub unsafe extern "C" fn wfn_delivery_command(
     session: *mut Session,
     input: *const u8,
     len: usize,
-) -> WfnStatus {
+) -> WfnOutput {
     // SAFETY: as in `wfn_delivery_start`.
     unsafe { call(session, input, len, Session::command) }
 }
 
 /// Sends the encoded `StepCommand` at `input`, `len` bytes long, of a step
-/// the host runs for the delivery, and writes the `CommandReply` to the
-/// output.
+/// the host runs for the delivery, and returns the `CommandReply`.
 ///
 /// # Safety
 ///
@@ -127,53 +144,9 @@ pub unsafe extern "C" fn wfn_delivery_step_command(
     session: *mut Session,
     input: *const u8,
     len: usize,
-) -> WfnStatus {
+) -> WfnOutput {
     // SAFETY: as in `wfn_delivery_start`.
     unsafe { call(session, input, len, Session::step_command) }
-}
-
-/// Writes the delivery's current `Next` to the output again.
-///
-/// # Safety
-///
-/// `session` is null or a live session from `wfn_delivery_new`, used by one
-/// thread at a time.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_next(session: *mut Session) -> WfnStatus {
-    // SAFETY: the caller passes a live session or null.
-    match unsafe { session.as_mut() } {
-        Some(session) => session.current() as WfnStatus,
-        None => Status::Misuse as WfnStatus,
-    }
-}
-
-/// Returns the start of the output of the session's last call. It stays
-/// valid until the session's next call or `wfn_delivery_free`.
-///
-/// # Safety
-///
-/// `session` is null or a live session from `wfn_delivery_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_output(session: *const Session) -> *const u8 {
-    // SAFETY: the caller passes a live session or null.
-    match unsafe { session.as_ref() } {
-        Some(session) => session.output().as_ptr(),
-        None => std::ptr::null(),
-    }
-}
-
-/// Returns the length in bytes of the output of the session's last call.
-///
-/// # Safety
-///
-/// `session` is null or a live session from `wfn_delivery_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_delivery_output_len(session: *const Session) -> usize {
-    // SAFETY: the caller passes a live session or null.
-    match unsafe { session.as_ref() } {
-        Some(session) => session.output().len(),
-        None => 0,
-    }
 }
 
 /// Frees a session. Null is ignored.
@@ -202,7 +175,7 @@ pub extern "C" fn wfn_rules_new(format: u32) -> *mut RulesSession {
 }
 
 /// Starts the session's decision from the encoded `RulesStart` at `input`,
-/// `len` bytes long, and writes the first `RulesNext` to the output.
+/// `len` bytes long, and returns the first `RulesNext`.
 ///
 /// # Safety
 ///
@@ -213,14 +186,14 @@ pub unsafe extern "C" fn wfn_rules_start(
     session: *mut RulesSession,
     input: *const u8,
     len: usize,
-) -> WfnStatus {
+) -> WfnOutput {
     // SAFETY: the caller passes a live session or null, and `len` readable
     // bytes at `input`.
     unsafe { call(session, input, len, RulesSession::start) }
 }
 
 /// Answers the session's reads with the encoded `RulesAnswer` at `input`,
-/// `len` bytes long, and writes the next `RulesNext` to the output.
+/// `len` bytes long, and returns the next `RulesNext`.
 ///
 /// # Safety
 ///
@@ -230,39 +203,9 @@ pub unsafe extern "C" fn wfn_rules_send(
     session: *mut RulesSession,
     input: *const u8,
     len: usize,
-) -> WfnStatus {
+) -> WfnOutput {
     // SAFETY: as in `wfn_rules_start`.
     unsafe { call(session, input, len, RulesSession::send) }
-}
-
-/// Returns the start of the output of the rules session's last call. It
-/// stays valid until the session's next call or `wfn_rules_free`.
-///
-/// # Safety
-///
-/// `session` is null or a live session from `wfn_rules_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_rules_output(session: *const RulesSession) -> *const u8 {
-    // SAFETY: the caller passes a live session or null.
-    match unsafe { session.as_ref() } {
-        Some(session) => session.output().as_ptr(),
-        None => std::ptr::null(),
-    }
-}
-
-/// Returns the length in bytes of the output of the rules session's last
-/// call.
-///
-/// # Safety
-///
-/// `session` is null or a live session from `wfn_rules_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wfn_rules_output_len(session: *const RulesSession) -> usize {
-    // SAFETY: the caller passes a live session or null.
-    match unsafe { session.as_ref() } {
-        Some(session) => session.output().len(),
-        None => 0,
-    }
 }
 
 /// Frees a rules session. Null is ignored.
@@ -280,27 +223,71 @@ pub unsafe extern "C" fn wfn_rules_free(session: *mut RulesSession) {
     }
 }
 
-/// Runs a session call on the bytes at `input`.
+/// Runs a session call on the bytes at `input` and returns its output.
 ///
 /// # Safety
 ///
 /// `session` is null or a live session, and `input` points to `len`
 /// readable bytes or `len` is 0.
-unsafe fn call<S>(
+unsafe fn call<S: Output>(
     session: *mut S,
     input: *const u8,
     len: usize,
     method: fn(&mut S, &[u8]) -> Status,
-) -> WfnStatus {
+) -> WfnOutput {
     // SAFETY: the caller passes a live session or null.
     let Some(session) = (unsafe { session.as_mut() }) else {
-        return Status::Misuse as WfnStatus;
+        return output(NO_SESSION);
     };
     // SAFETY: the caller passes `len` readable bytes at `input`.
     match unsafe { bytes(input, len) } {
-        Some(bytes) => method(session, bytes) as WfnStatus,
-        None => Status::Misuse as WfnStatus,
+        Some(bytes) => {
+            method(session, bytes);
+        }
+        None => session.misuse("the input is null"),
     }
+    output(session.output())
+}
+
+/// A session's output.
+trait Output {
+    fn output(&self) -> &[u8];
+    fn misuse(&mut self, message: &str);
+}
+
+impl Output for Session {
+    fn output(&self) -> &[u8] {
+        Session::output(self)
+    }
+
+    fn misuse(&mut self, message: &str) {
+        Session::misuse(self, message);
+    }
+}
+
+impl Output for RulesSession {
+    fn output(&self) -> &[u8] {
+        RulesSession::output(self)
+    }
+
+    fn misuse(&mut self, message: &str) {
+        RulesSession::misuse(self, message);
+    }
+}
+
+/// Returns where `bytes` are, as a call returns its output.
+#[cfg(not(target_arch = "wasm32"))]
+fn output(bytes: &[u8]) -> WfnOutput {
+    WfnOutput {
+        ptr: bytes.as_ptr(),
+        len: bytes.len(),
+    }
+}
+
+/// Returns where `bytes` are, as a call returns its output.
+#[cfg(target_arch = "wasm32")]
+fn output(bytes: &[u8]) -> WfnOutput {
+    bytes.as_ptr() as u64 | (bytes.len() as u64) << 32
 }
 
 /// The `len` bytes at `input`; `None` when `input` is null and `len` is not

@@ -16,16 +16,23 @@
 
 use std::collections::HashSet;
 
-use super::{ENTITY_CONFLICT, OrchestratorDelivery, State, USER_ERROR, locks, retry_queue};
+use super::{
+    ENTITY_CONFLICT, OrchestratorDelivery, QUEUE_DELAY_UNSUPPORTED, State, USER_ERROR,
+    fatal_validation, locks, retry_queue,
+};
 use crate::delivery::{Action, delay_seconds};
 use crate::protocol::event::{EventKind, WaitCompletedData};
 use crate::protocol::queue::{QueueInput, QueueOptions, WaitContinuation, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 
-/// How close to due an open wait is when a delivery that may hold a
-/// coalesced timer arms it, whatever chain it is in.
+/// How close to due an open wait is, at least, when a delivery that may hold
+/// a coalesced timer arms it, whatever chain it is in, as the SDK's
+/// `NEAR_DUE_WAIT_WINDOW_SECONDS`.
 const NEAR_DUE_WINDOW: i64 = 5_000;
+/// The SDK's `NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`, which widens the near-due
+/// window when it is set above it.
+const NEAR_ELAPSED_WAIT_THRESHOLD: Millis = Millis(2_000);
 /// How far ahead a rate limit slot may be, by default, to wait for it in the
 /// delivery, as the SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`.
 pub const DEFAULT_RATE_WAIT: Millis = Millis(5_000);
@@ -339,6 +346,35 @@ impl OrchestratorDelivery {
         self.start.limits.rate_wait.unwrap_or(DEFAULT_RATE_WAIT).0 as i64
     }
 
+    /// The longest hop of a wait's timer: the smaller of the World's queue
+    /// limit and the limit the host sets, or none when neither is set.
+    fn max_hop(&self) -> Option<u64> {
+        let world = self.start.max_queue_delay_ms.map(|delay| delay.0);
+        let host = self
+            .start
+            .limits
+            .wait_continuation_max_delay
+            .map(|delay| delay.0);
+        match (world, host) {
+            (Some(world), Some(host)) => Some(world.min(host)),
+            (world, host) => world.or(host),
+        }
+        .filter(|delay| *delay > 0)
+    }
+
+    /// How close to due an open wait is when a delivery that may hold a
+    /// coalesced timer arms it, whatever its chain: the larger of
+    /// [`NEAR_DUE_WINDOW`] and the near-elapsed threshold, as the SDK's
+    /// `getNearDueWaitWindowSeconds`.
+    fn near_due_window(&self) -> i64 {
+        let threshold = self
+            .start
+            .limits
+            .near_elapsed_wait_threshold
+            .unwrap_or(NEAR_ELAPSED_WAIT_THRESHOLD);
+        NEAR_DUE_WINDOW.max(threshold.0.min(i64::MAX as u64) as i64)
+    }
+
     /// When the delivery stops waiting in process: the end of its inline
     /// window.
     pub(super) fn inline_deadline(&self) -> i64 {
@@ -406,11 +442,12 @@ impl OrchestratorDelivery {
     /// wait of each chain it owns, and the re-arm of its own timer's wait
     /// when that came before the wait was due. A delivery that may hold a
     /// coalesced timer first arms every open wait due within
-    /// [`NEAR_DUE_WINDOW`], whatever its chain.
+    /// [`OrchestratorDelivery::near_due_window`], whatever its chain.
     pub(super) fn arm_timers(&mut self, now: Timestamp) -> Vec<WorldCall> {
         let message = &self.message;
         let recovery = message.recovery;
         let may_hold = self.may_hold_coalesced_timer();
+        let near_due_window = self.near_due_window();
         let continuation = message.wait_continuation.clone();
         let mut owned: HashSet<String> = self.completed_chains.clone();
         owned.insert(self.message_id());
@@ -435,7 +472,7 @@ impl OrchestratorDelivery {
         if may_hold {
             for wait in open
                 .iter()
-                .filter(|wait| wait.resume_at.0 <= now.0 + NEAR_DUE_WINDOW)
+                .filter(|wait| wait.resume_at.0 <= now.0 + near_due_window)
             {
                 let wait = wait.clone();
                 timers.extend(self.arm(&wait, 0, true, now));
@@ -535,12 +572,8 @@ impl OrchestratorDelivery {
         after: Option<Timestamp>,
         now: Timestamp,
     ) -> QueueInput {
-        let hop_at = hop_deadline(
-            resume_at,
-            now,
-            after,
-            self.start.features.max_queue_delay_ms,
-        );
+        let max_delay = self.max_hop();
+        let hop_at = hop_deadline(resume_at, now, after, max_delay);
         let mut key = format!("wait:{id}:{}:{}", resume_at.0, hop_at.0);
         if attempt > 0 {
             key.push_str(&format!(":a{attempt}"));
@@ -690,27 +723,41 @@ pub(super) fn continue_hop(machine: &mut OrchestratorDelivery) -> Option<Action>
     Some(Action::Effects(vec![WorldCall::Queue(Box::new(next))]))
 }
 
-/// Takes the results of queue calls; `Err` holds the action that ends the
-/// delivery.
-pub(super) fn queued(
-    results: impl Iterator<
-        Item = Result<crate::protocol::world::WorldResult, crate::protocol::world::WorldError>,
-    >,
-) -> Result<(), Action> {
-    use crate::protocol::world::WorldResult;
-    for result in results {
-        match result {
-            Ok(WorldResult::Queued(_)) => {}
-            Ok(WorldResult::QueuedBatch(items)) => {
-                if let Some(error) = items.into_iter().find_map(Result::err) {
-                    return Err(retry_queue("queue.queueBatch", &error));
+impl OrchestratorDelivery {
+    /// Takes the answers of queue calls. A refused message is retried, as
+    /// the SDK retries a failed queue send, unless the World refused it as
+    /// due further ahead than its queue reaches
+    /// (`queue_delay_unsupported`): no retry changes that, so the run fails.
+    pub(super) fn queued(
+        &mut self,
+        now: Timestamp,
+        results: impl Iterator<Item = Result<WorldResult, WorldError>>,
+    ) -> Result<(), Action> {
+        let mut refusal = None;
+        for result in results {
+            match result {
+                Ok(WorldResult::Queued(_)) => {}
+                Ok(WorldResult::QueuedBatch(items)) => {
+                    if let Some(error) = items.into_iter().find_map(Result::err) {
+                        refusal = Some(("queue.queueBatch", error));
+                        break;
+                    }
+                }
+                Ok(_) => return Err(crate::delivery::retry("the queue returned no results")),
+                Err(error) => {
+                    refusal = Some(("queue.queue", error));
+                    break;
                 }
             }
-            Ok(_) => return Err(crate::delivery::retry("the queue returned no results")),
-            Err(error) => return Err(retry_queue("queue.queue", &error)),
         }
+        let Some((call, error)) = refusal else {
+            return Ok(());
+        };
+        if error.sentinel == QUEUE_DELAY_UNSUPPORTED {
+            return Err(self.fail_run(Some(now), fatal_validation(call, &error), USER_ERROR));
+        }
+        Err(retry_queue(call, &error))
     }
-    Ok(())
 }
 
 /// Returns the earliest of `waits`, the first of those due together.

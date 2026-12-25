@@ -27,21 +27,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 10,
               "eventType": "run_created",
               "data": {
                 "workflowName": "rateWorkflow",
                 "input": "ZGV2bFtbXV0=",
                 "deploymentId": "dpl_rate"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 10
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "rateWorkflow",
               "status": "pending",
               "input": "ZGV2bFtbXV0=",
-              "attributes": {},
               "deploymentId": "dpl_rate",
               "specVersion": 10,
               "createdAt": 1742984105076,
@@ -75,17 +74,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105076,
-              "specVersion": 10,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105076,
+              "specVersion": 10
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "rateWorkflow",
               "status": "running",
               "input": "ZGV2bFtbXV0=",
-              "attributes": {},
               "deploymentId": "dpl_rate",
               "specVersion": 10,
               "createdAt": 1742984105076,
@@ -129,9 +127,6 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000003",
-              "correlationId": "rate_1",
-              "createdAt": 1742984105076,
-              "specVersion": 10,
               "eventType": "rate_acquired",
               "data": {
                 "key": "openai",
@@ -139,7 +134,10 @@
                 "periodMs": 60000,
                 "expiresAt": 1745576105076,
                 "acquireAt": 1742984105076
-              }
+              },
+              "correlationId": "rate_1",
+              "createdAt": 1742984105076,
+              "specVersion": 10
             },
             "allocated": 1
           }

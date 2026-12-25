@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import zlib from "node:zlib";
 import { decode, encode, Instance, loadModule, PROTOCOL_VERSION } from "@workflow/native";
-import { environment } from "@workflow/native/world";
+import { describeWorld } from "@workflow/native/world";
 import { completeStep, play } from "./play.mjs";
 
 const dir = new URL("../../spec/vectors/delivery/", import.meta.url);
@@ -18,9 +18,9 @@ test("the packaged module speaks the package's protocol version", async () => {
 });
 
 test("a World's environment is what its getEnvironment returns", () => {
-  assert.equal(environment({ getEnvironment: () => "preview" }), "preview");
-  assert.equal(environment({ getEnvironment: () => "" }), undefined);
-  assert.equal(environment({}), undefined);
+  assert.equal(describeWorld({ getEnvironment: () => "preview" }).environment, "preview");
+  assert.equal(describeWorld({ getEnvironment: () => "" }).environment, undefined);
+  assert.equal(describeWorld({}).environment, undefined);
 });
 
 test("the delivery vectors play through the package", async () => {
@@ -58,6 +58,14 @@ test("fields left undefined are left out", async () => {
   const start = { ...vectors[0].start, limits: undefined, deploymentId: undefined, capabilities: { lockTicks: undefined } };
   const [session] = instance.start(encode(start));
   session.free();
+});
+
+test("Dates are written as the core's tag 1 times", () => {
+  const at = new Date(1_742_984_105_076);
+  const bytes = encode({ at, later: [at] });
+  // Tag 1 (c1), epoch seconds as a float (fb), in both places.
+  assert.equal(Buffer.from(bytes).toString("hex").split("c1fb41d9f8f4ea44dd2f").length, 3);
+  assert.deepEqual(decode(bytes), { at, later: [at] });
 });
 
 const stepVector = JSON.parse(readFileSync(new URL("step-completes.json", dir), "utf8"));

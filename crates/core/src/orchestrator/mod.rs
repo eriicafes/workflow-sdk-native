@@ -23,8 +23,8 @@ mod timers;
 
 use crate::affinity::{self, Guard};
 use crate::delivery::{
-    Action, call_failed, delivery_prefix, delivery_workflow, iso_8601, retry, run_context,
-    run_queue_input, wrap_payload,
+    Action, Appended, call_failed, delivery_prefix, delivery_workflow, iso_8601, retry,
+    run_context, run_queue_input, wrap_payload,
 };
 use crate::envelope::{Entropy, RunKeys};
 use crate::error::{Cause, ERROR_DOCS, ErrorRecord};
@@ -51,7 +51,7 @@ use crate::protocol::worker::{
 };
 use crate::protocol::world::{
     EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput, EventsCreateOptions,
-    EventsListInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
+    EventsListInput, Features, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 use crate::seed::RunSeed;
 use crate::step::step_retention;
@@ -102,6 +102,9 @@ pub(super) const ENTITY_CONFLICT: &str = "entity_conflict";
 pub(super) const RUN_EXPIRED: &str = "run_expired";
 /// The hook a write names does not exist.
 const HOOK_NOT_FOUND: &str = "hook_not_found";
+/// A queue's refusal of a message due further ahead than it reaches, which
+/// no retry brings closer.
+pub(super) const QUEUE_DELAY_UNSUPPORTED: &str = "queue_delay_unsupported";
 /// The World refused a `run_started` because another delivery started the
 /// run, which has not ended.
 const RUN_ALREADY_STARTED: &str = "run_already_started";
@@ -136,6 +139,9 @@ const RESEND_MAX_AGE: i64 = 23 * 60 * 60 * 1000;
 /// The machine of one orchestrator delivery.
 pub(crate) struct OrchestratorDelivery {
     start: DeliveryStart,
+    /// Whether the World writes events in batches: it has
+    /// `events.createBatch`.
+    create_batch: bool,
     /// The delivered message.
     message: WorkflowInvokePayload,
     entropy: Entropy,
@@ -410,6 +416,7 @@ impl OrchestratorDelivery {
             .iter()
             .any(|name| name == delivery_workflow(&start));
         let mut machine = OrchestratorDelivery {
+            create_batch: Features::from_methods(&start.methods).create_batch,
             entropy: Entropy::new(seed),
             registered,
             run: None,
@@ -628,29 +635,29 @@ impl OrchestratorDelivery {
                 None => retry("events.create returned no event"),
             },
             State::ResumeHook => self.hook_resumed(now, results.next()),
-            State::Hop => match timers::queued(results) {
+            State::Hop => match self.queued(now, results) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
                 Err(action) => action,
             },
-            State::ArmTimers => match timers::queued(results) {
+            State::ArmTimers => match self.queued(now, results) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
                 Err(action) => action,
             },
-            State::ArmBeforeWait { until } => match timers::queued(results) {
+            State::ArmBeforeWait { until } => match self.queued(now, results) {
                 Ok(()) => self.wait_until(now, until),
                 Err(action) => action,
             },
             State::Waiting { .. } | State::RateRetry { .. } => {
                 unreachable!("a waiting orchestrator waits for the host")
             }
-            State::ArmChains { due } => match timers::queued(results) {
+            State::ArmChains { due } => match self.queued(now, results) {
                 Ok(()) => self.complete_waits(now, due),
                 Err(action) => action,
             },
             State::CompleteWaits { current, rest } => {
                 self.wait_completed(now, *current, rest, results.next())
             }
-            State::RearmClaim { rest } => match timers::queued(results) {
+            State::RearmClaim { rest } => match self.queued(now, results) {
                 Ok(()) => self.complete_waits(now, rest),
                 Err(action) => action,
             },
@@ -662,7 +669,7 @@ impl OrchestratorDelivery {
                 self.owed_sent(outcome, wakes, results.collect())
             }
             State::ArmBeforeDeclare { mut chunks } => {
-                if let Err(action) = timers::queued(results) {
+                if let Err(action) = self.queued(now, results) {
                     return action;
                 }
                 let chunk = chunks.remove(0);
@@ -686,12 +693,12 @@ impl OrchestratorDelivery {
                 self.state = State::Declare { rest };
                 Action::Effects(vec![call])
             }
-            State::QueueSteps => match timers::queued(results) {
+            State::QueueSteps => match self.queued(now, results) {
                 Ok(()) => self.next_inline(now),
                 Err(action) => action,
             },
             State::StartInline(run) => self.inline_started(now, *run, results.next()),
-            State::ArmBeforeAwait => match timers::queued(results) {
+            State::ArmBeforeAwait => match self.queued(now, results) {
                 Ok(()) => self.wait_inline(now),
                 Err(action) => action,
             },
@@ -699,7 +706,7 @@ impl OrchestratorDelivery {
             State::InlineOutcome { handoff } => {
                 self.inline_written(now, handoff.map(|message| *message), results.next())
             }
-            State::HandOff => match timers::queued(results) {
+            State::HandOff => match self.queued(now, results) {
                 Ok(()) => self.write_next_outcome(now),
                 Err(action) => action,
             },
@@ -748,7 +755,7 @@ impl OrchestratorDelivery {
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
                 Some(Ok(WorldResult::Event(result))) => {
-                    self.parent_notice = parent_notice(self.run(), &result.event.kind);
+                    self.parent_notice = parent_notice(self.run(), &result.appended().kind);
                     // The run's end released its lock slots: the delivery
                     // wakes the runs they went to as it ends.
                     self.merge(*result);
@@ -1642,24 +1649,22 @@ impl OrchestratorDelivery {
         result: Option<Result<WorldResult, WorldError>>,
         drain: bool,
     ) -> Result<(), Action> {
-        let call = if self.start.features.create_batch {
+        let call = if self.create_batch {
             "events.createBatch"
         } else {
             "events.create"
         };
         let batch: EventBatchResult = match result {
-            Some(Ok(WorldResult::EventBatch(batch))) if self.start.features.create_batch => batch,
+            Some(Ok(WorldResult::EventBatch(batch))) if self.create_batch => batch,
             // On a World without batches the batch is one event, written
             // alone; its answer or refusal is the batch's one result.
-            Some(Ok(WorldResult::Event(result))) if !self.start.features.create_batch => {
-                EventBatchResult {
-                    results: vec![Ok(*result)],
-                    events: Vec::new(),
-                    has_more: false,
-                    allocated: None,
-                }
-            }
-            Some(Err(error)) if !self.start.features.create_batch => EventBatchResult {
+            Some(Ok(WorldResult::Event(result))) if !self.create_batch => EventBatchResult {
+                results: vec![Ok(*result)],
+                events: Vec::new(),
+                has_more: false,
+                allocated: None,
+            },
+            Some(Err(error)) if !self.create_batch => EventBatchResult {
                 results: vec![Err(error)],
                 events: Vec::new(),
                 has_more: false,
@@ -1684,7 +1689,7 @@ impl OrchestratorDelivery {
             .results
             .iter()
             .flatten()
-            .map(|result| result.event.event_id.clone())
+            .map(|result| result.appended().event_id.clone())
             .collect();
         self.merge_reported(batch.events, batch.has_more, |id| own.contains(id));
         let attributes = std::mem::take(&mut self.batch_attributes);
@@ -1763,7 +1768,7 @@ impl OrchestratorDelivery {
     fn allocated(&self, result: &EventResult) -> u64 {
         result
             .allocated
-            .unwrap_or_else(|| u64::from(!self.log.holds(&result.event)))
+            .unwrap_or_else(|| u64::from(!self.log.holds(result.appended())))
     }
 
     /// Takes what a write's answer returned, without counting its slots.
@@ -1773,10 +1778,11 @@ impl OrchestratorDelivery {
         }
         self.take_handoffs(&result.lock_handoffs);
         self.take_tick(result.lock_tick.as_ref());
-        let own = result.event.event_id.clone();
+        let event = result.appended().clone();
+        let own = event.event_id.clone();
         self.merge_reported(result.events, result.has_more, |id| *id == own);
         self.own.insert(own);
-        self.log.merge(result.event);
+        self.log.merge(event);
     }
 
     /// Merges the events a write reported from the slots it skipped, which
@@ -1864,7 +1870,7 @@ impl OrchestratorDelivery {
 
     /// The most events one write holds: one on a World without batches.
     fn batch_limit(&self) -> usize {
-        if self.start.features.create_batch {
+        if self.create_batch {
             MAX_BATCH_EVENTS
         } else {
             1
@@ -1887,7 +1893,7 @@ impl OrchestratorDelivery {
             .iter()
             .map(|event| matches!(event.kind, EventKind::AttrSet(_)))
             .collect();
-        if !self.start.features.create_batch {
+        if !self.create_batch {
             let event = events.into_iter().next().expect("a batch holds an event");
             return self.create_event(event);
         }

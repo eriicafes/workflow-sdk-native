@@ -3,7 +3,8 @@
 // the reference World of spec/vectors/world, keeps no rate limits or locks;
 // `@workflow/world-local`'s storage does. It is driven through
 // @workflow/native's World adapter (js/world.mjs), as world.mjs drives
-// world-sim, so the calls and answers are in the protocol's form. world-local
+// world-sim, and its answers are written in the protocol's form, as the core
+// reads them (protocol-form.mjs). world-local
 // reads its clock from `Date`, so the generator replaces `Date` with one that
 // reads the scenario's clock, as the SDK's own tests do with
 // `vi.useFakeTimers({ toFake: ['Date'] })`. The vectors name their runs, and
@@ -12,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SDK, VECTORS } from './paths.mjs';
+import { asSent, inProtocolForm } from './protocol-form.mjs';
 
 const clock = { now: 0 };
 installClock();
@@ -216,7 +218,7 @@ rateScenario('rate-wait', 'a call that must wait commits rate_created, and its r
   await w.rateAcquired(A, waiting);
   await w.rateAcquired(A, waiting, { correlationId: 'rate_other' });
   await w.rateAcquired(A, waiting, { createdSlot: 1 });
-  w.set(waiting.data.acquireAt);
+  w.set(+dataOf(waiting).acquireAt);
   await w.rateAcquired(A, waiting);
   await w.rateAcquired(A, waiting);
 });
@@ -247,7 +249,7 @@ rateScenario('rate-late-occurred-at', 'a call made early but granted late record
   await w.rateRun(B);
   const first = await w.rateCreated(A, 'rate_1', call);
   const occurredAt = w.now + 1;
-  w.set(first.data.acquireAt + worldPkg.rateLimitIntervalUs(call) / 1000);
+  w.set(+dataOf(first).acquireAt + worldPkg.rateLimitIntervalUs(call) / 1000);
   await w.rateCreated(B, 'rate_2', call, { occurredAt });
 });
 
@@ -267,7 +269,7 @@ rateScenario('rate-late-wake', 'a call woken past its grace window is reserved a
   await w.rateRun(A);
   await w.rateCreated(A, 'rate_1');
   const waiting = await w.rateCreated(A, 'rate_2');
-  w.set(waiting.data.acquireAt + worldPkg.rateGraceMs(MINUTE) + 1);
+  w.set(+dataOf(waiting).acquireAt + worldPkg.rateGraceMs(MINUTE) + 1);
   await w.rateCreated(A, 'rate_3');
   await w.rateAcquired(A, waiting);
   await w.rateAcquired(A, waiting);
@@ -279,19 +281,19 @@ rateScenario('rate-late-wake-burst', 'a call reserved again keeps its burst', 'k
   await w.rateCreated(A, 'rate_1', call);
   await w.rateCreated(A, 'rate_2', call);
   const waiting = await w.rateCreated(A, 'rate_3', call);
-  w.set(waiting.data.acquireAt + worldPkg.rateGraceMs(MINUTE) + 1);
+  w.set(+dataOf(waiting).acquireAt + worldPkg.rateGraceMs(MINUTE) + 1);
   await w.rateAcquired(A, waiting);
 });
 
 rateScenario('rate-late-wake-fail', 'a call late on every wake fails past its deadline', 'fails a late admission past the call deadline', async (w) => {
   const { waiting } = await lateTwice(w, w.now + 310_000);
-  w.set(waiting.data.acquireAt + worldPkg.rateGraceMs(MINUTE, 2) + 1);
+  w.set(+dataOf(waiting).acquireAt + worldPkg.rateGraceMs(MINUTE, 2) + 1);
   await w.rateAcquired(A, waiting);
 });
 
 rateScenario('rate-late-wake-through', 'a call late on every wake goes ahead at its largest grace', 'lets a call late on every wake through at its largest grace', async (w) => {
   const { waiting } = await lateTwice(w, w.now + HOUR);
-  w.set(waiting.data.acquireAt + worldPkg.rateGraceMs(MINUTE, 2) + 1);
+  w.set(+dataOf(waiting).acquireAt + worldPkg.rateGraceMs(MINUTE, 2) + 1);
   await w.rateAcquired(A, waiting);
 });
 
@@ -325,7 +327,7 @@ rateScenario('rate-run-cancelled', 'a late rate_acquired on a cancelled run is r
   await w.rateCreated(A, 'rate_1');
   const waiting = await w.rateCreated(A, 'rate_2');
   await w.create(A, 'run_cancelled', null, { inBand: false, specVersion: RATES });
-  w.set(waiting.data.acquireAt + worldPkg.rateGraceMs(MINUTE) + 1);
+  w.set(+dataOf(waiting).acquireAt + worldPkg.rateGraceMs(MINUTE) + 1);
   await w.rateAcquired(A, waiting);
   await w.rateRun(B);
   await w.rateCreated(B, 'rate_3');
@@ -355,7 +357,7 @@ rateScenario('rate-mixed-burst', 'a bursting call goes ahead of calls waiting wi
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) unlinkSync(`${OUT}/${f}`);
 for (const s of scenarios) {
-  const script = await play(s.body);
+  const script = inProtocolForm(await play(s.body));
   const vector = { name: s.name, source: s.source, kind: 'world', script };
   writeFileSync(`${OUT}/${s.file}.json`, JSON.stringify(vector, replacer, 2) + '\n');
 }
@@ -380,7 +382,7 @@ async function play(body) {
     async call(method, input) {
       const call = { method, input };
       clock.now = w.now;
-      const result = await callWorld(storage, structuredClone(call));
+      const result = await callWorld(storage, asSent(call));
       script.push({ now: w.now, call, result });
       return result;
     },
@@ -447,7 +449,7 @@ async function lateTwice(w, expiresAt) {
   await w.rateCreated(A, 'rate_1');
   let waiting = await w.rateCreated(A, 'rate_2', { expiresAt });
   for (const lateWakes of [1, 2]) {
-    w.set(waiting.data.acquireAt + worldPkg.rateGraceMs(MINUTE, lateWakes - 1) + 1);
+    w.set(+dataOf(waiting).acquireAt + worldPkg.rateGraceMs(MINUTE, lateWakes - 1) + 1);
     await w.rateCreated(A, `rate_${lateWakes + 2}`);
     waiting = await w.rateAcquired(A, waiting);
   }
@@ -459,12 +461,17 @@ function committed(result) {
   return result.ok?.event.event;
 }
 
+// An event's data, which the SDK's World answers as `eventData`.
+function dataOf(event) {
+  return event.eventData ?? event.data;
+}
+
 function slotOf(event) {
   return Number(event.eventId.slice('evnt_'.length));
 }
 
 function tokenOf(event) {
-  return event.data.fencingToken;
+  return dataOf(event).fencingToken;
 }
 
 // Replaces `Date` with one whose clock is `clock.now`: `Date.now()` and

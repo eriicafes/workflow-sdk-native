@@ -409,12 +409,12 @@ impl LogTail {
                 }
             }
             WorldResult::Event(result) => {
-                self.know(&run_id, std::slice::from_ref(&result.event));
+                self.know(&run_id, result.event.as_slice());
                 self.know(&run_id, &result.events);
             }
             WorldResult::EventBatch(batch) => {
                 for result in batch.results.iter().flatten() {
-                    self.know(&run_id, std::slice::from_ref(&result.event));
+                    self.know(&run_id, result.event.as_slice());
                     self.know(&run_id, &result.events);
                 }
                 self.know(&run_id, &batch.events);
@@ -521,7 +521,7 @@ mod tests {
     /// `slot` and reported `skipped`.
     fn written(slot: u64, skipped: Vec<Event>) -> EventResult {
         EventResult {
-            event: event("r", slot),
+            event: Some(event("r", slot)),
             events: skipped,
             has_more: false,
             run: None,

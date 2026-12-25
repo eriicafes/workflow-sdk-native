@@ -27,21 +27,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -76,21 +75,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105086,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "refund",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105086,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "workflowName": "refund",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105086,
@@ -125,17 +123,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105086,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105086,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "workflowName": "refund",
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105086,
@@ -174,12 +171,12 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "eventId": "evnt_00000000000000000000000003",
-              "createdAt": 1742984105086,
-              "specVersion": 9,
               "eventType": "run_completed",
               "data": {
                 "output": "ZGV2bFs3XQ=="
-              }
+              },
+              "createdAt": 1742984105086,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
@@ -187,7 +184,6 @@
               "status": "completed",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "output": "ZGV2bFs3XQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105086,
@@ -225,21 +221,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105096,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105096,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
               "workflowName": "order",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105096,
@@ -265,7 +260,6 @@
                 "workflowName": "order",
                 "status": "pending",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105096,
@@ -277,7 +271,6 @@
                 "status": "completed",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "output": "ZGV2bFs3XQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105086,
@@ -290,7 +283,6 @@
                 "workflowName": "order",
                 "status": "pending",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105076,
@@ -320,7 +312,6 @@
                 "workflowName": "order",
                 "status": "pending",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105096,
@@ -331,7 +322,6 @@
                 "workflowName": "order",
                 "status": "pending",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105076,
@@ -364,7 +354,6 @@
                 "status": "completed",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "output": "ZGV2bFs3XQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105086,
@@ -391,7 +380,6 @@
         "ok": {
           "runs": {
             "data": [],
-            "cursor": null,
             "hasMore": false
           }
         }
@@ -413,7 +401,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWZ",
                 "workflowName": "order",
                 "status": "pending",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105096,
@@ -423,7 +410,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
                 "workflowName": "refund",
                 "status": "completed",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105086,
@@ -435,7 +421,6 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "pending",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105076,
@@ -467,7 +452,6 @@
                 "workflowName": "order",
                 "status": "pending",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105096,
@@ -479,7 +463,6 @@
                 "status": "completed",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "output": "ZGV2bFs3XQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105086,
@@ -514,7 +497,6 @@
                 "workflowName": "order",
                 "status": "pending",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105076,
@@ -547,7 +529,6 @@
                 "workflowName": "order",
                 "status": "pending",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
-                "attributes": {},
                 "deploymentId": "dpl_1",
                 "specVersion": 9,
                 "createdAt": 1742984105076,

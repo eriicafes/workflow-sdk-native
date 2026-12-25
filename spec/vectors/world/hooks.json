@@ -27,21 +27,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -76,17 +75,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -128,15 +126,15 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000003",
-              "correlationId": "hook_1",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "hook_created",
               "data": {
                 "token": "tok_1",
                 "metadata": "ZGV2bFt7fV0=",
                 "isWebhook": true
-              }
+              },
+              "correlationId": "hook_1",
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "hook": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -211,13 +209,13 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000004",
-              "correlationId": "hook_1",
-              "createdAt": 1742984105086,
-              "specVersion": 9,
               "eventType": "hook_received",
               "data": {
                 "payload": "ZGV2bFszXQ=="
-              }
+              },
+              "correlationId": "hook_1",
+              "createdAt": 1742984105086,
+              "specVersion": 9
             },
             "hook": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -289,11 +287,11 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000005",
+              "eventType": "hook_disposed",
+              "data": null,
               "correlationId": "hook_1",
               "createdAt": 1742984105086,
-              "specVersion": 9,
-              "eventType": "hook_disposed",
-              "data": null
+              "specVersion": 9
             },
             "allocated": 1
           }
@@ -369,59 +367,59 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000001",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_created",
                 "data": {
                   "workflowName": "order",
                   "input": "ZGV2bFtbMV0sMTAwXQ==",
                   "deploymentId": "dpl_1"
-                }
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000002",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_started",
-                "data": null
+                "data": null,
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "hook_1",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "hook_created",
                 "data": {
                   "token": "tok_1",
                   "metadata": "ZGV2bFt7fV0=",
                   "isWebhook": true
-                }
+                },
+                "correlationId": "hook_1",
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000004",
-                "correlationId": "hook_1",
-                "createdAt": 1742984105086,
-                "specVersion": 9,
                 "eventType": "hook_received",
                 "data": {
                   "payload": "ZGV2bFszXQ=="
-                }
+                },
+                "correlationId": "hook_1",
+                "createdAt": 1742984105086,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000005",
+                "eventType": "hook_disposed",
+                "data": null,
                 "correlationId": "hook_1",
                 "createdAt": 1742984105086,
-                "specVersion": 9,
-                "eventType": "hook_disposed",
-                "data": null
+                "specVersion": 9
               }
             ],
-            "hasMore": false,
             "cursor": "2025-03-26T10:15:05.086Z|evnt_00000000000000000000000005",
+            "hasMore": false,
             "snapshot": {
               "seq": 5,
               "seqInBand": 4

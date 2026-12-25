@@ -315,7 +315,7 @@ impl<'a> Seen<'a> {
             .iter()
             .flatten()
             .filter(|result| result.allocated != Some(0))
-            .filter_map(|result| result.event.event_id.slot())
+            .filter_map(|result| result.event.as_ref()?.event_id.slot())
             .min();
         let tx = self.tx(std::mem::take(&mut batch.overlay));
         let skipped = match (input.event_count, first) {

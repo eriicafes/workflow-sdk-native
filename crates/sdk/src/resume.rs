@@ -448,7 +448,7 @@ mod world_tests {
                     match state.writes.pop_front() {
                         Some(error) => Err(error),
                         None => Ok(WorldResult::Event(Box::new(EventResult {
-                            event: Event {
+                            event: Some(Event {
                                 run_id: input.run_id,
                                 event_id: EventId("evnt_1".to_owned()),
                                 kind: input.event.kind,
@@ -458,7 +458,7 @@ mod world_tests {
                                 resume_id: input.options.resume_id,
                                 spec_version: SPEC_VERSION,
                                 consumed_through: None,
-                            },
+                            }),
                             events: Vec::new(),
                             has_more: false,
                             run: None,

@@ -48,14 +48,18 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 1,
-          "result": {
-            "err": {
-              "code": "invalid_argument",
-              "message": "unknown tick"
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 1,
+              "result": {
+                "err": {
+                  "code": "invalid_argument",
+                  "message": "unknown tick"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },

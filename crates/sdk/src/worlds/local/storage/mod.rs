@@ -326,7 +326,17 @@ impl Storage {
                 })?;
                 Ok(WorldResult::Event(Box::new(event_result(event))))
             }
-            WorldCall::EventsCreate(input) => self.decide(now, RulesCall::EventsCreate(input)),
+            WorldCall::EventsCreate(input) => {
+                let (run_id, in_band) = (input.run_id.0.clone(), input.options.in_band);
+                match self.decide(now, RulesCall::EventsCreate(input)) {
+                    Err(error) if error.sentinel == "run_already_started" => {
+                        let row = self.store().get_run(&run_id).map_err(store_error)?;
+                        let row = row.ok_or(error)?;
+                        Ok(super::super::started_run(row.run, in_band))
+                    }
+                    answer => answer,
+                }
+            }
             WorldCall::EventsCreateBatch(input) => {
                 self.decide(now, RulesCall::EventsCreateBatch(input))
             }
@@ -660,7 +670,7 @@ fn backstop_wake_delay_seconds(resume_at: i64, now: i64) -> Option<i64> {
 
 fn event_result(event: Event) -> EventResult {
     EventResult {
-        event,
+        event: Some(event),
         events: Vec::new(),
         has_more: false,
         run: None,

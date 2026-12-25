@@ -14,6 +14,12 @@ their first source.
   vectors' writes, keeping a message of each shape, and checks they are
   current. A binding decodes the CBOR and re-encodes it byte for byte, so
   they pin the encoding of each type in `crates/protocol`.
+- **Wire read vectors** (`vectors/wire-read/`): messages in the shapes a
+  Workflow SDK World answers with, as cbor-x writes them (`Date`s as tag 1
+  times, an event's data as `eventData`, tag 0 times, capabilities the core
+  doesn't know), each with the CBOR and the JSON the core reads it as.
+  `crates/core/tests/wire_vectors.rs` writes them and checks the core reads
+  each as its JSON, so a host passes the SDK's values through.
 - **Seed vectors** (`vectors/seed/`): a run ID, workflow name and deployment
   ID, followed by a sequence of draws (correlation IDs, hook tokens, random
   bytes) and what each returns. They pin the run's seed.
@@ -58,7 +64,7 @@ Each vector is one JSON file:
   "start": { "...": "DeliveryStart" },
   "script": [
     { "expect": { "type": "effects", "effects": ["..."] } },
-    { "send": { "now": 0, "input": { "type": "effectCompleted", "...": "..." } } },
+    { "send": { "now": 0, "input": { "type": "effectsCompleted", "completed": [{ "id": 1, "result": { "ok": "..." } }] } } },
     { "expect": { "type": "activate", "...": "..." } },
     { "command": { "type": "scheduleStep", "...": "..." }, "reply": { "type": "stepScheduled", "...": "..." } },
     { "send": { "now": 0, "input": { "type": "yield", "result": { "type": "blocked" } } } },
@@ -321,7 +327,12 @@ pinned in its `package.json`. `pnpm generate` writes them again:
   vectors, and `bench/orchestrator-replay.json`.
 - `world.mjs`: the World vectors, by playing World calls through
   `@workflow/native`'s World adapter against world-sim's store with a
-  fixed clock. world-sim is private to vercel/workflow, so its
+  fixed clock. Each call reaches the World as the CBOR the core sends it
+  in, and each answer is written in the protocol's form as the core reads
+  it, both through the protocol crate's types
+  (`protocol-form.mjs`, which runs
+  `crates/protocol/examples/protocol_form.rs`), as do `world-local.mjs`'s
+  and `world-client.mjs`'s. world-sim is private to vercel/workflow, so its
   `src/store.ts` is copied to `world-sim/store.ts` unchanged, from the
   commit `world-sim/source.json` names, and Node runs it by stripping its
   types.

@@ -556,7 +556,8 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
     use workflow_native_protocol::event::EventType;
     use workflow_native_protocol::queue::QueueResult;
     use workflow_native_protocol::worker::{
-        Command, DeliveryOutcome, DeliveryStart, HostInput, HostMessage, Next, WorkflowYield,
+        Command, DeliveryOutcome, DeliveryStart, EffectCompletion, HostInput, HostMessage, Next,
+        WorkflowYield,
     };
     use workflow_native_protocol::world::{
         EventsCreateInput, EventsListInput, RunsGetEncryptionKeyInput,
@@ -623,9 +624,11 @@ fn steps_scheduled_together_are_written_one_at_a_time() {
                             world.call(now, call)
                         }
                     };
-                    let input = HostInput::EffectCompleted {
-                        id: effect.id,
-                        result,
+                    let input = HostInput::EffectsCompleted {
+                        completed: vec![EffectCompletion {
+                            id: effect.id,
+                            result,
+                        }],
                     };
                     delivery.send(HostMessage { now, input }).unwrap();
                 }

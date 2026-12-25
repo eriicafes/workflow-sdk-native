@@ -1,0 +1,329 @@
+{
+  "name": "a wait's timer hops at a maximum the host tunes below the World's limit",
+  "source": "@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js > waitTimerHopAtMs (WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS)",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0,
+      "waitContinuationMaxDelay": 60000
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ],
+    "maxQueueDelayMs": 82800000
+  },
+  "script": [
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 1,
+              "result": {
+                "ok": {
+                  "run": {
+                    "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                    "workflowName": "order",
+                    "status": "running",
+                    "specVersion": 9,
+                    "createdAt": 1742984105076,
+                    "updatedAt": 1742984105076
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "id": 3,
+            "call": {
+              "method": "runs.getEncryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 2,
+              "result": {
+                "ok": {
+                  "events": {
+                    "data": [
+                      {
+                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                        "eventId": "evnt_01JQ8Z5K3M0000000000000084",
+                        "eventType": "run_created",
+                        "data": {
+                          "workflowName": "order",
+                          "input": "ZGV2bFtbMV0sMTAwXQ=="
+                        },
+                        "createdAt": 1742984105076,
+                        "specVersion": 9
+                      },
+                      {
+                        "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                        "eventId": "evnt_01JQ8Z5K3M0000000000000085",
+                        "eventType": "run_started",
+                        "createdAt": 1742984105126,
+                        "specVersion": 9
+                      }
+                    ],
+                    "hasMore": false,
+                    "snapshot": {
+                      "seq": 2,
+                      "seqInBand": 2
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "id": 3,
+              "result": {
+                "ok": {
+                  "encryptionKey": null
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "activate",
+        "jobs": [
+          {
+            "type": "startWorkflow",
+            "at": 1742984105076,
+            "input": "W1sxXSwxMDBd",
+            "run": {
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "workflowName": "order",
+              "deploymentId": "",
+              "startedAt": 1742984105126,
+              "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "sleep",
+        "until": 1742984265076
+      },
+      "reply": {
+        "type": "waitScheduled",
+        "waitId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "yield",
+          "result": {
+            "type": "blocked"
+          }
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 4,
+            "call": {
+              "method": "queue.queue",
+              "input": {
+                "queueName": "__wkf_workflow_order",
+                "message": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "runSpecVersion": 9,
+                  "waitContinuation": {
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "attempt": 0,
+                    "resumeAtMs": 1742984265076,
+                    "hopAtMs": 1742984145076
+                  }
+                },
+                "opts": {
+                  "idempotencyKey": "wait:wait_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742984265076:1742984145076",
+                  "delaySeconds": 30,
+                  "specVersion": 9
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 4,
+              "result": {
+                "ok": {
+                  "queued": {}
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "effects",
+        "effects": [
+          {
+            "id": 5,
+            "call": {
+              "method": "events.createBatch",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "inBand": true,
+                "expectedSeqInBand": 2,
+                "eventCount": 2,
+                "events": [
+                  {
+                    "eventType": "wait_created",
+                    "data": {
+                      "resumeAt": 1742984265076,
+                      "creatorMessageId": "msg_1"
+                    },
+                    "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                    "occurredAt": 1742984115076,
+                    "specVersion": 9
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "send": {
+        "now": 1742984115076,
+        "input": {
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 5,
+              "result": {
+                "ok": {
+                  "eventBatch": {
+                    "results": [
+                      {
+                        "ok": {
+                          "event": {
+                            "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                            "eventId": "evnt_01JQ8Z5K3M0000000000000086",
+                            "eventType": "wait_created",
+                            "data": {
+                              "resumeAt": 1742984265076,
+                              "creatorMessageId": "msg_1"
+                            },
+                            "correlationId": "wait_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                            "createdAt": 1742984115076,
+                            "specVersion": 9
+                          },
+                          "allocated": 1
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "expect": {
+        "type": "done",
+        "outcome": {
+          "type": "ack"
+        }
+      }
+    }
+  ]
+}

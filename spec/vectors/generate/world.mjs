@@ -1,10 +1,12 @@
 // Generates spec/vectors/world/*.json: World calls and what the Workflow
 // SDK's reference World answers them with. The World is `@workflow/world-sim`'s
 // in-memory store (world-sim/store.ts, copied from vercel/workflow), driven
-// through @workflow/native's World adapter (js/world.mjs), so the calls and
-// answers are in the protocol's form.
+// through @workflow/native's World adapter (js/world.mjs), and its answers
+// are written in the protocol's form, as the core reads them
+// (protocol-form.mjs).
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync, readFileSync } from 'node:fs';
 import { SDK, VECTORS } from './paths.mjs';
+import { asSent, inProtocolForm } from './protocol-form.mjs';
 import { createSimStore } from './world-sim/store.ts';
 import { callWorld } from '../../../js/world.mjs';
 
@@ -232,7 +234,7 @@ scenario('unimplemented', 'calls the reference World does not serve', 'Storage',
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) unlinkSync(`${OUT}/${f}`);
 for (const s of scenarios) {
-  const script = await play(s.body);
+  const script = inProtocolForm(await play(s.body));
   const vector = { name: s.name, source: s.source, kind: 'world', script };
   writeFileSync(`${OUT}/${s.file}.json`, JSON.stringify(vector, replacer, 2) + '\n');
 }
@@ -249,7 +251,7 @@ async function play(body) {
     },
     async call(method, input) {
       const call = { method, input };
-      const result = await callWorld(store, structuredClone(call));
+      const result = await callWorld(store, asSent(call));
       script.push({ now: w.now, call, result });
       return result;
     },

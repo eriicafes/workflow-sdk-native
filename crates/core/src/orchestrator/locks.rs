@@ -18,7 +18,7 @@ use super::{
     ENTITY_CONFLICT, OrchestratorDelivery, Pass, State, USER_ERROR, event_type_name,
     validation_failure,
 };
-use crate::delivery::{Action, delivery_prefix, retry};
+use crate::delivery::{Action, Appended, delivery_prefix, retry};
 use crate::error::{ErrorRecord, json_string};
 use crate::lock_tick;
 use crate::protocol::event::{
@@ -335,7 +335,7 @@ impl OrchestratorDelivery {
         writes.next += 1;
         match result {
             Some(Ok(WorldResult::Event(result))) => {
-                let event = result.event.clone();
+                let event = result.appended().clone();
                 self.merge(*result);
                 match &event.kind {
                     EventKind::LockCreated(data) => {

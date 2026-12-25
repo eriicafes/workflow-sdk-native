@@ -102,7 +102,7 @@ fn a_batch_sees_its_own_writes() {
         .results
         .iter()
         .map(|result| match result {
-            Ok(result) => Ok(result.event.event_id.slot()),
+            Ok(result) => Ok(result.event.as_ref().unwrap().event_id.slot()),
             Err(error) => Err(error.sentinel.clone()),
         })
         .collect();

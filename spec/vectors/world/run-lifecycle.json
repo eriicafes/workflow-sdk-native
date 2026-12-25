@@ -27,21 +27,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -67,7 +66,6 @@
             "workflowName": "order",
             "status": "pending",
             "input": "ZGV2bFtbMV0sMTAwXQ==",
-            "attributes": {},
             "deploymentId": "dpl_1",
             "specVersion": 9,
             "createdAt": 1742984105076,
@@ -100,17 +98,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105081,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105081,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -149,12 +146,12 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000003",
-              "createdAt": 1742984105086,
-              "specVersion": 9,
               "eventType": "run_completed",
               "data": {
                 "output": "ZGV2bFs3XQ=="
-              }
+              },
+              "createdAt": 1742984105086,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -162,7 +159,6 @@
               "status": "completed",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
               "output": "ZGV2bFs3XQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -192,7 +188,6 @@
             "status": "completed",
             "input": "ZGV2bFtbMV0sMTAwXQ==",
             "output": "ZGV2bFs3XQ==",
-            "attributes": {},
             "deploymentId": "dpl_1",
             "specVersion": 9,
             "createdAt": 1742984105076,
@@ -218,36 +213,36 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000001",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_created",
                 "data": {
                   "workflowName": "order",
                   "input": "ZGV2bFtbMV0sMTAwXQ==",
                   "deploymentId": "dpl_1"
-                }
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000002",
-                "createdAt": 1742984105081,
-                "specVersion": 9,
                 "eventType": "run_started",
-                "data": null
+                "data": null,
+                "createdAt": 1742984105081,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "createdAt": 1742984105086,
-                "specVersion": 9,
                 "eventType": "run_completed",
                 "data": {
                   "output": "ZGV2bFs3XQ=="
-                }
+                },
+                "createdAt": 1742984105086,
+                "specVersion": 9
               }
             ],
-            "hasMore": false,
             "cursor": "2025-03-26T10:15:05.086Z|evnt_00000000000000000000000003",
+            "hasMore": false,
             "snapshot": {
               "seq": 3,
               "seqInBand": 3

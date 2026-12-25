@@ -15,10 +15,16 @@ typedef struct RulesSession RulesSession;
 // One delivery driven over bytes.
 typedef struct WfnSession WfnSession;
 
-// The status of a call: 0 succeeded, 1 the input did not decode, 2 the
-// machine refused the message, 3 the call was out of order or its
-// arguments were invalid, 4 the core panicked.
-typedef int32_t WfnStatus;
+// The output of a call: where it is in memory and its length in bytes. Its
+// first byte is the call's status. In WebAssembly, where a function returns
+// one value, it is a 64-bit integer instead, the address in its low 32 bits
+// and the length in its high 32 bits.
+typedef struct {
+  // The output's first byte.
+  const uint8_t *ptr;
+  // The output's length in bytes, the status byte included.
+  size_t len;
+} WfnOutput;
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,61 +45,37 @@ uint32_t wfn_spec_version(void);
 WfnSession *wfn_delivery_new(uint32_t format);
 
 // Starts the session's delivery from the encoded `DeliveryStart` at
-// `input`, `len` bytes long, and writes the first `Next` to the output.
+// `input`, `len` bytes long, and returns the first `Next`.
 //
 // # Safety
 //
 // `session` is null or a live session from `wfn_delivery_new`, used by one
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-WfnStatus wfn_delivery_start(WfnSession *session, const uint8_t *input, size_t len);
+WfnOutput wfn_delivery_start(WfnSession *session, const uint8_t *input, size_t len);
 
 // Answers the session's delivery with the encoded `HostMessage` at `input`,
-// `len` bytes long, and writes the next `Next` to the output.
+// `len` bytes long, and returns the next `Next`.
 //
 // # Safety
 //
 // As for `wfn_delivery_start`.
-WfnStatus wfn_delivery_send(WfnSession *session, const uint8_t *input, size_t len);
+WfnOutput wfn_delivery_send(WfnSession *session, const uint8_t *input, size_t len);
 
 // Sends the encoded `Command` at `input`, `len` bytes long, of the workflow
-// the delivery has activated, and writes the `CommandReply` to the output.
+// the delivery has activated, and returns the `CommandReply`.
 //
 // # Safety
 //
 // As for `wfn_delivery_start`.
-WfnStatus wfn_delivery_command(WfnSession *session, const uint8_t *input, size_t len);
+WfnOutput wfn_delivery_command(WfnSession *session, const uint8_t *input, size_t len);
 
 // Sends the encoded `StepCommand` at `input`, `len` bytes long, of a step
-// the host runs for the delivery, and writes the `CommandReply` to the
-// output.
+// the host runs for the delivery, and returns the `CommandReply`.
 //
 // # Safety
 //
 // As for `wfn_delivery_start`.
-WfnStatus wfn_delivery_step_command(WfnSession *session, const uint8_t *input, size_t len);
-
-// Writes the delivery's current `Next` to the output again.
-//
-// # Safety
-//
-// `session` is null or a live session from `wfn_delivery_new`, used by one
-// thread at a time.
-WfnStatus wfn_delivery_next(WfnSession *session);
-
-// Returns the start of the output of the session's last call. It stays
-// valid until the session's next call or `wfn_delivery_free`.
-//
-// # Safety
-//
-// `session` is null or a live session from `wfn_delivery_new`.
-const uint8_t *wfn_delivery_output(const WfnSession *session);
-
-// Returns the length in bytes of the output of the session's last call.
-//
-// # Safety
-//
-// `session` is null or a live session from `wfn_delivery_new`.
-size_t wfn_delivery_output_len(const WfnSession *session);
+WfnOutput wfn_delivery_step_command(WfnSession *session, const uint8_t *input, size_t len);
 
 // Frees a session. Null is ignored.
 //
@@ -108,37 +90,21 @@ void wfn_delivery_free(WfnSession *session);
 RulesSession *wfn_rules_new(uint32_t format);
 
 // Starts the session's decision from the encoded `RulesStart` at `input`,
-// `len` bytes long, and writes the first `RulesNext` to the output.
+// `len` bytes long, and returns the first `RulesNext`.
 //
 // # Safety
 //
 // `session` is null or a live session from `wfn_rules_new`, used by one
 // thread at a time. `input` points to `len` readable bytes, or `len` is 0.
-WfnStatus wfn_rules_start(RulesSession *session, const uint8_t *input, size_t len);
+WfnOutput wfn_rules_start(RulesSession *session, const uint8_t *input, size_t len);
 
 // Answers the session's reads with the encoded `RulesAnswer` at `input`,
-// `len` bytes long, and writes the next `RulesNext` to the output.
+// `len` bytes long, and returns the next `RulesNext`.
 //
 // # Safety
 //
 // As for `wfn_rules_start`.
-WfnStatus wfn_rules_send(RulesSession *session, const uint8_t *input, size_t len);
-
-// Returns the start of the output of the rules session's last call. It
-// stays valid until the session's next call or `wfn_rules_free`.
-//
-// # Safety
-//
-// `session` is null or a live session from `wfn_rules_new`.
-const uint8_t *wfn_rules_output(const RulesSession *session);
-
-// Returns the length in bytes of the output of the rules session's last
-// call.
-//
-// # Safety
-//
-// `session` is null or a live session from `wfn_rules_new`.
-size_t wfn_rules_output_len(const RulesSession *session);
+WfnOutput wfn_rules_send(RulesSession *session, const uint8_t *input, size_t len);
 
 // Frees a rules session. Null is ignored.
 //

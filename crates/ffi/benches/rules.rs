@@ -219,7 +219,8 @@ impl World {
         self.core += called.elapsed();
         loop {
             assert_eq!(status, Status::Ok);
-            let next: RulesNext = cbor4ii::serde::from_slice(session.output()).unwrap();
+            let next: RulesNext =
+                workflow_native_protocol::cbor::from_slice(session.reply()).unwrap();
             match next {
                 RulesNext::Read { reads } => {
                     let answer = self.answer(&reads);

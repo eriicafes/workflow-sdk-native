@@ -1,9 +1,9 @@
 // Package protocol holds the Go types of the worker protocol between the
 // core, its host and the SDK, and their CBOR encoding.
 //
-// The types cross the core's boundary in CBOR: times are Unix
-// milliseconds, payloads byte strings, and a union sets one of its variant
-// fields. Their codec is generated from the schema with them, and reads and
+// The types cross the core's boundary in CBOR: times are tag 1 times of
+// epoch seconds, held as Unix milliseconds, payloads byte strings, and a
+// union sets one of its variant fields. Their codec is generated from the schema with them, and reads and
 // writes the bytes the core does, without reflection.
 package protocol
 
@@ -21,6 +21,9 @@ const Version = 0
 // Unmarshal reads, twice what the core reads (256 levels), so a host reads
 // whatever the core writes back.
 const maxNestedLevels = 512
+
+// On reports whether a is declared and active.
+func (a *Active) On() bool { return a != nil && a.Active }
 
 // Marshal encodes a protocol value in CBOR, as the core reads it. It takes
 // a protocol type, a pointer to one, or a value data of unknown shape holds:

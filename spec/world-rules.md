@@ -481,8 +481,8 @@ questions").
 
 A rules machine is a session like a delivery's: `wfn_rules_new` creates
 it, `wfn_rules_start` takes a `RulesStart`, `wfn_rules_send` takes a
-`RulesAnswer`, and each writes the next `RulesNext` to the output
-(`wfn_rules_output`, `wfn_rules_output_len`); `wfn_rules_free` frees it.
+`RulesAnswer`, and each returns its status and the next `RulesNext` in
+one output, as a delivery's calls do; `wfn_rules_free` frees it.
 Messages are CBOR, as the worker protocol's are. Go drives it with
 `(*core.Instance).StartRules` and `(*core.RulesSession).Send`, and
 JavaScript with `Instance.startRules` and `RulesSession.send`.

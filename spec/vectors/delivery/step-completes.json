@@ -74,26 +74,30 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 1,
-          "result": {
-            "ok": {
-              "event": {
-                "event": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "eventId": "evnt_01JQ8Z5K3M0000000000000002",
-                  "eventType": "step_started",
-                  "data": {
-                    "stepName": "charge",
-                    "attempt": 1
-                  },
-                  "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                  "createdAt": 1742984115081,
-                  "specVersion": 9
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 1,
+              "result": {
+                "ok": {
+                  "event": {
+                    "event": {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000002",
+                      "eventType": "step_started",
+                      "data": {
+                        "stepName": "charge",
+                        "attempt": 1
+                      },
+                      "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                      "createdAt": 1742984115081,
+                      "specVersion": 9
+                    }
+                  }
                 }
               }
             }
-          }
+          ]
         }
       }
     },
@@ -118,13 +122,17 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 2,
-          "result": {
-            "ok": {
-              "encryptionKey": null
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 2,
+              "result": {
+                "ok": {
+                  "encryptionKey": null
+                }
+              }
             }
-          }
+          ]
         }
       }
     },
@@ -198,27 +206,31 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 3,
-          "result": {
-            "ok": {
-              "event": {
-                "event": {
-                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "eventId": "evnt_01JQ8Z5K3M0000000000000003",
-                  "eventType": "step_completed",
-                  "data": {
-                    "stepName": "charge",
-                    "workflowName": "order",
-                    "result": "ZGV2bFs0Ml0="
-                  },
-                  "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
-                  "createdAt": 1742984115082,
-                  "specVersion": 9
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 3,
+              "result": {
+                "ok": {
+                  "event": {
+                    "event": {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000003",
+                      "eventType": "step_completed",
+                      "data": {
+                        "stepName": "charge",
+                        "workflowName": "order",
+                        "result": "ZGV2bFs0Ml0="
+                      },
+                      "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+                      "createdAt": 1742984115082,
+                      "specVersion": 9
+                    }
+                  }
                 }
               }
             }
-          }
+          ]
         }
       }
     },
@@ -249,13 +261,17 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 4,
-          "result": {
-            "ok": {
-              "queued": {}
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 4,
+              "result": {
+                "ok": {
+                  "queued": {}
+                }
+              }
             }
-          }
+          ]
         }
       }
     },

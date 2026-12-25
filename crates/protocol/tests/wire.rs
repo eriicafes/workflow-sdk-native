@@ -22,9 +22,9 @@ use workflow_native_protocol::queue::{
 };
 use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::worker::{
-    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, HostInput, HostMessage,
-    InlinePolicy, Job, Next, ParentNotice, RegisteredStep, Registry, RunInfo, StepCommand,
-    StepCompletion, StepOutcome, WorkflowYield,
+    Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, EffectCompletion, HostInput,
+    HostMessage, InlinePolicy, Job, Next, ParentNotice, RegisteredStep, Registry, RunInfo,
+    StepCommand, StepCompletion, StepOutcome, WorkflowYield,
 };
 use workflow_native_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -324,7 +324,8 @@ fn worker_messages_round_trip() {
         deployment_id: String::new(),
         environment: "production".into(),
         capabilities: Default::default(),
-        features: Default::default(),
+        methods: vec!["events.createBatch".into()],
+        max_queue_delay_ms: Some(Millis(82_800_000)),
         registry: Registry {
             workflows: vec!["onboard".into()],
             steps: vec![RegisteredStep {
@@ -408,27 +409,37 @@ fn worker_messages_round_trip() {
     });
     round_trip(&HostMessage {
         now: Timestamp(30),
-        input: HostInput::EffectCompleted {
-            id: workflow_native_protocol::worker::EffectId(1),
-            result: Err(WorldError {
-                code: WorldErrorCode::Conflict,
-                message: "superseded".into(),
-                sentinel: "in_band_superseded".into(),
-                conflicting_run_id: None,
-                retry_after: None,
-                step_id: None,
-                name: Some("InBandSupersededError".into()),
-                retry_at: None,
-                lock_tick: None,
-                lock_handoffs: Vec::new(),
-            }),
+        input: HostInput::EffectsCompleted {
+            completed: vec![EffectCompletion {
+                id: workflow_native_protocol::worker::EffectId(1),
+                result: Err(WorldError {
+                    code: WorldErrorCode::Conflict,
+                    message: "superseded".into(),
+                    sentinel: "in_band_superseded".into(),
+                    conflicting_run_id: None,
+                    retry_after: None,
+                    step_id: None,
+                    name: Some("InBandSupersededError".into()),
+                    retry_at: None,
+                    lock_tick: None,
+                    lock_handoffs: Vec::new(),
+                }),
+            }],
         },
     });
     round_trip(&HostMessage {
         now: Timestamp(31),
-        input: HostInput::EffectCompleted {
-            id: workflow_native_protocol::worker::EffectId(2),
-            result: Ok(WorldResult::Done),
+        input: HostInput::EffectsCompleted {
+            completed: vec![
+                EffectCompletion {
+                    id: workflow_native_protocol::worker::EffectId(2),
+                    result: Ok(WorldResult::Done),
+                },
+                EffectCompletion {
+                    id: workflow_native_protocol::worker::EffectId(3),
+                    result: Ok(WorldResult::Done),
+                },
+            ],
         },
     });
     round_trip(&HostInput::Yield {
@@ -504,13 +515,15 @@ fn variant_fields_are_camel_case() {
 
 #[test]
 fn results_are_tagged_ok_or_err() {
-    let ok = HostInput::EffectCompleted {
-        id: workflow_native_protocol::worker::EffectId(1),
-        result: Ok(WorldResult::Done),
+    let ok = HostInput::EffectsCompleted {
+        completed: vec![EffectCompletion {
+            id: workflow_native_protocol::worker::EffectId(1),
+            result: Ok(WorldResult::Done),
+        }],
     };
     assert_eq!(
         serde_json::to_value(&ok).unwrap(),
-        json!({"type": "effectCompleted", "id": 1, "result": {"ok": "done"}})
+        json!({"type": "effectsCompleted", "completed": [{"id": 1, "result": {"ok": "done"}}]})
     );
     let batch = WorldResult::QueuedBatch(vec![Err(WorldError {
         code: WorldErrorCode::Conflict,
@@ -659,7 +672,7 @@ fn rate_limits_and_locks_round_trip() {
         deployment_id: None,
     };
     round_trip(&EventResult {
-        event: step_created_event(),
+        event: Some(step_created_event()),
         events: Vec::new(),
         has_more: false,
         run: None,

@@ -425,6 +425,11 @@ type AttributeWriter struct {
 // Capabilities is the World behavior the core adapts to, as the Workflow SDK's
 // `WorldCapabilities` names it. Each is unsupported when unset, so a World
 // that declares nothing gets the conservative behavior.
+//
+// It reads a World's declaration as the SDK's `parseWorldCapabilities`
+// does: an unknown key is ignored, and a capability of another shape than
+// its own (a boolean, or `{active}` for `hookRetention` and
+// `atomicStartHook`) reads as unset.
 type Capabilities struct {
 	// A run_created creates a run's start hook with the run.
 	AtomicStartHook *Active `cbor:"atomicStartHook,omitempty"`
@@ -1009,7 +1014,10 @@ type DeliveryStart struct {
 	// What the SDK has registered, so the core fails a run or step that
 	// names something unknown without activating the SDK.
 	Registry Registry `cbor:"registry"`
-	// What the World supports.
+	// What the World supports: the Workflow SDK World's `capabilities`
+	// object as the World declares it. The core reads it as the SDK does,
+	// tolerantly: an unknown key is ignored and a malformed one reads as
+	// unsupported.
 	Capabilities *Capabilities `cbor:"capabilities"`
 	// The deployment whose code the host runs; empty when the World has no
 	// deployments.
@@ -1019,10 +1027,16 @@ type DeliveryStart struct {
 	// A run's first message from a client in another environment is
 	// acknowledged without running it, so the run isn't created twice.
 	Environment string `cbor:"environment,omitempty"`
-	// The optional World members the World has.
-	Features *Features `cbor:"features"`
 	// Execution limits; defaults apply to unset fields.
 	Limits *Limits `cbor:"limits"`
+	// The furthest ahead the World's queue takes a message, when it has a
+	// limit: a wait due later is reached in hops of it. Unset, a wait's
+	// message is queued for when the wait is due.
+	MaxQueueDelayMs *Millis `cbor:"maxQueueDelayMs,omitempty"`
+	// The World's methods, by their dotted names in the Workflow SDK's
+	// World (`events.createBatch`, `runs.getMany`), from which the core
+	// takes the optional members it uses (Features::from_methods).
+	Methods []string `cbor:"methods"`
 }
 
 // Effect is one World call the machine asks for.
@@ -1031,6 +1045,14 @@ type Effect struct {
 	ID EffectID `cbor:"id"`
 	// The call.
 	Call WorldCall `cbor:"call"`
+}
+
+// EffectCompletion is the result of one effect.
+type EffectCompletion struct {
+	// The effect.
+	ID EffectID `cbor:"id"`
+	// Its result.
+	Result ResultWorldResultOrWorldError `cbor:"result"`
 }
 
 // EffectID is identifies an effect within one delivery.
@@ -1106,12 +1128,15 @@ type EventLogSnapshot struct {
 
 // EventResult is the result of appending one event.
 type EventResult struct {
-	// The appended event, or the one already admitted for the same write.
-	Event Event `cbor:"event"`
 	// The slots the write allocated: 1 for an appended event, 0 for one
 	// that converged on an event the log held. When absent, the writer
 	// infers it.
 	Allocated *uint64 `cbor:"allocated,omitempty"`
+	// The appended event, or the one already admitted for the same write.
+	// A `run_started` of a run that is already running appends none, and
+	// the World answers with the run alone, as the Workflow SDK's Worlds
+	// do.
+	Event *Event `cbor:"event,omitempty"`
 	// The events the options selected.
 	Events []Event `cbor:"events,omitempty"`
 	// Reports that an in-band write's report of skipped slots is
@@ -1246,7 +1271,7 @@ type EventsCreateOptions struct {
 	// The hex SHA-256 of the resume's payload.
 	ResumePayloadDigest *string `cbor:"resumePayloadDigest,omitempty"`
 	// When the step a first step_started starts was created. Telemetry.
-	StepCreatedAt *Timestamp `cbor:"stepCreatedAt,omitempty"`
+	StepCreatedAt *UnixMillis `cbor:"stepCreatedAt,omitempty"`
 }
 
 // EventsGetInput is the arguments of `events.get`.
@@ -1516,8 +1541,8 @@ type HooksListInput struct {
 
 // HostInput is the host's answer to Next.
 type HostInput struct {
-	// The result of an effect.
-	EffectCompleted *HostInputEffectCompleted `cbor:"-"`
+	// The results of effects, at least one.
+	EffectsCompleted *HostInputEffectsCompleted `cbor:"-"`
 	// The workflow ran as far as it could.
 	Yield *HostInputYield `cbor:"-"`
 	// Step functions returned.
@@ -1526,11 +1551,9 @@ type HostInput struct {
 	Woke *HostInputWoke `cbor:"-"`
 }
 
-type HostInputEffectCompleted struct {
-	// The effect.
-	ID EffectID `cbor:"id"`
-	// Its result.
-	Result ResultWorldResultOrWorldError `cbor:"result"`
+type HostInputEffectsCompleted struct {
+	// The effects that finished since the last answer.
+	Completed []EffectCompletion `cbor:"completed"`
 }
 
 type HostInputYield struct {
@@ -1756,6 +1779,12 @@ type Limits struct {
 	MaxInlineSteps *uint32 `cbor:"maxInlineSteps,omitempty"`
 	// How long an orchestrator keeps running steps inline.
 	MaxInlineStepsDuration *Millis `cbor:"maxInlineStepsDuration,omitempty"`
+	// How close to due an open wait is, at most, for a delivery that may
+	// hold a coalesced timer to arm it whatever its chain, below the 5
+	// seconds it always is, as the Workflow SDK's
+	// `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds
+	// when unset.
+	NearElapsedWaitThreshold *Millis `cbor:"nearElapsedWaitThreshold,omitempty"`
 	// How far ahead a rate limit call's slot may be for an orchestrator to
 	// wait for it in the delivery with Next::Wait instead of ending and
 	// leaving it to the call's timer: 5 seconds by default, as the Workflow
@@ -1766,6 +1795,11 @@ type Limits struct {
 	// How many inline results an orchestrator hands to the workflow ahead of
 	// their writes.
 	RunAheadDepth *uint32 `cbor:"runAheadDepth,omitempty"`
+	// The longest hop of a wait's timer, as the Workflow SDK's
+	// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's
+	// timer hops at the smaller of it and the World's
+	// DeliveryStart::max_queue_delay_ms; unset, at the World's.
+	WaitContinuationMaxDelay *Millis `cbor:"waitContinuationMaxDelay,omitempty"`
 }
 
 // LockAcquiredData is the data of a lock_acquired event. An orchestrator's claim carries only
@@ -1978,7 +2012,7 @@ type LockTickRef struct {
 	// The tick, chosen by the World.
 	ID string `cbor:"id"`
 	// When the tick should run.
-	At Timestamp `cbor:"at"`
+	At UnixMillis `cbor:"at"`
 }
 
 // LockTickResult is the answer of `locks.tick`.
@@ -2028,7 +2062,9 @@ type NewEvent struct {
 // Next is what the machine needs next.
 type Next struct {
 	// World calls to make. They are independent: the host may make them
-	// concurrently, and answers each with HostInput::EffectCompleted.
+	// concurrently, and answers them with HostInput::EffectsCompleted,
+	// all at once or as they finish. Until all are answered, the machine
+	// lists those not yet answered.
 	Effects *NextEffects `cbor:"-"`
 	// Workflow code to run. The host answers with HostInput::Yield,
 	// and keeps the workflow for the delivery's next activation.
@@ -3025,7 +3061,7 @@ type RunDispatchContext struct {
 	// the run itself.
 	RootRunID string `cbor:"rootRunId"`
 	// When an orchestrator first started the run, when the sender knew it.
-	StartedAt *Timestamp `cbor:"startedAt,omitempty"`
+	StartedAt *UnixMillis `cbor:"startedAt,omitempty"`
 }
 
 // RunExpireResult is what `runs.expire` did to a run, and when it next has something due.
@@ -3513,7 +3549,7 @@ type StreamsWriteMultiInput struct {
 	Chunks []Payload `cbor:"chunks"`
 }
 
-// Timestamp is unix milliseconds.
+// Timestamp is a time: Unix milliseconds in JSON, and a tag 1 time in CBOR.
 type Timestamp int64
 
 // TokenOwner is the hook holding a token.
@@ -3525,6 +3561,9 @@ type TokenOwner struct {
 	// When the token is released after its run ends, if it is kept.
 	RetentionUntil *Timestamp `cbor:"retentionUntil,omitempty"`
 }
+
+// UnixMillis is a time in Unix milliseconds, an integer in every format.
+type UnixMillis = Timestamp
 
 // Value is a JSON-compatible value.
 type Value = any
@@ -3563,9 +3602,9 @@ type WaitContinuation struct {
 	// The timer's attempt.
 	Attempt uint32 `cbor:"attempt"`
 	// When this hop is due, before the wait is.
-	HopAtMs *Timestamp `cbor:"hopAtMs,omitempty"`
+	HopAtMs *UnixMillis `cbor:"hopAtMs,omitempty"`
 	// When the wait is due, on an intermediate hop.
-	ResumeAtMs *Timestamp `cbor:"resumeAtMs,omitempty"`
+	ResumeAtMs *UnixMillis `cbor:"resumeAtMs,omitempty"`
 }
 
 // WaitCreatedData is the data of a wait_created event.
@@ -3618,7 +3657,7 @@ type WorkflowInvokePayload struct {
 	// The attempt a step message is queued for, when above 1.
 	StepAttempt *uint32 `cbor:"stepAttempt,omitempty"`
 	// When the step was created, on its first attempt's message.
-	StepCreatedAt *Timestamp `cbor:"stepCreatedAt,omitempty"`
+	StepCreatedAt *UnixMillis `cbor:"stepCreatedAt,omitempty"`
 	// The `step_created` event of a step message's step, which its
 	// delivery reads the input from when the message does not carry it.
 	StepCreatedEventID *EventID `cbor:"stepCreatedEventId,omitempty"`
@@ -3868,14 +3907,13 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSetAttributes":                         {"changes": "array:object:AttributeChange"},
 	"CommandSleep":                                 {"until": "time"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "features": "object:Features", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "registry": "object:Registry"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "registry": "object:Registry"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
 	"EventResult":                                  {"event": "object:Event", "events": "array:object:Event", "hook": "object:Hook", "lockHandoffs": "array:object:LockHandoff", "lockTick": "object:LockTickRef", "run": "object:Run", "step": "object:Step", "wait": "object:Wait"},
 	"EventsCreateBatchInput":                       {"events": "array:object:NewEvent"},
 	"EventsCreateInput":                            {"event": "object:NewEvent", "options": "object:EventsCreateOptions"},
-	"EventsCreateOptions":                          {"stepCreatedAt": "time"},
 	"EventsListByCorrelationIDInput":               {"pagination": "object:Pagination"},
 	"EventsListInput":                              {"pagination": "object:Pagination"},
 	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
@@ -3887,6 +3925,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:Pagination"},
+	"HostInputEffectsCompleted":                    {"completed": "array:object:EffectCompletion"},
 	"HostInputStepsCompleted":                      {"completed": "array:object:StepCompletion"},
 	"HostMessage":                                  {"now": "time"},
 	"JobCancel":                                    {"at": "time"},
@@ -3907,7 +3946,6 @@ var FieldKinds = map[string]map[string]string{
 	"LockCreatedData":                              {"retryAt": "time"},
 	"LockEntry":                                    {"wake": "object:LockWake"},
 	"LockKeyState":                                 {"entries": "array:object:LockEntry"},
-	"LockTickRef":                                  {"at": "time"},
 	"LockTickResult":                               {"lockHandoffs": "array:object:LockHandoff", "next": "object:LockTickRef"},
 	"NewEvent":                                     {"occurredAt": "time"},
 	"NextAwaitSteps":                               {"start": "array:object:StepInvocation", "until": "time"},
@@ -3963,7 +4001,6 @@ var FieldKinds = map[string]map[string]string{
 	"Run":                                          {"completedAt": "time", "createdAt": "time", "error": "bytes", "expiredAt": "time", "input": "bytes", "output": "bytes", "startHook": "object:StartHook", "startedAt": "time", "updatedAt": "time"},
 	"RunCompletedData":                             {"output": "bytes"},
 	"RunCreatedData":                               {"input": "bytes", "startHook": "object:StartHook"},
-	"RunDispatchContext":                           {"startedAt": "time"},
 	"RunExpireResult":                              {"nextAt": "time"},
 	"RunFailedData":                                {"error": "bytes"},
 	"RunInfo":                                      {"startedAt": "time"},
@@ -3990,9 +4027,8 @@ var FieldKinds = map[string]map[string]string{
 	"TokenOwner":                                   {"retentionUntil": "time"},
 	"Wait":                                         {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"WaitCompletedData":                            {"resumeAt": "time"},
-	"WaitContinuation":                             {"hopAtMs": "time", "resumeAtMs": "time"},
 	"WaitCreatedData":                              {"resumeAt": "time"},
-	"WorkflowInvokePayload":                        {"hookInput": "object:HookResumeInput", "replayDivergence": "object:ReplayDivergence", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepCreatedAt": "time", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
+	"WorkflowInvokePayload":                        {"hookInput": "object:HookResumeInput", "replayDivergence": "object:ReplayDivergence", "runContext": "object:RunDispatchContext", "runInput": "object:RunInput", "stepInput": "object:StepDispatchInput", "waitContinuation": "object:WaitContinuation"},
 	"WorkflowYieldCompleted":                       {"output": "bytes"},
 	"WorkflowYieldFailed":                          {"error": "bytes"},
 	"WorldCallEventsCreate":                        {"input": "object:EventsCreateInput"},
@@ -4167,9 +4203,9 @@ func (v *AnalyticsAttributeKey) encodeFields(e *encoder) {
 	e.text("runCount")
 	e.uint(uint64(v.RunCount))
 	e.text("firstSeenAt")
-	e.int(int64(v.FirstSeenAt))
+	e.time(int64(v.FirstSeenAt))
 	e.text("lastSeenAt")
-	e.int(int64(v.LastSeenAt))
+	e.time(int64(v.LastSeenAt))
 }
 
 func (v *AnalyticsAttributeKey) decodeCBOR(d *decoder) {
@@ -4186,9 +4222,9 @@ func (v *AnalyticsAttributeKey) decodeCBOR(d *decoder) {
 		case "runCount":
 			v.RunCount = uint64(d.uint64())
 		case "firstSeenAt":
-			v.FirstSeenAt = Timestamp(d.millis())
+			v.FirstSeenAt = Timestamp(d.time())
 		case "lastSeenAt":
-			v.LastSeenAt = Timestamp(d.millis())
+			v.LastSeenAt = Timestamp(d.time())
 		default:
 			d.skip()
 		}
@@ -4311,11 +4347,11 @@ func (v *AnalyticsAttributesListInput) encodeFields(e *encoder) {
 	}
 	if v.StartTime != nil {
 		e.text("startTime")
-		e.int(int64((*v.StartTime)))
+		e.time(int64((*v.StartTime)))
 	}
 	if v.EndTime != nil {
 		e.text("endTime")
-		e.int(int64((*v.EndTime)))
+		e.time(int64((*v.EndTime)))
 	}
 	e.text("pagination")
 	if v.Pagination == nil {
@@ -4347,7 +4383,7 @@ func (v *AnalyticsAttributesListInput) decodeCBOR(d *decoder) {
 				v.StartTime = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.StartTime = p0
 			}
 		case "endTime":
@@ -4355,7 +4391,7 @@ func (v *AnalyticsAttributesListInput) decodeCBOR(d *decoder) {
 				v.EndTime = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.EndTime = p0
 			}
 		case "pagination":
@@ -4459,9 +4495,9 @@ func (v *AnalyticsEvent) encodeFields(e *encoder) {
 		e.uint(uint64((*v.SpecVersion)))
 	}
 	e.text("runCreatedAt")
-	e.int(int64(v.RunCreatedAt))
+	e.time(int64(v.RunCreatedAt))
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	if v.Region != nil {
 		e.text("region")
 		e.text((*v.Region))
@@ -4480,11 +4516,11 @@ func (v *AnalyticsEvent) encodeFields(e *encoder) {
 	}
 	if v.ResumeAt != nil {
 		e.text("resumeAt")
-		e.int(int64((*v.ResumeAt)))
+		e.time(int64((*v.ResumeAt)))
 	}
 	if v.RetryAfter != nil {
 		e.text("retryAfter")
-		e.int(int64((*v.RetryAfter)))
+		e.time(int64((*v.RetryAfter)))
 	}
 	if v.ErrorCode != nil {
 		e.text("errorCode")
@@ -4560,9 +4596,9 @@ func (v *AnalyticsEvent) decodeCBOR(d *decoder) {
 				v.SpecVersion = p0
 			}
 		case "runCreatedAt":
-			v.RunCreatedAt = Timestamp(d.millis())
+			v.RunCreatedAt = Timestamp(d.time())
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "region":
 			if d.null() {
 				v.Region = nil
@@ -4600,7 +4636,7 @@ func (v *AnalyticsEvent) decodeCBOR(d *decoder) {
 				v.ResumeAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ResumeAt = p0
 			}
 		case "retryAfter":
@@ -4608,7 +4644,7 @@ func (v *AnalyticsEvent) decodeCBOR(d *decoder) {
 				v.RetryAfter = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetryAfter = p0
 			}
 		case "errorCode":
@@ -5010,16 +5046,16 @@ func (v *AnalyticsHook) encodeFields(e *encoder) {
 	e.text("status")
 	e.text(string(v.Status))
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	e.text("updatedAt")
-	e.int(int64(v.UpdatedAt))
+	e.time(int64(v.UpdatedAt))
 	if v.ReceivedAt != nil {
 		e.text("receivedAt")
-		e.int(int64((*v.ReceivedAt)))
+		e.time(int64((*v.ReceivedAt)))
 	}
 	if v.DisposedAt != nil {
 		e.text("disposedAt")
-		e.int(int64((*v.DisposedAt)))
+		e.time(int64((*v.DisposedAt)))
 	}
 	if v.IsWebhook != nil {
 		e.text("isWebhook")
@@ -5055,15 +5091,15 @@ func (v *AnalyticsHook) decodeCBOR(d *decoder) {
 		case "status":
 			v.Status = AnalyticsHookStatus(d.text())
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "updatedAt":
-			v.UpdatedAt = Timestamp(d.millis())
+			v.UpdatedAt = Timestamp(d.time())
 		case "receivedAt":
 			if d.null() {
 				v.ReceivedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ReceivedAt = p0
 			}
 		case "disposedAt":
@@ -5071,7 +5107,7 @@ func (v *AnalyticsHook) decodeCBOR(d *decoder) {
 				v.DisposedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.DisposedAt = p0
 			}
 		case "isWebhook":
@@ -5302,16 +5338,16 @@ func (v *AnalyticsRun) encodeFields(e *encoder) {
 		e.stringMap(v.Attributes)
 	}
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	e.text("updatedAt")
-	e.int(int64(v.UpdatedAt))
+	e.time(int64(v.UpdatedAt))
 	if v.StartedAt != nil {
 		e.text("startedAt")
-		e.int(int64((*v.StartedAt)))
+		e.time(int64((*v.StartedAt)))
 	}
 	if v.CompletedAt != nil {
 		e.text("completedAt")
-		e.int(int64((*v.CompletedAt)))
+		e.time(int64((*v.CompletedAt)))
 	}
 	if v.ErrorCode != nil {
 		e.text("errorCode")
@@ -5355,15 +5391,15 @@ func (v *AnalyticsRun) decodeCBOR(d *decoder) {
 		case "attributes":
 			v.Attributes = d.stringMap()
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "updatedAt":
-			v.UpdatedAt = Timestamp(d.millis())
+			v.UpdatedAt = Timestamp(d.time())
 		case "startedAt":
 			if d.null() {
 				v.StartedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.StartedAt = p0
 			}
 		case "completedAt":
@@ -5371,7 +5407,7 @@ func (v *AnalyticsRun) decodeCBOR(d *decoder) {
 				v.CompletedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.CompletedAt = p0
 			}
 		case "errorCode":
@@ -5580,11 +5616,11 @@ func (v *AnalyticsRunsListInput) encodeFields(e *encoder) {
 	}
 	if v.StartTime != nil {
 		e.text("startTime")
-		e.int(int64((*v.StartTime)))
+		e.time(int64((*v.StartTime)))
 	}
 	if v.EndTime != nil {
 		e.text("endTime")
-		e.int(int64((*v.EndTime)))
+		e.time(int64((*v.EndTime)))
 	}
 	if len(v.Attributes) != 0 {
 		e.text("attributes")
@@ -5628,7 +5664,7 @@ func (v *AnalyticsRunsListInput) decodeCBOR(d *decoder) {
 				v.StartTime = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.StartTime = p0
 			}
 		case "endTime":
@@ -5636,7 +5672,7 @@ func (v *AnalyticsRunsListInput) decodeCBOR(d *decoder) {
 				v.EndTime = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.EndTime = p0
 			}
 		case "attributes":
@@ -5712,20 +5748,20 @@ func (v *AnalyticsStep) encodeFields(e *encoder) {
 		e.uint(uint64((*v.Attempt)))
 	}
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	e.text("updatedAt")
-	e.int(int64(v.UpdatedAt))
+	e.time(int64(v.UpdatedAt))
 	if v.StartedAt != nil {
 		e.text("startedAt")
-		e.int(int64((*v.StartedAt)))
+		e.time(int64((*v.StartedAt)))
 	}
 	if v.CompletedAt != nil {
 		e.text("completedAt")
-		e.int(int64((*v.CompletedAt)))
+		e.time(int64((*v.CompletedAt)))
 	}
 	if v.RetryAfter != nil {
 		e.text("retryAfter")
-		e.int(int64((*v.RetryAfter)))
+		e.time(int64((*v.RetryAfter)))
 	}
 	if v.ErrorCode != nil {
 		e.text("errorCode")
@@ -5777,15 +5813,15 @@ func (v *AnalyticsStep) decodeCBOR(d *decoder) {
 				v.Attempt = p0
 			}
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "updatedAt":
-			v.UpdatedAt = Timestamp(d.millis())
+			v.UpdatedAt = Timestamp(d.time())
 		case "startedAt":
 			if d.null() {
 				v.StartedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.StartedAt = p0
 			}
 		case "completedAt":
@@ -5793,7 +5829,7 @@ func (v *AnalyticsStep) decodeCBOR(d *decoder) {
 				v.CompletedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.CompletedAt = p0
 			}
 		case "retryAfter":
@@ -5801,7 +5837,7 @@ func (v *AnalyticsStep) decodeCBOR(d *decoder) {
 				v.RetryAfter = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetryAfter = p0
 			}
 		case "errorCode":
@@ -6003,15 +6039,15 @@ func (v *AnalyticsWait) encodeFields(e *encoder) {
 	e.text(string(v.Status))
 	if v.ResumeAt != nil {
 		e.text("resumeAt")
-		e.int(int64((*v.ResumeAt)))
+		e.time(int64((*v.ResumeAt)))
 	}
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	e.text("updatedAt")
-	e.int(int64(v.UpdatedAt))
+	e.time(int64(v.UpdatedAt))
 	if v.CompletedAt != nil {
 		e.text("completedAt")
-		e.int(int64((*v.CompletedAt)))
+		e.time(int64((*v.CompletedAt)))
 	}
 	if v.WorkflowCoreVersion != nil {
 		e.text("workflowCoreVersion")
@@ -6043,19 +6079,19 @@ func (v *AnalyticsWait) decodeCBOR(d *decoder) {
 				v.ResumeAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ResumeAt = p0
 			}
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "updatedAt":
-			v.UpdatedAt = Timestamp(d.millis())
+			v.UpdatedAt = Timestamp(d.time())
 		case "completedAt":
 			if d.null() {
 				v.CompletedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.CompletedAt = p0
 			}
 		case "workflowCoreVersion":
@@ -8356,7 +8392,7 @@ func (v *CommandSleep) fieldCount() int {
 
 func (v *CommandSleep) encodeFields(e *encoder) {
 	e.text("until")
-	e.int(int64(v.Until))
+	e.time(int64(v.Until))
 }
 
 func (v *CommandSleep) decodeCBOR(d *decoder) {
@@ -8369,7 +8405,7 @@ func (v *CommandSleep) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "until":
-			v.Until = Timestamp(d.millis())
+			v.Until = Timestamp(d.time())
 		default:
 			d.skip()
 		}
@@ -8420,7 +8456,7 @@ func (v *CommandCreateHook) encodeFields(e *encoder) {
 	e.bool(bool(v.System))
 	if v.TokenRetentionUntil != nil {
 		e.text("tokenRetentionUntil")
-		e.int(int64((*v.TokenRetentionUntil)))
+		e.time(int64((*v.TokenRetentionUntil)))
 	}
 }
 
@@ -8454,7 +8490,7 @@ func (v *CommandCreateHook) decodeCBOR(d *decoder) {
 				v.TokenRetentionUntil = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.TokenRetentionUntil = p0
 			}
 		default:
@@ -8612,7 +8648,7 @@ func (v *CommandRateLimit) encodeFields(e *encoder) {
 	e.text("periodMs")
 	e.uint(uint64(v.PeriodMs))
 	e.text("expiresAt")
-	e.int(int64(v.ExpiresAt))
+	e.time(int64(v.ExpiresAt))
 	if v.Burst != nil {
 		e.text("burst")
 		e.uint(uint64((*v.Burst)))
@@ -8637,7 +8673,7 @@ func (v *CommandRateLimit) decodeCBOR(d *decoder) {
 		case "periodMs":
 			v.PeriodMs = uint64(d.uint64())
 		case "expiresAt":
-			v.ExpiresAt = Timestamp(d.millis())
+			v.ExpiresAt = Timestamp(d.time())
 		case "burst":
 			if d.null() {
 				v.Burst = nil
@@ -9735,6 +9771,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.Environment != "" {
 		n++
 	}
+	if v.MaxQueueDelayMs != nil {
+		n++
+	}
 	return n
 }
 
@@ -9746,7 +9785,7 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	e.text("meta")
 	v.Meta.encodeCBOR(e)
 	e.text("now")
-	e.int(int64(v.Now))
+	e.time(int64(v.Now))
 	e.text("entropy")
 	e.bytes(v.Entropy)
 	e.text("deploymentId")
@@ -9761,11 +9800,14 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	} else {
 		v.Capabilities.encodeCBOR(e)
 	}
-	e.text("features")
-	if v.Features == nil {
-		(&Features{}).encodeCBOR(e)
-	} else {
-		v.Features.encodeCBOR(e)
+	e.text("methods")
+	e.arrayHeader(len(v.Methods))
+	for _, item := range v.Methods {
+		e.text(item)
+	}
+	if v.MaxQueueDelayMs != nil {
+		e.text("maxQueueDelayMs")
+		e.int(int64((*v.MaxQueueDelayMs)))
 	}
 	e.text("registry")
 	v.Registry.encodeCBOR(e)
@@ -9793,7 +9835,7 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 		case "meta":
 			v.Meta.decodeCBOR(d)
 		case "now":
-			v.Now = Timestamp(d.millis())
+			v.Now = Timestamp(d.time())
 		case "entropy":
 			v.Entropy = d.bytes()
 		case "deploymentId":
@@ -9808,13 +9850,25 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Capabilities = p0
 			}
-		case "features":
-			if d.null() {
-				v.Features = nil
+		case "methods":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]string, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 string
+					value0 = d.text()
+					list0 = append(list0, value0)
+				}
+				v.Methods = list0
 			} else {
-				p0 := new(Features)
-				p0.decodeCBOR(d)
-				v.Features = p0
+				v.Methods = nil
+			}
+		case "maxQueueDelayMs":
+			if d.null() {
+				v.MaxQueueDelayMs = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.MaxQueueDelayMs = p0
 			}
 		case "registry":
 			v.Registry.decodeCBOR(d)
@@ -9876,6 +9930,46 @@ func (v *Effect) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *EffectCompletion) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *EffectCompletion) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *EffectCompletion) encodeFields(e *encoder) {
+	e.text("id")
+	e.uint(uint64(v.ID))
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *EffectCompletion) decodeCBOR(d *decoder) {
+	*v = EffectCompletion{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "id":
+			v.ID = EffectID(d.uint32())
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("EffectCompletion", key)
+			return
+		}
+	}
+}
+
 func (v *Event) encodeCBOR(e *encoder) {
 	e.indefiniteMap()
 	v.encodeFields(e)
@@ -9918,10 +10012,10 @@ func (v *Event) encodeFields(e *encoder) {
 		e.text(v.CorrelationID)
 	}
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	if v.OccurredAt != nil {
 		e.text("occurredAt")
-		e.int(int64((*v.OccurredAt)))
+		e.time(int64((*v.OccurredAt)))
 	}
 	if v.ResumeID != nil {
 		e.text("resumeId")
@@ -9955,13 +10049,13 @@ func (v *Event) decodeCBOR(d *decoder) {
 		case "correlationId":
 			v.CorrelationID = d.text()
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "occurredAt":
 			if d.null() {
 				v.OccurredAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.OccurredAt = p0
 			}
 		case "resumeId":
@@ -10217,7 +10311,10 @@ func (v *EventResult) encodeCBOR(e *encoder) {
 }
 
 func (v *EventResult) fieldCount() int {
-	n := 1
+	n := 0
+	if v.Event != nil {
+		n++
+	}
 	if len(v.Events) != 0 {
 		n++
 	}
@@ -10255,8 +10352,14 @@ func (v *EventResult) fieldCount() int {
 }
 
 func (v *EventResult) encodeFields(e *encoder) {
-	e.text("event")
-	v.Event.encodeCBOR(e)
+	if v.Event != nil {
+		e.text("event")
+		if v.Event == nil {
+			e.null()
+		} else {
+			v.Event.encodeCBOR(e)
+		}
+	}
 	if len(v.Events) != 0 {
 		e.text("events")
 		e.arrayHeader(len(v.Events))
@@ -10339,7 +10442,13 @@ func (v *EventResult) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "event":
-			v.Event.decodeCBOR(d)
+			if d.null() {
+				v.Event = nil
+			} else {
+				p0 := new(Event)
+				p0.decodeCBOR(d)
+				v.Event = p0
+			}
 		case "events":
 			if n0, ok := d.arrayHeader(); ok {
 				list0 := make([]Event, 0, capacity(n0))
@@ -10688,8 +10797,8 @@ func (v *EventsCreateOptions) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.StepCreatedAt = nil
 			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
 				v.StepCreatedAt = p0
 			}
 		default:
@@ -11213,7 +11322,7 @@ func (v *Hook) encodeFields(e *encoder) {
 	e.bool(bool(v.IsSystem))
 	if v.TokenRetentionUntil != nil {
 		e.text("tokenRetentionUntil")
-		e.int(int64((*v.TokenRetentionUntil)))
+		e.time(int64((*v.TokenRetentionUntil)))
 	}
 	if v.ClaimedFrom != nil {
 		e.text("claimedFrom")
@@ -11226,7 +11335,7 @@ func (v *Hook) encodeFields(e *encoder) {
 	e.text("specVersion")
 	e.uint(uint64(v.SpecVersion))
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 }
 
 func (v *Hook) decodeCBOR(d *decoder) {
@@ -11257,7 +11366,7 @@ func (v *Hook) decodeCBOR(d *decoder) {
 				v.TokenRetentionUntil = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.TokenRetentionUntil = p0
 			}
 		case "claimedFrom":
@@ -11271,7 +11380,7 @@ func (v *Hook) decodeCBOR(d *decoder) {
 		case "specVersion":
 			v.SpecVersion = uint32(d.uint32())
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		default:
 			d.skip()
 		}
@@ -11366,7 +11475,7 @@ func (v *HookCreatedData) encodeFields(e *encoder) {
 	}
 	if v.TokenRetentionUntil != nil {
 		e.text("tokenRetentionUntil")
-		e.int(int64((*v.TokenRetentionUntil)))
+		e.time(int64((*v.TokenRetentionUntil)))
 	}
 	if v.Force {
 		e.text("force")
@@ -11404,7 +11513,7 @@ func (v *HookCreatedData) decodeCBOR(d *decoder) {
 				v.TokenRetentionUntil = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.TokenRetentionUntil = p0
 			}
 		case "force":
@@ -12070,11 +12179,11 @@ func (v *HooksListInput) decodeCBOR(d *decoder) {
 
 func (u *HostInput) encodeCBOR(e *encoder) {
 	switch {
-	case u.EffectCompleted != nil:
-		e.mapHeader(1 + u.EffectCompleted.fieldCount())
+	case u.EffectsCompleted != nil:
+		e.mapHeader(1 + u.EffectsCompleted.fieldCount())
 		e.text("type")
-		e.text("effectCompleted")
-		u.EffectCompleted.encodeFields(e)
+		e.text("effectsCompleted")
+		u.EffectsCompleted.encodeFields(e)
 	case u.Yield != nil:
 		e.mapHeader(1 + u.Yield.fieldCount())
 		e.text("type")
@@ -12098,9 +12207,9 @@ func (u *HostInput) encodeCBOR(e *encoder) {
 func (u *HostInput) decodeCBOR(d *decoder) {
 	*u = HostInput{}
 	switch tag := d.tag("type"); tag {
-	case "effectCompleted":
-		u.EffectCompleted = new(HostInputEffectCompleted)
-		u.EffectCompleted.decodeCBOR(d)
+	case "effectsCompleted":
+		u.EffectsCompleted = new(HostInputEffectsCompleted)
+		u.EffectsCompleted.decodeCBOR(d)
 	case "yield":
 		u.Yield = new(HostInputYield)
 		u.Yield.decodeCBOR(d)
@@ -12117,25 +12226,26 @@ func (u *HostInput) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *HostInputEffectCompleted) encodeCBOR(e *encoder) {
+func (v *HostInputEffectsCompleted) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
 }
 
-func (v *HostInputEffectCompleted) fieldCount() int {
-	n := 2
+func (v *HostInputEffectsCompleted) fieldCount() int {
+	n := 1
 	return n
 }
 
-func (v *HostInputEffectCompleted) encodeFields(e *encoder) {
-	e.text("id")
-	e.uint(uint64(v.ID))
-	e.text("result")
-	v.Result.encodeCBOR(e)
+func (v *HostInputEffectsCompleted) encodeFields(e *encoder) {
+	e.text("completed")
+	e.arrayHeader(len(v.Completed))
+	for i0 := range v.Completed {
+		v.Completed[i0].encodeCBOR(e)
+	}
 }
 
-func (v *HostInputEffectCompleted) decodeCBOR(d *decoder) {
-	*v = HostInputEffectCompleted{}
+func (v *HostInputEffectsCompleted) decodeCBOR(d *decoder) {
+	*v = HostInputEffectsCompleted{}
 	n, ok := d.mapHeader()
 	if !ok {
 		return
@@ -12143,15 +12253,22 @@ func (v *HostInputEffectCompleted) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
-		case "id":
-			v.ID = EffectID(d.uint32())
-		case "result":
-			v.Result.decodeCBOR(d)
+		case "completed":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]EffectCompletion, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, EffectCompletion{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Completed = list0
+			} else {
+				v.Completed = nil
+			}
 		default:
 			d.skip()
 		}
 		if d.err != nil {
-			d.err = d.fieldError("HostInputEffectCompleted", key)
+			d.err = d.fieldError("HostInputEffectsCompleted", key)
 			return
 		}
 	}
@@ -12294,7 +12411,7 @@ func (v *HostMessage) fieldCount() int {
 
 func (v *HostMessage) encodeFields(e *encoder) {
 	e.text("now")
-	e.int(int64(v.Now))
+	e.time(int64(v.Now))
 	e.text("input")
 	v.Input.encodeCBOR(e)
 }
@@ -12309,7 +12426,7 @@ func (v *HostMessage) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "now":
-			v.Now = Timestamp(d.millis())
+			v.Now = Timestamp(d.time())
 		case "input":
 			v.Input.decodeCBOR(d)
 		default:
@@ -12463,7 +12580,7 @@ func (v *JobStartWorkflow) fieldCount() int {
 
 func (v *JobStartWorkflow) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("input")
 	e.bytes(v.Input)
 	e.text("run")
@@ -12480,7 +12597,7 @@ func (v *JobStartWorkflow) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "input":
 			v.Input = d.bytes()
 		case "run":
@@ -12507,7 +12624,7 @@ func (v *JobResolveStep) fieldCount() int {
 
 func (v *JobResolveStep) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("stepId")
 	e.text(string(v.StepID))
 	e.text("result")
@@ -12524,7 +12641,7 @@ func (v *JobResolveStep) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "stepId":
 			v.StepID = StepID(d.text())
 		case "result":
@@ -12551,7 +12668,7 @@ func (v *JobFireWait) fieldCount() int {
 
 func (v *JobFireWait) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("waitId")
 	e.text(string(v.WaitID))
 }
@@ -12566,7 +12683,7 @@ func (v *JobFireWait) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "waitId":
 			v.WaitID = WaitID(d.text())
 		default:
@@ -12591,7 +12708,7 @@ func (v *JobHookCreated) fieldCount() int {
 
 func (v *JobHookCreated) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("hookId")
 	e.text(string(v.HookID))
 }
@@ -12606,7 +12723,7 @@ func (v *JobHookCreated) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "hookId":
 			v.HookID = HookID(d.text())
 		default:
@@ -12631,7 +12748,7 @@ func (v *JobHookReceived) fieldCount() int {
 
 func (v *JobHookReceived) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("hookId")
 	e.text(string(v.HookID))
 	e.text("payload")
@@ -12648,7 +12765,7 @@ func (v *JobHookReceived) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "hookId":
 			v.HookID = HookID(d.text())
 		case "payload":
@@ -12675,7 +12792,7 @@ func (v *JobHookConflict) fieldCount() int {
 
 func (v *JobHookConflict) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("hookId")
 	e.text(string(v.HookID))
 	e.text("conflictingRunId")
@@ -12692,7 +12809,7 @@ func (v *JobHookConflict) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "hookId":
 			v.HookID = HookID(d.text())
 		case "conflictingRunId":
@@ -12719,7 +12836,7 @@ func (v *JobHookClaimed) fieldCount() int {
 
 func (v *JobHookClaimed) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("hookId")
 	e.text(string(v.HookID))
 	e.text("claimedBy")
@@ -12736,7 +12853,7 @@ func (v *JobHookClaimed) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "hookId":
 			v.HookID = HookID(d.text())
 		case "claimedBy":
@@ -12799,7 +12916,7 @@ func (v *JobRateAcquired) fieldCount() int {
 
 func (v *JobRateAcquired) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("rateId")
 	e.text(v.RateID)
 }
@@ -12814,7 +12931,7 @@ func (v *JobRateAcquired) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "rateId":
 			v.RateID = d.text()
 		default:
@@ -12842,12 +12959,12 @@ func (v *JobRateFailed) fieldCount() int {
 
 func (v *JobRateFailed) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("rateId")
 	e.text(v.RateID)
 	if v.AcquireAt != nil {
 		e.text("acquireAt")
-		e.int(int64((*v.AcquireAt)))
+		e.time(int64((*v.AcquireAt)))
 	}
 }
 
@@ -12861,7 +12978,7 @@ func (v *JobRateFailed) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "rateId":
 			v.RateID = d.text()
 		case "acquireAt":
@@ -12869,7 +12986,7 @@ func (v *JobRateFailed) decodeCBOR(d *decoder) {
 				v.AcquireAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.AcquireAt = p0
 			}
 		default:
@@ -12894,13 +13011,13 @@ func (v *JobLockAcquired) fieldCount() int {
 
 func (v *JobLockAcquired) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("lockId")
 	e.text(v.LockID)
 	e.text("fencingToken")
 	e.uint(uint64(v.FencingToken))
 	e.text("leaseExpiresAt")
-	e.int(int64(v.LeaseExpiresAt))
+	e.time(int64(v.LeaseExpiresAt))
 }
 
 func (v *JobLockAcquired) decodeCBOR(d *decoder) {
@@ -12913,13 +13030,13 @@ func (v *JobLockAcquired) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "lockId":
 			v.LockID = d.text()
 		case "fencingToken":
 			v.FencingToken = uint64(d.uint64())
 		case "leaseExpiresAt":
-			v.LeaseExpiresAt = Timestamp(d.millis())
+			v.LeaseExpiresAt = Timestamp(d.time())
 		default:
 			d.skip()
 		}
@@ -12945,7 +13062,7 @@ func (v *JobLockFailed) fieldCount() int {
 
 func (v *JobLockFailed) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("lockId")
 	e.text(v.LockID)
 	e.text("reason")
@@ -12966,7 +13083,7 @@ func (v *JobLockFailed) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "lockId":
 			v.LockID = d.text()
 		case "reason":
@@ -13001,7 +13118,7 @@ func (v *JobLockReleased) fieldCount() int {
 
 func (v *JobLockReleased) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	e.text("lockId")
 	e.text(v.LockID)
 	e.text("released")
@@ -13020,7 +13137,7 @@ func (v *JobLockReleased) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "lockId":
 			v.LockID = d.text()
 		case "released":
@@ -13052,7 +13169,7 @@ func (v *JobCancel) fieldCount() int {
 
 func (v *JobCancel) encodeFields(e *encoder) {
 	e.text("at")
-	e.int(int64(v.At))
+	e.time(int64(v.At))
 	if v.Reason != "" {
 		e.text("reason")
 		e.text(v.Reason)
@@ -13069,7 +13186,7 @@ func (v *JobCancel) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = Timestamp(d.time())
 		case "reason":
 			v.Reason = d.text()
 		default:
@@ -13116,6 +13233,12 @@ func (v *Limits) fieldCount() int {
 	if v.RateWait != nil {
 		n++
 	}
+	if v.WaitContinuationMaxDelay != nil {
+		n++
+	}
+	if v.NearElapsedWaitThreshold != nil {
+		n++
+	}
 	return n
 }
 
@@ -13155,6 +13278,14 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.RateWait != nil {
 		e.text("rateWait")
 		e.int(int64((*v.RateWait)))
+	}
+	if v.WaitContinuationMaxDelay != nil {
+		e.text("waitContinuationMaxDelay")
+		e.int(int64((*v.WaitContinuationMaxDelay)))
+	}
+	if v.NearElapsedWaitThreshold != nil {
+		e.text("nearElapsedWaitThreshold")
+		e.int(int64((*v.NearElapsedWaitThreshold)))
 	}
 }
 
@@ -13239,6 +13370,22 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				(*p0) = Millis(d.millis())
 				v.RateWait = p0
 			}
+		case "waitContinuationMaxDelay":
+			if d.null() {
+				v.WaitContinuationMaxDelay = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.WaitContinuationMaxDelay = p0
+			}
+		case "nearElapsedWaitThreshold":
+			if d.null() {
+				v.NearElapsedWaitThreshold = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.NearElapsedWaitThreshold = p0
+			}
 		default:
 			d.skip()
 		}
@@ -13302,11 +13449,11 @@ func (v *LockAcquiredData) encodeFields(e *encoder) {
 	}
 	if v.HeldAt != nil {
 		e.text("heldAt")
-		e.int(int64((*v.HeldAt)))
+		e.time(int64((*v.HeldAt)))
 	}
 	if v.LeaseExpiresAt != nil {
 		e.text("leaseExpiresAt")
-		e.int(int64((*v.LeaseExpiresAt)))
+		e.time(int64((*v.LeaseExpiresAt)))
 	}
 	if v.CreatedSlot != nil {
 		e.text("createdSlot")
@@ -13364,7 +13511,7 @@ func (v *LockAcquiredData) decodeCBOR(d *decoder) {
 				v.HeldAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.HeldAt = p0
 			}
 		case "leaseExpiresAt":
@@ -13372,7 +13519,7 @@ func (v *LockAcquiredData) decodeCBOR(d *decoder) {
 				v.LeaseExpiresAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.LeaseExpiresAt = p0
 			}
 		case "createdSlot":
@@ -13556,7 +13703,7 @@ func (v *LockCreatedData) encodeFields(e *encoder) {
 	e.uint(uint64(v.LeaseTtlMs))
 	if v.RetryAt != nil {
 		e.text("retryAt")
-		e.int(int64((*v.RetryAt)))
+		e.time(int64((*v.RetryAt)))
 	}
 	if v.CreatorMessageID != "" {
 		e.text("creatorMessageId")
@@ -13592,7 +13739,7 @@ func (v *LockCreatedData) decodeCBOR(d *decoder) {
 				v.RetryAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetryAt = p0
 			}
 		case "creatorMessageId":
@@ -14247,7 +14394,7 @@ func (v *LockTickRef) decodeCBOR(d *decoder) {
 		case "id":
 			v.ID = d.text()
 		case "at":
-			v.At = Timestamp(d.millis())
+			v.At = UnixMillis(d.millis())
 		default:
 			d.skip()
 		}
@@ -14428,7 +14575,7 @@ func (v *NewEvent) encodeFields(e *encoder) {
 	}
 	if v.OccurredAt != nil {
 		e.text("occurredAt")
-		e.int(int64((*v.OccurredAt)))
+		e.time(int64((*v.OccurredAt)))
 	}
 	if v.ConsumedThrough != nil {
 		e.text("consumedThrough")
@@ -14458,7 +14605,7 @@ func (v *NewEvent) decodeCBOR(d *decoder) {
 				v.OccurredAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.OccurredAt = p0
 			}
 		case "consumedThrough":
@@ -14607,7 +14754,7 @@ func (v *NextAwaitSteps) encodeFields(e *encoder) {
 	}
 	if v.Until != nil {
 		e.text("until")
-		e.int(int64((*v.Until)))
+		e.time(int64((*v.Until)))
 	}
 }
 
@@ -14636,7 +14783,7 @@ func (v *NextAwaitSteps) decodeCBOR(d *decoder) {
 				v.Until = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.Until = p0
 			}
 		default:
@@ -14661,7 +14808,7 @@ func (v *NextWait) fieldCount() int {
 
 func (v *NextWait) encodeFields(e *encoder) {
 	e.text("until")
-	e.int(int64(v.Until))
+	e.time(int64(v.Until))
 }
 
 func (v *NextWait) decodeCBOR(d *decoder) {
@@ -14674,7 +14821,7 @@ func (v *NextWait) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "until":
-			v.Until = Timestamp(d.millis())
+			v.Until = Timestamp(d.time())
 		default:
 			d.skip()
 		}
@@ -14771,9 +14918,9 @@ func (v *PageInfo) encodeFields(e *encoder) {
 	e.text("maxLookbackDays")
 	e.float(float64(v.MaxLookbackDays))
 	e.text("currentWindowStart")
-	e.int(int64(v.CurrentWindowStart))
+	e.time(int64(v.CurrentWindowStart))
 	e.text("maxWindowStart")
-	e.int(int64(v.MaxWindowStart))
+	e.time(int64(v.MaxWindowStart))
 	e.text("upgradeAvailable")
 	e.bool(bool(v.UpgradeAvailable))
 }
@@ -14792,9 +14939,9 @@ func (v *PageInfo) decodeCBOR(d *decoder) {
 		case "maxLookbackDays":
 			v.MaxLookbackDays = float64(d.float())
 		case "currentWindowStart":
-			v.CurrentWindowStart = Timestamp(d.millis())
+			v.CurrentWindowStart = Timestamp(d.time())
 		case "maxWindowStart":
-			v.MaxWindowStart = Timestamp(d.millis())
+			v.MaxWindowStart = Timestamp(d.time())
 		case "upgradeAvailable":
 			v.UpgradeAvailable = d.boolean()
 		default:
@@ -15126,7 +15273,7 @@ func (v *QueueMeta) encodeFields(e *encoder) {
 	}
 	if v.CreatedAt != nil {
 		e.text("createdAt")
-		e.int(int64((*v.CreatedAt)))
+		e.time(int64((*v.CreatedAt)))
 	}
 	if v.DeploymentID != "" {
 		e.text("deploymentId")
@@ -15156,7 +15303,7 @@ func (v *QueueMeta) decodeCBOR(d *decoder) {
 				v.CreatedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.CreatedAt = p0
 			}
 		case "deploymentId":
@@ -15353,7 +15500,7 @@ func (v *RateAcquiredData) encodeFields(e *encoder) {
 	}
 	if v.ExpiresAt != nil {
 		e.text("expiresAt")
-		e.int(int64((*v.ExpiresAt)))
+		e.time(int64((*v.ExpiresAt)))
 	}
 	if v.Burst != nil {
 		e.text("burst")
@@ -15361,7 +15508,7 @@ func (v *RateAcquiredData) encodeFields(e *encoder) {
 	}
 	if v.AcquireAt != nil {
 		e.text("acquireAt")
-		e.int(int64((*v.AcquireAt)))
+		e.time(int64((*v.AcquireAt)))
 	}
 	if v.CreatedSlot != nil {
 		e.text("createdSlot")
@@ -15407,7 +15554,7 @@ func (v *RateAcquiredData) decodeCBOR(d *decoder) {
 				v.ExpiresAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ExpiresAt = p0
 			}
 		case "burst":
@@ -15423,7 +15570,7 @@ func (v *RateAcquiredData) decodeCBOR(d *decoder) {
 				v.AcquireAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.AcquireAt = p0
 			}
 		case "createdSlot":
@@ -15477,14 +15624,14 @@ func (v *RateCreatedData) encodeFields(e *encoder) {
 	e.text("periodMs")
 	e.uint(uint64(v.PeriodMs))
 	e.text("expiresAt")
-	e.int(int64(v.ExpiresAt))
+	e.time(int64(v.ExpiresAt))
 	if v.Burst != nil {
 		e.text("burst")
 		e.uint(uint64((*v.Burst)))
 	}
 	if v.AcquireAt != nil {
 		e.text("acquireAt")
-		e.int(int64((*v.AcquireAt)))
+		e.time(int64((*v.AcquireAt)))
 	}
 	if v.CreatorMessageID != "" {
 		e.text("creatorMessageId")
@@ -15516,7 +15663,7 @@ func (v *RateCreatedData) decodeCBOR(d *decoder) {
 		case "periodMs":
 			v.PeriodMs = uint64(d.uint64())
 		case "expiresAt":
-			v.ExpiresAt = Timestamp(d.millis())
+			v.ExpiresAt = Timestamp(d.time())
 		case "burst":
 			if d.null() {
 				v.Burst = nil
@@ -15530,7 +15677,7 @@ func (v *RateCreatedData) decodeCBOR(d *decoder) {
 				v.AcquireAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.AcquireAt = p0
 			}
 		case "creatorMessageId":
@@ -15586,7 +15733,7 @@ func (v *RateFailedData) encodeFields(e *encoder) {
 	e.uint(uint64(v.PeriodMs))
 	if v.ExpiresAt != nil {
 		e.text("expiresAt")
-		e.int(int64((*v.ExpiresAt)))
+		e.time(int64((*v.ExpiresAt)))
 	}
 	if v.Burst != nil {
 		e.text("burst")
@@ -15596,7 +15743,7 @@ func (v *RateFailedData) encodeFields(e *encoder) {
 	e.text(v.Reason)
 	if v.AcquireAt != nil {
 		e.text("acquireAt")
-		e.int(int64((*v.AcquireAt)))
+		e.time(int64((*v.AcquireAt)))
 	}
 	if v.LateWakes != nil {
 		e.text("lateWakes")
@@ -15624,7 +15771,7 @@ func (v *RateFailedData) decodeCBOR(d *decoder) {
 				v.ExpiresAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ExpiresAt = p0
 			}
 		case "burst":
@@ -15642,7 +15789,7 @@ func (v *RateFailedData) decodeCBOR(d *decoder) {
 				v.AcquireAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.AcquireAt = p0
 			}
 		case "lateWakes":
@@ -16539,7 +16686,7 @@ func (v *RulesDecision) encodeFields(e *encoder) {
 	}
 	if v.ExpireAt != nil {
 		e.text("expireAt")
-		e.int(int64((*v.ExpireAt)))
+		e.time(int64((*v.ExpireAt)))
 	}
 }
 
@@ -16614,7 +16761,7 @@ func (v *RulesDecision) decodeCBOR(d *decoder) {
 				v.ExpireAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ExpireAt = p0
 			}
 		default:
@@ -18662,7 +18809,7 @@ func (v *RulesStart) encodeFields(e *encoder) {
 	e.text("call")
 	v.Call.encodeCBOR(e)
 	e.text("now")
-	e.int(int64(v.Now))
+	e.time(int64(v.Now))
 	e.text("limits")
 	v.Limits.encodeCBOR(e)
 	if v.Tag != nil {
@@ -18683,7 +18830,7 @@ func (v *RulesStart) decodeCBOR(d *decoder) {
 		case "call":
 			v.Call.decodeCBOR(d)
 		case "now":
-			v.Now = Timestamp(d.millis())
+			v.Now = Timestamp(d.time())
 		case "limits":
 			v.Limits.decodeCBOR(d)
 		case "tag":
@@ -19618,16 +19765,16 @@ func (v *Run) encodeFields(e *encoder) {
 	e.text("specVersion")
 	e.uint(uint64(v.SpecVersion))
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	e.text("updatedAt")
-	e.int(int64(v.UpdatedAt))
+	e.time(int64(v.UpdatedAt))
 	if v.StartedAt != nil {
 		e.text("startedAt")
-		e.int(int64((*v.StartedAt)))
+		e.time(int64((*v.StartedAt)))
 	}
 	if v.CompletedAt != nil {
 		e.text("completedAt")
-		e.int(int64((*v.CompletedAt)))
+		e.time(int64((*v.CompletedAt)))
 	}
 	if len(v.ExecutionContext) != 0 {
 		e.text("executionContext")
@@ -19635,7 +19782,7 @@ func (v *Run) encodeFields(e *encoder) {
 	}
 	if v.ExpiredAt != nil {
 		e.text("expiredAt")
-		e.int(int64((*v.ExpiredAt)))
+		e.time(int64((*v.ExpiredAt)))
 	}
 	if v.StartHook != nil {
 		e.text("startHook")
@@ -19679,15 +19826,15 @@ func (v *Run) decodeCBOR(d *decoder) {
 		case "specVersion":
 			v.SpecVersion = uint32(d.uint32())
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "updatedAt":
-			v.UpdatedAt = Timestamp(d.millis())
+			v.UpdatedAt = Timestamp(d.time())
 		case "startedAt":
 			if d.null() {
 				v.StartedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.StartedAt = p0
 			}
 		case "completedAt":
@@ -19695,7 +19842,7 @@ func (v *Run) decodeCBOR(d *decoder) {
 				v.CompletedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.CompletedAt = p0
 			}
 		case "executionContext":
@@ -19705,7 +19852,7 @@ func (v *Run) decodeCBOR(d *decoder) {
 				v.ExpiredAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ExpiredAt = p0
 			}
 		case "startHook":
@@ -19959,8 +20106,8 @@ func (v *RunDispatchContext) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.StartedAt = nil
 			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
 				v.StartedAt = p0
 			}
 		case "rootRunId":
@@ -20012,7 +20159,7 @@ func (v *RunExpireResult) encodeFields(e *encoder) {
 	}
 	if v.NextAt != nil {
 		e.text("nextAt")
-		e.int(int64((*v.NextAt)))
+		e.time(int64((*v.NextAt)))
 	}
 }
 
@@ -20036,7 +20183,7 @@ func (v *RunExpireResult) decodeCBOR(d *decoder) {
 				v.NextAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.NextAt = p0
 			}
 		default:
@@ -20121,7 +20268,7 @@ func (v *RunInfo) encodeFields(e *encoder) {
 	e.text("deploymentId")
 	e.text(v.DeploymentID)
 	e.text("startedAt")
-	e.int(int64(v.StartedAt))
+	e.time(int64(v.StartedAt))
 	e.text("rootRunId")
 	e.text(string(v.RootRunID))
 }
@@ -20142,7 +20289,7 @@ func (v *RunInfo) decodeCBOR(d *decoder) {
 		case "deploymentId":
 			v.DeploymentID = d.text()
 		case "startedAt":
-			v.StartedAt = Timestamp(d.millis())
+			v.StartedAt = Timestamp(d.time())
 		case "rootRunId":
 			v.RootRunID = RunID(d.text())
 		default:
@@ -20932,7 +21079,7 @@ func (v *StartHook) encodeFields(e *encoder) {
 	}
 	if v.TokenRetentionUntil != nil {
 		e.text("tokenRetentionUntil")
-		e.int(int64((*v.TokenRetentionUntil)))
+		e.time(int64((*v.TokenRetentionUntil)))
 	}
 	if len(v.Metadata) != 0 {
 		e.text("metadata")
@@ -20968,7 +21115,7 @@ func (v *StartHook) decodeCBOR(d *decoder) {
 				v.TokenRetentionUntil = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.TokenRetentionUntil = p0
 			}
 		case "metadata":
@@ -21089,20 +21236,20 @@ func (v *Step) encodeFields(e *encoder) {
 	e.text("specVersion")
 	e.uint(uint64(v.SpecVersion))
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	e.text("updatedAt")
-	e.int(int64(v.UpdatedAt))
+	e.time(int64(v.UpdatedAt))
 	if v.StartedAt != nil {
 		e.text("startedAt")
-		e.int(int64((*v.StartedAt)))
+		e.time(int64((*v.StartedAt)))
 	}
 	if v.CompletedAt != nil {
 		e.text("completedAt")
-		e.int(int64((*v.CompletedAt)))
+		e.time(int64((*v.CompletedAt)))
 	}
 	if v.RetryAfter != nil {
 		e.text("retryAfter")
-		e.int(int64((*v.RetryAfter)))
+		e.time(int64((*v.RetryAfter)))
 	}
 }
 
@@ -21134,15 +21281,15 @@ func (v *Step) decodeCBOR(d *decoder) {
 		case "specVersion":
 			v.SpecVersion = uint32(d.uint32())
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "updatedAt":
-			v.UpdatedAt = Timestamp(d.millis())
+			v.UpdatedAt = Timestamp(d.time())
 		case "startedAt":
 			if d.null() {
 				v.StartedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.StartedAt = p0
 			}
 		case "completedAt":
@@ -21150,7 +21297,7 @@ func (v *Step) decodeCBOR(d *decoder) {
 				v.CompletedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.CompletedAt = p0
 			}
 		case "retryAfter":
@@ -21158,7 +21305,7 @@ func (v *Step) decodeCBOR(d *decoder) {
 				v.RetryAfter = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetryAfter = p0
 			}
 		default:
@@ -21378,7 +21525,7 @@ func (v *StepInvocation) encodeFields(e *encoder) {
 	e.text("maxAttempts")
 	e.uint(uint64(v.MaxAttempts))
 	e.text("startedAt")
-	e.int(int64(v.StartedAt))
+	e.time(int64(v.StartedAt))
 	e.text("inline")
 	e.bool(bool(v.Inline))
 }
@@ -21405,7 +21552,7 @@ func (v *StepInvocation) decodeCBOR(d *decoder) {
 		case "maxAttempts":
 			v.MaxAttempts = uint32(d.uint32())
 		case "startedAt":
-			v.StartedAt = Timestamp(d.millis())
+			v.StartedAt = Timestamp(d.time())
 		case "inline":
 			v.Inline = d.boolean()
 		default:
@@ -21595,7 +21742,7 @@ func (v *StepOutcomeFailed) encodeFields(e *encoder) {
 	e.bool(bool(v.Fatal))
 	if v.RetryAfter != nil {
 		e.text("retryAfter")
-		e.int(int64((*v.RetryAfter)))
+		e.time(int64((*v.RetryAfter)))
 	}
 }
 
@@ -21619,7 +21766,7 @@ func (v *StepOutcomeFailed) decodeCBOR(d *decoder) {
 				v.RetryAfter = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetryAfter = p0
 			}
 		default:
@@ -21716,7 +21863,7 @@ func (v *StepResultData) encodeFields(e *encoder) {
 	}
 	if v.RetryAfter != nil {
 		e.text("retryAfter")
-		e.int(int64((*v.RetryAfter)))
+		e.time(int64((*v.RetryAfter)))
 	}
 	if v.CreatorMessageID != "" {
 		e.text("creatorMessageId")
@@ -21779,7 +21926,7 @@ func (v *StepResultData) decodeCBOR(d *decoder) {
 				v.RetryAfter = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetryAfter = p0
 			}
 		case "creatorMessageId":
@@ -22411,7 +22558,7 @@ func (v *TokenOwner) encodeFields(e *encoder) {
 	e.text(string(v.RunID))
 	if v.RetentionUntil != nil {
 		e.text("retentionUntil")
-		e.int(int64((*v.RetentionUntil)))
+		e.time(int64((*v.RetentionUntil)))
 	}
 }
 
@@ -22433,7 +22580,7 @@ func (v *TokenOwner) decodeCBOR(d *decoder) {
 				v.RetentionUntil = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetentionUntil = p0
 			}
 		default:
@@ -22471,16 +22618,16 @@ func (v *Wait) encodeFields(e *encoder) {
 	e.text(string(v.Status))
 	if v.ResumeAt != nil {
 		e.text("resumeAt")
-		e.int(int64((*v.ResumeAt)))
+		e.time(int64((*v.ResumeAt)))
 	}
 	if v.CompletedAt != nil {
 		e.text("completedAt")
-		e.int(int64((*v.CompletedAt)))
+		e.time(int64((*v.CompletedAt)))
 	}
 	e.text("createdAt")
-	e.int(int64(v.CreatedAt))
+	e.time(int64(v.CreatedAt))
 	e.text("updatedAt")
-	e.int(int64(v.UpdatedAt))
+	e.time(int64(v.UpdatedAt))
 	e.text("specVersion")
 	e.uint(uint64(v.SpecVersion))
 }
@@ -22505,7 +22652,7 @@ func (v *Wait) decodeCBOR(d *decoder) {
 				v.ResumeAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ResumeAt = p0
 			}
 		case "completedAt":
@@ -22513,13 +22660,13 @@ func (v *Wait) decodeCBOR(d *decoder) {
 				v.CompletedAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.CompletedAt = p0
 			}
 		case "createdAt":
-			v.CreatedAt = Timestamp(d.millis())
+			v.CreatedAt = Timestamp(d.time())
 		case "updatedAt":
-			v.UpdatedAt = Timestamp(d.millis())
+			v.UpdatedAt = Timestamp(d.time())
 		case "specVersion":
 			v.SpecVersion = uint32(d.uint32())
 		default:
@@ -22548,7 +22695,7 @@ func (v *WaitCompletedData) fieldCount() int {
 func (v *WaitCompletedData) encodeFields(e *encoder) {
 	if v.ResumeAt != nil {
 		e.text("resumeAt")
-		e.int(int64((*v.ResumeAt)))
+		e.time(int64((*v.ResumeAt)))
 	}
 }
 
@@ -22566,7 +22713,7 @@ func (v *WaitCompletedData) decodeCBOR(d *decoder) {
 				v.ResumeAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.ResumeAt = p0
 			}
 		default:
@@ -22627,16 +22774,16 @@ func (v *WaitContinuation) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.ResumeAtMs = nil
 			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
 				v.ResumeAtMs = p0
 			}
 		case "hopAtMs":
 			if d.null() {
 				v.HopAtMs = nil
 			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
 				v.HopAtMs = p0
 			}
 		default:
@@ -22664,7 +22811,7 @@ func (v *WaitCreatedData) fieldCount() int {
 
 func (v *WaitCreatedData) encodeFields(e *encoder) {
 	e.text("resumeAt")
-	e.int(int64(v.ResumeAt))
+	e.time(int64(v.ResumeAt))
 	if v.CreatorMessageID != "" {
 		e.text("creatorMessageId")
 		e.text(v.CreatorMessageID)
@@ -22681,7 +22828,7 @@ func (v *WaitCreatedData) decodeCBOR(d *decoder) {
 		key := d.key()
 		switch string(key) {
 		case "resumeAt":
-			v.ResumeAt = Timestamp(d.millis())
+			v.ResumeAt = Timestamp(d.time())
 		case "creatorMessageId":
 			v.CreatorMessageID = d.text()
 		default:
@@ -22938,8 +23085,8 @@ func (v *WorkflowInvokePayload) decodeCBOR(d *decoder) {
 			if d.null() {
 				v.StepCreatedAt = nil
 			} else {
-				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				p0 := new(UnixMillis)
+				(*p0) = UnixMillis(d.millis())
 				v.StepCreatedAt = p0
 			}
 		case "runInput":
@@ -23687,7 +23834,7 @@ func (v *WorldError) encodeFields(e *encoder) {
 	}
 	if v.RetryAt != nil {
 		e.text("retryAt")
-		e.int(int64((*v.RetryAt)))
+		e.time(int64((*v.RetryAt)))
 	}
 	if v.LockTick != nil {
 		e.text("lockTick")
@@ -23758,7 +23905,7 @@ func (v *WorldError) decodeCBOR(d *decoder) {
 				v.RetryAt = nil
 			} else {
 				p0 := new(Timestamp)
-				(*p0) = Timestamp(d.millis())
+				(*p0) = Timestamp(d.time())
 				v.RetryAt = p0
 			}
 		case "lockTick":
@@ -24727,6 +24874,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case EffectCompletion:
+		v.encodeCBOR(e)
+	case *EffectCompletion:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case EffectID:
 		e.uint(uint64(v))
 	case EncodedValue:
@@ -24961,9 +25116,9 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
-	case HostInputEffectCompleted:
+	case HostInputEffectsCompleted:
 		v.encodeCBOR(e)
-	case *HostInputEffectCompleted:
+	case *HostInputEffectsCompleted:
 		if v == nil {
 			e.null()
 		} else {
@@ -26400,7 +26555,7 @@ func encodeGenerated(e *encoder, value any) bool {
 			v.encodeCBOR(e)
 		}
 	case Timestamp:
-		e.int(int64(v))
+		e.time(int64(v))
 	case TokenOwner:
 		v.encodeCBOR(e)
 	case *TokenOwner:
@@ -26793,6 +26948,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Effect:
 		v.decodeCBOR(d)
+	case *EffectCompletion:
+		v.decodeCBOR(d)
 	case *EffectID:
 		*v = EffectID(d.uint32())
 	case *EncodedValue:
@@ -26859,7 +27016,7 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *HostInput:
 		v.decodeCBOR(d)
-	case *HostInputEffectCompleted:
+	case *HostInputEffectsCompleted:
 		v.decodeCBOR(d)
 	case *HostInputStepsCompleted:
 		v.decodeCBOR(d)
@@ -27238,7 +27395,7 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *StreamsWriteMultiInput:
 		v.decodeCBOR(d)
 	case *Timestamp:
-		*v = Timestamp(d.millis())
+		*v = Timestamp(d.time())
 	case *TokenOwner:
 		v.decodeCBOR(d)
 	case *Wait:
@@ -28380,6 +28537,18 @@ func (v *Effect) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v EffectCompletion) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *EffectCompletion) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Event) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -28716,14 +28885,14 @@ func (v *HostInput) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
-func (v HostInputEffectCompleted) MarshalCBOR() ([]byte, error) {
+func (v HostInputEffectsCompleted) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
 	return e.finish()
 }
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *HostInputEffectCompleted) UnmarshalCBOR(data []byte) error {
+func (v *HostInputEffectsCompleted) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -31290,6 +31459,18 @@ func (v *Effect) walkPayloads(change payloadChange) (bool, error) {
 	return changed, nil
 }
 
+func (v *EffectCompletion) walkPayloads(change payloadChange) (bool, error) {
+	changed := false
+	{
+		ok, err := v.Result.walkPayloads(change)
+		if err != nil {
+			return false, err
+		}
+		changed = changed || ok
+	}
+	return changed, nil
+}
+
 func (v *Event) walkPayloads(change payloadChange) (bool, error) {
 	changed := false
 	if replaced, ok, err := walkRaw(v.Data, change); err != nil {
@@ -31339,7 +31520,7 @@ func (v *EventList) walkPayloads(change payloadChange) (bool, error) {
 
 func (v *EventResult) walkPayloads(change payloadChange) (bool, error) {
 	changed := false
-	{
+	if v.Event != nil {
 		ok, err := v.Event.walkPayloads(change)
 		if err != nil {
 			return false, err
@@ -31475,8 +31656,8 @@ func (v *HookResumeInput) walkPayloads(change payloadChange) (bool, error) {
 
 func (v *HostInput) walkPayloads(change payloadChange) (bool, error) {
 	changed := false
-	if v.EffectCompleted != nil {
-		ok, err := v.EffectCompleted.walkPayloads(change)
+	if v.EffectsCompleted != nil {
+		ok, err := v.EffectsCompleted.walkPayloads(change)
 		if err != nil {
 			return false, err
 		}
@@ -31499,14 +31680,16 @@ func (v *HostInput) walkPayloads(change payloadChange) (bool, error) {
 	return changed, nil
 }
 
-func (v *HostInputEffectCompleted) walkPayloads(change payloadChange) (bool, error) {
+func (v *HostInputEffectsCompleted) walkPayloads(change payloadChange) (bool, error) {
 	changed := false
-	{
-		ok, err := v.Result.walkPayloads(change)
-		if err != nil {
-			return false, err
+	for i0 := range v.Completed {
+		{
+			ok, err := v.Completed[i0].walkPayloads(change)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || ok
 		}
-		changed = changed || ok
 	}
 	return changed, nil
 }
@@ -32708,6 +32891,15 @@ func walkGenerated(value any, change payloadChange) (any, bool, error) {
 		}
 		ok, err := v.walkPayloads(change)
 		return v, ok, err
+	case EffectCompletion:
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
+	case *EffectCompletion:
+		if v == nil {
+			return nil, false, nil
+		}
+		ok, err := v.walkPayloads(change)
+		return v, ok, err
 	case Event:
 		ok, err := v.walkPayloads(change)
 		return v, ok, err
@@ -32825,10 +33017,10 @@ func walkGenerated(value any, change payloadChange) (any, bool, error) {
 		}
 		ok, err := v.walkPayloads(change)
 		return v, ok, err
-	case HostInputEffectCompleted:
+	case HostInputEffectsCompleted:
 		ok, err := v.walkPayloads(change)
 		return v, ok, err
-	case *HostInputEffectCompleted:
+	case *HostInputEffectsCompleted:
 		if v == nil {
 			return nil, false, nil
 		}

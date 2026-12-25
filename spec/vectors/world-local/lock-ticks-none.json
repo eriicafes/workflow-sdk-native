@@ -27,21 +27,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 11,
               "eventType": "run_created",
               "data": {
                 "workflowName": "lockWorkflow",
                 "input": "ZGV2bFtbXV0=",
                 "deploymentId": "dpl_lock"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 11
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "lockWorkflow",
               "status": "pending",
               "input": "ZGV2bFtbXV0=",
-              "attributes": {},
               "deploymentId": "dpl_lock",
               "specVersion": 11,
               "createdAt": 1742984105076,
@@ -75,17 +74,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105076,
-              "specVersion": 11,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105076,
+              "specVersion": 11
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "lockWorkflow",
               "status": "running",
               "input": "ZGV2bFtbXV0=",
-              "attributes": {},
               "deploymentId": "dpl_lock",
               "specVersion": 11,
               "createdAt": 1742984105076,
@@ -128,9 +126,6 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000003",
-              "correlationId": "lock_1",
-              "createdAt": 1742984105076,
-              "specVersion": 11,
               "eventType": "lock_acquired",
               "data": {
                 "key": "db",
@@ -139,7 +134,10 @@
                 "fencingToken": 1,
                 "heldAt": 1742984105076,
                 "leaseExpiresAt": 1742987705076
-              }
+              },
+              "correlationId": "lock_1",
+              "createdAt": 1742984105076,
+              "specVersion": 11
             },
             "allocated": 1
           }
@@ -176,9 +174,6 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000004",
-              "correlationId": "lock_2",
-              "createdAt": 1742984105076,
-              "specVersion": 11,
               "eventType": "lock_created",
               "data": {
                 "key": "db",
@@ -186,7 +181,10 @@
                 "leaseTtlMs": 3600000,
                 "retryAt": 1742984170076,
                 "creatorMessageId": "msg_1"
-              }
+              },
+              "correlationId": "lock_2",
+              "createdAt": 1742984105076,
+              "specVersion": 11
             },
             "allocated": 1
           }

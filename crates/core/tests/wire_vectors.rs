@@ -14,6 +14,7 @@ use std::fs;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use workflow_native_core::protocol::cbor;
 use workflow_native_core::protocol::client::{ClientCall, ClientResult};
 use workflow_native_core::protocol::rules::{RulesAnswer, RulesCall, RulesNext, RulesStart};
 use workflow_native_core::protocol::time::Timestamp;
@@ -143,7 +144,7 @@ impl Wire {
             return;
         }
         let mut cbor = Vec::new();
-        cbor4ii::serde::to_writer(&mut cbor, value).unwrap();
+        cbor::to_writer(&mut cbor, value).unwrap();
         self.messages
             .entry(name)
             .or_default()
@@ -236,4 +237,168 @@ fn kebab(name: &str) -> String {
         out.push(c.to_ascii_lowercase());
     }
     out
+}
+
+/// The read vectors in `spec/vectors/wire-read`: messages in the shapes a
+/// Workflow SDK World hands its host, as `cbor-x` writes them, and what the
+/// core reads them as. Times are tag 1 times, as `cbor-x` writes a `Date`,
+/// or tag 0 RFC 3339 times, as World Remote writes them; event data is under
+/// `eventData`; capabilities are declared as the World declares them. Only
+/// the core reads them: a binding hands them over as they are.
+#[test]
+fn read_vectors_are_current() {
+    use ciborium::Value as Cbor;
+    use workflow_native_core::protocol::entities::Run;
+    use workflow_native_core::protocol::event::Event;
+    use workflow_native_core::protocol::world::{Capabilities, EventResult};
+
+    /// A CBOR map with text keys.
+    fn map(entries: Vec<(&str, Cbor)>) -> Cbor {
+        Cbor::Map(
+            entries
+                .into_iter()
+                .map(|(key, value)| (Cbor::Text(key.into()), value))
+                .collect(),
+        )
+    }
+    fn text(value: &str) -> Cbor {
+        Cbor::Text(value.into())
+    }
+    /// A `Date` as `cbor-x` writes it: whole seconds as an integer,
+    /// otherwise a float of seconds.
+    fn date(millis: i64) -> Cbor {
+        let seconds = if millis % 1000 == 0 {
+            Cbor::Integer((millis / 1000).into())
+        } else {
+            Cbor::Float(millis as f64 / 1000.0)
+        };
+        Cbor::Tag(1, Box::new(seconds))
+    }
+    /// A time as World Remote writes it.
+    fn rfc3339(text: &str) -> Cbor {
+        Cbor::Tag(0, Box::new(Cbor::Text(text.into())))
+    }
+
+    const RUN: &str = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
+    let run = || {
+        vec![
+            ("runId", text(RUN)),
+            ("status", text("running")),
+            ("deploymentId", text("dpl_a")),
+            ("workflowName", text("order")),
+            ("specVersion", Cbor::Integer(9.into())),
+            ("input", Cbor::Bytes(b"devl[[1],100]".to_vec())),
+            (
+                "executionContext",
+                map(vec![("workflowCoreVersion", text("5.13.0"))]),
+            ),
+            ("createdAt", date(1_742_984_105_000)),
+            ("updatedAt", date(1_742_984_105_076)),
+            ("startedAt", date(1_742_984_105_076)),
+        ]
+    };
+    let step_completed = map(vec![
+        ("runId", text(RUN)),
+        ("eventId", text("evnt_00000000000000000000000004")),
+        ("eventType", text("step_completed")),
+        ("correlationId", text("step_01JQ8Z5K3M6G4WXDR51YHYTE1C")),
+        (
+            "eventData",
+            map(vec![
+                ("stepName", text("charge")),
+                ("result", Cbor::Bytes(b"devl[7]".to_vec())),
+            ]),
+        ),
+        ("createdAt", date(1_742_984_106_250)),
+        ("specVersion", Cbor::Integer(9.into())),
+    ]);
+    let wait_created = map(vec![
+        ("runId", text(RUN)),
+        ("eventId", text("evnt_00000000000000000000000005")),
+        ("eventType", text("wait_created")),
+        ("correlationId", text("wait_01JQ8Z5K3M6G4WXDR51YHYTE1D")),
+        (
+            "eventData",
+            map(vec![("resumeAt", date(1_742_987_705_076))]),
+        ),
+        ("createdAt", rfc3339("2025-03-26T10:15:06.250123456Z")),
+        ("specVersion", Cbor::Integer(9.into())),
+    ]);
+    let cases: Vec<(&str, &str, Cbor)> = vec![
+        (
+            "Run",
+            "a run with Date times, one of whole seconds",
+            map(run()),
+        ),
+        (
+            "Event",
+            "an event with its data under eventData and a Date time",
+            step_completed.clone(),
+        ),
+        (
+            "Event",
+            "an event with a Date in its data, and a World Remote time",
+            wait_created,
+        ),
+        (
+            "EventResult",
+            "an appended event with the run it started",
+            map(vec![("event", step_completed), ("run", map(run()))]),
+        ),
+        (
+            "EventResult",
+            "a run_started of a running run, answered with the run alone",
+            map(vec![
+                ("run", map(run())),
+                ("maxEvents", Cbor::Integer(25_000.into())),
+            ]),
+        ),
+        (
+            "Capabilities",
+            "capabilities as a World declares them: unknown keys and malformed ones read as unset",
+            map(vec![
+                ("inBandFence", Cbor::Bool(true)),
+                ("hookRetention", map(vec![("active", Cbor::Bool(true))])),
+                ("atomicStartHook", Cbor::Bool(true)),
+                ("locks", text("yes")),
+                ("consumedThrough", Cbor::Bool(false)),
+                ("invoke", Cbor::Bool(true)),
+                (
+                    "experimental_queueHold",
+                    map(vec![("active", Cbor::Bool(true))]),
+                ),
+            ]),
+        ),
+    ];
+
+    let mut lines = Vec::new();
+    for (name, note, value) in cases {
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&value, &mut bytes).unwrap();
+        let read = match name {
+            "Run" => serde_json::to_value(cbor::from_slice::<Run>(&bytes).unwrap()),
+            "Event" => serde_json::to_value(cbor::from_slice::<Event>(&bytes).unwrap()),
+            "EventResult" => serde_json::to_value(cbor::from_slice::<EventResult>(&bytes).unwrap()),
+            "Capabilities" => {
+                serde_json::to_value(cbor::from_slice::<Capabilities>(&bytes).unwrap())
+            }
+            _ => unreachable!("{name} has no read vector"),
+        }
+        .unwrap();
+        let message = json!({"type": name, "note": note, "cbor": hex::encode(bytes), "json": read});
+        lines.push(format!("    {}", serde_json::to_string(&message).unwrap()));
+    }
+    let text = format!(
+        "{{\n  \"name\": \"messages in a Workflow SDK World's shapes\",\n  \"source\": \"crates/core/tests/wire_vectors.rs\",\n  \"kind\": \"wire-read\",\n  \"messages\": [\n{}\n  ]\n}}\n",
+        lines.join(",\n")
+    );
+    let path = format!("{VECTORS}/wire-read/sdk-shapes.json");
+    if std::env::var_os("UPDATE_VECTORS").is_some() {
+        fs::create_dir_all(format!("{VECTORS}/wire-read")).unwrap();
+        fs::write(&path, &text).unwrap();
+    }
+    assert!(
+        fs::read_to_string(&path).unwrap_or_default() == text,
+        "{path} is stale: run UPDATE_VECTORS=1 cargo test -p workflow-native-core --test wire_vectors"
+    );
 }

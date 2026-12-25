@@ -27,21 +27,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -76,17 +75,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -127,14 +125,15 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000003",
-              "correlationId": "step_1",
-              "createdAt": 1742984105077,
-              "specVersion": 9,
               "eventType": "step_created",
               "data": {
                 "stepName": "charge",
-                "input": "ZGV2bFtbN11d"
-              }
+                "input": "ZGV2bFtbN11d",
+                "inline": false
+              },
+              "correlationId": "step_1",
+              "createdAt": 1742984105077,
+              "specVersion": 9
             },
             "step": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -175,13 +174,13 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000004",
-              "correlationId": "step_1",
-              "createdAt": 1742984105078,
-              "specVersion": 9,
               "eventType": "step_started",
               "data": {
                 "attempt": 1
-              }
+              },
+              "correlationId": "step_1",
+              "createdAt": 1742984105078,
+              "specVersion": 9
             },
             "step": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -222,13 +221,13 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000005",
-              "correlationId": "step_1",
-              "createdAt": 1742984105079,
-              "specVersion": 9,
               "eventType": "step_completed",
               "data": {
                 "result": "ZGV2bFs4XQ=="
-              }
+              },
+              "correlationId": "step_1",
+              "createdAt": 1742984105079,
+              "specVersion": 9
             },
             "step": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -272,21 +271,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105080,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105080,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "workflowName": "order",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105080,
@@ -321,17 +319,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105080,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105080,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "workflowName": "order",
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105080,
@@ -372,14 +369,15 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "eventId": "evnt_00000000000000000000000003",
-              "correlationId": "step_1",
-              "createdAt": 1742984105080,
-              "specVersion": 9,
               "eventType": "step_created",
               "data": {
                 "stepName": "charge",
-                "input": "ZGV2bFtbN11d"
-              }
+                "input": "ZGV2bFtbN11d",
+                "inline": false
+              },
+              "correlationId": "step_1",
+              "createdAt": 1742984105080,
+              "specVersion": 9
             },
             "step": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
@@ -412,60 +410,61 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000001",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_created",
                 "data": {
                   "workflowName": "order",
                   "input": "ZGV2bFtbMV0sMTAwXQ==",
                   "deploymentId": "dpl_1"
-                }
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000002",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_started",
-                "data": null
+                "data": null,
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "step_1",
-                "createdAt": 1742984105077,
-                "specVersion": 9,
                 "eventType": "step_created",
                 "data": {
                   "stepName": "charge",
-                  "input": "ZGV2bFtbN11d"
-                }
+                  "input": "ZGV2bFtbN11d",
+                  "inline": false
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105077,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000004",
-                "correlationId": "step_1",
-                "createdAt": 1742984105078,
-                "specVersion": 9,
                 "eventType": "step_started",
                 "data": {
                   "attempt": 1
-                }
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105078,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000005",
-                "correlationId": "step_1",
-                "createdAt": 1742984105079,
-                "specVersion": 9,
                 "eventType": "step_completed",
                 "data": {
                   "result": "ZGV2bFs4XQ=="
-                }
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105079,
+                "specVersion": 9
               }
             ],
-            "hasMore": false,
             "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
+            "hasMore": false,
             "snapshot": {
               "seq": 5,
               "seqInBand": 3
@@ -490,56 +489,61 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000001",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_created",
                 "data": {
                   "workflowName": "order",
+                  "input": "ZGV2bFtbMV0sMTAwXQ==",
                   "deploymentId": "dpl_1"
-                }
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000002",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_started",
-                "data": null
+                "data": null,
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "step_1",
-                "createdAt": 1742984105077,
-                "specVersion": 9,
                 "eventType": "step_created",
                 "data": {
-                  "stepName": "charge"
-                }
+                  "stepName": "charge",
+                  "input": "ZGV2bFtbN11d",
+                  "inline": false
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105077,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000004",
-                "correlationId": "step_1",
-                "createdAt": 1742984105078,
-                "specVersion": 9,
                 "eventType": "step_started",
                 "data": {
                   "attempt": 1
-                }
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105078,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000005",
+                "eventType": "step_completed",
+                "data": {
+                  "result": "ZGV2bFs4XQ=="
+                },
                 "correlationId": "step_1",
                 "createdAt": 1742984105079,
-                "specVersion": 9,
-                "eventType": "step_completed",
-                "data": {}
+                "specVersion": 9
               }
             ],
-            "hasMore": false,
             "cursor": "2025-03-26T10:15:05.079Z|evnt_00000000000000000000000005",
+            "hasMore": false,
             "snapshot": {
               "seq": 5,
               "seqInBand": 3
@@ -567,28 +571,28 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000005",
-                "correlationId": "step_1",
-                "createdAt": 1742984105079,
-                "specVersion": 9,
                 "eventType": "step_completed",
                 "data": {
                   "result": "ZGV2bFs4XQ=="
-                }
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105079,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000004",
-                "correlationId": "step_1",
-                "createdAt": 1742984105078,
-                "specVersion": 9,
                 "eventType": "step_started",
                 "data": {
                   "attempt": 1
-                }
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105078,
+                "specVersion": 9
               }
             ],
-            "hasMore": true,
             "cursor": "2025-03-26T10:15:05.078Z|evnt_00000000000000000000000004",
+            "hasMore": true,
             "snapshot": {
               "seq": 5,
               "seqInBand": 3
@@ -617,26 +621,27 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "step_1",
-                "createdAt": 1742984105077,
-                "specVersion": 9,
                 "eventType": "step_created",
                 "data": {
                   "stepName": "charge",
-                  "input": "ZGV2bFtbN11d"
-                }
+                  "input": "ZGV2bFtbN11d",
+                  "inline": false
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105077,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000002",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_started",
-                "data": null
+                "data": null,
+                "createdAt": 1742984105076,
+                "specVersion": 9
               }
             ],
-            "hasMore": true,
             "cursor": "2025-03-26T10:15:05.076Z|evnt_00000000000000000000000002",
+            "hasMore": true,
             "snapshot": {
               "seq": 5,
               "seqInBand": 3
@@ -661,48 +666,50 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "step_1",
-                "createdAt": 1742984105077,
-                "specVersion": 9,
                 "eventType": "step_created",
                 "data": {
                   "stepName": "charge",
-                  "input": "ZGV2bFtbN11d"
-                }
+                  "input": "ZGV2bFtbN11d",
+                  "inline": false
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105077,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000004",
-                "correlationId": "step_1",
-                "createdAt": 1742984105078,
-                "specVersion": 9,
                 "eventType": "step_started",
                 "data": {
                   "attempt": 1
-                }
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105078,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000005",
-                "correlationId": "step_1",
-                "createdAt": 1742984105079,
-                "specVersion": 9,
                 "eventType": "step_completed",
                 "data": {
                   "result": "ZGV2bFs4XQ=="
-                }
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105079,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "step_1",
-                "createdAt": 1742984105080,
-                "specVersion": 9,
                 "eventType": "step_created",
                 "data": {
                   "stepName": "charge",
-                  "input": "ZGV2bFtbN11d"
-                }
+                  "input": "ZGV2bFtbN11d",
+                  "inline": false
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105080,
+                "specVersion": 9
               }
             ],
             "cursor": "2025-03-26T10:15:05.080Z|evnt_00000000000000000000000003",
@@ -731,13 +738,14 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "step_1",
-                "createdAt": 1742984105077,
-                "specVersion": 9,
                 "eventType": "step_created",
                 "data": {
-                  "stepName": "charge"
-                }
+                  "stepName": "charge",
+                  "inline": false
+                },
+                "correlationId": "step_1",
+                "createdAt": 1742984105077,
+                "specVersion": 9
               }
             ],
             "cursor": "2025-03-26T10:15:05.077Z|evnt_00000000000000000000000003",

@@ -29,7 +29,8 @@ loop:
   match machine.next():
     Effects{effects}  -> for each effect (concurrently if wanted):
                            result = world.call(effect.call)
-                           machine.send(EffectCompleted{id, result})
+                         machine.send(EffectsCompleted{completed})
+                                                       // every {id, result}, in one message
     Activate(act)     -> sdk.activate(act)             // may call machine.command(..)
                          machine.send(Yield{result})   // a blocked workflow stays
                                                        // with the SDK, parked
@@ -72,21 +73,23 @@ session holds one delivery:
 | `wfn_delivery_send(session, input, len)` | Answers with a `HostMessage`. |
 | `wfn_delivery_command(session, input, len)` | Answers a `Command` with its `CommandReply`, while an `Activate` is outstanding. |
 | `wfn_delivery_step_command(session, input, len)` | Answers a `StepCommand` with its `CommandReply`, while the step it names runs. |
-| `wfn_delivery_next(session)` | Writes the current `Next` again. |
-| `wfn_delivery_output(session)`, `wfn_delivery_output_len(session)` | The output of the last call. |
 | `wfn_delivery_free(session)` | Frees the session. |
 | `wfn_alloc(len)`, `wfn_free(ptr, len)` | wasm only: memory for the host's input. |
 
-- `start`, `send` and `next` write the machine's `Next` to the output when
-  they succeed, so each answer costs one call. `command` and
-  `step_command` write the `CommandReply`.
-- Every call returns a status: 0 succeeded, 1 the input did not decode, 2
-  the machine refused the message (`ProtocolError`), 3 the call was out of
-  order or its arguments invalid, 4 the core panicked. On 1 to 3 the output
-  holds the error as UTF-8 text and the session stays usable. After 4 the
-  session holds no delivery. In wasm a panic traps instead.
+- Each call returns its output in one value, `WfnOutput`: its address and
+  length, a `{ptr, len}` struct natively, and in wasm a `u64` with the
+  address in the low 32 bits and the length in the high 32. The output's
+  first byte is the call's status, and the rest its reply: the machine's
+  `Next` for `start` and `send`, the `CommandReply` for `command` and
+  `step_command`. Each answer costs one call.
+- The status is 0 when the call succeeded, 1 when the input did not decode,
+  2 when the machine refused the message (`ProtocolError`), 3 when the call
+  was out of order or its arguments invalid (a null session or input
+  included), and 4 when the core panicked. On 1 to 3 the reply is the error
+  as UTF-8 text and the session stays usable. After 4 the session holds no
+  delivery. In wasm a panic traps instead.
 - Input buffers stay the caller's. The output belongs to the session and
-  stays valid until its next call.
+  stays valid until its next call; a null session's is static.
 - Both builds speak CBOR only unless built with the `json` feature
   (`workflow-native-ffi` or `workflow-native-wasm`), for a host without a
   CBOR codec or for debugging. JSON is a third of the wasm module's size.
@@ -634,7 +637,35 @@ delay before the next, and a sender sends the earliest hop still ahead of
 it. Every hop but the last carries the wait's `resumeAt` and its own
 `hopAt`, and its delivery only queues the next hop. A hop is keyed
 `wait:<waitId>:<resumeAtMs>:<hopAtMs>`, so every sender of one hop sends one
-message.
+message. This is the SDK's spec 9 scheme (`spec9/wait-timer.ts`); the
+SDK's spec 8 runtime keys its continuations by correlation ID and hop index
+instead (`wait-continuation.ts`).
+
+Each World declares its limit, and the core has none of its own: a World
+that declares none has each timer queued for when it is due. The SDK hops
+every 23 hours on every World (`WAIT_CONTINUATION_MAX_DELAY_SECONDS`), and
+the Worlds that match it declare that limit: the JavaScript package's for
+the SDK's Worlds, the Local, Postgres and Vercel Worlds of the Rust SDK and
+go-workflow, and go-workflow's AWS World with EventBridge Scheduler.
+go-workflow's AWS World without Scheduler declares SQS's 15 minutes.
+
+A host may lower the hop with the SDK's environment variables, which it
+reads as the SDK's `envNumber` does (a value that isn't a finite number, or
+an integer where one is wanted, is ignored; one below the minimum is
+clamped to it) and passes in `DeliveryStart.limits`:
+
+| Variable | Limit | Default |
+|---|---|---|
+| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | `waitContinuationMaxDelay`: the longest hop, an integer of at least 1 second. A timer hops at the smaller of it and the World's limit, so it never lifts a World's. | The World's limit |
+| `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` | `nearElapsedWaitThreshold`: a nonnegative number of seconds. A delivery that may hold a coalesced timer arms every open wait due within the larger of it and 5 seconds (see below). | 2 seconds |
+
+A World may refuse a message due further ahead than its queue reaches,
+with the sentinel `queue_delay_unsupported`: the core fails the run with
+that refusal, since no retry brings the timer closer. Any other refused
+queue call is retried, as the SDK retries a failed send. go-workflow's AWS
+World without Scheduler refuses a delivery due more than an hour ahead,
+and a hop of a wait due later, so a sleep, step retry, rate limit wait, or
+hook or lock timeout that far ahead fails its run there.
 
 Before it replays, an orchestrator completes every open wait that is due, or
 that the message names in `completeWaits`, in the order they were created:
@@ -655,8 +686,9 @@ wait's, so a chain has one timer out at a time:
   delivered before its wait was due arms the wait again, keyed with
   `:a<attempt>`.
 - A redelivered message may hold a timer the queue coalesced into it, so its
-  orchestrator also arms every open wait due within 5 seconds, whatever its
-  chain, and keys those and any last hop it arms
+  orchestrator also arms every open wait due within 5 seconds, or the
+  near-elapsed threshold when larger, whatever its chain, and keys those
+  and any last hop it arms
   `wait:<waitId>:<resumeAtMs>:s<second>` by the second of its `now`.
 
 A delivery arms each wait once. The core keeps nothing between deliveries,
@@ -1089,10 +1121,12 @@ failed to serialize.
 ## World capabilities
 
 `DeliveryStart.capabilities` tells the core what the World supports. It
-has the SDK's `WorldCapabilities` in their names and shapes
+is the SDK World's own `capabilities` object, passed as the World declares
+it: the SDK's `WorldCapabilities` in their names and shapes
 (`hookRetention` and `atomicStartHook` are `{active}`, the others
-booleans), and, as there, an unset capability is unsupported. Those the
-core reads:
+booleans). As there, an unset capability is unsupported, and the core
+ignores a capability it doesn't know and reads one of another shape as
+unset. Those the core reads:
 
 | Capability | What it changes |
 |---|---|
@@ -1102,17 +1136,23 @@ core reads:
 | `lockTicks` | Lock calls may wait for a tick (see Rate limits and locks). |
 | `batchOutcomeBarrier` | With `createBatch`, an orchestrator runs ahead of an inline step's outcome (see Running ahead). |
 
-`DeliveryStart.features` names the World's optional members, each off when
-unset. Those the core reads:
+`DeliveryStart.methods` lists the World's methods by their dotted names
+in the SDK's World, such as `events.createBatch` or `analytics.runs.list`,
+and the core finds the optional members it uses there, as the SDK tells
+them by the World having the method:
 
-| Feature | What it changes |
+| Method | What it changes |
 |---|---|
-| `createBatch` | The orchestrator writes its events in batches (`events.createBatch`), else one at a time. The SDK tells it by the World having the method. |
-| `maxQueueDelayMs` | How far ahead the queue takes a message, so later timers go in hops (see Waits). The SDK hops every 23 hours on every World. |
+| `events.createBatch` | The orchestrator writes its events in batches, else one at a time. |
 
-A host declares its World's: the JavaScript package reads a Workflow SDK
-World's with `capabilities` and `features`, and the Rust SDK's Worlds
-declare their own (Vercel's through `workflow::worlds::vercel::VercelWorld`).
+`DeliveryStart.maxQueueDelayMs` is the furthest ahead the World's queue
+takes a message, when it has a limit: a later wait's timer goes in hops
+of it (see Waits). Unset, a timer is queued for when it is due.
+
+A host declares its World's: the JavaScript package passes a Workflow SDK
+World's `capabilities` and its methods, and the Rust SDK's and
+go-workflow's Worlds declare their own (Vercel's through
+`workflow::worlds::vercel::VercelWorld`).
 The SDK's other capabilities govern what the core doesn't do: `start()`
 with a hook, rate limit and lock admission at `start()`, run-ahead
 beside other writers (`consumedThrough`), rate events in batches, and the

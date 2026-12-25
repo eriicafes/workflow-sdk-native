@@ -749,6 +749,11 @@ export type AttributeWriter = {
  * The World behavior the core adapts to, as the Workflow SDK's
  * `WorldCapabilities` names it. Each is unsupported when unset, so a World
  * that declares nothing gets the conservative behavior.
+ *
+ * It reads a World's declaration as the SDK's `parseWorldCapabilities`
+ * does: an unknown key is ignored, and a capability of another shape than
+ * its own (a boolean, or `{active}` for `hookRetention` and
+ * `atomicStartHook`) reads as unset.
  */
 export type Capabilities = {
   /**
@@ -1316,13 +1321,24 @@ export type DeliveryStart = {
    */
   environment?: string;
   /**
-   * What the World supports.
+   * What the World supports: the Workflow SDK World's `capabilities`
+   * object as the World declares it. The core reads it as the SDK does,
+   * tolerantly: an unknown key is ignored and a malformed one reads as
+   * unsupported.
    */
   capabilities?: Capabilities;
   /**
-   * The optional World members the World has.
+   * The World's methods, by their dotted names in the Workflow SDK's
+   * World (`events.createBatch`, `runs.getMany`), from which the core
+   * takes the optional members it uses ([`Features::from_methods`]).
    */
-  features?: Features;
+  methods?: string[];
+  /**
+   * The furthest ahead the World's queue takes a message, when it has a
+   * limit: a wait due later is reached in hops of it. Unset, a wait's
+   * message is queued for when the wait is due.
+   */
+  maxQueueDelayMs?: Millis | null;
   /**
    * What the SDK has registered, so the core fails a run or step that
    * names something unknown without activating the SDK.
@@ -1346,6 +1362,20 @@ export type Effect = {
    * The call.
    */
   call: WorldCall;
+};
+
+/**
+ * The result of one effect.
+ */
+export type EffectCompletion = {
+  /**
+   * The effect.
+   */
+  id: EffectId;
+  /**
+   * Its result.
+   */
+  result: Result_WorldResult_or_WorldError;
 };
 
 /**
@@ -1545,8 +1575,11 @@ export type EventLogSnapshot = {
 export type EventResult = {
   /**
    * The appended event, or the one already admitted for the same write.
+   * A `run_started` of a run that is already running appends none, and
+   * the World answers with the run alone, as the Workflow SDK's Worlds
+   * do.
    */
-  event: Event;
+  event?: Event | null;
   /**
    * The events the options selected.
    */
@@ -1687,7 +1720,7 @@ export type EventsCreateOptions = {
   /**
    * When the step a first step_started starts was created. Telemetry.
    */
-  stepCreatedAt?: Timestamp | null;
+  stepCreatedAt?: UnixMillis | null;
 };
 
 /**
@@ -2167,15 +2200,11 @@ export type HooksListInput = {
  * The host's answer to [`Next`].
  */
 export type HostInput = {
-  type: "effectCompleted";
+  type: "effectsCompleted";
   /**
-   * The effect.
+   * The effects that finished since the last answer.
    */
-  id: EffectId;
-  /**
-   * Its result.
-   */
-  result: Result_WorldResult_or_WorldError;
+  completed: EffectCompletion[];
 } | {
   type: "yield";
   /**
@@ -2459,6 +2488,21 @@ export type Limits = {
    * SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
    */
   rateWait?: Millis | null;
+  /**
+   * The longest hop of a wait's timer, as the Workflow SDK's
+   * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it. A wait's
+   * timer hops at the smaller of it and the World's
+   * [`DeliveryStart::max_queue_delay_ms`]; unset, at the World's.
+   */
+  waitContinuationMaxDelay?: Millis | null;
+  /**
+   * How close to due an open wait is, at most, for a delivery that may
+   * hold a coalesced timer to arm it whatever its chain, below the 5
+   * seconds it always is, as the Workflow SDK's
+   * `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds
+   * when unset.
+   */
+  nearElapsedWaitThreshold?: Millis | null;
 };
 
 /**
@@ -2809,7 +2853,7 @@ export type LockTickRef = {
   /**
    * When the tick should run.
    */
-  at: Timestamp;
+  at: UnixMillis;
 };
 
 /**
@@ -4160,7 +4204,7 @@ export type RunDispatchContext = {
   /**
    * When an orchestrator first started the run, when the sender knew it.
    */
-  startedAt?: Timestamp | null;
+  startedAt?: UnixMillis | null;
   /**
    * The first run of the run's lineage: its `$rootRunId` attribute, or
    * the run itself.
@@ -4987,9 +5031,9 @@ export type StreamsWriteMultiInput = {
 };
 
 /**
- * Unix milliseconds.
+ * A time: Unix milliseconds in JSON, and a tag 1 time in CBOR.
  */
-export type Timestamp = number;
+export type Timestamp = Date | number;
 
 /**
  * The hook holding a token.
@@ -5008,6 +5052,11 @@ export type TokenOwner = {
    */
   retentionUntil?: Timestamp | null;
 };
+
+/**
+ * A time in Unix milliseconds, an integer in every format.
+ */
+export type UnixMillis = number;
 
 /**
  * A JSON-compatible value.
@@ -5078,11 +5127,11 @@ export type WaitContinuation = {
   /**
    * When the wait is due, on an intermediate hop.
    */
-  resumeAtMs?: Timestamp | null;
+  resumeAtMs?: UnixMillis | null;
   /**
    * When this hop is due, before the wait is.
    */
-  hopAtMs?: Timestamp | null;
+  hopAtMs?: UnixMillis | null;
 };
 
 /**
@@ -5171,7 +5220,7 @@ export type WorkflowInvokePayload = {
   /**
    * When the step was created, on its first attempt's message.
    */
-  stepCreatedAt?: Timestamp | null;
+  stepCreatedAt?: UnixMillis | null;
   /**
    * The run's creation data, on the run's first orchestrator message only.
    * When the run's `run_created` never landed, the orchestrator creates

@@ -101,7 +101,7 @@ use workflow_native_core::protocol::queue::{
 };
 use workflow_native_core::protocol::rules::{RulesCall, RulesLimits};
 use workflow_native_core::protocol::time::Timestamp;
-use workflow_native_core::protocol::world::Active;
+use workflow_native_core::protocol::world::{Active, WAIT_CONTINUATION_MAX_DELAY_MS};
 use workflow_native_core::protocol::world::{
     Capabilities, EventsGetInput, Features, RunsGetEncryptionKeyInput, RunsGetInput,
     StreamsWriteMultiInput, WorldCall, WorldError, WorldErrorCode, WorldResult,
@@ -212,7 +212,14 @@ impl Storage {
                 .await
                 .map(|result| WorldResult::Event(Box::new(result))),
             WorldCall::EventsCreate(input) => {
-                self.db.create(now, RulesCall::EventsCreate(input)).await
+                let (run_id, in_band) = (input.run_id.0.clone(), input.options.in_band);
+                match self.db.create(now, RulesCall::EventsCreate(input)).await {
+                    Err(error) if error.sentinel == "run_already_started" => {
+                        let run = self.db.get_run(&run_id).await?;
+                        Ok(super::started_run(run, in_band))
+                    }
+                    answer => answer,
+                }
             }
             WorldCall::EventsCreateBatch(input) => {
                 self.db
@@ -730,6 +737,8 @@ impl PostgresWorld {
             set_attributes: true,
             delete_data: true,
             analytics: true,
+            // Long waits hop as the Workflow SDK's do on every World.
+            max_queue_delay_ms: Some(WAIT_CONTINUATION_MAX_DELAY_MS),
             ..Features::default()
         }
     }

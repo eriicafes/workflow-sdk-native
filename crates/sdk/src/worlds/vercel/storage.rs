@@ -18,8 +18,8 @@ use workflow_native_protocol::time::{Millis, Timestamp};
 use workflow_native_protocol::world::{
     Active, Capabilities, EventBatchResult, EventLogSnapshot, EventResult, EventsCreateBatchInput,
     EventsCreateInput, EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams,
-    LockTickRef, LockTickResult, RunsGetInput, StreamsWriteMultiInput, WorldCall, WorldError,
-    WorldResult,
+    LockTickRef, LockTickResult, RunsGetInput, StreamsWriteMultiInput,
+    WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult,
 };
 
 use super::VercelWorld;
@@ -43,7 +43,7 @@ pub const SPEC_VERSION_SINGLE_ORCHESTRATOR: u32 = 9;
 
 /// The furthest ahead Vercel Queues delivers an orchestrator message: its
 /// default retention less an hour's buffer, as world-vercel clamps delays.
-pub const MAX_QUEUE_DELAY: Millis = Millis(23 * 60 * 60 * 1000);
+pub const MAX_QUEUE_DELAY: Millis = Millis(WAIT_CONTINUATION_MAX_DELAY_MS);
 
 /// The capabilities Vercel's World declares, as `@workflow/world-vercel`
 /// declares them.
@@ -1002,7 +1002,7 @@ struct Answer {
 impl Answer {
     fn build(self) -> Result<EventResult, WorldError> {
         Ok(EventResult {
-            event: self.event,
+            event: Some(self.event),
             events: self.events,
             has_more: self.has_more,
             run: self.run.map(|run| entity(run, "run")).transpose()?,
@@ -1193,7 +1193,7 @@ pub(super) fn entity<T: DeserializeOwned>(mut value: Value, what: &str) -> Resul
 
 fn result(event: Event) -> EventResult {
     EventResult {
-        event,
+        event: Some(event),
         events: Vec::new(),
         has_more: false,
         run: None,

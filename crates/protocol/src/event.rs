@@ -129,8 +129,9 @@ pub struct Event {
     pub run_id: RunId,
     /// The event's ID, which orders it in the log.
     pub event_id: EventId,
-    /// The event's type and data.
-    #[serde(flatten)]
+    /// The event's type and data. The data reads from `data`, or from
+    /// `eventData` as the Workflow SDK's World names it.
+    #[serde(flatten, deserialize_with = "event_data_alias::deserialize")]
     pub kind: EventKind,
     /// The step, hook or wait the event belongs to; empty for run events.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -163,8 +164,9 @@ pub struct Event {
 #[cfg_attr(feature = "schema", schemars(extend("x-flatten" = "")))]
 #[serde(rename_all = "camelCase")]
 pub struct NewEvent {
-    /// The event's type and data.
-    #[serde(flatten)]
+    /// The event's type and data. The data reads from `data`, or from
+    /// `eventData` as the Workflow SDK's World names it.
+    #[serde(flatten, deserialize_with = "event_data_alias::deserialize")]
     pub kind: EventKind,
     /// The step, hook or wait the event belongs to; empty for run events.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -765,4 +767,112 @@ fn is_zero(value: &u32) -> bool {
 
 fn default_true() -> bool {
     true
+}
+
+/// Reads an [`EventKind`] whose data is under `eventData`, as the Workflow
+/// SDK's World writes it, as one under `data`: it renames the key on the
+/// way to the derived reader.
+mod event_data_alias {
+    use std::fmt;
+
+    use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, Visitor};
+    use serde::{Deserialize, Deserializer, forward_to_deserialize_any};
+
+    use super::EventKind;
+
+    /// The keys an event's kind reads.
+    const KEYS: &[&str] = &["eventType", "data", "eventData"];
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<EventKind, D::Error> {
+        EventKind::deserialize(Aliased(deserializer))
+    }
+
+    struct Aliased<D>(D);
+
+    impl<'de, D: Deserializer<'de>> Deserializer<'de> for Aliased<D> {
+        type Error = D::Error;
+
+        fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, D::Error> {
+            self.0.deserialize_any(Renaming(visitor))
+        }
+
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            name: &'static str,
+            _fields: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, D::Error> {
+            self.0.deserialize_struct(name, KEYS, Renaming(visitor))
+        }
+
+        forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map enum identifier ignored_any
+        }
+    }
+
+    /// Hands a map on with its `eventData` key renamed `data`.
+    struct Renaming<V>(V);
+
+    impl<'de, V: Visitor<'de>> Visitor<'de> for Renaming<V> {
+        type Value = V::Value;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            self.0.expecting(f)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<V::Value, A::Error> {
+            self.0.visit_map(RenamedKeys(map))
+        }
+    }
+
+    struct RenamedKeys<A>(A);
+
+    impl<'de, A: MapAccess<'de>> MapAccess<'de> for RenamedKeys<A> {
+        type Error = A::Error;
+
+        fn next_key_seed<K: DeserializeSeed<'de>>(
+            &mut self,
+            seed: K,
+        ) -> Result<Option<K::Value>, A::Error> {
+            let Some(key) = self.0.next_key::<Key>()? else {
+                return Ok(None);
+            };
+            let key = if key.0 == "eventData" { "data" } else { &key.0 };
+            seed.deserialize(key.into_deserializer()).map(Some)
+        }
+
+        fn next_value_seed<T: DeserializeSeed<'de>>(
+            &mut self,
+            seed: T,
+        ) -> Result<T::Value, A::Error> {
+            self.0.next_value_seed(seed)
+        }
+
+        fn size_hint(&self) -> Option<usize> {
+            self.0.size_hint()
+        }
+    }
+
+    /// A map key as text.
+    struct Key(String);
+
+    impl<'de> Deserialize<'de> for Key {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct KeyVisitor;
+            impl Visitor<'_> for KeyVisitor {
+                type Value = Key;
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a key")
+                }
+                fn visit_str<E: de::Error>(self, v: &str) -> Result<Key, E> {
+                    Ok(Key(v.to_owned()))
+                }
+            }
+            deserializer.deserialize_str(KeyVisitor)
+        }
+    }
 }

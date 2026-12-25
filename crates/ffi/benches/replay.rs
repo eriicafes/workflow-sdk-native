@@ -92,10 +92,10 @@ impl Script {
                 status,
                 Status::Ok,
                 "{}",
-                String::from_utf8_lossy(session.output())
+                String::from_utf8_lossy(session.reply())
             );
         }
-        black_box(session.output());
+        black_box(session.reply());
     }
 }
 

@@ -155,8 +155,7 @@ export class Session {
   }
 
   call(fn, bytes) {
-    const exports = this.instance.exports;
-    return call(this, fn, exports.wfn_delivery_output, exports.wfn_delivery_output_len, bytes);
+    return call(this, fn, bytes);
   }
 }
 
@@ -178,8 +177,7 @@ export class RulesSession {
   }
 
   call(fn, bytes) {
-    const exports = this.instance.exports;
-    return call(this, fn, exports.wfn_rules_output, exports.wfn_rules_output_len, bytes);
+    return call(this, fn, bytes);
   }
 }
 
@@ -242,25 +240,26 @@ function zstdImports(exports) {
   };
 }
 
-// Calls a session's fn with bytes as its input, and returns a copy of the
-// session's output.
-function call(session, fn, output, outputLen, bytes) {
+// Calls a session's fn with bytes as its input, and returns a copy of its
+// reply. fn returns where its output is, the address in the low 32 bits and
+// the length in the high 32: a status byte, then the reply or the error.
+function call(session, fn, bytes) {
   const pointer = session.instance.write(bytes);
-  const status = fn(session.handle, pointer, bytes.length);
-  const copy = new Uint8Array(
-    session.instance.exports.memory.buffer,
-    output(session.handle),
-    outputLen(session.handle),
-  ).slice();
-  if (status !== 0) throw new CoreError(status, new TextDecoder().decode(copy));
-  return copy;
+  const output = fn(session.handle, pointer, bytes.length);
+  const memory = new Uint8Array(session.instance.exports.memory.buffer);
+  const start = Number(output & 0xffffffffn);
+  const end = start + Number(output >> 32n);
+  const status = memory[start];
+  const reply = memory.slice(start + 1, end);
+  if (status !== 0) throw new CoreError(status, new TextDecoder().decode(reply));
+  return reply;
 }
 
 // Copies plain objects and arrays without their undefined values, sharing
 // everything else.
 function defined(value) {
   if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : defined(item)));
-  if (value === null || typeof value !== "object" || ArrayBuffer.isView(value)) return value;
+  if (value === null || typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof Date) return value;
   const copy = {};
   for (const key in value) {
     const item = value[key];

@@ -16,7 +16,7 @@ use super::{
     IN_BAND_COUNT_AT_RUN_CREATION, IN_BAND_SUPERSEDED, Log, OrchestratorDelivery,
     RUN_ALREADY_STARTED, SINGLE_ORCHESTRATOR_SPEC, State, run_ended,
 };
-use crate::delivery::{Action, call_failed, retry};
+use crate::delivery::{Action, Appended, call_failed, retry};
 use crate::protocol::entities::Run;
 use crate::protocol::event::{Event, EventKind};
 use crate::protocol::ids::EventId;
@@ -107,7 +107,7 @@ impl OrchestratorDelivery {
     /// `None` when the answer holds less than the whole log.
     fn first_log(&mut self, mut result: EventResult) -> Option<EventResult> {
         let run = result.run.take()?;
-        let slot = result.event.event_id.slot()?;
+        let slot = result.appended().event_id.slot()?;
         if result.has_more || slot != FIRST_EVENT_SLOT + 1 + result.events.len() as u64 {
             return None;
         }

@@ -199,7 +199,12 @@ pub struct WorkflowInvokePayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_created_event_id: Option<EventId>,
     /// When the step was created, on its first attempt's message.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
     pub step_created_at: Option<Timestamp>,
     /// The run's creation data, on the run's first orchestrator message only.
     /// When the run's `run_created` never landed, the orchestrator creates
@@ -432,7 +437,12 @@ pub struct RunDispatchContext {
     /// The run's spec version.
     pub spec_version: u32,
     /// When an orchestrator first started the run, when the sender knew it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
     pub started_at: Option<Timestamp>,
     /// The first run of the run's lineage: its `$rootRunId` attribute, or
     /// the run itself.
@@ -451,10 +461,20 @@ pub struct WaitContinuation {
     #[serde(default)]
     pub attempt: u32,
     /// When the wait is due, on an intermediate hop.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
     pub resume_at_ms: Option<Timestamp>,
     /// When this hop is due, before the wait is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
     pub hop_at_ms: Option<Timestamp>,
 }
 

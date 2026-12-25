@@ -28,6 +28,15 @@ pub(crate) fn with_env(limits: &Limits) -> Limits {
 ///   that window it stops starting them, when it is a nonnegative number.
 /// - `WORKFLOW_REPLAY_TIMEOUT_MS`: how long one replay may run.
 /// - `WORKFLOW_MAX_EVENTS_OVERRIDE`: the most events a run may record.
+/// - `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS`: the longest hop of a
+///   wait's timer, an integer of at least 1 second; the World's own limit
+///   still applies when it is lower.
+/// - `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS`: the near-elapsed
+///   threshold of waits, a nonnegative number of seconds.
+///
+/// The last two are read as the SDK's `envNumber` reads them: a value that
+/// isn't a finite number, or an integer where one is wanted, is ignored, and
+/// one below the minimum is clamped to it.
 ///
 /// An invalid value is ignored, with a warning for those the Workflow SDK
 /// warns about.
@@ -69,7 +78,51 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
             limit
         })
     });
+    limits.wait_continuation_max_delay = limits.wait_continuation_max_delay.or_else(|| {
+        var("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS").and_then(|raw| {
+            env_seconds(
+                "WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS",
+                &raw,
+                true,
+                1.0,
+            )
+        })
+    });
+    limits.near_elapsed_wait_threshold = limits.near_elapsed_wait_threshold.or_else(|| {
+        var("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS").and_then(|raw| {
+            env_seconds(
+                "WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS",
+                &raw,
+                false,
+                0.0,
+            )
+        })
+    });
     limits
+}
+
+/// Reads a number of seconds as the Workflow SDK's `envNumber` does, as
+/// milliseconds: a value that isn't a finite number (or an integer, when
+/// `integer`) is ignored, and one below `min` is clamped to it.
+fn env_seconds(name: &str, raw: &str, integer: bool, min: f64) -> Option<Millis> {
+    let parsed = raw.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    let Some(seconds) = parsed.filter(|n| !integer || n.fract() == 0.0) else {
+        let kind = if integer {
+            "finite integer"
+        } else {
+            "finite number"
+        };
+        warn_once(
+            raw,
+            &format!("ignoring {name}: not a {kind}; using default"),
+        );
+        return None;
+    };
+    if seconds < min {
+        warn_once(raw, &format!("{name} below minimum {min}; clamped"));
+        return Some(Millis((min * 1000.0) as u64));
+    }
+    Some(Millis((seconds * 1000.0).min(u64::MAX as f64) as u64))
 }
 
 /// Reads `WORKFLOW_MAX_INLINE_STEPS`, clamped to 16.
@@ -121,8 +174,12 @@ mod tests {
                 ("WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS", "0"),
                 ("WORKFLOW_REPLAY_TIMEOUT_MS", "120000.5"),
                 ("WORKFLOW_MAX_EVENTS_OVERRIDE", "1000"),
+                ("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", "60"),
+                ("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", "7.5"),
             ]),
         );
+        assert_eq!(limits.wait_continuation_max_delay, Some(Millis(60_000)));
+        assert_eq!(limits.near_elapsed_wait_threshold, Some(Millis(7_500)));
         assert_eq!(limits.max_inline_steps, Some(5));
         assert_eq!(limits.max_inline_steps_duration, Some(Millis(90_000)));
         assert_eq!(limits.inline_step_deadline_margin, Some(Millis(0)));
@@ -157,6 +214,19 @@ mod tests {
     }
 
     #[test]
+    fn clamps_the_wait_limits_to_their_minimums() {
+        let limits = with_vars(
+            &Limits::default(),
+            vars(&[
+                ("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", "0"),
+                ("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", "-3"),
+            ]),
+        );
+        assert_eq!(limits.wait_continuation_max_delay, Some(Millis(1_000)));
+        assert_eq!(limits.near_elapsed_wait_threshold, Some(Millis(0)));
+    }
+
+    #[test]
     fn ignores_invalid_values() {
         for (name, value) in [
             ("WORKFLOW_MAX_INLINE_STEPS", "-1"),
@@ -169,6 +239,9 @@ mod tests {
             ("WORKFLOW_MAX_EVENTS_OVERRIDE", "0"),
             ("WORKFLOW_MAX_EVENTS_OVERRIDE", "1.5"),
             ("WORKFLOW_MAX_EVENTS_OVERRIDE", ""),
+            ("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", "1.5"),
+            ("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", "soon"),
+            ("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", "inf"),
         ] {
             let limits = with_vars(&Limits::default(), vars(&[(name, value)]));
             assert_eq!(limits, Limits::default(), "{name}={value:?}");

@@ -16,7 +16,7 @@ use super::{
     State, USER_ERROR, event_type_name, fatal_validation, run_ended, superseded,
     validation_failure,
 };
-use crate::delivery::{Action, call_failed, delivery_prefix, retry, run_queue_input};
+use crate::delivery::{Action, Appended, call_failed, delivery_prefix, retry, run_queue_input};
 use crate::protocol::entities::HookForceClaim;
 use crate::protocol::event::{
     EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
@@ -422,7 +422,7 @@ impl OrchestratorDelivery {
         let id = writes.pass.hooks[index].id.0.clone();
         match result {
             Some(Ok(WorldResult::Event(result))) => {
-                let claimed_from = match &result.event.kind {
+                let claimed_from = match &result.appended().kind {
                     EventKind::HookCreated(data) => data.force_claimed_from.clone(),
                     _ => None,
                 }
@@ -432,7 +432,7 @@ impl OrchestratorDelivery {
                         .as_ref()
                         .and_then(|hook| hook.claimed_from.clone())
                 });
-                if matches!(result.event.kind, EventKind::HookConflict(_)) {
+                if matches!(result.appended().kind, EventKind::HookConflict(_)) {
                     writes.skipped.insert(id);
                     writes.conflicted = true;
                 } else if creating && writes.pass.hooks[index].awaited {

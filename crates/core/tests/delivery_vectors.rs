@@ -75,7 +75,7 @@ fn resilient_start_answered_without_the_run() {
     // runs.get, refused; then run_started, answered without the run.
     for entry in &mut script[..4] {
         if let Some(send) = entry.get_mut("send") {
-            if let Some(answer) = send.pointer_mut("/input/result/ok/event") {
+            if let Some(answer) = send.pointer_mut("/input/completed/0/result/ok/event") {
                 answer.as_object_mut().unwrap().remove("run");
             }
             let send: HostMessage = serde_json::from_value(send.take()).unwrap();

@@ -173,18 +173,24 @@ pub(crate) fn observe(ends: &mut Vec<RunEnd>, result: &WorldResult) {
         });
     };
     match result {
-        WorldResult::Event(result) => add(
-            &result.event,
-            result.allocated,
-            result.run.as_ref().map(|run| run.workflow_name.as_str()),
-        ),
-        WorldResult::EventBatch(batch) => {
-            for result in batch.results.iter().flatten() {
+        WorldResult::Event(result) => {
+            if let Some(event) = &result.event {
                 add(
-                    &result.event,
+                    event,
                     result.allocated,
                     result.run.as_ref().map(|run| run.workflow_name.as_str()),
                 );
+            }
+        }
+        WorldResult::EventBatch(batch) => {
+            for result in batch.results.iter().flatten() {
+                if let Some(event) = &result.event {
+                    add(
+                        event,
+                        result.allocated,
+                        result.run.as_ref().map(|run| run.workflow_name.as_str()),
+                    );
+                }
             }
         }
         _ => {}

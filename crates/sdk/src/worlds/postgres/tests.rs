@@ -546,10 +546,16 @@ async fn a_waiting_call_is_answered_with_its_tick() {
     let a = start_lock_run(&world, 1).await;
     let b = start_lock_run(&world, 2).await;
     let held = lock_call(&world, &a, "db", 1).await;
-    assert_eq!(held.event.kind.event_type().as_str(), "lock_acquired");
+    assert_eq!(
+        held.event.as_ref().unwrap().kind.event_type().as_str(),
+        "lock_acquired"
+    );
     assert!(held.lock_tick.is_none(), "nobody waits");
     let waiting = lock_call(&world, &b, "db", 1).await;
-    assert_eq!(waiting.event.kind.event_type().as_str(), "lock_created");
+    assert_eq!(
+        waiting.event.as_ref().unwrap().kind.event_type().as_str(),
+        "lock_created"
+    );
     let named = waiting.lock_tick.expect("b waits");
     assert_eq!(
         named.id,

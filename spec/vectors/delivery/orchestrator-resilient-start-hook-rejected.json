@@ -42,9 +42,9 @@
     "capabilities": {
       "inBandFence": true
     },
-    "features": {
-      "createBatch": true
-    }
+    "methods": [
+      "events.createBatch"
+    ]
   },
   "script": [
     {
@@ -67,15 +67,19 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 1,
-          "result": {
-            "err": {
-              "code": "not_found",
-              "sentinel": "run_not_found",
-              "message": "run not found"
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 1,
+              "result": {
+                "err": {
+                  "code": "not_found",
+                  "sentinel": "run_not_found",
+                  "message": "run not found"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },
@@ -117,15 +121,19 @@
       "send": {
         "now": 1742984115076,
         "input": {
-          "type": "effectCompleted",
-          "id": 2,
-          "result": {
-            "err": {
-              "code": "invalid_argument",
-              "sentinel": "START_HOOK_ADMISSION_REJECTED",
-              "message": "start hook rejected"
+          "type": "effectsCompleted",
+          "completed": [
+            {
+              "id": 2,
+              "result": {
+                "err": {
+                  "code": "invalid_argument",
+                  "sentinel": "START_HOOK_ADMISSION_REJECTED",
+                  "message": "start hook rejected"
+                }
+              }
             }
-          }
+          ]
         }
       }
     },

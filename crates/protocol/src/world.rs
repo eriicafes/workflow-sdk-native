@@ -179,7 +179,12 @@ pub struct EventsCreateOptions {
     #[serde(default, skip_serializing_if = "is_false")]
     pub after_step_body: bool,
     /// When the step a first step_started starts was created. Telemetry.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::time::number"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<crate::time::UnixMillis>"))]
     pub step_created_at: Option<Timestamp>,
 }
 
@@ -278,7 +283,11 @@ pub struct EventLogSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct EventResult {
     /// The appended event, or the one already admitted for the same write.
-    pub event: Event,
+    /// A `run_started` of a run that is already running appends none, and
+    /// the World answers with the run alone, as the Workflow SDK's Worlds
+    /// do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<Event>,
     /// The events the options selected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<Event>,
@@ -350,6 +359,8 @@ pub struct LockTickRef {
     /// The tick, chosen by the World.
     pub id: String,
     /// When the tick should run.
+    #[serde(with = "crate::time::required_number")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::time::UnixMillis"))]
     pub at: Timestamp,
 }
 
@@ -444,7 +455,12 @@ pub enum WorldErrorCode {
 /// The World behavior the core adapts to, as the Workflow SDK's
 /// `WorldCapabilities` names it. Each is unsupported when unset, so a World
 /// that declares nothing gets the conservative behavior.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+///
+/// It reads a World's declaration as the SDK's `parseWorldCapabilities`
+/// does: an unknown key is ignored, and a capability of another shape than
+/// its own (a boolean, or `{active}` for `hookRetention` and
+/// `atomicStartHook`) reads as unset.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -499,6 +515,138 @@ pub struct Capabilities {
     /// the deployment they are pinned to.
     #[serde(default, skip_serializing_if = "is_false")]
     pub deployment_affinity: bool,
+}
+
+impl<'de> Deserialize<'de> for Capabilities {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let declared = match Declared::deserialize(deserializer)? {
+            Declared::Map(entries) => entries,
+            _ => return Ok(Capabilities::default()),
+        };
+        let mut capabilities = Capabilities::default();
+        for (name, value) in declared {
+            let flag = match value {
+                Declared::Bool(on) => Some(on),
+                _ => None,
+            };
+            let active = match value {
+                Declared::Active(active) => Some(Active { active }),
+                _ => None,
+            };
+            let field = match name.as_str() {
+                "hookRetention" => {
+                    capabilities.hook_retention = active;
+                    continue;
+                }
+                "atomicStartHook" => {
+                    capabilities.atomic_start_hook = active;
+                    continue;
+                }
+                "maxConcurrency" => &mut capabilities.max_concurrency,
+                "inBandFence" => &mut capabilities.in_band_fence,
+                "consumedThrough" => &mut capabilities.consumed_through,
+                "batchOutcomeBarrier" => &mut capabilities.batch_outcome_barrier,
+                "rateLimits" => &mut capabilities.rate_limits,
+                "rateEventsInBatch" => &mut capabilities.rate_events_in_batch,
+                "locks" => &mut capabilities.locks,
+                "lockTicks" => &mut capabilities.lock_ticks,
+                "hookResumeDedup" => &mut capabilities.hook_resume_dedup,
+                "resolvedHookResume" => &mut capabilities.resolved_hook_resume,
+                "hookForceClaim" => &mut capabilities.hook_force_claim,
+                "deploymentAffinity" => &mut capabilities.deployment_affinity,
+                _ => continue,
+            };
+            *field = flag.unwrap_or(false);
+        }
+        Ok(capabilities)
+    }
+}
+
+/// A value of a World's capabilities declaration, as far as the core reads
+/// it: a boolean, an `{active}` object, or anything else.
+enum Declared {
+    Bool(bool),
+    Active(bool),
+    Map(Vec<(String, Declared)>),
+    Other,
+}
+
+impl<'de> Deserialize<'de> for Declared {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(DeclaredVisitor)
+    }
+}
+
+struct DeclaredVisitor;
+
+impl<'de> serde::de::Visitor<'de> for DeclaredVisitor {
+    type Value = Declared;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a capabilities declaration")
+    }
+
+    fn visit_bool<E>(self, v: bool) -> Result<Declared, E> {
+        Ok(Declared::Bool(v))
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_i128<E>(self, _: i128) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_u128<E>(self, _: u128) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_bytes<E>(self, _: &[u8]) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_none<E>(self) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_unit<E>(self) -> Result<Declared, E> {
+        Ok(Declared::Other)
+    }
+
+    fn visit_some<D: serde::Deserializer<'de>>(self, d: D) -> Result<Declared, D::Error> {
+        Declared::deserialize(d)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Declared, A::Error> {
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(Declared::Other)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Declared, A::Error> {
+        let mut entries = Vec::new();
+        while let Some(key) = map.next_key::<String>()? {
+            entries.push((key, map.next_value::<Declared>()?));
+        }
+        // `{active: <boolean>}` is an active flag; any other object holds
+        // capabilities, or is malformed and read as such.
+        match entries.as_slice() {
+            [(key, Declared::Bool(active))] if key == "active" => Ok(Declared::Active(*active)),
+            _ => Ok(Declared::Map(entries)),
+        }
+    }
 }
 
 /// A capability that is on for some runs.
@@ -598,6 +746,69 @@ pub struct Features {
     pub events_feed: bool,
 }
 
+/// The furthest ahead the Workflow SDK queues a wait's timer on any World,
+/// its `WAIT_CONTINUATION_MAX_DELAY_SECONDS`: 23 hours, an hour under
+/// Vercel Queues' message retention. A World whose queue reaches further
+/// declares it as its [`Features::max_queue_delay_ms`] to hop as the SDK
+/// does.
+pub const WAIT_CONTINUATION_MAX_DELAY_MS: u64 = 82_800_000;
+
+impl Features {
+    /// The optional members a World has, from its methods' dotted names in
+    /// the Workflow SDK's World: `events.createBatch` is
+    /// [`Features::create_batch`], any `analytics.*` method is
+    /// [`Features::analytics`], and so on. The queue's maximum delay is not
+    /// a method, so it is left unset.
+    pub fn from_methods<S: AsRef<str>>(methods: &[S]) -> Self {
+        let mut features = Features::default();
+        for method in methods {
+            let method = method.as_ref();
+            for (name, flag) in FEATURE_METHODS {
+                if method == *name || name.ends_with('.') && method.starts_with(name) {
+                    *flag(&mut features) = true;
+                }
+            }
+        }
+        features
+    }
+
+    /// The dotted names of the World methods the features declare, one for
+    /// each: the methods [`Features::from_methods`] reads back to them.
+    pub fn methods(&self) -> Vec<String> {
+        // A feature two names stand for is listed under the first.
+        let mut left = self.clone();
+        let mut methods = Vec::new();
+        for (name, flag) in FEATURE_METHODS {
+            if std::mem::take(flag(&mut left)) {
+                let wildcard = if name.ends_with('.') { "*" } else { "" };
+                methods.push(format!("{name}{wildcard}"));
+            }
+        }
+        methods
+    }
+}
+
+/// The World methods each feature stands for, by their dotted names in the
+/// Workflow SDK's World. A name ending in `.` stands for any method of that
+/// namespace.
+const FEATURE_METHODS: &[(&str, FeatureFlag)] = &[
+    ("analytics.", |f| &mut f.analytics),
+    ("runs.experimentalSetAttributes", |f| &mut f.set_attributes),
+    ("runs.deleteDataMany", |f| &mut f.delete_data),
+    ("regionForRunId", |f| &mut f.regional_run_ids),
+    ("events.createBatch", |f| &mut f.create_batch),
+    ("getManifest", |f| &mut f.manifest),
+    ("streams.get", |f| &mut f.stream_read),
+    ("experimental_usage.", |f| &mut f.usage),
+    ("analytics.usage.", |f| &mut f.usage),
+    ("runs.getMany", |f| &mut f.get_many),
+    ("runs.cancelMany", |f| &mut f.cancel_many),
+    ("events.subscribe", |f| &mut f.events_feed),
+];
+
+/// Selects one feature's flag.
+type FeatureFlag = fn(&mut Features) -> &mut bool;
+
 /// The input of `locks.tick`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -625,4 +836,35 @@ pub struct LockTickResult {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Features;
+
+    #[test]
+    fn features_round_trip_through_methods() {
+        let features = Features {
+            analytics: true,
+            create_batch: true,
+            usage: true,
+            events_feed: true,
+            ..Features::default()
+        };
+        let methods = features.methods();
+        assert_eq!(
+            methods,
+            [
+                "analytics.*",
+                "events.createBatch",
+                "experimental_usage.*",
+                "events.subscribe"
+            ]
+        );
+        assert_eq!(Features::from_methods(&methods), features);
+        // A World's own method names, as the SDK's World has them.
+        let read =
+            Features::from_methods(&["analytics.runs.list", "analytics.usage.getRun", "runs.get"]);
+        assert!(read.analytics && read.usage && !read.create_batch);
+    }
 }

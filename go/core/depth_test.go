@@ -204,12 +204,12 @@ func stepDelivery(ctx context.Context, instance *core.Instance, input []byte, ou
 	defer session.Free(ctx)
 	var stepInput []byte
 	inputs := []map[string]any{
-		{"type": "effectCompleted", "id": 1, "result": map[string]any{"ok": map[string]any{"event": map[string]any{"event": map[string]any{
+		{"type": "effectsCompleted", "completed": []any{map[string]any{"id": 1, "result": map[string]any{"ok": map[string]any{"event": map[string]any{"event": map[string]any{
 			"runId": benchRunID, "eventId": "evnt_01JQ8Z5K3M0000000000000074", "eventType": "step_started",
 			"data":          map[string]any{"stepName": "charge", "attempt": 1},
 			"correlationId": stepID, "createdAt": now + 5, "specVersion": 9,
-		}}}}},
-		{"type": "effectCompleted", "id": 2, "result": map[string]any{"ok": map[string]any{"encryptionKey": nil}}},
+		}}}}}}},
+		{"type": "effectsCompleted", "completed": []any{map[string]any{"id": 2, "result": map[string]any{"ok": map[string]any{"encryptionKey": nil}}}}},
 		{"type": "stepsCompleted", "completed": []any{map[string]any{"stepId": stepID, "outcome": outcome}}},
 	}
 	for _, input := range inputs {

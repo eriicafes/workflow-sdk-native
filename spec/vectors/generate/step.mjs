@@ -60,7 +60,14 @@ class Vector {
     this.script.push({ expect: { type: 'effects', effects } });
     return effects.map((e) => e.id);
   }
-  reply(id, result) { this.script.push({ send: { now: this.now, input: { type: 'effectCompleted', id, result } } }); return this; }
+  // Answers an effect. Answers in a row go in one effectsCompleted, as a
+  // host that makes the calls together answers them.
+  reply(id, result) {
+    const last = this.script.at(-1);
+    if (last?.send?.input.type === 'effectsCompleted' && last.send.now === this.now) last.send.input.completed.push({ id, result });
+    else this.script.push({ send: { now: this.now, input: { type: 'effectsCompleted', completed: [{ id, result }] } } });
+    return this;
+  }
   expect(next) { this.script.push({ expect: next }); return this; }
   send(input) { this.script.push({ send: { now: this.now, input } }); return this; }
   stepCommand(command, reply) { this.script.push({ stepCommand: { stepId: STEP_ID, command }, reply }); return this; }

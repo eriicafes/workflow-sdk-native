@@ -94,7 +94,7 @@ impl Store {
                     .map(|event| {
                         WorldResult::Event(Box::new(
                             workflow_native_core::protocol::world::EventResult {
-                                event: event.clone(),
+                                event: Some(event.clone()),
                                 events: Vec::new(),
                                 has_more: false,
                                 run: None,
@@ -154,8 +154,34 @@ impl Store {
             }
             other => return Err(errors::unimplemented(other.method())),
         };
+        let (run_id, in_band) = match &call {
+            RulesCall::EventsCreate(input) => (Some(input.run_id.0.clone()), input.options.in_band),
+            _ => (None, false),
+        };
         let decision = self.decide(now, call);
         match decision.error {
+            // A run_started of a started run appends nothing, and the SDK's
+            // Worlds answer it with the run and no event, an in-band one
+            // having allocated no slots.
+            Some(error) if error.sentinel == "run_already_started" => {
+                let record = run_id.and_then(|id| self.runs.get(&id)).ok_or(error)?;
+                Ok(WorldResult::Event(Box::new(
+                    workflow_native_core::protocol::world::EventResult {
+                        event: None,
+                        events: Vec::new(),
+                        has_more: false,
+                        run: Some(record.run.clone()),
+                        step: None,
+                        hook: None,
+                        wait: None,
+                        step_created: false,
+                        allocated: in_band.then_some(0),
+                        max_events: Some(rules::max_events_for(&record.run, MAX_EVENTS)),
+                        lock_handoffs: Vec::new(),
+                        lock_tick: None,
+                    },
+                )))
+            }
             Some(error) => Err(error),
             None => Ok(decision.result.expect("a decision answers")),
         }

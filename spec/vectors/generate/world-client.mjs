@@ -8,9 +8,10 @@
 // protocol's form as the adapter converts its answers.
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync, readFileSync } from 'node:fs';
 import { SDK, VECTORS } from './paths.mjs';
+import { asSent, inProtocolForm } from './protocol-form.mjs';
 import { createSimStore } from './world-sim/store.ts';
 import { createSimStreamer } from './world-sim/streams.ts';
-import { callWorld, toProtocol, worldError } from '../../../js/world.mjs';
+import { callWorld, worldError } from '../../../js/world.mjs';
 
 const worldPkg = await import(`${SDK}/@workflow/world/dist/index.js`);
 const OUT = `${VECTORS}/world-client`;
@@ -126,7 +127,7 @@ scenario('unimplemented', 'client calls the reference World has no methods for',
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) unlinkSync(`${OUT}/${f}`);
 for (const s of scenarios) {
-  const script = await play(s.body);
+  const script = inProtocolForm(await play(s.body));
   const vector = { name: s.name, source: s.source, kind: 'world-client', script };
   writeFileSync(`${OUT}/${s.file}.json`, JSON.stringify(vector, replacer, 2) + '\n');
 }
@@ -143,7 +144,7 @@ async function play(body) {
     },
     async call(method, input) {
       const call = { method, input };
-      const result = await callWorld(store, structuredClone(call));
+      const result = await callWorld(store, asSent(call));
       script.push({ now: w.now, call, result });
       return result;
     },
@@ -198,27 +199,26 @@ async function play(body) {
 }
 
 // Answers a client call with the store's and the streamer's methods, in the
-// protocol's `ClientResult` form.
+// SDK's shapes, which the vectors hold in the protocol's `ClientResult` form.
 async function answer(store, streamer, { method, input }) {
-  const page = (value, name) => toProtocol(value, `${name}List`);
   switch (method) {
     case 'runs.list': {
       const result = await store.runs.list(input);
-      return { runs: page(result, 'Run') };
+      return { runs: result };
     }
     case 'steps.get': {
       const step = await store.steps.get(input.runId, input.stepId, { resolveData: input.resolveData });
-      return { step: toProtocol(step, 'Step') };
+      return { step };
     }
     case 'steps.list':
-      return { steps: page(await store.steps.list(input), 'Step') };
+      return { steps: await store.steps.list(input) };
     case 'events.listByCorrelationId': {
       const result = await store.events.listByCorrelationId(input);
       const full = await store.events.listByCorrelationId({ ...input, resolveData: 'all' });
-      return { correlatedEvents: page(withData(result, full), 'Event') };
+      return { correlatedEvents: withData(result, full) };
     }
     case 'hooks.get':
-      return { hook: toProtocol(await store.hooks.get(input.hookId, { resolveData: input.resolveData }), 'Hook') };
+      return { hook: await store.hooks.get(input.hookId, { resolveData: input.resolveData }) };
     case 'hooks.list':
       return { hooks: page(await store.hooks.list(input), 'Hook') };
     case 'streams.close':
@@ -233,7 +233,7 @@ async function answer(store, streamer, { method, input }) {
         cursor = String(input.startIndex < 0 ? Math.max(0, tailIndex + 1 + input.startIndex) : input.startIndex);
       }
       const chunks = await streamer.streams.getChunks(input.runId, input.name, { limit: input.limit, cursor });
-      return { streamChunks: toProtocol(chunks, 'StreamChunksPage') };
+      return { streamChunks: chunks };
     }
     case 'streams.getInfo':
       return { streamInfo: await streamer.streams.getInfo(input.runId, input.name) };

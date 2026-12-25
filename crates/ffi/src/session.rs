@@ -2,9 +2,10 @@
 //! C ABI and the wasm exports.
 //!
 //! A [`Session`] holds one [`Delivery`] and an output buffer. Each call
-//! decodes its input in the session's [`Format`], and on success writes the
-//! machine's [`Next`] to the output, so a host reads what to do next without
-//! another call. On failure the output holds the error as UTF-8 text.
+//! decodes its input in the session's [`Format`] and writes its output: the
+//! call's [`Status`] as one byte, then on success the machine's reply, such
+//! as its [`Next`], so a host reads what to do next without another call,
+//! and on failure the error as UTF-8 text.
 //!
 //! A [`RulesSession`] does the same for one [`Rules`] decision: its output
 //! is the machine's
@@ -45,9 +46,9 @@ impl Format {
     }
 }
 
-/// How a call ended. The C ABI returns it as an integer.
+/// How a call ended. A call's output starts with it, as a byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
+#[repr(u8)]
 pub enum Status {
     /// The call succeeded; the output holds the machine's next request.
     Ok = 0,
@@ -91,11 +92,6 @@ impl Session {
         })
     }
 
-    /// Writes the machine's [`Next`] to the output again.
-    pub fn current(&mut self) -> Status {
-        self.guard(Self::next)
-    }
-
     /// Answers the machine with an encoded [`HostMessage`].
     pub fn send(&mut self, input: &[u8]) -> Status {
         self.guard(|session| {
@@ -136,9 +132,20 @@ impl Session {
         })
     }
 
-    /// Returns the output of the last call.
+    /// Returns the output of the last call: its status byte, then its reply
+    /// or error.
     pub fn output(&self) -> &[u8] {
         &self.output
+    }
+
+    /// Returns the reply or error of the last call, after its status byte.
+    pub fn reply(&self) -> &[u8] {
+        self.output.get(1..).unwrap_or_default()
+    }
+
+    /// Writes a misuse of the session, such as a null input, to the output.
+    pub fn misuse(&mut self, message: &str) {
+        fail(&mut self.output, Status::Misuse, message);
     }
 
     /// Runs a call and writes what it returns, or its error, to the output.
@@ -149,20 +156,14 @@ impl Session {
     ) -> Status {
         let result = catch_unwind(AssertUnwindSafe(|| {
             let value = call(self)?;
-            self.output.clear();
-            encode(self.format, &value, &mut self.output)
-                .map_err(|error| (Status::Decode, format!("encoding the output: {error}")))
+            succeed(&mut self.output, self.format, &value)
         }));
         match result {
             Ok(Ok(())) => Status::Ok,
-            Ok(Err((status, message))) => {
-                self.output = message.into_bytes();
-                status
-            }
+            Ok(Err((status, message))) => fail(&mut self.output, status, &message),
             Err(_) => {
                 self.delivery = None;
-                self.output = b"the core panicked".to_vec();
-                Status::Panic
+                fail(&mut self.output, Status::Panic, "the core panicked")
             }
         }
     }
@@ -219,9 +220,20 @@ impl RulesSession {
         })
     }
 
-    /// Returns the output of the last call.
+    /// Returns the output of the last call: its status byte, then its reply
+    /// or error.
     pub fn output(&self) -> &[u8] {
         &self.output
+    }
+
+    /// Returns the reply or error of the last call, after its status byte.
+    pub fn reply(&self) -> &[u8] {
+        self.output.get(1..).unwrap_or_default()
+    }
+
+    /// Writes a misuse of the session, such as a null input, to the output.
+    pub fn misuse(&mut self, message: &str) {
+        fail(&mut self.output, Status::Misuse, message);
     }
 
     /// Runs a call and writes what the machine needs next, or the call's
@@ -230,28 +242,43 @@ impl RulesSession {
         let result = catch_unwind(AssertUnwindSafe(|| {
             call(self)?;
             let rules = self.rules.as_ref().ok_or_else(rules_not_started)?;
-            self.output.clear();
-            encode(self.format, rules.next(), &mut self.output)
-                .map_err(|error| (Status::Decode, format!("encoding the output: {error}")))
+            succeed(&mut self.output, self.format, rules.next())
         }));
         match result {
             Ok(Ok(())) => Status::Ok,
-            Ok(Err((status, message))) => {
-                self.output = message.into_bytes();
-                status
-            }
+            Ok(Err((status, message))) => fail(&mut self.output, status, &message),
             Err(_) => {
                 self.rules = None;
-                self.output = b"the core panicked".to_vec();
-                Status::Panic
+                fail(&mut self.output, Status::Panic, "the core panicked")
             }
         }
     }
 }
 
+/// Writes a successful call's output: status 0, then `value`.
+fn succeed<T: Serialize>(
+    output: &mut Vec<u8>,
+    format: Format,
+    value: &T,
+) -> Result<(), (Status, String)> {
+    output.clear();
+    output.push(Status::Ok as u8);
+    encode(format, value, output)
+        .map_err(|error| (Status::Decode, format!("encoding the output: {error}")))
+}
+
+/// Writes a failed call's output: its status, then its error. Returns the
+/// status.
+fn fail(output: &mut Vec<u8>, status: Status, message: &str) -> Status {
+    output.clear();
+    output.push(status as u8);
+    output.extend_from_slice(message.as_bytes());
+    status
+}
+
 pub(crate) fn decode<T: DeserializeOwned>(format: Format, input: &[u8]) -> Result<T, String> {
     match format {
-        Format::Cbor => cbor4ii::serde::from_slice(input).map_err(cbor_error),
+        Format::Cbor => workflow_native_protocol::cbor::from_slice(input).map_err(cbor_error),
         #[cfg(feature = "json")]
         Format::Json => serde_json::from_slice(input).map_err(|error| error.to_string()),
     }
@@ -292,7 +319,8 @@ pub(crate) fn encode<T: Serialize>(
     output: &mut Vec<u8>,
 ) -> Result<(), String> {
     match format {
-        Format::Cbor => cbor4ii::serde::to_writer(output, value).map_err(|error| error.to_string()),
+        Format::Cbor => workflow_native_protocol::cbor::to_writer(output, value)
+            .map_err(|error| error.to_string()),
         #[cfg(feature = "json")]
         Format::Json => serde_json::to_writer(output, value).map_err(|error| error.to_string()),
     }

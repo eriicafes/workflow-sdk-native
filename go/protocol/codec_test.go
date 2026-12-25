@@ -398,6 +398,8 @@ func plain(tb testing.TB, data []byte) any {
 			return json.Number(strconv.FormatUint(value, 10))
 		case int64:
 			return json.Number(strconv.FormatInt(value, 10))
+		case Timestamp:
+			return json.Number(strconv.FormatInt(int64(value), 10))
 		case float64:
 			return json.Number(strconv.FormatFloat(value, 'g', -1, 64))
 		case map[string]any:

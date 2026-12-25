@@ -122,7 +122,6 @@
                 "data": "Yw=="
               }
             ],
-            "cursor": null,
             "hasMore": false,
             "done": false
           }
@@ -148,7 +147,6 @@
                 "data": "Yw=="
               }
             ],
-            "cursor": null,
             "hasMore": false,
             "done": false
           }
@@ -221,7 +219,6 @@
                 "data": "Yw=="
               }
             ],
-            "cursor": null,
             "hasMore": false,
             "done": true
           }

@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"time"
 	"unicode/utf8"
 )
 
@@ -79,6 +80,17 @@ func (e *encoder) int(n int64) {
 func (e *encoder) float(f float64) {
 	bits := math.Float64bits(f)
 	e.buf = append(e.buf, 0xfb, byte(bits>>56), byte(bits>>48), byte(bits>>40), byte(bits>>32), byte(bits>>24), byte(bits>>16), byte(bits>>8), byte(bits))
+}
+
+// time writes a time of Unix milliseconds as a tag 1 time, epoch seconds:
+// whole seconds as an integer, others as a float, as the core writes one.
+func (e *encoder) time(millis int64) {
+	e.head(majorTag, 1)
+	if millis%1000 == 0 {
+		e.int(millis / 1000)
+	} else {
+		e.float(float64(millis) / 1000)
+	}
 }
 
 func (e *encoder) bool(b bool) {
@@ -168,6 +180,8 @@ func (e *encoder) any(value any) {
 		e.bytes(value)
 	case RawValue:
 		e.raw(value)
+	case Timestamp:
+		e.time(int64(value))
 	case int:
 		e.int(int64(value))
 	case int8:
@@ -663,6 +677,58 @@ func (d *decoder) millis() int64 {
 	return int64(f)
 }
 
+// time reads a time in Unix milliseconds as the core reads one: a tag 1
+// time of epoch seconds, a tag 0 RFC 3339 time, RFC 3339 text, or
+// milliseconds.
+func (d *decoder) time() int64 {
+	if d.err != nil {
+		return 0
+	}
+	if d.pos >= len(d.data) {
+		d.fail(errTruncated)
+		return 0
+	}
+	switch d.data[d.pos] >> 5 {
+	case majorTag:
+		start := d.pos
+		_, tag, _ := d.head()
+		switch tag {
+		case 0:
+			return d.rfc3339()
+		case 1:
+			if d.pos < len(d.data) && d.data[d.pos]>>5 <= majorNegint {
+				return d.int64() * 1000
+			}
+			seconds := d.float()
+			if d.err == nil && (math.IsNaN(seconds) || math.IsInf(seconds, 0)) {
+				d.failf("time %v is not a number of seconds", seconds)
+				return 0
+			}
+			return int64(math.Round(seconds * 1000))
+		}
+		d.pos = start
+		d.failf("expected a time, got tag %d", tag)
+		return 0
+	case majorText:
+		return d.rfc3339()
+	}
+	return d.millis()
+}
+
+// rfc3339 reads RFC 3339 text as Unix milliseconds.
+func (d *decoder) rfc3339() int64 {
+	text := d.text()
+	if d.err != nil {
+		return 0
+	}
+	t, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		d.failf("time %q is not RFC 3339", text)
+		return 0
+	}
+	return t.UnixMilli()
+}
+
 // raw reads one item and returns a copy of its encoding.
 func (d *decoder) raw() RawValue {
 	start := d.pos
@@ -734,7 +800,7 @@ func (d *decoder) skip() {
 // any reads a value of unknown shape: maps as map[string]any, arrays as
 // []any, text as string, byte strings as []byte, unsigned integers as
 // uint64, negative ones as int64, floats as float64, booleans, and null as
-// nil. A tag reads as its content.
+// nil. A time reads as a Timestamp, and another tag as its content.
 func (d *decoder) any() any {
 	if d.err != nil {
 		return nil
@@ -770,7 +836,11 @@ func (d *decoder) any() any {
 		}
 		return m
 	case majorTag:
-		d.head()
+		start := d.pos
+		if _, tag, _ := d.head(); tag == 0 || tag == 1 {
+			d.pos = start
+			return Timestamp(d.time())
+		}
 		if !d.enter() {
 			return nil
 		}

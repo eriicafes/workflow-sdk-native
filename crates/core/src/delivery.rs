@@ -13,6 +13,7 @@ use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use crate::lock_tick::LockTickDelivery;
 use crate::orchestrator::OrchestratorDelivery;
 use crate::protocol::entities::Run;
+use crate::protocol::event::{Event, EventType};
 use crate::protocol::payload::Payload;
 use crate::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunDispatchContext, WORKFLOW_QUEUE_PREFIX,
@@ -23,7 +24,7 @@ use crate::protocol::worker::{
     Activation, Command, CommandReply, DeliveryOutcome, DeliveryStart, Effect, EffectId, HostInput,
     HostMessage, Next, ParentNotice, StepCommand, StepCompletion, StepInvocation,
 };
-use crate::protocol::world::{WorldCall, WorldError, WorldResult};
+use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
 
 /// The spec version from which a run's payloads are compressed.
@@ -156,19 +157,45 @@ impl Delivery {
             self.now = message.now;
         }
         match (message.input, &self.action) {
-            (HostInput::EffectCompleted { id, result }, Action::Effects(_)) => {
-                let slot = self
-                    .effects
-                    .iter_mut()
-                    .find(|(effect, _)| effect.id == id)
-                    .ok_or_else(|| ProtocolError(format!("no effect {} is outstanding", id.0)))?;
-                if slot.1.is_some() {
-                    return Err(ProtocolError(format!(
-                        "effect {} was already answered",
-                        id.0
-                    )));
+            (HostInput::EffectsCompleted { completed }, Action::Effects(_)) => {
+                if completed.is_empty() {
+                    return Err(ProtocolError("effectsCompleted names no effect".into()));
                 }
-                slot.1 = Some(result);
+                for answer in &completed {
+                    match self
+                        .effects
+                        .iter()
+                        .find(|(effect, _)| effect.id == answer.id)
+                    {
+                        None => {
+                            return Err(ProtocolError(format!(
+                                "no effect {} is outstanding",
+                                answer.id.0
+                            )));
+                        }
+                        Some((_, Some(_))) => {
+                            return Err(ProtocolError(format!(
+                                "effect {} was already answered",
+                                answer.id.0
+                            )));
+                        }
+                        Some(_) => {}
+                    }
+                }
+                for answer in completed {
+                    let slot = self
+                        .effects
+                        .iter_mut()
+                        .find(|(effect, _)| effect.id == answer.id)
+                        .expect("every answer names an outstanding effect");
+                    if slot.1.is_some() {
+                        return Err(ProtocolError(format!(
+                            "effect {} was answered twice",
+                            answer.id.0
+                        )));
+                    }
+                    slot.1 = Some(answered(&slot.0.call, answer.result));
+                }
                 if self.effects.iter().all(|(_, result)| result.is_some()) {
                     let results = self
                         .effects
@@ -347,6 +374,27 @@ impl Delivery {
     }
 }
 
+/// The event a write's answer appended. Every answer the machines read holds
+/// one: [`Delivery::send`] reads an answer without one as a refusal.
+pub(crate) trait Appended {
+    /// The appended event.
+    fn appended(&self) -> &Event;
+    /// Takes the appended event.
+    fn into_appended(self) -> Event;
+}
+
+impl Appended for EventResult {
+    fn appended(&self) -> &Event {
+        self.event
+            .as_ref()
+            .expect("the delivery refuses eventless answers")
+    }
+
+    fn into_appended(self) -> Event {
+        self.event.expect("the delivery refuses eventless answers")
+    }
+}
+
 /// Ends a delivery with a failure the World retries as its queue retries
 /// failures.
 pub(crate) fn retry(message: impl Into<String>) -> Action {
@@ -441,36 +489,50 @@ pub(crate) fn wake_message(prefix: &str, run: &crate::protocol::entities::Run) -
 
 /// Formats a time as JavaScript's `Date.prototype.toISOString` does.
 pub(crate) fn iso_8601(time: Timestamp) -> String {
-    let millis = time.0.rem_euclid(1000);
-    let seconds = time.0.div_euclid(1000);
-    let days = seconds.div_euclid(86_400);
-    let of_day = seconds.rem_euclid(86_400);
-    // Howard Hinnant's civil_from_days.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let year = if (0..=9999).contains(&year) {
-        format!("{year:04}")
-    } else {
-        format!("{}{:06}", if year < 0 { '-' } else { '+' }, year.abs())
+    time.to_iso_string()
+}
+
+/// Reads a World call's answer as the machines take it, the same from every
+/// World: a write answered without an event is a refusal, `run_already_started`
+/// for a `run_started` (the Workflow SDK's Worlds answer a run that is
+/// already running with the run alone), and a failure for any other write.
+fn answered(
+    call: &WorldCall,
+    result: Result<WorldResult, WorldError>,
+) -> Result<WorldResult, WorldError> {
+    let eventless = |event_type: Option<EventType>| {
+        if event_type == Some(EventType::RunStarted) {
+            let run_id = match call {
+                WorldCall::EventsCreate(input) => input.run_id.0.as_str(),
+                _ => "",
+            };
+            crate::rules::errors::run_already_started(run_id)
+        } else {
+            crate::rules::errors::internal(format!("{} answered without an event", call.method()))
+        }
     };
-    format!(
-        "{year}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z",
-        of_day / 3600,
-        of_day % 3600 / 60,
-        of_day % 60
-    )
+    match (call, result) {
+        (WorldCall::EventsCreate(input), Ok(WorldResult::Event(result)))
+            if result.event.is_none() =>
+        {
+            Err(eventless(Some(input.event.kind.event_type())))
+        }
+        (WorldCall::EventsCreateBatch(input), Ok(WorldResult::EventBatch(mut batch))) => {
+            for (item, event) in batch.results.iter_mut().zip(&input.events) {
+                if matches!(item, Ok(result) if result.event.is_none()) {
+                    *item = Err(eventless(Some(event.kind.event_type())));
+                }
+            }
+            Ok(WorldResult::EventBatch(batch))
+        }
+        (_, Ok(WorldResult::Event(result))) if result.event.is_none() => Err(eventless(None)),
+        (_, result) => result,
+    }
 }
 
 fn input_name(input: &HostInput) -> &'static str {
     match input {
-        HostInput::EffectCompleted { .. } => "effectCompleted",
+        HostInput::EffectsCompleted { .. } => "effectsCompleted",
         HostInput::Yield { .. } => "yield",
         HostInput::StepsCompleted { .. } => "stepsCompleted",
         HostInput::Woke { .. } => "woke",
@@ -556,24 +618,7 @@ fn cross_environment(start: &DeliveryStart) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn formats_times_as_javascript_does() {
-        assert_eq!(iso_8601(Timestamp(0)), "1970-01-01T00:00:00.000Z");
-        assert_eq!(
-            iso_8601(Timestamp(1_742_984_105_076)),
-            "2025-03-26T10:15:05.076Z"
-        );
-        assert_eq!(
-            iso_8601(Timestamp(951_782_400_000)),
-            "2000-02-29T00:00:00.000Z"
-        );
-        assert_eq!(iso_8601(Timestamp(-1)), "1969-12-31T23:59:59.999Z");
-        assert_eq!(
-            iso_8601(Timestamp(253_402_300_800_000)),
-            "+010000-01-01T00:00:00.000Z"
-        );
-    }
+    use crate::protocol::worker::EffectCompletion;
 
     fn step_start() -> DeliveryStart {
         DeliveryStart {
@@ -593,7 +638,8 @@ mod tests {
             deployment_id: String::new(),
             environment: String::new(),
             capabilities: Default::default(),
-            features: Default::default(),
+            methods: Vec::new(),
+            max_queue_delay_ms: None,
             registry: Default::default(),
             limits: Default::default(),
         }
@@ -602,9 +648,11 @@ mod tests {
     fn answer(id: u32) -> HostMessage {
         HostMessage {
             now: Timestamp(0),
-            input: HostInput::EffectCompleted {
-                id: EffectId(id),
-                result: Ok(WorldResult::Done),
+            input: HostInput::EffectsCompleted {
+                completed: vec![EffectCompletion {
+                    id: EffectId(id),
+                    result: Ok(WorldResult::Done),
+                }],
             },
         }
     }

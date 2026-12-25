@@ -27,21 +27,20 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000001",
-              "createdAt": 1742984105076,
-              "specVersion": 9,
               "eventType": "run_created",
               "data": {
                 "workflowName": "order",
                 "input": "ZGV2bFtbMV0sMTAwXQ==",
                 "deploymentId": "dpl_1"
-              }
+              },
+              "createdAt": 1742984105076,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "pending",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -76,17 +75,16 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000002",
-              "createdAt": 1742984105116,
-              "specVersion": 9,
               "eventType": "run_started",
-              "data": null
+              "data": null,
+              "createdAt": 1742984105116,
+              "specVersion": 9
             },
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",
               "status": "running",
               "input": "ZGV2bFtbMV0sMTAwXQ==",
-              "attributes": {},
               "deploymentId": "dpl_1",
               "specVersion": 9,
               "createdAt": 1742984105076,
@@ -126,13 +124,13 @@
             "event": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "eventId": "evnt_00000000000000000000000003",
-              "correlationId": "wait_1",
-              "createdAt": 1742984105126,
-              "specVersion": 9,
               "eventType": "wait_created",
               "data": {
                 "resumeAt": 1742984165076
-              }
+              },
+              "correlationId": "wait_1",
+              "createdAt": 1742984105126,
+              "specVersion": 9
             },
             "wait": {
               "waitId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:wait_1",
@@ -163,37 +161,37 @@
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000001",
-                "createdAt": 1742984105076,
-                "specVersion": 9,
                 "eventType": "run_created",
                 "data": {
                   "workflowName": "order",
                   "input": "ZGV2bFtbMV0sMTAwXQ==",
                   "deploymentId": "dpl_1"
-                }
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000002",
-                "createdAt": 1742984105116,
-                "specVersion": 9,
                 "eventType": "run_started",
-                "data": null
+                "data": null,
+                "createdAt": 1742984105116,
+                "specVersion": 9
               },
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "eventId": "evnt_00000000000000000000000003",
-                "correlationId": "wait_1",
-                "createdAt": 1742984105126,
-                "specVersion": 9,
                 "eventType": "wait_created",
                 "data": {
                   "resumeAt": 1742984165076
-                }
+                },
+                "correlationId": "wait_1",
+                "createdAt": 1742984105126,
+                "specVersion": 9
               }
             ],
-            "hasMore": false,
             "cursor": "2025-03-26T10:15:05.126Z|evnt_00000000000000000000000003",
+            "hasMore": false,
             "snapshot": {
               "seq": 3,
               "seqInBand": 3

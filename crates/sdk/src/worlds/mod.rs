@@ -71,8 +71,8 @@ pub use workflow_native_core::protocol::queue::{
 pub use workflow_native_core::protocol::world::{
     Capabilities, EventBatchResult, EventResult, EventsCreateBatchInput, EventsCreateInput,
     EventsGetInput, EventsListInput, EventsPage, Features, LockTickParams, LockTickResult,
-    RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput, WorldCall, WorldError,
-    WorldErrorCode, WorldResult,
+    RunsGetEncryptionKeyInput, RunsGetInput, StreamsWriteMultiInput,
+    WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
 
 pub use self::analytics::{
@@ -118,3 +118,25 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The results of a queued batch, one per message in order.
 pub type QueueBatchResult = Vec<Result<QueueResult, WorldError>>;
+
+/// The answer to a `run_started` of a run that started, which the World
+/// rules refuse as `run_already_started`: the run and no event, as the
+/// Workflow SDK's Worlds answer it, an in-band one having allocated no
+/// slots.
+#[cfg(any(feature = "local", feature = "postgres"))]
+pub(crate) fn started_run(run: Run, in_band: bool) -> WorldResult {
+    WorldResult::Event(Box::new(EventResult {
+        event: None,
+        events: Vec::new(),
+        has_more: false,
+        run: Some(run),
+        step: None,
+        hook: None,
+        wait: None,
+        step_created: false,
+        allocated: in_band.then_some(0),
+        max_events: None,
+        lock_handoffs: Vec::new(),
+        lock_tick: None,
+    }))
+}

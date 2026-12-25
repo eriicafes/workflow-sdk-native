@@ -50,7 +50,7 @@ type generator struct {
 	// shared fields: union, content field, tag value, type.
 	contents [][4]string
 	// named is the codec kind of each named Go type: struct, string, bool,
-	// uint32, uint64, int64, float64, millis, bytes or any.
+	// uint32, uint64, int64, float64, millis, time, bytes or any.
 	named map[string]string
 	// structs are the types written as CBOR maps, in the order written.
 	structs []string
@@ -157,7 +157,9 @@ func (g *generator) typeTable(out string) error {
 // kindOfDef records the codec kind of a definition's Go type.
 func (g *generator) kindOfDef(name string, s schema) {
 	switch {
-	case name == "Timestamp" || name == "Millis":
+	case name == "Timestamp":
+		g.named[name] = "time"
+	case name == "Millis" || name == "UnixMillis":
 		g.named[name] = "millis"
 	case name == "Payload" || name == "EncodedValue":
 		g.named[name] = "bytes"
@@ -201,6 +203,10 @@ func (g *generator) def(name string, s schema) error {
 	switch name {
 	case "Timestamp", "Millis":
 		g.printf("type %s int64\n\n", name)
+		return nil
+	case "UnixMillis":
+		// A Timestamp the codec writes as an integer.
+		g.printf("type %s = Timestamp\n\n", name)
 		return nil
 	case "Payload", "EncodedValue":
 		g.printf("type %s []byte\n\n", name)
@@ -662,7 +668,7 @@ func (g *generator) present(x, typ string) string {
 		return x + ` != ""`
 	case "bool":
 		return x
-	case "uint32", "uint64", "int64", "float64", "millis":
+	case "uint32", "uint64", "int64", "float64", "millis", "time":
 		return x + " != 0"
 	case "bytes", "raw":
 		return "len(" + x + ") != 0"
@@ -743,6 +749,8 @@ func (g *generator) encode(x, typ string, nullable bool, depth int) string {
 		return "e.uint(uint64(" + x + "))\n"
 	case "int64", "millis":
 		return "e.int(int64(" + x + "))\n"
+	case "time":
+		return "e.time(int64(" + x + "))\n"
 	case "float64":
 		return "e.float(float64(" + x + "))\n"
 	case "bytes":
@@ -812,6 +820,8 @@ func (g *generator) decode(x, typ string, depth int) string {
 		return x + " = " + typ + "(d.int64())\n"
 	case "millis":
 		return x + " = " + typ + "(d.millis())\n"
+	case "time":
+		return x + " = " + typ + "(d.time())\n"
 	case "float64":
 		return x + " = " + typ + "(d.float())\n"
 	case "bytes":
@@ -828,7 +838,8 @@ func (g *generator) decode(x, typ string, depth int) string {
 // types, and each struct type's MarshalCBOR and UnmarshalCBOR.
 func (g *generator) dispatch() {
 	c := &g.codec
-	names := slices.Sorted(maps.Keys(g.named))
+	// UnixMillis is an alias of Timestamp, which the switches hold.
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(g.named)), func(name string) bool { return name == "UnixMillis" })
 	fmt.Fprintf(c, "// encodeGenerated writes a value of a protocol type, and reports false\n// for a value of another type.\n")
 	fmt.Fprintf(c, "func encodeGenerated(e *encoder, value any) bool {\n\tswitch v := value.(type) {\n")
 	for _, name := range names {
