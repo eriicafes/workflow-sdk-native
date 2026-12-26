@@ -97,7 +97,7 @@ async fn race_any_timeout(
         }),
     ])
     .await
-    .map_err(|mut errors| errors.remove(0))?;
+    .map_err(|errors| errors.into_errors().remove(0))?;
     trace.push(format!("any:{anyone}"));
     // `timeout` of a step awaited by reference, then awaited again.
     let mut work = counted(format!("{key}:timeout"), step_ms);
