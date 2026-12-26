@@ -41,7 +41,7 @@ const STORE_TIMEOUT: Duration = Duration::from_secs(60);
 /// closed if it is still open, before the step's result is recorded, so a
 /// completed step's chunks are stored; a failed store fails the attempt.
 pub async fn writer(name: &str) -> Result<StreamWriter, Error> {
-    let step = step_scope("workflow::stream::writer", "write streams")?;
+    let step = step_scope("workflow::stream::writer")?;
     let run = &step.invocation.run;
     let key = own_key(&step).await?;
     let writer = open_writer(
@@ -67,7 +67,12 @@ pub async fn writer(name: &str) -> Result<StreamWriter, Error> {
 pub fn get_writable(namespace: &str) -> Result<WritableStream, Error> {
     let run = executor::with_replay(|replay| replay.run.clone())
         .or_else(|| crate::step::scope().map(|step| step.invocation.run.clone()))
-        .ok_or_else(|| Error::new("workflow::get_writable is called outside a run"))?;
+        .ok_or_else(|| {
+            Error::wrong_context(
+                "workflow::get_writable",
+                crate::error::CallContext::WorkflowOrStep,
+            )
+        })?;
     Ok(WritableStream {
         name: user_stream_name(&run.run_id, namespace),
         run_id: Some(run.run_id.0),
@@ -83,17 +88,10 @@ pub(crate) fn user_stream_name(run_id: &RunId, name: &str) -> String {
     workflow_sdk_rs_core::pure::stream_name(&run_id.0, name)
 }
 
-/// The running step, or the error of `what` called elsewhere.
-pub(crate) fn step_scope(what: &str, action: &str) -> Result<Arc<crate::step::StepScope>, Error> {
-    if let Some(step) = crate::step::scope() {
-        return Ok(step);
-    }
-    if executor::in_workflow() {
-        return Err(Error::new(format!(
-            "{what} is called in workflow code; {action} from a step"
-        )));
-    }
-    Err(Error::new(format!("{what} is called outside a run")))
+/// The running step, or the error of `api`, which only step code can
+/// call, called elsewhere.
+pub(crate) fn step_scope(api: &str) -> Result<Arc<crate::step::StepScope>, Error> {
+    crate::step::scope().ok_or_else(|| Error::step_only(api))
 }
 
 /// The key a step writes its own run's stream frames with: the run's key
@@ -206,8 +204,9 @@ impl<T> Run<T> {
     /// code.
     pub async fn writer(&self, namespace: &str) -> Result<StreamWriter, Error> {
         if executor::in_workflow() {
-            return Err(Error::new(
-                "Run::writer is called in workflow code; write streams from a step",
+            return Err(Error::wrong_context(
+                "Run::writer",
+                crate::error::CallContext::NotWorkflow,
             ));
         }
         let key = outside_key(&self.world, &self.id, None, None).await?;
@@ -228,8 +227,9 @@ impl<T> Run<T> {
     /// its public key. It reads the run, and fails in workflow code.
     pub async fn get_writable(&self, namespace: &str) -> Result<WritableStream, Error> {
         if executor::in_workflow() {
-            return Err(Error::new(
-                "Run::get_writable is called in workflow code; call workflow::get_writable",
+            return Err(Error::wrong_context(
+                "Run::get_writable",
+                crate::error::CallContext::NotWorkflow,
             ));
         }
         let input = RunsGetInput {
@@ -287,7 +287,7 @@ impl WritableStream {
     /// returns, leaving the stream open; call
     /// [`close`](StreamWriter::close) to end it.
     pub async fn get_writer(&self) -> Result<StreamWriter, Error> {
-        let step = step_scope("WritableStream::get_writer", "write streams")?;
+        let step = step_scope("WritableStream::get_writer")?;
         let own = &step.invocation.run.run_id;
         let target = self
             .run_id

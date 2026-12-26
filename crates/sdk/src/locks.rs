@@ -76,9 +76,7 @@ impl RateLimitOptions {
 /// Experimental: needs a World that keeps rate limits, and runs created at
 /// spec version 10 or later.
 ///
-/// # Panics
-///
-/// Outside workflow code.
+/// Outside workflow code it returns a `NotInWorkflowContextError`.
 pub async fn rate_limit(options: RateLimitOptions) -> Result<(), Error> {
     let key = options.key.clone();
     let scheduled = with_replay(|replay| {
@@ -100,7 +98,12 @@ pub async fn rate_limit(options: RateLimitOptions) -> Result<(), Error> {
             Err(message) => Some(Err(Error::named("RangeError", message))),
         }
     })
-    .expect("workflow::rate_limit is called outside workflow code");
+    .unwrap_or_else(|| {
+        Some(Err(Error::wrong_context(
+            "workflow::rate_limit",
+            crate::error::CallContext::Workflow,
+        )))
+    });
     let Some(rate_id) = scheduled.transpose()? else {
         halt().await;
         unreachable!("a halted replay never resumes");
@@ -181,9 +184,7 @@ impl Default for LockOptions {
 /// Experimental: needs a World that keeps locks, and runs created at spec
 /// version 11 or later.
 ///
-/// # Panics
-///
-/// Outside workflow code.
+/// Outside workflow code it returns a `NotInWorkflowContextError`.
 pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSlot, Error> {
     let key = key.into();
     let scheduled = with_replay(|replay| {
@@ -202,7 +203,12 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
             Err(message) => Some(Err(Error::named("RangeError", message))),
         }
     })
-    .expect("workflow::lock is called outside workflow code");
+    .unwrap_or_else(|| {
+        Some(Err(Error::wrong_context(
+            "workflow::lock",
+            crate::error::CallContext::Workflow,
+        )))
+    });
     let Some(lock_id) = scheduled.transpose()? else {
         halt().await;
         unreachable!("a halted replay never resumes");
@@ -264,9 +270,7 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
 /// `async |slot|` closures need Rust 1.85, within the crate's minimum Rust
 /// version, 1.88.
 ///
-/// # Panics
-///
-/// Outside workflow code.
+/// Outside workflow code it returns a `NotInWorkflowContextError`.
 pub async fn with_lock<T, E>(
     key: impl Into<String>,
     options: LockOptions,

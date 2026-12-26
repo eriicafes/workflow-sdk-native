@@ -21,11 +21,11 @@ use workflow_sdk_rs_core::protocol::client::StreamRef;
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::world::{StreamsWriteMultiInput, WorldErrorCode};
 
+use crate::Error;
 use crate::ReadableStream;
 use crate::api::{Hook, HookOptions, create_hook_with};
 use crate::client::{Client, wrap_compressed};
 use crate::devalue::{Headers, Request, Response, Uint8Array, Value};
-use crate::{Error, executor};
 
 /// The path, under an app's base URL, that the Workflow SDK makes webhook
 /// URLs with, followed by the hook token.
@@ -357,18 +357,7 @@ fn closed(error: &workflow_sdk_rs_core::protocol::world::WorldError) -> bool {
 
 /// The running step, or the error of a step-only call made elsewhere.
 fn step_scope(call: &str) -> Result<std::sync::Arc<crate::step::StepScope>, Error> {
-    if let Some(step) = crate::step::scope() {
-        return Ok(step);
-    }
-    if executor::in_workflow() {
-        return Err(Error::new(format!(
-            "WebhookRequest::{call} must be called from within a step function: pass the request to a step"
-        ))
-        .into_fatal());
-    }
-    Err(Error::new(format!(
-        "WebhookRequest::{call} is called outside a run"
-    )))
+    crate::step::scope().ok_or_else(|| Error::step_only(&format!("WebhookRequest::{call}")))
 }
 
 /// Returns a `Response` body of bytes: a `ReadableStream` made from a

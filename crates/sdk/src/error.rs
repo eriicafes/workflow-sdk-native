@@ -349,7 +349,55 @@ fn with_docs(message: impl fmt::Display, slug: &str) -> String {
     format!("{message}{DOCS_LINE}{ERROR_DOCS}/{slug}")
 }
 
+/// Where a call that was made in the wrong place can be made.
+#[derive(Clone, Copy)]
+pub(crate) enum CallContext {
+    /// Anywhere but workflow code.
+    NotWorkflow,
+    /// Only in workflow code.
+    Workflow,
+    /// Only in step code.
+    Step,
+    /// Only in workflow or step code.
+    WorkflowOrStep,
+}
+
 impl Error {
+    /// The error of `api` called where it can't be, as the Workflow SDK's
+    /// context errors: fatal, and named for where it can be called.
+    pub(crate) fn wrong_context(api: &str, context: CallContext) -> Error {
+        let (kind, message) = match context {
+            CallContext::NotWorkflow => (
+                ErrorKind::UnavailableInWorkflowContext(UnavailableInWorkflowContextError {}),
+                format!("`{api}` cannot be called from a workflow context"),
+            ),
+            CallContext::Workflow => (
+                ErrorKind::NotInWorkflowContext(NotInWorkflowContextError {}),
+                format!("`{api}` can only be called inside a workflow function"),
+            ),
+            CallContext::Step => (
+                ErrorKind::NotInStepContext(NotInStepContextError {}),
+                format!("`{api}` can only be called inside a step function"),
+            ),
+            CallContext::WorkflowOrStep => (
+                ErrorKind::NotInWorkflowOrStepContext(NotInWorkflowOrStepContextError {}),
+                format!("`{api}` can only be called inside a workflow or step function"),
+            ),
+        };
+        Error::of_kind(kind, message).into_fatal()
+    }
+
+    /// The error of `api`, which only step code can call: unavailable in
+    /// workflow code, and not in a step elsewhere.
+    pub(crate) fn step_only(api: &str) -> Error {
+        let context = if crate::executor::in_workflow() {
+            CallContext::NotWorkflow
+        } else {
+            CallContext::Step
+        };
+        Error::wrong_context(api, context)
+    }
+
     /// The Workflow SDK's `WorkflowRunFailedError` of the run `run_id`,
     /// whose error is `cause`: fatal, as a failed run stays failed.
     pub(crate) fn run_failed(run_id: &str, cause: Error, error_code: Option<String>) -> Error {

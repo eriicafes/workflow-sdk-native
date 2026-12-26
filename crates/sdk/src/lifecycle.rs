@@ -132,7 +132,7 @@ pub fn register_lifecycle_hooks(
 ) -> Result<LifecycleRegistration, Error> {
     if executor::in_workflow() || step::get_step_metadata().is_some() {
         return Err(Error::new(
-            "register_lifecycle_hooks must be called at host startup, not in workflow or step code",
+            "`workflow::register_lifecycle_hooks` cannot be called in workflow or step code",
         ));
     }
     let mut registry = lock(&REGISTRY);

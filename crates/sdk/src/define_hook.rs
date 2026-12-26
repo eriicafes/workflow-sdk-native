@@ -69,20 +69,14 @@ impl<T> TypedHook<T> {
 
 impl<T: Serialize + DeserializeOwned> TypedHook<T> {
     /// Creates the hook in workflow code, with a token drawn from the run's
-    /// seed.
-    ///
-    /// # Panics
-    ///
-    /// Outside workflow code.
+    /// seed. Outside workflow code the hook's [`next`](Hook::next) returns
+    /// a `NotInWorkflowContextError`.
     pub fn create(&self) -> Hook<T> {
         create_hook_with(HookOptions::new())
     }
 
-    /// Creates the hook in workflow code with options.
-    ///
-    /// # Panics
-    ///
-    /// Outside workflow code.
+    /// Creates the hook in workflow code with options. Outside workflow code
+    /// the hook's [`next`](Hook::next) returns a `NotInWorkflowContextError`.
     pub fn create_with(&self, options: HookOptions) -> Hook<T> {
         create_hook_with(options)
     }
@@ -108,9 +102,9 @@ impl<T: Serialize + DeserializeOwned> TypedHook<T> {
 
     fn check(&self, payload: &T) -> Result<(), Error> {
         if crate::executor::in_workflow() {
-            return Err(Error::named(
-                "UnavailableInWorkflowContextError",
-                "`defineHook().resume()` cannot be called from a workflow context; resume hooks from a step",
+            return Err(Error::wrong_context(
+                "TypedHook::resume",
+                crate::error::CallContext::NotWorkflow,
             ));
         }
         if let Some(validate) = self.validate {

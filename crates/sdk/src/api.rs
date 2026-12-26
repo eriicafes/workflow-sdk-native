@@ -182,9 +182,8 @@ fn run_metadata(run: &workflow_sdk_rs_core::protocol::worker::RunInfo) -> Workfl
 /// the step's attempt. Keys with the reserved `$` prefix are refused: see
 /// [`set_attributes_with`].
 ///
-/// # Panics
-///
-/// Outside workflow and step code.
+/// Outside workflow and step code it returns a
+/// `NotInWorkflowOrStepContextError`.
 pub async fn set_attributes<K, V>(
     attributes: impl IntoIterator<Item = (K, Option<V>)>,
 ) -> Result<(), Error>
@@ -207,9 +206,8 @@ pub struct SetAttributesOptions {
 /// Sets run attributes with options, as the Workflow SDK's
 /// `setAttributes(attributes, options)` does.
 ///
-/// # Panics
-///
-/// Outside workflow and step code.
+/// Outside workflow and step code it returns a
+/// `NotInWorkflowOrStepContextError`.
 pub async fn set_attributes_with<K, V>(
     attributes: impl IntoIterator<Item = (K, Option<V>)>,
     options: SetAttributesOptions,
@@ -326,18 +324,16 @@ impl HookOptions {
 /// its token with [`Client::resume_hook`](crate::Client::resume_hook)
 /// resume the workflow.
 ///
-/// # Panics
-///
-/// Outside workflow code.
+/// Outside workflow code the hook's [`next`](Hook::next) returns a
+/// `NotInWorkflowContextError`.
 pub fn create_hook<T: DeserializeOwned>() -> Hook<T> {
     create_hook_with(HookOptions::default())
 }
 
 /// Creates a hook with options.
 ///
-/// # Panics
-///
-/// Outside workflow code.
+/// Outside workflow code the hook's [`next`](Hook::next) returns a
+/// `NotInWorkflowContextError`.
 pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
     let created = with_replay(|replay| {
         if let Some(lost) = replay.lease_lost() {
@@ -364,7 +360,12 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
             _ => None,
         })
     })
-    .expect("workflow::create_hook is called outside workflow code");
+    .unwrap_or_else(|| {
+        Err(Error::wrong_context(
+            "workflow::create_hook",
+            crate::error::CallContext::Workflow,
+        ))
+    });
     let (created, failure) = match created {
         Ok(created) => (created, None),
         Err(failure) => (None, Some(failure)),
@@ -386,7 +387,8 @@ pub struct Hook<T> {
     id: Option<HookId>,
     token: String,
     /// Why the hook was not created: the `LockLostError` it was created
-    /// under, or its metadata's encoding error.
+    /// under, its metadata's encoding error, or its creation outside
+    /// workflow code.
     failure: Option<Error>,
     /// Whether the hook asked for a forced claim.
     force: bool,

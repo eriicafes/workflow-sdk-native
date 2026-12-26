@@ -87,7 +87,7 @@ async fn wakes_child() -> Result<(usize, u32), workflow::Error> {
 async fn resumes_in_workflow() -> Result<String, workflow::Error> {
     match resume_anything().await {
         Ok(()) => Ok("resumed".to_owned()),
-        Err(error) => Ok(error.message().to_owned()),
+        Err(error) => Ok(error.name().to_owned()),
     }
 }
 
@@ -366,7 +366,7 @@ async fn workflow_code_cannot_resume_hooks() {
     let (_world, client) = worker();
     let run = client.start(resumes_in_workflow, ()).await.unwrap();
     let message = run.return_value().await.unwrap();
-    assert!(message.contains("in a step"), "{message}");
+    assert_eq!(message, "UnavailableInWorkflowContextError");
 }
 
 #[tokio::test(flavor = "multi_thread")]

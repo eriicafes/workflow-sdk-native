@@ -173,7 +173,7 @@ pub struct ReadChunk<T> {
 /// It must be called in step code; it fails in workflow code and outside a
 /// run.
 pub fn reader<T>(options: ReadOptions) -> Result<StreamReader<T>, Error> {
-    let step = step_scope("workflow::stream::reader", "read streams")?;
+    let step = step_scope("workflow::stream::reader")?;
     let run = &step.invocation.run;
     let name = user_stream_name(&run.run_id, &options.namespace);
     Ok(StreamReader::of_stream(
@@ -196,7 +196,7 @@ pub fn reader<T>(options: ReadOptions) -> Result<StreamReader<T>, Error> {
 /// [`ReadableStream::get_reader`] in a step of the run or
 /// [`Run::reader_of`] from outside. It must be called in step code.
 pub async fn readable_stream<T>() -> Result<(StreamWriter, ReadableStream<T>), Error> {
-    let step = step_scope("workflow::stream::readable_stream", "create streams")?;
+    let step = step_scope("workflow::stream::readable_stream")?;
     let run = &step.invocation.run;
     let keys = Client::from_arc(step.world.clone())
         .run_keys(&run.run_id, &run.deployment_id)
@@ -325,9 +325,10 @@ pub(crate) fn decoding_for<R>(binding: Binding, decode: impl FnOnce() -> R) -> R
 
 fn refuse_in_workflow(what: &str) -> Result<(), Error> {
     if executor::in_workflow() {
-        return Err(Error::new(format!(
-            "{what} is called in workflow code; read streams from a step"
-        )));
+        return Err(Error::wrong_context(
+            what,
+            crate::error::CallContext::NotWorkflow,
+        ));
     }
     Ok(())
 }
@@ -1012,7 +1013,7 @@ impl<T> ReadableStream<T> {
                 run.deployment_id.clone(),
             ));
         }
-        let step = step_scope("ReadableStream::get_reader", "read streams")?;
+        let step = step_scope("ReadableStream::get_reader")?;
         let run = &step.invocation.run;
         Ok(self.reader_in(
             step.world.clone(),

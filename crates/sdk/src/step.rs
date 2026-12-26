@@ -161,10 +161,7 @@ pub(crate) async fn run(
 }
 
 /// Sends a step's attribute write and makes the World call it answers with.
-///
-/// # Panics
-///
-/// Outside workflow and step code.
+/// Outside a step it returns a `NotInWorkflowOrStepContextError`.
 pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
     let (step, delivery, world) = STEP
         .try_with(|step| {
@@ -174,7 +171,12 @@ pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
                 step.world.clone(),
             )
         })
-        .expect("workflow::set_attributes is called outside workflow and step code");
+        .map_err(|_| {
+            Error::wrong_context(
+                "workflow::set_attributes",
+                crate::error::CallContext::WorkflowOrStep,
+            )
+        })?;
     let reply = delivery
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

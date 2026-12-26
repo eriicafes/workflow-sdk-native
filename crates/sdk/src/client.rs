@@ -16,6 +16,7 @@ use workflow_sdk_rs_core::protocol::world::{
 };
 
 use crate::builtin_steps::{self, BUILTIN_STEPS};
+use crate::error::CallContext;
 use crate::registry::{StepEntry, Workflow};
 use crate::start::{Start, StartOptions};
 use crate::worlds::{ResolveData, RunsWaitForTerminalStatusInput, World};
@@ -111,10 +112,10 @@ impl Client {
         payload: &T,
     ) -> Result<(), Error> {
         if executor::in_workflow() {
-            return Err(Error::new(
-                "resume_hook can't be called in workflow code: call it in a step",
-            )
-            .into_fatal());
+            return Err(Error::wrong_context(
+                "Client::resume_hook",
+                CallContext::NotWorkflow,
+            ));
         }
         // The payload's handles of sources and of other runs' streams name
         // new streams of the hook's run, piped before the payload is sent,
@@ -164,10 +165,10 @@ impl Client {
         request: http::Request<bytes::Bytes>,
     ) -> Result<http::Response<bytes::Bytes>, Error> {
         if executor::in_workflow() {
-            return Err(Error::new(
-                "resume_webhook can't be called in workflow code: call it in a step",
-            )
-            .into_fatal());
+            return Err(Error::wrong_context(
+                "Client::resume_webhook",
+                CallContext::NotWorkflow,
+            ));
         }
         crate::handlers::webhook::resume(self, token, request)
             .await
@@ -495,10 +496,10 @@ pub fn get_run<T>(run_id: impl Into<String>) -> Result<Run<T>, Error> {
 /// failing when none is set.
 pub async fn resume_hook<T: Serialize + ?Sized>(token: &str, payload: &T) -> Result<(), Error> {
     if executor::in_workflow() {
-        return Err(
-            Error::new("resume_hook can't be called in workflow code: call it in a step")
-                .into_fatal(),
-        );
+        return Err(Error::wrong_context(
+            "workflow::resume_hook",
+            CallContext::NotWorkflow,
+        ));
     }
     default_client()?.resume_hook(token, payload).await
 }
@@ -511,10 +512,10 @@ pub async fn resume_webhook(
     request: http::Request<bytes::Bytes>,
 ) -> Result<http::Response<bytes::Bytes>, Error> {
     if executor::in_workflow() {
-        return Err(Error::new(
-            "resume_webhook can't be called in workflow code: call it in a step",
-        )
-        .into_fatal());
+        return Err(Error::wrong_context(
+            "workflow::resume_webhook",
+            CallContext::NotWorkflow,
+        ));
     }
     default_client()?.resume_webhook(token, request).await
 }

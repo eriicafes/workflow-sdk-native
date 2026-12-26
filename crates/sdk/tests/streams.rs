@@ -234,7 +234,7 @@ async fn readers_refuse_workflow_code() {
         .await
         .unwrap_err();
     assert!(
-        error.message().contains("read streams from a step"),
+        workflow::UnavailableInWorkflowContextError::is(error.cause().unwrap()),
         "{error:?}"
     );
     let other = client.start(ticking, (0, 0)).await.unwrap();
@@ -246,15 +246,15 @@ async fn readers_refuse_workflow_code() {
         .await
         .unwrap_err();
     assert!(
-        error.message().contains("read streams from a step"),
+        workflow::UnavailableInWorkflowContextError::is(error.cause().unwrap()),
         "{error:?}"
     );
     assert!(
         workflow::stream::reader::<u32>(ReadOptions::new())
             .err()
             .unwrap()
-            .message()
-            .contains("outside a run")
+            .downcast_ref::<workflow::NotInStepContextError>()
+            .is_some()
     );
     assert!(workflow::get_writable("").is_err());
 }

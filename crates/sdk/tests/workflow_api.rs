@@ -190,3 +190,28 @@ async fn steps_read_the_workflows_metadata() {
     let run = client.start(reads_metadata, ()).await.unwrap();
     assert!(!run.return_value().await.unwrap());
 }
+
+#[tokio::test]
+async fn workflow_only_calls_fail_outside_workflow_code() {
+    let error = workflow::lock("account:1", workflow::LockOptions::new())
+        .await
+        .unwrap_err();
+    assert!(workflow::NotInWorkflowContextError::is(&error), "{error:?}");
+    assert!(error.is_fatal());
+    assert_eq!(
+        error.to_string(),
+        "`workflow::lock` can only be called inside a workflow function"
+    );
+    let limited = workflow::RateLimitOptions::new("api", 1, Duration::from_secs(1));
+    let error = workflow::rate_limit(limited).await.unwrap_err();
+    assert!(workflow::NotInWorkflowContextError::is(&error), "{error:?}");
+    let error = workflow::create_hook::<u32>().next().await.unwrap_err();
+    assert!(workflow::NotInWorkflowContextError::is(&error), "{error:?}");
+    let error = workflow::set_attributes([("a", Some("b"))])
+        .await
+        .unwrap_err();
+    assert!(
+        workflow::NotInWorkflowOrStepContextError::is(&error),
+        "{error:?}"
+    );
+}

@@ -718,7 +718,7 @@ async fn steps_write_streams_a_workflow_sdk_reader_reads() {
         .await
         .unwrap_err();
     assert!(
-        error.message().contains("write streams from a step"),
+        workflow::UnavailableInWorkflowContextError::is(error.cause().unwrap()),
         "{error:?}"
     );
 }
