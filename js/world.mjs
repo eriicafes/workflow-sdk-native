@@ -334,13 +334,17 @@ const KNOWN_ERRORS = {
   ThrottleError: { code: "resource_exhausted", sentinel: "throttled" },
 };
 
+// The spec version of a run stored without one, the SDK's
+// `SPEC_VERSION_LEGACY`.
+const SPEC_VERSION_LEGACY = 1;
+
 // The SDK's error codes the core branches on, by their sentinels.
 const SDK_CODES = { "run-already-started": "run_already_started" };
 
 async function answer(world, { method, input }) {
   switch (method) {
     case "runs.get":
-      return { run: await world.runs.get(input.runId, { resolveData: input.resolveData ?? "all" }) };
+      return { run: withSpecVersion(await world.runs.get(input.runId, { resolveData: input.resolveData ?? "all" })) };
     case "events.list": {
       const pagination = { sortOrder: "asc", ...input.pagination };
       const page = await world.events.list({ runId: input.runId, pagination, resolveData: "all" });
@@ -393,7 +397,7 @@ async function answer(world, { method, input }) {
       await world.streams.close(input.runId, input.name);
       return "done";
     case "hooks.getByToken":
-      return { hook: await world.hooks.getByToken(input.token, { resolveData: input.resolveData ?? "all" }) };
+      return { hook: withSpecVersion(await world.hooks.getByToken(input.token, { resolveData: input.resolveData ?? "all" })) };
     case "locks.tick": {
       // Only a World that runs lock ticks has `locks`.
       if (typeof world.locks?.tick !== "function") throw unimplemented("locks.tick is not implemented");
@@ -440,8 +444,18 @@ const UNBOUNDED_EVENTS = 0xffffffff;
 // (`Number.MAX_SAFE_INTEGER`), which reads as the protocol's own unbounded
 // ceiling.
 function withMaxEvents(result) {
+  for (const entity of ["run", "step", "hook"]) {
+    if (result?.[entity]) result = { ...result, [entity]: withSpecVersion(result[entity]) };
+  }
   if (typeof result?.maxEvents !== "number" || result.maxEvents <= UNBOUNDED_EVENTS) return result;
   return { ...result, maxEvents: UNBOUNDED_EVENTS };
+}
+
+// A run, step or hook a World stores without a spec version is a legacy
+// one, as the SDK reads it (`run.specVersion ?? SPEC_VERSION_LEGACY`).
+function withSpecVersion(entity) {
+  if (!entity || entity.specVersion !== undefined) return entity;
+  return { ...entity, specVersion: SPEC_VERSION_LEGACY };
 }
 
 // A new event in the World's form: its data as `eventData`.

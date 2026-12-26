@@ -328,10 +328,14 @@ test("events.create passes the event's time, consumed slots and options as param
 });
 
 test("a run_started of a running run passes to the core as the World answers it", async () => {
-  const run = { runId, status: "running" };
+  const run = { runId, status: "running", specVersion: 9 };
   const world = { events: { async create() { return { run, maxEvents: 25000 }; } } };
   const event = { eventType: "run_started", specVersion: 9 };
   assert.deepEqual(await callWorld(world, { method: "events.create", input: { runId, event } }), { ok: { event: { run, maxEvents: 25000 } } });
+  // A run stored without a spec version is a legacy run, as the SDK reads it.
+  const { specVersion, ...legacy } = run;
+  const unversioned = { events: { async create() { return { run: legacy }; } } };
+  assert.deepEqual(await callWorld(unversioned, { method: "events.create", input: { runId, event } }), { ok: { event: { run: { ...legacy, specVersion: 1 } } } });
   // A World that refuses it with the SDK's code names it.
   const refusing = {
     events: {
