@@ -38,6 +38,7 @@ use workflow_sdk_rs_core::session::Session as Delivery;
 
 use crate::Error;
 use crate::registry::{Registry, WorkflowEntry, WorkflowFuture};
+use crate::replay_check::Script;
 use crate::worlds::World;
 
 /// The workflow a delivery holds, run on a thread of its own: workflow code
@@ -64,12 +65,13 @@ impl Workflow {
         let (requests, receiver) = mpsc::channel::<Request>();
         let world = world.clone();
         let delivery = delivery.clone();
+        let check = crate::replay_check::enabled();
         let thread = std::thread::Builder::new()
             .name("workflow".to_owned())
             .spawn(move || {
                 let mut live = None;
                 for request in receiver {
-                    let result = replay(&mut live, &world, &delivery, request);
+                    let result = replay(&mut live, &world, &delivery, request, check);
                     if let Some((reply, result)) = result {
                         let _ = reply.send(result);
                     }
@@ -126,6 +128,7 @@ fn replay(
     world: &Arc<dyn World>,
     delivery: &Arc<Mutex<Delivery>>,
     request: Request,
+    check: bool,
 ) -> Option<(oneshot::Sender<ReplayResult>, ReplayResult)> {
     let Request { jobs, entry, reply } = request;
     let mut jobs = jobs.into_iter().peekable();
@@ -148,19 +151,27 @@ fn replay(
                 },
             ));
         };
-        let replay = Rc::new(Replay::new(world.clone(), delivery.clone(), run));
+        let script = Script::new(check);
+        let replay = Rc::new(Replay::new(world.clone(), delivery.clone(), run, script));
         replay.now.set(at);
         let input = text(&input);
-        let root = {
-            let _current = Current::enter(replay.clone());
-            (entry.run)(input)
-        };
-        *live = Some(Live::new(replay, root));
+        replay.script.started(at, &input);
+        *live = Some(Live::start(replay, entry, input));
     }
     // A replay that resumes a workflow the thread does not hold has
     // no answer: the delivery ends as the thread's did.
     let workflow = live.as_mut()?;
-    let result = workflow.run(jobs);
+    let mut result = workflow.run(jobs);
+    let entry = workflow.entry;
+    if let Some(error) =
+        crate::replay_check::check(&workflow.replay, entry, world, delivery, &result)
+    {
+        result = ReplayResult::Failed {
+            error: encoded(error.to_devalue()),
+            error_code: String::new(),
+            report: None,
+        };
+    }
     if !matches!(result, ReplayResult::Suspended) {
         *live = None;
     }
@@ -169,15 +180,25 @@ fn replay(
 
 /// A workflow the thread holds: its replay, and the future of the
 /// workflow function, parked where it waits.
-struct Live {
+pub(crate) struct Live {
     replay: Rc<Replay>,
+    entry: &'static WorkflowEntry,
     root: Option<WorkflowFuture>,
     woken: Arc<Flag>,
     waker: Waker,
 }
 
 impl Live {
-    fn new(replay: Rc<Replay>, root: WorkflowFuture) -> Self {
+    /// Starts the workflow function `entry` on `input` in `replay`.
+    pub(crate) fn start(replay: Rc<Replay>, entry: &'static WorkflowEntry, input: String) -> Self {
+        let root = {
+            let _current = Current::enter(replay.clone());
+            (entry.run)(input)
+        };
+        Live::new(replay, entry, root)
+    }
+
+    fn new(replay: Rc<Replay>, entry: &'static WorkflowEntry, root: WorkflowFuture) -> Self {
         let woken = Arc::new(Flag {
             woken: AtomicBool::new(true),
             inside: AtomicBool::new(false),
@@ -187,6 +208,7 @@ impl Live {
         let waker = Waker::from(woken.clone());
         Live {
             replay,
+            entry,
             root: Some(root),
             woken,
             waker,
@@ -195,7 +217,7 @@ impl Live {
 
     /// Applies jobs one at a time, running workflow code after each until
     /// it makes no more progress, and returns where it stopped.
-    fn run(&mut self, jobs: impl Iterator<Item = Job>) -> ReplayResult {
+    pub(crate) fn run(&mut self, jobs: impl Iterator<Item = Job>) -> ReplayResult {
         let replay = self.replay.clone();
         let _current = Current::enter(replay.clone());
         let _inside = Inside::enter(self.woken.clone());
@@ -203,6 +225,7 @@ impl Live {
             return result;
         }
         for job in jobs {
+            replay.script.applied(&job);
             replay.apply(job);
             if let Some(result) = self.poll() {
                 return result;
@@ -303,6 +326,8 @@ pub(crate) struct Replay {
     held: RefCell<Vec<HeldSlot>>,
     /// The run's durable abort signals.
     pub(crate) aborts: RefCell<crate::cancel::Aborts>,
+    /// What the replay does with workflow code's commands.
+    pub(crate) script: Script,
     /// The wakers of the futures that wait on each key: several futures
     /// may wait on one, such as two awaits of one hook.
     wakers: RefCell<HashMap<Key, Vec<Waker>>>,
@@ -358,7 +383,12 @@ pub(crate) enum Key {
 }
 
 impl Replay {
-    fn new(world: Arc<dyn World>, delivery: Arc<Mutex<Delivery>>, run: RunInfo) -> Self {
+    pub(crate) fn new(
+        world: Arc<dyn World>,
+        delivery: Arc<Mutex<Delivery>>,
+        run: RunInfo,
+        script: Script,
+    ) -> Self {
         Replay {
             world,
             delivery,
@@ -376,6 +406,7 @@ impl Replay {
             locks: RefCell::default(),
             held: RefCell::default(),
             aborts: RefCell::default(),
+            script,
             wakers: RefCell::default(),
         }
     }
@@ -400,11 +431,12 @@ impl Replay {
         if self.stopped.get() || self.failure.borrow().is_some() {
             return None;
         }
-        let reply = self
-            .delivery
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .command(command);
+        let reply = self.script.command(command, |command| {
+            self.delivery
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .command(command)
+        });
         match reply {
             Ok(CommandReply::Diverged { .. }) => {
                 self.stopped.set(true);

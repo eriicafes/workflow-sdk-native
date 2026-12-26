@@ -89,6 +89,51 @@ async fn patient() -> Result<(SystemTime, SystemTime), workflow::Error> {
     Ok((started, done))
 }
 
+/// How many times [`varies`] ran: each run of its body adds a step of
+/// another argument, which no replay repeats.
+static VARIED: AtomicU32 = AtomicU32::new(0);
+
+#[step]
+async fn echo(value: u32) -> u32 {
+    value
+}
+
+#[workflow]
+async fn varies() -> u32 {
+    let seen = VARIED.fetch_add(1, Ordering::SeqCst);
+    echo(seen).await
+}
+
+#[workflow]
+async fn steady(values: Vec<u32>) -> u32 {
+    let mut total = 0;
+    for value in values {
+        total += echo(value).await;
+        workflow::sleep(Duration::from_millis(1)).await;
+    }
+    total
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completed_runs_are_replayed_once_more() {
+    let world = TestWorld::new();
+    assert_eq!(world.run(steady, vec![1, 2, 3]).await.unwrap(), 6);
+    let error = world.run(varies, ()).await.unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("the workflow is not deterministic"),
+        "{error:?}"
+    );
+    assert!(error.message().contains("command 1"), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_replay_check_can_be_turned_off() {
+    let world = TestWorld::new().replay_check(false);
+    world.run(varies, ()).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_completes_in_process() {
     let world = TestWorld::new();

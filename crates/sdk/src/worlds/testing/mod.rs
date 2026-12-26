@@ -18,6 +18,19 @@
 //! send its webhook a request with [`TestWorld::resume_webhook`].
 //! [`events`] reads a run's event log, to check what it recorded.
 //!
+//! # Replay check
+//!
+//! A [`TestWorld`] checks that each workflow is deterministic, as a
+//! replayer checks a finished run's history: once a run's workflow
+//! completes, its delivery runs the workflow once more from its start, fed
+//! the steps' results, hook payloads and other jobs of the run's log in the
+//! order it got them, and fails the run when the second run sends a
+//! different command, such as another step or a step with other arguments,
+//! or returns a different value. The run's error names the first
+//! difference. A test of a workflow that is meant to differ, such as one
+//! that tests the check, turns it off with [`TestWorld::replay_check`]. A
+//! run that fails keeps its own error unchecked.
+//!
 //! The `testing` feature also makes the SDK's time follow Tokio's clock
 //! (see [`Clock`](crate::worlds::Clock)). On a runtime whose time is paused,
 //! `#[tokio::test(start_paused = true)]`, a sleep of any length, a retry
@@ -90,6 +103,8 @@ pub use vectors::{Divergences, Failures, VECTORS_ENV, Vectors, world_vectors};
 
 use std::collections::HashSet;
 use std::ops::Deref;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -99,10 +114,11 @@ use crate::Error;
 use crate::client::{Client, Run, world_failure};
 use crate::handlers::{WEBHOOK_PATH, WebhookHandler};
 use crate::registry::{Registry, Workflow};
-use crate::runtime::Executor;
+use crate::runtime::{Executor, Runtime};
 use crate::worlds::local::LocalWorld;
 use crate::worlds::{
-    Event, EventsListInput, Hook, HooksListInput, Pagination, ResolveData, SortOrder, World,
+    BoxFuture, Event, EventsListInput, Hook, HooksListInput, Pagination, QueueHandlerResult,
+    QueueMeta, QueuePayload, ResolveData, SortOrder, World,
 };
 
 /// How long the wait helpers wait unless their options say otherwise, as
@@ -120,6 +136,8 @@ pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub struct TestWorld {
     world: LocalWorld,
     client: Client,
+    /// Whether the World's deliveries check replays.
+    check: Arc<AtomicBool>,
 }
 
 impl TestWorld {
@@ -132,14 +150,37 @@ impl TestWorld {
     /// A World that executes its deliveries with `executor`, such as a
     /// [`Registry`] of some of the binary's workflows and steps.
     pub fn with_executor(executor: impl Executor) -> Self {
-        Self::from_world(LocalWorld::open_temp(executor))
+        let check = Arc::new(AtomicBool::new(true));
+        let executor = CheckReplays {
+            executor,
+            check: check.clone(),
+        };
+        let mut world = Self::from_world(LocalWorld::open_temp(executor));
+        world.check = check;
+        world
     }
 
     /// The test helpers of a Local World opened otherwise, such as with a
-    /// [`Config`](crate::worlds::local::Config) of its own.
+    /// [`Config`](crate::worlds::local::Config) of its own. The World's
+    /// executor runs as it is, without the [replay check](self#replay-check).
     pub fn from_world(world: LocalWorld) -> Self {
         let client = Client::new(world.clone());
-        TestWorld { world, client }
+        TestWorld {
+            world,
+            client,
+            check: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Turns the [replay check](self#replay-check) on or off for the
+    /// deliveries that start from now on; it is on by default.
+    ///
+    /// ```ignore
+    /// let world = TestWorld::new().replay_check(false);
+    /// ```
+    pub fn replay_check(self, on: bool) -> Self {
+        self.check.store(on, Ordering::SeqCst);
+        self
     }
 
     /// The World.
@@ -192,6 +233,29 @@ impl TestWorld {
     /// `@workflow/vitest`'s `teardownWorkflowTests` closes its World.
     pub async fn close(&self) -> Result<(), Error> {
         self.world.close().await.map_err(world_failure)
+    }
+}
+
+/// An executor whose deliveries run each completed workflow once more, as
+/// the [replay check](self#replay-check) does, while `check` is set.
+struct CheckReplays<E> {
+    executor: E,
+    check: Arc<AtomicBool>,
+}
+
+impl<E: Executor> Executor for CheckReplays<E> {
+    fn execute<'a>(
+        &'a self,
+        runtime: &'a Runtime,
+        message: QueuePayload,
+        meta: QueueMeta,
+    ) -> BoxFuture<'a, Result<QueueHandlerResult, Error>> {
+        let delivery = self.executor.execute(runtime, message, meta);
+        if self.check.load(Ordering::SeqCst) {
+            Box::pin(crate::replay_check::checked(delivery))
+        } else {
+            delivery
+        }
     }
 }
 

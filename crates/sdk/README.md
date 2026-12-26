@@ -564,6 +564,7 @@ async fn an_approved_order_ships() {
 | --- | --- |
 | `TestWorld::new`, `with_executor`, `from_world` | A temporary Local World executing the binary's workflows and steps, an executor's, or the helpers of a Local World opened with a `Config` of its own. |
 | `TestWorld::run(workflow, args)` | Starts a run and waits for its result. |
+| `TestWorld::replay_check(on)` | Turns the replay check, on by default, on or off. |
 | `wait_for_sleep(&run)` | Waits until the run has a pending sleep and returns its correlation ID, skipping a sleep a `wake_up` is already completing, as `waitForSleep` does. |
 | `wait_for_hook(&run)`, `wait_for_hook_with` | Waits until the run has a hook that hasn't received a payload and returns it, optionally the one with a token or other than a hook seen before, as `waitForHook` does. |
 | `TestWorld::resume_webhook(token, request)` | Sends a webhook an `http::Request` in process and returns its response. |
@@ -572,6 +573,16 @@ async fn an_approved_order_ships() {
 The wait helpers give up after 30 seconds, reading the run every 100 ms;
 `WaitOptions` changes both. Steps are plain async functions: test them by
 calling them.
+
+A `TestWorld` checks that workflows are deterministic, as a replayer
+checks a finished run's history: once a run's workflow completes, its
+delivery runs the workflow once more from its start, fed the run's step
+results, hook payloads and other jobs in the order the log gave them, and
+fails the run when the second run sends a different command, such as a
+step with other arguments, or returns a different value. The run's error
+names the first difference. `TestWorld::new().replay_check(false)` turns
+it off, for a test of a workflow meant to differ. `from_world` runs its
+World's executor as it is, without the check.
 
 With the feature on, the SDK's time follows Tokio's clock, as go-workflow's
 tests run on `testing/synctest`'s. On a runtime whose time is paused, a

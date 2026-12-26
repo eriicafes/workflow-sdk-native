@@ -208,6 +208,7 @@ mod locks;
 mod queue;
 mod reader;
 mod registry;
+mod replay_check;
 mod resume;
 mod run_log;
 mod runs;
