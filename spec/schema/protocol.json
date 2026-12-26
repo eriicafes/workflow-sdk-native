@@ -251,6 +251,32 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "stepAttributes"
+            },
+            "stepId": {
+              "$ref": "#/$defs/StepId",
+              "description": "The step."
+            },
+            "attributes": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/Value"
+              },
+              "description": "The attributes, by name."
+            }
+          },
+          "required": [
+            "type",
+            "stepId",
+            "attributes"
+          ],
+          "description": "The span attributes of a step attempt whose [`Answer::StepDone`] the\nfeed brought: the `workflow.resume.*` attributes of the hook resume\nthe attempt reports, as the Workflow SDK's\n`computeResumeTtrAttributes` computes them from when the attempt's\ncode started. The host keeps the attempt's span open until the turn\nthat answers its `StepDone`, sets these on it, and ends it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "timer"
             },
             "id": {
@@ -1625,6 +1651,17 @@
             "outcome": {
               "$ref": "#/$defs/StepOutcome",
               "description": "How the attempt ended."
+            },
+            "codeStartedAt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the attempt's code started, just before the host called the\nstep function: the end of a hook resume's time to resume, which\nthe core reports with [`Action::StepAttributes`]."
             }
           },
           "required": [
@@ -12530,13 +12567,6 @@
             }
           ],
           "description": "The step latency telemetry the attempt's outcome records, when the\nattempt measures it. The host sets it on the attempt's span, as the\nWorkflow SDK sets `step.ttfs_ms`, `step.stso_ms`, `step.rsfs_ms`,\n`step.final_scheduling_replay_ms` and `step.latency_optimizations`\nbefore the step's code runs."
-        },
-        "resumeAttributes": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/Value"
-          },
-          "description": "The time to resume of the hook resume this attempt follows, as the\nWorkflow SDK's `computeResumeTtrAttributes` computes it: the\n`workflow.resume.*` attributes the host sets on the attempt's span\nbefore the step's code runs. Empty when the attempt reports none."
         }
       },
       "required": [

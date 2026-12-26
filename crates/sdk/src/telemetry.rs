@@ -55,7 +55,9 @@ pub(crate) fn current_carrier() -> BTreeMap<String, String> {
     BTreeMap::new()
 }
 
-pub(crate) use imp::{DeliveryTrace, RunSpan, hook_resume, step_code, stream_span, workflow_start};
+pub(crate) use imp::{
+    DeliveryTrace, RunSpan, StepSpan, hook_resume, step_code, stream_span, workflow_start,
+};
 
 /// The value of a stream span's attribute.
 #[derive(Clone, Copy, Debug)]
@@ -469,18 +471,6 @@ mod imp {
                     Value::Array(Array::String(optimizations)),
                 ));
             }
-            // The hook resume's time to resume the attempt reports, as the
-            // SDK's step executor sets it before the step's code runs.
-            for (name, value) in &invocation.resume_attributes {
-                let value = match value {
-                    JsonValue::Integer(value) => Value::I64(*value),
-                    JsonValue::Float(value) => Value::F64(*value),
-                    JsonValue::String(value) => Value::String(value.clone().into()),
-                    JsonValue::Bool(value) => Value::Bool(*value),
-                    _ => continue,
-                };
-                attributes.push(KeyValue::new(name.clone(), value));
-            }
             let span = tracer
                 .span_builder(format!(
                     "step.execute {}",
@@ -712,6 +702,23 @@ mod imp {
         /// Runs the attempt in the span's context.
         pub(crate) fn instrument<F: Future>(&self, attempt: F) -> impl Future<Output = F::Output> {
             attempt.with_context(self.cx.clone())
+        }
+
+        /// Sets the attributes the core reports for the attempt once it
+        /// returned: the time to resume of the hook resume it reports, as
+        /// the SDK's step executor sets it.
+        pub(crate) fn set_attributes(&self, attributes: &BTreeMap<String, JsonValue>) {
+            let span = self.cx.span();
+            for (name, value) in attributes {
+                let value = match value {
+                    JsonValue::Integer(value) => Value::I64(*value),
+                    JsonValue::Float(value) => Value::F64(*value),
+                    JsonValue::String(value) => Value::String(value.clone().into()),
+                    JsonValue::Bool(value) => Value::Bool(*value),
+                    _ => continue,
+                };
+                span.set_attribute(KeyValue::new(name.clone(), value));
+            }
         }
 
         /// Ends the span with how the attempt ended, as the Workflow SDK
@@ -982,6 +989,12 @@ mod imp {
     impl StepSpan {
         pub(crate) fn instrument<F: Future>(&self, attempt: F) -> F {
             attempt
+        }
+
+        pub(crate) fn set_attributes(
+            &self,
+            _: &std::collections::BTreeMap<String, workflow_sdk_rs_core::protocol::value::Value>,
+        ) {
         }
 
         pub(crate) fn end(self, _: &StepOutcome) {}

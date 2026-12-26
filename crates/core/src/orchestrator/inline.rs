@@ -12,7 +12,7 @@
 //! and an orchestrator that finds an inline attempt whose delivery stopped
 //! before its result runs the next attempt.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::{OrchestratorDelivery, State, carried_input, latency, step_message_key};
 use crate::delivery::StepCompletion;
@@ -24,6 +24,7 @@ use crate::protocol::ids::{EventId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::queue::{QueueInput, QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{DeliveryOutcome, InlinePolicy, StepInvocation, StepOutcome};
 use crate::protocol::world::{WorldError, WorldResult};
 use crate::state::StepState;
@@ -295,9 +296,8 @@ impl OrchestratorDelivery {
         for run in &mut starting {
             run.code_started = Some(now);
         }
-        let mut start: Vec<StepInvocation> =
-            starting.iter().map(|run| self.invocation(run)).collect();
-        self.report_resume(&starting, &mut start);
+        let start: Vec<StepInvocation> = starting.iter().map(|run| self.invocation(run)).collect();
+        self.hold_resume(starting.iter().map(|run| run.id.clone()).collect());
         self.inline_started += starting.len() as u32;
         self.running.extend(starting);
         let until = if self.unseen_events || self.reload_log {
@@ -561,32 +561,53 @@ impl OrchestratorDelivery {
         }
     }
 
-    /// Puts the time to resume of the hook resume this delivery is on the
-    /// first of the batch's attempts `runs` whose code reports it, as the
-    /// SDK's step executor does: the batch takes the resume, so it reports
-    /// once, or not at all when none of its attempts can.
-    pub(super) fn report_resume(&mut self, runs: &[InlineRun], invocations: &mut [StepInvocation]) {
-        if runs.is_empty() {
+    /// Hands the time to resume of the hook resume this delivery is to the
+    /// batch of attempts of `ids`, as the SDK's step executor shares one
+    /// tracking with every step of an inline batch: the batch takes the
+    /// resume, so it reports once, or not at all when none of its attempts
+    /// can.
+    pub(super) fn hold_resume(&mut self, ids: Vec<StepId>) {
+        if ids.is_empty() {
             return;
         }
         let Some(tracking) = self.take_resume() else {
             return;
         };
-        for (run, invocation) in runs.iter().zip(invocations) {
-            let Some(code_started) = run.code_started else {
-                continue;
-            };
-            let claim = crate::resume::Claim {
-                attempt: run.attempt,
-                started: run.start_sent,
-                completed: run.start_answered.filter(|at| *at <= code_started),
-                code_started,
-            };
-            if let Some(attributes) = tracking.attributes(&claim) {
-                invocation.resume_attributes = attributes;
-                return;
-            }
+        self.batch_resume = Some((tracking, ids));
+    }
+
+    /// The `workflow.resume.*` attributes of the running inline attempt of
+    /// `step_id`, whose code started at `code_started`: the first attempt
+    /// of the batch holding the resume to report it takes it, as the SDK's
+    /// `reported` latch picks the batch's one reporter.
+    pub(crate) fn inline_resume_attributes(
+        &mut self,
+        step_id: &StepId,
+        code_started: Timestamp,
+    ) -> BTreeMap<String, JsonValue> {
+        let Some((tracking, ids)) = &mut self.batch_resume else {
+            return BTreeMap::new();
+        };
+        let Some(index) = ids.iter().position(|id| id == step_id) else {
+            return BTreeMap::new();
+        };
+        ids.remove(index);
+        let attributes = self
+            .running
+            .iter()
+            .find(|run| &run.id == step_id)
+            .and_then(|run| {
+                tracking.attributes(&crate::resume::Claim {
+                    attempt: run.attempt,
+                    started: run.start_sent,
+                    completed: run.start_answered.filter(|at| *at <= code_started),
+                    code_started,
+                })
+            });
+        if attributes.is_some() || ids.is_empty() {
+            self.batch_resume = None;
         }
+        attributes.unwrap_or_default()
     }
 
     /// Takes the hook resume this delivery is, with how the delivery has
@@ -619,7 +640,6 @@ impl OrchestratorDelivery {
             inline: true,
             latency: Some(Box::new(step_telemetry(run)))
                 .filter(|telemetry| **telemetry != StepTelemetry::default()),
-            resume_attributes: Default::default(),
         }
     }
 

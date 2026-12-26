@@ -526,6 +526,7 @@ fn worker_messages_round_trip() {
                     retry_after_ms: Some(Millis(40)),
                     aborted: true,
                 },
+                code_started_at: Some(Timestamp(12)),
             },
             Answer::Fired { id: ActionId(3) },
             Answer::Events {
@@ -553,13 +554,16 @@ fn worker_messages_round_trip() {
                     optimizations: Some(vec!["turbo".into(), "optimisticStart".into()]),
                     ..Default::default()
                 })),
-                resume_attributes: [
+            }),
+            Action::StepAttributes {
+                step_id: StepId::from("step_01J"),
+                attributes: [
                     ("workflow.resume.total_ms".to_owned(), 40i64.into()),
                     ("workflow.resume.trigger".to_owned(), "hook".into()),
                 ]
                 .into_iter()
                 .collect(),
-            }),
+            },
             Action::Timer {
                 id: ActionId(4),
                 at: Timestamp(1),

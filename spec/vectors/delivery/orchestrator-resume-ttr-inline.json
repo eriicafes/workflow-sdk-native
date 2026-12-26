@@ -344,21 +344,7 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115088,
-            "inline": true,
-            "resumeAttributes": {
-              "workflow.resume.total_ms": 320,
-              "workflow.resume.phase.producer_prep_ms": 20,
-              "workflow.resume.phase.queue_delivery_ms": 280,
-              "workflow.resume.phase.resume_setup_ms": 5,
-              "workflow.resume.phase.replay_ms": 7,
-              "workflow.resume.phase.step_dispatch_ms": 0,
-              "workflow.resume.phase.step_claim_ms": 8,
-              "workflow.resume.phase.step_prepare_ms": 0,
-              "workflow.resume.trigger": "hook",
-              "workflow.resume.strategy": "sequential",
-              "workflow.resume.setup_source": "event_load",
-              "workflow.resume.step_execution": "inline"
-            }
+            "inline": true
           },
           {
             "type": "timer",
@@ -378,12 +364,31 @@
             "outcome": {
               "type": "completed",
               "output": "ZGV2bFs5XQ=="
-            }
+            },
+            "codeStartedAt": 1742984115097
           }
         ]
       },
       "turn": {
         "actions": [
+          {
+            "type": "stepAttributes",
+            "stepId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1D",
+            "attributes": {
+              "workflow.resume.total_ms": 321,
+              "workflow.resume.phase.producer_prep_ms": 20,
+              "workflow.resume.phase.queue_delivery_ms": 280,
+              "workflow.resume.phase.resume_setup_ms": 5,
+              "workflow.resume.phase.replay_ms": 7,
+              "workflow.resume.phase.step_dispatch_ms": 0,
+              "workflow.resume.phase.step_claim_ms": 8,
+              "workflow.resume.phase.step_prepare_ms": 1,
+              "workflow.resume.trigger": "hook",
+              "workflow.resume.strategy": "sequential",
+              "workflow.resume.setup_source": "event_load",
+              "workflow.resume.step_execution": "inline"
+            }
+          },
           {
             "type": "worldCall",
             "id": 6,

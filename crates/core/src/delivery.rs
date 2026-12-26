@@ -6,7 +6,7 @@
 //! turns its actions into the protocol's turns, answers them from the
 //! host's feeds, and tells it when its waits are over.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use crate::aside::ParentNotice;
@@ -27,6 +27,7 @@ use crate::protocol::sandbox::{
 };
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
     ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogRecord,
     ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
@@ -430,6 +431,23 @@ impl Delivery {
         let action = orchestrator.on_checkpoint_loaded(self.now, result);
         self.enter(action);
         Ok(())
+    }
+
+    /// The span attributes of the attempt of `step_id` whose code started
+    /// at `code_started`, as the host reported with its outcome: the time
+    /// to resume of the hook resume it reports, if it does.
+    pub(crate) fn step_attributes(
+        &mut self,
+        step_id: &StepId,
+        code_started: Timestamp,
+    ) -> BTreeMap<String, JsonValue> {
+        match &mut self.machine {
+            Machine::Step(step) => step.resume_attributes(code_started),
+            Machine::Orchestrator(orchestrator) => {
+                orchestrator.inline_resume_attributes(step_id, code_started)
+            }
+            Machine::LockTick(_) | Machine::Done => BTreeMap::new(),
+        }
     }
 
     /// Hands the machine the steps that returned while it awaits steps.

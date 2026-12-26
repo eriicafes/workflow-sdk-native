@@ -1,7 +1,7 @@
 //! The host: executors and the runtime that runs deliveries through the
 //! core.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,7 +11,7 @@ use futures_util::{FutureExt, future::BoxFuture as LocalCall};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use workflow_sdk_rs_core::protocol::entities::Run;
-use workflow_sdk_rs_core::protocol::ids::RunId;
+use workflow_sdk_rs_core::protocol::ids::{RunId, StepId};
 use workflow_sdk_rs_core::protocol::payload::Payload;
 use workflow_sdk_rs_core::protocol::queue::{
     QueueHandlerResult, QueueMeta, QueuePayload, QueueResult,
@@ -33,6 +33,10 @@ use crate::registry::Registry;
 use crate::run_log::RunLog;
 use crate::worlds::{BoxFuture, EventsSubscribeInput, StoreTransaction, World};
 use crate::{Error, executor, lifecycle, step, telemetry};
+
+/// The spans of a delivery's steps that returned, with their outcomes, open
+/// until the turn that answers their `StepDone`.
+type OpenSteps = Arc<Mutex<HashMap<StepId, (telemetry::StepSpan, StepOutcome)>>>;
 
 /// Executes each message a World's queue delivers, as a queue handler.
 /// [`Registry`] executes it with the workflows and steps it lists on a
@@ -376,6 +380,10 @@ impl Runtime {
         let (answer_tx, mut answer_rx) = mpsc::unbounded_channel();
         let mut tasks = JoinSet::new();
         let mut answers = Vec::new();
+        // The spans of the steps that returned, open until the turn that
+        // answers their `StepDone` sets the attributes the core reports.
+        let open_steps: OpenSteps = Arc::default();
+        let mut ending: Vec<StepId> = Vec::new();
         // The delivery's workflow, held between its replays and discarded
         // with the delivery.
         let mut workflow: Option<executor::Workflow> = None;
@@ -447,8 +455,17 @@ impl Runtime {
                             invocation,
                             &delivery,
                             &watch.trace,
+                            &open_steps,
                             answer_tx.clone(),
                         );
+                    }
+                    Action::StepAttributes {
+                        step_id,
+                        attributes,
+                    } => {
+                        if let Some((span, _)) = lock(&open_steps).get(&step_id) {
+                            span.set_attributes(&attributes);
+                        }
                     }
                     Action::Timer { id, at } => {
                         let fired = answer_tx.clone();
@@ -479,6 +496,9 @@ impl Runtime {
                         // checkpoints.
                         checkpoint: _,
                     } => {
+                        for (_, (span, outcome)) in lock(&open_steps).drain() {
+                            span.end(&outcome);
+                        }
                         if disable_run_ahead_live_order {
                             self.live_order_disabled.store(true, Ordering::Relaxed);
                         }
@@ -500,6 +520,11 @@ impl Runtime {
                     }
                 }
             }
+            for step_id in ending.drain(..) {
+                if let Some((span, outcome)) = lock(&open_steps).remove(&step_id) {
+                    span.end(&outcome);
+                }
+            }
             if answers.is_empty() {
                 tokio::select! {
                     Some(answer) = calls.next(), if !calls.is_empty() => answers.push(answer),
@@ -513,6 +538,10 @@ impl Runtime {
             while let Ok(answer) = answer_rx.try_recv() {
                 answers.push(answer);
             }
+            ending.extend(answers.iter().filter_map(|answer| match answer {
+                Answer::StepDone { step_id, .. } => Some(step_id.clone()),
+                _ => None,
+            }));
             let fed = lock(&delivery).feed(Feed {
                 now: now(),
                 answers: std::mem::take(&mut answers),
@@ -534,6 +563,7 @@ impl Runtime {
         invocation: StepInvocation,
         delivery: &Arc<Mutex<Machine>>,
         trace: &telemetry::DeliveryTrace,
+        open_steps: &OpenSteps,
         answers: mpsc::UnboundedSender<Answer>,
     ) {
         let step_id = invocation.step_id.clone();
@@ -551,6 +581,7 @@ impl Runtime {
                     retry_after_ms: None,
                     aborted: false,
                 },
+                code_started_at: None,
             });
             return;
         };
@@ -558,12 +589,17 @@ impl Runtime {
         let world = self.world.clone();
         let delivery = delivery.clone();
         let span = trace.step(&invocation);
+        let open_steps = open_steps.clone();
         tokio::spawn(async move {
-            let outcome = span
+            let (outcome, code_started) = span
                 .instrument(step::run(entry, invocation, world, delivery))
                 .await;
-            span.end(&outcome);
-            let _ = answers.send(Answer::StepDone { step_id, outcome });
+            lock(&open_steps).insert(step_id.clone(), (span, outcome.clone()));
+            let _ = answers.send(Answer::StepDone {
+                step_id,
+                outcome,
+                code_started_at: Some(code_started),
+            });
         });
     }
 

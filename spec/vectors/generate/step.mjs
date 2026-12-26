@@ -84,7 +84,9 @@ class Vector {
   answer(id, result) { return this.feed({ type: 'worldResult', id, result }); }
   // The step the host starts.
   startStep(invocation) { this.turn.actions.push({ type: 'startStep', ...invocation }); return this; }
-  stepDone(outcome) { return this.feed({ type: 'stepDone', stepId: STEP_ID, outcome }); }
+  stepDone(outcome, codeStartedAt) { return this.feed({ type: 'stepDone', stepId: STEP_ID, outcome, ...(codeStartedAt === undefined ? {} : { codeStartedAt }) }); }
+  // The span attributes of the step whose outcome the feed brought.
+  stepAttributes(attributes) { this.turn.actions.push({ type: 'stepAttributes', stepId: STEP_ID, attributes }); return this; }
   stepCommand(command, reply) { this.script.push({ stepCommand: { stepId: STEP_ID, command }, reply }); return this; }
   done(outcome) { this.turn.actions.push({ type: 'done', outcome }); return this; }
   write(source) {
@@ -639,9 +641,9 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
 
 // A step message that carries the time to resume of the hook resume whose
 // delivery dispatched it, as the SDK's resumeTimingForMessage forwards it:
-// the first attempt reports it as its code is about to run, from its start's
-// write and answer, as the SDK's step executor (computeResumeTtrAttributes,
-// stepExecution 'dispatched').
+// the first attempt reports it from its start's write and answer and when
+// its code started, which the host reports with its outcome, as the SDK's
+// step executor (computeResumeTtrAttributes, stepExecution 'dispatched').
 {
   const { resumeTrackingFromMessage, computeResumeTtrAttributes } = await import(`${SDK}/@workflow/core/dist/runtime/resume-latency.js`);
   const hookResumeTiming = {
@@ -659,16 +661,19 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   const [k] = v.calls(call.key());
   v.now = NOW + 7;
   v.answer(k, ok({ encryptionKey: null }));
-  const resumeAttributes = computeResumeTtrAttributes({
-    tracking: resumeTrackingFromMessage(hookResumeTiming, 'dispatched'), attempt: 1,
-    stepClaimStartedAtMs: claimStarted, stepClaimCompletedAtMs: claimCompleted, stepCodeStartedAtMs: v.now,
-  });
-  if (!resumeAttributes) throw new Error('the attempt reports the resume');
   v.startStep({
     run: { runId: RUN_ID, workflowName: WORKFLOW, startedAt: RUN_STARTED, rootRunId: RUN_ID, url: '', encryption: false, streamPrefix: `${RUN_ID.replace('wrun_', 'strm_')}_user`, specVersion: 9 },
-    stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt: 1, maxAttempts: 3, startedAt: NOW + 3, inline: false, resumeAttributes,
+    stepId: STEP_ID, stepName: STEP, input: val(INPUT), attempt: 1, maxAttempts: 3, startedAt: NOW + 3, inline: false,
   });
-  v.stepDone({ type: 'completed', output: val('[42]') });
+  const codeStartedAt = NOW + 8;
+  const resumeAttributes = computeResumeTtrAttributes({
+    tracking: resumeTrackingFromMessage(hookResumeTiming, 'dispatched'), attempt: 1,
+    stepClaimStartedAtMs: claimStarted, stepClaimCompletedAtMs: claimCompleted, stepCodeStartedAtMs: codeStartedAt,
+  });
+  if (!resumeAttributes) throw new Error('the attempt reports the resume');
+  v.now = NOW + 9;
+  v.stepDone({ type: 'completed', output: val('[42]') }, codeStartedAt);
+  v.stepAttributes(resumeAttributes);
   const [w] = v.calls(call.create('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }));
   v.answer(w, eventResult(event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[42]') }, NOW + 9)));
   wake(v);

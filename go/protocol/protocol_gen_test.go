@@ -11,6 +11,7 @@ var protocolTypes = map[string]func() any{
 	"ActionRead":                              func() any { return new(ActionRead) },
 	"ActionReplay":                            func() any { return new(ActionReplay) },
 	"ActionSandboxReplay":                     func() any { return new(ActionSandboxReplay) },
+	"ActionStepAttributes":                    func() any { return new(ActionStepAttributes) },
 	"ActionTimer":                             func() any { return new(ActionTimer) },
 	"ActionWatch":                             func() any { return new(ActionWatch) },
 	"ActionWorldCall":                         func() any { return new(ActionWorldCall) },

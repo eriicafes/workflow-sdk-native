@@ -263,7 +263,11 @@ impl Session {
                 self.delivery.sandbox_replayed(now, result)
             }
             Answer::CheckpointLoaded { result } => self.delivery.checkpoint_loaded(now, result),
-            Answer::StepDone { step_id, outcome } => {
+            Answer::StepDone {
+                step_id,
+                outcome,
+                code_started_at,
+            } => {
                 match &outcome {
                     StepOutcome::Completed { output } => check_value(output)?,
                     StepOutcome::Failed { error, .. } => check_value(error)?,
@@ -275,6 +279,15 @@ impl Session {
                         .any(|completion| completion.step_id == step_id)
                 {
                     return Err(ProtocolError(format!("step {} is not running", step_id.0)));
+                }
+                if let Some(code_started) = code_started_at {
+                    let attributes = self.delivery.step_attributes(&step_id, code_started);
+                    if !attributes.is_empty() {
+                        actions.push(Action::StepAttributes {
+                            step_id: step_id.clone(),
+                            attributes,
+                        });
+                    }
                 }
                 self.returned.push(StepCompletion { step_id, outcome });
                 Ok(())
@@ -761,6 +774,7 @@ mod tests {
             outcome: StepOutcome::Completed {
                 output: EncodedValue::from_devalue(b"[1]"),
             },
+            code_started_at: None,
         };
         assert!(session.feed(feed(vec![step])).is_err());
         assert!(session.feed(feed(vec![result(9)])).is_err());

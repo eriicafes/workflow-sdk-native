@@ -44,6 +44,13 @@ type Action struct {
 	// host answers Answer::StepDone once it returns; its code sends its
 	// commands with StepCommand while it runs.
 	StartStep *StepInvocation `cbor:"-"`
+	// The span attributes of a step attempt whose Answer::StepDone the
+	// feed brought: the `workflow.resume.*` attributes of the hook resume
+	// the attempt reports, as the Workflow SDK's
+	// `computeResumeTtrAttributes` computes them from when the attempt's
+	// code started. The host keeps the attempt's span open until the turn
+	// that answers its `StepDone`, sets these on it, and ends it.
+	StepAttributes *ActionStepAttributes `cbor:"-"`
 	// A timer to arm, answered with Answer::Fired at `at`. A timer the
 	// core no longer needs may still fire; the core ignores it.
 	Timer *ActionTimer `cbor:"-"`
@@ -113,6 +120,13 @@ type ActionLoadCheckpoint struct {
 	// heap a snapshot may be compressed against, and the snapshot
 	// threshold it records.
 	Run Run `cbor:"run"`
+}
+
+type ActionStepAttributes struct {
+	// The step.
+	StepID StepID `cbor:"stepId"`
+	// The attributes, by name.
+	Attributes map[string]Value `cbor:"attributes"`
 }
 
 type ActionTimer struct {
@@ -617,6 +631,10 @@ type AnswerStepDone struct {
 	StepID StepID `cbor:"stepId"`
 	// How the attempt ended.
 	Outcome StepOutcome `cbor:"outcome"`
+	// When the attempt's code started, just before the host called the
+	// step function: the end of a hook resume's time to resume, which
+	// the core reports with Action::StepAttributes.
+	CodeStartedAt *Timestamp `cbor:"codeStartedAt,omitempty"`
 }
 
 type AnswerFired struct {
@@ -4730,11 +4748,6 @@ type StepInvocation struct {
 	// `step.final_scheduling_replay_ms` and `step.latency_optimizations`
 	// before the step's code runs.
 	Latency *StepTelemetry `cbor:"latency,omitempty"`
-	// The time to resume of the hook resume this attempt follows, as the
-	// Workflow SDK's `computeResumeTtrAttributes` computes it: the
-	// `workflow.resume.*` attributes the host sets on the attempt's span
-	// before the step's code runs. Empty when the attempt reports none.
-	ResumeAttributes map[string]Value `cbor:"resumeAttributes,omitempty"`
 }
 
 // StepList is a page of a list of items.
@@ -5386,6 +5399,7 @@ var FieldKinds = map[string]map[string]string{
 	"AnalyticsWait":                                {"completedAt": "time", "createdAt": "time", "resumeAt": "time", "updatedAt": "time"},
 	"AnalyticsWaitList":                            {"data": "array:object:AnalyticsWait", "pageInfo": "object:PageInfo"},
 	"AnalyticsWaitsListInput":                      {"pagination": "object:Pagination"},
+	"AnswerStepDone":                               {"codeStartedAt": "time"},
 	"AttrSetData":                                  {"changes": "array:object:AttributeChange", "writer": "object:AttributeWriter"},
 	"CallNextCommit":                               {"commit": "object:StoreCommit"},
 	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
@@ -5686,6 +5700,11 @@ func (u *Action) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("startStep")
 		u.StartStep.encodeFields(e)
+	case u.StepAttributes != nil:
+		e.mapHeader(1 + u.StepAttributes.fieldCount())
+		e.text("type")
+		e.text("stepAttributes")
+		u.StepAttributes.encodeFields(e)
 	case u.Timer != nil:
 		e.mapHeader(1 + u.Timer.fieldCount())
 		e.text("type")
@@ -5730,6 +5749,9 @@ func (u *Action) decodeCBOR(d *decoder) {
 	case "startStep":
 		u.StartStep = new(StepInvocation)
 		u.StartStep.decodeCBOR(d)
+	case "stepAttributes":
+		u.StepAttributes = new(ActionStepAttributes)
+		u.StepAttributes.decodeCBOR(d)
 	case "timer":
 		u.Timer = new(ActionTimer)
 		u.Timer.decodeCBOR(d)
@@ -6063,6 +6085,46 @@ func (v *ActionLoadCheckpoint) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("ActionLoadCheckpoint", key)
+			return
+		}
+	}
+}
+
+func (v *ActionStepAttributes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionStepAttributes) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *ActionStepAttributes) encodeFields(e *encoder) {
+	e.text("stepId")
+	e.text(string(v.StepID))
+	e.text("attributes")
+	e.anyMap(v.Attributes)
+}
+
+func (v *ActionStepAttributes) decodeCBOR(d *decoder) {
+	*v = ActionStepAttributes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stepId":
+			v.StepID = StepID(d.text())
+		case "attributes":
+			v.Attributes = d.anyMap()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionStepAttributes", key)
 			return
 		}
 	}
@@ -8813,6 +8875,9 @@ func (v *AnswerStepDone) encodeCBOR(e *encoder) {
 
 func (v *AnswerStepDone) fieldCount() int {
 	n := 2
+	if v.CodeStartedAt != nil {
+		n++
+	}
 	return n
 }
 
@@ -8821,6 +8886,10 @@ func (v *AnswerStepDone) encodeFields(e *encoder) {
 	e.text(string(v.StepID))
 	e.text("outcome")
 	v.Outcome.encodeCBOR(e)
+	if v.CodeStartedAt != nil {
+		e.text("codeStartedAt")
+		e.time(int64((*v.CodeStartedAt)))
+	}
 }
 
 func (v *AnswerStepDone) decodeCBOR(d *decoder) {
@@ -8836,6 +8905,14 @@ func (v *AnswerStepDone) decodeCBOR(d *decoder) {
 			v.StepID = StepID(d.text())
 		case "outcome":
 			v.Outcome.decodeCBOR(d)
+		case "codeStartedAt":
+			if d.null() {
+				v.CodeStartedAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.CodeStartedAt = p0
+			}
 		default:
 			d.skip()
 		}
@@ -28763,9 +28840,6 @@ func (v *StepInvocation) fieldCount() int {
 	if v.Latency != nil {
 		n++
 	}
-	if len(v.ResumeAttributes) != 0 {
-		n++
-	}
 	return n
 }
 
@@ -28793,10 +28867,6 @@ func (v *StepInvocation) encodeFields(e *encoder) {
 		} else {
 			v.Latency.encodeCBOR(e)
 		}
-	}
-	if len(v.ResumeAttributes) != 0 {
-		e.text("resumeAttributes")
-		e.anyMap(v.ResumeAttributes)
 	}
 }
 
@@ -28833,8 +28903,6 @@ func (v *StepInvocation) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Latency = p0
 			}
-		case "resumeAttributes":
-			v.ResumeAttributes = d.anyMap()
 		default:
 			d.skip()
 		}
@@ -32174,6 +32242,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case ActionSandboxReplay:
 		v.encodeCBOR(e)
 	case *ActionSandboxReplay:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ActionStepAttributes:
+		v.encodeCBOR(e)
+	case *ActionStepAttributes:
 		if v == nil {
 			e.null()
 		} else {
@@ -35529,6 +35605,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *ActionSandboxReplay:
 		v.decodeCBOR(d)
+	case *ActionStepAttributes:
+		v.decodeCBOR(d)
 	case *ActionTimer:
 		v.decodeCBOR(d)
 	case *ActionWatch:
@@ -36488,6 +36566,18 @@ func (v ActionLoadCheckpoint) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *ActionLoadCheckpoint) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionStepAttributes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionStepAttributes) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

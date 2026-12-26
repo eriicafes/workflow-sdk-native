@@ -95,6 +95,8 @@ pub(crate) struct StepDelivery {
     resume: Option<crate::resume::Tracking>,
     /// When the write of the attempt's start was sent, and answered.
     claim: (Option<Timestamp>, Option<Timestamp>),
+    /// The attempt the host runs.
+    attempt: u32,
     /// The `now` of the feed the machine acts on.
     now: Timestamp,
 }
@@ -256,6 +258,7 @@ impl StepDelivery {
                 None,
             ),
             claim: (None, None),
+            attempt: 0,
             now: start.now,
             start,
             message,
@@ -959,8 +962,8 @@ impl StepDelivery {
             started_at,
             inline: false,
             latency: None,
-            resume_attributes: self.resume_attributes(attempt),
         };
+        self.attempt = attempt;
         if let Some(call) = self.optimistic_start.take() {
             self.state = State::OptimisticStart {
                 attempt,
@@ -978,19 +981,24 @@ impl StepDelivery {
         }
     }
 
-    /// The `workflow.resume.*` attributes the attempt reports, once: as the
-    /// step's code is about to start, from its start's write.
-    fn resume_attributes(&mut self, attempt: u32) -> BTreeMap<String, JsonValue> {
+    /// The `workflow.resume.*` attributes the attempt reports, once: from
+    /// its start's write and when its code started, which the host reports
+    /// with its outcome. A start answered after the code started is left
+    /// out, as on the SDK's optimistic start.
+    pub(crate) fn resume_attributes(
+        &mut self,
+        code_started: Timestamp,
+    ) -> BTreeMap<String, JsonValue> {
         let Some(tracking) = self.resume.take() else {
             return BTreeMap::new();
         };
         let (started, completed) = self.claim;
         tracking
             .attributes(&crate::resume::Claim {
-                attempt,
+                attempt: self.attempt,
                 started,
-                completed,
-                code_started: self.now,
+                completed: completed.filter(|at| *at <= code_started),
+                code_started,
             })
             .unwrap_or_default()
     }

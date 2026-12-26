@@ -158,28 +158,14 @@
             "attempt": 1,
             "maxAttempts": 3,
             "startedAt": 1742984115079,
-            "inline": false,
-            "resumeAttributes": {
-              "workflow.resume.total_ms": 407,
-              "workflow.resume.phase.producer_prep_ms": 20,
-              "workflow.resume.phase.queue_delivery_ms": 80,
-              "workflow.resume.phase.resume_setup_ms": 10,
-              "workflow.resume.phase.replay_ms": 10,
-              "workflow.resume.phase.step_dispatch_ms": 280,
-              "workflow.resume.phase.step_claim_ms": 3,
-              "workflow.resume.phase.step_prepare_ms": 4,
-              "workflow.resume.trigger": "hook",
-              "workflow.resume.strategy": "sequential",
-              "workflow.resume.setup_source": "event_load",
-              "workflow.resume.step_execution": "dispatched"
-            }
+            "inline": false
           }
         ]
       }
     },
     {
       "feed": {
-        "now": 1742984115083,
+        "now": 1742984115085,
         "answers": [
           {
             "type": "stepDone",
@@ -187,12 +173,31 @@
             "outcome": {
               "type": "completed",
               "output": "ZGV2bFs0Ml0="
-            }
+            },
+            "codeStartedAt": 1742984115084
           }
         ]
       },
       "turn": {
         "actions": [
+          {
+            "type": "stepAttributes",
+            "stepId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
+            "attributes": {
+              "workflow.resume.total_ms": 408,
+              "workflow.resume.phase.producer_prep_ms": 20,
+              "workflow.resume.phase.queue_delivery_ms": 80,
+              "workflow.resume.phase.resume_setup_ms": 10,
+              "workflow.resume.phase.replay_ms": 10,
+              "workflow.resume.phase.step_dispatch_ms": 280,
+              "workflow.resume.phase.step_claim_ms": 3,
+              "workflow.resume.phase.step_prepare_ms": 5,
+              "workflow.resume.trigger": "hook",
+              "workflow.resume.strategy": "sequential",
+              "workflow.resume.setup_source": "event_load",
+              "workflow.resume.step_execution": "dispatched"
+            }
+          },
           {
             "type": "worldCall",
             "id": 3,
@@ -219,7 +224,7 @@
     },
     {
       "feed": {
-        "now": 1742984115083,
+        "now": 1742984115085,
         "answers": [
           {
             "type": "worldResult",
@@ -270,7 +275,7 @@
     },
     {
       "feed": {
-        "now": 1742984115083,
+        "now": 1742984115085,
         "answers": [
           {
             "type": "worldResult",

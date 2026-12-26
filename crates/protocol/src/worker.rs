@@ -36,6 +36,8 @@
 //!                                 it goes, each answered at once by a
 //!                                 CommandReply;                 Replayed(result)
 //!         StartStep(step)      => SDK starts the step function;  later StepDone
+//!         StepAttributes(step, attributes)
+//!                              => set them on the step's open span, then end it
 //!         Timer(id, at)        => arm a timer;                   later Fired(id)
 //!         Watch(run, slot)     => subscribe to the World's push of the run's
 //!                                 events;          later Events, Watched(live)
@@ -548,6 +550,18 @@ pub enum Action {
     /// host answers [`Answer::StepDone`] once it returns; its code sends its
     /// commands with [`StepCommand`] while it runs.
     StartStep(StepInvocation),
+    /// The span attributes of a step attempt whose [`Answer::StepDone`] the
+    /// feed brought: the `workflow.resume.*` attributes of the hook resume
+    /// the attempt reports, as the Workflow SDK's
+    /// `computeResumeTtrAttributes` computes them from when the attempt's
+    /// code started. The host keeps the attempt's span open until the turn
+    /// that answers its `StepDone`, sets these on it, and ends it.
+    StepAttributes {
+        /// The step.
+        step_id: StepId,
+        /// The attributes, by name.
+        attributes: BTreeMap<String, JsonValue>,
+    },
     /// A timer to arm, answered with [`Answer::Fired`] at `at`. A timer the
     /// core no longer needs may still fire; the core ignores it.
     Timer {
@@ -768,6 +782,11 @@ pub enum Answer {
         step_id: StepId,
         /// How the attempt ended.
         outcome: StepOutcome,
+        /// When the attempt's code started, just before the host called the
+        /// step function: the end of a hook resume's time to resume, which
+        /// the core reports with [`Action::StepAttributes`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code_started_at: Option<Timestamp>,
     },
     /// The timer of an [`Action::Timer`] fired.
     Fired {
@@ -1457,12 +1476,6 @@ pub struct StepInvocation {
     /// before the step's code runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency: Option<Box<StepTelemetry>>,
-    /// The time to resume of the hook resume this attempt follows, as the
-    /// Workflow SDK's `computeResumeTtrAttributes` computes it: the
-    /// `workflow.resume.*` attributes the host sets on the attempt's span
-    /// before the step's code runs. Empty when the attempt reports none.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub resume_attributes: BTreeMap<String, JsonValue>,
 }
 
 /// A command step code sends while its step runs, naming the step.

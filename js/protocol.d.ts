@@ -83,6 +83,16 @@ export type Action = {
 } | StepInvocation & {
   type: "startStep";
 } | {
+  type: "stepAttributes";
+  /**
+   * The step.
+   */
+  stepId: StepId;
+  /**
+   * The attributes, by name.
+   */
+  attributes: { [key: string]: Value };
+} | {
   type: "timer";
   /**
    * Identifies the timer in its answer.
@@ -904,6 +914,12 @@ export type Answer = {
    * How the attempt ended.
    */
   outcome: StepOutcome;
+  /**
+   * When the attempt's code started, just before the host called the
+   * step function: the end of a hook resume's time to resume, which
+   * the core reports with [`Action::StepAttributes`].
+   */
+  codeStartedAt?: Timestamp | null;
 } | {
   type: "fired";
   /**
@@ -6329,13 +6345,6 @@ export type StepInvocation = {
    * before the step's code runs.
    */
   latency?: StepTelemetry | null;
-  /**
-   * The time to resume of the hook resume this attempt follows, as the
-   * Workflow SDK's `computeResumeTtrAttributes` computes it: the
-   * `workflow.resume.*` attributes the host sets on the attempt's span
-   * before the step's code runs. Empty when the attempt reports none.
-   */
-  resumeAttributes?: { [key: string]: Value };
 };
 
 /**

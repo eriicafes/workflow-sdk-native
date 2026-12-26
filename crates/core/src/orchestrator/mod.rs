@@ -250,6 +250,9 @@ pub(crate) struct OrchestratorDelivery {
     /// The hook resume whose wake this delivery is, until a step reports
     /// its time to resume or carries it on.
     resume: Option<crate::resume::Tracking>,
+    /// The hook resume an inline batch took, with the batch's attempts that
+    /// have yet to report it.
+    batch_resume: Option<(crate::resume::Tracking, Vec<StepId>)>,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -672,6 +675,7 @@ impl OrchestratorDelivery {
                 crate::resume::StepExecution::Inline,
                 Some(start.now),
             ),
+            batch_resume: None,
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
@@ -1479,9 +1483,8 @@ impl OrchestratorDelivery {
             self.batch_tracking =
                 self.latency_tracking(now.0 - self.replay_began.0, has_hooks, &pass);
         }
-        if !pass.steps.is_empty()
-            && let Some(resume) = &mut self.resume
-        {
+        let holds_steps = self.resume.is_some() && self.holds_steps(&pass);
+        if holds_steps && let Some(resume) = &mut self.resume {
             resume.next_step_encountered(now);
         }
         // As the SDK's turbo does, bodies stop starting ahead of their start
@@ -1676,14 +1679,26 @@ impl OrchestratorDelivery {
             run.code_started = Some(now);
             let mut invocation = self.invocation(&run);
             invocation.started_at = now;
-            let mut one = [invocation];
-            self.report_resume(std::slice::from_ref(&run), &mut one);
-            let [invocation] = one;
             start.push(invocation);
             self.unconfirmed.insert(run.id.0.clone());
             self.running.push(run);
         }
+        self.hold_resume(start.iter().map(|step| step.step_id.clone()).collect());
         start
+    }
+
+    /// Reports whether the suspended workflow awaits a step, as the SDK's
+    /// `suspension.stepCount > 0`: one it declared that the log does not
+    /// hold, or one it reached that the log leaves without an outcome.
+    fn holds_steps(&self, pass: &Pass) -> bool {
+        !pass.steps.is_empty()
+            || inline::log_steps(&self.log.events).iter().any(|step| {
+                !step.terminal
+                    && step
+                        .id
+                        .strip_prefix("step_")
+                        .is_some_and(|ulid| pass.reached.contains(ulid))
+            })
     }
 
     /// Reports whether the workflow holds anything but steps and attribute

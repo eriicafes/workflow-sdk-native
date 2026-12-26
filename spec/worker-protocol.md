@@ -47,7 +47,10 @@ loop:
                          -> engine.replay(events)        SandboxReplayed{result}
                                                          // a run on a sandboxed engine
                                                          // (see QuickJS runs)
-    StartStep(step)      -> start the step function;     later StepDone{stepId, outcome}
+    StartStep(step)      -> start the step function;     later StepDone{stepId, outcome,
+                                                         codeStartedAt}
+    StepAttributes{stepId, attributes}
+                         -> set them on the returned step's span, then end it
     Timer{id, at}        -> arm a timer;                 later Fired{id}
     Watch{runId, afterSlot}
                          -> subscribe to the World's push of the run's
@@ -1931,22 +1934,27 @@ The wake of a hook resume carries `hookResumeTiming`: when the resume
 started (T0) and asked to queue the wake (T1). Its delivery tracks it as the
 SDK's `resumeTrackingFromMessage` does, with T2 its `DeliveryStart.now`, T3
 the time of the feed it first asks to replay in, and T4 the time of the
-first replay that declares steps; the setup source is `run_started` when it
-wrote the run's start and `event_load` otherwise. The first of a batch's
-attempts that runs inline then reports the resume's time to resume as the
-SDK's step executor does: `StepInvocation.resumeAttributes` holds the
-`workflow.resume.*` attributes of `computeResumeTtrAttributes`, from the
-write of its start (T5, the batch or `step_started` that carries it), that
-write's answer (T6) and the start of its code (T7, the turn the core
-starts it in), which the host sets on the attempt's span before its code
-runs. The batch takes the resume, so it reports once, and not at all when
-none of its attempts can (only first attempts do, and only when the times
-never go back). When a pass's new steps all run from their own messages,
-the first step message it queues carries the timing on instead, with
-`consumerStartedAtMs`, `replayStartedAtMs`, `nextStepEncounteredAtMs` and
-`setupSource` (the SDK's `resumeTimingForMessage`), and the step delivery
-reports it on that attempt, with `stepExecution: "dispatched"`, from its own
-`step_started` write, answer and code start. A step message without
+first replay that suspends awaiting a step, as the SDK's
+`suspension.stepCount > 0`: a step it declares, or one it reached that the
+log leaves without an outcome. The setup source is `run_started` when it
+wrote the run's start and `event_load` otherwise. The batch of attempts
+that runs inline next takes the resume, and the first of them to return
+whose attempt can report reports the resume's time to resume as the SDK's
+step executor does: the host reports when the attempt's code started (T7)
+in `StepDone.codeStartedAt`, and the turn that answers it holds
+`StepAttributes` with the `workflow.resume.*` attributes of
+`computeResumeTtrAttributes`, from the write of its start (T5, the batch or
+`step_started` that carries it), that write's answer (T6, left out when it
+came after T7) and T7. The host keeps the attempt's span open until that
+turn, sets the attributes on it and ends it. The batch reports once, and
+not at all when none of its attempts can (only first attempts do, and only
+when the times never go back). When a pass's new steps all run from their
+own messages, the first step message it queues carries the timing on
+instead, with `consumerStartedAtMs`, `replayStartedAtMs`,
+`nextStepEncounteredAtMs` and `setupSource` (the SDK's
+`resumeTimingForMessage`), and the step delivery reports it on that
+attempt, with `stepExecution: "dispatched"`, from its own `step_started`
+write, answer and the code start its host reports. A step message without
 `consumerStartedAtMs` reports nothing.
 
 ## Open questions

@@ -226,7 +226,9 @@ class Vector {
     this.watch();
     return this.waitUntil(until);
   }
-  stepDone(stepId, outcome) { return this.feed({ type: 'stepDone', stepId, outcome }); }
+  stepDone(stepId, outcome, codeStartedAt) { return this.feed({ type: 'stepDone', stepId, outcome, ...(codeStartedAt === undefined ? {} : { codeStartedAt }) }); }
+  // The span attributes of a step whose outcome the feed brought.
+  stepAttributes(stepId, attributes) { this.turn.actions.push({ type: 'stepAttributes', stepId, attributes }); return this; }
   // A wait in the delivery.
   wait(until) {
     if (this.push) this.watch();
@@ -3509,8 +3511,8 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
 // resume started and queued it, and the delivery tracks when it started,
 // first replayed and first reached a step (the SDK's
 // resumeTrackingFromMessage). The first step that runs inline reports the
-// resume's time to resume as its code is about to run
-// (computeResumeTtrAttributes); with no step inline, the first step message
+// resume's time to resume from when its code started, which the host
+// reports with its outcome (computeResumeTtrAttributes); with no step inline, the first step message
 // carries the timing on (resumeTimingForMessage).
 {
   const RESUME_SOURCE = '@workflow/core 5.13.0 runtime.js > resumeTrackingFromMessage; runtime/resume-latency.js; runtime/spec9/delivery.js > runWorkflowDelivery';
@@ -3545,15 +3547,17 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
       const [b] = v.calls(call.batch([newEvent('step_started', inlineStartedData(), s, v.now)], 4, 4));
       v.now = NOW + 20;
       v.answer(b, batchResult([inlineStarted(s, NOW + 12)]));
+      const codeStartedAt = NOW + 21;
       const resumeAttributes = computeResumeTtrAttributes({
         tracking: tracking(replayStarted, stepReached), attempt: 1,
-        stepClaimStartedAtMs: stepReached, stepClaimCompletedAtMs: v.now, stepCodeStartedAtMs: v.now,
+        stepClaimStartedAtMs: stepReached, stepClaimCompletedAtMs: v.now, stepCodeStartedAtMs: codeStartedAt,
       });
       if (!resumeAttributes) throw new Error('the step reports the resume');
       const [start] = runStep(s, 1, NOW + 12);
-      v.steps([{ ...start, resumeAttributes }]);
+      v.steps([start]);
       v.now = NOW + 30;
-      stepOutcome(v, { type: 'completed', output: val('[9]') });
+      v.stepDone(s, { type: 'completed', output: val('[9]') }, codeStartedAt);
+      v.stepAttributes(s, resumeAttributes);
       writeOutcome(v, newEvent('step_completed', completedData('[9]'), s, v.now), 5, 5);
       v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
       v.replayed({ type: 'suspended' });
