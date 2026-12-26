@@ -178,7 +178,12 @@ struct Live {
 
 impl Live {
     fn new(replay: Rc<Replay>, root: WorkflowFuture) -> Self {
-        let woken = Arc::new(Flag(AtomicBool::new(true)));
+        let woken = Arc::new(Flag {
+            woken: AtomicBool::new(true),
+            inside: AtomicBool::new(false),
+            foreign: AtomicBool::new(false),
+            thread: std::thread::current().id(),
+        });
         let waker = Waker::from(woken.clone());
         Live {
             replay,
@@ -193,6 +198,7 @@ impl Live {
     fn run(&mut self, jobs: impl Iterator<Item = Job>) -> ReplayResult {
         let replay = self.replay.clone();
         let _current = Current::enter(replay.clone());
+        let _inside = Inside::enter(self.woken.clone());
         if let Some(result) = self.poll() {
             return result;
         }
@@ -210,7 +216,17 @@ impl Live {
     fn poll(&mut self) -> Option<ReplayResult> {
         let replay = &self.replay;
         let future = self.root.as_mut().expect("a live workflow has its future");
-        while self.woken.0.swap(false, Ordering::SeqCst) {
+        loop {
+            if self.woken.foreign.load(Ordering::SeqCst) {
+                return Some(ReplayResult::Failed {
+                    error: encoded(foreign_wake_error().to_devalue()),
+                    error_code: String::new(),
+                    report: None,
+                });
+            }
+            if !self.woken.woken.swap(false, Ordering::SeqCst) {
+                return None;
+            }
             let mut cx = Context::from_waker(&self.waker);
             let polled =
                 std::panic::catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(&mut cx)));
@@ -245,7 +261,6 @@ impl Live {
             };
             return Some(ended);
         }
-        None
     }
 }
 
@@ -745,17 +760,62 @@ impl Future for Halted {
     }
 }
 
-/// The root waker: it marks the workflow for another poll.
-struct Flag(AtomicBool);
+/// The root waker: it marks the workflow for another poll. Only the
+/// executor wakes it, on the workflow's thread while it applies a replay's
+/// jobs and polls: any other wake comes from a future that is not a
+/// workflow operation, such as one another thread or runtime completes,
+/// which no replay would repeat, and fails the run.
+struct Flag {
+    woken: AtomicBool,
+    /// Set while the executor applies jobs and polls.
+    inside: AtomicBool,
+    /// Set by a wake from outside the executor.
+    foreign: AtomicBool,
+    /// The workflow's thread.
+    thread: std::thread::ThreadId,
+}
+
+impl Flag {
+    fn woken(&self) {
+        if !self.inside.load(Ordering::SeqCst) || std::thread::current().id() != self.thread {
+            self.foreign.store(true, Ordering::SeqCst);
+        }
+        self.woken.store(true, Ordering::SeqCst);
+    }
+}
 
 impl Wake for Flag {
     fn wake(self: Arc<Self>) {
-        self.0.store(true, Ordering::SeqCst);
+        self.woken();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.store(true, Ordering::SeqCst);
+        self.woken();
     }
+}
+
+/// Marks the executor as applying jobs and polling until dropped.
+struct Inside(Arc<Flag>);
+
+impl Inside {
+    fn enter(flag: Arc<Flag>) -> Self {
+        flag.inside.store(true, Ordering::SeqCst);
+        Inside(flag)
+    }
+}
+
+impl Drop for Inside {
+    fn drop(&mut self) {
+        self.0.inside.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The error a run fails with when workflow code awaited a future that
+/// something outside the replay woke.
+fn foreign_wake_error() -> Error {
+    Error::new(
+        "workflow code awaited a future that is not a workflow operation: it was woken from outside the workflow's replay (another thread or runtime), as a channel, timer or I/O future is; workflow code awaits only steps, sleeps, hooks and the SDK's other operations, so do other async work in a step",
+    )
 }
 
 /// Returns devalue text as the value the core takes: `devl`, then the text.

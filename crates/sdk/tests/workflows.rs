@@ -339,6 +339,66 @@ async fn uses_tokio() -> u32 {
     1
 }
 
+/// A future another thread wakes: at once, while workflow code polls it,
+/// or after `delay`.
+struct WokenElsewhere {
+    delay: Option<Duration>,
+    polled: bool,
+}
+
+impl std::future::Future for WokenElsewhere {
+    type Output = ();
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<()> {
+        if self.polled {
+            return std::task::Poll::Ready(());
+        }
+        self.polled = true;
+        let waker = cx.waker().clone();
+        let delay = self.delay;
+        let thread = std::thread::spawn(move || {
+            if let Some(delay) = delay {
+                std::thread::sleep(delay);
+            }
+            waker.wake();
+        });
+        if delay.is_none() {
+            thread.join().unwrap();
+        }
+        std::task::Poll::Pending
+    }
+}
+
+#[step]
+async fn slow_add(a: u32, b: u32) -> u32 {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a + b
+}
+
+#[workflow]
+async fn woken_elsewhere(later: bool) -> u32 {
+    if later {
+        let delay = Some(Duration::from_millis(10));
+        let (total, ()) = workflow::join!(
+            slow_add(1, 2),
+            WokenElsewhere {
+                delay,
+                polled: false
+            }
+        );
+        return total;
+    }
+    WokenElsewhere {
+        delay: None,
+        polled: false,
+    }
+    .await;
+    1
+}
+
 fn worker() -> (AppendOnlyWorld, Client) {
     let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
@@ -691,6 +751,24 @@ async fn tokio_in_workflow_code_fails_the_run() {
         "{error:?}"
     );
     assert!(error.message().contains("workflow::sleep"), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn futures_woken_outside_the_replay_fail_the_run() {
+    let (_world, client) = worker();
+    for later in [false, true] {
+        let error = client
+            .start(woken_elsewhere, later)
+            .await
+            .unwrap()
+            .return_value()
+            .await
+            .unwrap_err();
+        assert!(
+            error.message().contains("not a workflow operation"),
+            "{later}: {error:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
