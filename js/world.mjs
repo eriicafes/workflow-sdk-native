@@ -37,6 +37,24 @@ export function describeWorld(world) {
  *   nonnegative number of milliseconds; 0 turns the poll off.
  * - `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS`: how often it polls
  *   while the push is up, a nonnegative number of milliseconds.
+ * - `WORKFLOW_MAX_INLINE_STEPS`: the most steps an orchestrator runs
+ *   inline, a nonnegative integer up to 16.
+ * - `WORKFLOW_V2_TIMEOUT_MS`: how long an orchestrator keeps running steps
+ *   inline, a positive number of milliseconds.
+ * - `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS`: how long before that window
+ *   ends no inline step starts, a nonnegative number of milliseconds.
+ * - `WORKFLOW_REPLAY_TIMEOUT_MS`: how long one replay may run, a positive
+ *   number of milliseconds clamped to 30 seconds through 13 minutes.
+ * - `WORKFLOW_MAX_EVENTS_OVERRIDE`: the most events a run may record, a
+ *   positive integer.
+ * - `WORKFLOW_MAX_QUEUE_DELIVERIES`: the most deliveries of a message, an
+ *   integer from 1 to 48.
+ * - `WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES`: how often a delivery that
+ *   reached another deployment queues its message again, a nonnegative
+ *   integer.
+ * - `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`: how far ahead a rate limit slot
+ *   may be for an orchestrator to wait for it, a nonnegative number of
+ *   milliseconds; 0 turns the wait off.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -54,6 +72,22 @@ export function limits(env = process.env) {
   if (poll !== undefined) out.orchestratorPollInterval = poll;
   const feedPoll = envMillis(env, "WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS");
   if (feedPoll !== undefined) out.orchestratorFeedPollInterval = feedPoll;
+  const inlineSteps = envInteger(env, "WORKFLOW_MAX_INLINE_STEPS", { min: 0, max: 16 });
+  if (inlineSteps !== undefined) out.maxInlineSteps = inlineSteps;
+  const window = envMillis(env, "WORKFLOW_V2_TIMEOUT_MS");
+  if (window !== undefined && window > 0) out.maxInlineStepsDuration = window;
+  const margin = envMillis(env, "WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS");
+  if (margin !== undefined) out.inlineStepDeadlineMargin = margin;
+  const replay = envMillis(env, "WORKFLOW_REPLAY_TIMEOUT_MS");
+  if (replay !== undefined && replay > 0) out.replayTimeout = Math.min(Math.max(replay, 30_000), 780_000);
+  const maxEvents = envInteger(env, "WORKFLOW_MAX_EVENTS_OVERRIDE", { min: 1 });
+  if (maxEvents !== undefined) out.maxEvents = maxEvents;
+  const deliveries = envInteger(env, "WORKFLOW_MAX_QUEUE_DELIVERIES", { min: 1, max: 48, clampMin: true });
+  if (deliveries !== undefined) out.maxDeliveries = deliveries;
+  const mismatch = envInteger(env, "WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES", { min: 0, clampMin: true });
+  if (mismatch !== undefined) out.deploymentMismatchMaxRetries = mismatch;
+  const rateWait = envMillis(env, "WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS");
+  if (rateWait !== undefined) out.rateWait = rateWait;
   return out;
 }
 
@@ -96,6 +130,18 @@ function envMillis(env, name) {
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 0) return undefined;
   return Math.floor(parsed);
+}
+
+// Reads an integer as the SDK reads it: one above the maximum is clamped
+// to it, and one below the minimum is clamped with `clampMin` (as its
+// envNumber) and ignored otherwise.
+function envInteger(env, name, { min = 0, max = Infinity, clampMin = false }) {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed)) return undefined;
+  if (parsed < min) return clampMin ? min : undefined;
+  return Math.min(parsed, max);
 }
 
 // Reads seconds as the SDK's envNumber does, in milliseconds.

@@ -79,6 +79,42 @@ test("the poll intervals are read from the environment in milliseconds", () => {
   assert.deepEqual(limits({ WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS: "-1", WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS: "soon" }), {});
 });
 
+test("the tuning limits are read from the environment as the SDK reads them", () => {
+  assert.deepEqual(
+    limits({
+      WORKFLOW_MAX_INLINE_STEPS: "40",
+      WORKFLOW_V2_TIMEOUT_MS: "90000",
+      WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS: "1500",
+      WORKFLOW_REPLAY_TIMEOUT_MS: "1000",
+      WORKFLOW_MAX_EVENTS_OVERRIDE: "500",
+      WORKFLOW_MAX_QUEUE_DELIVERIES: "0",
+      WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES: "0",
+      WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS: "0",
+    }),
+    {
+      maxInlineSteps: 16,
+      maxInlineStepsDuration: 90_000,
+      inlineStepDeadlineMargin: 1_500,
+      replayTimeout: 30_000,
+      maxEvents: 500,
+      maxDeliveries: 1,
+      deploymentMismatchMaxRetries: 0,
+      rateWait: 0,
+    },
+  );
+  // Values the SDK ignores are left out.
+  assert.deepEqual(
+    limits({
+      WORKFLOW_MAX_INLINE_STEPS: "-1",
+      WORKFLOW_V2_TIMEOUT_MS: "0",
+      WORKFLOW_REPLAY_TIMEOUT_MS: "soon",
+      WORKFLOW_MAX_EVENTS_OVERRIDE: "0",
+      WORKFLOW_MAX_QUEUE_DELIVERIES: "2.5",
+    }),
+    {},
+  );
+});
+
 test("the optimizations are read from the environment as the SDK reads them", () => {
   assert.deepEqual(optimizations({}), {});
   assert.deepEqual(
