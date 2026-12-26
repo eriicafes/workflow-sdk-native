@@ -183,7 +183,7 @@ async fn resume_traced(
                 return Err(world_error(
                     WorldErrorCode::Conflict,
                     format!(
-                        "Hook token \"{token}\" changed owner {redirects} times while this resume was in flight; nothing was delivered — retry the resume"
+                        "hook token \"{token}\" changed owner {redirects} times during the resume"
                     ),
                 ));
             }

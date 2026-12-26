@@ -23,7 +23,7 @@ pub fn workflow(args: TokenStream, item: TokenStream) -> TokenStream {
     if !args.is_empty() {
         return Error::new(
             TokenStream2::from(args).span(),
-            "#[workflow] takes no arguments: a workflow's name comes from its module and function",
+            "#[workflow] takes no arguments",
         )
         .to_compile_error()
         .into();
@@ -109,7 +109,8 @@ pub fn try_join(input: TokenStream) -> TokenStream {
 ///
 /// It polls the futures in argument order and picks the first that is
 /// ready, so every replay picks the same one, whereas Tokio's and futures'
-/// `select!` pick at random, which `#[workflow]` refuses. A leading
+/// `select!` pick at random, which `#[workflow]` refuses unless Tokio's
+/// starts with `biased;`. A leading
 /// `biased;` is accepted and changes nothing. The losers are dropped
 /// before the handler runs: a step a loser awaits keeps running, and a
 /// losing sleep stays a recorded wait (see `workflow::future`). Pass a
@@ -413,7 +414,7 @@ fn expand_step_error(input: DeriveInput) -> syn::Result<TokenStream2> {
     let [variant] = holders.as_slice() else {
         return Err(Error::new(
             input.ident.span(),
-            "#[derive(StepError)] needs exactly one variant that holds a workflow::Error, such as `Failed(workflow::Error)`",
+            "#[derive(StepError)] needs exactly one variant that holds a workflow::Error",
         ));
     };
     let name = &input.ident;
@@ -764,9 +765,7 @@ fn check_signature(signature: &syn::Signature, macro_name: &str) -> syn::Result<
     if !signature.generics.params.is_empty() || signature.generics.where_clause.is_some() {
         return Err(Error::new(
             signature.generics.span(),
-            format!(
-                "{macro_name} functions cannot be generic: their arguments are decoded by type"
-            ),
+            format!("{macro_name} functions cannot be generic"),
         ));
     }
     if signature.variadic.is_some() {
@@ -783,18 +782,21 @@ fn arguments(signature: &syn::Signature) -> syn::Result<(Vec<Ident>, Vec<Type>)>
     let mut types = Vec::new();
     for input in &signature.inputs {
         let FnArg::Typed(typed) = input else {
-            return Err(Error::new(input.span(), "workflows and steps take no self"));
+            return Err(Error::new(
+                input.span(),
+                "workflows and steps cannot take self",
+            ));
         };
         let Pat::Ident(ident) = typed.pat.as_ref() else {
             return Err(Error::new(
                 typed.pat.span(),
-                "name each argument: workflows and steps take no patterns",
+                "workflow and step arguments cannot be patterns",
             ));
         };
         if let Type::Reference(reference) = typed.ty.as_ref() {
             return Err(Error::new(
                 reference.span(),
-                "workflow and step arguments are serialized, so they must be owned types",
+                "workflow and step arguments must be owned types",
             ));
         }
         names.push(ident.ident.clone());
@@ -852,7 +854,8 @@ fn entry_ident(name: &Ident) -> Ident {
 /// spawning tasks or threads, reading the system clock or randomness,
 /// Tokio's timers, blocking sleeps, file, network and process I/O, HTTP
 /// clients, resuming hooks, and Tokio's and futures' `select!`, which pick
-/// at random. Each error names what to use instead. The check reads paths
+/// at random (a `tokio::select!` with `biased;` is accepted). Each error
+/// names what workflow code cannot do. The check reads paths
 /// as written, so it also catches a refused path the body imports under
 /// another name; a name imported outside the body, or a call in a helper,
 /// is for clippy's `disallowed-methods`, which `#[workflow]` denies on the
@@ -948,7 +951,8 @@ impl<'ast> Visit<'ast> for Finder {
         let random_select = segments.last().is_some_and(|last| last == "select")
             && segments
                 .first()
-                .is_some_and(|first| RANDOM_SELECT_CRATES.contains(&first.as_str()));
+                .is_some_and(|first| RANDOM_SELECT_CRATES.contains(&first.as_str()))
+            && !is_biased(mac);
         if random_select {
             self.refuse(mac.path.span(), RANDOM_SELECT.to_owned());
         }
@@ -1000,15 +1004,14 @@ impl Finder {
     }
 }
 
-const SPAWN: &str = "workflow code cannot spawn tasks, threads or processes: they run outside the replay; run futures together with workflow::join!, workflow::select! or workflow::future's combinators, and do other work in a step";
-const RESUME: &str = "workflow code cannot resume hooks: resume them from a step or outside the run; a workflow receives its own hook's payloads by awaiting the hook";
-const RANDOM_SELECT: &str = "this select! picks a ready future at random, which a replay cannot repeat; use workflow::select!, which picks the first in order";
-const CLOCK: &str = "workflow code cannot read the system clock, which differs on every replay; use workflow::now(), the run's replayed time";
-const RANDOM: &str = "workflow code cannot draw its own randomness, which differs on every replay; use workflow::random(), workflow::random_bytes() or workflow::uuid(), which replay the same values";
-const TIMER: &str = "workflow code cannot use Tokio's timers or block its thread to wait; use workflow::sleep or workflow::sleep_until, which the run records, or AbortSignal::timeout";
-const IO: &str = "workflow code cannot do file, network or process I/O, which a replay would repeat; do it in a step";
-const HTTP: &str =
-    "workflow code cannot make HTTP requests, which a replay would repeat; make them in a step";
+const SPAWN: &str = "workflow code cannot spawn tasks, threads or processes";
+const RESUME: &str = "workflow code cannot resume hooks";
+const RANDOM_SELECT: &str = "workflow code cannot use a select! that picks at random";
+const CLOCK: &str = "workflow code cannot read the system clock";
+const RANDOM: &str = "workflow code cannot draw its own randomness";
+const TIMER: &str = "workflow code cannot use Tokio's timers or block its thread";
+const IO: &str = "workflow code cannot do file, network or process I/O";
+const HTTP: &str = "workflow code cannot make HTTP requests";
 
 /// The crates whose `select!` picks a ready future at random.
 const RANDOM_SELECT_CRATES: &[&str] = &["tokio", "futures", "futures_util", "futures_lite"];
@@ -1060,6 +1063,17 @@ fn refused_module(segments: &[String]) -> Option<String> {
     Some(message.to_owned())
 }
 
+/// Reports whether a `select!` starts with `biased;`, which polls its
+/// branches in order instead of at random.
+fn is_biased(mac: &syn::Macro) -> bool {
+    let mut tokens = mac.tokens.clone().into_iter();
+    matches!(
+        (tokens.next(), tokens.next()),
+        (Some(proc_macro2::TokenTree::Ident(ident)), Some(proc_macro2::TokenTree::Punct(punct)))
+            if ident == "biased" && punct.as_char() == ';'
+    )
+}
+
 fn path_segments(path: &Path) -> Vec<String> {
     path.segments
         .iter()
@@ -1087,26 +1101,17 @@ mod tests {
             (quote!(handle.spawn(async {});), "spawn"),
             (
                 quote!(let now = std::time::SystemTime::now();),
-                "workflow::now",
+                "system clock",
             ),
-            (quote!(let now = Instant::now();), "workflow::now"),
-            (quote!(let value: u32 = rand::random();), "workflow::random"),
-            (quote!(let rng = thread_rng();), "workflow::random"),
-            (quote!(let id = uuid::Uuid::new_v4();), "workflow::uuid"),
-            (
-                quote!(tokio::time::sleep(duration).await;),
-                "workflow::sleep",
-            ),
-            (
-                quote!(time::timeout(duration, step()).await;),
-                "workflow::sleep",
-            ),
-            (quote!(std::thread::sleep(duration);), "workflow::sleep"),
-            (
-                quote!(let text = std::fs::read_to_string(path);),
-                "in a step",
-            ),
-            (quote!(let file = File::open(path);), "in a step"),
+            (quote!(let now = Instant::now();), "system clock"),
+            (quote!(let value: u32 = rand::random();), "randomness"),
+            (quote!(let rng = thread_rng();), "randomness"),
+            (quote!(let id = uuid::Uuid::new_v4();), "randomness"),
+            (quote!(tokio::time::sleep(duration).await;), "timers"),
+            (quote!(time::timeout(duration, step()).await;), "timers"),
+            (quote!(std::thread::sleep(duration);), "timers"),
+            (quote!(let text = std::fs::read_to_string(path);), "I/O"),
+            (quote!(let file = File::open(path);), "I/O"),
             (quote!(let body = reqwest::get(url).await;), "HTTP"),
             (
                 quote!(client.resume_hook(&token, &payload).await;),
@@ -1145,26 +1150,26 @@ mod tests {
                 quote!(
                     use tokio::time::{self, sleep};
                 ),
-                "workflow::sleep",
+                "timers",
             ),
             (
                 quote!(
                     use rand::*;
                 ),
-                "workflow::random",
+                "randomness",
             ),
             (quote!(println!("{:?}", tokio::spawn(async {}));), "spawn"),
             (
                 quote!(workflow::join!(step(), tokio::time::sleep(duration));),
-                "workflow::sleep",
+                "timers",
             ),
             (
                 quote!(workflow::select! { () = tokio::time::sleep(duration) => () };),
-                "workflow::sleep",
+                "timers",
             ),
             (
                 quote!(select! { () = one, if rand::random() => (), else => () };),
-                "workflow::random",
+                "randomness",
             ),
             (
                 quote!(select! { () = one => (), else => tokio::spawn(work) };),
@@ -1185,6 +1190,7 @@ mod tests {
             quote!(workflow::select! { a = one => a, b = two => b };),
             quote!(select! { a = one => a };),
             quote!(select! { biased; Some(a) = one, if ready => a, else => 0 };),
+            quote!(tokio::select! { biased; a = one => a, b = two => b };),
             quote!(futures::select_biased! { a = one => a };),
             quote!(let address = std::net::Ipv4Addr::new(127, 0, 0, 1);),
             quote!(generator.resume(value);),

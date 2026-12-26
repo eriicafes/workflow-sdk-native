@@ -356,7 +356,9 @@ impl MemoryQueue {
                         queue = message.meta.queue_name,
                         message_id = message.meta.message_id,
                         attempt = deliveries - handoffs - reruns,
-                        "delivery failed, retrying in {delay:?}: {error}"
+                        retry_in = ?delay,
+                        %error,
+                        "queue message failed, retrying"
                     );
                     if !self.sleep(delay).await {
                         return;
@@ -367,7 +369,8 @@ impl MemoryQueue {
         tracing::warn!(
             queue = message.meta.queue_name,
             message_id = message.meta.message_id,
-            "delivery reached {MAX_DELIVERIES} deliveries, dropping it"
+            max_deliveries = MAX_DELIVERIES,
+            "queue message reached its delivery limit, dropping it"
         );
     }
 

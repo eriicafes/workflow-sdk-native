@@ -942,7 +942,7 @@ async fn post(
         .body(data.body()?)
         .send()
         .await
-        .map_err(|error| format!("the flow route did not answer: {error}"))?;
+        .map_err(|error| format!("the workflow endpoint did not answer: {error}"))?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if !status.is_success() {

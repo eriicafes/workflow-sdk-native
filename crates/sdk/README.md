@@ -276,15 +276,15 @@ and `uuid()`, and runs futures together with `workflow::join!`, `try_join!`,
 `select!` and `workflow::future`'s combinators, which poll in a fixed order.
 Everything else, I/O above all, belongs in a step.
 
-**At compile time**, `#[workflow]` reads the body as written and refuses,
-naming what to use instead: spawning tasks, threads or processes
+**At compile time**, `#[workflow]` reads the body as written and refuses
+spawning tasks, threads or processes
 (`tokio::spawn`, `spawn_blocking`, `std::thread::spawn`, a bare `spawn(..)`);
 the system clock (`SystemTime::now`, `Instant::now`, `Utc::now`); randomness
 (`rand`, `fastrand`, `getrandom`, `Uuid::new_v4`); Tokio's timers and
 `std::thread::sleep`; file, process and socket I/O and the HTTP clients
 `reqwest`, `ureq` and `hyper`; resuming hooks (`resume_hook`,
 `TypedHook::resume`); and Tokio's and futures' `select!`, which pick at
-random. A bare `select!` in a workflow body is `workflow::select!`, whatever
+random, though a `tokio::select!` with `biased;` is accepted. A bare `select!` in a workflow body is `workflow::select!`, whatever
 the module imports.
 
 The macro has no name resolution, so it misses a name imported or

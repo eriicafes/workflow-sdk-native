@@ -691,7 +691,7 @@ async fn push(
             return;
         }
         Err(error) => {
-            tracing::debug!(run_id = %run_id, error = %error.message, "live event feed unavailable; polling only");
+            tracing::debug!(run_id = %run_id, error = %error.message, "live event feed unavailable, polling only");
             let _ = answers.send(Answer::Watched { live: false });
             return;
         }
@@ -708,7 +708,12 @@ async fn push(
             None => break None,
         }
     };
-    tracing::debug!(run_id = %run_id, error = ?error.map(|error| error.message), "live event feed stopped; polling only");
+    match error {
+        Some(error) => {
+            tracing::debug!(run_id = %run_id, error = %error.message, "live event feed stopped, polling only")
+        }
+        None => tracing::debug!(run_id = %run_id, "live event feed stopped, polling only"),
+    }
     let _ = answers.send(Answer::Watched { live: false });
 }
 

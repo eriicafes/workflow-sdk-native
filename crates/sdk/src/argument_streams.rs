@@ -434,7 +434,7 @@ pub(crate) fn spawn_returned(step: Arc<crate::step::StepScope>, streams: Argumen
             Err(error) => tracing::warn!(
                 workflow_run_id = %run_id.0,
                 error = %error,
-                "The streams a step returned were not piped: its run's key can't be read"
+                "streams a step returned were not piped"
             ),
         }
     });

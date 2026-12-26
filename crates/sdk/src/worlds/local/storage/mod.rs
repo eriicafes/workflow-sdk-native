@@ -587,7 +587,7 @@ fn migrate(db: &Connection) -> Result<(), Error> {
         let version = version.max(0) as usize;
         if version > SCHEMA_VERSION {
             return Err(Error(format!(
-                "the workflow database was written by a newer version of world-local (schema {version}; this version knows schema {SCHEMA_VERSION})"
+                "the workflow database has schema {version}, newer than this Local World's schema {SCHEMA_VERSION}"
             )));
         }
         for migration in &MIGRATIONS[version..] {

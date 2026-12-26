@@ -545,7 +545,7 @@ fn a_database_from_a_newer_release_is_refused() {
     let refused = Storage::open(Config::new(&dir), Timestamp(T0))
         .err()
         .unwrap();
-    assert!(refused.to_string().contains("newer version"), "{refused}");
+    assert!(refused.to_string().contains("newer than"), "{refused}");
 }
 
 /// The Local World serves no `events.createBatch`: its capabilities make the

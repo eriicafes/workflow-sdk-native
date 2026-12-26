@@ -97,9 +97,7 @@ impl Registry {
     /// without their code.
     pub fn new() -> Self {
         if cfg!(feature = "client") {
-            panic!(
-                "workflow::Registry needs workflow code, which a build with the `client` feature leaves out"
-            );
+            panic!("Registry::new is unavailable in a build with the `client` feature");
         }
         let mut registry = Self::default();
         for entry in crate::builtin_steps::BUILTIN_STEPS.iter() {
@@ -133,7 +131,7 @@ impl Registry {
     pub fn workflow(mut self, workflow: impl Workflow) -> Self {
         let entry = workflow
             .entry()
-            .expect("a client build of a workflow has no function");
+            .expect("internal error: a client build of a workflow has no function");
         self.add_workflow(entry);
         self
     }

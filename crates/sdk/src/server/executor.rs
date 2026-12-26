@@ -98,7 +98,7 @@ impl RemoteExecutor {
         let body = wire::json_text(&encode_message(&message, &meta.queue_name));
         let url = self.flow_url.flow_url(deployment_id).map_err(|error| {
             Error::new(format!(
-                "no flow route for deployment {deployment_id:?}: {error}"
+                "no workflow endpoint for deployment {deployment_id:?}: {error}"
             ))
         })?;
         let mut request = self
@@ -122,16 +122,17 @@ impl RemoteExecutor {
         if let Some(token) = &self.token {
             request = request.bearer_auth(token);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| Error::new(format!("the flow route did not answer: {error}")))?;
+        let response = request.send().await.map_err(|error| {
+            Error::new(format!("the workflow endpoint did not answer: {error}"))
+        })?;
         let status = response.status();
         if status == http::StatusCode::UNAUTHORIZED {
-            return Err(Error::new("the flow route refused the token"));
+            return Err(Error::new("the workflow endpoint refused the token"));
         }
         if !status.is_success() {
-            return Err(Error::new(format!("the flow route answered {status}")));
+            return Err(Error::new(format!(
+                "the workflow endpoint answered {status}"
+            )));
         }
         let body = response.bytes().await.unwrap_or_default();
         let seconds = serde_json::from_slice::<serde_json::Value>(&body)

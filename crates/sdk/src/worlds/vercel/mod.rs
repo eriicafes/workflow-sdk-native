@@ -265,7 +265,7 @@ impl VercelWorld {
             match crate::worlds::normalize_base_url(&options.base_url) {
                 Ok(url) => options.base_url = url,
                 Err(error) => {
-                    tracing::warn!("ignoring the Vercel World's base URL: {error}");
+                    tracing::warn!(%error, "ignoring the Vercel World's base URL");
                     options.base_url.clear();
                 }
             }

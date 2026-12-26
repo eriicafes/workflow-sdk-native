@@ -215,7 +215,7 @@ async fn run(
                 &claimed.job,
                 schema.as_str(),
                 &claimed.worker_id,
-                "Worker shutdown: the delivery was aborted",
+                "worker shut down before the job finished",
                 None,
             )
             .await
@@ -351,7 +351,8 @@ async fn maintain(
         match locks.sweep(policy, &tasks).await {
             Ok(0) => {}
             Ok(released) => tracing::info!(
-                "[world-postgres] Released {released} stale job lock(s) for redelivery"
+                released,
+                "[world-postgres] released stale job locks for redelivery"
             ),
             Err(error) => {
                 tracing::debug!(%error, "[world-postgres] failed to sweep stale job locks")

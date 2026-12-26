@@ -759,7 +759,11 @@ async fn tokio_in_workflow_code_fails_the_run() {
         error.message().contains("workflow code used Tokio"),
         "{error:?}"
     );
-    assert!(error.message().contains("workflow::sleep"), "{error:?}");
+    let cause = error.cause().and_then(|cause| cause.cause());
+    assert!(
+        cause.is_some_and(|cause| cause.message().contains("Tokio 1.x")),
+        "{error:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

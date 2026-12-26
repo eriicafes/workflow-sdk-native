@@ -545,11 +545,10 @@ pub(crate) fn default_client() -> Result<Client, Error> {
     let world = WORLD
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    world.clone().map(Client::from_arc).ok_or_else(|| {
-        Error::new(
-            "no World is set: call workflow::set_world in main, or start runs and resume hooks through a workflow::Client of the World",
-        )
-    })
+    world
+        .clone()
+        .map(Client::from_arc)
+        .ok_or_else(|| Error::new("no World is set"))
 }
 
 /// The error of a finished run whose data is gone, as the Workflow SDK's

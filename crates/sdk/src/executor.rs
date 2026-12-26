@@ -848,9 +848,7 @@ impl Drop for Inside {
 /// The error a run fails with when workflow code awaited a future that
 /// something outside the replay woke.
 fn foreign_wake_error() -> Error {
-    Error::new(
-        "workflow code awaited a future that is not a workflow operation: it was woken from outside the workflow's replay (another thread or runtime), as a channel, timer or I/O future is; workflow code awaits only steps, sleeps, hooks and the SDK's other operations, so do other async work in a step",
-    )
+    Error::new("workflow code awaited a future that is not a workflow operation")
 }
 
 /// Returns devalue text as the value the core takes: `devl`, then the text.
@@ -865,13 +863,12 @@ pub(crate) fn text(value: &EncodedValue) -> String {
 
 /// The error a panic of workflow code fails its run with. Workflow code
 /// runs on a thread of its own, outside Tokio's runtime, so a Tokio timer,
-/// I/O or task it uses panics at once; the error says what to use instead.
+/// I/O or task it uses panics at once; the error names Tokio, with the
+/// panic as its cause.
 fn workflow_panic(panic: &(dyn std::any::Any + Send)) -> Error {
     let message = panic_message(panic);
     if message.contains("Tokio 1.x") {
-        return Error::new(format!(
-            "workflow code used Tokio ({message}): workflow code replays outside Tokio's runtime, so it can't use Tokio's timers, I/O or tasks; use workflow::sleep to wait and do I/O in a step"
-        ));
+        return Error::new("workflow code used Tokio").with_cause(Error::new(message));
     }
     Error::new(message)
 }

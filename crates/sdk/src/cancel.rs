@@ -574,7 +574,7 @@ fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
         wake,
     }) = reply
     else {
-        tracing::warn!(token = %inner.token, "the abort was not recorded: {reply:?}");
+        tracing::warn!(token = %inner.token, "abort was not recorded");
         return;
     };
     let world = step.world.clone();
@@ -582,7 +582,7 @@ fn abort(inner: &Arc<Inner>, reason: Option<Error>, record: bool) {
     let payload = text(&payload);
     let task = tokio::spawn(async move {
         if let Err(error) = record_abort(&world, &run, &token, &stream_name, &payload, wake).await {
-            tracing::warn!(run_id = %run.run_id, %token, "the abort was not recorded: {error}");
+            tracing::warn!(run_id = %run.run_id, %token, %error, "abort was not recorded");
         }
     });
     step.pending

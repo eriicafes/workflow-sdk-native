@@ -180,7 +180,7 @@ impl LocalWorld {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let mut world = Self::open(&dir, executor)
-            .unwrap_or_else(|error| panic!("opening a World in {dir:?}: {error}"));
+            .unwrap_or_else(|error| panic!("failed to open the Local World in {dir:?}: {error}"));
         world.temporary = Some(Arc::new(TempDir(dir)));
         world
     }
@@ -437,7 +437,7 @@ impl World for LocalWorld {
             Ok(url) if !url.trim().is_empty() => match normalize_base_url(url.trim()) {
                 Ok(url) => url,
                 Err(error) => {
-                    tracing::warn!("ignoring {BASE_URL_ENV}: {error}");
+                    tracing::warn!(env = BASE_URL_ENV, %error, "ignoring the base URL");
                     default_base_url()
                 }
             },

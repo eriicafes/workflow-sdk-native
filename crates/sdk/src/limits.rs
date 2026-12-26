@@ -146,7 +146,7 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
             if timeout.is_none() {
                 warn_once(
                     &raw,
-                    "ignoring WORKFLOW_REPLAY_TIMEOUT_MS: not a positive finite number; using default",
+                    "Ignoring WORKFLOW_REPLAY_TIMEOUT_MS: not a positive finite number; using default",
                 );
             }
             timeout
@@ -158,7 +158,7 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
             if limit.is_none() {
                 warn_once(
                     &raw,
-                    "ignoring WORKFLOW_MAX_EVENTS_OVERRIDE: not a positive integer; using the World's limit",
+                    "Ignoring WORKFLOW_MAX_EVENTS_OVERRIDE: not a positive integer; using server limit",
                 );
             }
             limit
@@ -296,7 +296,7 @@ fn env_seconds(name: &str, raw: &str, integer: bool, min: f64) -> Option<Millis>
         };
         warn_once(
             raw,
-            &format!("ignoring {name}: not a {kind}; using default"),
+            &format!("Ignoring {name}: not a {kind}; using default"),
         );
         return None;
     };
@@ -312,7 +312,7 @@ fn max_inline_steps(raw: &str) -> Option<u32> {
     let Ok(steps) = raw.trim().parse::<u64>() else {
         warn_once(
             raw,
-            "ignoring WORKFLOW_MAX_INLINE_STEPS: not a nonnegative integer; using default",
+            "Ignoring WORKFLOW_MAX_INLINE_STEPS: not a nonnegative integer; using default",
         );
         return None;
     };

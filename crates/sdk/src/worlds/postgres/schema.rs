@@ -262,7 +262,7 @@ pub(super) async fn migrate(pool: &PgPool, schema: &str) -> Result<(), String> {
         let version = version.unwrap_or(0).max(0) as usize;
         if version > SCHEMA_VERSION {
             return Err(sqlx::Error::Protocol(format!(
-                "the workflow database was written by a newer version of the Postgres World (schema {version}; this version knows schema {SCHEMA_VERSION})"
+                "the workflow database has schema {version}, newer than this Postgres World's schema {SCHEMA_VERSION}"
             )));
         }
         for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {

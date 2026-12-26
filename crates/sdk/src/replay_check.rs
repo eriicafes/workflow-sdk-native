@@ -117,13 +117,13 @@ impl Play {
                 return reply.clone();
             }
             Some((sent, _)) => format!(
-                "its command {} was {}, and is {} when replayed",
+                "command {} was {} and is {} the second time",
                 index + 1,
                 describe(sent),
                 describe(&command)
             ),
             None => format!(
-                "it sent {} commands, and sends {} more when replayed",
+                "it sent {} commands and sends {} more the second time",
                 self.sent.len(),
                 describe(&command)
             ),
@@ -173,7 +173,7 @@ pub(crate) fn check(
         reason
     } else if play.next.get() < play.sent.len() {
         format!(
-            "it sent {} commands, and {} when replayed",
+            "it sent {} commands and {} the second time",
             play.sent.len(),
             play.next.get()
         )
@@ -181,15 +181,15 @@ pub(crate) fn check(
         match replayed {
             ReplayResult::Completed { output: again } if again == *output => return None,
             ReplayResult::Completed { output: again } => format!(
-                "it returned {}, and {} when replayed",
+                "it returned {} and {} the second time",
                 value(output),
                 value(&again)
             ),
-            other => format!("it completed, and {} when replayed", ended(&other)),
+            other => format!("it completed and {} the second time", ended(&other)),
         }
     };
     Some(Error::new(format!(
-        "the workflow is not deterministic: replayed from its log, {reason}. Workflow code must reach the same steps, sleeps and hooks with the same arguments on every replay: read the time with workflow::now, randomness with workflow::random, and never iterate a HashMap's order into its decisions"
+        "the workflow is not deterministic: {reason}"
     )))
 }
 

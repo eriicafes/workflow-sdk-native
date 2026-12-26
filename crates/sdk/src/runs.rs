@@ -250,7 +250,7 @@ pub(crate) async fn wake_lock_handoffs(
             tracing::warn!(
                 run_id = %handoff.run_id,
                 error = %error.message,
-                "Failed to wake a run handed a lock slot; it claims it at its backstop"
+                "Handed a lock slot to a run but could not wake it; it claims the slot at its backstop"
             );
         }
     }
@@ -517,7 +517,7 @@ pub(crate) async fn cancel_runs(
                     Err(error) => tracing::warn!(
                         run_id = %result.run_id,
                         error = %error.message,
-                        "Failed to read a cancelled run to notify its parent"
+                        "failed to read a cancelled run to notify its parent"
                     ),
                 }
             })
