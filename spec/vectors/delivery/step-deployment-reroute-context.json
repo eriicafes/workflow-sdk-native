@@ -1,5 +1,5 @@
 {
-  "name": "a step whose message names its run's deployment is re-routed there without reading the run",
+  "name": "a step whose message names its run's deployment is re-routed there without reading the run, its resume's timing kept",
   "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/step-handler.js > handleStepMessage (runContext); runtime/spec9/delivery.js > guardDeployment",
   "kind": "delivery",
   "start": {
@@ -18,6 +18,12 @@
         "specVersion": 9,
         "startedAt": 1742984105126,
         "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+      },
+      "hookResumeTiming": {
+        "resumeRequestedAtMs": 1742984114776,
+        "queuePublishRequestedAtMs": 1742984114796,
+        "strategy": "sequential",
+        "consumerStartedAtMs": 1742984114876
       }
     },
     "meta": {
@@ -72,6 +78,12 @@
                     "specVersion": 9,
                     "startedAt": 1742984105126,
                     "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+                  },
+                  "hookResumeTiming": {
+                    "resumeRequestedAtMs": 1742984114776,
+                    "queuePublishRequestedAtMs": 1742984114796,
+                    "strategy": "sequential",
+                    "consumerStartedAtMs": 1742984114876
                   }
                 },
                 "opts": {

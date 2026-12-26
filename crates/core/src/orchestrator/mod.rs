@@ -992,6 +992,7 @@ impl OrchestratorDelivery {
                     WorkflowInvokePayload {
                         run_id: self.message.run_id.clone(),
                         hook_input: self.message.hook_input.clone(),
+                        hook_resume_timing: self.message.hook_resume_timing.clone(),
                         ..Default::default()
                     },
                     QueueOptions::default(),

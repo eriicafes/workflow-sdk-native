@@ -1182,6 +1182,7 @@ impl StepDelivery {
                 step_created_event_id: message.step_created_event_id.clone(),
                 step_input: message.step_input.clone(),
                 run_context: message.run_context.clone(),
+                hook_resume_timing: message.hook_resume_timing.clone(),
                 ..Default::default()
             },
             QueueOptions {

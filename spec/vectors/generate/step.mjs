@@ -471,9 +471,10 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
 {
   const creation = created();
   const context = { deploymentId: 'dpl_a', specVersion: 9, startedAt: RUN_STARTED, rootRunId: RUN_ID };
-  const message = stepMessage(creation, { runContext: context });
-  const v = new Vector('step-deployment-reroute-context', "a step whose message names its run's deployment is re-routed there without reading the run", pinned({ message }));
-  const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1, stepId: STEP_ID, stepName: STEP, stepCreatedEventId: creation.eventId, stepCreatedAt: CREATED, stepInput: message.stepInput, runContext: context }, { deploymentId: 'dpl_a', delaySeconds: 1, retentionSeconds: 7 * 86_400, specVersion: 9 }));
+  const hookResumeTiming = { resumeRequestedAtMs: NOW - 300, queuePublishRequestedAtMs: NOW - 280, strategy: 'sequential', consumerStartedAtMs: NOW - 200 };
+  const message = stepMessage(creation, { runContext: context, hookResumeTiming });
+  const v = new Vector('step-deployment-reroute-context', "a step whose message names its run's deployment is re-routed there without reading the run, its resume's timing kept", pinned({ message }));
+  const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1, stepId: STEP_ID, stepName: STEP, stepCreatedEventId: creation.eventId, stepCreatedAt: CREATED, stepInput: message.stepInput, runContext: context, hookResumeTiming }, { deploymentId: 'dpl_a', delaySeconds: 1, retentionSeconds: 7 * 86_400, specVersion: 9 }));
   v.answer(q, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${GUARD_SOURCE} (runContext); runtime/spec9/delivery.js > guardDeployment`);
 }

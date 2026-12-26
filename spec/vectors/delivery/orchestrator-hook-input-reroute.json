@@ -1,5 +1,5 @@
 {
-  "name": "a re-routed orchestrator carries the resume on its message",
+  "name": "a re-routed orchestrator carries the resume and its timing on its message",
   "source": "@workflow/core 5.13.0 runtime/deployment-guard.js > guardDeploymentAffinity; runtime/spec9/delivery.js > guardRunDeployment (hookInput)",
   "kind": "delivery",
   "start": {
@@ -12,6 +12,11 @@
         "token": "tZFlNPIzXC_cbWxOGKCYQ",
         "payload": "ZGV2bFs1XQ==",
         "payloadDigest": "d5"
+      },
+      "hookResumeTiming": {
+        "resumeRequestedAtMs": 1742984114776,
+        "queuePublishRequestedAtMs": 1742984114796,
+        "strategy": "sequential"
       }
     },
     "meta": {
@@ -182,6 +187,11 @@
                     "token": "tZFlNPIzXC_cbWxOGKCYQ",
                     "payload": "ZGV2bFs1XQ==",
                     "payloadDigest": "d5"
+                  },
+                  "hookResumeTiming": {
+                    "resumeRequestedAtMs": 1742984114776,
+                    "queuePublishRequestedAtMs": 1742984114796,
+                    "strategy": "sequential"
                   }
                 },
                 "opts": {

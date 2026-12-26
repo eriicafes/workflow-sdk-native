@@ -1686,7 +1686,8 @@ higher, `notBefore` 1, 2, 4, then at most 8 seconds later, and the run's spec
 version, and ends with `Ack`. An orchestrator's copy is a plain wake, with the
 resume it carried (`hookInput`); a step's keeps
 its step fields and retention but not its idempotency key, which the queue
-holds for the message being acknowledged.
+holds for the message being acknowledged. Both keep the resume's timing
+(`hookResumeTiming`).
 
 Once a message has been re-routed `Limits.deploymentMismatchMaxRetries` (3)
 times, or when the queue refuses a re-route because the deployment is gone

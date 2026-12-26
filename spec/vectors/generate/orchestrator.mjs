@@ -2393,9 +2393,10 @@ for (const [file, sentinel, code] of [['orchestrator-hook-input-expired', 'run_e
 }
 {
   const [[h, t]] = drawsOf('hook');
-  const v = new Vector('orchestrator-hook-input-reroute', 'a re-routed orchestrator carries the resume on its message', pinned({ message: { hookInput: resumeInput(h, t) } }));
+  const hookResumeTiming = { resumeRequestedAtMs: NOW - 300, queuePublishRequestedAtMs: NOW - 280, strategy: 'sequential' };
+  const v = new Vector('orchestrator-hook-input-reroute', "a re-routed orchestrator carries the resume and its timing on its message", pinned({ message: { hookInput: resumeInput(h, t), hookResumeTiming } }));
   read(v, { deploymentId: 'dpl_a' }, [runCreated(), runStarted()]);
-  const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1, hookInput: resumeInput(h, t) }, { deploymentId: 'dpl_a', delaySeconds: 1, specVersion: 9 }));
+  const [q] = v.calls(queueCall({ runId: RUN_ID, runSpecVersion: 9, deploymentMismatchRetryCount: 1, hookInput: resumeInput(h, t), hookResumeTiming }, { deploymentId: 'dpl_a', delaySeconds: 1, specVersion: 9 }));
   v.answer(q, ok({ queued: {} }));
   v.done({ type: 'ack' }).write(`${GUARD} (hookInput)`);
 }
