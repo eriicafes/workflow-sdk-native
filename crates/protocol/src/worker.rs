@@ -289,7 +289,9 @@ pub struct Limits {
     /// step deliveries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inline_steps: Option<u32>,
-    /// How long an orchestrator keeps running steps inline.
+    /// How long an orchestrator keeps running steps inline, and runs before
+    /// it hands its run to the next delivery of its message: a positive
+    /// window, 2 minutes unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_inline_steps_duration: Option<Millis>,
     /// How long before the end of `max_inline_steps_duration` an

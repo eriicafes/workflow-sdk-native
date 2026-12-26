@@ -564,6 +564,21 @@ pass, and only until `inlineStepDeadlineMargin` (60 seconds by default)
 before the end of its inline window, `maxInlineStepsDuration` (2 minutes by
 default) from the delivery's start. `never` always queues.
 
+A pass that would start at or past the end of the inline window, with no
+inline step running, hands the run to the next delivery instead, as the
+SDK's delivery loop does ("Invocation deadline reached"): it arms the timer
+of its own chain's earliest open wait, and of each of its open rate limit
+and lock calls, that the delivery created, as the SDK's
+`armCreatedWaitTimers` does, and ends with `Redeliver{after: 0}`, a
+handoff. The next delivery of the message continues from the log.
+
+When a step returns, the host waits for the chunks its stream writers hold
+to be stored before it feeds the outcome, for at most
+`WORKFLOW_STEP_STREAM_DRAIN_TIMEOUT_MS` (30 seconds by default, as the
+SDK's `settleReleasedStepStreams`); past it a completed step fails with a
+`WorkflowRuntimeError` ("Timed out draining step stream writes after
+{ms}ms"). The core does no stream IO, so this is the host's.
+
 An inline step's first `step_started{attempt: 1, inline: true}`, with its
 name, workflow and input, creates it, in the batch with the pass's other
 declarations; there is no `step_created`. A pass's inline steps run in

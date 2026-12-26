@@ -361,6 +361,9 @@ enum State {
     HandOff,
     /// Waiting for the timers queued as the delivery ends.
     ArmTimers,
+    /// Waiting for the timers queued as the delivery hands its run to the
+    /// next delivery.
+    HandOffTimers,
     /// Waiting for the timers queued before the delivery waits for a rate
     /// limit slot until `until`.
     ArmBeforeWait { until: Timestamp },
@@ -820,6 +823,10 @@ impl OrchestratorDelivery {
             },
             State::ArmTimers => match self.queued(now, results) {
                 Ok(()) => Action::Done(DeliveryOutcome::Ack),
+                Err(action) => action,
+            },
+            State::HandOffTimers => match self.queued(now, results) {
+                Ok(()) => Action::Done(timers::HANDOFF),
                 Err(action) => action,
             },
             State::ArmBeforeWait { until } => match self.queued(now, results) {

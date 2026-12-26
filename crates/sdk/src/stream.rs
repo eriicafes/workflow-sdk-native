@@ -667,7 +667,46 @@ impl Serialize for Bytes {
 /// Closes the writers a step opened that are still open, once it returns:
 /// the streams of those that end their stream on return, and otherwise
 /// only the writers.
-pub(crate) async fn close_all(writers: Vec<StreamWriter>) -> Result<(), Error> {
+/// How long a step waits for its writers' chunks to be stored when it
+/// returns, unless `WORKFLOW_STEP_STREAM_DRAIN_TIMEOUT_MS` sets it, as the
+/// Workflow SDK's `STEP_STREAM_DRAIN_TIMEOUT_MS`.
+const STEP_STREAM_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Closes or releases the writers a step attempt opened, as [`close_all`],
+/// within the drain timeout, as the Workflow SDK's
+/// `settleReleasedStepStreams`: past it, it fails with the SDK's
+/// `WorkflowRuntimeError`.
+pub(crate) async fn drain(writers: Vec<StreamWriter>) -> Result<(), Error> {
+    if writers.is_empty() {
+        return Ok(());
+    }
+    let timeout = drain_timeout();
+    match tokio::time::timeout(timeout, close_all(writers)).await {
+        Ok(closed) => closed,
+        Err(_) => Err(Error::named(
+            "WorkflowRuntimeError",
+            format!(
+                "Timed out draining step stream writes after {}ms",
+                timeout.as_millis()
+            ),
+        )),
+    }
+}
+
+/// The drain timeout `WORKFLOW_STEP_STREAM_DRAIN_TIMEOUT_MS` sets, an
+/// integer of at least 1 millisecond, read as the SDK's `envNumber` reads
+/// it, else [`STEP_STREAM_DRAIN_TIMEOUT`].
+fn drain_timeout() -> Duration {
+    std::env::var("WORKFLOW_STEP_STREAM_DRAIN_TIMEOUT_MS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|ms| ms.is_finite() && ms.fract() == 0.0)
+        .map_or(STEP_STREAM_DRAIN_TIMEOUT, |ms| {
+            Duration::from_millis(ms.clamp(1.0, u64::MAX as f64) as u64)
+        })
+}
+
+async fn close_all(writers: Vec<StreamWriter>) -> Result<(), Error> {
     let mut first = None;
     for writer in writers {
         let closed = if writer.inner.ends_stream.load(Ordering::Relaxed) {

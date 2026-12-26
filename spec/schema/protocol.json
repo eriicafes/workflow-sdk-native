@@ -6141,7 +6141,7 @@
               "type": "null"
             }
           ],
-          "description": "How long an orchestrator keeps running steps inline."
+          "description": "How long an orchestrator keeps running steps inline, and runs before\nit hands its run to the next delivery of its message: a positive\nwindow, 2 minutes unset."
         },
         "inlineStepDeadlineMargin": {
           "anyOf": [

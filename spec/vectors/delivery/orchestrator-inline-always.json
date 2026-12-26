@@ -29,7 +29,7 @@
     },
     "limits": {
       "maxInlineSteps": 0,
-      "maxInlineStepsDuration": 0
+      "maxInlineStepsDuration": 1
     },
     "capabilities": {
       "inBandFence": true

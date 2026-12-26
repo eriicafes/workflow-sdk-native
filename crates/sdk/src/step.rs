@@ -142,7 +142,7 @@ pub(crate) async fn run(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     );
-    if let Err(error) = crate::stream::close_all(writers).await
+    if let Err(error) = crate::stream::drain(writers).await
         && matches!(returned, StepReturn::Ok(_))
     {
         returned = StepReturn::Err(error);

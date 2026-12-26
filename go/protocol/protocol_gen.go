@@ -2257,7 +2257,9 @@ type Limits struct {
 	// The most steps an orchestrator runs inline before handing the rest to
 	// step deliveries.
 	MaxInlineSteps *uint32 `cbor:"maxInlineSteps,omitempty"`
-	// How long an orchestrator keeps running steps inline.
+	// How long an orchestrator keeps running steps inline, and runs before
+	// it hands its run to the next delivery of its message: a positive
+	// window, 2 minutes unset.
 	MaxInlineStepsDuration *Millis `cbor:"maxInlineStepsDuration,omitempty"`
 	// How close to due an open wait is, at most, for a delivery that may
 	// hold a coalesced timer to arm it whatever its chain, below the 5

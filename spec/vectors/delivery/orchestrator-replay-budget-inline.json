@@ -28,7 +28,8 @@
       ]
     },
     "limits": {
-      "replayTimeout": 1000
+      "replayTimeout": 1000,
+      "maxInlineStepsDuration": 600000
     },
     "capabilities": {
       "inBandFence": true

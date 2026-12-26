@@ -24,6 +24,11 @@ use crate::delivery::{Action, delay_seconds};
 use crate::protocol::event::{EventKind, WaitCompletedData};
 use crate::protocol::queue::{QueueInput, QueueOptions, WaitContinuation, WorkflowInvokePayload};
 use crate::protocol::time::{Millis, Timestamp};
+use crate::protocol::worker::DeliveryOutcome;
+
+/// The outcome of a delivery that hands its run to the next delivery of
+/// its message at once.
+pub(super) const HANDOFF: DeliveryOutcome = DeliveryOutcome::Redeliver { after: Millis(0) };
 use crate::protocol::world::{WAIT_CONTINUATION_MAX_DELAY_MS, WorldCall, WorldError, WorldResult};
 
 /// How close to due an open wait is, at least, when a delivery that may hold
@@ -81,6 +86,11 @@ impl OrchestratorDelivery {
         }
         if let Some(action) = self.replay_timed_out(now) {
             return action;
+        }
+        // Past the end of the inline window, with no inline step in flight,
+        // the next delivery continues from the log, as the SDK hands off.
+        if now.0 >= self.inline_deadline() && self.running.is_empty() {
+            return self.hand_off(now);
         }
         let due = self.due_waits(now);
         if due.is_empty() {
@@ -241,6 +251,45 @@ impl OrchestratorDelivery {
             return Action::Done(crate::protocol::worker::DeliveryOutcome::Ack);
         }
         self.state = State::ArmTimers;
+        Action::Effects(timers)
+    }
+
+    /// Hands the run to the next delivery of the same message: arms the
+    /// timers of the waits this delivery created that its chain needs, as
+    /// the SDK's `armCreatedWaitTimers`, then ends with a handoff, which
+    /// doesn't count as an attempt.
+    fn hand_off(&mut self, now: Timestamp) -> Action {
+        let created: HashSet<String> = self
+            .log
+            .events
+            .iter()
+            .filter(|event| self.own.contains(&event.event_id))
+            .map(|event| event.correlation_id.clone())
+            .collect();
+        let own = self.message_id();
+        let open: Vec<OpenWait> = self
+            .open_waits()
+            .into_iter()
+            .filter(|wait| wait.creator == own)
+            .collect();
+        let mut arm: Vec<OpenWait> = Vec::new();
+        if let Some(wait) = earliest(open.iter().filter(|wait| wait.kind == WaitKind::Wait)) {
+            arm.push(wait.clone());
+        }
+        arm.extend(
+            open.iter()
+                .filter(|wait| wait.kind != WaitKind::Wait)
+                .cloned(),
+        );
+        let timers: Vec<WorldCall> = arm
+            .iter()
+            .filter(|wait| created.contains(&wait.id))
+            .filter_map(|wait| self.arm(wait, 0, false, now))
+            .collect();
+        if timers.is_empty() {
+            return Action::Done(HANDOFF);
+        }
+        self.state = State::HandOffTimers;
         Action::Effects(timers)
     }
 

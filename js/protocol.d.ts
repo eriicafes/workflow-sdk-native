@@ -2954,7 +2954,9 @@ export type Limits = {
    */
   maxInlineSteps?: number | null;
   /**
-   * How long an orchestrator keeps running steps inline.
+   * How long an orchestrator keeps running steps inline, and runs before
+   * it hands its run to the next delivery of its message: a positive
+   * window, 2 minutes unset.
    */
   maxInlineStepsDuration?: Millis | null;
   /**

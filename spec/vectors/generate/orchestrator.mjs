@@ -1275,7 +1275,7 @@ const suspensionHooks = (items) => new WorkflowSuspension(new Map(items.map((ite
 // A step the workflow asks to run inline does, past the orchestrator's window.
 {
   const [s] = idsOf('step');
-  const v = new Vector('orchestrator-inline-always', 'a step declared to run inline does so whatever the limits', inlineStart({ limits: { maxInlineSteps: 0, maxInlineStepsDuration: 0 } }));
+  const v = new Vector('orchestrator-inline-always', 'a step declared to run inline does so whatever the limits', inlineStart({ limits: { maxInlineSteps: 0, maxInlineStepsDuration: 1 } }));
   const log = [runCreated(), runStarted()];
   read(v, {}, log);
   v.replay(activation());
@@ -1479,7 +1479,7 @@ const readLate = (v, at, events) => {
 }
 {
   const [s] = idsOf('step');
-  const v = new Vector('orchestrator-replay-budget-inline', "inline steps are not charged to the replay budget, and a host's budget below 30 seconds is raised to it", inlineStart({ limits: { replayTimeout: 1000 } }));
+  const v = new Vector('orchestrator-replay-budget-inline', "inline steps are not charged to the replay budget, and a host's budget below 30 seconds is raised to it", inlineStart({ limits: { replayTimeout: 1000, maxInlineStepsDuration: 600_000 } }));
   const log = [runCreated(), runStarted()];
   readLate(v, NOW + 20_000, log);
   v.replay(activation());
@@ -1503,6 +1503,29 @@ const readLate = (v, at, events) => {
   v.done({ type: 'ack' }).write(`${BUDGET_SOURCE} (pause, resume); runtime/constants.js > getReplayTimeoutMs; ${GW} budget_test.go TestReplayBudgetLeavesOutTheTimeItIsPaused`);
 }
 
+// Past the end of the inline window, once no inline step is in flight, the
+// delivery hands the run to the next delivery of its message.
+{
+  const [s] = idsOf('step');
+  const v = new Vector('orchestrator-deadline-handoff', 'a delivery past the end of its inline window hands the run to the next delivery once its inline step is done', inlineStart());
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
+  v.replay(activation());
+  v.command(schedule(), scheduled(s));
+  v.replayed({ type: 'suspended' });
+  const telemetry = latency({ events: log, replayed: [v.now, v.now], startSentAt: v.now, codeStartedAt: v.now });
+  const started = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s, v.now);
+  const [b] = v.calls(call.batch([started], 2, 2));
+  v.answer(b, batchResult([inlineStarted(s, v.now)]));
+  v.steps(runStep(s, 1, v.now));
+  // The step returns after the SDK's two-minute window.
+  v.now = NOW + 130_000;
+  stepOutcome(v, { type: 'completed', output: val('[9]') });
+  const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...telemetry }, s, v.now);
+  const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
+  v.answer(c, eventResult(event('step_completed', done.data, v.now, s)));
+  v.done({ type: 'redeliver', after: 0 }).write(`${SPEC9} > Invocation deadline reached, handing the run to the next delivery`);
+}
 
 // A run of an earlier spec.
 {
