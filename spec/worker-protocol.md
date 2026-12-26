@@ -1736,10 +1736,11 @@ envelope holds it. The SDK adds the prefix to the values it sends and finds
 it on those it gets, and the core refuses a value without it.
 
 When the core's error wraps an SDK value, such as the error of a step's last
-attempt, it splices that value in as its cause: it appends the value's
-devalue items and shifts the indices they hold, copying everything else as
-written. The result reads back as the SDK's own wrapper does, though its
-bytes differ where the SDK would have shared equal strings between the two. The core reads devalue text nested at most 512 arrays and objects deep;
+attempt, it splices that value in as its cause, as the SDK's encoding of
+its own wrapper flattens it: it appends the value's devalue items and shifts
+the indices they hold, copying everything else as written, and an item
+equal to a primitive the wrapper already holds, such as the stack both
+carry, takes that primitive's index. The core reads devalue text nested at most 512 arrays and objects deep;
 it splices no cause from deeper text, which no devalue encoder writes, and
 does not take deeper step input for the SDK's placeholder of arguments that
 failed to serialize.

@@ -313,7 +313,9 @@ impl Writer {
         if let Some(cause) = &error.cause {
             let index = match cause.as_ref() {
                 Cause::Record(cause) => self.error(cause) as i64,
-                Cause::Encoded(cause) => cause.append_to(&mut self.items),
+                Cause::Encoded(cause) => {
+                    cause.append_sharing(&mut self.items, &mut self.primitives)
+                }
                 Cause::Undefined => UNDEFINED,
             };
             entries.push(("cause".into(), index));

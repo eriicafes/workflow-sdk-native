@@ -344,7 +344,7 @@
                     "stepName": "charge",
                     "workflowName": "order",
                     "attempt": 3,
-                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiU3RlcCBcImNoYXJnZVwiIGZhaWxlZCBhZnRlciAyIHJldHJpZXM6IGJvb20iLCJFcnJvcjogYm9vbSIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6OH0sIkVycm9yIiwiYm9vbSIsIkVycm9yOiBib29tIl0="
+                    "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiU3RlcCBcImNoYXJnZVwiIGZhaWxlZCBhZnRlciAyIHJldHJpZXM6IGJvb20iLCJFcnJvcjogYm9vbSIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6M30sIkVycm9yIiwiYm9vbSJd"
                   },
                   "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                   "specVersion": 9
@@ -376,7 +376,7 @@
                       "stepName": "charge",
                       "workflowName": "order",
                       "attempt": 3,
-                      "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiU3RlcCBcImNoYXJnZVwiIGZhaWxlZCBhZnRlciAyIHJldHJpZXM6IGJvb20iLCJFcnJvcjogYm9vbSIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6OH0sIkVycm9yIiwiYm9vbSIsIkVycm9yOiBib29tIl0="
+                      "error": "ZGV2bFtbIkZhdGFsRXJyb3IiLDFdLHsibWVzc2FnZSI6Miwic3RhY2siOjMsImNhdXNlIjo0fSwiU3RlcCBcImNoYXJnZVwiIGZhaWxlZCBhZnRlciAyIHJldHJpZXM6IGJvb20iLCJFcnJvcjogYm9vbSIsWyJFcnJvciIsNV0seyJuYW1lIjo2LCJtZXNzYWdlIjo3LCJzdGFjayI6M30sIkVycm9yIiwiYm9vbSJd"
                     },
                     "correlationId": "step_01JQ8Z5K3MFYCPCM3H3DPQJ2AE",
                     "createdAt": 1742984115097,

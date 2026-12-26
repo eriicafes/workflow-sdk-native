@@ -261,17 +261,15 @@ const boom = await stepError(new Error('boom'));
   v.stepDone({ type: 'failed', error: val(boom), message: 'boom', fatal: false });
   const msg = `Step "${STEP}" failed after 2 retries: boom`;
   const stack = 'Error: boom';
-  const core = `[["FatalError",1],{"message":2,"stack":3,"cause":4},${JSON.stringify(msg)},${JSON.stringify(stack)},${boom.slice(1, -1).replace(/(-?\d+)(?=[,}\]])/g, (n) => (+n >= 0 ? String(+n + 4) : n))}]`;
-  // The core splices the step's error in as written; check it reads back as the SDK's own wrapper does.
+  // The core splices the step's error in as the SDK's encoding of the
+  // wrapper flattens it, sharing the stack both carry.
   const wrapper = noStack(new errs.FatalError(msg));
   wrapper.cause = noStack(new Error('boom'));
   // The SDK gives the wrapper the stack of the step's error.
   wrapper.stack = wrapper.cause.stack;
   if (wrapper.stack !== stack) throw new Error(`stack ${wrapper.stack}`);
   const sdk = await stepError(wrapper);
-  const plain = (t) => JSON.stringify(devalue.parse(t, { Error: (o) => ({ Error: o }), FatalError: (o) => ({ FatalError: o }) }));
-  if (plain(core) !== plain(sdk)) throw new Error(`spliced cause differs:\n${core}\n${sdk}`);
-  const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 3, error: b64('devl' + core) };
+  const data = { stepName: STEP, workflowName: WORKFLOW, attempt: 3, error: b64('devl' + sdk) };
   const [w] = v.calls(call.create('step_failed', data, { afterStepBody: true }));
   v.answer(w, eventResult(event('step_failed', data, NOW + 21)));
   wake(v);

@@ -122,6 +122,51 @@ impl Spliceable {
         (!stack.is_empty()).then_some(stack)
     }
 
+    /// Appends the value's items to `items` as devalue flattens a value
+    /// inside another: a primitive equal to one `primitives` indexes takes
+    /// that index, as the SDK's encoding of the whole value shares it, and
+    /// the primitives appended join `primitives`. Returns the index that
+    /// refers to the value.
+    pub fn append_sharing(
+        &self,
+        items: &mut Vec<String>,
+        primitives: &mut std::collections::HashMap<String, usize>,
+    ) -> i64 {
+        let Root::Items(nodes) = &self.root else {
+            return self.append_to(items);
+        };
+        let mut placed = Vec::with_capacity(nodes.len());
+        let mut next = items.len();
+        for node in nodes {
+            let shared = match node {
+                Node::Leaf(literal) | Node::Int(literal, _) => primitives.get(literal).copied(),
+                _ => None,
+            };
+            placed.push(shared.unwrap_or_else(|| {
+                next += 1;
+                next - 1
+            }));
+            if let (None, Node::Leaf(literal) | Node::Int(literal, _)) = (shared, node) {
+                primitives.insert(literal.clone(), next - 1);
+            }
+        }
+        let map = |index: i64| {
+            usize::try_from(index)
+                .ok()
+                .and_then(|at| placed.get(at))
+                .map_or(index, |at| *at as i64)
+        };
+        for (node, &at) in nodes.iter().zip(&placed) {
+            if at < items.len() {
+                continue;
+            }
+            let mut out = String::new();
+            write_item(node, &map, &mut out);
+            items.push(out);
+        }
+        placed[0] as i64
+    }
+
     /// Appends the value's items to `items`, which hold the value it is
     /// spliced into, and returns the index that refers to it.
     pub fn append_to(&self, items: &mut Vec<String>) -> i64 {
