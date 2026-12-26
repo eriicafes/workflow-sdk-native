@@ -3527,6 +3527,13 @@ export type Optimizations = {
    * `step_started` is written.
    */
   optimisticBackgroundStart?: boolean | null;
+  /**
+   * Retained workflows, as `WORKFLOW_RETAINED_VM` sets it: on unless set
+   * to false. Off, every replay of an orchestrator delivery starts the
+   * workflow over with [`Job::StartWorkflow`] instead of handing the
+   * workflow the SDK holds the jobs it has not taken.
+   */
+  retainedWorkflow?: boolean | null;
 };
 
 /**

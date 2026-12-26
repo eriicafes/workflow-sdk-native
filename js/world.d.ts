@@ -43,14 +43,15 @@ export declare function limits(env?: Record<string, string | undefined>): {
 
 /**
  * Reads the runtime optimizations the Workflow SDK reads from the
- * environment, `WORKFLOW_TURBO`, `WORKFLOW_OPTIMISTIC_INLINE_START` and
- * `WORKFLOW_OPTIMISTIC_BACKGROUND_START`, as `DeliveryStart.optimizations`
+ * environment, `WORKFLOW_TURBO`, `WORKFLOW_OPTIMISTIC_INLINE_START`,
+ * `WORKFLOW_OPTIMISTIC_BACKGROUND_START` and `WORKFLOW_RETAINED_VM`, as `DeliveryStart.optimizations`
  * fields, leaving out those that keep the SDK's default.
  */
 export declare function optimizations(env?: Record<string, string | undefined>): {
   turbo?: false;
   optimisticInlineStart?: false;
   optimisticBackgroundStart?: true;
+  retainedWorkflow?: false;
 };
 
 /**

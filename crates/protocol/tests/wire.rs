@@ -397,6 +397,7 @@ fn worker_messages_round_trip() {
             turbo: Some(false),
             optimistic_inline_start: Some(false),
             optimistic_background_start: Some(true),
+            retained_workflow: Some(false),
         },
     });
     round_trip(&Action::Replay {

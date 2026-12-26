@@ -2553,6 +2553,11 @@ type Optimizations struct {
 	// step's start before its body runs, and a background step's first
 	// delivery does too whatever `optimistic_background_start` says.
 	OptimisticInlineStart *bool `cbor:"optimisticInlineStart,omitempty"`
+	// Retained workflows, as `WORKFLOW_RETAINED_VM` sets it: on unless set
+	// to false. Off, every replay of an orchestrator delivery starts the
+	// workflow over with Job::StartWorkflow instead of handing the
+	// workflow the SDK holds the jobs it has not taken.
+	RetainedWorkflow *bool `cbor:"retainedWorkflow,omitempty"`
 	// Turbo mode, as `WORKFLOW_TURBO` sets it: on unless set to false. The
 	// first delivery of a run's first message, queued at most 15 seconds
 	// before (the SDK's `TURBO_FIRST_DELIVERY_MAX_AGE_MS`), then starts
@@ -17603,6 +17608,9 @@ func (v *Optimizations) fieldCount() int {
 	if v.OptimisticBackgroundStart != nil {
 		n++
 	}
+	if v.RetainedWorkflow != nil {
+		n++
+	}
 	return n
 }
 
@@ -17618,6 +17626,10 @@ func (v *Optimizations) encodeFields(e *encoder) {
 	if v.OptimisticBackgroundStart != nil {
 		e.text("optimisticBackgroundStart")
 		e.bool(bool((*v.OptimisticBackgroundStart)))
+	}
+	if v.RetainedWorkflow != nil {
+		e.text("retainedWorkflow")
+		e.bool(bool((*v.RetainedWorkflow)))
 	}
 }
 
@@ -17653,6 +17665,14 @@ func (v *Optimizations) decodeCBOR(d *decoder) {
 				p0 := new(bool)
 				(*p0) = d.boolean()
 				v.OptimisticBackgroundStart = p0
+			}
+		case "retainedWorkflow":
+			if d.null() {
+				v.RetainedWorkflow = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.RetainedWorkflow = p0
 			}
 		default:
 			d.skip()

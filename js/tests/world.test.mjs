@@ -118,8 +118,8 @@ test("the tuning limits are read from the environment as the SDK reads them", ()
 test("the optimizations are read from the environment as the SDK reads them", () => {
   assert.deepEqual(optimizations({}), {});
   assert.deepEqual(
-    optimizations({ WORKFLOW_TURBO: "FALSE", WORKFLOW_OPTIMISTIC_INLINE_START: "0", WORKFLOW_OPTIMISTIC_BACKGROUND_START: "True" }),
-    { turbo: false, optimisticInlineStart: false, optimisticBackgroundStart: true },
+    optimizations({ WORKFLOW_TURBO: "FALSE", WORKFLOW_OPTIMISTIC_INLINE_START: "0", WORKFLOW_OPTIMISTIC_BACKGROUND_START: "True", WORKFLOW_RETAINED_VM: "0" }),
+    { turbo: false, optimisticInlineStart: false, optimisticBackgroundStart: true, retainedWorkflow: false },
   );
   // Values that keep the SDK's defaults are left out.
   assert.deepEqual(

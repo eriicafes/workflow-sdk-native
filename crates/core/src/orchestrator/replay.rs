@@ -61,7 +61,11 @@ impl OrchestratorDelivery {
         let restart = std::mem::take(&mut self.restart);
         self.replay_began = now;
         match self.pass.take() {
-            Some(pass) if !restart && self.in_step(&pass, &jobs) => {
+            Some(pass)
+                if !restart
+                    && self.start.optimizations.retains_workflow()
+                    && self.in_step(&pass, &jobs) =>
+            {
                 self.replay_retained = true;
                 self.resume(now, pass, &jobs)
             }

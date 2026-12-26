@@ -50,6 +50,8 @@ fn optimizations_from(var: impl Fn(&str) -> Option<String>) -> Optimizations {
             .map(|_| flag("WORKFLOW_TURBO") != Some(false)),
         optimistic_inline_start: flag("WORKFLOW_OPTIMISTIC_INLINE_START"),
         optimistic_background_start: flag("WORKFLOW_OPTIMISTIC_BACKGROUND_START"),
+        // `WORKFLOW_RETAINED_VM` is the JavaScript SDK's.
+        retained_workflow: None,
     }
 }
 

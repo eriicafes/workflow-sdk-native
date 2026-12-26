@@ -244,6 +244,12 @@ pub struct Optimizations {
     /// `step_started` is written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub optimistic_background_start: Option<bool>,
+    /// Retained workflows, as `WORKFLOW_RETAINED_VM` sets it: on unless set
+    /// to false. Off, every replay of an orchestrator delivery starts the
+    /// workflow over with [`Job::StartWorkflow`] instead of handing the
+    /// workflow the SDK holds the jobs it has not taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_workflow: Option<bool>,
 }
 
 impl Optimizations {
@@ -261,6 +267,12 @@ impl Optimizations {
     /// start is written.
     pub fn optimistic_background_start(&self) -> bool {
         self.optimistic_background_start == Some(true) && !self.optimistic_inline_start_disabled()
+    }
+
+    /// Whether a replay may hand the workflow the SDK holds only the jobs it
+    /// has not taken.
+    pub fn retains_workflow(&self) -> bool {
+        self.retained_workflow != Some(false)
     }
 
     fn is_default(&self) -> bool {

@@ -7381,6 +7381,13 @@
             "null"
           ],
           "description": "Optimistic background start, as `WORKFLOW_OPTIMISTIC_BACKGROUND_START`\nsets it: off unless set to true. A step's first delivery that reads\nno log then starts the body of a step that allows retries while its\n`step_started` is written."
+        },
+        "retainedWorkflow": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Retained workflows, as `WORKFLOW_RETAINED_VM` sets it: on unless set\nto false. Off, every replay of an orchestrator delivery starts the\nworkflow over with [`Job::StartWorkflow`] instead of handing the\nworkflow the SDK holds the jobs it has not taken."
         }
       },
       "description": "The runtime optimizations a host's environment sets, as the Workflow\nSDK's environment variables set them."

@@ -102,6 +102,8 @@ export function limits(env = process.env) {
  *   delivery.
  * - `WORKFLOW_OPTIMISTIC_BACKGROUND_START`: `1` or `true` turns on the
  *   optimistic start of a background step's first delivery.
+ * - `WORKFLOW_RETAINED_VM`: `0` or `false` starts the workflow over on
+ *   every replay of an orchestrator delivery.
  *
  * Letter case is ignored. A setting that leaves the SDK's default is left out.
  *
@@ -112,6 +114,7 @@ export function optimizations(env = process.env) {
   if (flag(env.WORKFLOW_TURBO) === false) out.turbo = false;
   if (flag(env.WORKFLOW_OPTIMISTIC_INLINE_START) === false) out.optimisticInlineStart = false;
   if (flag(env.WORKFLOW_OPTIMISTIC_BACKGROUND_START) === true) out.optimisticBackgroundStart = true;
+  if (flag(env.WORKFLOW_RETAINED_VM) === false) out.retainedWorkflow = false;
   return out;
 }
 
