@@ -266,6 +266,9 @@ fn workflow_function(
     quote! {
         #[allow(non_snake_case)]
         #[doc(hidden)]
+        // The calls a workflow crate's clippy.toml lists, as the SDK's
+        // `clippy/clippy.toml` does, are refused in the body only.
+        #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
         async fn #body_ident(#(#arg_names: #arg_types),*) -> #output {
             // A bare `select!` in the body is the SDK's, whatever the
             // module imports.
