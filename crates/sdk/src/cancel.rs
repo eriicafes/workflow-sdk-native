@@ -1215,7 +1215,7 @@ mod tests {
         let signal = controller.signal();
         let mut cx = Context::from_waker(Waker::noop());
         for _ in 0..10 {
-            let mut waiting = Box::pin(signal.aborted());
+            let mut waiting = std::pin::pin!(signal.aborted());
             assert!(waiting.as_mut().poll(&mut cx).is_pending());
             assert!(waiting.as_mut().poll(&mut cx).is_pending());
         }

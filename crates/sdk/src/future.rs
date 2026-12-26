@@ -563,7 +563,7 @@ mod tests {
             done: done.clone(),
             waker: waker.clone(),
         });
-        let mut joined = Box::pin(join_all(futures));
+        let mut joined = std::pin::pin!(join_all(futures));
         let parent = Waker::noop();
         let mut cx = Context::from_waker(parent);
         assert!(joined.as_mut().poll(&mut cx).is_pending());
