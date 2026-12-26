@@ -84,7 +84,9 @@
 //!
 //! Arguments and results are serialized with serde to [`devalue`], the
 //! format the Workflow SDK stores values in, so they must be owned types
-//! that implement `Serialize` and `DeserializeOwned`.
+//! that implement `Serialize` and `DeserializeOwned`. Wrap the state a
+//! workflow passes from step to step in [`Frozen`], as a JavaScript workflow
+//! freezes it, to store each step's change rather than the whole value.
 //!
 //! # Streams
 //!
@@ -192,6 +194,7 @@ pub use cancel::{AbortController, AbortSignal, Aborted, abort_scope};
 pub use client::resume_webhook;
 pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world};
 pub use define_hook::{TypedHook, define_hook};
+pub use devalue::Frozen;
 pub use error::{Error, FatalError, RetryableError};
 pub use lifecycle::{
     LifecycleRegistration, RunCompletedHookParams, RunFailedHookParams, WorkflowLifecycleHooks,

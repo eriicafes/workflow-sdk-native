@@ -38,7 +38,7 @@ impl<T, E> Outcome for Result<T, E> {
 /// other runs' streams, and of sources, name new streams of the step's run,
 /// piped in the background without the step waiting for them.
 pub fn step_ok<T: Serialize + ?Sized>(value: &T) -> StepReturn {
-    match step_returned(|| crate::devalue::to_string(value)) {
+    match step_returned(|| crate::devalue::to_step_string(value)) {
         Ok(text) => StepReturn::Ok(text),
         Err(error) => StepReturn::Err(serialization_error(
             "Failed to serialize step return value",

@@ -266,7 +266,7 @@ fn expand_step(options: StepOptions, item: ItemFn) -> syn::Result<TokenStream2> 
             if ::workflow::__private::in_workflow() {
                 let arguments = (|| -> ::std::result::Result<::std::string::String, ::workflow::__private::DevalueError> {
                     ::std::result::Result::Ok(
-                        ::workflow::__private::Arguments::new()#(.arg(&#arg_names)?)*.finish()
+                        ::workflow::__private::Arguments::new()#(.arg(&#arg_names)?)*.finish_step()
                     )
                 })();
                 return ::workflow::__private::StepCall::Scheduled(#schedule(#entry.name, arguments));

@@ -36,6 +36,7 @@
 
 mod class;
 mod de;
+mod frozen;
 mod http;
 mod js_error;
 pub(crate) mod node;
@@ -49,6 +50,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub use class::{AnyInstance, Class, Instance, SerializationClass, instance};
+pub use frozen::Frozen;
 pub use http::{Request, Response};
 pub use js_error::{ERROR_TYPES, JsError};
 pub(crate) use node::Node;
@@ -60,8 +62,15 @@ pub use types::{
 };
 pub use value::{Value, from_value, to_value};
 
-/// Serializes a value to devalue text.
+/// Serializes a value to devalue text. [`Frozen`] values are written as
+/// the values themselves.
 pub fn to_string<T: ?Sized + Serialize>(value: &T) -> Result<String, Error> {
+    Ok(node::write(&frozen::thaw(to_node(value)?)))
+}
+
+/// Serializes a step's result to devalue text, its [`Frozen`] values
+/// marked for the native core.
+pub(crate) fn to_step_string<T: ?Sized + Serialize>(value: &T) -> Result<String, Error> {
     Ok(node::write(&to_node(value)?))
 }
 
@@ -206,8 +215,15 @@ impl Arguments {
         Ok(self)
     }
 
-    /// Returns the list as devalue text.
+    /// Returns the list as devalue text, its [`Frozen`] values written as
+    /// the values themselves.
     pub fn finish(self) -> String {
+        node::write(&frozen::thaw(Node::Array(self.items)))
+    }
+
+    /// Returns a step's argument list as devalue text, its [`Frozen`]
+    /// values marked for the native core.
+    pub fn finish_step(self) -> String {
         node::write(&Node::Array(self.items))
     }
 }
@@ -230,6 +246,19 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::*;
+
+    #[test]
+    fn frozen_values_are_marked_only_for_steps() {
+        let cart = Frozen::new(vec!["a".to_owned()]);
+        assert_eq!(to_string(&cart).unwrap(), r#"[[1],"a"]"#);
+        assert_eq!(to_step_string(&cart).unwrap(), r#"[["Frozen",1],[2],"a"]"#);
+        let decoded: Frozen<Vec<String>> = from_str(r#"[[1],"a"]"#).unwrap();
+        assert_eq!(*decoded, vec!["a".to_owned()]);
+        assert_eq!(
+            Arguments::new().arg(&cart).unwrap().finish(),
+            r#"[[1],[2],"a"]"#
+        );
+    }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Order {

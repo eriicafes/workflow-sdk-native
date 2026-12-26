@@ -301,6 +301,26 @@ async fn plot(point: Instance<Point>) -> Result<(), workflow::Error> {
 }
 ```
 
+### State passed between steps
+
+`Frozen<T>` marks a value frozen, as a JavaScript workflow freezes one
+with `Object.freeze` or immer. A frozen step argument or result is stored
+as the Workflow SDK stores frozen values: as a reference to a version the
+run already holds, or as its changes from the version it was made from. A
+state object each step returns a little changed is then stored as its
+changes, not whole each time. Values that aren't frozen are stored whole.
+
+```rust
+use workflow::Frozen;
+
+#[step]
+async fn add_item(cart: Frozen<Cart>, item: Item) -> Frozen<Cart> {
+    let mut cart = cart.into_inner();
+    cart.items.push(item);
+    Frozen::new(cart)
+}
+```
+
 ## Hooks, attributes and metadata
 
 `workflow::create_hook_with(HookOptions)` takes the Workflow SDK's hook

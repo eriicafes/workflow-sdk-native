@@ -266,6 +266,41 @@ async fn waits_forever() -> Result<(), workflow::Error> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Cart {
+    items: Vec<String>,
+}
+
+#[step]
+async fn add_frozen_item(cart: workflow::Frozen<Cart>, item: String) -> workflow::Frozen<Cart> {
+    let mut cart = cart.into_inner();
+    cart.items.push(item);
+    workflow::Frozen::new(cart)
+}
+
+#[step]
+async fn add_plain_item(cart: Cart, item: String) -> Cart {
+    let mut cart = cart;
+    cart.items.push(item);
+    cart
+}
+
+#[workflow]
+async fn fill_cart(items: Vec<String>, freeze: bool) -> Cart {
+    if freeze {
+        let mut cart = workflow::Frozen::new(Cart::default());
+        for item in items {
+            cart = add_frozen_item(cart, item).await;
+        }
+        return cart.into_inner();
+    }
+    let mut cart = Cart::default();
+    for item in items {
+        cart = add_plain_item(cart, item).await;
+    }
+    cart
+}
+
 fn worker() -> (AppendOnlyWorld, Client) {
     let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
@@ -616,6 +651,41 @@ async fn stream_chunks(
         match page.cursor {
             Some(next) if page.has_more => cursor = Some(next),
             _ => return chunks,
+        }
+    }
+}
+
+/// A frozen value passed from step to step is stored as state references,
+/// as the Workflow SDK stores frozen values; an unfrozen one is stored
+/// whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn frozen_step_values_are_stored_as_state_references() {
+    use workflow::worlds::{StepsListInput, World};
+    use workflow_native_core::protocol::ids::RunId;
+
+    let (world, client) = worker();
+    let items: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+    for freeze in [true, false] {
+        let run = client
+            .start(fill_cart, (items.clone(), freeze))
+            .await
+            .unwrap();
+        assert_eq!(run.return_value().await.unwrap().items, items);
+        let input = StepsListInput {
+            run_id: RunId(run.run_id().to_owned()),
+            ..StepsListInput::default()
+        };
+        let steps = world.steps().list(input).await.unwrap().data;
+        assert_eq!(steps.len(), items.len());
+        for (i, step) in steps.iter().enumerate() {
+            let text = |payload: &Option<workflow_native_core::protocol::payload::Payload>| {
+                String::from_utf8_lossy(payload.as_ref().map_or(&[][..], |p| p.as_bytes()))
+                    .into_owned()
+            };
+            let (input, output) = (text(&step.input), text(&step.output));
+            assert!(!input.contains("Frozen") && !output.contains("Frozen"));
+            let refs = output.contains("StateRefV1") && (i == 0 || input.contains("StateRefV1"));
+            assert_eq!(refs, freeze, "freeze {freeze}: step {i} {input} {output}");
         }
     }
 }
