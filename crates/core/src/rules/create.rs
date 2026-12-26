@@ -1169,6 +1169,11 @@ enum HookCreation {
     Conflict(Event),
 }
 
+/// Why a forced claim the World supports was refused because the run
+/// holding the token cannot read a forced disposal, as the Workflow SDK's
+/// Worlds record it.
+const FORCE_REFUSED_VICTIM_SPEC_VERSION: &str = "victim-spec-version";
+
 /// `hook_created`: takes the hook's token, or records a `hook_conflict`
 /// when another live hook holds it. A forced creation takes the token from
 /// its holder, whose run records the `hook_disposed`.
@@ -1196,18 +1201,19 @@ fn create_hook(
             );
         }
         if !token_releasable(tx, &owner)? {
-            let conflict = |tx: &mut Tx<'_>| -> Result<HookCreation> {
+            let conflict = |tx: &mut Tx<'_>, reason: Option<&str>| -> Result<HookCreation> {
                 Ok(HookCreation::Conflict(tx.append(Event {
                     kind: EventKind::HookConflict(HookConflictData {
                         token: data.token.clone(),
                         conflicting_run_id: owner.run_id.clone(),
+                        force_refused_reason: reason.map(str::to_owned),
                     }),
                     correlation_id: hook_id.into(),
                     ..event_at(run_id, at, spec_version)
                 })?))
             };
             if !data.force {
-                return conflict(tx);
+                return conflict(tx, None);
             }
             let victim = tx.get_run_any_tag(&owner.run_id.0)?;
             let victim_running = victim
@@ -1220,7 +1226,7 @@ fn create_hook(
                     victim.run.spec_version < SPEC_VERSION_SUPPORTS_HOOK_FORCE_CLAIM
                 })
             {
-                return conflict(tx);
+                return conflict(tx, Some(FORCE_REFUSED_VICTIM_SPEC_VERSION));
             }
             let victim_run = victim.filter(|_| victim_running).map(|record| record.run);
             claimed_from = Some(HookForceClaim {

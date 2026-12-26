@@ -580,6 +580,12 @@ impl OrchestratorDelivery {
                 at: event.created_at,
                 hook_id: HookId(event.correlation_id.clone()),
                 conflicting_run_id: data.conflicting_run_id.clone(),
+                force_unsupported: data.force_refused_reason.is_none().then(|| {
+                    format!(
+                        "createHook({{ experimental_force: true }}) for token \"{}\" was answered with a hook_conflict: the configured World does not support force-claiming hook tokens (run \"{}\" holds it).",
+                        data.token, data.conflicting_run_id.0
+                    )
+                }),
             },
             EventKind::HookDisposed(Some(data)) if data.force_claimed_by.is_some() => {
                 Job::HookClaimed {

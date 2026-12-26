@@ -335,6 +335,7 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
         id,
         token: token.unwrap_or_default(),
         lost,
+        force: options.force,
         _payload: PhantomData,
     }
 }
@@ -347,6 +348,8 @@ pub struct Hook<T> {
     token: String,
     /// The `LockLostError` the hook was created under.
     lost: Option<Error>,
+    /// Whether the hook asked for a forced claim.
+    force: bool,
     _payload: PhantomData<fn() -> T>,
 }
 
@@ -376,7 +379,12 @@ impl<T: DeserializeOwned> Hook<T> {
                     if let Some(payload) = hook.payloads.pop_front() {
                         Some(Ok(executor::text(&payload)))
                     } else if let Some(run) = &hook.conflict {
-                        Some(Err(conflict_error(&self.token, run)))
+                        Some(Err(match &hook.force_unsupported {
+                            Some(message) if self.force => {
+                                Error::named("FatalError", message.clone()).into_fatal()
+                            }
+                            _ => conflict_error(&self.token, run),
+                        }))
                     } else if hook.claimed {
                         Some(Err(Error::new(format!(
                             "hook {} lost its token to another hook",

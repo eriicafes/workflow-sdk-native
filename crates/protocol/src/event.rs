@@ -530,6 +530,11 @@ pub struct HookConflictData {
     pub token: String,
     /// The run that holds it.
     pub conflicting_run_id: RunId,
+    /// Why the World refused a forced claim it supports, such as a holder
+    /// that predates involuntary disposal. Absent from a World's refusal of
+    /// a forced claim it does not support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force_refused_reason: Option<String>,
 }
 
 /// The data of a hook_received event.

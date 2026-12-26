@@ -946,7 +946,11 @@ each one queues an orchestrator. The replay takes, in log order:
   SDK's delivery of a hook's registration does;
 - `HookReceived` for each `hook_received`, once per `resumeId`;
 - `HookConflict` for a `hook_conflict`, which the World appends in place of
-  a `hook_created` whose token another run holds;
+  a `hook_created` whose token another run holds. A hook that asked for a
+  forced claim fails with the SDK's `FatalError` carrying
+  `forceUnsupported` when the conflict gives no `forceRefusedReason`, as
+  a World that does not support forcing answers, and with a
+  `HookConflictError` otherwise;
 - `HookClaimed` for a `hook_disposed` that names the hook a forced claim
   gave the token to (`forceClaimedBy`).
 

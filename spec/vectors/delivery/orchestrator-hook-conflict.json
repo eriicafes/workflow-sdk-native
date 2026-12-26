@@ -283,7 +283,8 @@
                 "type": "hookConflict",
                 "at": 1742984115076,
                 "hookId": "hook_01JQ8Z5K3M6G4WXDR51YHYTE1C",
-                "conflictingRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH"
+                "conflictingRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH",
+                "forceUnsupported": "createHook({ experimental_force: true }) for token \"order-1\" was answered with a hook_conflict: the configured World does not support force-claiming hook tokens (run \"wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH\" holds it)."
               }
             ]
           }

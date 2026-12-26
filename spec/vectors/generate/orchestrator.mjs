@@ -992,6 +992,30 @@ const writeHook = (v, e, eventCount, seqInBand, answer) => {
   v.write(`${HOOK_SOURCE} (seenResumeIds); ${GW} durable_hook_test.go TestDurableHookResumesAndRecordsDelivery`);
 }
 
+// The message of the FatalError the SDK's hook throws for a forced claim
+// answered with a hook_conflict that gives no reason: the World does not
+// support forcing.
+const { createCreateHook } = await import(`${SDK}/@workflow/core/dist/workflow/hook.js`);
+const { EventsConsumer } = await import(`${SDK}/@workflow/core/dist/events-consumer.js`);
+const { createContext: createSdkContext } = await import(`${SDK}/@workflow/core/dist/vm/index.js`);
+const { ReplayPayloadCache } = await import(`${SDK}/@workflow/core/dist/replay-payload-cache.js`);
+const sdkForceUnsupported = async (token, conflictingRunId) => {
+  const hookId = 'hook_01K11TFZ62YS0YYFDQ3E8B9YCV';
+  const conflict = { eventId: 'evnt_0', runId: RUN_ID, eventType: 'hook_conflict', correlationId: hookId, eventData: { token, conflictingRunId }, createdAt: new Date(NOW) };
+  const vm = createSdkContext({ seed: 'force', fixedTimestamp: NOW });
+  const hook = createCreateHook({
+    runId: RUN_ID, encryptionKey: undefined, worldCapabilities: { hookRetention: { active: true }, hookForceClaim: true },
+    replayPayloadCache: new ReplayPayloadCache(undefined), globalThis: vm.globalThis,
+    eventsConsumer: new EventsConsumer([conflict], { isDeliveryIdle: () => true, onUnconsumedEvent: () => {}, getPromiseQueue: () => Promise.resolve() }),
+    invocationsQueue: new Map(), generateUlid: () => hookId.slice('hook_'.length), generateNanoid: () => 'n',
+    onWorkflowError: () => {}, promiseQueue: Promise.resolve(), pendingDeliveries: 0, suspensionGeneration: 0,
+  })({ token, experimental_force: true });
+  const error = await hook.then(() => { throw new Error('the forced hook did not fail'); }, (e) => e);
+  if (error.name !== 'FatalError') throw new Error(`the forced hook failed with ${error.name}`);
+  return error.message;
+};
+const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
+
 // A taken token conflicts, and the workflow sees it in the same delivery.
 {
   const [h, s] = drawsOf('hook!', 'step');
@@ -1006,7 +1030,7 @@ const writeHook = (v, e, eventCount, seqInBand, answer) => {
   writeHook(v, newEvent('hook_created', { token, isWebhook: false }, h), 2, 2, conflict);
   // The workflow the SDK holds takes the conflict; its step, declared
   // before it, is written once it yields again.
-  v.replay(resumed({ type: 'hookConflict', at: NOW, hookId: h, conflictingRunId: 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH' }));
+  v.replay(resumed({ type: 'hookConflict', at: NOW, hookId: h, conflictingRunId: OTHER_RUN, forceUnsupported: await sdkForceUnsupported(token, OTHER_RUN) }));
   v.replayed({ type: 'suspended' });
   declare(v, [s], 3, 3);
   queue(v, [stepMessage(s)]);
@@ -1067,6 +1091,24 @@ const writeHook = (v, e, eventCount, seqInBand, answer) => {
   queued(w, w.calls(wake));
   writeHook(w, newEvent('hook_created', { token: 'order-2', isWebhook: false }, h2), 3, 3);
   w.done({ type: 'ack' }).write(`${HOOK_SOURCE}; runtime/hook-wake.js > republishOwedForceClaimVictimWakes`);
+}
+
+// A forced claim the World refuses: without a reason the World does not
+// support forcing, and the hook fails with the SDK's FatalError; with one
+// (a holder that predates forced disposal) it is an ordinary conflict.
+for (const [name, reason] of [['orchestrator-hook-force-unsupported', undefined], ['orchestrator-hook-force-refused', 'victim-spec-version']]) {
+  const [h] = drawsOf('hook!');
+  const token = 'order-1';
+  const v = new Vector(name, reason ? 'a forced claim the World refuses with a reason is an ordinary hook conflict' : 'a forced claim the World refuses without a reason fails the hook as the SDK does', deliveryStart({ capabilities: { hookForceClaim: true } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  v.replay(activation());
+  v.command(createHook({ token, force: true }), hookCreated(h, token));
+  v.replayed({ type: 'suspended' });
+  const conflict = event('hook_conflict', { token, conflictingRunId: OTHER_RUN, ...(reason ? { forceRefusedReason: reason } : {}) }, NOW, h);
+  writeHook(v, newEvent('hook_created', { token, isWebhook: false, force: true }, h), 2, 2, conflict);
+  v.replay(resumed({ type: 'hookConflict', at: NOW, hookId: h, conflictingRunId: OTHER_RUN, ...(reason ? {} : { forceUnsupported: await sdkForceUnsupported(token, OTHER_RUN) }) }));
+  v.replayed({ type: 'suspended' });
+  v.done({ type: 'ack' }).write(`${HOOK_SOURCE} (hook_conflict, forceRefusedReason)`);
 }
 
 // A hook event for another token diverges.
@@ -3344,7 +3386,6 @@ const readValueInput = (runId, child) => stepInput({
 });
 const builtinStarted = (id, name, input, at) => event('step_started', { stepName: name, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + input), inline: true }, at, id);
 const builtinCompleted = (id, name, result, at) => event('step_completed', { stepName: name, workflowName: WORKFLOW, result: b64('devl' + result) }, at, id);
-const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
 const CHILD_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0CHD';
 const awaitRun = (runId, child) => ({ type: 'awaitChildRun', runId, child });
 const runAwaited = (awaitId) => ({ type: 'childRunAwaited', awaitId });

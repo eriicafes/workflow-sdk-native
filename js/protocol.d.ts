@@ -2369,6 +2369,12 @@ export type HookConflictData = {
    * The run that holds it.
    */
   conflictingRunId: RunId;
+  /**
+   * Why the World refused a forced claim it supports, such as a holder
+   * that predates involuntary disposal. Absent from a World's refusal of
+   * a forced claim it does not support.
+   */
+  forceRefusedReason?: string | null;
 };
 
 /**
@@ -2802,6 +2808,14 @@ export type Job = {
    * The run that holds the token.
    */
   conflictingRunId: RunId;
+  /**
+   * The message of the `FatalError` a hook that asked for a forced
+   * claim throws instead of a `HookConflictError`, without a
+   * conflicting run, as the Workflow SDK's: present when the World
+   * gave no reason for the refusal, as a World that does not support
+   * forcing does. A hook that did not ask to force ignores it.
+   */
+  forceUnsupported?: string | null;
 } | {
   type: "hookClaimed";
   /**

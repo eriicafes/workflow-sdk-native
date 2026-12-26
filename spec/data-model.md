@@ -40,7 +40,7 @@ World's clock, whether by its `run_created` or by a resilient start's
 | `hook_created` | hook | `token`, `metadata`, `isWebhook`, `isSystem`, `tokenRetentionUntil`, `force`, `forceClaimedFrom` | `metadata` |
 | `hook_received` | hook | `payload`, `workflowName`, `token` | `payload` |
 | `hook_disposed` | hook | none, or `token`, `forceClaimedBy` | — |
-| `hook_conflict` | hook | `token`, `conflictingRunId` | — |
+| `hook_conflict` | hook | `token`, `conflictingRunId`, `forceRefusedReason`? | — |
 | `wait_created` | wait | `resumeAt`, `creatorMessageId` | — |
 | `wait_completed` | wait | none, or `resumeAt` | — |
 | `noop` | — | none | — |

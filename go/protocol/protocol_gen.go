@@ -1830,6 +1830,10 @@ type HookConflictData struct {
 	Token string `cbor:"token"`
 	// The run that holds it.
 	ConflictingRunID RunID `cbor:"conflictingRunId"`
+	// Why the World refused a forced claim it supports, such as a holder
+	// that predates involuntary disposal. Absent from a World's refusal of
+	// a forced claim it does not support.
+	ForceRefusedReason *string `cbor:"forceRefusedReason,omitempty"`
 }
 
 // HookCreatedData is the data of a hook_created event.
@@ -2145,6 +2149,12 @@ type JobHookConflict struct {
 	HookID HookID `cbor:"hookId"`
 	// The run that holds the token.
 	ConflictingRunID RunID `cbor:"conflictingRunId"`
+	// The message of the `FatalError` a hook that asked for a forced
+	// claim throws instead of a `HookConflictError`, without a
+	// conflicting run, as the Workflow SDK's: present when the World
+	// gave no reason for the refusal, as a World that does not support
+	// forcing does. A hook that did not ask to force ignores it.
+	ForceUnsupported *string `cbor:"forceUnsupported,omitempty"`
 }
 
 type JobHookClaimed struct {
@@ -14293,6 +14303,9 @@ func (v *HookConflictData) encodeCBOR(e *encoder) {
 
 func (v *HookConflictData) fieldCount() int {
 	n := 2
+	if v.ForceRefusedReason != nil {
+		n++
+	}
 	return n
 }
 
@@ -14301,6 +14314,10 @@ func (v *HookConflictData) encodeFields(e *encoder) {
 	e.text(v.Token)
 	e.text("conflictingRunId")
 	e.text(string(v.ConflictingRunID))
+	if v.ForceRefusedReason != nil {
+		e.text("forceRefusedReason")
+		e.text((*v.ForceRefusedReason))
+	}
 }
 
 func (v *HookConflictData) decodeCBOR(d *decoder) {
@@ -14316,6 +14333,14 @@ func (v *HookConflictData) decodeCBOR(d *decoder) {
 			v.Token = d.text()
 		case "conflictingRunId":
 			v.ConflictingRunID = RunID(d.text())
+		case "forceRefusedReason":
+			if d.null() {
+				v.ForceRefusedReason = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ForceRefusedReason = p0
+			}
 		default:
 			d.skip()
 		}
@@ -15754,6 +15779,9 @@ func (v *JobHookConflict) encodeCBOR(e *encoder) {
 
 func (v *JobHookConflict) fieldCount() int {
 	n := 3
+	if v.ForceUnsupported != nil {
+		n++
+	}
 	return n
 }
 
@@ -15764,6 +15792,10 @@ func (v *JobHookConflict) encodeFields(e *encoder) {
 	e.text(string(v.HookID))
 	e.text("conflictingRunId")
 	e.text(string(v.ConflictingRunID))
+	if v.ForceUnsupported != nil {
+		e.text("forceUnsupported")
+		e.text((*v.ForceUnsupported))
+	}
 }
 
 func (v *JobHookConflict) decodeCBOR(d *decoder) {
@@ -15781,6 +15813,14 @@ func (v *JobHookConflict) decodeCBOR(d *decoder) {
 			v.HookID = HookID(d.text())
 		case "conflictingRunId":
 			v.ConflictingRunID = RunID(d.text())
+		case "forceUnsupported":
+			if d.null() {
+				v.ForceUnsupported = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ForceUnsupported = p0
+			}
 		default:
 			d.skip()
 		}

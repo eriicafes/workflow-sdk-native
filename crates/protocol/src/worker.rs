@@ -754,6 +754,13 @@ pub enum Job {
         hook_id: HookId,
         /// The run that holds the token.
         conflicting_run_id: RunId,
+        /// The message of the `FatalError` a hook that asked for a forced
+        /// claim throws instead of a `HookConflictError`, without a
+        /// conflicting run, as the Workflow SDK's: present when the World
+        /// gave no reason for the refusal, as a World that does not support
+        /// forcing does. A hook that did not ask to force ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        force_unsupported: Option<String>,
     },
     /// A hook lost its token to another hook's forced claim; it receives no
     /// more payloads.

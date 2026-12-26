@@ -5137,6 +5137,13 @@
         "conflictingRunId": {
           "$ref": "#/$defs/RunId",
           "description": "The run that holds it."
+        },
+        "forceRefusedReason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the World refused a forced claim it supports, such as a holder\nthat predates involuntary disposal. Absent from a World's refusal of\na forced claim it does not support."
         }
       },
       "required": [
@@ -5805,6 +5812,13 @@
             "conflictingRunId": {
               "$ref": "#/$defs/RunId",
               "description": "The run that holds the token."
+            },
+            "forceUnsupported": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The message of the `FatalError` a hook that asked for a forced\nclaim throws instead of a `HookConflictError`, without a\nconflicting run, as the Workflow SDK's: present when the World\ngave no reason for the refusal, as a World that does not support\nforcing does. A hook that did not ask to force ignores it."
             }
           },
           "required": [

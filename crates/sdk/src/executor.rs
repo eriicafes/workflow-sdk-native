@@ -308,6 +308,9 @@ pub(crate) struct HeldSlot {
 pub(crate) struct HookState {
     pub(crate) created: bool,
     pub(crate) conflict: Option<RunId>,
+    /// The message a forced hook's conflict fails with when the World
+    /// does not support forcing.
+    pub(crate) force_unsupported: Option<String>,
     pub(crate) claimed: bool,
     pub(crate) payloads: VecDeque<EncodedValue>,
 }
@@ -590,9 +593,13 @@ impl Replay {
                 at,
                 hook_id,
                 conflicting_run_id,
+                force_unsupported,
             } => {
                 self.now.set(at);
-                self.hook(&hook_id, |hook| hook.conflict = Some(conflicting_run_id));
+                self.hook(&hook_id, |hook| {
+                    hook.conflict = Some(conflicting_run_id);
+                    hook.force_unsupported = force_unsupported;
+                });
                 Key::Hook(hook_id)
             }
             Job::HookClaimed { at, hook_id, .. } => {
