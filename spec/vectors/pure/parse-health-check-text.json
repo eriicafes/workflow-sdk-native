@@ -1,0 +1,18 @@
+{
+  "name": "an older deployment's plain text reads as healthy",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse",
+  "kind": "pure",
+  "call": {
+    "type": "parseHealthCheckResponse",
+    "chunks": [
+      "V29ya2Zsb3cgU0RLICJmbG93IiBlbmRwb2ludCBpcyBoZWFsdGh5"
+    ]
+  },
+  "reply": {
+    "type": "healthCheckResult",
+    "result": {
+      "healthy": true,
+      "format": "text"
+    }
+  }
+}

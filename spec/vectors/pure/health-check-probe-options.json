@@ -1,0 +1,29 @@
+{
+  "name": "a probe naming the run to create, the namespace and the deployment",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck",
+  "kind": "pure",
+  "call": {
+    "type": "healthCheck",
+    "correlationId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+    "probeRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+    "namespace": "eve",
+    "deploymentId": "dpl_1"
+  },
+  "reply": {
+    "type": "probe",
+    "queue": {
+      "queueName": "__eve_wkf_workflow_health_check",
+      "message": {
+        "__healthCheck": true,
+        "correlationId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+        "probeRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+      },
+      "opts": {
+        "specVersion": 1,
+        "deploymentId": "dpl_1"
+      }
+    },
+    "runId": "wrun_hc_wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+    "streamName": "__health_check__wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+  }
+}

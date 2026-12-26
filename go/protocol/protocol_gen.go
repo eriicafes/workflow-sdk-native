@@ -1714,6 +1714,16 @@ type Feed struct {
 	Answers []Answer `cbor:"answers"`
 }
 
+// HealthCheckFormat is the format a deployment answered a health check in.
+type HealthCheckFormat string
+
+const (
+	// JSON, which every deployment of spec version 3 or later answers in.
+	HealthCheckFormatJson HealthCheckFormat = "json"
+	// The plain text of a deployment that predates the JSON answer.
+	HealthCheckFormatText HealthCheckFormat = "text"
+)
+
 // HealthCheckPayload is a health check probe: the delivery answers it on the stream
 // HealthCheckPayload::stream_name of the run
 // HealthCheckPayload::stream_run_id.
@@ -1728,6 +1738,43 @@ type HealthCheckPayload struct {
 	// The Workflow SDK's earlier name of `probe_run_id`, which callers
 	// released before its rename send.
 	RunID *string `cbor:"runId,omitempty"`
+}
+
+// HealthCheckResult is what a health check reports of the deployment that answered it, the
+// Workflow SDK's `HealthCheckResult`.
+type HealthCheckResult struct {
+	// Reports whether the deployment is healthy.
+	Healthy bool `cbor:"healthy"`
+	// The capabilities of the deployment's World, read as the Workflow
+	// SDK's `parseWorldCapabilities` reads them: a capability it does not
+	// know is dropped, and a malformed or false one reads as unsupported.
+	Capabilities *Capabilities `cbor:"capabilities,omitempty"`
+	// The deployment's `CHILD_RUN_COMPLETION_VERSION`.
+	ChildRunCompletionVersion *uint32 `cbor:"childRunCompletionVersion,omitempty"`
+	// The version of dynamic workflow execution the deployment supports,
+	// when it executes dynamic workflows.
+	DynamicWorkflowVersion *uint32 `cbor:"dynamicWorkflowVersion,omitempty"`
+	// The base64 X25519 public key of the run the probe named, when the
+	// deployment encrypts.
+	EncryptionPublicKey *string `cbor:"encryptionPublicKey,omitempty"`
+	// Why the check failed, when it did.
+	Error *string `cbor:"error,omitempty"`
+	// The format the deployment answered in, whenever it answered.
+	Format *HealthCheckFormat `cbor:"format,omitempty"`
+	// The deployment's `HOOK_RESUME_INPUT_VERSION`.
+	HookResumeInputVersion *uint32 `cbor:"hookResumeInputVersion,omitempty"`
+	// How long the deployment took to answer, in milliseconds, when it
+	// answered.
+	LatencyMs *uint64 `cbor:"latencyMs,omitempty"`
+	// The deployment's Node.js version; none for a deployment not on
+	// Node.js.
+	NodeVersion *string `cbor:"nodeVersion,omitempty"`
+	// The deployment's spec version. A JSON number that is not a whole
+	// number a `u32` holds reads as none.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+	// The deployment's `@workflow/core` version, which callers detect a
+	// run's formats by.
+	WorkflowCoreVersion *string `cbor:"workflowCoreVersion,omitempty"`
 }
 
 // Hook is the view of a hook. A hook exists from its hook_created until its
@@ -1938,6 +1985,24 @@ type HooksListInput struct {
 	ResolveData ResolveData `cbor:"resolveData,omitempty"`
 	// Lists only this run's hooks.
 	RunID *RunID `cbor:"runId,omitempty"`
+}
+
+// HttpHeader is an HTTP header.
+type HttpHeader struct {
+	// The header's name.
+	Name string `cbor:"name"`
+	// Its value.
+	Value string `cbor:"value"`
+}
+
+// HttpResponse is an HTTP response.
+type HttpResponse struct {
+	// The status code.
+	Status uint32 `cbor:"status"`
+	// The headers, in order.
+	Headers []HttpHeader `cbor:"headers"`
+	// The body; empty for none.
+	Body string `cbor:"body,omitempty"`
 }
 
 // InlinePolicy is whether an orchestrator may run a step's attempts itself.
@@ -2589,6 +2654,19 @@ type PureCall struct {
 	Wrap *PureCallWrap `cbor:"-"`
 	// The value a payload holds, answered with PureReply::Value.
 	Open *PureCallOpen `cbor:"-"`
+	// The answer of an app's flow route to a request, as the Workflow
+	// SDK's `withHealthCheck` answers, answered with
+	// PureReply::Response: a request whose query has a `__health`
+	// parameter is a health check, which the route answers without
+	// handling it.
+	WithHealthCheck *PureCallWithHealthCheck `cbor:"-"`
+	// The probe the Workflow SDK's `healthCheck` sends through a World's
+	// queue, answered with PureReply::Probe.
+	HealthCheck *PureCallHealthCheck `cbor:"-"`
+	// What a health check's answer reports, read from its stream's chunks
+	// as the Workflow SDK's `parseHealthCheckResponse` reads them,
+	// answered with PureReply::HealthCheckResult.
+	ParseHealthCheckResponse *PureCallParseHealthCheckResponse `cbor:"-"`
 }
 
 type PureCallRoute struct {
@@ -2664,6 +2742,42 @@ type PureCallOpen struct {
 	RunKey Payload `cbor:"runKey,omitempty"`
 }
 
+type PureCallWithHealthCheck struct {
+	// The request's method.
+	Method string `cbor:"method"`
+	// The request's target: its path and query.
+	URL string `cbor:"url"`
+	// The Node.js version of the host; empty for a host not on
+	// Node.js, whose answer leaves it out.
+	NodeVersion string `cbor:"nodeVersion,omitempty"`
+	// The spec version the World declares; the Workflow SDK's
+	// `SPEC_VERSION_CURRENT` when unset, as for a World that declares
+	// none.
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
+}
+
+type PureCallHealthCheck struct {
+	// Names the probe; the stream it is answered on is derived from
+	// it.
+	CorrelationID string `cbor:"correlationId"`
+	// The deployment the probe is addressed to; empty for the World's
+	// own.
+	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// The queue namespace of the probed deployment, which the host
+	// resolves as the Workflow SDK does: the option, else
+	// `WORKFLOW_QUEUE_NAMESPACE`. None for no namespace.
+	Namespace *string `cbor:"namespace,omitempty"`
+	// The run the prober is about to create, sent as `probeRunId`,
+	// whose public key the answer carries: `healthCheck`'s `runId`
+	// option.
+	ProbeRunID *string `cbor:"probeRunId,omitempty"`
+}
+
+type PureCallParseHealthCheckResponse struct {
+	// The chunks of the answer's stream, in order.
+	Chunks []Payload `cbor:"chunks"`
+}
+
 // PureReply is the answer to a PureCall.
 type PureReply struct {
 	// How a queue routes a message.
@@ -2677,6 +2791,13 @@ type PureReply struct {
 	// The values of whole frames, in order, and the bytes after them,
 	// which start a frame a later chunk ends.
 	Frames *PureReplyFrames `cbor:"-"`
+	// An HTTP response, or none for a request the call does not answer.
+	Response *PureReplyResponse `cbor:"-"`
+	// A health check's probe: the message to queue, and the stream the
+	// answer is read from.
+	Probe *PureReplyProbe `cbor:"-"`
+	// A health check's result, or none when the chunks hold no answer.
+	HealthCheckResult *PureReplyHealthCheckResult `cbor:"-"`
 }
 
 type PureReplyRoute struct {
@@ -2724,6 +2845,27 @@ type PureReplyFrames struct {
 	Values []EncodedValue `cbor:"values"`
 	// The bytes after the last whole frame.
 	Rest Payload `cbor:"rest"`
+}
+
+type PureReplyResponse struct {
+	// The response.
+	Response *HttpResponse `cbor:"response,omitempty"`
+}
+
+type PureReplyProbe struct {
+	// The message, on the `health_check` queue of the probed
+	// namespace, sent with the legacy spec version so a deployment of
+	// any version reads it.
+	Queue QueueInput `cbor:"queue"`
+	// The run the answer's stream belongs to.
+	RunID RunID `cbor:"runId"`
+	// The answer's stream.
+	StreamName string `cbor:"streamName"`
+}
+
+type PureReplyHealthCheckResult struct {
+	// The result, without its latency or error.
+	Result *HealthCheckResult `cbor:"result,omitempty"`
 }
 
 // QueueBatchInput is `queue.queueBatch`'s input: messages for one queue.
@@ -4659,6 +4801,7 @@ var FieldKinds = map[string]map[string]string{
 	"EventsListInput":                              {"pagination": "object:Pagination"},
 	"EventsPage":                                   {"data": "array:object:Event", "snapshot": "object:EventLogSnapshot"},
 	"Feed":                                         {"now": "time"},
+	"HealthCheckResult":                            {"capabilities": "object:Capabilities"},
 	"Hook":                                         {"claimedFrom": "object:HookForceClaim", "createdAt": "time", "metadata": "bytes", "resumeCapabilities": "object:HookResumeCapabilities", "resumeContext": "object:HookResumeContext", "tokenRetentionUntil": "time"},
 	"HookCreatedData":                              {"forceClaimedFrom": "object:HookForceClaim", "metadata": "bytes", "tokenRetentionUntil": "time"},
 	"HookDisposal":                                 {"forceClaimedBy": "object:HookForceClaim"},
@@ -4667,6 +4810,7 @@ var FieldKinds = map[string]map[string]string{
 	"HookReceivedData":                             {"payload": "bytes"},
 	"HookResumeInput":                              {"payload": "bytes"},
 	"HooksListInput":                               {"pagination": "object:Pagination"},
+	"HttpResponse":                                 {"headers": "array:object:HttpHeader"},
 	"JobAborted":                                   {"at": "time", "reason": "bytes"},
 	"JobCancel":                                    {"at": "time"},
 	"JobChildRunCompleted":                         {"at": "time", "output": "bytes"},
@@ -4696,12 +4840,16 @@ var FieldKinds = map[string]map[string]string{
 	"ProtectionSealed":                             {"publicKey": "bytes"},
 	"PureCallDeriveRunKey":                         {"key": "bytes"},
 	"PureCallOpen":                                 {"payload": "bytes", "runKey": "bytes"},
+	"PureCallParseHealthCheckResponse":             {"chunks": "array:bytes"},
 	"PureCallPublicKey":                            {"runKey": "bytes"},
 	"PureCallReadFrames":                           {"bytes": "bytes", "runKey": "bytes"},
 	"PureCallWrap":                                 {"entropy": "bytes", "reader": "object:PayloadReader", "value": "bytes"},
 	"PureCallWriteFrame":                           {"entropy": "bytes", "value": "bytes"},
 	"PureReplyBytes":                               {"bytes": "bytes"},
 	"PureReplyFrames":                              {"rest": "bytes", "values": "array:bytes"},
+	"PureReplyHealthCheckResult":                   {"result": "object:HealthCheckResult"},
+	"PureReplyProbe":                               {"queue": "object:QueueInput"},
+	"PureReplyResponse":                            {"response": "object:HttpResponse"},
 	"PureReplyValue":                               {"value": "bytes"},
 	"QueueBatchInput":                              {"items": "array:object:QueueBatchItem"},
 	"QueueBatchItem":                               {"opts": "object:QueueOptions"},
@@ -13619,6 +13767,211 @@ func (v *HealthCheckPayload) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *HealthCheckResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HealthCheckResult) fieldCount() int {
+	n := 1
+	if v.Error != nil {
+		n++
+	}
+	if v.LatencyMs != nil {
+		n++
+	}
+	if v.SpecVersion != nil {
+		n++
+	}
+	if v.WorkflowCoreVersion != nil {
+		n++
+	}
+	if v.NodeVersion != nil {
+		n++
+	}
+	if v.EncryptionPublicKey != nil {
+		n++
+	}
+	if v.HookResumeInputVersion != nil {
+		n++
+	}
+	if v.ChildRunCompletionVersion != nil {
+		n++
+	}
+	if v.Format != nil {
+		n++
+	}
+	if v.DynamicWorkflowVersion != nil {
+		n++
+	}
+	if v.Capabilities != nil {
+		n++
+	}
+	return n
+}
+
+func (v *HealthCheckResult) encodeFields(e *encoder) {
+	e.text("healthy")
+	e.bool(bool(v.Healthy))
+	if v.Error != nil {
+		e.text("error")
+		e.text((*v.Error))
+	}
+	if v.LatencyMs != nil {
+		e.text("latencyMs")
+		e.uint(uint64((*v.LatencyMs)))
+	}
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+	if v.WorkflowCoreVersion != nil {
+		e.text("workflowCoreVersion")
+		e.text((*v.WorkflowCoreVersion))
+	}
+	if v.NodeVersion != nil {
+		e.text("nodeVersion")
+		e.text((*v.NodeVersion))
+	}
+	if v.EncryptionPublicKey != nil {
+		e.text("encryptionPublicKey")
+		e.text((*v.EncryptionPublicKey))
+	}
+	if v.HookResumeInputVersion != nil {
+		e.text("hookResumeInputVersion")
+		e.uint(uint64((*v.HookResumeInputVersion)))
+	}
+	if v.ChildRunCompletionVersion != nil {
+		e.text("childRunCompletionVersion")
+		e.uint(uint64((*v.ChildRunCompletionVersion)))
+	}
+	if v.Format != nil {
+		e.text("format")
+		e.text(string((*v.Format)))
+	}
+	if v.DynamicWorkflowVersion != nil {
+		e.text("dynamicWorkflowVersion")
+		e.uint(uint64((*v.DynamicWorkflowVersion)))
+	}
+	if v.Capabilities != nil {
+		e.text("capabilities")
+		if v.Capabilities == nil {
+			e.null()
+		} else {
+			v.Capabilities.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *HealthCheckResult) decodeCBOR(d *decoder) {
+	*v = HealthCheckResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "healthy":
+			v.Healthy = d.boolean()
+		case "error":
+			if d.null() {
+				v.Error = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Error = p0
+			}
+		case "latencyMs":
+			if d.null() {
+				v.LatencyMs = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.LatencyMs = p0
+			}
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		case "workflowCoreVersion":
+			if d.null() {
+				v.WorkflowCoreVersion = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowCoreVersion = p0
+			}
+		case "nodeVersion":
+			if d.null() {
+				v.NodeVersion = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.NodeVersion = p0
+			}
+		case "encryptionPublicKey":
+			if d.null() {
+				v.EncryptionPublicKey = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.EncryptionPublicKey = p0
+			}
+		case "hookResumeInputVersion":
+			if d.null() {
+				v.HookResumeInputVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.HookResumeInputVersion = p0
+			}
+		case "childRunCompletionVersion":
+			if d.null() {
+				v.ChildRunCompletionVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.ChildRunCompletionVersion = p0
+			}
+		case "format":
+			if d.null() {
+				v.Format = nil
+			} else {
+				p0 := new(HealthCheckFormat)
+				(*p0) = HealthCheckFormat(d.text())
+				v.Format = p0
+			}
+		case "dynamicWorkflowVersion":
+			if d.null() {
+				v.DynamicWorkflowVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.DynamicWorkflowVersion = p0
+			}
+		case "capabilities":
+			if d.null() {
+				v.Capabilities = nil
+			} else {
+				p0 := new(Capabilities)
+				p0.decodeCBOR(d)
+				v.Capabilities = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HealthCheckResult", key)
+			return
+		}
+	}
+}
+
 func (v *Hook) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -14702,6 +15055,107 @@ func (v *HooksListInput) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("HooksListInput", key)
+			return
+		}
+	}
+}
+
+func (v *HttpHeader) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HttpHeader) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *HttpHeader) encodeFields(e *encoder) {
+	e.text("name")
+	e.text(v.Name)
+	e.text("value")
+	e.text(v.Value)
+}
+
+func (v *HttpHeader) decodeCBOR(d *decoder) {
+	*v = HttpHeader{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "name":
+			v.Name = d.text()
+		case "value":
+			v.Value = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HttpHeader", key)
+			return
+		}
+	}
+}
+
+func (v *HttpResponse) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *HttpResponse) fieldCount() int {
+	n := 2
+	if v.Body != "" {
+		n++
+	}
+	return n
+}
+
+func (v *HttpResponse) encodeFields(e *encoder) {
+	e.text("status")
+	e.uint(uint64(v.Status))
+	e.text("headers")
+	e.arrayHeader(len(v.Headers))
+	for i0 := range v.Headers {
+		v.Headers[i0].encodeCBOR(e)
+	}
+	if v.Body != "" {
+		e.text("body")
+		e.text(v.Body)
+	}
+}
+
+func (v *HttpResponse) decodeCBOR(d *decoder) {
+	*v = HttpResponse{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "status":
+			v.Status = uint32(d.uint32())
+		case "headers":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]HttpHeader, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, HttpHeader{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Headers = list0
+			} else {
+				v.Headers = nil
+			}
+		case "body":
+			v.Body = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("HttpResponse", key)
 			return
 		}
 	}
@@ -17576,6 +18030,21 @@ func (u *PureCall) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("open")
 		u.Open.encodeFields(e)
+	case u.WithHealthCheck != nil:
+		e.mapHeader(1 + u.WithHealthCheck.fieldCount())
+		e.text("type")
+		e.text("withHealthCheck")
+		u.WithHealthCheck.encodeFields(e)
+	case u.HealthCheck != nil:
+		e.mapHeader(1 + u.HealthCheck.fieldCount())
+		e.text("type")
+		e.text("healthCheck")
+		u.HealthCheck.encodeFields(e)
+	case u.ParseHealthCheckResponse != nil:
+		e.mapHeader(1 + u.ParseHealthCheckResponse.fieldCount())
+		e.text("type")
+		e.text("parseHealthCheckResponse")
+		u.ParseHealthCheckResponse.encodeFields(e)
 	default:
 		e.fail(errNoVariant("PureCall"))
 	}
@@ -17608,6 +18077,15 @@ func (u *PureCall) decodeCBOR(d *decoder) {
 	case "open":
 		u.Open = new(PureCallOpen)
 		u.Open.decodeCBOR(d)
+	case "withHealthCheck":
+		u.WithHealthCheck = new(PureCallWithHealthCheck)
+		u.WithHealthCheck.decodeCBOR(d)
+	case "healthCheck":
+		u.HealthCheck = new(PureCallHealthCheck)
+		u.HealthCheck.decodeCBOR(d)
+	case "parseHealthCheckResponse":
+		u.ParseHealthCheckResponse = new(PureCallParseHealthCheckResponse)
+		u.ParseHealthCheckResponse.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("PureCall", tag))
@@ -18051,6 +18529,194 @@ func (v *PureCallOpen) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *PureCallWithHealthCheck) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallWithHealthCheck) fieldCount() int {
+	n := 2
+	if v.SpecVersion != nil {
+		n++
+	}
+	if v.NodeVersion != "" {
+		n++
+	}
+	return n
+}
+
+func (v *PureCallWithHealthCheck) encodeFields(e *encoder) {
+	e.text("method")
+	e.text(v.Method)
+	e.text("url")
+	e.text(v.URL)
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
+	}
+	if v.NodeVersion != "" {
+		e.text("nodeVersion")
+		e.text(v.NodeVersion)
+	}
+}
+
+func (v *PureCallWithHealthCheck) decodeCBOR(d *decoder) {
+	*v = PureCallWithHealthCheck{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "method":
+			v.Method = d.text()
+		case "url":
+			v.URL = d.text()
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
+			}
+		case "nodeVersion":
+			v.NodeVersion = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallWithHealthCheck", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallHealthCheck) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallHealthCheck) fieldCount() int {
+	n := 1
+	if v.ProbeRunID != nil {
+		n++
+	}
+	if v.Namespace != nil {
+		n++
+	}
+	if v.DeploymentID != "" {
+		n++
+	}
+	return n
+}
+
+func (v *PureCallHealthCheck) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	if v.ProbeRunID != nil {
+		e.text("probeRunId")
+		e.text((*v.ProbeRunID))
+	}
+	if v.Namespace != nil {
+		e.text("namespace")
+		e.text((*v.Namespace))
+	}
+	if v.DeploymentID != "" {
+		e.text("deploymentId")
+		e.text(v.DeploymentID)
+	}
+}
+
+func (v *PureCallHealthCheck) decodeCBOR(d *decoder) {
+	*v = PureCallHealthCheck{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "probeRunId":
+			if d.null() {
+				v.ProbeRunID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ProbeRunID = p0
+			}
+		case "namespace":
+			if d.null() {
+				v.Namespace = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Namespace = p0
+			}
+		case "deploymentId":
+			v.DeploymentID = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallHealthCheck", key)
+			return
+		}
+	}
+}
+
+func (v *PureCallParseHealthCheckResponse) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureCallParseHealthCheckResponse) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *PureCallParseHealthCheckResponse) encodeFields(e *encoder) {
+	e.text("chunks")
+	e.arrayHeader(len(v.Chunks))
+	for i0 := range v.Chunks {
+		e.bytes(v.Chunks[i0])
+	}
+}
+
+func (v *PureCallParseHealthCheckResponse) decodeCBOR(d *decoder) {
+	*v = PureCallParseHealthCheckResponse{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "chunks":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Payload, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 Payload
+					value0 = d.bytes()
+					list0 = append(list0, value0)
+				}
+				v.Chunks = list0
+			} else {
+				v.Chunks = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureCallParseHealthCheckResponse", key)
+			return
+		}
+	}
+}
+
 func (u *PureReply) encodeCBOR(e *encoder) {
 	switch {
 	case u.Route != nil:
@@ -18078,6 +18744,21 @@ func (u *PureReply) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("frames")
 		u.Frames.encodeFields(e)
+	case u.Response != nil:
+		e.mapHeader(1 + u.Response.fieldCount())
+		e.text("type")
+		e.text("response")
+		u.Response.encodeFields(e)
+	case u.Probe != nil:
+		e.mapHeader(1 + u.Probe.fieldCount())
+		e.text("type")
+		e.text("probe")
+		u.Probe.encodeFields(e)
+	case u.HealthCheckResult != nil:
+		e.mapHeader(1 + u.HealthCheckResult.fieldCount())
+		e.text("type")
+		e.text("healthCheckResult")
+		u.HealthCheckResult.encodeFields(e)
 	default:
 		e.fail(errNoVariant("PureReply"))
 	}
@@ -18101,6 +18782,15 @@ func (u *PureReply) decodeCBOR(d *decoder) {
 	case "frames":
 		u.Frames = new(PureReplyFrames)
 		u.Frames.decodeCBOR(d)
+	case "response":
+		u.Response = new(PureReplyResponse)
+		u.Response.decodeCBOR(d)
+	case "probe":
+		u.Probe = new(PureReplyProbe)
+		u.Probe.decodeCBOR(d)
+	case "healthCheckResult":
+		u.HealthCheckResult = new(PureReplyHealthCheckResult)
+		u.HealthCheckResult.decodeCBOR(d)
 	default:
 		if d.err == nil {
 			d.fail(errUnknownVariant("PureReply", tag))
@@ -18345,6 +19035,152 @@ func (v *PureReplyFrames) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("PureReplyFrames", key)
+			return
+		}
+	}
+}
+
+func (v *PureReplyResponse) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyResponse) fieldCount() int {
+	n := 0
+	if v.Response != nil {
+		n++
+	}
+	return n
+}
+
+func (v *PureReplyResponse) encodeFields(e *encoder) {
+	if v.Response != nil {
+		e.text("response")
+		if v.Response == nil {
+			e.null()
+		} else {
+			v.Response.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *PureReplyResponse) decodeCBOR(d *decoder) {
+	*v = PureReplyResponse{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "response":
+			if d.null() {
+				v.Response = nil
+			} else {
+				p0 := new(HttpResponse)
+				p0.decodeCBOR(d)
+				v.Response = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyResponse", key)
+			return
+		}
+	}
+}
+
+func (v *PureReplyProbe) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyProbe) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *PureReplyProbe) encodeFields(e *encoder) {
+	e.text("queue")
+	v.Queue.encodeCBOR(e)
+	e.text("runId")
+	e.text(string(v.RunID))
+	e.text("streamName")
+	e.text(v.StreamName)
+}
+
+func (v *PureReplyProbe) decodeCBOR(d *decoder) {
+	*v = PureReplyProbe{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "queue":
+			v.Queue.decodeCBOR(d)
+		case "runId":
+			v.RunID = RunID(d.text())
+		case "streamName":
+			v.StreamName = d.text()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyProbe", key)
+			return
+		}
+	}
+}
+
+func (v *PureReplyHealthCheckResult) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *PureReplyHealthCheckResult) fieldCount() int {
+	n := 0
+	if v.Result != nil {
+		n++
+	}
+	return n
+}
+
+func (v *PureReplyHealthCheckResult) encodeFields(e *encoder) {
+	if v.Result != nil {
+		e.text("result")
+		if v.Result == nil {
+			e.null()
+		} else {
+			v.Result.encodeCBOR(e)
+		}
+	}
+}
+
+func (v *PureReplyHealthCheckResult) decodeCBOR(d *decoder) {
+	*v = PureReplyHealthCheckResult{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "result":
+			if d.null() {
+				v.Result = nil
+			} else {
+				p0 := new(HealthCheckResult)
+				p0.decodeCBOR(d)
+				v.Result = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("PureReplyHealthCheckResult", key)
 			return
 		}
 	}
@@ -29236,9 +30072,19 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case HealthCheckFormat:
+		e.text(string(v))
 	case HealthCheckPayload:
 		v.encodeCBOR(e)
 	case *HealthCheckPayload:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HealthCheckResult:
+		v.encodeCBOR(e)
+	case *HealthCheckResult:
 		if v == nil {
 			e.null()
 		} else {
@@ -29369,6 +30215,22 @@ func encodeGenerated(e *encoder, value any) bool {
 	case HooksListInput:
 		v.encodeCBOR(e)
 	case *HooksListInput:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HttpHeader:
+		v.encodeCBOR(e)
+	case *HttpHeader:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case HttpResponse:
+		v.encodeCBOR(e)
+	case *HttpResponse:
 		if v == nil {
 			e.null()
 		} else {
@@ -29754,9 +30616,25 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case PureCallHealthCheck:
+		v.encodeCBOR(e)
+	case *PureCallHealthCheck:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case PureCallOpen:
 		v.encodeCBOR(e)
 	case *PureCallOpen:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallParseHealthCheckResponse:
+		v.encodeCBOR(e)
+	case *PureCallParseHealthCheckResponse:
 		if v == nil {
 			e.null()
 		} else {
@@ -29789,6 +30667,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case PureCallStreamName:
 		v.encodeCBOR(e)
 	case *PureCallStreamName:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureCallWithHealthCheck:
+		v.encodeCBOR(e)
+	case *PureCallWithHealthCheck:
 		if v == nil {
 			e.null()
 		} else {
@@ -29834,9 +30720,33 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case PureReplyHealthCheckResult:
+		v.encodeCBOR(e)
+	case *PureReplyHealthCheckResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case PureReplyName:
 		v.encodeCBOR(e)
 	case *PureReplyName:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReplyProbe:
+		v.encodeCBOR(e)
+	case *PureReplyProbe:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case PureReplyResponse:
+		v.encodeCBOR(e)
+	case *PureReplyResponse:
 		if v == nil {
 			e.null()
 		} else {
@@ -31510,7 +32420,11 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Feed:
 		v.decodeCBOR(d)
+	case *HealthCheckFormat:
+		*v = HealthCheckFormat(d.text())
 	case *HealthCheckPayload:
+		v.decodeCBOR(d)
+	case *HealthCheckResult:
 		v.decodeCBOR(d)
 	case *Hook:
 		v.decodeCBOR(d)
@@ -31545,6 +32459,10 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *HooksGetInput:
 		v.decodeCBOR(d)
 	case *HooksListInput:
+		v.decodeCBOR(d)
+	case *HttpHeader:
+		v.decodeCBOR(d)
+	case *HttpResponse:
 		v.decodeCBOR(d)
 	case *InlinePolicy:
 		*v = InlinePolicy(d.text())
@@ -31650,7 +32568,11 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *PureCallDeriveRunKey:
 		v.decodeCBOR(d)
+	case *PureCallHealthCheck:
+		v.decodeCBOR(d)
 	case *PureCallOpen:
+		v.decodeCBOR(d)
+	case *PureCallParseHealthCheckResponse:
 		v.decodeCBOR(d)
 	case *PureCallPublicKey:
 		v.decodeCBOR(d)
@@ -31659,6 +32581,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *PureCallRoute:
 		v.decodeCBOR(d)
 	case *PureCallStreamName:
+		v.decodeCBOR(d)
+	case *PureCallWithHealthCheck:
 		v.decodeCBOR(d)
 	case *PureCallWrap:
 		v.decodeCBOR(d)
@@ -31670,7 +32594,13 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *PureReplyFrames:
 		v.decodeCBOR(d)
+	case *PureReplyHealthCheckResult:
+		v.decodeCBOR(d)
 	case *PureReplyName:
+		v.decodeCBOR(d)
+	case *PureReplyProbe:
+		v.decodeCBOR(d)
+	case *PureReplyResponse:
 		v.decodeCBOR(d)
 	case *PureReplyRoute:
 		v.decodeCBOR(d)
@@ -33647,6 +34577,18 @@ func (v *HealthCheckPayload) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HealthCheckResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HealthCheckResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v Hook) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -33835,6 +34777,30 @@ func (v HooksListInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *HooksListInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HttpHeader) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HttpHeader) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v HttpResponse) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *HttpResponse) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -34475,6 +35441,42 @@ func (v *PureCallOpen) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallWithHealthCheck) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallWithHealthCheck) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallHealthCheck) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallHealthCheck) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureCallParseHealthCheckResponse) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureCallParseHealthCheckResponse) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v PureReply) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -34543,6 +35545,42 @@ func (v PureReplyFrames) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *PureReplyFrames) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyResponse) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyResponse) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyProbe) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyProbe) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v PureReplyHealthCheckResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *PureReplyHealthCheckResult) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

@@ -1367,6 +1367,23 @@ formats by. A host on another runtime leaves `nodeVersion` empty, and the
 answer leaves it out, as the SDK leaves it out where it cannot read one, so
 callers write that deployment gzip rather than zstd.
 
+The rest of a health check is the host's, through pure functions (see
+Pure functions). An app's flow route answers a request whose query has a
+`__health` parameter itself, as the SDK's `withHealthCheck` does
+(`withHealthCheck`): 204 with the CORS headers to an `OPTIONS` preflight,
+and otherwise 200 with `Content-Type: application/json`, the CORS headers
+and `{healthy: true, endpoint, specVersion, workflowCoreVersion,
+nodeVersion}`, `endpoint` the request's path and `specVersion` the
+World's. A prober, as the SDK's `healthCheck` does, takes a correlation ID
+(a run ID from a World that mints its own, else a ULID), queues the probe
+the core makes (`healthCheck`) with the World's queue, and reads the
+answer's stream until its timeout (30 s by default): each read waits at
+most 500 ms, and a read that times out, fails or holds no answer is made
+again after 100 ms. The core reads what the chunks report
+(`parseHealthCheckResponse`), to which the prober adds its latency, and a
+prober that runs out of time reports `healthy: false` and the error
+`Health check timed out after <timeout>ms`.
+
 ## Delivery outcomes
 
 - `Ack`: done.
@@ -1431,6 +1448,9 @@ with a `PureCall`) rather than keep a copy of:
 | `writeFrame{value, protection, entropy}`, `readFrames{bytes, runKey?}` | An object stream's frames: a big-endian `u32` length and the value's payload, never compressed; reading returns the whole frames' values and the bytes after them. |
 | `deriveRunKey{key, scope, runId}` | A run's key: HKDF-SHA256 of the key, 32 zero bytes as salt, `<scope>|<runId>` as info (Vercel's project ID, or `workflow-postgres`). |
 | `publicKey{runKey}` | The run's X25519 public key, which payloads written from outside the run are sealed to. |
+| `withHealthCheck{method, url, specVersion?, nodeVersion?}` | The flow route's answer to a request, as `withHealthCheck` answers, or none for a request whose query (`url` is its path and query) has no `__health` parameter: its status, its headers in the SDK's order and its body (see Health checks). |
+| `healthCheck{correlationId, probeRunId?, namespace?, deploymentId?}` | The probe `healthCheck` sends: the message `{__healthCheck, correlationId, probeRunId?}` on the `health_check` queue of the namespace's prefix, with spec version 1 (`SPEC_VERSION_LEGACY`) and the deployment in its options, and the run `wrun_hc_<correlationId>` and stream `__health_check__<correlationId>` its answer is read from. |
+| `parseHealthCheckResponse{chunks}` | What the answer's chunks report, as `parseHealthCheckResponse` reads them: a JSON object with a boolean `healthy` and its fields of the right types (capabilities as `parseWorldCapabilities` reads them), `{healthy: true, format: text}` for text that is not JSON, or none. |
 | `wrap{value, specVersion?, codec, protection, entropy, reader?}`, `open{payload, runKey?}` | The payload envelope: compressed with the host's `codec` (`zstd`, or `gzip` or `none` as `WORKFLOW_COMPRESSION_CODEC` and `WORKFLOW_DISABLE_COMPRESSION` choose) from spec version 5, at 1 KiB and a 5% saving; encrypted with the run's key or sealed to its public key. A payload written into another run names its `reader`, the `workflowCoreVersion` and `nodeVersion` that run records, and uses only the formats it reads, as the SDK's `getRunCapabilities` detects them: no compression without a release it knows, gzip without a Node.js that has zstd, and no run-key encryption before the release that reads it. |
 
 `spec/vectors/pure` holds a call and its reply for each, which every host's

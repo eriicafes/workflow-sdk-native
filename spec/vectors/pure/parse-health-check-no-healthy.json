@@ -1,0 +1,14 @@
+{
+  "name": "JSON without a boolean healthy holds no answer",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse",
+  "kind": "pure",
+  "call": {
+    "type": "parseHealthCheckResponse",
+    "chunks": [
+      "eyJoZWFsdGh5IjoieWVzIn0="
+    ]
+  },
+  "reply": {
+    "type": "healthCheckResult"
+  }
+}

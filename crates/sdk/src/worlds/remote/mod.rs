@@ -39,9 +39,13 @@ pub type Authorize =
 /// server pushes through `executor`, and answers as the Workflow SDK's
 /// queue handler does. When the World has a token, only requests that
 /// carry it are served, unless [`QueueHandler::authorize`] decides instead.
+/// A request with a `__health` query parameter is answered as the Workflow
+/// SDK's `withHealthCheck` answers, with the server World's spec version,
+/// whoever sends it.
 pub fn queue(world: RemoteWorld, executor: impl Executor) -> QueueHandler {
     QueueHandler {
         token: world.token().map(str::to_owned),
+        spec_version: world.spec_version(),
         authorize: None,
         executor: BoundExecutor::new(executor, Runtime::new(world)),
     }
@@ -51,6 +55,7 @@ pub fn queue(world: RemoteWorld, executor: impl Executor) -> QueueHandler {
 #[derive(Clone)]
 pub struct QueueHandler {
     token: Option<String>,
+    spec_version: u32,
     authorize: Option<Authorize>,
     executor: BoundExecutor,
 }
@@ -69,6 +74,9 @@ impl QueueHandler {
 
     /// Handles a request to the flow route.
     pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
+        if let Some(response) = crate::health::answer(&request, self.spec_version) {
+            return response;
+        }
         if request.method() != http::Method::POST {
             return refuse(405, "method not allowed");
         }

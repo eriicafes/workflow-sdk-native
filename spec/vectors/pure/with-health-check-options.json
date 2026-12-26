@@ -1,0 +1,31 @@
+{
+  "name": "a preflight is answered with 204 and the CORS headers",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > withHealthCheck",
+  "kind": "pure",
+  "call": {
+    "type": "withHealthCheck",
+    "method": "OPTIONS",
+    "url": "/.well-known/workflow/v1/flow?__health",
+    "specVersion": 9
+  },
+  "reply": {
+    "type": "response",
+    "response": {
+      "status": 204,
+      "headers": [
+        {
+          "name": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "name": "Access-Control-Allow-Methods",
+          "value": "POST, OPTIONS, GET, HEAD"
+        },
+        {
+          "name": "Access-Control-Allow-Headers",
+          "value": "Content-Type"
+        }
+      ]
+    }
+  }
+}

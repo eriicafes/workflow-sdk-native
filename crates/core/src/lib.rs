@@ -25,6 +25,7 @@ pub mod envelope;
 pub mod error;
 mod feed;
 pub mod formats;
+pub mod health;
 mod lock_tick;
 pub mod orchestrator;
 pub mod pure;

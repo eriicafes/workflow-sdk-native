@@ -1,0 +1,14 @@
+{
+  "name": "empty chunks hold no answer",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse",
+  "kind": "pure",
+  "call": {
+    "type": "parseHealthCheckResponse",
+    "chunks": [
+      ""
+    ]
+  },
+  "reply": {
+    "type": "healthCheckResult"
+  }
+}

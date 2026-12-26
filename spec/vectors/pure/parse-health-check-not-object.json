@@ -1,0 +1,14 @@
+{
+  "name": "JSON that is not an object holds no answer",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse",
+  "kind": "pure",
+  "call": {
+    "type": "parseHealthCheckResponse",
+    "chunks": [
+      "ImhlYWx0aHki"
+    ]
+  },
+  "reply": {
+    "type": "healthCheckResult"
+  }
+}

@@ -4841,6 +4841,21 @@
       ],
       "description": "What the host feeds the session: the answers to its actions that are\nready."
     },
+    "HealthCheckFormat": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "json",
+          "description": "JSON, which every deployment of spec version 3 or later answers in."
+        },
+        {
+          "type": "string",
+          "const": "text",
+          "description": "The plain text of a deployment that predates the JSON answer."
+        }
+      ],
+      "description": "The format a deployment answered a health check in."
+    },
     "HealthCheckPayload": {
       "type": "object",
       "properties": {
@@ -4872,6 +4887,114 @@
         "correlationId"
       ],
       "description": "A health check probe: the delivery answers it on the stream\n[`HealthCheckPayload::stream_name`] of the run\n[`HealthCheckPayload::stream_run_id`]."
+    },
+    "HealthCheckResult": {
+      "type": "object",
+      "properties": {
+        "healthy": {
+          "type": "boolean",
+          "description": "Reports whether the deployment is healthy."
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the check failed, when it did."
+        },
+        "latencyMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long the deployment took to answer, in milliseconds, when it\nanswered."
+        },
+        "specVersion": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The deployment's spec version. A JSON number that is not a whole\nnumber a `u32` holds reads as none."
+        },
+        "workflowCoreVersion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The deployment's `@workflow/core` version, which callers detect a\nrun's formats by."
+        },
+        "nodeVersion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The deployment's Node.js version; none for a deployment not on\nNode.js."
+        },
+        "encryptionPublicKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The base64 X25519 public key of the run the probe named, when the\ndeployment encrypts."
+        },
+        "hookResumeInputVersion": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The deployment's `HOOK_RESUME_INPUT_VERSION`."
+        },
+        "childRunCompletionVersion": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The deployment's `CHILD_RUN_COMPLETION_VERSION`."
+        },
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HealthCheckFormat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The format the deployment answered in, whenever it answered."
+        },
+        "dynamicWorkflowVersion": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of dynamic workflow execution the deployment supports,\nwhen it executes dynamic workflows."
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The capabilities of the deployment's World, read as the Workflow\nSDK's `parseWorldCapabilities` reads them: a capability it does not\nknow is dropped, and a malformed or false one reads as unsupported."
+        }
+      },
+      "required": [
+        "healthy"
+      ],
+      "description": "What a health check reports of the deployment that answered it, the\nWorkflow SDK's `HealthCheckResult`."
     },
     "Hook": {
       "type": "object",
@@ -5404,6 +5527,51 @@
         }
       },
       "description": "The arguments of `hooks.list`."
+    },
+    "HttpHeader": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The header's name."
+        },
+        "value": {
+          "type": "string",
+          "description": "Its value."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "description": "An HTTP header."
+    },
+    "HttpResponse": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The status code."
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HttpHeader"
+          },
+          "description": "The headers, in order."
+        },
+        "body": {
+          "type": "string",
+          "description": "The body; empty for none."
+        }
+      },
+      "required": [
+        "status",
+        "headers"
+      ],
+      "description": "An HTTP response."
     },
     "InlinePolicy": {
       "oneOf": [
@@ -7600,6 +7768,99 @@
             "payload"
           ],
           "description": "The value a payload holds, answered with [`PureReply::Value`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "withHealthCheck"
+            },
+            "method": {
+              "type": "string",
+              "description": "The request's method."
+            },
+            "url": {
+              "type": "string",
+              "description": "The request's target: its path and query."
+            },
+            "specVersion": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "The spec version the World declares; the Workflow SDK's\n`SPEC_VERSION_CURRENT` when unset, as for a World that declares\nnone."
+            },
+            "nodeVersion": {
+              "type": "string",
+              "description": "The Node.js version of the host; empty for a host not on\nNode.js, whose answer leaves it out."
+            }
+          },
+          "required": [
+            "type",
+            "method",
+            "url"
+          ],
+          "description": "The answer of an app's flow route to a request, as the Workflow\nSDK's `withHealthCheck` answers, answered with\n[`PureReply::Response`]: a request whose query has a `__health`\nparameter is a health check, which the route answers without\nhandling it."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "healthCheck"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "Names the probe; the stream it is answered on is derived from\nit."
+            },
+            "probeRunId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The run the prober is about to create, sent as `probeRunId`,\nwhose public key the answer carries: `healthCheck`'s `runId`\noption."
+            },
+            "namespace": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The queue namespace of the probed deployment, which the host\nresolves as the Workflow SDK does: the option, else\n`WORKFLOW_QUEUE_NAMESPACE`. None for no namespace."
+            },
+            "deploymentId": {
+              "type": "string",
+              "description": "The deployment the probe is addressed to; empty for the World's\nown."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId"
+          ],
+          "description": "The probe the Workflow SDK's `healthCheck` sends through a World's\nqueue, answered with [`PureReply::Probe`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "parseHealthCheckResponse"
+            },
+            "chunks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Payload"
+              },
+              "description": "The chunks of the answer's stream, in order."
+            }
+          },
+          "required": [
+            "type",
+            "chunks"
+          ],
+          "description": "What a health check's answer reports, read from its stream's chunks\nas the Workflow SDK's `parseHealthCheckResponse` reads them,\nanswered with [`PureReply::HealthCheckResult`]."
         }
       ],
       "description": "A pure function of the core."
@@ -7726,6 +7987,82 @@
             "rest"
           ],
           "description": "The values of whole frames, in order, and the bytes after them,\nwhich start a frame a later chunk ends."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "response"
+            },
+            "response": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HttpResponse"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The response."
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "An HTTP response, or none for a request the call does not answer."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "probe"
+            },
+            "queue": {
+              "$ref": "#/$defs/QueueInput",
+              "description": "The message, on the `health_check` queue of the probed\nnamespace, sent with the legacy spec version so a deployment of\nany version reads it."
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run the answer's stream belongs to."
+            },
+            "streamName": {
+              "type": "string",
+              "description": "The answer's stream."
+            }
+          },
+          "required": [
+            "type",
+            "queue",
+            "runId",
+            "streamName"
+          ],
+          "description": "A health check's probe: the message to queue, and the stream the\nanswer is read from."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "healthCheckResult"
+            },
+            "result": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HealthCheckResult"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The result, without its latency or error."
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "A health check's result, or none when the chunks hold no answer."
         }
       ],
       "description": "The answer to a [`PureCall`]."

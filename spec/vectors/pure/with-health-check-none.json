@@ -1,0 +1,14 @@
+{
+  "name": "a request without the parameter is the route's",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > withHealthCheck",
+  "kind": "pure",
+  "call": {
+    "type": "withHealthCheck",
+    "method": "POST",
+    "url": "/.well-known/workflow/v1/flow?__healthy",
+    "specVersion": 9
+  },
+  "reply": {
+    "type": "response"
+  }
+}

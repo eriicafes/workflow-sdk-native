@@ -120,8 +120,13 @@ impl QueueHandler {
     /// SDK's queue handler does. The answer is the push's response.
     /// The response names the steps an orchestrator message ran, at most
     /// ten, in `x-vercel-internal-workflow-step-ids`, as world-vercel's
-    /// handler does.
+    /// handler does. A request with a `__health` query parameter is
+    /// answered as the Workflow SDK's `withHealthCheck` answers, with the
+    /// World's spec version.
     pub async fn handle(&self, request: http::Request<Bytes>) -> http::Response<Bytes> {
+        if let Some(response) = crate::health::answer(&request, self.world.spec_version()) {
+            return response;
+        }
         step_ids::collect(self.world.handle(&self.executor, request)).await
     }
 }

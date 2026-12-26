@@ -154,6 +154,7 @@ mod clock;
 mod define_hook;
 mod error;
 mod executor;
+mod health;
 mod lifecycle;
 mod limits;
 mod locks;
@@ -196,6 +197,7 @@ pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world
 pub use define_hook::{TypedHook, define_hook};
 pub use devalue::Frozen;
 pub use error::{Error, FatalError, RetryableError};
+pub use health::{HealthCheckFormat, HealthCheckOptions, HealthCheckResult, health_check};
 pub use lifecycle::{
     LifecycleRegistration, RunCompletedHookParams, RunFailedHookParams, WorkflowLifecycleHooks,
     register_lifecycle_hooks,

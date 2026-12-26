@@ -1,0 +1,36 @@
+{
+  "name": "a health check among other parameters, on a host not on Node.js",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > withHealthCheck",
+  "kind": "pure",
+  "call": {
+    "type": "withHealthCheck",
+    "method": "POST",
+    "url": "/.well-known/workflow/v1/flow?a=1&__health=1",
+    "specVersion": 9
+  },
+  "reply": {
+    "type": "response",
+    "response": {
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "name": "Access-Control-Allow-Methods",
+          "value": "POST, OPTIONS, GET, HEAD"
+        },
+        {
+          "name": "Access-Control-Allow-Headers",
+          "value": "Content-Type"
+        }
+      ],
+      "body": "{\"healthy\":true,\"endpoint\":\"/.well-known/workflow/v1/flow\",\"specVersion\":9,\"workflowCoreVersion\":\"5.13.0\"}"
+    }
+  }
+}

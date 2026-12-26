@@ -43,7 +43,8 @@ their first source.
   against the core's contexts. They pin state references.
 - **Pure vectors** (`vectors/pure/`): a call of one of the core's pure
   functions (`PureCall`) and its reply: a queue's routing, stream names and
-  frames, run keys and the envelope's compression choice. Rust
+  frames, run keys, the envelope's compression choice and health checks
+  (the flow route's answer, the probe and the reading of its answer). Rust
   (`crates/core/tests/pure_vectors.rs`), Go (`go/core`) and JavaScript
   (`js/tests`) call them through the core each host links, so the three
   give the same answers.

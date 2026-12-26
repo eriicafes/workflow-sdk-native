@@ -572,3 +572,35 @@ impl Executor for Idle {
         Box::pin(std::future::pending())
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn health_checks_are_answered_through_the_queue() {
+    let world = LocalWorld::open_temp(Registry::new());
+    let result = workflow::health_check(
+        &world,
+        workflow::HealthCheckOptions {
+            timeout: Some(Duration::from_secs(10)),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(result.healthy, "{result:?}");
+    assert_eq!(result.error, None);
+    assert_eq!(result.format, Some(workflow::HealthCheckFormat::Json));
+    assert_eq!(
+        result.spec_version,
+        Some(workflow::worlds::World::spec_version(&world))
+    );
+    assert!(result.latency_ms.is_some());
+
+    let refused = workflow::health_check(
+        &world,
+        workflow::HealthCheckOptions {
+            namespace: Some("Not-A-Namespace".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(!refused.healthy);
+    assert!(refused.error.unwrap().contains("invalid queue namespace"));
+}

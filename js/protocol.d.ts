@@ -2183,6 +2183,11 @@ export type Feed = {
 };
 
 /**
+ * The format a deployment answered a health check in.
+ */
+export type HealthCheckFormat = "json" | "text";
+
+/**
  * A health check probe: the delivery answers it on the stream
  * [`HealthCheckPayload::stream_name`] of the run
  * [`HealthCheckPayload::stream_run_id`].
@@ -2206,6 +2211,69 @@ export type HealthCheckPayload = {
    * released before its rename send.
    */
   runId?: string | null;
+};
+
+/**
+ * What a health check reports of the deployment that answered it, the
+ * Workflow SDK's `HealthCheckResult`.
+ */
+export type HealthCheckResult = {
+  /**
+   * Reports whether the deployment is healthy.
+   */
+  healthy: boolean;
+  /**
+   * Why the check failed, when it did.
+   */
+  error?: string | null;
+  /**
+   * How long the deployment took to answer, in milliseconds, when it
+   * answered.
+   */
+  latencyMs?: number | null;
+  /**
+   * The deployment's spec version. A JSON number that is not a whole
+   * number a `u32` holds reads as none.
+   */
+  specVersion?: number | null;
+  /**
+   * The deployment's `@workflow/core` version, which callers detect a
+   * run's formats by.
+   */
+  workflowCoreVersion?: string | null;
+  /**
+   * The deployment's Node.js version; none for a deployment not on
+   * Node.js.
+   */
+  nodeVersion?: string | null;
+  /**
+   * The base64 X25519 public key of the run the probe named, when the
+   * deployment encrypts.
+   */
+  encryptionPublicKey?: string | null;
+  /**
+   * The deployment's `HOOK_RESUME_INPUT_VERSION`.
+   */
+  hookResumeInputVersion?: number | null;
+  /**
+   * The deployment's `CHILD_RUN_COMPLETION_VERSION`.
+   */
+  childRunCompletionVersion?: number | null;
+  /**
+   * The format the deployment answered in, whenever it answered.
+   */
+  format?: HealthCheckFormat | null;
+  /**
+   * The version of dynamic workflow execution the deployment supports,
+   * when it executes dynamic workflows.
+   */
+  dynamicWorkflowVersion?: number | null;
+  /**
+   * The capabilities of the deployment's World, read as the Workflow
+   * SDK's `parseWorldCapabilities` reads them: a capability it does not
+   * know is dropped, and a malformed or false one reads as unsupported.
+   */
+  capabilities?: Capabilities | null;
 };
 
 /**
@@ -2578,6 +2646,38 @@ export type HooksListInput = {
    * Whether the hooks carry their metadata.
    */
   resolveData?: ResolveData;
+};
+
+/**
+ * An HTTP header.
+ */
+export type HttpHeader = {
+  /**
+   * The header's name.
+   */
+  name: string;
+  /**
+   * Its value.
+   */
+  value: string;
+};
+
+/**
+ * An HTTP response.
+ */
+export type HttpResponse = {
+  /**
+   * The status code.
+   */
+  status: number;
+  /**
+   * The headers, in order.
+   */
+  headers: HttpHeader[];
+  /**
+   * The body; empty for none.
+   */
+  body?: string;
 };
 
 /**
@@ -3623,6 +3723,57 @@ export type PureCall = {
    * The run's key, for an encrypted or sealed payload.
    */
   runKey?: Payload | null;
+} | {
+  type: "withHealthCheck";
+  /**
+   * The request's method.
+   */
+  method: string;
+  /**
+   * The request's target: its path and query.
+   */
+  url: string;
+  /**
+   * The spec version the World declares; the Workflow SDK's
+   * `SPEC_VERSION_CURRENT` when unset, as for a World that declares
+   * none.
+   */
+  specVersion?: number | null;
+  /**
+   * The Node.js version of the host; empty for a host not on
+   * Node.js, whose answer leaves it out.
+   */
+  nodeVersion?: string;
+} | {
+  type: "healthCheck";
+  /**
+   * Names the probe; the stream it is answered on is derived from
+   * it.
+   */
+  correlationId: string;
+  /**
+   * The run the prober is about to create, sent as `probeRunId`,
+   * whose public key the answer carries: `healthCheck`'s `runId`
+   * option.
+   */
+  probeRunId?: string | null;
+  /**
+   * The queue namespace of the probed deployment, which the host
+   * resolves as the Workflow SDK does: the option, else
+   * `WORKFLOW_QUEUE_NAMESPACE`. None for no namespace.
+   */
+  namespace?: string | null;
+  /**
+   * The deployment the probe is addressed to; empty for the World's
+   * own.
+   */
+  deploymentId?: string;
+} | {
+  type: "parseHealthCheckResponse";
+  /**
+   * The chunks of the answer's stream, in order.
+   */
+  chunks: Payload[];
 };
 
 /**
@@ -3688,6 +3839,34 @@ export type PureReply = {
    * The bytes after the last whole frame.
    */
   rest: Payload;
+} | {
+  type: "response";
+  /**
+   * The response.
+   */
+  response?: HttpResponse | null;
+} | {
+  type: "probe";
+  /**
+   * The message, on the `health_check` queue of the probed
+   * namespace, sent with the legacy spec version so a deployment of
+   * any version reads it.
+   */
+  queue: QueueInput;
+  /**
+   * The run the answer's stream belongs to.
+   */
+  runId: RunId;
+  /**
+   * The answer's stream.
+   */
+  streamName: string;
+} | {
+  type: "healthCheckResult";
+  /**
+   * The result, without its latency or error.
+   */
+  result?: HealthCheckResult | null;
 };
 
 /**

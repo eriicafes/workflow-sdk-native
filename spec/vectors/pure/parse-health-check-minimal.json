@@ -1,0 +1,18 @@
+{
+  "name": "fields of another type are left out",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse",
+  "kind": "pure",
+  "call": {
+    "type": "parseHealthCheckResponse",
+    "chunks": [
+      "eyJoZWFsdGh5IjpmYWxzZSwic3BlY1ZlcnNpb24iOiI5Iiwibm9kZVZlcnNpb24iOjI0LCJjYXBhYmlsaXRpZXMiOlsxXX0="
+    ]
+  },
+  "reply": {
+    "type": "healthCheckResult",
+    "result": {
+      "healthy": false,
+      "format": "json"
+    }
+  }
+}

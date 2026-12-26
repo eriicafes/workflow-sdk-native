@@ -1,0 +1,24 @@
+{
+  "name": "a probe on the default queue",
+  "source": "@workflow/core 5.13.0 runtime/helpers.js > healthCheck",
+  "kind": "pure",
+  "call": {
+    "type": "healthCheck",
+    "correlationId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+  },
+  "reply": {
+    "type": "probe",
+    "queue": {
+      "queueName": "__wkf_workflow_health_check",
+      "message": {
+        "__healthCheck": true,
+        "correlationId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+      },
+      "opts": {
+        "specVersion": 1
+      }
+    },
+    "runId": "wrun_hc_wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+    "streamName": "__health_check__wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY"
+  }
+}

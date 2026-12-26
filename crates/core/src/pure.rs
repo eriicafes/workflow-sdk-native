@@ -8,6 +8,7 @@ use sha2::Sha256;
 
 use crate::envelope::{self, Compression, Encryption, Entropy, RunKeys};
 use crate::formats;
+use crate::health;
 use crate::protocol::SPEC_VERSION;
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::pure::{Codec, Protection, PureCall, PureReply};
@@ -99,6 +100,35 @@ pub fn call(call: PureCall) -> Result<PureReply, String> {
                 bytes: wrap(&value, compression, &protection, &entropy)?.into(),
             })
         }
+        PureCall::WithHealthCheck {
+            method,
+            url,
+            spec_version,
+            node_version,
+        } => Ok(PureReply::Response {
+            response: health::with_health_check(&method, &url, spec_version, &node_version),
+        }),
+        PureCall::HealthCheck {
+            correlation_id,
+            probe_run_id,
+            namespace,
+            deployment_id,
+        } => {
+            let probe = health::health_check(
+                &correlation_id,
+                probe_run_id.as_deref(),
+                namespace.as_deref(),
+                &deployment_id,
+            )?;
+            Ok(PureReply::Probe {
+                queue: probe.queue,
+                run_id: probe.run_id,
+                stream_name: probe.stream_name,
+            })
+        }
+        PureCall::ParseHealthCheckResponse { chunks } => Ok(PureReply::HealthCheckResult {
+            result: health::parse_health_check_response(&chunks),
+        }),
         PureCall::Open { payload, run_key } => {
             let keys = run_keys(run_key.as_ref())?;
             let value = envelope::open_value(payload.as_bytes(), keys.as_ref())

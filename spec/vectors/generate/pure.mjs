@@ -1,7 +1,7 @@
 // Generates spec/vectors/pure: the core's pure functions (a queue's routing,
 // stream names and frames, run keys, the payload envelope's compression
-// choice), each a call and the reply every host's core gives, from the
-// Workflow SDK's own code where it has the function.
+// choice, health checks), each a call and the reply every host's core
+// gives, from the Workflow SDK's own code where it has the function.
 import { writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { hkdfSync } from 'node:crypto';
 import { SDK, VECTORS } from './paths.mjs';
@@ -115,4 +115,106 @@ const RUN_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
     const bytes = await ser.compress(large, getCompressionMode(capabilities));
     write(file, name, SOURCE, { type: 'wrap', value: b64(large), specVersion: 9, codec: 'zstd', ...(protection ? { protection } : {}), entropy: b64(new Uint8Array(32)), reader }, { type: 'bytes', bytes: b64(bytes) });
   }
+}
+
+// Health checks, from @workflow/core's own code. withHealthCheck's answer is
+// read from the Response it constructs, its headers in the order it gives
+// them; healthCheck runs against a World that records what it queues and
+// serves the answer's stream from the vector's chunks.
+{
+  const { withHealthCheck, healthCheck } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
+  const versions = Object.getOwnPropertyDescriptor(process, 'versions');
+  const answer = async (file, name, { method, url, specVersion, nodeVersion }) => {
+    const RealResponse = globalThis.Response;
+    let built;
+    globalThis.Response = class extends RealResponse {
+      constructor(body, init) { super(body, init); built = { body, init }; }
+    };
+    // getCurrentNodeVersion reads process.versions, and reads none on Bun.
+    Object.defineProperty(process, 'versions', { ...versions, value: nodeVersion ? { node: nodeVersion } : { bun: '1.2.0' } });
+    try {
+      await withHealthCheck(async () => new RealResponse('handled'), specVersion)(new Request(`http://localhost${url}`, { method }));
+    } finally {
+      globalThis.Response = RealResponse;
+      Object.defineProperty(process, 'versions', versions);
+    }
+    const response = built && {
+      status: built.init.status,
+      headers: Object.entries(built.init.headers).map(([name, value]) => ({ name, value })),
+      ...(built.body !== null ? { body: built.body } : {}),
+    };
+    write(file, name, '@workflow/core 5.13.0 runtime/helpers.js > withHealthCheck', {
+      type: 'withHealthCheck', method, url, ...(specVersion !== undefined ? { specVersion } : {}), ...(nodeVersion ? { nodeVersion } : {}),
+    }, { type: 'response', ...(response ? { response } : {}) });
+  };
+  const FLOW = '/.well-known/workflow/v1/flow';
+  await answer('with-health-check-get', 'a health check is answered with the JSON and the CORS headers', { method: 'GET', url: `${FLOW}?__health`, specVersion: 11, nodeVersion: '24.11.0' });
+  await answer('with-health-check-post', 'a health check among other parameters, on a host not on Node.js', { method: 'POST', url: `${FLOW}?a=1&__health=1`, specVersion: 9 });
+  await answer('with-health-check-default-spec', 'a World that declares no spec version answers with SPEC_VERSION_CURRENT', { method: 'GET', url: `${FLOW}?__health` });
+  await answer('with-health-check-options', 'a preflight is answered with 204 and the CORS headers', { method: 'OPTIONS', url: `${FLOW}?__health`, specVersion: 9 });
+  await answer('with-health-check-encoded', 'the parameter name is read form-decoded', { method: 'GET', url: '/api/flow?%5F%5Fhealth', specVersion: 9 });
+  await answer('with-health-check-none', 'a request without the parameter is the route\'s', { method: 'POST', url: `${FLOW}?__healthy`, specVersion: 9 });
+
+  const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > healthCheck';
+  const CORRELATION_ID = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY';
+  const run = async (options, chunks, timeout = 2000) => {
+    const seen = {};
+    const world = {
+      createRunId: () => CORRELATION_ID,
+      queue: async (queueName, message, opts) => { seen.queue ??= { queueName, message, opts }; return { messageId: 'msg_1' }; },
+      streams: {
+        get: async (runId, streamName) => {
+          seen.stream ??= { runId, streamName };
+          return new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); } });
+        },
+      },
+    };
+    const result = await healthCheck(world, { ...options, timeout });
+    return { seen, result };
+  };
+
+  // The probe.
+  for (const [file, name, options] of [
+    ['health-check-probe', 'a probe on the default queue', {}],
+    ['health-check-probe-options', "a probe naming the run to create, the namespace and the deployment", { runId: RUN_ID, namespace: 'eve', deploymentId: 'dpl_1' }],
+  ]) {
+    const { seen } = await run(options, [enc.encode('{"healthy":true}')]);
+    const { queueName, message, opts } = seen.queue;
+    const cleanOpts = Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined));
+    write(file, name, SOURCE, {
+      type: 'healthCheck', correlationId: CORRELATION_ID,
+      ...(options.runId ? { probeRunId: options.runId } : {}),
+      ...(options.namespace ? { namespace: options.namespace } : {}),
+      ...(options.deploymentId ? { deploymentId: options.deploymentId } : {}),
+    }, { type: 'probe', queue: { queueName, message, opts: cleanOpts }, runId: seen.stream.runId, streamName: seen.stream.streamName });
+  }
+
+  // Reading the answer. A result healthCheck returns once it read the
+  // chunks is parseHealthCheckResponse's, with its latency; chunks it can't
+  // read leave it polling until it times out.
+  const SOURCE_PARSE = '@workflow/core 5.13.0 runtime/helpers.js > healthCheck, parseHealthCheckResponse';
+  const parse = async (file, name, texts) => {
+    const chunks = texts.map((text) => (typeof text === 'string' ? enc.encode(text) : text));
+    const { result } = await run({}, chunks, 300);
+    let reply;
+    if (result.error?.startsWith('Health check timed out')) reply = { type: 'healthCheckResult' };
+    else {
+      const { latencyMs, ...parsed } = result;
+      reply = { type: 'healthCheckResult', result: parsed };
+    }
+    write(file, name, SOURCE_PARSE, { type: 'parseHealthCheckResponse', chunks: chunks.map(b64) }, reply);
+  };
+  const full = JSON.stringify({
+    healthy: true, correlationId: CORRELATION_ID, specVersion: 11, workflowCoreVersion: '5.13.0', nodeVersion: '24.11.0',
+    hookResumeInputVersion: 1, childRunCompletionVersion: 1, dynamicWorkflowVersion: 1, encryptionPublicKey: 'a2V5',
+    capabilities: { locks: true, hookRetention: { active: true }, inBandFence: 'yes', future: true }, timestamp: 5,
+  });
+  await parse('parse-health-check-json', 'a JSON answer split across chunks, its capabilities read tolerantly', [full.slice(0, 40), full.slice(40)]);
+  await parse('parse-health-check-minimal', 'fields of another type are left out', ['{"healthy":false,"specVersion":"9","nodeVersion":24,"capabilities":[1]}']);
+  await parse('parse-health-check-bom', 'a leading byte order mark is dropped, as TextDecoder drops it', ['\ufeff{"healthy":true,"capabilities":{}}']);
+  await parse('parse-health-check-text', "an older deployment's plain text reads as healthy", ['Workflow SDK "flow" endpoint is healthy']);
+  await parse('parse-health-check-no-healthy', 'JSON without a boolean healthy holds no answer', ['{"healthy":"yes"}']);
+  await parse('parse-health-check-not-object', 'JSON that is not an object holds no answer', ['"healthy"']);
+  await parse('parse-health-check-empty', 'empty chunks hold no answer', [new Uint8Array(0)]);
+  await parse('parse-health-check-no-chunks', 'no chunks hold no answer', []);
 }

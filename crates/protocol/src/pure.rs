@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::RunId;
 use crate::payload::{EncodedValue, Payload};
-use crate::queue::QueuePayload;
+use crate::queue::{QueueInput, QueuePayload};
+use crate::world::Capabilities;
 
 /// A pure function of the core.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -116,6 +117,141 @@ pub enum PureCall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run_key: Option<Payload>,
     },
+    /// The answer of an app's flow route to a request, as the Workflow
+    /// SDK's `withHealthCheck` answers, answered with
+    /// [`PureReply::Response`]: a request whose query has a `__health`
+    /// parameter is a health check, which the route answers without
+    /// handling it.
+    WithHealthCheck {
+        /// The request's method.
+        method: String,
+        /// The request's target: its path and query.
+        url: String,
+        /// The spec version the World declares; the Workflow SDK's
+        /// `SPEC_VERSION_CURRENT` when unset, as for a World that declares
+        /// none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spec_version: Option<u32>,
+        /// The Node.js version of the host; empty for a host not on
+        /// Node.js, whose answer leaves it out.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        node_version: String,
+    },
+    /// The probe the Workflow SDK's `healthCheck` sends through a World's
+    /// queue, answered with [`PureReply::Probe`].
+    HealthCheck {
+        /// Names the probe; the stream it is answered on is derived from
+        /// it.
+        correlation_id: String,
+        /// The run the prober is about to create, sent as `probeRunId`,
+        /// whose public key the answer carries: `healthCheck`'s `runId`
+        /// option.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        probe_run_id: Option<String>,
+        /// The queue namespace of the probed deployment, which the host
+        /// resolves as the Workflow SDK does: the option, else
+        /// `WORKFLOW_QUEUE_NAMESPACE`. None for no namespace.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
+        /// The deployment the probe is addressed to; empty for the World's
+        /// own.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        deployment_id: String,
+    },
+    /// What a health check's answer reports, read from its stream's chunks
+    /// as the Workflow SDK's `parseHealthCheckResponse` reads them,
+    /// answered with [`PureReply::HealthCheckResult`].
+    ParseHealthCheckResponse {
+        /// The chunks of the answer's stream, in order.
+        chunks: Vec<Payload>,
+    },
+}
+
+/// An HTTP response.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HttpResponse {
+    /// The status code.
+    pub status: u32,
+    /// The headers, in order.
+    pub headers: Vec<HttpHeader>,
+    /// The body; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+}
+
+/// An HTTP header.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HttpHeader {
+    /// The header's name.
+    pub name: String,
+    /// Its value.
+    pub value: String,
+}
+
+/// What a health check reports of the deployment that answered it, the
+/// Workflow SDK's `HealthCheckResult`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct HealthCheckResult {
+    /// Reports whether the deployment is healthy.
+    pub healthy: bool,
+    /// Why the check failed, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// How long the deployment took to answer, in milliseconds, when it
+    /// answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    /// The deployment's spec version. A JSON number that is not a whole
+    /// number a `u32` holds reads as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_version: Option<u32>,
+    /// The deployment's `@workflow/core` version, which callers detect a
+    /// run's formats by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_core_version: Option<String>,
+    /// The deployment's Node.js version; none for a deployment not on
+    /// Node.js.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_version: Option<String>,
+    /// The base64 X25519 public key of the run the probe named, when the
+    /// deployment encrypts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption_public_key: Option<String>,
+    /// The deployment's `HOOK_RESUME_INPUT_VERSION`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_resume_input_version: Option<u32>,
+    /// The deployment's `CHILD_RUN_COMPLETION_VERSION`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_run_completion_version: Option<u32>,
+    /// The format the deployment answered in, whenever it answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<HealthCheckFormat>,
+    /// The version of dynamic workflow execution the deployment supports,
+    /// when it executes dynamic workflows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_workflow_version: Option<u32>,
+    /// The capabilities of the deployment's World, read as the Workflow
+    /// SDK's `parseWorldCapabilities` reads them: a capability it does not
+    /// know is dropped, and a malformed or false one reads as unsupported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Capabilities>,
+}
+
+/// The format a deployment answered a health check in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum HealthCheckFormat {
+    /// JSON, which every deployment of spec version 3 or later answers in.
+    Json,
+    /// The plain text of a deployment that predates the JSON answer.
+    Text,
 }
 
 /// What a run's execution context records of the runtime that reads its
@@ -231,5 +367,29 @@ pub enum PureReply {
         values: Vec<EncodedValue>,
         /// The bytes after the last whole frame.
         rest: Payload,
+    },
+    /// An HTTP response, or none for a request the call does not answer.
+    Response {
+        /// The response.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        response: Option<HttpResponse>,
+    },
+    /// A health check's probe: the message to queue, and the stream the
+    /// answer is read from.
+    Probe {
+        /// The message, on the `health_check` queue of the probed
+        /// namespace, sent with the legacy spec version so a deployment of
+        /// any version reads it.
+        queue: QueueInput,
+        /// The run the answer's stream belongs to.
+        run_id: RunId,
+        /// The answer's stream.
+        stream_name: String,
+    },
+    /// A health check's result, or none when the chunks hold no answer.
+    HealthCheckResult {
+        /// The result, without its latency or error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<HealthCheckResult>,
     },
 }
