@@ -1,6 +1,6 @@
 [package]
 name = "workflow-sdk-rs-macros"
-description = "The attribute macros of workflow-sdk-rs: #[workflow], #[step] and #[derive(StepError)]."
+description = "The macros of workflow-sdk-rs: #[workflow], #[step], #[derive(StepError)], join!, try_join! and select!."
 version.workspace = true
 edition.workspace = true
 # Let chains.

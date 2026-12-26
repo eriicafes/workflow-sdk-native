@@ -1,6 +1,6 @@
 //! The macros of `workflow-sdk-rs`: `#[workflow]`, `#[step]`,
-//! `step_entry!` and `#[derive(StepError)]`. Use them through the
-//! `workflow` crate, which documents them.
+//! `step_entry!`, `#[derive(StepError)]`, and `join!`, `try_join!` and
+//! `select!`. Use them through the `workflow` crate, which documents them.
 
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
@@ -66,6 +66,64 @@ pub fn step_entry(input: TokenStream) -> TokenStream {
 pub fn derive_step_error(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as DeriveInput);
     expand_step_error(input)
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+/// Waits for every future and evaluates to their outputs as a tuple, as
+/// futures' `join!` does, for futures of different types. It polls the
+/// pending futures in argument order on every poll, so workflow code
+/// reaches the same commands in the same order on every replay. It awaits,
+/// so it is used in async code:
+///
+/// ```ignore
+/// let (charge, stock) = workflow::join!(charge_card(order.clone()), reserve(order));
+/// ```
+#[proc_macro]
+pub fn join(input: TokenStream) -> TokenStream {
+    let futures = syn::parse_macro_input!(input as Futures);
+    expand_join(&futures.0, false).into()
+}
+
+/// Waits for every future of a `Result` and evaluates to `Ok` of their
+/// values as a tuple, or to the first error to arrive, dropping the futures
+/// still pending, as futures' `try_join!` does. The futures share one error
+/// type. Among futures that fail at the same poll, the first in argument
+/// order wins.
+///
+/// ```ignore
+/// let (charge, stock) = workflow::try_join!(charge_card(order.clone()), reserve(order))?;
+/// ```
+#[proc_macro]
+pub fn try_join(input: TokenStream) -> TokenStream {
+    let futures = syn::parse_macro_input!(input as Futures);
+    expand_join(&futures.0, true).into()
+}
+
+/// Waits for the first of several futures, of any types, and evaluates the
+/// handler of its branch with its output bound to the branch's pattern, as
+/// `tokio::select!` with `biased;` does. Each branch is
+/// `pattern = future => handler`, separated by commas.
+///
+/// It polls the futures in argument order and picks the first that is
+/// ready, so every replay picks the same one, whereas Tokio's and futures'
+/// `select!` pick at random, which `#[workflow]` refuses. The losers are
+/// dropped before the handler runs: a step a loser awaits keeps running,
+/// and a losing sleep stays a recorded wait (see `workflow::future`). Pass
+/// a future by `&mut` to await it again after it loses.
+///
+/// Patterns must be irrefutable: every output picks its branch.
+///
+/// ```ignore
+/// let decision = workflow::select! {
+///     payload = hook.next() => Some(payload?),
+///     () = workflow::sleep(Duration::from_secs(86_400)) => None,
+/// };
+/// ```
+#[proc_macro]
+pub fn select(input: TokenStream) -> TokenStream {
+    let branches = syn::parse_macro_input!(input as Branches);
+    expand_select(&branches.0)
         .unwrap_or_else(Error::into_compile_error)
         .into()
 }
@@ -351,6 +409,162 @@ fn expand_step_error(input: DeriveInput) -> syn::Result<TokenStream2> {
     })
 }
 
+/// The futures of `join!` and `try_join!`, separated by commas.
+struct Futures(Vec<Expr>);
+
+impl Parse for Futures {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let futures = Punctuated::<Expr, Token![,]>::parse_terminated(input)?;
+        Ok(Futures(futures.into_iter().collect()))
+    }
+}
+
+/// One branch of `select!`: `pattern = future => handler`.
+struct Branch {
+    pattern: Pat,
+    future: Expr,
+    handler: Expr,
+}
+
+/// The branches of `select!`.
+struct Branches(Vec<Branch>);
+
+impl Parse for Branches {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let mut branches = Vec::new();
+        while !input.is_empty() {
+            let pattern = Pat::parse_single(input)?;
+            input.parse::<Token![=]>()?;
+            let future = input.call(Expr::parse_without_eager_brace)?;
+            input.parse::<Token![=>]>()?;
+            let handler: Expr = input.parse()?;
+            let block = matches!(handler, Expr::Block(_));
+            branches.push(Branch {
+                pattern,
+                future,
+                handler,
+            });
+            if input.is_empty() {
+                break;
+            }
+            if block {
+                let _ = input.parse::<Option<Token![,]>>()?;
+            } else {
+                input.parse::<Token![,]>()?;
+            }
+        }
+        Ok(Branches(branches))
+    }
+}
+
+/// Expands `join!`, or `try_join!` with `fallible`: pins each future and
+/// polls the pending ones in argument order on every poll.
+fn expand_join(futures: &[Expr], fallible: bool) -> TokenStream2 {
+    let names: Vec<Ident> = (0..futures.len())
+        .map(|index| format_ident!("__workflow_future_{}", index))
+        .collect();
+    let outputs: Vec<Ident> = (0..futures.len())
+        .map(|index| format_ident!("__workflow_output_{}", index))
+        .collect();
+    let polls = names.iter().zip(&outputs).map(|(name, output)| {
+        let settle = if fallible {
+            quote! {
+                match value {
+                    ::std::result::Result::Ok(value) => #output = ::std::option::Option::Some(value),
+                    ::std::result::Result::Err(error) => {
+                        return ::std::task::Poll::Ready(::std::result::Result::Err(error));
+                    }
+                }
+            }
+        } else {
+            quote!(#output = ::std::option::Option::Some(value);)
+        };
+        quote! {
+            if #output.is_none() {
+                match ::std::future::Future::poll(#name.as_mut(), cx) {
+                    ::std::task::Poll::Ready(value) => { #settle }
+                    ::std::task::Poll::Pending => ready = false,
+                }
+            }
+        }
+    });
+    let taken = quote!((#(#outputs.take().expect("a joined future's output is taken once"),)*));
+    let done = if fallible {
+        quote!(::std::result::Result::Ok(#taken))
+    } else {
+        taken
+    };
+    quote! {{
+        #(
+            let mut #names = ::std::pin::pin!(::std::future::IntoFuture::into_future(#futures));
+            let mut #outputs = ::std::option::Option::None;
+        )*
+        ::std::future::poll_fn(|cx| {
+            let mut ready = true;
+            #(#polls)*
+            if ready {
+                ::std::task::Poll::Ready(#done)
+            } else {
+                ::std::task::Poll::Pending
+            }
+        })
+        .await
+    }}
+}
+
+/// Expands `select!`: polls the futures in argument order, takes the first
+/// ready one's output, drops every future, then evaluates the winner's
+/// handler.
+fn expand_select(branches: &[Branch]) -> syn::Result<TokenStream2> {
+    if branches.is_empty() {
+        return Err(Error::new(
+            Span::call_site(),
+            "select! needs at least one `pattern = future => handler` branch",
+        ));
+    }
+    let names: Vec<Ident> = (0..branches.len())
+        .map(|index| format_ident!("__workflow_future_{}", index))
+        .collect();
+    let variants: Vec<Ident> = (0..branches.len())
+        .map(|index| format_ident!("Branch{}", index))
+        .collect();
+    let types: Vec<Ident> = (0..branches.len())
+        .map(|index| format_ident!("T{}", index))
+        .collect();
+    let futures = branches.iter().map(|branch| &branch.future);
+    let polls = names.iter().zip(&variants).map(|(name, variant)| {
+        quote! {
+            if let ::std::task::Poll::Ready(value) = ::std::future::Future::poll(#name.as_mut(), cx) {
+                return ::std::task::Poll::Ready(__WorkflowSelected::#variant(value));
+            }
+        }
+    });
+    let arms = branches.iter().zip(&variants).map(|(branch, variant)| {
+        let pattern = &branch.pattern;
+        let handler = &branch.handler;
+        quote!(__WorkflowSelected::#variant(#pattern) => #handler,)
+    });
+    Ok(quote! {{
+        #[allow(non_camel_case_types)]
+        enum __WorkflowSelected<#(#types),*> {
+            #(#variants(#types),)*
+        }
+        let __workflow_selected = {
+            #(
+                let mut #names = ::std::pin::pin!(::std::future::IntoFuture::into_future(#futures));
+            )*
+            ::std::future::poll_fn(|cx| {
+                #(#polls)*
+                ::std::task::Poll::Pending
+            })
+            .await
+        };
+        match __workflow_selected {
+            #(#arms)*
+        }
+    }})
+}
+
 /// Options of `#[step]`.
 struct StepOptions {
     max_retries: Option<u32>,
@@ -477,7 +691,9 @@ fn entry_ident(name: &Ident) -> Ident {
 }
 
 /// Rejects what makes workflow code nondeterministic: `tokio::spawn`, which
-/// runs code outside the replay, and `select!`, which picks at random.
+/// runs code outside the replay, and Tokio's and futures' `select!`, which
+/// pick at random. `workflow::select!`, and a `select!` imported from it,
+/// pass.
 fn reject_nondeterminism(item: &ItemFn) -> syn::Result<()> {
     struct Finder(Option<Error>);
 
@@ -504,15 +720,20 @@ fn reject_nondeterminism(item: &ItemFn) -> syn::Result<()> {
         }
 
         fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-            if mac
-                .path
-                .segments
+            let segments = &mac.path.segments;
+            let random = segments
                 .last()
                 .is_some_and(|segment| segment.ident == "select")
-            {
+                && segments.first().is_some_and(|segment| {
+                    matches!(
+                        segment.ident.to_string().as_str(),
+                        "tokio" | "futures" | "futures_util" | "futures_lite"
+                    )
+                });
+            if random {
                 self.0.get_or_insert(Error::new(
                     mac.path.span(),
-                    "select! picks a ready future at random, which a replay cannot repeat; use workflow::future::select",
+                    "this select! picks a ready future at random, which a replay cannot repeat; use workflow::select!, which picks the first in order",
                 ));
             }
             syn::visit::visit_macro(self, mac);

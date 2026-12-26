@@ -41,10 +41,12 @@
 //! reach the same steps, sleeps and hooks in the same order every time.
 //! Read the time with [`now`], draw randomness with [`random`],
 //! [`random_bytes`] and [`uuid`], and run futures concurrently with
-//! [`future::join`], [`future::select`] and the other combinators in
-//! [`future`], which poll in a fixed order. Never spawn tasks, read the
-//! system clock or use `futures::select!`, which picks at random.
-//! `#[workflow]` refuses the spawns and `select!` it sees:
+//! [`join!`], [`try_join!`] and [`select!`], for futures of different
+//! types, and the combinators in [`future`], such as
+//! [`future::join_all`] and [`future::race`] for a list: all poll in a
+//! fixed order. Never spawn tasks, read the system clock or use Tokio's or
+//! futures' `select!`, which pick at random. `#[workflow]` refuses the
+//! spawns and those `select!`s it sees:
 //!
 //! ```compile_fail
 //! #[workflow::workflow]
@@ -57,6 +59,18 @@
 //! #[workflow::workflow]
 //! async fn racy() -> u32 {
 //!     tokio::select! {
+//!         one = async { 1 } => one,
+//!         two = async { 2 } => two,
+//!     }
+//! }
+//! ```
+//!
+//! `workflow::select!` picks the first ready future in argument order:
+//!
+//! ```
+//! #[workflow::workflow]
+//! async fn ordered() -> u32 {
+//!     workflow::select! {
 //!         one = async { 1 } => one,
 //!         two = async { 2 } => two,
 //!     }
@@ -221,4 +235,4 @@ pub use webhook::{
     RespondWith, Webhook, WebhookOptions, WebhookRequest, create_webhook, create_webhook_with,
 };
 pub use workflow_sdk_rs_core::protocol::worker::Limits;
-pub use workflow_sdk_rs_macros::{StepError, step, step_entry, workflow};
+pub use workflow_sdk_rs_macros::{StepError, join, select, step, step_entry, try_join, workflow};

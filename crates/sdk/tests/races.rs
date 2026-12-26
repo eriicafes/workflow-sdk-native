@@ -1,6 +1,7 @@
 //! Steps raced against durable sleeps, then awaited: a step started once
 //! runs once, and its result is reused when the workflow awaits it again,
-//! whichever side wins the race, with inline and with queued steps.
+//! whichever side wins the race, with inline and with queued steps. And
+//! the `join!`, `try_join!` and `select!` macros in workflow code.
 
 // A client build compiles workflows without their code.
 #![cfg(not(feature = "client"))]
@@ -127,6 +128,50 @@ async fn race_any_timeout(
     Ok(trace)
 }
 
+/// Fails after `millis` with `message`.
+#[step]
+async fn fail_after(millis: u64, message: String) -> Result<u64, workflow::Error> {
+    tokio::time::sleep(Duration::from_millis(millis)).await;
+    Err(workflow::FatalError::new(workflow::Error::new(message)).into())
+}
+
+/// Joins and selects futures of different types with the macros, and
+/// joins steps where a later one fails first.
+#[workflow]
+async fn macros(key: String) -> Result<Vec<String>, workflow::Error> {
+    let mut trace = Vec::new();
+    let (value, ()) = workflow::join!(
+        counted(format!("{key}:join"), 10),
+        workflow::sleep(Duration::from_millis(5)),
+    );
+    trace.push(format!("join:{}", value?));
+    let (value, uuid) = workflow::try_join!(counted(format!("{key}:try"), 1), async {
+        Ok(workflow::uuid().len())
+    })?;
+    trace.push(format!("try_join:{value}:{uuid}"));
+    let failed = workflow::try_join!(fail_after(300, "slow".into()), fail_after(0, "fast".into()));
+    trace.push(format!("try_join:{}", failed.unwrap_err().message()));
+    let picked = workflow::select! {
+        value = counted(format!("{key}:select"), 0) => format!("step:{}", value?),
+        () = workflow::sleep(Duration::from_secs(5)) => "sleep".to_owned(),
+    };
+    trace.push(format!("select:{picked}"));
+    // Both are ready at once: the first in order wins.
+    let first = workflow::select! {
+        one = async { 1 } => one,
+        two = async { 2 } => two,
+    };
+    trace.push(format!("biased:{first}"));
+    let joined = workflow::future::try_join_all([
+        fail_after(300, "first".into()),
+        fail_after(0, "second".into()),
+    ])
+    .await;
+    trace.push(format!("try_join_all:{}", joined.unwrap_err().message()));
+    workflow::sleep(Duration::from_millis(1)).await;
+    Ok(trace)
+}
+
 /// How many attempts of steps the run's log started.
 async fn starts(world: &AppendOnlyWorld, run_id: &str) -> usize {
     let input = EventsListInput {
@@ -236,4 +281,35 @@ async fn combinators_with_queued_steps_that_lose() {
     // A queued wait's timer is delayed by whole seconds, as the Workflow
     // SDK's, so the step outlasts the second its sleep's timer takes.
     combinators_case("combinators-queued-sleep", 0, 2_500, 100, "sleep").await;
+}
+
+async fn macros_case(key: &str, inline: u32) {
+    let (_world, client) = worker(inline);
+    let run = client.start(macros, key.to_owned()).await.unwrap();
+    let trace = tokio::time::timeout(Duration::from_secs(60), run.return_value())
+        .await
+        .expect("the run ends")
+        .unwrap();
+    assert_eq!(
+        trace,
+        [
+            "join:10",
+            "try_join:1:36",
+            "try_join:fast",
+            "select:step:0",
+            "biased:1",
+            "try_join_all:second",
+        ],
+        "{key}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn macros_with_inline_steps() {
+    macros_case("macros-inline", 3).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn macros_with_queued_steps() {
+    macros_case("macros-queued", 0).await;
 }
