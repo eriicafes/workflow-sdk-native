@@ -204,6 +204,7 @@ impl MemoryQueue {
                 delivery_count: 0,
                 created_at: Some(created),
                 deployment_id: opts.deployment_id,
+                request_id: None,
             },
             due: created.0 + (delay * 1000.0).ceil() as i64,
             key,

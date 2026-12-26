@@ -92,6 +92,10 @@ pub struct Runtime {
     /// it, as the SDK's `disableRunAheadLiveOrderFor` records: the
     /// deliveries this process starts after declare no `consumedThrough`.
     live_order_disabled: AtomicBool,
+    /// The World recorded an outcome written ahead at a time other than
+    /// the `occurredAt` it was sent, as the SDK's `disableRunAheadFor`
+    /// records: the deliveries this process starts after run no run-ahead.
+    run_ahead_disabled: AtomicBool,
 }
 
 impl Runtime {
@@ -108,6 +112,7 @@ impl Runtime {
             world,
             sent_once: Mutex::default(),
             live_order_disabled: AtomicBool::new(false),
+            run_ahead_disabled: AtomicBool::new(false),
         }
     }
 
@@ -126,6 +131,16 @@ impl Runtime {
             }),
             DeliveryOutcome::Retry { message } => Err(Error::new(message)),
         }
+    }
+
+    /// The limits a delivery runs under: no run-ahead once the World
+    /// recorded an outcome written ahead at another time.
+    fn limits(&self, registry: &Registry) -> workflow_sdk_rs_core::protocol::worker::Limits {
+        let mut limits = crate::limits::with_env(&registry.limits);
+        if self.run_ahead_disabled.load(Ordering::Relaxed) {
+            limits.run_ahead_depth = Some(0);
+        }
+        limits
     }
 
     /// The World's capabilities as a delivery declares them: without
@@ -342,6 +357,12 @@ impl Runtime {
         let orchestrator = message
             .invoke()
             .is_some_and(|message| message.step_id.is_none());
+        let ended_early = EndedEarly {
+            delivery_count: meta.delivery_count,
+            attempt: meta.attempt,
+            message_id: meta.message_id.clone(),
+            request_id: meta.request_id.clone(),
+        };
         let mut entropy = vec![0u8; 32];
         getrandom::fill(&mut entropy).expect("the system has no randomness");
         let features = self.world.features();
@@ -367,7 +388,7 @@ impl Runtime {
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
             store: self.world.store().map(|store| store.store_config()),
             registry: registry.protocol(),
-            limits: crate::limits::with_env(&registry.limits),
+            limits: self.limits(registry),
             optimizations: crate::limits::optimizations(),
         };
         let (machine, first) = Machine::start(start);
@@ -492,6 +513,7 @@ impl Runtime {
                         turbo,
                         turbo_skipped_message_age_ms,
                         disable_run_ahead_live_order,
+                        disable_run_ahead,
                         // Only a host that runs a sandboxed engine holds
                         // checkpoints.
                         checkpoint: _,
@@ -502,6 +524,9 @@ impl Runtime {
                         if disable_run_ahead_live_order {
                             self.live_order_disabled.store(true, Ordering::Relaxed);
                         }
+                        if disable_run_ahead {
+                            self.run_ahead_disabled.store(true, Ordering::Relaxed);
+                        }
                         for error in errors {
                             tracing::error!(run_id = %run_id, "{error}");
                         }
@@ -509,6 +534,9 @@ impl Runtime {
                             log(record);
                         }
                         watch.trace.exit(exit_reason.as_deref(), handoff);
+                        if exit_reason.is_some() || handoff {
+                            ended_early.log(&run_id, exit_reason.as_deref(), handoff);
+                        }
                         if let Some(lingered) = lingered {
                             watch.trace.lingered(&lingered);
                         }
@@ -757,4 +785,29 @@ fn warned(key: String) -> bool {
         warned.clear();
     }
     warned.insert(key)
+}
+
+/// What the debug record of a delivery that ended early carries about its
+/// message, as the SDK's `runSpec9Delivery` logs it.
+struct EndedEarly {
+    delivery_count: u32,
+    attempt: u32,
+    message_id: String,
+    request_id: Option<String>,
+}
+
+impl EndedEarly {
+    /// Logs why the delivery ended early and whether it handed its run on.
+    fn log(&self, run_id: &RunId, exit: Option<&str>, handoff: bool) {
+        tracing::debug!(
+            workflow_run_id = %run_id,
+            exit,
+            handoff,
+            delivery_count = self.delivery_count,
+            attempt = self.attempt,
+            message_id = %self.message_id,
+            request_id = self.request_id.as_deref(),
+            "Spec 9 delivery ended early"
+        );
+    }
 }

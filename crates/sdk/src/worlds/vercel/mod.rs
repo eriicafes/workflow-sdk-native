@@ -348,7 +348,13 @@ impl VercelWorld {
             delivery
         };
         let _lease = self.renew_lease(&queue, &delivery);
-        match self.process(executor, &queue, &delivery).await {
+        // The platform's ID of this request, as the Workflow SDK reads it
+        // from `x-vercel-id`.
+        let request_id = headers
+            .iter()
+            .find(|(name, value)| name == "x-vercel-id" && !value.trim().is_empty())
+            .map(|(_, value)| value.trim().to_owned());
+        match self.process(executor, &queue, &delivery, request_id).await {
             Ok(()) => success(),
             Err(error) => {
                 tracing::warn!(message_id = delivery.message_id, %error, "settling a Vercel Queues delivery failed");
@@ -365,6 +371,7 @@ impl VercelWorld {
         executor: &BoundExecutor,
         queue: &Queue,
         delivery: &Delivery,
+        request_id: Option<String>,
     ) -> Result<(), String> {
         let envelope = match Envelope::decode(&delivery.body) {
             Ok(envelope) => envelope,
@@ -393,6 +400,7 @@ impl VercelWorld {
                 delivery_count: delivery.delivery_count + rerun,
                 created_at: delivery.created_at,
                 deployment_id: deployment_id.clone(),
+                request_id: request_id.clone(),
             };
             match executor.execute(message.clone(), meta).await {
                 Ok(QueueHandlerResult {

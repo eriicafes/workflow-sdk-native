@@ -131,7 +131,8 @@ class Vector {
     // turbo path logs so first.
     this.logs = [];
     const age = this.turboSkippedAge();
-    if (age !== undefined) this.info('First orchestrator message is older than a first delivery can be; loading the log instead of taking the turbo path', { workflowRunId: RUN_ID, messageAgeMs: age });
+    const requestId = this.start.meta.requestId;
+    if (age !== undefined) this.info('First orchestrator message is older than a first delivery can be; loading the log instead of taking the turbo path', { workflowRunId: RUN_ID, messageAgeMs: age, ...(requestId ? { requestId } : {}) });
   }
   // A record the delivery logs, as the SDK's runtime logger logs it.
   log(...records) { this.logs.push(...records); return this; }
@@ -3941,7 +3942,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // replay of one that already ran: its delivery reads the run first.
 {
   const input = runInput();
-  const v = new Vector('orchestrator-turbo-old-message', "a first delivery of a message queued more than 15 seconds before reads the run and its log before starting it", deliveryStart({ message: { runInput: input }, meta: { createdAt: NOW - 15_001 } }));
+  const v = new Vector('orchestrator-turbo-old-message', "a first delivery of a message queued more than 15 seconds before reads the run and its log before starting it", deliveryStart({ message: { runInput: input }, meta: { createdAt: NOW - 15_001, requestId: 'req_1' } }));
   read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1));
   v.answer(s, eventResult(runStarted()));
@@ -4388,11 +4389,11 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
 // conflict is thrown, as restartAfterStartConflict refuses once
 // startConflictRestarted is set, and the delivery is delivered again.
 {
-  const v = new Vector('orchestrator-start-conflict-twice', 'a run_started refused again after the delivery restarted for an earlier start fails the delivery, to be delivered again', deliveryStart());
+  const v = new Vector('orchestrator-start-conflict-twice', 'a run_started refused again after the delivery restarted for an earlier start fails the delivery, to be delivered again', deliveryStart({ meta: { requestId: 'req_1' } }));
   read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(s, err('run_already_started', 'run already started'));
-  v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1 });
+  v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1, requestId: 'req_1' });
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run({ status: 'pending' }) }));
   const [list] = v.calls(call.list());
@@ -4400,4 +4401,51 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   const [again] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(again, err('run_already_started', 'run already started'));
   v.done({ type: 'retry', message: 'events.create failed (run_already_started): run already started' }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > restartAfterStartConflict (startConflictRestarted)`);
+}
+
+// A World that records an outcome written ahead at a time other than the
+// occurredAt it was sent gave the workflow a Date.now() its replay never
+// reproduces: as the SDK's run-ahead, the delivery stops it, the host runs
+// no run-ahead for the World again (disableRunAheadFor), and the delivery
+// continues in place from a fresh load.
+{
+  const [s1, s2] = idsOf('step', 'step');
+  const v = new Vector('orchestrator-run-ahead-elsewhen', "a World that records an outcome written ahead at another time than its occurredAt stops the delivery's run-ahead, and the delivery continues in place from a fresh load", aheadStart());
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
+  v.replay(activation());
+  v.command(schedule(), scheduled(s1));
+  v.replayed({ type: 'suspended' });
+  declareInline(v, [[s1, true]], 2, 2);
+  v.steps(runStep(s1, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[1]') });
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log }) }, s1);
+  const start2 = newEvent('step_started', inlineStartedData(), s2);
+  const [b] = v.calls(call.batch([done1, start2], 3, 3));
+  // The World records the outcome at its own time.
+  const written1 = event('step_completed', done1.data, NOW + 1, s1);
+  const started2 = inlineStarted(s2);
+  v.answer(b, batchResult([written1, started2]));
+  const reason = 'the World does not record an in-band write at its occurredAt';
+  v.log({ level: 'info', message: 'Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', attributes: { workflowRunId: RUN_ID, reason, runAheadRestarts: 1 } });
+  read(v, {}, [...log, createdEvents[s1], written1, started2], 5, false);
+  // The fresh pass replays from cold, and runs the step whose start the
+  // stopped write committed, as one a delivery left open.
+  v.replay(activation({ type: 'stepCompleted', at: NOW + 1, correlationId: s1, output: val('[1]') }));
+  v.command(schedule(), scheduled(s1));
+  v.command(schedule(), scheduled(s2));
+  v.replayed({ type: 'suspended' });
+  writeOutcome(v, newEvent('step_started', { stepName: STEP, attempt: 2 }, s2), 5, 5);
+  v.steps(runStep(s2, 2, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[2]') });
+  writeOutcome(v, newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[2]') }, s2), 6, 6);
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
+  v.replayed({ type: 'completed', output: val('[1]') });
+  const end = newEvent('run_completed', { output: b64('devl[1]') });
+  const [e] = v.calls(call.create(end, 7, 7));
+  v.answer(e, eventResult(event('run_completed', end.data, NOW)));
+  v.done({ type: 'ack' }, { exitReason: `run-ahead-restart:${reason}`, disableRunAhead: true }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/run-ahead.js > disableRunAheadFor`);
 }

@@ -140,6 +140,11 @@ pub struct QueueMeta {
     /// one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub deployment_id: String,
+    /// The platform's ID of the request that delivers the message, when it
+    /// has one, as the SDK's queue metadata `requestId`: the orchestrator's
+    /// logs carry it where the SDK's do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 /// What a queue handler answers: empty to acknowledge the message, or

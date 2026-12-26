@@ -637,6 +637,13 @@ pub enum Action {
         /// starts after, for the rest of the process.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         disable_run_ahead_live_order: bool,
+        /// Whether the World recorded an outcome written ahead at a time
+        /// other than the `occurredAt` it was sent, as the Workflow SDK's
+        /// `disableRunAheadFor` records: the host sets
+        /// `Limits.runAheadDepth` to 0 for the World in the deliveries it
+        /// starts after, for the rest of the process.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disable_run_ahead: bool,
         /// What the host does with the checkpoints of a run on a sandboxed
         /// engine as the delivery ends: capture the suspended workflow it
         /// holds, drop its parked heap, delete its stored snapshot, and

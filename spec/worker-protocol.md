@@ -123,6 +123,14 @@ loop:
   the host sets `workflow.delivery.exit_reason` and
   `workflow.delivery.handoff` on the delivery's span, as the SDK's
   `runSpec9Delivery` does.
+- `Done.disableRunAhead` reports a World that recorded an outcome written
+  ahead (see Running ahead) at a time other than the `occurredAt` it was
+  sent, as the SDK's `disableRunAheadFor` records: the workflow read a
+  `Date.now()` its replay never reproduces. The delivery stops its
+  run-ahead, drops the inline attempts whose start that write carried,
+  and continues in place from a fresh load (`run-ahead-restart`); the host
+  sets `Limits.runAheadDepth` to 0 for that World in the deliveries it
+  starts after, for the rest of the process.
 - `Done.disableRunAheadLiveOrder` reports a World that answered a write
   carrying `consumedThrough` without it, as the SDK's
   `disableRunAheadLiveOrderFor` records: the host declares no

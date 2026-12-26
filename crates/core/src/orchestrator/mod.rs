@@ -243,6 +243,9 @@ pub(crate) struct OrchestratorDelivery {
     /// The World answered a marked write without its mark, as the SDK's
     /// `disableRunAheadLiveOrderFor` records: no write carries one after.
     live_order_disabled: bool,
+    /// The World recorded an outcome written ahead at a time other than
+    /// the `occurredAt` it was sent, as the SDK's `disableRunAheadFor`.
+    run_ahead_disabled: bool,
     /// The delivery restarted in place after its `run_started` conflicted
     /// with an earlier start, as the SDK's `startConflictRestarted`.
     start_conflict_restarted: bool,
@@ -274,6 +277,10 @@ pub(crate) struct OrchestratorDelivery {
     /// The inline attempts whose start is written, which the host starts
     /// next.
     starting: Vec<InlineRun>,
+    /// The run-ahead stopped on the answer of the write that started the
+    /// attempts in `starting`: as the SDK's stop rejects that write, they
+    /// don't run, and the fresh load finds them open.
+    drop_starting: bool,
     /// The inline attempts the host runs.
     running: Vec<InlineRun>,
     /// The inline attempts that returned, whose outcomes the delivery writes
@@ -676,6 +683,7 @@ impl OrchestratorDelivery {
             checkpoint: checkpoint::Checkpoints::default(),
             mark_sent: None,
             live_order_disabled: false,
+            run_ahead_disabled: false,
             start_conflict_restarted: false,
             run_ahead_restarts: 0,
             resume: crate::resume::Tracking::from_message(
@@ -696,6 +704,7 @@ impl OrchestratorDelivery {
             }),
             inline_queue: VecDeque::new(),
             starting: Vec::new(),
+            drop_starting: false,
             running: Vec::new(),
             outcomes: VecDeque::new(),
             ahead: Vec::new(),
@@ -811,6 +820,9 @@ impl OrchestratorDelivery {
             attributes.push(("code", "RUN_ALREADY_STARTED".into()));
         }
         attributes.push(("deliveryCount", self.start.meta.delivery_count.into()));
+        if let Some(id) = &self.start.meta.request_id {
+            attributes.push(("requestId", id.clone().into()));
+        }
         self.info(
             "run_started conflicted with an earlier start of the run; continuing in place from a full load",
             attributes,

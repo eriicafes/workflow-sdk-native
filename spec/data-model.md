@@ -300,8 +300,10 @@ an executor and a client written in different languages work together:
   JavaScript names and meanings. What else it serves, such as batch writes
   or analytics, it declares in `Features`.
 - **Handlers.** An executor takes a delivered message and its `QueueMeta`
-  (`queueName`, `messageId`, `attempt`, `deliveryCount`, `createdAt`, and
-  the `deploymentId` the message was addressed to, which JavaScript's meta
+  (`queueName`, `messageId`, `attempt`, `deliveryCount`, `createdAt`, the
+  platform's `requestId` for the request delivering it when it has one,
+  which the orchestrator's logs carry where the SDK's do, and the
+  `deploymentId` the message was addressed to, which JavaScript's meta
   leaves out) and
   answers a `QueueHandlerResult`: empty to acknowledge the message, or
   `timeoutSeconds` to have it delivered again after that many seconds. An

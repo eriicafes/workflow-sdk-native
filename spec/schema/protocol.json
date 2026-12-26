@@ -391,6 +391,10 @@
               "type": "boolean",
               "description": "Whether the World answered a write that carried\n`consumedThrough` without it, as the Workflow SDK's\n`disableRunAheadLiveOrderFor` records: the host declares no\n`consumedThrough` capability for the World in the deliveries it\nstarts after, for the rest of the process."
             },
+            "disableRunAhead": {
+              "type": "boolean",
+              "description": "Whether the World recorded an outcome written ahead at a time\nother than the `occurredAt` it was sent, as the Workflow SDK's\n`disableRunAheadFor` records: the host sets\n`Limits.runAheadDepth` to 0 for the World in the deliveries it\nstarts after, for the rest of the process."
+            },
             "checkpoint": {
               "anyOf": [
                 {
@@ -8893,6 +8897,13 @@
         "deploymentId": {
           "type": "string",
           "description": "The deployment the message was addressed to, when the sender named\none."
+        },
+        "requestId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The platform's ID of the request that delivers the message, when it\nhas one, as the SDK's queue metadata `requestId`: the orchestrator's\nlogs carry it where the SDK's do."
         }
       },
       "required": [

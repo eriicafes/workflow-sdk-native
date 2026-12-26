@@ -18,7 +18,8 @@
       "messageId": "msg_1",
       "attempt": 1,
       "deliveryCount": 1,
-      "createdAt": 1742984100075
+      "createdAt": 1742984100075,
+      "requestId": "req_1"
     },
     "now": 1742984115076,
     "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
@@ -257,7 +258,8 @@
                 "message": "First orchestrator message is older than a first delivery can be; loading the log instead of taking the turbo path",
                 "attributes": {
                   "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                  "messageAgeMs": 15001
+                  "messageAgeMs": 15001,
+                  "requestId": "req_1"
                 }
               }
             ],

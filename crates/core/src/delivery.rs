@@ -62,6 +62,8 @@ pub(crate) struct Delivery {
     exit: (Option<String>, bool),
     /// Whether the World answered a marked write without its mark.
     disable_live_order: bool,
+    /// Whether the World recorded an outcome written ahead at another time.
+    disable_run_ahead: bool,
     /// What the host does with the run's checkpoints as the delivery ends.
     checkpoint: Option<CheckpointDone>,
     /// The ID the next World call or timer of the delivery takes.
@@ -210,6 +212,7 @@ impl Delivery {
             logs: Vec::new(),
             exit: (None, false),
             disable_live_order: false,
+            disable_run_ahead: false,
             checkpoint: None,
             next_id: 1,
             deadline: None,
@@ -257,6 +260,7 @@ impl Delivery {
             exit_reason: self.exit.0.take(),
             handoff: self.exit.1,
             disable_run_ahead_live_order: self.disable_live_order,
+            disable_run_ahead: self.disable_run_ahead,
             checkpoint: self.checkpoint.take(),
         }
     }
@@ -608,6 +612,7 @@ impl Delivery {
                     self.logs = orchestrator.take_logs();
                     self.exit = orchestrator.exit();
                     self.disable_live_order = orchestrator.live_order_disabled();
+                    self.disable_run_ahead = orchestrator.run_ahead_disabled();
                     self.checkpoint = orchestrator.take_checkpoint();
                 }
                 self.machine = Machine::Done;
@@ -951,6 +956,8 @@ pub(crate) struct Report {
     pub(crate) handoff: bool,
     /// Whether the World answered a marked write without its mark.
     pub(crate) disable_run_ahead_live_order: bool,
+    /// Whether the World recorded an outcome written ahead at another time.
+    pub(crate) disable_run_ahead: bool,
     /// Whether the orchestrator took the turbo path.
     pub(crate) turbo: bool,
     /// The age of a first message too old for the turbo path.

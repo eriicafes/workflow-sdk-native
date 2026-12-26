@@ -228,6 +228,7 @@ impl OrchestratorDelivery {
         }
         self.live_order_disabled = true;
         self.reload_log = true;
+        self.drop_starting = true;
         self.run_ahead_restarts += 1;
         let reason = "the World does not return the consumedThrough of an in-band write";
         self.info(
@@ -247,6 +248,12 @@ impl OrchestratorDelivery {
     /// Reports whether the World answered a marked write without its mark.
     pub(crate) fn live_order_disabled(&self) -> bool {
         self.live_order_disabled
+    }
+
+    /// Reports whether the World recorded an outcome written ahead at a
+    /// time other than the `occurredAt` it was sent.
+    pub(crate) fn run_ahead_disabled(&self) -> bool {
+        self.run_ahead_disabled
     }
 
     /// The mark of the events of `call`.
@@ -440,6 +447,14 @@ impl OrchestratorDelivery {
             })
             .collect();
         let mut displaced = self.displaced_by(&reported, &placed);
+        // As the SDK's run-ahead, a World that keeps its own time for an
+        // outcome written ahead gave the workflow a `Date.now()` its replay
+        // never reproduces: no run-ahead for it again in this process.
+        let elsewhen = ahead.iter().zip(&batch.results).any(|(outcome, result)| {
+            result
+                .as_ref()
+                .is_ok_and(|result| Some(result.appended().created_at) != outcome.event.occurred_at)
+        });
         let has_more = batch.has_more;
         self.merge_reported(reported, has_more, |id| own.contains(id));
         for ((outcome, result), &(slot, event_type)) in
@@ -462,7 +477,15 @@ impl OrchestratorDelivery {
                 Err(error) => return Err(self.refused(now, CALL, &error)),
             }
         }
-        if let Some(reason) = displaced {
+        if elsewhen {
+            // The SDK's check rejects the write's commit, so the attempts
+            // whose start it carried don't run.
+            self.run_ahead_disabled = true;
+            self.drop_starting = true;
+            self.restart_after_displacement(
+                "the World does not record an in-band write at its occurredAt".into(),
+            );
+        } else if let Some(reason) = displaced {
             let reason = if has_more {
                 "a speculative write was displaced by events the World did not report".into()
             } else {
@@ -512,10 +535,10 @@ impl OrchestratorDelivery {
         })
     }
 
-    /// Continues the delivery in place from a fresh load once another
-    /// writer displaced an outcome written ahead, with no run-ahead for the
-    /// rest of it, as the SDK's QuickJS orchestrator does (exit
-    /// `run-ahead-restart`).
+    /// Continues the delivery in place from a fresh load once its run-ahead
+    /// stopped for `reason` (another writer displaced an outcome written
+    /// ahead, or the World recorded one at another time), with no run-ahead
+    /// for the rest of it, as the SDK does (exit `run-ahead-restart`).
     pub(super) fn restart_after_displacement(&mut self, reason: String) {
         self.reload_log = true;
         self.run_ahead_restarts += 1;

@@ -664,9 +664,6 @@ impl Serialize for Bytes {
     }
 }
 
-/// Closes the writers a step opened that are still open, once it returns:
-/// the streams of those that end their stream on return, and otherwise
-/// only the writers.
 /// How long a step waits for its writers' chunks to be stored when it
 /// returns, unless `WORKFLOW_STEP_STREAM_DRAIN_TIMEOUT_MS` sets it, as the
 /// Workflow SDK's `STEP_STREAM_DRAIN_TIMEOUT_MS`.
@@ -706,6 +703,9 @@ fn drain_timeout() -> Duration {
         })
 }
 
+/// Closes the writers a step opened that are still open, once it returns:
+/// the streams of those that end their stream on return, and otherwise
+/// only the writers.
 async fn close_all(writers: Vec<StreamWriter>) -> Result<(), Error> {
     let mut first = None;
     for writer in writers {

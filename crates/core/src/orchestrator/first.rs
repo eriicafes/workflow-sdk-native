@@ -72,6 +72,13 @@ impl OrchestratorDelivery {
             self.turbo_skipped_message_age_ms = age;
             let mut attributes = vec![("workflowRunId", self.message.run_id.0.clone().into())];
             attributes.extend(age.map(|age| ("messageAgeMs", age.into())));
+            attributes.extend(
+                start
+                    .meta
+                    .request_id
+                    .clone()
+                    .map(|id| ("requestId", id.into())),
+            );
             self.info(
                 "First orchestrator message is older than a first delivery can be; loading the log instead of taking the turbo path",
                 attributes,

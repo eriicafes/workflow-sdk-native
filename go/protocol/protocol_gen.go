@@ -151,6 +151,12 @@ type ActionDone struct {
 	// holds, drop its parked heap, delete its stored snapshot, and
 	// what the process remembers of its snapshot threshold.
 	Checkpoint *CheckpointDone `cbor:"checkpoint,omitempty"`
+	// Whether the World recorded an outcome written ahead at a time
+	// other than the `occurredAt` it was sent, as the Workflow SDK's
+	// `disableRunAheadFor` records: the host sets
+	// `Limits.runAheadDepth` to 0 for the World in the deliveries it
+	// starts after, for the rest of the process.
+	DisableRunAhead bool `cbor:"disableRunAhead,omitempty"`
 	// Whether the World answered a write that carried
 	// `consumedThrough` without it, as the Workflow SDK's
 	// `disableRunAheadLiveOrderFor` records: the host declares no
@@ -3288,6 +3294,10 @@ type QueueMeta struct {
 	// The deployment the message was addressed to, when the sender named
 	// one.
 	DeploymentID string `cbor:"deploymentId,omitempty"`
+	// The platform's ID of the request that delivers the message, when it
+	// has one, as the SDK's queue metadata `requestId`: the orchestrator's
+	// logs carry it where the SDK's do.
+	RequestID *string `cbor:"requestId,omitempty"`
 }
 
 // QueueOptions is what the queue keeps outside a message.
@@ -6244,6 +6254,9 @@ func (v *ActionDone) fieldCount() int {
 	if v.DisableRunAheadLiveOrder {
 		n++
 	}
+	if v.DisableRunAhead {
+		n++
+	}
 	if v.Checkpoint != nil {
 		n++
 	}
@@ -6301,6 +6314,10 @@ func (v *ActionDone) encodeFields(e *encoder) {
 	if v.DisableRunAheadLiveOrder {
 		e.text("disableRunAheadLiveOrder")
 		e.bool(bool(v.DisableRunAheadLiveOrder))
+	}
+	if v.DisableRunAhead {
+		e.text("disableRunAhead")
+		e.bool(bool(v.DisableRunAhead))
 	}
 	if v.Checkpoint != nil {
 		e.text("checkpoint")
@@ -6387,6 +6404,8 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 			}
 		case "disableRunAheadLiveOrder":
 			v.DisableRunAheadLiveOrder = d.boolean()
+		case "disableRunAhead":
+			v.DisableRunAhead = d.boolean()
 		case "checkpoint":
 			if d.null() {
 				v.Checkpoint = nil
@@ -21386,6 +21405,9 @@ func (v *QueueMeta) fieldCount() int {
 	if v.DeploymentID != "" {
 		n++
 	}
+	if v.RequestID != nil {
+		n++
+	}
 	return n
 }
 
@@ -21407,6 +21429,10 @@ func (v *QueueMeta) encodeFields(e *encoder) {
 	if v.DeploymentID != "" {
 		e.text("deploymentId")
 		e.text(v.DeploymentID)
+	}
+	if v.RequestID != nil {
+		e.text("requestId")
+		e.text((*v.RequestID))
 	}
 }
 
@@ -21437,6 +21463,14 @@ func (v *QueueMeta) decodeCBOR(d *decoder) {
 			}
 		case "deploymentId":
 			v.DeploymentID = d.text()
+		case "requestId":
+			if d.null() {
+				v.RequestID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.RequestID = p0
+			}
 		default:
 			d.skip()
 		}

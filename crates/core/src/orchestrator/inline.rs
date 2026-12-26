@@ -292,6 +292,14 @@ impl OrchestratorDelivery {
     /// the delivery reads or replays the log without waiting for them.
     pub(super) fn wait_inline(&mut self, now: Timestamp) -> Action {
         self.pause_budget(now);
+        if std::mem::take(&mut self.drop_starting) {
+            for run in self.starting.drain(..) {
+                self.ran_inline.remove(&run.id.0);
+            }
+            if self.running.is_empty() {
+                return self.woke_inline(now, None, false);
+            }
+        }
         let mut starting = std::mem::take(&mut self.starting);
         for run in &mut starting {
             run.code_started = Some(now);

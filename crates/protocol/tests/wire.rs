@@ -367,6 +367,7 @@ fn worker_messages_round_trip() {
             delivery_count: 2,
             created_at: Some(Timestamp(18)),
             deployment_id: "dpl_a".into(),
+            request_id: Some("req_1".into()),
         },
         now: Timestamp(20),
         entropy: Payload::from(vec![7; 32]),
@@ -603,6 +604,7 @@ fn worker_messages_round_trip() {
         turbo: true,
         turbo_skipped_message_age_ms: None,
         disable_run_ahead_live_order: false,
+        disable_run_ahead: true,
         checkpoint: None,
     });
     round_trip(&Action::Done {
@@ -622,6 +624,7 @@ fn worker_messages_round_trip() {
         turbo: false,
         turbo_skipped_message_age_ms: Some(16_000),
         disable_run_ahead_live_order: true,
+        disable_run_ahead: false,
         checkpoint: Some(workflow_sdk_rs_protocol::sandbox::CheckpointDone {
             capture: Some(workflow_sdk_rs_protocol::sandbox::CheckpointCapture {
                 persist: true,

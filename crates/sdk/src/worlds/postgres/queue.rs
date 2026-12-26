@@ -764,6 +764,7 @@ impl Delivery {
                     .and_then(crate::wire::parse_iso)
                     .map(Timestamp),
                 deployment_id: String::new(),
+                request_id: None,
             };
             let result = self.execute(data, message, meta).await;
             let Some(run_id) = lease_run else {
