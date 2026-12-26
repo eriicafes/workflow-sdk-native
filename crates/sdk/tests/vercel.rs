@@ -20,7 +20,7 @@ use tokio::net::TcpListener;
 use workflow::worlds::local::LocalWorld;
 use workflow::worlds::vercel::{Options, QueueHandler, VercelWorld};
 use workflow::worlds::{HooksGetByTokenInput, StepsListInput, Storage};
-use workflow::{Client, Registry, step, workflow};
+use workflow::{Client, Registry, StartOptions, step, workflow};
 use workflow_sdk_rs_core::protocol::event::{EventType, NewEvent};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::HealthCheckPayload;
@@ -64,10 +64,9 @@ struct Approval {
 
 #[workflow]
 async fn approve(request: String) -> Result<String, workflow::Error> {
-    let hook = workflow::create_hook_with::<Approval>(workflow::HookOptions {
-        token: Some(format!("approval:{request}")),
-        ..Default::default()
-    });
+    let hook = workflow::create_hook_with::<Approval>(
+        workflow::HookOptions::new().token(format!("approval:{request}")),
+    );
     let approval = hook.await?;
     workflow::sleep(Duration::from_millis(300)).await;
     Ok(format!(
@@ -84,10 +83,9 @@ async fn slowly(text: String) -> String {
 
 #[workflow]
 async fn interrupted(request: String) -> Result<String, workflow::Error> {
-    let hook = workflow::create_hook_with::<Approval>(workflow::HookOptions {
-        token: Some(format!("interrupt:{request}")),
-        ..Default::default()
-    });
+    let hook = workflow::create_hook_with::<Approval>(
+        workflow::HookOptions::new().token(format!("interrupt:{request}")),
+    );
     let text = slowly(request).await;
     let approval = hook.await?;
     Ok(format!("{text} by {}", approval.by))
@@ -139,12 +137,15 @@ async fn the_latest_deployment_is_resolved_by_vercels_api() {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_started_in_a_region_are_tagged_with_it() {
     let fake = Fake::start().await;
-    let run = fake.client.start(sum, (1, 1)).region("iad1").await.unwrap();
+    let run = fake
+        .client
+        .start_with(sum, (1, 1), StartOptions::new().region("iad1"))
+        .await
+        .unwrap();
     assert_eq!(region_of(run.run_id()), Some("iad1"));
     let unknown = fake
         .client
-        .start(sum, (1, 1))
-        .region("nowhere")
+        .start_with(sum, (1, 1), StartOptions::new().region("nowhere"))
         .await
         .unwrap();
     assert_eq!(region_of(unknown.run_id()), Some("cdg1"));

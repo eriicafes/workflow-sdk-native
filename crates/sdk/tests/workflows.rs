@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 mod support;
 
 use support::AppendOnlyWorld;
-use workflow::{Client, Registry, StepError, step, workflow};
+use workflow::{Client, Registry, StartOptions, StepError, step, workflow};
 
 #[step]
 async fn add(a: u32, b: u32) -> u32 {
@@ -87,10 +87,9 @@ struct Approval {
 
 #[workflow]
 async fn approve(request: String) -> Result<String, workflow::Error> {
-    let hook = workflow::create_hook_with::<Approval>(workflow::HookOptions {
-        token: Some(format!("approval:{request}")),
-        ..Default::default()
-    });
+    let hook = workflow::create_hook_with::<Approval>(
+        workflow::HookOptions::new().token(format!("approval:{request}")),
+    );
     let approval = hook.await?;
     workflow::sleep(Duration::from_millis(200)).await;
     Ok(format!(
@@ -126,10 +125,10 @@ async fn deterministic() -> (u64, String, u64) {
 
 #[workflow]
 async fn guarded(key: String) -> Result<u64, workflow::Error> {
-    let mut options = workflow::RateLimitOptions::new(key.clone(), 10, Duration::from_secs(60));
-    options.burst = Some(2);
+    let options =
+        workflow::RateLimitOptions::new(key.clone(), 10, Duration::from_secs(60)).burst(2);
     workflow::rate_limit(options).await?;
-    workflow::with_lock(key, workflow::LockOptions::default(), async |slot| {
+    workflow::with_lock(key, workflow::LockOptions::new(), async |slot| {
         u64::from(add(slot.fencing_token() as u32, 0).await)
     })
     .await
@@ -152,12 +151,29 @@ async fn parent(values: Vec<u32>) -> Result<(u32, Vec<String>), workflow::Error>
     Ok((total, ids))
 }
 
+/// Starts a child, then calls a step, then awaits both with the step
+/// first: the child's start is recorded at its call, before the step, and
+/// the children started in a `try_join_all` start in argument order.
+#[workflow]
+async fn starts_at_the_call() -> Result<(u32, u32, Vec<u32>), workflow::Error> {
+    let child = workflow::start(sum, (1, 1));
+    let added = add(10, 20);
+    let (added, child) = workflow::future::join(added, child).await;
+    let child = child?.return_value().await?;
+    let starts = workflow::future::try_join_all([sum.start(2, 2), sum.start(3, 3)]).await?;
+    let mut totals = Vec::new();
+    for run in starts {
+        totals.push(run.return_value().await?);
+    }
+    Ok((added, child, totals))
+}
+
 #[workflow]
 async fn hooked_children() -> Result<String, workflow::Error> {
-    let first = workflow::start(held, ()).hook("child:1").await?;
+    let first = workflow::start_with(held, (), StartOptions::new().hook("child:1")).await?;
     // The running child holds the token, so the second start is refused
     // without a retry.
-    match workflow::start(sum, (2, 2)).hook("child:1").await {
+    match workflow::start_with(sum, (2, 2), StartOptions::new().hook("child:1")).await {
         Ok(_) => Err(workflow::Error::new("the token was claimed twice")),
         Err(error) => {
             release("release:child:1".to_owned()).await?;
@@ -171,10 +187,9 @@ async fn hooked_children() -> Result<String, workflow::Error> {
 /// token until then.
 #[workflow]
 async fn held() -> Result<(), workflow::Error> {
-    workflow::create_hook_with::<bool>(workflow::HookOptions {
-        token: Some("release:child:1".to_owned()),
-        ..Default::default()
-    })
+    workflow::create_hook_with::<bool>(
+        workflow::HookOptions::new().token("release:child:1".to_owned()),
+    )
     .await?;
     Ok(())
 }
@@ -258,11 +273,8 @@ async fn awaits_cancelled_child() -> Result<String, workflow::Error> {
 /// Waits on a hook nobody resumes.
 #[workflow]
 async fn waits_forever() -> Result<(), workflow::Error> {
-    workflow::create_hook_with::<bool>(workflow::HookOptions {
-        token: Some("forever".to_owned()),
-        ..Default::default()
-    })
-    .await?;
+    workflow::create_hook_with::<bool>(workflow::HookOptions::new().token("forever".to_owned()))
+        .await?;
     Ok(())
 }
 
@@ -426,6 +438,41 @@ async fn workflows_start_and_await_child_runs() {
     // The parent replays to the same children.
     let again = client.start(parent, vec![5]).await.unwrap();
     assert_eq!(again.return_value().await.unwrap().0, 23);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn child_starts_are_recorded_at_the_call() {
+    use workflow::worlds::{EventsListInput, Storage};
+    use workflow_sdk_rs_core::protocol::event::EventKind;
+    use workflow_sdk_rs_core::protocol::ids::RunId;
+
+    let (world, client) = worker();
+    let run = client.start(starts_at_the_call, ()).await.unwrap();
+    let (added, child, totals) = run.return_value().await.unwrap();
+    assert_eq!((added, child, totals), (30, 7, vec![11, 15]));
+    let events = world
+        .events()
+        .list(EventsListInput {
+            run_id: RunId(run.run_id().to_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .data;
+    let created: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match &event.kind {
+            EventKind::StepCreated(data) => Some(data.step_name.as_str()),
+            EventKind::StepStarted(data) if data.attempt <= 1 => Some(data.step_name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        created.first().copied(),
+        Some("step//workflow//start_child"),
+        "{created:?}"
+    );
+    assert!(created[1].ends_with("//add"), "{created:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

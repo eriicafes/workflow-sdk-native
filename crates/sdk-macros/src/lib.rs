@@ -15,8 +15,8 @@ use syn::{
 };
 
 /// Turns an async function into a workflow: a unit value that implements
-/// `workflow::Workflow`, with a `start` method of the function's
-/// arguments.
+/// `workflow::Workflow`, with `start` and `start_on` methods of the
+/// function's arguments.
 #[proc_macro_attribute]
 pub fn workflow(args: TokenStream, item: TokenStream) -> TokenStream {
     let item = syn::parse_macro_input!(item as ItemFn);
@@ -202,8 +202,16 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
         )
     };
     let doc = format!(
-        "Starts a run of the workflow `{name}` on the default World, which `workflow::set_world` or the first `workflow::Runtime` sets. Await the returned `workflow::Start`, or set its options first."
+        "Starts a run of the workflow `{name}`, as `workflow::start` does: in workflow code a child run, in step code a run in the step's World, and elsewhere a run in the World `workflow::set_world` set. Await the returned `workflow::Start` for the run's handle."
     );
+    let doc_on = format!(
+        "Starts a run of the workflow `{name}` in `client`'s World, as `workflow::Client::start` does. Await the returned `workflow::Start` for the run's handle."
+    );
+    let client = if arg_names.iter().any(|arg| arg == "client") {
+        format_ident!("__workflow_client")
+    } else {
+        format_ident!("client")
+    };
     Ok(quote! {
         #(#attrs)*
         #[allow(non_camel_case_types)]
@@ -229,6 +237,11 @@ fn expand_workflow(item: ItemFn) -> syn::Result<TokenStream2> {
             #[doc = #doc]
             #vis fn start(self, #(#arg_names: #arg_types),*) -> ::workflow::Start<Self> {
                 ::workflow::start(self, (#(#arg_names),*))
+            }
+
+            #[doc = #doc_on]
+            #vis fn start_on(self, #client: &::workflow::Client, #(#arg_names: #arg_types),*) -> ::workflow::Start<Self> {
+                #client.start(self, (#(#arg_names),*))
             }
         }
 

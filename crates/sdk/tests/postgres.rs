@@ -19,7 +19,7 @@ use workflow::worlds::{
     QueueMeta, QueueOptions, QueuePayload, ResolveData, RunRef, RunsGetManyInput,
     RunsWaitForTerminalStatusInput, Runtime, Storage, World,
 };
-use workflow::{Client, Registry, WorkflowRunStatus, step, workflow};
+use workflow::{Client, Registry, StartOptions, WorkflowRunStatus, step, workflow};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::queue::{LockTickPayload, WorkflowInvokePayload};
 
@@ -65,7 +65,7 @@ async fn enter(name: String, token: u64) -> String {
 
 #[workflow]
 async fn exclusive(name: String) -> Result<(String, bool, bool), workflow::Error> {
-    let slot = workflow::lock("exclusive", workflow::LockOptions::default()).await?;
+    let slot = workflow::lock("exclusive", workflow::LockOptions::new()).await?;
     let entered = enter(name, slot.fencing_token()).await;
     let release = slot.release().await;
     Ok((entered, release.released, release.lease_expired))
@@ -74,12 +74,8 @@ async fn exclusive(name: String) -> Result<(String, bool, bool), workflow::Error
 /// Holds the lock `exclusive` until the hook `token` is resumed.
 #[workflow]
 async fn exclusive_held(token: String) -> Result<bool, workflow::Error> {
-    let slot = workflow::lock("exclusive", workflow::LockOptions::default()).await?;
-    workflow::create_hook_with::<bool>(workflow::HookOptions {
-        token: Some(token),
-        ..Default::default()
-    })
-    .await?;
+    let slot = workflow::lock("exclusive", workflow::LockOptions::new()).await?;
+    workflow::create_hook_with::<bool>(workflow::HookOptions::new().token(token)).await?;
     Ok(slot.release().await.released)
 }
 
@@ -87,8 +83,8 @@ async fn exclusive_held(token: String) -> Result<bool, workflow::Error> {
 async fn limited(calls: u32) -> Result<u32, workflow::Error> {
     let mut passed = 0;
     for _ in 0..calls {
-        let mut options = workflow::RateLimitOptions::new("limited", 1, Duration::from_secs(60));
-        options.max_wait = Some(Duration::from_secs(1));
+        let options = workflow::RateLimitOptions::new("limited", 1, Duration::from_secs(60))
+            .max_wait(Duration::from_secs(1));
         match workflow::rate_limit(options).await {
             Ok(()) => passed += 1,
             Err(error) if error.name() == "RateLimitMaxWaitError" => break,
@@ -1205,8 +1201,7 @@ async fn runs_are_recovered_onto_their_recorded_namespace() {
     .await
     .unwrap();
     let run = Client::new(idle.clone())
-        .start(greet, "ns".to_owned())
-        .namespace("eve")
+        .start_with(greet, "ns".to_owned(), StartOptions::new().namespace("eve"))
         .await
         .unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(

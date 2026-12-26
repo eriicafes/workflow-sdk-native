@@ -1,7 +1,8 @@
 //! Runs a workflow starts, and its waits for them.
 //!
 //! In workflow code, [`start`](crate::start) starts a child run in a step,
-//! so a replay returns the same run. The child records its parent and the
+//! scheduled at the call as a step function's call is, so a replay returns
+//! the same run. The child records its parent and the
 //! first run of its lineage as the `$parentRunId` and `$rootRunId`
 //! attributes, and its execution context names the parent as the run to
 //! notify when it finishes, as the Workflow SDK's `start()` in a workflow
@@ -17,6 +18,7 @@
 //! reads any other run's at once. The SDK runs those two steps.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -28,7 +30,7 @@ use workflow_sdk_rs_core::protocol::worker::{
 
 use crate::Error;
 use crate::argument_streams::{ArgumentStreams, ChildStream};
-use crate::builtin_steps::{BUILTIN_STEPS, schedule};
+use crate::builtin_steps::BUILTIN_STEPS;
 use crate::client::{Client, RunOutcome};
 use crate::executor::{text, with_replay};
 use crate::reader::Binding;
@@ -114,15 +116,30 @@ struct ChildHook {
     metadata: Option<String>,
 }
 
-/// Starts a child run of the workflow `name` in a step and returns its ID.
-/// The step copies `streams`, streams of the starting run, into the child
-/// once it creates it.
-pub(crate) async fn start(
+/// Starts a child run of the workflow `name` in a step, scheduled at once,
+/// and returns the future of its ID. The step copies `streams`, streams of
+/// the starting run, into the child once it creates it.
+pub(crate) fn start(
     name: &str,
     input: String,
     streams: Vec<ChildStream>,
     options: StartOptions,
-) -> Result<RunId, Error> {
+) -> impl Future<Output = Result<RunId, Error>> + Send + 'static {
+    let scheduled = child_start(name, input, streams, options)
+        .map(|start| crate::builtin_steps::schedule(START_CHILD.name, &start));
+    async move {
+        let output = scheduled?.await?;
+        Ok(RunId(crate::devalue::from_str(&output)?))
+    }
+}
+
+/// A child run's start as the start step takes it.
+fn child_start(
+    name: &str,
+    input: String,
+    streams: Vec<ChildStream>,
+    options: StartOptions,
+) -> Result<ChildStart, Error> {
     let hook = match options.hook {
         Some(hook) => {
             let settled = hook.settle()?;
@@ -139,7 +156,7 @@ pub(crate) async fn start(
         DeploymentId::Latest => (None, true),
         DeploymentId::Id(id) => (Some(id), false),
     };
-    let start = ChildStart {
+    Ok(ChildStart {
         workflow_name: name.to_owned(),
         input,
         deployment_id,
@@ -155,9 +172,7 @@ pub(crate) async fn start(
         namespace: options.namespace,
         allow_speculative_decisions: options.allow_speculative_decisions,
         streams,
-    };
-    let output = schedule(START_CHILD.name, &start).await?;
-    Ok(RunId(crate::devalue::from_str(&output)?))
+    })
 }
 
 /// Waits for `run_id` to finish and returns its output as devalue text, or

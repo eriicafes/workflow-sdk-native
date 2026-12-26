@@ -40,12 +40,10 @@ struct Tag {
 /// carries metadata.
 #[workflow]
 async fn takes_an_order() -> Result<Order, workflow::Error> {
-    let options = HookOptions {
-        token: Some("orders:1".to_owned()),
-        min_retention: Some(Duration::from_secs(24 * 60 * 60)),
-        ..HookOptions::default()
-    }
-    .with_metadata(&Tag { kind: "order" })?;
+    let options = HookOptions::new()
+        .token("orders:1".to_owned())
+        .min_retention(Duration::from_secs(24 * 60 * 60))
+        .metadata(&Tag { kind: "order" });
     let hook = ORDERS.create_with(options);
     let order = hook.await?;
     // Workflow code cannot resume hooks.
@@ -129,7 +127,7 @@ async fn typed_hooks_carry_metadata_and_retention() {
         quantity: 0,
     };
     let refused = ORDERS
-        .resume_with(&client, "orders:1", &empty)
+        .resume_on(&client, "orders:1", &empty)
         .await
         .unwrap_err();
     assert_eq!(
@@ -145,10 +143,7 @@ async fn typed_hooks_carry_metadata_and_retention() {
         id: "o1".to_owned(),
         quantity: 2,
     };
-    ORDERS
-        .resume_with(&client, "orders:1", &order)
-        .await
-        .unwrap();
+    ORDERS.resume_on(&client, "orders:1", &order).await.unwrap();
     assert_eq!(run.return_value().await.unwrap(), order);
 }
 

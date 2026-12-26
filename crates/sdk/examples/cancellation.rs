@@ -3,12 +3,13 @@
 //! timeout.
 //!
 //! ```sh
-//! cargo run -p workflow-sdk-rs --example cancellation --features local
+//! cargo run -p workflow-sdk-rs --example cancellation --features testing
 //! ```
 
 use std::time::Duration;
 
-use workflow::{AbortController, AbortSignal, Registry, step, workflow};
+use workflow::worlds::testing::TestWorld;
+use workflow::{AbortSignal, step, workflow};
 
 /// Answers after `delay`, or gives up for good once its signal aborts.
 #[step]
@@ -32,7 +33,7 @@ async fn lookup(
 #[workflow]
 async fn fastest() -> Result<String, workflow::Error> {
     let winner = {
-        let controller = AbortController::new();
+        let controller = workflow::AbortController::new();
         // Aborts the controller at the end of the block, stopping the loser.
         let _abort = controller.abort_on_drop();
         workflow::future::race([
@@ -53,8 +54,9 @@ async fn fastest() -> Result<String, workflow::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let _world = workflow::worlds::local::LocalWorld::open_temp(Registry::registered());
-    let run = fastest.start().await?;
+    // A World in a temporary directory, removed when it is dropped.
+    let world = TestWorld::new();
+    let run = fastest.start_on(world.client()).await?;
     println!("{}", run.return_value().await?);
-    Ok(())
+    world.close().await
 }

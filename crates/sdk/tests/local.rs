@@ -62,15 +62,18 @@ async fn runs_are_stored_in_the_data_directory() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_started_on_the_latest_deployment_start_on_the_current_one() {
-    use workflow::DeploymentId;
     use workflow::worlds::{Queue, RunsGetInput, Storage};
+    use workflow::{DeploymentId, StartOptions};
     use workflow_sdk_rs_core::protocol::ids::RunId;
 
     let dir = data_dir("latest");
     let world = LocalWorld::open(&dir, Registry::registered()).unwrap();
     let run = Client::new(world.clone())
-        .start(greet, "di".to_owned())
-        .deployment_id(DeploymentId::Latest)
+        .start_with(
+            greet,
+            "di".to_owned(),
+            StartOptions::new().deployment_id(DeploymentId::Latest),
+        )
         .await
         .unwrap();
     assert_eq!(run.return_value().await.unwrap(), "HELLO DI!");
@@ -97,12 +100,16 @@ async fn start_options_are_set_on_the_created_run() {
     let client = Client::new(world.clone());
     let source = "wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV";
     let run = client
-        .start(greet, "ed".to_owned())
-        .attributes([("customer", "c_1")])
-        .retention(RunRetention::None)
-        .hook(StartHookOptions::new("approval:ed").metadata(&"note"))
-        .replayed_from_run_id(source)
-        .compress_arguments(false)
+        .start_with(
+            greet,
+            "ed".to_owned(),
+            StartOptions::new()
+                .attributes([("customer", "c_1")])
+                .retention(RunRetention::None)
+                .hook(StartHookOptions::new("approval:ed").metadata(&"note"))
+                .replayed_from_run_id(source)
+                .compress_arguments(false),
+        )
         .await
         .unwrap();
     let stored = world
@@ -149,25 +156,21 @@ async fn start_options_are_set_on_the_created_run() {
         .unwrap();
     assert_eq!(hook.run_id.0, run.run_id());
 
-    // Another run cannot claim the token, and options set at once replace
-    // those set before.
-    let options = StartOptions {
-        hook: Some("approval:ed".into()),
-        ..StartOptions::default()
-    };
-    let taken = client
-        .start(greet, "fi".to_owned())
-        .region("ignored")
-        .options(options)
-        .await;
+    // Another run cannot claim the token.
+    let options = StartOptions::new().region("ignored").hook("approval:ed");
+    let taken = client.start_with(greet, "fi".to_owned(), options).await;
     let taken = taken.err().expect("the token is taken").to_string();
     assert!(taken.contains(run.run_id()), "{taken}");
 
     // A run takes the spec version it names, which gates its options.
     let stamped = client
-        .start(greet, "gu".to_owned())
-        .spec_version(4)
-        .attributes([("customer", "c_2")])
+        .start_with(
+            greet,
+            "gu".to_owned(),
+            StartOptions::new()
+                .spec_version(4)
+                .attributes([("customer", "c_2")]),
+        )
         .await
         .unwrap();
     let stored = world
@@ -181,8 +184,11 @@ async fn start_options_are_set_on_the_created_run() {
     assert_eq!(stored.spec_version, 4);
 
     let reserved = client
-        .start(greet, "x".to_owned())
-        .attributes([("$own", "x")])
+        .start_with(
+            greet,
+            "x".to_owned(),
+            StartOptions::new().attributes([("$own", "x")]),
+        )
         .await;
     assert_eq!(
         reserved
@@ -193,21 +199,34 @@ async fn start_options_are_set_on_the_created_run() {
     );
 
     for invalid in [
-        client.start(greet, "x".to_owned()).hook("").await,
         client
-            .start(greet, "x".to_owned())
-            .replayed_from_run_id("run_1")
-            .await,
-        client.start(greet, "x".to_owned()).spec_version(0).await,
-        client
-            .start(greet, "x".to_owned())
-            .spec_version(2)
-            .hook("t")
+            .start_with(greet, "x".to_owned(), StartOptions::new().hook(""))
             .await,
         client
-            .start(greet, "x".to_owned())
-            .spec_version(3)
-            .retention(RunRetention::None)
+            .start_with(
+                greet,
+                "x".to_owned(),
+                StartOptions::new().replayed_from_run_id("run_1"),
+            )
+            .await,
+        client
+            .start_with(greet, "x".to_owned(), StartOptions::new().spec_version(0))
+            .await,
+        client
+            .start_with(
+                greet,
+                "x".to_owned(),
+                StartOptions::new().spec_version(2).hook("t"),
+            )
+            .await,
+        client
+            .start_with(
+                greet,
+                "x".to_owned(),
+                StartOptions::new()
+                    .spec_version(3)
+                    .retention(RunRetention::None),
+            )
             .await,
     ] {
         let error = invalid.err().expect("refused");
@@ -346,7 +365,7 @@ async fn enter(name: String, token: u64) -> String {
 
 #[workflow]
 async fn exclusive(name: String) -> Result<(String, bool, bool), workflow::Error> {
-    let slot = workflow::lock("exclusive", workflow::LockOptions::default()).await?;
+    let slot = workflow::lock("exclusive", workflow::LockOptions::new()).await?;
     let entered = enter(name, slot.fencing_token()).await;
     let release = slot.release().await;
     Ok((entered, release.released, release.lease_expired))
@@ -371,10 +390,7 @@ async fn relock() -> Result<Vec<u64>, workflow::Error> {
 
 #[workflow]
 async fn too_many() -> Result<(), workflow::Error> {
-    let options = workflow::LockOptions {
-        concurrency: 0,
-        ..workflow::LockOptions::default()
-    };
+    let options = workflow::LockOptions::new().concurrency(0);
     workflow::lock("too-many", options).await.map(|_| ())
 }
 
@@ -382,8 +398,8 @@ async fn too_many() -> Result<(), workflow::Error> {
 async fn limited(calls: u32) -> Result<u32, workflow::Error> {
     let mut passed = 0;
     for _ in 0..calls {
-        let mut options = workflow::RateLimitOptions::new("limited", 1, Duration::from_secs(60));
-        options.max_wait = Some(Duration::from_secs(1));
+        let options = workflow::RateLimitOptions::new("limited", 1, Duration::from_secs(60))
+            .max_wait(Duration::from_secs(1));
         match workflow::rate_limit(options).await {
             Ok(()) => passed += 1,
             Err(error) if error.name() == "RateLimitMaxWaitError" => break,

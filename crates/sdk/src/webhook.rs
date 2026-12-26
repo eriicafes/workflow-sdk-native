@@ -79,11 +79,11 @@ pub fn create_webhook_with(options: WebhookOptions) -> Webhook {
         RespondWith::Manual => Some(metadata_text(&Value::String("manual".into()))),
         RespondWith::Response(response) => Some(metadata_text(&response)),
     };
-    let hook = create_hook_with(HookOptions {
-        is_webhook: true,
-        metadata,
-        ..HookOptions::default()
-    });
+    let mut options = HookOptions::new().is_webhook(true);
+    if let Some(metadata) = metadata {
+        options = options.with_metadata_text(metadata);
+    }
+    let hook = create_hook_with(options);
     let base_url = crate::api::get_workflow_metadata()
         .map(|metadata| metadata.url)
         .unwrap_or_default();

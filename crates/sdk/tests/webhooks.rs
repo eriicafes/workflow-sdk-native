@@ -108,10 +108,7 @@ async fn answers_manually() -> Result<u32, workflow::Error> {
 
 #[workflow]
 async fn holds_a_plain_hook() -> Result<String, workflow::Error> {
-    let hook = create_hook_with::<String>(HookOptions {
-        token: Some("plain:webhooks".to_owned()),
-        ..HookOptions::default()
-    });
+    let hook = create_hook_with::<String>(HookOptions::new().token("plain:webhooks".to_owned()));
     hook.await
 }
 

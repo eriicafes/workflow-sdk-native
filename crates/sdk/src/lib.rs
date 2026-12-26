@@ -24,6 +24,8 @@
 //!
 //! # async fn main() -> Result<(), workflow::Error> {
 //! let world = workflow::worlds::local::LocalWorld::open_temp(workflow::Registry::registered());
+//! // The World `start`, `resume_hook` and `get_run` use, set once in main.
+//! workflow::set_world(world);
 //! let run = place_order.start("order_1".into(), 100).await?;
 //! let charge = run.return_value().await?;
 //! # Ok(()) }
@@ -36,6 +38,14 @@
 //! function's arguments, or with [`start`] or [`Client::start`], which take
 //! them as one value: the argument itself for one, `()` for none and a
 //! tuple for more. Its name is `workflow//<module path>//<function>`.
+//!
+//! Outside workflow and step code, [`start`], [`resume_hook`] and
+//! [`get_run`] use the World [`set_world`] set, which an app sets once in
+//! `main`, and fail when none is set. Code that holds a [`Client`], such as
+//! a test with its own World from `worlds::testing`, starts runs with
+//! [`Client::start`] or the workflow's `start_on(&client, ..)`, so each
+//! call names its World. [`start_with`] and [`Client::start_with`] take a
+//! [`StartOptions`].
 //!
 //! Workflow code replays from its start on every delivery, so it must
 //! reach the same steps, sleeps and hooks in the same order every time.
@@ -228,7 +238,9 @@ pub use runs_api::{
     get_hook_by_token,
 };
 pub use runtime::{BoundExecutor, Executor, Runtime};
-pub use start::{DeploymentId, RunRetention, Start, StartHookOptions, StartOptions, start};
+pub use start::{
+    DeploymentId, RunRetention, Start, StartHookOptions, StartOptions, start, start_with,
+};
 pub use step::{StepMetadata, get_step_metadata};
 pub use stream::{StreamWriter, WritableStream, get_writable};
 pub use webhook::{

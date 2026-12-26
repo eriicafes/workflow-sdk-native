@@ -15,7 +15,7 @@ use workflow::worlds::{
     BoxFuture, EventsListInput, EventsSubscribeInput, Executor, QueueHandlerResult, QueueMeta,
     QueuePayload, ResolveData, RunsWaitForTerminalStatusInput, Runtime, Storage, World,
 };
-use workflow::{Client, Registry, workflow};
+use workflow::{Client, Registry, StartOptions, workflow};
 use workflow_sdk_rs_core::protocol::event::EventType;
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::status::Status;
@@ -23,11 +23,7 @@ use workflow_sdk_rs_core::protocol::status::Status;
 /// Waits on the hook `token`.
 #[workflow]
 async fn held(token: String) -> Result<bool, workflow::Error> {
-    workflow::create_hook_with::<bool>(workflow::HookOptions {
-        token: Some(token),
-        ..Default::default()
-    })
-    .await
+    workflow::create_hook_with::<bool>(workflow::HookOptions::new().token(token)).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -141,8 +137,11 @@ async fn recovery_can_be_skipped_and_uses_the_runs_queue_namespace() {
     let dir = data_dir("recovery");
     let world = LocalWorld::open(&dir, Idle::default()).unwrap();
     let run = Client::new(world.clone())
-        .start(held, "recovery:1".to_owned())
-        .namespace("tenant-a")
+        .start_with(
+            held,
+            "recovery:1".to_owned(),
+            StartOptions::new().namespace("tenant-a"),
+        )
         .await
         .unwrap();
     // Its delivery never ends, so it is dropped rather than closed.

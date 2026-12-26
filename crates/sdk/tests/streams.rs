@@ -15,7 +15,8 @@ mod support;
 use support::AppendOnlyWorld;
 use workflow::worlds::{StreamRef, Streamer, StreamsWriteMultiInput};
 use workflow::{
-    Client, ReadableStream, Registry, WorkflowReadableStreamOptions, WritableStream, step, workflow,
+    Client, ReadableStream, Registry, StartOptions, WorkflowReadableStreamOptions, WritableStream,
+    step, workflow,
 };
 use workflow_sdk_rs_core::protocol::ids::RunId;
 use workflow_sdk_rs_core::protocol::payload::Payload;
@@ -374,10 +375,10 @@ async fn joins_streamed(body: ReadableStream<Uint8Array>) -> Result<String, work
 /// release hook is resumed.
 #[workflow]
 async fn holds_streamed(numbers: ReadableStream<u32>) -> Result<String, workflow::Error> {
-    workflow::create_hook_with::<bool>(workflow::HookOptions {
-        token: Some(format!("release:{}", numbers.name().unwrap_or_default())),
-        ..Default::default()
-    })
+    workflow::create_hook_with::<bool>(
+        workflow::HookOptions::new()
+            .token(format!("release:{}", numbers.name().unwrap_or_default())),
+    )
     .await?;
     Ok(numbers.name().unwrap_or_default().to_owned())
 }
@@ -478,8 +479,11 @@ async fn a_refused_hooked_start_leaves_its_source_unread() {
     let (first, _) = watched(vec![1]);
     let first = ReadableStream::from_stream(first);
     let holder = client
-        .start(holds_streamed, first.clone())
-        .hook("streams:one")
+        .start_with(
+            holds_streamed,
+            first.clone(),
+            StartOptions::new().hook("streams:one"),
+        )
         .await
         .unwrap();
     bounded(first.piped()).await.unwrap();
@@ -487,8 +491,11 @@ async fn a_refused_hooked_start_leaves_its_source_unread() {
     let (source, read) = watched(vec![2]);
     let refused = ReadableStream::from_stream(source);
     let error = client
-        .start(sums_streamed, refused.clone())
-        .hook("streams:one")
+        .start_with(
+            sums_streamed,
+            refused.clone(),
+            StartOptions::new().hook("streams:one"),
+        )
         .await
         .err()
         .expect("the token is held");
@@ -731,16 +738,22 @@ async fn a_refused_hooked_start_copies_nothing() {
         .unwrap();
     let held = ticks.clone().cast::<u32>();
     let holder = client
-        .start(holds_streamed, held.clone())
-        .hook("copies:one")
+        .start_with(
+            holds_streamed,
+            held.clone(),
+            StartOptions::new().hook("copies:one"),
+        )
         .await
         .unwrap();
     bounded(held.piped()).await.unwrap();
 
     let refused = ticks.cast::<u32>();
     let error = client
-        .start(sums_streamed, refused.clone())
-        .hook("copies:one")
+        .start_with(
+            sums_streamed,
+            refused.clone(),
+            StartOptions::new().hook("copies:one"),
+        )
         .await
         .err()
         .expect("the token is held");
@@ -905,10 +918,9 @@ async fn a_handle_passed_within_its_run_keeps_its_name() {
 /// Collects the ticks of a stream a hook's payload holds.
 #[workflow]
 async fn awaits_ticks(token: String) -> Result<Vec<u32>, workflow::Error> {
-    let ticks = workflow::create_hook_with::<ReadableStream<Tick>>(workflow::HookOptions {
-        token: Some(token),
-        ..Default::default()
-    })
+    let ticks = workflow::create_hook_with::<ReadableStream<Tick>>(
+        workflow::HookOptions::new().token(token),
+    )
     .await?;
     tick_numbers(ticks).await
 }
@@ -1002,10 +1014,9 @@ async fn inline_queued_and_retried_steps_return_copies() {
 /// Sums a stream of its own run a hook's payload names.
 #[workflow]
 async fn awaits_numbers(token: String) -> Result<u32, workflow::Error> {
-    let numbers = workflow::create_hook_with::<ReadableStream<u32>>(workflow::HookOptions {
-        token: Some(token),
-        ..Default::default()
-    })
+    let numbers = workflow::create_hook_with::<ReadableStream<u32>>(
+        workflow::HookOptions::new().token(token),
+    )
     .await?;
     sum_numbers(numbers).await
 }

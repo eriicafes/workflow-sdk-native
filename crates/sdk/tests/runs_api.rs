@@ -14,7 +14,7 @@ use workflow::worlds::{
     CancelOutcome, DeleteDataOutcome, EventsListInput, HooksGetByTokenInput, Run as RunEntity,
     RunsGetInput, Storage,
 };
-use workflow::{Client, Registry, Run, StopSleepOptions, step, workflow};
+use workflow::{Client, Registry, Run, StartOptions, StopSleepOptions, step, workflow};
 use workflow_sdk_rs_core::protocol::event::{EventKind, EventType, JsonValue};
 use workflow_sdk_rs_core::protocol::ids::RunId;
 
@@ -38,11 +38,7 @@ async fn sleepy(a: u32) -> u32 {
 /// Waits on the hook `token`.
 #[workflow]
 async fn waits(token: String) -> Result<bool, workflow::Error> {
-    workflow::create_hook_with::<bool>(workflow::HookOptions {
-        token: Some(token),
-        ..Default::default()
-    })
-    .await
+    workflow::create_hook_with::<bool>(workflow::HookOptions::new().token(token)).await
 }
 
 /// Reads a child's metadata, cancels it and reports what it saw.
@@ -379,7 +375,10 @@ async fn run_handles_pass_through_steps() {
 #[tokio::test(flavor = "multi_thread")]
 async fn runs_record_their_queue_namespace() {
     let (world, client) = worker();
-    let run = client.start(sum, (2, 2)).namespace("eve").await.unwrap();
+    let run = client
+        .start_with(sum, (2, 2), StartOptions::new().namespace("eve"))
+        .await
+        .unwrap();
     assert_eq!(run.return_value().await.unwrap(), 4);
     let recorded = read_run(&world, run.run_id()).await;
     assert_eq!(

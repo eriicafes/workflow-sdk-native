@@ -1,7 +1,12 @@
-//! Starting runs: [`start`] and [`Client::start`] return a [`Start`],
-//! which sets its options and creates the run when awaited.
+//! Starting runs: [`start`], [`start_with`], [`Client::start`] and
+//! [`Client::start_with`] return a [`Start`], the future of the run's
+//! handle.
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -31,62 +36,168 @@ use crate::runtime::now;
 use crate::worlds::{BoxFuture, World, world_error};
 use crate::{Error, executor};
 
-/// Starts a run of a workflow on the default World: the World of the
-/// running step, or else the one [`set_world`](crate::set_world) set or the first a
-/// [`Runtime`](crate::Runtime) was made for, such as a World created with
-/// its executor. Await the [`Start`] to start it as it is, or set its
-/// options first:
+/// Starts a run of a workflow with `args`, as the Workflow SDK's
+/// `start(workflow, args)` does: in workflow code a child run in the run's
+/// World, in step code a run in the step's World, and elsewhere a run in
+/// the World [`set_world`](crate::set_world) set, failing when none is set.
+/// Await the [`Start`] for the run's handle:
 ///
 /// ```ignore
-/// let run = workflow::start(place_order, order)
-///     .deployment_id(DeploymentId::Latest)
-///     .attributes([("customer", customer_id)])
-///     .await?;
+/// let run = workflow::start(place_order, (order_id, 4_200)).await?;
 /// ```
+///
+/// Code that holds a [`Client`], such as a test or a server with several
+/// Worlds, starts runs with [`Client::start`] instead.
 pub fn start<W: Workflow>(workflow: W, args: W::Args) -> Start<W> {
-    Start::new(default_client(), workflow, args)
+    start_with(workflow, args, StartOptions::default())
 }
 
-/// A run to start, as [`start`] and [`Client::start`] return it. Awaiting
-/// it starts the run and returns a handle to it without waiting for it to
-/// finish. Each method sets one of its [`StartOptions`].
-#[must_use = "a run starts only when its Start is awaited"]
+/// Starts a run of a workflow with `args` and options, as the Workflow
+/// SDK's `start(workflow, args, options)` does, in the World [`start`]
+/// picks:
+///
+/// ```ignore
+/// let options = StartOptions::new()
+///     .deployment_id(DeploymentId::Latest)
+///     .attributes([("customer", customer_id)]);
+/// let run = workflow::start_with(place_order, order, options).await?;
+/// ```
+pub fn start_with<W: Workflow>(workflow: W, args: W::Args, options: StartOptions) -> Start<W> {
+    let _ = workflow;
+    Start::new(default_client(), args, options)
+}
+
+/// The start of a run, as [`start`] and [`Client::start`] return it: a
+/// future of the run's handle, which resolves once the run is created,
+/// without waiting for it to finish.
+///
+/// In workflow code the child run's start is recorded at the call, as a
+/// step's is, so it keeps its place in the run whenever it is awaited, and
+/// the child is started even when the `Start` is never awaited. Elsewhere,
+/// nothing happens until it is awaited. It is a future, so
+/// [`future::join_all`](crate::future::join_all) and the other combinators
+/// take it as it is.
+#[must_use = "outside workflow code, a run starts only when its Start is awaited"]
 pub struct Start<W: Workflow> {
-    client: Result<Client, Error>,
-    args: W::Args,
-    options: StartOptions,
+    future: BoxFuture<'static, Result<Run<W::Output>, Error>>,
+    _workflow: PhantomData<fn() -> W>,
 }
 
 impl<W: Workflow> Start<W> {
-    pub(crate) fn new(client: Result<Client, Error>, workflow: W, args: W::Args) -> Self {
-        let _ = workflow;
+    /// Starts a run with `client`, or in workflow code a child run in the
+    /// run's World, whose start step is scheduled at once.
+    pub(crate) fn new(client: Result<Client, Error>, args: W::Args, options: StartOptions) -> Self {
+        let replay =
+            executor::with_replay(|replay| (replay.run.run_id.clone(), replay.world.clone()));
+        let future = match replay {
+            Some((parent, world)) => start_child::<W>(parent, world, &args, options),
+            None => Box::pin(async move {
+                let client = client?;
+                // The handles of sources and of runs' streams in the
+                // arguments claim them, for the start to pipe once its run
+                // is started.
+                let (text, streams) =
+                    argument_streams::collect(Target::Run(None), || W::encode_args(&args));
+                let run_id = client.start_text(W::NAME, text?, options, streams).await?;
+                Ok(client.get_run(run_id.0))
+            }),
+        };
         Start {
-            client,
-            args,
-            options: StartOptions::default(),
+            future,
+            _workflow: PhantomData,
         }
     }
+}
 
-    /// Sets every option at once, replacing those set before.
-    pub fn options(mut self, options: StartOptions) -> Self {
-        self.options = options;
-        self
+impl<W: Workflow> Future for Start<W> {
+    type Output = Result<Run<W::Output>, Error>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.future.as_mut().poll(cx)
+    }
+}
+
+/// Starts a child run of `W` in workflow code: schedules its start step at
+/// once, and returns the future of the child's handle.
+fn start_child<W: Workflow>(
+    parent: RunId,
+    world: std::sync::Arc<dyn World>,
+    args: &W::Args,
+    options: StartOptions,
+) -> BoxFuture<'static, Result<Run<W::Output>, Error>> {
+    let client = Client::from_arc(world);
+    // The handles of the run's streams name copies the start step makes,
+    // named from the run's seed.
+    let (text, streams) = argument_streams::collect(Target::Child, || W::encode_args(args));
+    let text = match text {
+        Ok(text) => text,
+        Err(error) => return Box::pin(std::future::ready(Err(error.into()))),
+    };
+    if options.hook.is_some() && client.world.capabilities().atomic_start_hook.is_none() {
+        return Box::pin(std::future::ready(Err(Error::new(
+            "workflow: StartOptions::hook: the World does not create start hooks",
+        ))));
+    }
+    let started = crate::children::start(W::NAME, text, streams.into_children(), options);
+    Box::pin(async move {
+        let run_id = started.await?;
+        Ok(client.get_run(run_id.0).with_parent(parent))
+    })
+}
+
+/// The options of a run to start, as the Workflow SDK's `start` takes them,
+/// for [`start_with`] and [`Client::start_with`]. [`StartOptions::new`]
+/// starts a run as [`start`] without options does; each method sets one
+/// option.
+#[derive(Clone, Debug)]
+pub struct StartOptions {
+    pub(crate) deployment_id: DeploymentId,
+    pub(crate) retention: RunRetention,
+    pub(crate) attributes: BTreeMap<String, String>,
+    pub(crate) allow_reserved_attributes: bool,
+    pub(crate) compress_arguments: bool,
+    pub(crate) region: Option<String>,
+    pub(crate) hook: Option<StartHookOptions>,
+    pub(crate) spec_version: Option<u32>,
+    pub(crate) replayed_from_run_id: Option<String>,
+    pub(crate) namespace: Option<String>,
+    pub(crate) allow_speculative_decisions: Option<bool>,
+}
+
+impl StartOptions {
+    /// Returns the options of a start without options.
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Sets the deployment the run starts on and stays pinned to. See
-    /// [`StartOptions::deployment_id`].
+    /// Sets the deployment the run starts on and stays pinned to. With
+    /// [`DeploymentId::Latest`], a workflow that starts its next run before
+    /// it finishes, such as a daily chain, moves to new code at that
+    /// boundary. Use it only for runs nothing waits on the output of, since
+    /// a newer deployment may return a different output. On Worlds without
+    /// deployment affinity it changes nothing.
     pub fn deployment_id(mut self, deployment_id: DeploymentId) -> Self {
-        self.options.deployment_id = deployment_id;
+        self.deployment_id = deployment_id;
         self
     }
 
-    /// Adds plain-text attributes to set on the run as it is created.
+    /// Sets how long the run's data is kept after it finishes, recorded as
+    /// the `$retention` attribute, which it wins over in
+    /// [`attributes`](Self::attributes), as the Workflow SDK's
+    /// `experimental_retention` sets it.
+    pub fn retention(mut self, retention: RunRetention) -> Self {
+        self.retention = retention;
+        self
+    }
+
+    /// Adds plain-text attributes to set on the run as it is created,
+    /// within the World's limits.
     pub fn attributes<K, V>(mut self, attributes: impl IntoIterator<Item = (K, V)>) -> Self
     where
         K: Into<String>,
         V: Into<String>,
     {
-        self.options.attributes.extend(
+        self.attributes.extend(
             attributes
                 .into_iter()
                 .map(|(key, value)| (key.into(), value.into())),
@@ -97,169 +208,76 @@ impl<W: Workflow> Start<W> {
     /// Permits attribute keys that start with `$`, which are reserved for
     /// framework and library code.
     pub fn allow_reserved_attributes(mut self) -> Self {
-        self.options.allow_reserved_attributes = true;
+        self.allow_reserved_attributes = true;
         self
     }
 
-    /// Sets whether the run's arguments are stored compressed. See
-    /// [`StartOptions::compress_arguments`].
+    /// Sets whether the run's arguments are stored compressed when the run
+    /// can decode them, as by default; `false` stores them uncompressed,
+    /// for arguments that do not compress, such as media or encrypted
+    /// bytes.
     pub fn compress_arguments(mut self, compress: bool) -> Self {
-        self.options.compress_arguments = compress;
+        self.compress_arguments = compress;
         self
     }
 
-    /// Sets the region the run's data lives in. See [`StartOptions::region`].
+    /// Sets the region the run's data lives in and its deliveries are
+    /// routed to, one of the World's regions. Only a World with regional
+    /// run IDs, such as Vercel's, uses it; by default the World picks.
     pub fn region(mut self, region: impl Into<String>) -> Self {
-        self.options.region = Some(region.into());
+        self.region = Some(region.into());
         self
     }
 
     /// Creates a hook with the run, claiming its token: a token, or a
-    /// [`StartHookOptions`] with a retention and metadata. See
-    /// [`StartOptions::hook`].
-    pub fn hook(mut self, hook: impl Into<StartHookOptions>) -> Self {
-        self.options.hook = Some(hook.into());
-        self
-    }
-
-    /// Sets how long the run's data is kept after it finishes.
-    pub fn retention(mut self, retention: RunRetention) -> Self {
-        self.options.retention = retention;
-        self
-    }
-
-    /// Sets the spec version of the run. See [`StartOptions::spec_version`].
-    pub fn spec_version(mut self, version: u32) -> Self {
-        self.options.spec_version = Some(version);
-        self
-    }
-
-    /// Records the run as a replay of the run `run_id`. See
-    /// [`StartOptions::replayed_from_run_id`].
-    pub fn replayed_from_run_id(mut self, run_id: impl Into<String>) -> Self {
-        self.options.replayed_from_run_id = Some(run_id.into());
-        self
-    }
-
-    /// Sets the run's own setting for speculative decisions. See
-    /// [`StartOptions::allow_speculative_decisions`].
-    pub fn allow_speculative_decisions(mut self, allow: bool) -> Self {
-        self.options.allow_speculative_decisions = Some(allow);
-        self
-    }
-
-    /// Sets the queue namespace of the deployment the run starts on. See
-    /// [`StartOptions::namespace`].
-    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
-        self.options.namespace = Some(namespace.into());
-        self
-    }
-
-    async fn run(self) -> Result<Run<W::Output>, Error> {
-        // In workflow code, the run is a child created in the run's World.
-        if let Some((parent, world)) =
-            executor::with_replay(|replay| (replay.run.run_id.clone(), replay.world.clone()))
-        {
-            let client = Client::from_arc(world);
-            // The handles of the run's streams name copies the start step
-            // makes, named from the run's seed.
-            let (text, streams) =
-                argument_streams::collect(Target::Child, || W::encode_args(&self.args));
-            let text = text?;
-            if self.options.hook.is_some()
-                && client.world.capabilities().atomic_start_hook.is_none()
-            {
-                return Err(Error::new(
-                    "workflow: StartOptions::hook: the World does not create start hooks",
-                ));
-            }
-            let run_id =
-                crate::children::start(W::NAME, text, streams.into_children(), self.options)
-                    .await?;
-            return Ok(client.get_run(run_id.0).with_parent(parent));
-        }
-        let client = self.client?;
-        // The handles of sources and of runs' streams in the arguments
-        // claim them, for the start to pipe once its run is started.
-        let (text, streams) =
-            argument_streams::collect(Target::Run(None), || W::encode_args(&self.args));
-        let run_id = client
-            .start_text(W::NAME, text?, self.options, streams)
-            .await?;
-        Ok(client.get_run(run_id.0))
-    }
-}
-
-impl<W: Workflow> std::future::IntoFuture for Start<W>
-where
-    W::Args: 'static,
-{
-    type Output = Result<Run<W::Output>, Error>;
-    type IntoFuture = BoxFuture<'static, Self::Output>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.run())
-    }
-}
-
-/// The options of a run to start, as [`Start`] sets them one at a time or
-/// [`Start::options`] all at once, as the Workflow SDK's `start` takes
-/// them. The default starts a run as [`start`] without options does.
-#[derive(Clone, Debug)]
-pub struct StartOptions {
-    /// The deployment the run starts on and stays pinned to. With
-    /// [`DeploymentId::Latest`], a workflow that starts its next run before
-    /// it finishes, such as a daily chain, moves to new code at that
-    /// boundary. Use it only for runs nothing waits on the output of, since
-    /// a newer deployment may return a different output. On Worlds without
-    /// deployment affinity it changes nothing.
-    pub deployment_id: DeploymentId,
-    /// How long the run's data is kept after it finishes, recorded as the
-    /// `$retention` attribute, which it wins over in `attributes`, as the
-    /// Workflow SDK's `experimental_retention` sets it.
-    pub retention: RunRetention,
-    /// Plain-text attributes set on the run as it is created, within the
-    /// World's limits.
-    pub attributes: BTreeMap<String, String>,
-    /// Permits keys in `attributes` that start with `$`, which are reserved
-    /// for framework and library code.
-    pub allow_reserved_attributes: bool,
-    /// Stores the run's arguments compressed when the run can decode them,
-    /// as by default; `false` stores them uncompressed, for arguments that
-    /// do not compress, such as media or encrypted bytes.
-    pub compress_arguments: bool,
-    /// The region the run's data lives in and its deliveries are routed
-    /// to, one of the World's regions. Only a World with regional run IDs,
-    /// such as Vercel's, uses it; `None` leaves it to the World.
-    pub region: Option<String>,
-    /// A hook created with the run, claiming its token. When another run
+    /// [`StartHookOptions`] with a retention and metadata. When another run
     /// holds the token, no run is created and the start fails with the
     /// World's `hook_conflict` error. The workflow opens the hook with the
     /// same token. It needs a World that creates start hooks.
-    pub hook: Option<StartHookOptions>,
-    /// The spec version of the run, from 1 to the SDK's; `None` uses the
-    /// World's.
-    pub spec_version: Option<u32>,
-    /// The ID of the run this run replays, `wrun_` and a ULID, recorded in
-    /// the run's execution context, so tools such as the Workflow web UI
+    pub fn hook(mut self, hook: impl Into<StartHookOptions>) -> Self {
+        self.hook = Some(hook.into());
+        self
+    }
+
+    /// Sets the spec version of the run, from 1 to the SDK's; by default
+    /// the World's.
+    pub fn spec_version(mut self, version: u32) -> Self {
+        self.spec_version = Some(version);
+        self
+    }
+
+    /// Records the run as a replay of the run `run_id`, `wrun_` and a ULID,
+    /// in the run's execution context, so tools such as the Workflow web UI
     /// link the replay to its source.
-    pub replayed_from_run_id: Option<String>,
-    /// The queue namespace of the deployment the run starts on, such as
-    /// `eve`, which puts its messages on the `__eve_wkf_workflow_*` queues
-    /// instead of `__wkf_workflow_*`. `None` uses the namespace
+    pub fn replayed_from_run_id(mut self, run_id: impl Into<String>) -> Self {
+        self.replayed_from_run_id = Some(run_id.into());
+        self
+    }
+
+    /// Sets the queue namespace of the deployment the run starts on, such
+    /// as `eve`, which puts its messages on the `__eve_wkf_workflow_*`
+    /// queues instead of `__wkf_workflow_*`. By default the namespace
     /// `WORKFLOW_QUEUE_NAMESPACE` names in this process, so a caller that
     /// starts a run on another deployment, such as a dashboard, names the
     /// target's. The run records it, so its later messages travel on it.
-    pub namespace: Option<String>,
-    /// The run's own setting for speculative decisions: its orchestrators
-    /// keep deciding ahead of their writes while another writer could add
-    /// an event that changes the workflow's path, on a World that stores
-    /// `consumedThrough`. `None` uses `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`
-    /// (`1` or `true`, `0` or `false`) in this process, and a run with
-    /// neither follows the variable where each delivery runs. A run that
-    /// allows them records its engine, as the Workflow SDK records `node`,
-    /// so it keeps one.
-    pub allow_speculative_decisions: Option<bool>,
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = Some(namespace.into());
+        self
+    }
+
+    /// Sets the run's own setting for speculative decisions: its
+    /// orchestrators keep deciding ahead of their writes while another
+    /// writer could add an event that changes the workflow's path, on a
+    /// World that stores `consumedThrough`. By default
+    /// `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS` (`1` or `true`, `0` or
+    /// `false`) in this process decides, and a run with neither follows
+    /// the variable where each delivery runs. A run that allows them
+    /// records its engine, as the Workflow SDK records `node`, so it keeps
+    /// one.
+    pub fn allow_speculative_decisions(mut self, allow: bool) -> Self {
+        self.allow_speculative_decisions = Some(allow);
+        self
+    }
 }
 
 impl Default for StartOptions {
@@ -1013,10 +1031,7 @@ mod tests {
     crate::worlds::serve_namespaces!(Flaky);
 
     fn options(token: &str) -> StartOptions {
-        StartOptions {
-            hook: Some(token.into()),
-            ..StartOptions::default()
-        }
+        StartOptions::new().hook(token)
     }
 
     #[tokio::test]

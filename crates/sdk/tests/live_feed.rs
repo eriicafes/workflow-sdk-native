@@ -36,10 +36,8 @@ async fn held_step(token: String) -> String {
 /// Races a held inline step against the hook `token`.
 #[workflow]
 async fn step_or_hook(token: String) -> Result<String, workflow::Error> {
-    let hook = workflow::create_hook_with::<String>(workflow::HookOptions {
-        token: Some(token.clone()),
-        ..Default::default()
-    });
+    let hook =
+        workflow::create_hook_with::<String>(workflow::HookOptions::new().token(token.clone()));
     match workflow::future::select(held_step(token), hook.into_future()).await {
         Either::Left(step) => Ok(format!("step {step}")),
         Either::Right(payload) => Ok(format!("hook {}", payload?)),
@@ -49,10 +47,8 @@ async fn step_or_hook(token: String) -> Result<String, workflow::Error> {
 /// Awaits a held inline step, then the hook `token`.
 #[workflow]
 async fn step_then_hook(token: String) -> Result<String, workflow::Error> {
-    let hook = workflow::create_hook_with::<String>(workflow::HookOptions {
-        token: Some(token.clone()),
-        ..Default::default()
-    });
+    let hook =
+        workflow::create_hook_with::<String>(workflow::HookOptions::new().token(token.clone()));
     let step = held_step(token).await;
     Ok(format!("step {step}, hook {}", hook.await?))
 }

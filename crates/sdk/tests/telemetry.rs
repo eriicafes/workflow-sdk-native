@@ -45,11 +45,7 @@ async fn parent(a: u32) -> Result<u32, workflow::Error> {
 
 #[workflow]
 async fn waits(token: String) -> Result<bool, workflow::Error> {
-    workflow::create_hook_with::<bool>(workflow::HookOptions {
-        token: Some(token),
-        ..Default::default()
-    })
-    .await
+    workflow::create_hook_with::<bool>(workflow::HookOptions::new().token(token)).await
 }
 
 #[step]

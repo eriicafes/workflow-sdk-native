@@ -65,10 +65,9 @@ async fn publish(line: String) -> Result<(), workflow::Error> {
 #[workflow]
 async fn remote_order(quantity: u32) -> Result<String, workflow::Error> {
     let total = price(quantity).await;
-    let hook = workflow::create_hook_with::<Approval>(workflow::HookOptions {
-        token: Some(format!("remote-order:{quantity}")),
-        ..Default::default()
-    });
+    let hook = workflow::create_hook_with::<Approval>(
+        workflow::HookOptions::new().token(format!("remote-order:{quantity}")),
+    );
     let approval = hook.await?;
     let line = format!("{quantity} for {total}, approved by {}", approval.by);
     publish(line.clone()).await?;

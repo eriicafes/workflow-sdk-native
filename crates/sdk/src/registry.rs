@@ -21,7 +21,7 @@ use crate::worlds::BoxFuture;
 pub trait Workflow: Copy + Send + Sync + 'static {
     /// The workflow's arguments: `()` for none, the argument itself for
     /// one, and a tuple for more.
-    type Args: Send;
+    type Args: Send + 'static;
     /// What the workflow returns when it succeeds.
     type Output: DeserializeOwned + Send + 'static;
     /// The workflow's name, `workflow//<module path>//<function>`.

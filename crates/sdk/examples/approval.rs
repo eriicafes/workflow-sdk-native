@@ -1,14 +1,15 @@
-//! A workflow that waits for a person: it creates a hook with a known
-//! token and sleeps until someone resumes it, on the in-memory test World.
+//! A workflow that waits for a person: the run is started with a hook that
+//! claims a known token, so a person can answer as soon as the start
+//! returns, and the workflow waits for the answer or a day, on the test
+//! World in a temporary directory.
 //!
 //! ```sh
 //! cargo run -p workflow-sdk-rs --example approval --features testing
 //! ```
 
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
-use workflow::{Registry, step, workflow};
+use workflow::worlds::testing::TestWorld;
+use workflow::{StartHookOptions, StartOptions, step, workflow};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Decision {
@@ -23,12 +24,12 @@ async fn notify(request: String) {
 
 #[workflow]
 async fn expense(request: String) -> Result<String, workflow::Error> {
-    let mut hook = workflow::create_hook_with::<Decision>(workflow::HookOptions {
-        token: Some(format!("expense:{request}")),
-        ..Default::default()
-    });
+    // The hook the start claimed the token for.
+    let mut hook = workflow::create_hook_with::<Decision>(
+        workflow::HookOptions::new().token(format!("expense:{request}")),
+    );
     notify(request.clone()).await;
-    let reminder = workflow::sleep(Duration::from_secs(60 * 60 * 24));
+    let reminder = workflow::sleep(std::time::Duration::from_secs(60 * 60 * 24));
     match workflow::future::select(hook.next(), reminder).await {
         workflow::future::Either::Left(decision) => {
             let decision = decision?;
@@ -43,23 +44,20 @@ async fn expense(request: String) -> Result<String, workflow::Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
-    let world = workflow::worlds::local::LocalWorld::open_temp(Registry::registered());
+    let world = TestWorld::new();
+    let client = world.client();
 
-    let run = expense.start("travel-42".into()).await?;
+    // The start claims the hook's token with the run, so the answer can be
+    // sent at once, before the workflow reaches its hook.
+    let options = StartOptions::new().hook(StartHookOptions::new("expense:travel-42"));
+    let run = client
+        .start_with(expense, "travel-42".into(), options)
+        .await?;
     let decision = Decision {
         approved: true,
         by: "ada".into(),
     };
-    // The hook exists once the workflow reached it.
-    while workflow::resume_hook("expense:travel-42", &decision)
-        .await
-        .is_err()
-    {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    client.resume_hook("expense:travel-42", &decision).await?;
     println!("{}", run.return_value().await?);
-    workflow::worlds::World::close(&world)
-        .await
-        .map_err(|error| workflow::Error::new(error.message))?;
-    Ok(())
+    world.close().await
 }

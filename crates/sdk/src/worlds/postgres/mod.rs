@@ -502,9 +502,8 @@ impl PostgresWorld {
 
     /// Starts the World's worker, unless it runs or [`Config::skip_workers`]
     /// is set, then queues again the runs that have not ended, as
-    /// world-postgres's `start` does. Without workers the default World is
-    /// set to this one, and nothing is recovered: the processes with
-    /// workers recover their runs.
+    /// world-postgres's `start` does. Without workers nothing is
+    /// recovered: the processes with workers recover their runs.
     pub async fn start(&self) -> Result<(), Error> {
         self.start_worker().await
     }
@@ -517,7 +516,6 @@ impl PostgresWorld {
                 config.base_job_prefix(),
                 config.reported_deployment_id()
             );
-            crate::client::set_default_world(Arc::new(self.clone()), false);
             return Ok(());
         }
         let mut worker = self.inner.worker.lock().await;

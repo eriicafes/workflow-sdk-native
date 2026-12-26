@@ -179,7 +179,7 @@ impl<T> Run<T> {
 /// the run that started it, so it can be a step's argument or result or a
 /// workflow's. It deserializes into a handle on the World of the code that
 /// reads it: the run's World in workflow code and in a step, and the
-/// default World elsewhere.
+/// World [`set_world`](crate::set_world) set elsewhere.
 impl<T> Serialize for Run<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         RunHandle {
@@ -319,7 +319,7 @@ impl Client {
 
 /// Cancels several runs, as [`Client::cancel_runs`] does, on the World of
 /// the code that calls it: the run's World in workflow code and in a step,
-/// and the default World elsewhere.
+/// and the World [`set_world`](crate::set_world) set elsewhere.
 pub async fn cancel_runs<I, S>(
     run_ids: I,
     options: CancelRunOptions,
@@ -348,7 +348,7 @@ pub async fn get_hook_by_token(token: &str) -> Result<Hook, Error> {
 }
 
 /// A client of the World of the code that calls it: the run's World in
-/// workflow code and in a step, and the default World elsewhere.
+/// workflow code and in a step, and the World `set_world` set elsewhere.
 fn current_client() -> Result<Client, Error> {
     if let Some(world) = executor::with_replay(|replay| replay.world.clone()) {
         return Ok(Client::from_arc(world));

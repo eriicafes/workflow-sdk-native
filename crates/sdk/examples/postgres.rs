@@ -54,7 +54,10 @@ async fn main() -> Result<(), workflow::Error> {
     let world =
         workflow::worlds::postgres::PostgresWorld::open_default(Registry::registered()).await?;
 
-    let run = place_order.start("order_1".into(), 2, 4_200).await?;
+    let client = workflow::Client::new(world.clone());
+    let run = place_order
+        .start_on(&client, "order_1".into(), 2, 4_200)
+        .await?;
     println!("{}:", run.run_id());
     for line in run.return_value().await? {
         println!("  {line}");

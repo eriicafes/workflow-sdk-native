@@ -99,15 +99,12 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// Returns a runtime of `world`. The first World a runtime is made for
-    /// becomes the one [`start`](crate::start) uses, unless
-    /// [`set_world`](crate::set_world) set one.
+    /// Returns a runtime of `world`.
     pub fn new(world: impl World) -> Self {
         Self::from_arc(Arc::new(world))
     }
 
     pub(crate) fn from_arc(world: Arc<dyn World>) -> Self {
-        crate::client::set_default_world(world.clone(), false);
         Runtime {
             world,
             sent_once: Mutex::default(),

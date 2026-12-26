@@ -15,32 +15,25 @@ use crate::executor::{HeldSlot, Replay, with_replay};
 /// The longest a rate limit call waits.
 const MAX_WAIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// One [`rate_limit`] call.
+/// One [`rate_limit`] call, as the Workflow SDK's
+/// `experimental_rateLimit` takes it: [`RateLimitOptions::new`] with the
+/// key and its rate, and a method for each other option.
 #[derive(Clone, Debug)]
 pub struct RateLimitOptions {
-    /// What is limited. Every call with the same key shares its rate. From
-    /// 1 character to 512 bytes; keys that start with `$` are reserved. Keys
-    /// are stored as they are in the run's events, so they should hold no
-    /// personal data.
-    pub key: String,
-    /// How many calls the key lets through per `period`.
-    pub limit: u64,
-    /// The period `limit` applies to, at most a day.
-    pub period: Duration,
-    /// The longest the call waits for its slot, at most and by default 30
-    /// days.
-    pub max_wait: Option<Duration>,
-    /// How many calls may go ahead at once on an idle key; one, no burst,
-    /// by default.
-    pub burst: Option<u64>,
-    /// Allows a key that starts with `$`, which the Workflow SDK's
-    /// libraries own.
-    pub allow_reserved_key: bool,
+    key: String,
+    limit: u64,
+    period: Duration,
+    max_wait: Option<Duration>,
+    burst: Option<u64>,
+    allow_reserved_key: bool,
 }
 
 impl RateLimitOptions {
     /// Returns the options of a call on `key`, which lets `limit` calls
-    /// through per `period`.
+    /// through per `period`, at most a day. Every call with the same key
+    /// shares its rate. A key is from 1 character to 512 bytes; keys that
+    /// start with `$` are reserved. Keys are stored as they are in the
+    /// run's events, so they should hold no personal data.
     pub fn new(key: impl Into<String>, limit: u64, period: Duration) -> Self {
         RateLimitOptions {
             key: key.into(),
@@ -50,6 +43,27 @@ impl RateLimitOptions {
             burst: None,
             allow_reserved_key: false,
         }
+    }
+
+    /// Sets the longest the call waits for its slot, at most and by
+    /// default 30 days.
+    pub fn max_wait(mut self, max_wait: Duration) -> Self {
+        self.max_wait = Some(max_wait);
+        self
+    }
+
+    /// Sets how many calls may go ahead at once on an idle key; one, no
+    /// burst, by default.
+    pub fn burst(mut self, burst: u64) -> Self {
+        self.burst = Some(burst);
+        self
+    }
+
+    /// Allows a key that starts with `$`, which the Workflow SDK's
+    /// libraries own.
+    pub fn allow_reserved_key(mut self) -> Self {
+        self.allow_reserved_key = true;
+        self
     }
 }
 
@@ -101,19 +115,44 @@ pub async fn rate_limit(options: RateLimitOptions) -> Result<(), Error> {
     settled.map_err(|acquire_at| sdk_error(ErrorRecord::rate_limit_max_wait(&key, acquire_at)))
 }
 
-/// One [`lock`] call.
+/// One [`lock`] call, as the Workflow SDK's `experimental_lock` takes it:
+/// [`LockOptions::new`] makes a mutex with an hour's lease, and a method
+/// sets each option.
 #[derive(Clone, Debug)]
 pub struct LockOptions {
-    /// How many calls on the key may hold a slot at once; one, a mutex, by
-    /// default.
-    pub concurrency: u64,
-    /// How long the slot is held at most, from a minute to a day; an hour
-    /// by default. A slot whose lease runs out frees itself for the next
-    /// call.
-    pub lease: Duration,
+    concurrency: u64,
+    lease: Duration,
+    allow_reserved_key: bool,
+}
+
+impl LockOptions {
+    /// Returns the options of a mutex, one slot per key, with an hour's
+    /// lease.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets how many calls on the key may hold a slot at once; one, a
+    /// mutex, by default.
+    pub fn concurrency(mut self, concurrency: u64) -> Self {
+        self.concurrency = concurrency;
+        self
+    }
+
+    /// Sets how long the slot is held at most, from a minute to a day; an
+    /// hour by default. A slot whose lease runs out frees itself for the
+    /// next call.
+    pub fn lease(mut self, lease: Duration) -> Self {
+        self.lease = lease;
+        self
+    }
+
     /// Allows a key that starts with `$`, which the Workflow SDK's
     /// libraries own.
-    pub allow_reserved_key: bool,
+    pub fn allow_reserved_key(mut self) -> Self {
+        self.allow_reserved_key = true;
+        self
+    }
 }
 
 impl Default for LockOptions {

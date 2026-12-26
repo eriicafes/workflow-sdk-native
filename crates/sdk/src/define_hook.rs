@@ -18,10 +18,7 @@ use crate::{Client, Error};
 ///
 /// #[workflow]
 /// async fn review(id: String) -> Result<bool, workflow::Error> {
-///     let hook = APPROVAL.create_with(workflow::HookOptions {
-///         token: Some(format!("approval:{id}")),
-///         ..Default::default()
-///     });
+///     let hook = APPROVAL.create_with(workflow::HookOptions::new().token(format!("approval:{id}")));
 ///     Ok(hook.await?.approved)
 /// }
 ///
@@ -78,7 +75,7 @@ impl<T: Serialize + DeserializeOwned> TypedHook<T> {
     ///
     /// Outside workflow code.
     pub fn create(&self) -> Hook<T> {
-        create_hook_with(HookOptions::default())
+        create_hook_with(HookOptions::new())
     }
 
     /// Creates the hook in workflow code with options.
@@ -90,9 +87,12 @@ impl<T: Serialize + DeserializeOwned> TypedHook<T> {
         create_hook_with(options)
     }
 
-    /// Sends a payload to the hook that holds `token` on the default World,
-    /// which resumes its workflow. Workflow code, which replays, cannot
-    /// send one: it resumes hooks from its steps.
+    /// Sends a payload to the hook that holds `token`, which resumes its
+    /// workflow, on the World [`resume_hook`](crate::resume_hook) picks:
+    /// the step's in step code, else the one
+    /// [`set_world`](crate::set_world) set. Workflow code, which replays,
+    /// cannot send one: it resumes hooks from its steps. Code with a
+    /// [`Client`] sends with [`resume_on`](Self::resume_on).
     pub async fn resume(&self, token: &str, payload: &T) -> Result<(), Error> {
         self.check(payload)?;
         crate::client::default_client()?
@@ -101,12 +101,7 @@ impl<T: Serialize + DeserializeOwned> TypedHook<T> {
     }
 
     /// Sends a payload to the hook that holds `token` on `client`'s World.
-    pub async fn resume_with(
-        &self,
-        client: &Client,
-        token: &str,
-        payload: &T,
-    ) -> Result<(), Error> {
+    pub async fn resume_on(&self, client: &Client, token: &str, payload: &T) -> Result<(), Error> {
         self.check(payload)?;
         client.resume_hook(token, payload).await
     }

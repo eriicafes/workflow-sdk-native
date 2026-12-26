@@ -30,6 +30,8 @@ async fn place_order(order_id: String, cents: u64) -> Result<String, workflow::E
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
     let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
+    // The World `start`, `resume_hook` and `get_run` use: set once, in main.
+    workflow::set_world(world);
     let run = place_order.start("order_1".into(), 4200).await?;
     println!("{}", run.return_value().await?);
     Ok(())
@@ -37,23 +39,31 @@ async fn main() -> Result<(), workflow::Error> {
 ```
 
 `place_order.start(...)` and `workflow::start(place_order, args)` return a
-`Start`: await it to start the run, or set the options of the Workflow
-SDK's `start` first, one method each, or all at once with
-`.options(StartOptions)`:
+`Start`, the future of the run's handle. Outside workflow and step code
+they start the run in the World `workflow::set_world` set, and fail when
+none was set: creating a World does not set it. Code that holds a
+`workflow::Client`, such as a test or a server with several Worlds, starts
+runs there with `client.start(place_order, args)` or
+`place_order.start_on(&client, ...)`, so every call names its World.
+
+`workflow::start_with` and `Client::start_with` take the options of the
+Workflow SDK's `start` as a `StartOptions`, one method each:
 
 ```rust
-let run = place_order
-    .start("order_2".into(), 990)
+let options = workflow::StartOptions::new()
     .deployment_id(workflow::DeploymentId::Latest)
     .attributes([("customer", "c_1")])
     .hook("approval:order_2")
     .region("iad1")
-    .retention(workflow::RunRetention::None)
-    .await?;
+    .retention(workflow::RunRetention::None);
+let run = client.start_with(place_order, ("order_2".into(), 990), options).await?;
 ```
 
-In workflow code, `start` starts a child run in a step, so a replay gets
-the same run, and the child records `$parentRunId` and `$rootRunId`.
+In workflow code, `start` starts a child run in a step, scheduled at the
+call as a step's is, so the child starts in the order the workflow calls
+`start` whenever the `Start` is awaited, `join_all` takes starts as they
+are, and a replay gets the same run. The child records `$parentRunId` and
+`$rootRunId`.
 Awaiting a child's `return_value()` suspends the run on one completion hook its
 children resume when they finish, as the Workflow SDK's parent does, so the
 wait holds no worker. A run the workflow did not start, from
@@ -331,11 +341,12 @@ frozen value written in several places is written once.
 ## Hooks, attributes and metadata
 
 `workflow::create_hook_with(HookOptions)` takes the Workflow SDK's hook
-options: `token`, `force` (`experimental_force`), `is_webhook`,
-`min_retention`, which keeps the token for at least that long from the
-hook's creation even after the run ends, and metadata, set with
-`HookOptions::with_metadata`, which a caller reads from the hook by its
-token. `workflow::define_hook::<T>()` is the SDK's `defineHook()`: one typed
+options, set with `HookOptions::new()` and one method each: `token`, `force`
+(`experimental_force`), `is_webhook`, `min_retention`, which keeps the token
+for at least that long from the hook's creation even after the run ends,
+and `metadata`, which a caller reads from the hook by its token; metadata
+that does not encode creates no hook, and the hook's `next()` returns the
+error. `workflow::define_hook::<T>()` is the SDK's `defineHook()`: one typed
 definition that workflow code creates the hook from and callers resume it
 through, with an optional check of each payload.
 
@@ -350,11 +361,7 @@ static APPROVAL: workflow::TypedHook<Approval> = workflow::define_hook::<Approva
 #[workflow]
 async fn review(id: String) -> Result<Approval, workflow::Error> {
     APPROVAL
-        .create_with(workflow::HookOptions {
-            token: Some(format!("approval:{id}")),
-            min_retention: Some(Duration::from_secs(7 * 24 * 60 * 60)),
-            ..Default::default()
-        })
+        .create_with(workflow::HookOptions::new().token(format!("approval:{id}")).min_retention(Duration::from_secs(7 * 24 * 60 * 60)))
         .await
 }
 
@@ -409,7 +416,7 @@ async fn listen() -> Result<(), workflow::Error> {
 ```
 
 `Client::resume_webhook(token, request)`, and `workflow::resume_webhook` on
-the default World, are the SDK's `resumeWebhook`, for an app that serves
+the World `set_world` set, are the SDK's `resumeWebhook`, for an app that serves
 webhooks at a route of its own: it takes an `http::Request<Bytes>` and
 returns the webhook's `http::Response<Bytes>`. A token no active webhook
 holds, a `create_hook` hook's included, fails as `HookNotFoundError`, and a
@@ -741,7 +748,8 @@ Processes may share the database: each runs a worker unless
 
 ```rust
 let world = workflow::worlds::postgres::PostgresWorld::open_default(workflow::Registry::registered()).await?;
-let run = place_order.start("order_1".into(), 2, 4_200).await?;
+let client = workflow::Client::new(world.clone());
+let run = place_order.start_on(&client, "order_1".into(), 2, 4_200).await?;
 println!("{:?}", run.return_value().await?);
 world.close().await;
 ```
@@ -914,7 +922,7 @@ let rpc = workflow::worlds::vercel::rpc(world.clone());
 let response = rpc.handle(request).await;
 ```
 
-Runs started with `.deployment_id(DeploymentId::Latest)` start on the newest
+Runs started with `StartOptions::new().deployment_id(DeploymentId::Latest)` start on the newest
 ready deployment in the same environment, as the Workflow
 SDK's `deploymentId: 'latest'` does: Vercel's API resolves it from the
 current deployment with the OIDC token, or, outside a deployment, from the

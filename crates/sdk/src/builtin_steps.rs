@@ -71,46 +71,53 @@ where
     }
 }
 
-/// Schedules the built-in step `name` inline with `input` and waits for its
-/// output, as devalue text. The step's failure is its error.
-pub(crate) async fn schedule<T: Serialize + ?Sized>(
+/// Schedules the built-in step `name` inline with `input` at once, as a
+/// step function's call does, and returns the future of its output, as
+/// devalue text. The step's failure is its error.
+pub(crate) fn schedule<T: Serialize + ?Sized>(
     name: &str,
     input: &T,
-) -> Result<String, Error> {
-    let command = Command::Step {
-        step_name: name.to_owned(),
-        input: encoded(crate::devalue::to_string(input)?),
-        inline: InlinePolicy::Always,
-        input_error: None,
-    };
-    let step = with_replay(|replay| {
-        if let Some(lost) = replay.lease_lost() {
-            return Some(Err(lost));
-        }
-        match replay.command(command) {
-            Some(CommandReply::StepScheduled {
-                correlation_id: step_id,
-            }) => Some(Ok(step_id)),
-            _ => None,
-        }
-    })
-    .flatten();
-    let step = match step {
-        Some(Ok(step)) => step,
-        Some(Err(lost)) => return Err(lost),
-        None => {
-            crate::api::halt().await;
-            unreachable!("a halted replay never resumes")
-        }
-    };
-    let result = std::future::poll_fn(|cx| {
-        match with_replay(|replay| replay.step_result(&step, cx)).flatten() {
-            Some(result) => Poll::Ready(result),
-            None => Poll::Pending,
-        }
-    })
-    .await;
-    result
-        .map(|output| text(&output))
-        .map_err(|error| Error::from_devalue(&text(&error)))
+) -> impl Future<Output = Result<String, Error>> + Send + use<T> {
+    let scheduled = crate::devalue::to_string(input)
+        .map_err(Error::from)
+        .map(|input| {
+            let command = Command::Step {
+                step_name: name.to_owned(),
+                input: encoded(input),
+                inline: InlinePolicy::Always,
+                input_error: None,
+            };
+            with_replay(|replay| {
+                if let Some(lost) = replay.lease_lost() {
+                    return Some(Err(lost));
+                }
+                match replay.command(command) {
+                    Some(CommandReply::StepScheduled {
+                        correlation_id: step_id,
+                    }) => Some(Ok(step_id)),
+                    _ => None,
+                }
+            })
+            .flatten()
+        });
+    async move {
+        let step = match scheduled? {
+            Some(Ok(step)) => step,
+            Some(Err(lost)) => return Err(lost),
+            None => {
+                crate::api::halt().await;
+                unreachable!("a halted replay never resumes")
+            }
+        };
+        let result = std::future::poll_fn(|cx| {
+            match with_replay(|replay| replay.step_result(&step, cx)).flatten() {
+                Some(result) => Poll::Ready(result),
+                None => Poll::Pending,
+            }
+        })
+        .await;
+        result
+            .map(|output| text(&output))
+            .map_err(|error| Error::from_devalue(&text(&error)))
+    }
 }

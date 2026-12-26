@@ -17,11 +17,17 @@ use workflow_sdk_rs_core::protocol::world::{
 
 use crate::builtin_steps::{self, BUILTIN_STEPS};
 use crate::registry::{StepEntry, Workflow};
-use crate::start::Start;
+use crate::start::{Start, StartOptions};
 use crate::worlds::{ResolveData, RunsWaitForTerminalStatusInput, World};
 use crate::{Error, executor};
 
-/// A client of a World: starts runs and resumes hooks.
+/// A client of a World: starts runs, reads them and resumes hooks there.
+///
+/// Every call names its World, so code that holds a client, such as a test
+/// with its own World or a server with several, never reaches another
+/// World. Clones share the World, so a task spawned to start runs takes a
+/// clone. An app with one World sets it with [`set_world`] once, in `main`,
+/// for [`start`](crate::start()), [`resume_hook`] and [`get_run`] to use.
 #[derive(Clone)]
 pub struct Client {
     pub(crate) world: Arc<dyn World>,
@@ -37,11 +43,24 @@ impl Client {
         Client { world }
     }
 
-    /// Starts a run of a workflow: await the [`Start`] to start it as it is, or
-    /// set its options first, such as
-    /// `client.start(workflow, args).deployment_id(DeploymentId::Latest).await`.
+    /// Starts a run of a workflow with `args` in the client's World, as
+    /// [`start`](crate::start()) does in its own: await the [`Start`] for
+    /// the run's handle. `#[workflow]` functions also take their arguments
+    /// one by one with `start_on`: `place_order.start_on(&client, id, 4_200)`.
     pub fn start<W: Workflow>(&self, workflow: W, args: W::Args) -> Start<W> {
-        Start::new(Ok(self.clone()), workflow, args)
+        self.start_with(workflow, args, StartOptions::default())
+    }
+
+    /// Starts a run of a workflow with `args` and options in the client's
+    /// World, as [`start_with`](crate::start_with) does in its own.
+    pub fn start_with<W: Workflow>(
+        &self,
+        workflow: W,
+        args: W::Args,
+        options: StartOptions,
+    ) -> Start<W> {
+        let _ = workflow;
+        Start::new(Ok(self.clone()), args, options)
     }
 
     /// Returns a handle to the run `run_id`, as the Workflow SDK's `getRun`.
@@ -437,7 +456,8 @@ async fn run_status(client: Client, run_id: String) -> Result<WorkflowRunStatus,
 
 /// Returns a handle to the run `run_id`, as the Workflow SDK's `getRun`
 /// does: in workflow code a run of the World the workflow runs in, and
-/// elsewhere one of the default World, as [`start`](crate::start()) picks it.
+/// elsewhere one of the World [`start`](crate::start()) picks, failing when
+/// none is set.
 pub fn get_run<T>(run_id: impl Into<String>) -> Result<Run<T>, Error> {
     if let Some(world) = executor::with_replay(|replay| replay.world.clone()) {
         return Ok(Client::from_arc(world).get_run(run_id));
@@ -445,46 +465,64 @@ pub fn get_run<T>(run_id: impl Into<String>) -> Result<Run<T>, Error> {
     Ok(default_client()?.get_run(run_id))
 }
 
-/// Sends a payload to a hook on the default World.
+/// Sends a payload to a hook, as [`Client::resume_hook`] does, in step
+/// code on the step's World and elsewhere on the World [`set_world`] set,
+/// failing when none is set.
 pub async fn resume_hook<T: Serialize + ?Sized>(token: &str, payload: &T) -> Result<(), Error> {
+    if executor::in_workflow() {
+        return Err(
+            Error::new("resume_hook can't be called in workflow code: call it in a step")
+                .into_fatal(),
+        );
+    }
     default_client()?.resume_hook(token, payload).await
 }
 
-/// Resumes a webhook with an HTTP request on the default World, as
-/// [`Client::resume_webhook`] does.
+/// Resumes a webhook with an HTTP request, as [`Client::resume_webhook`]
+/// does, on the World [`resume_hook`] picks.
 #[cfg(feature = "handlers")]
 pub async fn resume_webhook(
     token: &str,
     request: http::Request<bytes::Bytes>,
 ) -> Result<http::Response<bytes::Bytes>, Error> {
+    if executor::in_workflow() {
+        return Err(Error::new(
+            "resume_webhook can't be called in workflow code: call it in a step",
+        )
+        .into_fatal());
+    }
     default_client()?.resume_webhook(token, request).await
 }
 
-/// Sets the World [`start`](crate::start()) and [`resume_hook`] use.
+/// Sets the World the free functions [`start`](crate::start()),
+/// [`resume_hook`] and [`get_run`] use outside workflow and step code, as
+/// an app does once in `main`, replacing the one set before. No World is
+/// set until it is called: creating a World does not set it.
+///
+/// Code with several Worlds, and tests, which each have their own, start
+/// runs through a [`Client`] of the World instead.
 pub fn set_world(world: impl World) {
-    set_default_world(Arc::new(world), true);
-}
-
-static DEFAULT_WORLD: RwLock<Option<Arc<dyn World>>> = RwLock::new(None);
-
-pub(crate) fn set_default_world(world: Arc<dyn World>, replace: bool) {
-    let mut default = DEFAULT_WORLD
+    *WORLD
         .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if replace || default.is_none() {
-        *default = Some(world);
-    }
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(world));
 }
 
+/// The World [`set_world`] set.
+static WORLD: RwLock<Option<Arc<dyn World>>> = RwLock::new(None);
+
+/// A client of the World the free functions use: the running step's, or
+/// the one [`set_world`] set.
 pub(crate) fn default_client() -> Result<Client, Error> {
     if let Some(world) = crate::step::world() {
         return Ok(Client::from_arc(world));
     }
-    let default = DEFAULT_WORLD
+    let world = WORLD
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    default.clone().map(Client::from_arc).ok_or_else(|| {
-        Error::new("no World is set: call workflow::set_world or create a World with an executor")
+    world.clone().map(Client::from_arc).ok_or_else(|| {
+        Error::new(
+            "no World is set: call workflow::set_world in main, or start runs and resume hooks through a workflow::Client of the World",
+        )
     })
 }
 

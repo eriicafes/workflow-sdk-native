@@ -254,37 +254,71 @@ where
     crate::step::set_attributes(command).await
 }
 
-/// Options of a hook.
+/// The options of a hook, as the Workflow SDK's `createHook` takes them.
+/// [`HookOptions::new`] creates a hook as [`create_hook`] does; each method
+/// sets one option.
 #[derive(Clone, Debug, Default)]
 pub struct HookOptions {
-    /// The token to claim; one drawn from the run's seed when unset.
-    pub token: Option<String>,
+    token: Option<String>,
+    force: bool,
+    is_webhook: bool,
+    min_retention: Option<Duration>,
+    /// The metadata as devalue text, or why it did not encode.
+    metadata: Option<Result<String, String>>,
+}
+
+impl HookOptions {
+    /// Returns the options of a hook with a token drawn from the run's seed.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the token to claim, instead of one drawn from the run's seed.
+    pub fn token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+
     /// Takes the token from the run that holds it, as the Workflow SDK's
     /// `experimental_force` does. It needs an explicit token and a World
     /// that supports it.
-    pub force: bool,
-    /// Resumes through HTTP requests to the hook's URL, as the Workflow
-    /// SDK's `isWebhook` does. [`create_webhook`](crate::create_webhook)
-    /// sets it, with the webhook's URL and responses.
-    pub is_webhook: bool,
-    /// Keeps the token unavailable for at least this long from the hook's
+    pub fn force(mut self) -> Self {
+        self.force = true;
+        self
+    }
+
+    /// Sets whether the hook resumes through HTTP requests to its URL, as
+    /// the Workflow SDK's `isWebhook` does: its payloads are the requests.
+    /// [`create_webhook`](crate::create_webhook) sets it, with the
+    /// webhook's URL and responses.
+    pub fn is_webhook(mut self, is_webhook: bool) -> Self {
+        self.is_webhook = is_webhook;
+        self
+    }
+
+    /// Keeps the token unavailable for at least `retention` from the hook's
     /// creation, by the replay clock, even after the run ends, as the
     /// Workflow SDK's `minRetention` does. [`Hook::dispose`] releases it at
     /// once. It needs a World that keeps hook tokens, and is not available
     /// on webhooks.
-    pub min_retention: Option<Duration>,
-    /// The metadata stored with the hook, as devalue text, which a caller
-    /// that looks the hook up by its token reads. Set it with
-    /// [`with_metadata`](Self::with_metadata).
-    pub metadata: Option<String>,
-}
+    pub fn min_retention(mut self, retention: Duration) -> Self {
+        self.min_retention = Some(retention);
+        self
+    }
 
-impl HookOptions {
-    /// Stores `metadata` with the hook, as the Workflow SDK's `metadata`
-    /// option does.
-    pub fn with_metadata<T: Serialize + ?Sized>(mut self, metadata: &T) -> Result<Self, Error> {
-        self.metadata = Some(encode_payload(metadata)?);
-        Ok(self)
+    /// Stores `metadata` with the hook, which a caller that looks the hook
+    /// up by its token reads, as the Workflow SDK's `metadata` option does.
+    /// A value that does not encode creates no hook: the hook's
+    /// [`next`](Hook::next) returns the error.
+    pub fn metadata<T: Serialize + ?Sized>(mut self, metadata: &T) -> Self {
+        self.metadata = Some(encode_payload(metadata).map_err(|error| error.to_string()));
+        self
+    }
+
+    /// Sets the metadata as devalue text.
+    pub(crate) fn with_metadata_text(mut self, metadata: String) -> Self {
+        self.metadata = Some(Ok(metadata));
+        self
     }
 }
 
@@ -309,12 +343,16 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
         if let Some(lost) = replay.lease_lost() {
             return Err(lost);
         }
+        let metadata = options
+            .metadata
+            .transpose()
+            .map_err(|error| Error::named("SerializationError", error))?;
         let token_retention_until = options
             .min_retention
             .map(|retention| timestamp(system_time(replay.now.get().0) + retention));
         let command = Command::CreateHook {
             token: options.token,
-            metadata: options.metadata.map(executor::encoded),
+            metadata: metadata.map(executor::encoded),
             webhook: options.is_webhook,
             force: options.force,
             system: false,
@@ -327,15 +365,15 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
         })
     })
     .expect("workflow::create_hook is called outside workflow code");
-    let (created, lost) = match created {
+    let (created, failure) = match created {
         Ok(created) => (created, None),
-        Err(lost) => (None, Some(lost)),
+        Err(failure) => (None, Some(failure)),
     };
     let (id, token) = created.unzip();
     Hook {
         id,
         token: token.unwrap_or_default(),
-        lost,
+        failure,
         force: options.force,
         _payload: PhantomData,
     }
@@ -347,8 +385,9 @@ pub struct Hook<T> {
     /// `None` when the replay stopped as the hook was created.
     id: Option<HookId>,
     token: String,
-    /// The `LockLostError` the hook was created under.
-    lost: Option<Error>,
+    /// Why the hook was not created: the `LockLostError` it was created
+    /// under, or its metadata's encoding error.
+    failure: Option<Error>,
     /// Whether the hook asked for a forced claim.
     force: bool,
     _payload: PhantomData<fn() -> T>,
@@ -364,8 +403,8 @@ impl<T: DeserializeOwned> Hook<T> {
     /// as `T`, a token another run holds, and a token another hook took
     /// return an error.
     pub async fn next(&mut self) -> Result<T, Error> {
-        if let Some(lost) = self.lost.clone() {
-            return Err(lost);
+        if let Some(failure) = self.failure.clone() {
+            return Err(failure);
         }
         if let Some(lost) = with_replay(Replay::lease_lost).flatten() {
             return Err(lost);

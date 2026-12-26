@@ -19,13 +19,12 @@ async fn sync(account: String, fencing_token: u64) -> String {
 #[workflow]
 async fn sync_account(account: String) -> Result<String, workflow::Error> {
     // Every run shares the API's 5 calls per second, 2 at once.
-    let mut rate = workflow::RateLimitOptions::new("api", 5, Duration::from_secs(1));
-    rate.burst = Some(2);
+    let rate = workflow::RateLimitOptions::new("api", 5, Duration::from_secs(1)).burst(2);
     workflow::rate_limit(rate).await?;
     // One run syncs an account at a time; the slot is released when the
     // closure returns.
     let key = format!("account:{account}");
-    workflow::with_lock(key, workflow::LockOptions::default(), async |slot| {
+    workflow::with_lock(key, workflow::LockOptions::new(), async |slot| {
         sync(account, slot.fencing_token()).await
     })
     .await
@@ -34,10 +33,11 @@ async fn sync_account(account: String) -> Result<String, workflow::Error> {
 #[tokio::main]
 async fn main() -> Result<(), workflow::Error> {
     let world = workflow::worlds::local::LocalWorld::open_default(Registry::registered())?;
+    let client = workflow::Client::new(world.clone());
 
     let mut runs = Vec::new();
     for account in ["alice", "bob", "alice", "carol"] {
-        runs.push(sync_account.start(account.into()).await?);
+        runs.push(sync_account.start_on(&client, account.into()).await?);
     }
     for run in runs {
         println!("{}: {}", run.run_id(), run.return_value().await?);

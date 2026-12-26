@@ -44,10 +44,9 @@ struct Approval {
 
 #[workflow]
 async fn review(order: String) -> Result<bool, workflow::Error> {
-    let approval = workflow::create_hook_with::<Approval>(workflow::HookOptions {
-        token: Some(format!("approve:{order}")),
-        ..Default::default()
-    })
+    let approval = workflow::create_hook_with::<Approval>(
+        workflow::HookOptions::new().token(format!("approve:{order}")),
+    )
     .await?;
     Ok(approval.approved)
 }
@@ -61,10 +60,9 @@ async fn two_sleeps() -> Result<(), workflow::Error> {
 
 #[workflow]
 async fn callback() -> Result<String, workflow::Error> {
-    let request = workflow::create_hook_with::<workflow::devalue::Request>(workflow::HookOptions {
-        is_webhook: true,
-        ..Default::default()
-    })
+    let request = workflow::create_hook_with::<workflow::devalue::Request>(
+        workflow::HookOptions::new().is_webhook(true),
+    )
     .await?;
     Ok(format!("{} {}", request.method, request.url))
 }

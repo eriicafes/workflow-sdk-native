@@ -111,11 +111,11 @@ required-features = ["local"]
 
 [[example]]
 name = "approval"
-required-features = ["local"]
+required-features = ["testing"]
 
 [[example]]
 name = "cancellation"
-required-features = ["local"]
+required-features = ["testing"]
 
 [[example]]
 name = "postgres"
