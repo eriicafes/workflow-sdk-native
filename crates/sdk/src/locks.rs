@@ -95,7 +95,7 @@ pub async fn rate_limit(options: RateLimitOptions) -> Result<(), Error> {
         match replay.try_command(command)? {
             Ok(CommandReply::RateScheduled { rate_id }) => Some(Ok(rate_id)),
             Ok(_) => None,
-            Err(message) => Some(Err(Error::named("RangeError", message))),
+            Err(error) => Some(Err(error)),
         }
     })
     .unwrap_or_else(|| {
@@ -200,7 +200,7 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
         match replay.try_command(command)? {
             Ok(CommandReply::LockScheduled { lock_id }) => Some(Ok(lock_id)),
             Ok(_) => None,
-            Err(message) => Some(Err(Error::named("RangeError", message))),
+            Err(error) => Some(Err(error)),
         }
     })
     .unwrap_or_else(|| {

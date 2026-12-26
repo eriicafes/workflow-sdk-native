@@ -429,17 +429,17 @@ impl Replay {
     pub(crate) fn command(&self, command: Command) -> Option<CommandReply> {
         match self.try_command(command)? {
             Ok(reply) => Some(reply),
-            Err(message) => {
-                self.fail(Error::new(message).into_fatal().to_devalue());
+            Err(error) => {
+                self.fail(error.into_fatal().to_devalue());
                 None
             }
         }
     }
 
-    /// Sends a command and returns a rejection's message as an error, for
+    /// Sends a command and returns a rejection as the error it throws, for
     /// calls that return their errors to workflow code. A divergence stops
     /// the replay and answers `None`.
-    pub(crate) fn try_command(&self, command: Command) -> Option<Result<CommandReply, String>> {
+    pub(crate) fn try_command(&self, command: Command) -> Option<Result<CommandReply, Error>> {
         if self.stopped.get() || self.failure.borrow().is_some() {
             return None;
         }
@@ -454,7 +454,12 @@ impl Replay {
                 self.stopped.set(true);
                 None
             }
-            Ok(CommandReply::Rejected { message, .. }) => Some(Err(message)),
+            Ok(CommandReply::Rejected {
+                message,
+                name,
+                code,
+                fields,
+            }) => Some(Err(crate::rejection::error(message, name, &code, &fields))),
             Ok(reply) => Some(Ok(reply)),
             Err(error) => {
                 self.fail(Error::new(error.to_string()).to_devalue());

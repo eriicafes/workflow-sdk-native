@@ -307,6 +307,7 @@ mod locks;
 mod queue;
 mod reader;
 mod registry;
+mod rejection;
 mod replay_check;
 mod resume;
 mod run_log;

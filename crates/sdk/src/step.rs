@@ -190,7 +190,12 @@ pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
             .await
             .map(|_| ())
             .map_err(crate::client::world_failure),
-        CommandReply::Rejected { message, .. } => Err(Error::new(message)),
+        CommandReply::Rejected {
+            message,
+            name,
+            code,
+            fields,
+        } => Err(crate::rejection::error(message, name, &code, &fields)),
         CommandReply::Ok => Ok(()),
         _ => Err(Error::new(
             "internal error: the core answered an attribute write with another reply",

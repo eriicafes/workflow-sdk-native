@@ -135,6 +135,24 @@ async fn guarded(key: String) -> Result<u64, workflow::Error> {
 }
 
 #[workflow]
+async fn refused_calls() -> Vec<String> {
+    let lock = workflow::lock("$reserved", workflow::LockOptions::new()).await;
+    let rate = workflow::rate_limit(workflow::RateLimitOptions::new(
+        String::new(),
+        1,
+        Duration::from_secs(1),
+    ))
+    .await;
+    [lock.map(|_| ()), rate]
+        .into_iter()
+        .map(|refused| {
+            let error = refused.unwrap_err();
+            format!("{}: {}", error.name(), error.message())
+        })
+        .collect()
+}
+
+#[workflow]
 async fn parent(values: Vec<u32>) -> Result<(u32, Vec<String>), workflow::Error> {
     let mut runs = Vec::new();
     for value in values {
@@ -765,6 +783,25 @@ async fn failures_fail_the_run() {
     assert_eq!(failed.error_code.as_deref(), Some("USER_ERROR"));
     assert_eq!(error.cause().unwrap().message(), "the workflow failed");
     assert!(error.is_fatal());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_calls_are_worded_with_the_sdks_api_names() {
+    let (_world, client) = worker();
+    let refused = client
+        .start(refused_calls, ())
+        .await
+        .unwrap()
+        .return_value()
+        .await
+        .unwrap();
+    assert_eq!(
+        refused,
+        [
+            "RangeError: lock key \"$reserved\" has the reserved prefix \"$\" without LockOptions::allow_reserved_key",
+            "RangeError: rate limit key is empty",
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
