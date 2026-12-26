@@ -1413,6 +1413,22 @@ the engine again. The core boots the engine again too when a replay would
 hand the workflow events the log no longer starts with, or the host does
 not retain workflows (`Optimizations.retainedWorkflow` false).
 
+Where the SDK's QuickJS orchestrator differs from `node`, the core follows
+it for a run on QuickJS:
+
+- The values the workflow produced (a step's input, a hook's metadata, the
+  run's output or error) are written encrypted but never compressed, as the
+  SDK writes its VM's bytes.
+- A step's latency telemetry: a turn counts as `retained` once the delivery
+  has handed its workflow events since it booted (on the turbo path the
+  `run_started` that lands while the engine boots is one); turbo's
+  optimistic starts end at the first suspension holding anything but steps
+  and attribute writes, created or not; a batch's lone new step, or any step
+  when the World writes no batches, has its start written on its own and
+  reports no `preclaimedStart`; and the batch's TTFS and STSO are decided
+  from the log after the pass's hook, lock and rate limit writes, with only
+  hooks the pass created keeping it from STSO.
+
 ## Deployment affinity
 
 In a World that declares `deploymentAffinity`, a run executes only on the
