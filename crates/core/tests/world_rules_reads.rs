@@ -132,7 +132,7 @@ fn common_writes_take_one_round_of_the_records_they_check() {
     // A hook_disposed reads its hook's token once it has read the hook.
     let expected: &[(&str, usize, &[&str])] = &[
         ("run_created", 1, &["RunAnyTag"]),
-        ("run_started", 1, &["Run"]),
+        ("run_started", 1, &["Run", "Events"]),
         ("step_created", 1, &["Run", "Step"]),
         ("step_started", 1, &["Run", "Step"]),
         ("step_completed", 1, &["Run", "Step"]),

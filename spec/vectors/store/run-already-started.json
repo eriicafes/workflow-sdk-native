@@ -1,6 +1,6 @@
 {
   "kind": "store",
-  "name": "a run_started of a started run answers with the run and the events after the writer's",
+  "name": "a run_started of a started run answers with the run and its log, unless the writer asks for no preload",
   "script": [
     {
       "call": {
@@ -79,6 +79,28 @@
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "specVersion": 11
             },
+            "events": [
+              {
+                "createdAt": 1742984105076,
+                "data": {
+                  "deploymentId": "dpl_lock",
+                  "input": "ZGV2bFtbXV0=",
+                  "workflowName": "lockWorkflow"
+                },
+                "eventId": "evnt_00000000000000000000000001",
+                "eventType": "run_created",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11
+              },
+              {
+                "createdAt": 1742984105076,
+                "data": null,
+                "eventId": "evnt_00000000000000000000000002",
+                "eventType": "run_started",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11
+              }
+            ],
             "maxEvents": 25000,
             "run": {
               "createdAt": 1742984105076,
@@ -172,6 +194,26 @@
             "allocated": 0,
             "events": [
               {
+                "createdAt": 1742984105076,
+                "data": {
+                  "deploymentId": "dpl_lock",
+                  "input": "ZGV2bFtbXV0=",
+                  "workflowName": "lockWorkflow"
+                },
+                "eventId": "evnt_00000000000000000000000001",
+                "eventType": "run_created",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11
+              },
+              {
+                "createdAt": 1742984105076,
+                "data": null,
+                "eventId": "evnt_00000000000000000000000002",
+                "eventType": "run_started",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11
+              },
+              {
                 "correlationId": "step_1",
                 "createdAt": 1742984105076,
                 "data": {
@@ -212,6 +254,79 @@
           "options": {
             "expectedSeqInBand": 3,
             "inBand": true
+          },
+          "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+        },
+        "method": "events.create"
+      },
+      "now": 1742984105076,
+      "result": {
+        "ok": {
+          "event": {
+            "allocated": 0,
+            "events": [
+              {
+                "createdAt": 1742984105076,
+                "data": {
+                  "deploymentId": "dpl_lock",
+                  "input": "ZGV2bFtbXV0=",
+                  "workflowName": "lockWorkflow"
+                },
+                "eventId": "evnt_00000000000000000000000001",
+                "eventType": "run_created",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11
+              },
+              {
+                "createdAt": 1742984105076,
+                "data": null,
+                "eventId": "evnt_00000000000000000000000002",
+                "eventType": "run_started",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11
+              },
+              {
+                "correlationId": "step_1",
+                "createdAt": 1742984105076,
+                "data": {
+                  "inline": false,
+                  "input": "ZGV2bFtbMV0sMTAwXQ==",
+                  "stepName": "a"
+                },
+                "eventId": "evnt_00000000000000000000000003",
+                "eventType": "step_created",
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "specVersion": 11
+              }
+            ],
+            "maxEvents": 25000,
+            "run": {
+              "createdAt": 1742984105076,
+              "deploymentId": "dpl_lock",
+              "input": "ZGV2bFtbXV0=",
+              "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+              "specVersion": 11,
+              "startedAt": 1742984105076,
+              "status": "running",
+              "updatedAt": 1742984105076,
+              "workflowName": "lockWorkflow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": {
+        "input": {
+          "event": {
+            "eventType": "run_started",
+            "occurredAt": 1742984105076,
+            "specVersion": 11
+          },
+          "options": {
+            "expectedSeqInBand": 3,
+            "inBand": true,
+            "skipPreload": true
           },
           "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
         },

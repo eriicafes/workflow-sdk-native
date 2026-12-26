@@ -2212,17 +2212,20 @@ export type EventResult = {
   /**
    * The appended event, or the one already admitted for the same write.
    * A `run_started` of a run that is already running appends none, and
-   * the World answers with the run alone, as the Workflow SDK's Worlds
-   * do.
+   * the World answers with the run, as the Workflow SDK's Worlds do.
    */
   event?: Event | null;
   /**
-   * The events the options selected.
+   * The events the options selected: the run's log a `run_started`
+   * preloads unless the writer asks for `skip_preload`, a page of at
+   * most `max_events`, or the events in the slots an in-band write
+   * skipped.
    */
   events?: Event[];
   /**
-   * Reports that an in-band write's report of skipped slots is
-   * incomplete; the writer reads the log before relying on it.
+   * Reports that `events` is incomplete: more of the log follows a
+   * preload, or an in-band write's report of skipped slots stops short.
+   * The writer reads the log before relying on it.
    */
   hasMore?: boolean;
   /**

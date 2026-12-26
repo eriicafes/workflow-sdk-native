@@ -79,6 +79,28 @@
               "createdAt": 1742984105076,
               "specVersion": 10
             },
+            "events": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_00000000000000000000000001",
+                "eventType": "run_created",
+                "data": {
+                  "workflowName": "lockWorkflow",
+                  "input": "ZGV2bFtbXV0=",
+                  "deploymentId": "dpl_lock"
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 10
+              },
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_00000000000000000000000002",
+                "eventType": "run_started",
+                "data": null,
+                "createdAt": 1742984105076,
+                "specVersion": 10
+              }
+            ],
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "lockWorkflow",
@@ -204,6 +226,28 @@
               "createdAt": 1742984105076,
               "specVersion": 11
             },
+            "events": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+                "eventId": "evnt_00000000000000000000000001",
+                "eventType": "run_created",
+                "data": {
+                  "workflowName": "lockWorkflow",
+                  "input": "ZGV2bFtbXV0=",
+                  "deploymentId": "dpl_lock"
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 11
+              },
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
+                "eventId": "evnt_00000000000000000000000002",
+                "eventType": "run_started",
+                "data": null,
+                "createdAt": 1742984105076,
+                "specVersion": 11
+              }
+            ],
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWY",
               "workflowName": "lockWorkflow",

@@ -19,7 +19,7 @@ use crate::protocol::ids::{EventId, HookId, RunId, StepId};
 use crate::protocol::payload::Payload;
 use crate::protocol::rules::{
     HookDisposal, HookResume, LockCallClosed, LockCallRecord, LockClosedReason, LockKeyState,
-    LockWake, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
+    LockWake, RulesLimits, RulesRead, RulesWrite, RunRecord, StartHookRejection, TokenOwner,
 };
 use crate::protocol::status::{Status, WaitStatus};
 use crate::protocol::time::Timestamp;
@@ -49,6 +49,9 @@ pub(crate) struct Params {
     pub(crate) event_count: Option<u64>,
     pub(crate) resume_id: Option<String>,
     pub(crate) resume_payload_digest: Option<String>,
+    /// Answers a `run_started` that starts its run with the run's log, as
+    /// world-local's preload does unless the writer asks for `skipPreload`.
+    pub(crate) preload: bool,
 }
 
 /// What a create wrote.
@@ -69,7 +72,8 @@ pub(crate) struct Created {
     /// When `runs.expire` first has something to do for the run this
     /// create ended ([`retention::next_due`]).
     pub(crate) expire_at: Option<Timestamp>,
-    /// The events the writer skipped over.
+    /// The run's log a `run_started` preloads, or the events the writer
+    /// skipped over.
     events: Vec<Event>,
     has_more: bool,
     /// The slots an in-band write allocated.
@@ -122,6 +126,7 @@ pub(crate) fn create(
         }
         created.allocated = Some(allocated);
     }
+    preload(tx, &mut created, run_id, params)?;
     report_skipped(tx, &mut created, params)?;
     Ok(created)
 }
@@ -1080,6 +1085,34 @@ fn validate_request(tx: &Tx<'_>, run_id: &str, new: &NewEvent) -> Result<()> {
         errors::check_id("correlationId", &new.correlation_id)?;
     }
     Ok(())
+}
+
+/// Adds the run's log to a `run_started` that started its run, a page of at
+/// most the World's `maxEvents`, as world-local's preload: the writer
+/// replays from it without reading the log.
+fn preload(tx: &Tx<'_>, created: &mut Created, run_id: &str, params: &Params) -> Result<()> {
+    let started = created
+        .event
+        .as_ref()
+        .is_some_and(|event| event.kind.event_type() == EventType::RunStarted);
+    if !params.preload || !started || created.run.is_none() {
+        return Ok(());
+    }
+    // The slots `preload_read` names.
+    let before = u64::from(tx.limits.max_events) + 1;
+    created.events = tx.events_between(run_id, 0, before)?;
+    created.has_more = tx.top_seq(run_id)? >= before;
+    Ok(())
+}
+
+/// The read of a `run_started`'s preload: the run's first `maxEvents`
+/// slots, which the rules prefetch with the run.
+pub(crate) fn preload_read(run_id: &RunId, limits: &RulesLimits) -> RulesRead {
+    RulesRead::Events {
+        run_id: run_id.clone(),
+        after: 0,
+        before: u64::from(limits.max_events) + 1,
+    }
 }
 
 /// Adds the events a writer skipped over: those between its `event_count`

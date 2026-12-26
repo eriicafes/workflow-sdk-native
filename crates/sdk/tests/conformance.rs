@@ -62,6 +62,11 @@ fn local_divergences() -> Divergences {
             "world-local refuses a run_started of a run that does not exist",
         )
         .call(
+            "run_started on a running run appends nothing",
+            2,
+            "world-local answers a run_started of a running run with its log",
+        )
+        .call(
             "a hook is created, receives and is disposed",
             4,
             "world-local answers a hook_received without its hook",

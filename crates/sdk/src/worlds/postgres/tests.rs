@@ -901,6 +901,9 @@ fn diverges(reference: Reference, vector: &str, call: usize) -> Option<&'static 
         ("a hook is created, receives and is disposed", 4) => {
             "the World answers a hook_received without its hook"
         }
+        ("run_started on a running run appends nothing", 2) => {
+            "the World answers a run_started of a running run with its log"
+        }
         ("a log is read a page at a time", 5) => "the World's events cursor is `key:<eventId>`",
         ("a hook whose token another run holds records hook_conflict", 5) => {
             "the World answers a hook_conflict without the run"

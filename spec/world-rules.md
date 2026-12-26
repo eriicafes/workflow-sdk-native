@@ -69,7 +69,9 @@ loop:
   `hook_received`'s or `hook_disposed`'s hook and disposal, and a
   resume's record; a `hook_created`'s token, disposal and earlier
   `hook_created` (`findEvent`); and the lock calls and hooks a
-  `run_completed`, `run_failed` or `run_cancelled` releases. A tick's
+  `run_completed`, `run_failed` or `run_cancelled` releases; and the log
+  a `run_started` preloads, its first `maxEvents` slots (`events`), unless
+  it asks for no preload (`skipPreload`). A tick's
   first asks for the tick, a reclaim's for the run, its lock calls and its
   hooks, a data deletion's for the run, and an expiry's for the run and its
   hooks. After that it asks for one record at a time, or for several it
@@ -153,8 +155,8 @@ Around each decision the session:
 - gives an `in_band_superseded` refusal the run's counts, `seq` and
   `seqInBand`;
 - answers a client's `run_started` of a run that started with the run and
-  no event, in band with `allocated` 0, and with the events after the
-  client's `eventCount`, as the Workflow SDK's Worlds answer it; a
+  no event, in band with `allocated` 0, and with the log the rules read for
+  its preload unless it asks for none, as world-local answers it; a
   delivery's is refused with `run_already_started`, which the core handles
   itself;
 - once a write that ended a run commits, continues the run's release with
@@ -236,10 +238,10 @@ tag, so a run's end reclaims it there. A World keeps rate limit keys under
 its own tag (`''` untagged).
 
 The events a World answers with carry their payloads: the machine returns
-them, as an accepted resume's event, a run's `run_created` and the events a
-writer skipped. Other records may leave payloads out (a run's input, output
-and error, a step's input, output and error, a hook's metadata): the rules
-don't read them. A World that leaves them out keeps the stored payloads
+them, as an accepted resume's event, a run's `run_created`, the log a
+`run_started` preloads and the events a writer skipped. Other records may
+leave payloads out (a run's input, output and error, a step's input, output
+and error, a hook's metadata): the rules don't read them. A World that leaves them out keeps the stored payloads
 when a put's record has none, except after a purge.
 
 ## Writes

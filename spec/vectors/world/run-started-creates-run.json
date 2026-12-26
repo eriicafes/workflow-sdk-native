@@ -32,6 +32,28 @@
               "createdAt": 1742984105076,
               "specVersion": 9
             },
+            "events": [
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_00000000000000000000000001",
+                "eventType": "run_created",
+                "data": {
+                  "workflowName": "order",
+                  "input": "ZGV2bFtbMV0sMTAwXQ==",
+                  "deploymentId": "dpl_1"
+                },
+                "createdAt": 1742984105076,
+                "specVersion": 9
+              },
+              {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "eventId": "evnt_00000000000000000000000002",
+                "eventType": "run_started",
+                "data": null,
+                "createdAt": 1742984105076,
+                "specVersion": 9
+              }
+            ],
             "run": {
               "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
               "workflowName": "order",

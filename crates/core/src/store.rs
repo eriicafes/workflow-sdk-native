@@ -439,8 +439,20 @@ impl StoreCall {
             && let Some(record) = run_of(records, &input.run_id)
         {
             // A run_started of a started run appends nothing, and answers
-            // with the run, as the Workflow SDK's Worlds do.
+            // with the run, as the Workflow SDK's Worlds do, and with the
+            // log the rules read for its preload unless the writer asked
+            // for none, as world-local does.
+            let read = rules::preload_read(&input.run_id, &self.config.limits);
+            let (events, has_more) = match records.get(&read) {
+                Some(RulesRecord::Events { events }) if !input.options.skip_preload => (
+                    events.clone(),
+                    record.event_count > u64::from(self.config.limits.max_events),
+                ),
+                _ => (Vec::new(), false),
+            };
             answer = Ok(WorldResult::Event(Box::new(EventResult {
+                events,
+                has_more,
                 run: Some(record.run.clone()),
                 allocated: input.options.in_band.then_some(0),
                 max_events: Some(rules::max_events_for(
@@ -480,8 +492,8 @@ impl StoreCall {
     }
 
     /// The reads the answer needs after the decision: the payloads of the
-    /// entities a client's answer holds, a delivery's started run's input,
-    /// and the events after a client's of a run it found started.
+    /// entities a client's answer holds and a delivery's started run's
+    /// input.
     fn finishing_reads(&self, rules: &Rules, prepared: &Prepared) -> Vec<RulesRead> {
         if self.follow != Follow::Call {
             return Vec::new();
@@ -548,19 +560,6 @@ impl StoreCall {
                         }
                     }
                 }
-                if let (RulesCall::EventsCreate(input), Ok(WorldResult::Event(result))) =
-                    (rules.call(), &prepared.answer)
-                    && result.event.is_none()
-                    && let Some(count) = input.options.event_count
-                    && let Some(record) = run_of(rules.records(), &input.run_id)
-                    && record.event_count > count
-                {
-                    add(RulesRead::Events {
-                        run_id: input.run_id.clone(),
-                        after: count,
-                        before: record.event_count + 1,
-                    });
-                }
             }
             Caller::Delivery => {
                 if let (RulesCall::EventsCreate(input), Ok(WorldResult::Event(result))) =
@@ -618,11 +617,6 @@ impl StoreCall {
                             }
                             hook.resume_context = stored.resume_context.clone();
                         }
-                    }
-                    (RulesRead::Events { .. }, RulesRecord::Events { events })
-                        if result.event.is_none() =>
-                    {
-                        result.events = events.clone();
                     }
                     _ => {}
                 }

@@ -226,6 +226,7 @@ fn diverges(vector: &str, call: usize) -> bool {
             | ("a step running when its run ended may still finish", 7)
             | ("a hook is created, receives and is disposed", 4)
             | ("a log is read a page at a time", 5)
+            | ("run_started on a running run appends nothing", 2)
             | (
                 "a hook whose token another run holds records hook_conflict",
                 5

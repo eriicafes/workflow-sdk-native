@@ -4817,18 +4817,18 @@
               "type": "null"
             }
           ],
-          "description": "The appended event, or the one already admitted for the same write.\nA `run_started` of a run that is already running appends none, and\nthe World answers with the run alone, as the Workflow SDK's Worlds\ndo."
+          "description": "The appended event, or the one already admitted for the same write.\nA `run_started` of a run that is already running appends none, and\nthe World answers with the run, as the Workflow SDK's Worlds do."
         },
         "events": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Event"
           },
-          "description": "The events the options selected."
+          "description": "The events the options selected: the run's log a `run_started`\npreloads unless the writer asks for `skip_preload`, a page of at\nmost `max_events`, or the events in the slots an in-band write\nskipped."
         },
         "hasMore": {
           "type": "boolean",
-          "description": "Reports that an in-band write's report of skipped slots is\nincomplete; the writer reads the log before relying on it."
+          "description": "Reports that `events` is incomplete: more of the log follows a\npreload, or an in-band write's report of skipped slots stops short.\nThe writer reads the log before relying on it."
         },
         "run": {
           "anyOf": [

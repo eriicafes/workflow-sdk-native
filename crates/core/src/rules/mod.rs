@@ -35,8 +35,8 @@ use crate::protocol::entities::{HookResumeContext, Run};
 use crate::protocol::event::{EventKind, EventType, JsonValue, NewEvent};
 use crate::protocol::ids::{HookId, RunId, StepId};
 use crate::protocol::rules::{
-    RulesAnswer, RulesCall, RulesDecision, RulesNext, RulesRead, RulesRecord, RulesStart,
-    RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams,
+    RulesAnswer, RulesCall, RulesDecision, RulesLimits, RulesNext, RulesRead, RulesRecord,
+    RulesStart, RunsDeleteDataParams, RunsExpireParams, RunsReclaimParams,
 };
 use crate::protocol::time::Timestamp;
 use crate::protocol::world::{
@@ -44,6 +44,7 @@ use crate::protocol::world::{
     WorldResult,
 };
 
+pub(crate) use self::create::preload_read;
 use self::create::{Params, create};
 pub use self::locks::{has_waiters, next_tick_at};
 use self::tx::{Fail, Overlay, Tx};
@@ -201,7 +202,7 @@ impl Rules {
         if let RulesNext::Read { reads } = &mut self.next {
             self.asked = true;
             if first {
-                for read in prefetch(&self.start.call) {
+                for read in prefetch(&self.start.call, &self.start.limits) {
                     if !reads.contains(&read) && !self.cache.contains_key(&read) {
                         reads.push(read);
                     }
@@ -238,6 +239,7 @@ impl<'a> Seen<'a> {
             event_count: input.options.event_count,
             resume_id: input.options.resume_id.clone(),
             resume_payload_digest: input.options.resume_payload_digest.clone(),
+            preload: !input.options.skip_preload,
         };
         let mut tx = self.tx(Overlay::default());
         match create(&mut tx, &input.run_id.0, input.event.clone(), &params) {
@@ -500,7 +502,7 @@ fn is_batch_outcome(event_type: EventType) -> bool {
 /// and the lock calls and hooks the end of a run releases. For a lock tick:
 /// the tick. For a reclaim: the run, its lock calls and its hooks. For a
 /// data deletion: the run. For an expiry: the run and its hooks.
-fn prefetch(call: &RulesCall) -> Vec<RulesRead> {
+fn prefetch(call: &RulesCall, limits: &RulesLimits) -> Vec<RulesRead> {
     let (run_id, events): (&RunId, Vec<(&NewEvent, Option<&str>)>) = match call {
         RulesCall::LocksTick(input) => {
             return vec![RulesRead::LockTick {
@@ -613,6 +615,14 @@ fn prefetch(call: &RulesCall) -> Vec<RulesRead> {
         if !reads.contains(&run) {
             reads.insert(0, run);
         }
+    }
+    // A run_started's preload: the page of the run's log it answers with.
+    if let RulesCall::EventsCreate(input) = call
+        && input.event.kind.event_type() == EventType::RunStarted
+        && !input.options.skip_preload
+        && !run_id.0.is_empty()
+    {
+        reads.push(create::preload_read(run_id, limits));
     }
     reads.dedup();
     reads
