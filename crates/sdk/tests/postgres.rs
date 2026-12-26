@@ -673,7 +673,10 @@ async fn runs_are_encrypted_with_keys_from_the_key_list() {
         .return_value()
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("no run key"), "{error}");
+    assert!(
+        error.to_string().contains("no encryption key is available"),
+        "{error}"
+    );
     keyless.close().await;
 }
 
