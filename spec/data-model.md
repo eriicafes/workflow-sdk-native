@@ -386,6 +386,9 @@ environment (see Waits in the worker protocol), and `optimizations` reads
   for `desc`. `events.create` passes the call's `skipPreload`, which the
   core sets on the `run_started` a run's first delivery writes without
   reading the log, as the SDK does.
+- An event a write is answered with keeps only the payloads its data holds
+  as bytes: a World may answer with references in their place, and the core
+  takes the payloads the write sent.
 - `events.create` with a `run_created`, or a `run_started` that carries the
   run's creation, is the SDK's `events.create` of that event, with a null
   run ID when the call's is empty.

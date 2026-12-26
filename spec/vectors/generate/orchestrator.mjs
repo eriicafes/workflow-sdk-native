@@ -4721,3 +4721,32 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   completeRun(v, 1, 1);
   v.write(`${SPEC9} (runInputValue: world.runs.get(runId, { resolveData: 'all' }).input when the log holds no isRunCreationEvent)`);
 }
+
+// A World may answer a write with references to its payloads rather than
+// their bytes, which the host leaves out: the written event takes the
+// payloads the write sent, as the SDK's in-band writer answers a write
+// (withWrittenEventData).
+{
+  eventSeq = 100;
+  const [s] = idsOf('step');
+  const v = new Vector('orchestrator-written-payloads', "a write answered without its payloads takes the payloads it sent, and the workflow replays them", inlineStart());
+  const log = [runCreated(), runStarted()];
+  read(v, {}, log);
+  v.replay(activation());
+  v.command(schedule(), scheduled(s));
+  v.replayed({ type: 'suspended' });
+  const startEvent = newEvent('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: b64('devl' + STEP_INPUT), inline: true }, s);
+  const [b] = v.calls(call.batch([startEvent], 2, 2));
+  const { input: _input, ...startedData } = startEvent.data;
+  createdEvents[s] = event('step_started', startEvent.data, NOW, s);
+  v.answer(b, eventResult(event('step_started', startedData, NOW, s)));
+  v.steps(runStep(s, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[9]') });
+  const completed = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...latency({ events: log }) }, s);
+  const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: completed, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
+  const { result: _result, ...answered } = completed.data;
+  v.answer(c, eventResult(event('step_completed', answered, NOW, s)));
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  completeRun(v, 4, 4);
+  v.write(`${SPEC9} in-band-writer.js > withWrittenEventData`);
+}

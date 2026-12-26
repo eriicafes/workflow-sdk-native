@@ -565,7 +565,10 @@ Every in-band write carries `inBand`, the fence (`expectedSeqInBand`) and
 the log's length, and each event its `occurredAt`, the host's `now`. An
 accepted write advances the fence by the slots it allocated: the World's
 `allocated`, or, when it reports none, one for each written event the log did
-not hold before the write, as the SDK's in-band writer infers it. The
+not hold before the write, as the SDK's in-band writer infers it. A
+written event the World answers without a payload the write sent takes the
+sent one, as the SDK's in-band writer answers with the data it sent
+(`withWrittenEventData`). The
 events a write reports from the slots it skipped (`events`) are other
 writers': the core adds those the log lacks, and since the workflow hasn't
 seen them, it replays before it waits on its inline steps or ends, as the

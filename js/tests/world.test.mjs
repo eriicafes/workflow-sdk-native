@@ -327,6 +327,20 @@ test("events.create passes the event's time, consumed slots and options as param
   assert.deepEqual(call.params, { inBand: true, expectedSeqInBand: 4, occurredAt: new Date(createdAt), consumedThrough: 3 });
 });
 
+test("events.create answers without the payloads the World answered as references", async () => {
+  const bytes = new Uint8Array([1, 2]);
+  const world = {
+    events: {
+      async create() {
+        return { event: { runId, eventId: "evnt_1", eventType: "step_completed", createdAt: new Date(createdAt), eventData: { stepName: "add", result: { lazyRef: "evnt_1:result" }, error: bytes } } };
+      },
+    },
+  };
+  const event = { eventType: "step_completed", correlationId: "step_1", specVersion: 9, data: { stepName: "add", result: bytes } };
+  const answer = await callWorld(world, { method: "events.create", input: { runId, event, options: {} } });
+  assert.deepEqual(answer.ok.event.event.eventData, { stepName: "add", error: bytes });
+});
+
 test("a run_started of a running run passes to the core as the World answers it", async () => {
   const run = { runId, status: "running", specVersion: 9 };
   const world = { events: { async create() { return { run, maxEvents: 25000 }; } } };

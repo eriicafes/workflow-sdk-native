@@ -372,7 +372,7 @@ async function answer(world, { method, input }) {
       if (occurredAt) params.occurredAt = occurredAt;
       if (consumedThrough !== undefined) params.consumedThrough = consumedThrough;
       // An empty run ID asks the World to generate one for a run_created.
-      return { event: withMaxEvents(await world.events.create(input.runId || null, event, params)) };
+      return { event: withWrittenEvent(withMaxEvents(await world.events.create(input.runId || null, event, params))) };
     }
     case "events.createBatch":
       return { eventBatch: await createBatch(world, input) };
@@ -430,7 +430,7 @@ async function createBatch(world, input) {
   return {
     ...batch,
     results: batch.results.map((item) => {
-      if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: withMaxEvents(item) };
+      if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: withWrittenEvent(withMaxEvents(item)) };
       return { err: worldError(Object.assign(new Error(item.message ?? item.error), { status: item.status, code: item.error })) };
     }),
   };
@@ -449,6 +449,22 @@ function withMaxEvents(result) {
   }
   if (typeof result?.maxEvents !== "number" || result.maxEvents <= UNBOUNDED_EVENTS) return result;
   return { ...result, maxEvents: UNBOUNDED_EVENTS };
+}
+
+// The payload fields of an event's data.
+const PAYLOAD_FIELDS = ["input", "output", "result", "error", "metadata", "payload"];
+
+// A write's result without the payloads its event's data holds as anything
+// but bytes, such as the references a World answers a create with in place
+// of the bytes: the core takes the payloads the write sent instead.
+function withWrittenEvent(result) {
+  const data = result?.event?.eventData;
+  if (!data || !PAYLOAD_FIELDS.some((field) => field in data && !(data[field] instanceof Uint8Array))) return result;
+  const eventData = { ...data };
+  for (const field of PAYLOAD_FIELDS) {
+    if (field in eventData && !(eventData[field] instanceof Uint8Array)) delete eventData[field];
+  }
+  return { ...result, event: { ...result.event, eventData } };
 }
 
 // A run, step or hook a World stores without a spec version is a legacy

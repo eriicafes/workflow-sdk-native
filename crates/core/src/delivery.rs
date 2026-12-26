@@ -836,21 +836,76 @@ fn answered(
         }
     };
     match (call, result) {
-        (WorldCall::EventsCreate(input), Ok(WorldResult::Event(result)))
-            if result.event.is_none() =>
-        {
-            Err(eventless(Some(input.event.kind.event_type())))
+        (WorldCall::EventsCreate(input), Ok(WorldResult::Event(mut result))) => {
+            match &mut result.event {
+                Some(event) => with_written_payloads(event, &input.event.kind),
+                None => return Err(eventless(Some(input.event.kind.event_type()))),
+            }
+            Ok(WorldResult::Event(result))
         }
         (WorldCall::EventsCreateBatch(input), Ok(WorldResult::EventBatch(mut batch))) => {
-            for (item, event) in batch.results.iter_mut().zip(&input.events) {
-                if matches!(item, Ok(result) if result.event.is_none()) {
-                    *item = Err(eventless(Some(event.kind.event_type())));
+            for (item, sent) in batch.results.iter_mut().zip(&input.events) {
+                match item {
+                    Ok(EventResult {
+                        event: Some(event), ..
+                    }) => with_written_payloads(event, &sent.kind),
+                    Ok(_) => *item = Err(eventless(Some(sent.kind.event_type()))),
+                    Err(_) => {}
                 }
             }
             Ok(WorldResult::EventBatch(batch))
         }
         (_, Ok(WorldResult::Event(result))) if result.event.is_none() => Err(eventless(None)),
         (_, result) => result,
+    }
+}
+
+/// Fills the payloads a World left out of the event it answered a write
+/// with from what the write sent, as the SDK's in-band writer answers a
+/// write with the data it sent (`withWrittenEventData`): a World may answer
+/// with references to the payloads rather than their bytes, which the host
+/// leaves out. A payload the World answered with is kept.
+fn with_written_payloads(event: &mut Event, sent: &EventKind) {
+    fn fill(payload: &mut Option<Payload>, sent: &Option<Payload>) {
+        if payload.is_none() {
+            payload.clone_from(sent);
+        }
+    }
+    fn fill_bytes(payload: &mut Payload, sent: &Payload) {
+        if payload.is_empty() {
+            payload.clone_from(sent);
+        }
+    }
+    match (&mut event.kind, sent) {
+        (EventKind::RunCreated(data), EventKind::RunCreated(sent))
+        | (EventKind::RunStarted(Some(data)), EventKind::RunStarted(Some(sent))) => {
+            fill_bytes(&mut data.input, &sent.input)
+        }
+        (EventKind::RunCompleted(data), EventKind::RunCompleted(sent)) => {
+            fill(&mut data.output, &sent.output)
+        }
+        (EventKind::RunFailed(data), EventKind::RunFailed(sent)) => {
+            fill(&mut data.error, &sent.error)
+        }
+        (EventKind::StepCreated(data), EventKind::StepCreated(sent)) => {
+            fill_bytes(&mut data.input, &sent.input)
+        }
+        (EventKind::StepStarted(data), EventKind::StepStarted(sent)) => {
+            fill(&mut data.input, &sent.input)
+        }
+        (EventKind::StepCompleted(data), EventKind::StepCompleted(sent))
+        | (EventKind::StepFailed(data), EventKind::StepFailed(sent))
+        | (EventKind::StepRetrying(data), EventKind::StepRetrying(sent)) => {
+            fill(&mut data.result, &sent.result);
+            fill(&mut data.error, &sent.error);
+        }
+        (EventKind::HookCreated(data), EventKind::HookCreated(sent)) => {
+            fill(&mut data.metadata, &sent.metadata)
+        }
+        (EventKind::HookReceived(data), EventKind::HookReceived(sent)) => {
+            fill(&mut data.payload, &sent.payload)
+        }
+        _ => {}
     }
 }
 
