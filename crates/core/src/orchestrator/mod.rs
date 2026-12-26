@@ -127,6 +127,9 @@ const HOOK_CONFLICT: &str = "hook_conflict";
 
 /// The World refused a start hook candidate for good.
 const START_HOOK_ADMISSION_REJECTED: &str = "START_HOOK_ADMISSION_REJECTED";
+/// The error code of a run whose orchestrator message passed the most
+/// deliveries.
+const MAX_DELIVERIES_EXCEEDED: &str = "MAX_DELIVERIES_EXCEEDED";
 
 /// The in-band count right after a run's creation.
 const IN_BAND_COUNT_AT_RUN_CREATION: u64 = 1;
@@ -181,6 +184,9 @@ pub(crate) struct OrchestratorDelivery {
     /// got past them reports, as the Workflow SDK's
     /// `ReplayRecoveryReporter`, and whether a replay got past them.
     divergence_report: Option<(DivergenceReport, bool)>,
+    /// The most deliveries of the message, when this delivery is past them:
+    /// it only fails the run.
+    past_max_deliveries: Option<u32>,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -379,6 +385,8 @@ enum State {
     Reroute,
     /// Waiting for the run's `DEPLOYMENT_MISMATCH` failure.
     Mismatch,
+    /// Waiting for the run's `MAX_DELIVERIES_EXCEEDED` failure.
+    MaxDeliveries,
     /// Waiting for the run, read again after the World refused a write
     /// because the run may have ended under the delivery; `error` is the
     /// refusal.
@@ -535,6 +543,7 @@ impl OrchestratorDelivery {
             own: HashSet::new(),
             divergences: Vec::new(),
             divergence_report: None,
+            past_max_deliveries: None,
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
@@ -581,6 +590,18 @@ impl OrchestratorDelivery {
             start,
             message,
         };
+        // As the SDK does before anything else, a message delivered more
+        // times than the limit fails the run.
+        let max = crate::step::max_deliveries(&machine.start.limits);
+        if machine.start.meta.attempt > max {
+            machine.errors.push(format!(
+                "Workflow handler exceeded max deliveries ({}/{max})",
+                machine.start.meta.attempt
+            ));
+            machine.past_max_deliveries = Some(max);
+            let action = machine.read_run();
+            return Ok((machine, action));
+        }
         if let Some(action) = timers::continue_hop(&mut machine) {
             return Ok((machine, action));
         }
@@ -637,6 +658,9 @@ impl OrchestratorDelivery {
         match std::mem::replace(&mut self.state, State::ReadRun) {
             State::ReadRun => match results.next() {
                 Some(Ok(WorldResult::Run(run))) => self.run_found(*run),
+                Some(Err(error)) if self.past_max_deliveries.is_some() => {
+                    self.max_deliveries_unwritten("runs.get", &error)
+                }
                 // Resilient start: the run's first message carries what the
                 // World needs to create the run from its run_started.
                 _ if self.message.run_input.is_some() => self.start_resilient(now),
@@ -646,6 +670,9 @@ impl OrchestratorDelivery {
             State::ReadLog { first, key } => {
                 let page = match results.next() {
                     Some(Ok(WorldResult::Events(page))) => page,
+                    Some(Err(error)) if self.past_max_deliveries.is_some() => {
+                        return self.max_deliveries_unwritten("events.list", &error);
+                    }
                     Some(Err(error)) => return retry(call_failed("events.list", &error)),
                     _ => return retry("events.list returned no events"),
                 };
@@ -688,6 +715,9 @@ impl OrchestratorDelivery {
                         key: false,
                     };
                     return Action::Effects(vec![self.list_events(Some(cursor))]);
+                }
+                if let Some(max) = self.past_max_deliveries {
+                    return self.fail_max_deliveries(now, max);
                 }
                 if !matches!(
                     self.log.events.first().map(|event| &event.kind),
@@ -900,6 +930,26 @@ impl OrchestratorDelivery {
                 // refusal fails it.
                 Some(_) => self.fail_world(now, &error),
                 None => retry("runs.get returned nothing"),
+            },
+            State::MaxDeliveries => match results.next() {
+                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => {
+                    self.errors.push(
+                        "Max-deliveries failure refused by the in-band fence; retrying via queue redelivery"
+                            .into(),
+                    );
+                    retry(format!(
+                        "Max-deliveries failure of run \"{}\" was refused by the in-band fence; redelivering to retry it",
+                        self.message.run_id.0
+                    ))
+                }
+                Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
+                Some(Err(error)) => self.max_deliveries_unwritten("events.create", &error),
+                Some(Ok(WorldResult::Event(result))) => {
+                    self.parent_notice = parent_notice(self.run(), &result.appended().kind);
+                    self.merge(*result);
+                    Action::Done(DeliveryOutcome::Ack)
+                }
+                _ => retry("events.create returned no event"),
             },
             // Another writer ended the run first.
             State::Mismatch | State::End => match results.next() {
@@ -1776,6 +1826,43 @@ impl OrchestratorDelivery {
         let event = self.new_event(kind, String::new(), now);
         self.state = State::End;
         Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Fails the run of a message delivered more than `max` times, as the
+    /// SDK's `writeMaxDeliveriesFailure`: in-band, from the log just read.
+    fn fail_max_deliveries(&mut self, now: Timestamp, max: u32) -> Action {
+        let error = ErrorRecord::typed(
+            "FatalError",
+            format!(
+                "Workflow exceeded maximum queue deliveries ({}/{max})",
+                self.start.meta.attempt
+            ),
+        );
+        let error = self.wrap(error.to_devalue().as_bytes());
+        let kind = EventKind::RunFailed(RunFailedData {
+            error: Some(error),
+            error_code: MAX_DELIVERIES_EXCEEDED.into(),
+        });
+        let event = self.new_event(kind, String::new(), now);
+        self.state = State::MaxDeliveries;
+        Action::Effects(vec![self.create_event(event)])
+    }
+
+    /// Ends a delivery past the most deliveries whose failure of the run
+    /// the World refused at `call`: a retryable refusal is delivered again, and
+    /// another leaves the run as it is, as the SDK does.
+    fn max_deliveries_unwritten(&mut self, call: &str, error: &WorldError) -> Action {
+        if run_ended(error) {
+            return Action::Done(DeliveryOutcome::Ack);
+        }
+        if retryable(error) {
+            return retry(call_failed(call, error));
+        }
+        self.errors.push(format!(
+            "Failed to mark run as failed after {} delivery attempts. A persistent error is preventing the run from being terminated. The run will remain in its current state until manually resolved. This is most likely due to a persistent outage of the workflow backend or a bug in the workflow runtime and should be reported to the Workflow team. {}",
+            self.start.meta.attempt, error.message
+        ));
+        Action::Done(DeliveryOutcome::Ack)
     }
 
     /// Fails the run of a delivery that reached the wrong deployment,

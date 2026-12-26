@@ -1047,10 +1047,7 @@ impl StepDelivery {
     }
 
     fn max_deliveries(&self) -> u32 {
-        self.start
-            .limits
-            .max_deliveries
-            .map_or(MAX_DELIVERIES, |limit| limit.clamp(1, MAX_DELIVERIES))
+        max_deliveries(&self.start.limits)
     }
 
     /// Returns the run as step code sees it, as the Workflow SDK's step
@@ -1503,4 +1500,13 @@ mod tests {
         let text = String::from_utf8_lossy(error.devalue().expect("devalue")).into_owned();
         assert!(!text.contains("FatalError"), "{text}");
     }
+}
+
+/// The most deliveries of a message the limits allow: `max_deliveries`,
+/// clamped to 1 through [`MAX_DELIVERIES`], as the Workflow SDK reads
+/// `WORKFLOW_MAX_QUEUE_DELIVERIES`.
+pub(crate) fn max_deliveries(limits: &crate::protocol::worker::Limits) -> u32 {
+    limits
+        .max_deliveries
+        .map_or(MAX_DELIVERIES, |limit| limit.clamp(1, MAX_DELIVERIES))
 }

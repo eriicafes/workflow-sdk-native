@@ -93,6 +93,13 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 ///   makes after its replay diverged before the run fails, an integer.
 /// - `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES`: how many deliveries may run out
 ///   of replay budget before the run fails, an integer.
+/// - `WORKFLOW_MAX_QUEUE_DELIVERIES`: the most deliveries of a message, an
+///   integer the core clamps to 1 through 48.
+/// - `WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES`: how often a delivery that
+///   reached another deployment queues its message again, an integer.
+/// - `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`: how far ahead a rate limit slot
+///   may be for an orchestrator to wait for it, a nonnegative number of
+///   milliseconds; 0 turns the wait off.
 ///
 /// The wait thresholds are read as the SDK's `envNumber` reads them: a value that
 /// isn't a finite number, or an integer where one is wanted, is ignored, and
@@ -170,6 +177,15 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.replay_timeout_max_retries = limits
         .replay_timeout_max_retries
         .or_else(|| var("WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES").and_then(|raw| count(&raw)));
+    limits.max_deliveries = limits
+        .max_deliveries
+        .or_else(|| var("WORKFLOW_MAX_QUEUE_DELIVERIES").and_then(|raw| count(&raw)));
+    limits.deployment_mismatch_max_retries = limits
+        .deployment_mismatch_max_retries
+        .or_else(|| var("WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES").and_then(|raw| count(&raw)));
+    limits.rate_wait = limits
+        .rate_wait
+        .or_else(|| var("WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS").and_then(|raw| millis(&raw)));
     limits
 }
 

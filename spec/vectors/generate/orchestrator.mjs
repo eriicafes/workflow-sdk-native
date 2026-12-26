@@ -497,6 +497,25 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   v.done({ type: 'ack' }).write(`${SPEC9} > replay recovery (CorruptedEventLogError); ${GW} runtime_test.go TestReplayDivergenceFailsRunWithoutReachingRunnerCode`);
 }
 
+// A message delivered more times than the limit fails the run, in-band,
+// before it replays.
+{
+  const v = new Vector('orchestrator-max-deliveries', 'an orchestrator message delivered more times than the limit fails the run', deliveryStart({ meta: { attempt: 49, deliveryCount: 49 } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  const end = newEvent('run_failed', { error: await runError(new errs.FatalError('Workflow exceeded maximum queue deliveries (49/48)')), errorCode: 'MAX_DELIVERIES_EXCEEDED' });
+  const [c] = v.calls(call.create(end, 2, 2));
+  v.answer(c, eventResult(event('run_failed', end.data, NOW)));
+  v.done({ type: 'ack' }, { errors: ['Workflow handler exceeded max deliveries (49/48)'] }).write('@workflow/core 5.13.0 runtime.js > max delivery check; runtime/spec9/delivery.js > writeMaxDeliveriesFailure');
+}
+{
+  const v = new Vector('orchestrator-max-deliveries-limit', 'the delivery limit comes from the limits', deliveryStart({ meta: { attempt: 3, deliveryCount: 3 }, limits: { maxInlineSteps: 0, maxDeliveries: 2 } }));
+  read(v, {}, [runCreated(), runStarted()]);
+  const end = newEvent('run_failed', { error: await runError(new errs.FatalError('Workflow exceeded maximum queue deliveries (3/2)')), errorCode: 'MAX_DELIVERIES_EXCEEDED' });
+  const [c] = v.calls(call.create(end, 2, 2));
+  v.answer(c, { err: { code: 'conflict', message: 'in-band position moved', sentinel: 'in_band_superseded' } });
+  v.done({ type: 'retry', message: `Max-deliveries failure of run "${RUN_ID}" was refused by the in-band fence; redelivering to retry it` }, { errors: ['Workflow handler exceeded max deliveries (3/2)', 'Max-deliveries failure refused by the in-band fence; retrying via queue redelivery'] }).write('@workflow/core 5.13.0 runtime.js > max delivery check (superseded)');
+}
+
 // 11. A declaration the replay never reaches is a divergence.
 {
   const v = new Vector('orchestrator-unconsumed-event', 'a declaration the replay never reaches diverges', deliveryStart());

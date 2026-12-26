@@ -526,6 +526,22 @@ counts. An orchestrator fails a run whose log holds that many with
 `MaxEventsExceededError` (`MAX_EVENTS_EXCEEDED`), in-band; when its read
 stopped at the ceiling, the message says the log holds at least that many.
 
+### Most deliveries
+
+An orchestrator message whose `meta.attempt` is past `Limits.maxDeliveries`
+(48 by default, held between 1 and 48, as the SDK's
+`WORKFLOW_MAX_QUEUE_DELIVERIES`) does nothing but fail the run, as the
+SDK's `writeMaxDeliveriesFailure`, before it hops a wait's timer or starts
+a run. It logs "Workflow handler exceeded max deliveries ({attempt}/{max})"
+in `errors`, reads the run and its log as step 1 and 2 do, and writes a
+`run_failed` with a `FatalError` ("Workflow exceeded maximum queue
+deliveries ({attempt}/{max})", `MAX_DELIVERIES_EXCEEDED`), in-band, without
+replaying. A terminal run, a write refused because the run ended, and the
+write's success end the delivery with `Ack`. A refusal by the in-band fence
+ends it with `Retry`, so its redelivery, still past the limit, tries the
+failure again from a fresh read; so does a retryable World error. Any other
+failure is logged in `errors` and ends with `Ack`, leaving the run as it is.
+
 ### Replay budget
 
 An orchestrator delivery may spend `Limits.replayTimeout` (240 seconds by
