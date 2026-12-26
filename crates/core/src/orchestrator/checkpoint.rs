@@ -9,6 +9,7 @@ use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, retry};
 use crate::protocol::client::{EventsListByCorrelationIdInput, Pagination};
 use crate::protocol::event::{Event, EventKind, JsonValue};
+use crate::protocol::ids::EventId;
 use crate::protocol::sandbox::{
     CheckpointCapture, CheckpointDone, CheckpointLoad, CheckpointSource, QuickJsSettings,
     SandboxOperation, SandboxResult, WorkflowVm,
@@ -922,12 +923,10 @@ impl OrchestratorDelivery {
         let persist = threshold > 0 && self.checkpoint.fed_since >= threshold;
         let park =
             configured > 0 && settings.parking && (persist || total >= settings.parking_min_events);
-        let fed_all = self
-            .sandbox_fed
-            .as_ref()
-            .is_some_and(|fed| fed.len() == self.log.events.len() - self.log.hydrated);
+        // The workflow consumed every event the delivery read; its own
+        // writes it may not have seen, as the SDK's log view leaves them
+        // unbuffered.
         if (persist || park)
-            && fed_all
             && !self.unseen_events
             && self.ahead.is_empty()
             && self.unconfirmed.is_empty()
@@ -946,7 +945,13 @@ impl OrchestratorDelivery {
                 event_count: self.log.through,
                 slot_tracked,
                 never_marked: never_marked(&self.run().execution_context),
-                fed_through_slot: self.checkpoint.fed_through,
+                // The workflow's ids, with the outcomes written ahead
+                // renamed to the positions the World gave them.
+                fed_through_slot: self
+                    .sandbox_fed
+                    .as_ref()
+                    .and_then(|fed| fed.iter().filter_map(EventId::slot).max())
+                    .max(self.checkpoint.fed_through),
                 events_since_persisted: if persist {
                     0
                 } else {
