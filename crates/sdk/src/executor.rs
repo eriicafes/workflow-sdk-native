@@ -12,6 +12,11 @@
 //! the executor runs it: each durable operation sends its command to the
 //! core at the moment workflow code calls it, and awaits the job that
 //! settles it.
+//!
+//! The workflow's thread does not enter Tokio's runtime: workflow code
+//! awaits only the SDK's operations, which the replay settles, so a Tokio
+//! timer, socket or task it uses panics at once, and the run fails with an
+//! error that says so rather than waiting on something no replay records.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -59,13 +64,9 @@ impl Workflow {
         let (requests, receiver) = mpsc::channel::<Request>();
         let world = world.clone();
         let delivery = delivery.clone();
-        let runtime = tokio::runtime::Handle::try_current().ok();
         let thread = std::thread::Builder::new()
             .name("workflow".to_owned())
             .spawn(move || {
-                // Workflow code may reach tokio, as it may on the delivery's
-                // own thread.
-                let _runtime = runtime.as_ref().map(|runtime| runtime.enter());
                 let mut live = None;
                 for request in receiver {
                     let result = replay(&mut live, &world, &delivery, request);
@@ -234,7 +235,7 @@ impl Live {
                 },
                 Ok(Poll::Pending) => continue,
                 Err(panic) => {
-                    let error = Error::new(panic_message(panic.as_ref()));
+                    let error = workflow_panic(panic.as_ref());
                     return Some(ReplayResult::Failed {
                         error: encoded(error.to_devalue()),
                         error_code: String::new(),
@@ -253,7 +254,8 @@ impl Drop for Live {
         // Workflow code dropped with its workflow knows not to act.
         let _current = Current::enter(self.replay.clone());
         self.replay.closing.set(true);
-        self.root.take();
+        let root = self.root.take();
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(move || drop(root)));
     }
 }
 
@@ -764,6 +766,19 @@ pub(crate) fn encoded(text: String) -> EncodedValue {
 /// Returns the devalue text of a value from the core.
 pub(crate) fn text(value: &EncodedValue) -> String {
     String::from_utf8_lossy(value.devalue().unwrap_or(&value.0)).into_owned()
+}
+
+/// The error a panic of workflow code fails its run with. Workflow code
+/// runs on a thread of its own, outside Tokio's runtime, so a Tokio timer,
+/// I/O or task it uses panics at once; the error says what to use instead.
+fn workflow_panic(panic: &(dyn std::any::Any + Send)) -> Error {
+    let message = panic_message(panic);
+    if message.contains("Tokio 1.x") {
+        return Error::new(format!(
+            "workflow code used Tokio ({message}): workflow code replays outside Tokio's runtime, so it can't use Tokio's timers, I/O or tasks; use workflow::sleep to wait and do I/O in a step"
+        ));
+    }
+    Error::new(message)
 }
 
 pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {

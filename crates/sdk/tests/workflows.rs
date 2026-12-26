@@ -328,6 +328,17 @@ async fn fill_refrozen_cart(items: Vec<String>) -> Cart {
     cart.into_inner()
 }
 
+/// Waits with a Tokio timer, out of `#[workflow]`'s sight.
+async fn tokio_pause() {
+    tokio::time::sleep(Duration::from_millis(1)).await;
+}
+
+#[workflow]
+async fn uses_tokio() -> u32 {
+    tokio_pause().await;
+    1
+}
+
 fn worker() -> (AppendOnlyWorld, Client) {
     let world = AppendOnlyWorld::new(Registry::registered());
     let client = Client::new(world.clone());
@@ -663,6 +674,23 @@ async fn failures_fail_the_run() {
         .await
         .unwrap_err();
     assert_eq!(error.message(), "the workflow failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tokio_in_workflow_code_fails_the_run() {
+    let (_world, client) = worker();
+    let error = client
+        .start(uses_tokio, ())
+        .await
+        .unwrap()
+        .return_value()
+        .await
+        .unwrap_err();
+    assert!(
+        error.message().contains("workflow code used Tokio"),
+        "{error:?}"
+    );
+    assert!(error.message().contains("workflow::sleep"), "{error:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
