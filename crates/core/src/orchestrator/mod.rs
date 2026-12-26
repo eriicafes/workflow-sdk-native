@@ -3015,9 +3015,12 @@ pub(super) fn world_error(error: &WorldError) -> ErrorRecord {
     }
 }
 
+/// What an event counts against [`MAX_BATCH_BYTES`] besides its allowance,
+/// as the SDK's `creationBatchBytes`: the step input it carries.
 fn payload_size(kind: &EventKind) -> usize {
     match kind {
         EventKind::StepCreated(data) => data.input.0.len(),
+        EventKind::StepStarted(data) => data.input.as_ref().map_or(0, |input| input.0.len()),
         _ => 0,
     }
 }
