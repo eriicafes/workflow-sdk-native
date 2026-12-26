@@ -157,6 +157,8 @@ type Instance struct {
 		version, new, start, feed, command, stepCommand, free, alloc, dealloc api.Function
 		callNew, callStart, callSend, callFree                                api.Function
 		pureNew, pureCall                                                     api.Function
+		// panicMessage reads the message of the panic a call trapped on.
+		panicMessage api.Function
 	}
 	// pure is the instance's pure session, made on its first pure call.
 	pure uint32
@@ -196,6 +198,7 @@ func (c *Core) Instantiate(ctx context.Context) (*Instance, error) {
 			return nil, fmt.Errorf("the core does not export %s", name)
 		}
 	}
+	instance.fns.panicMessage = module.ExportedFunction("wdk_panic_message")
 	return instance, nil
 }
 
@@ -366,6 +369,9 @@ func (i *Instance) call(ctx context.Context, handle uint32, fn api.Function, inp
 	}
 	i.stack[0], i.stack[1], i.stack[2] = uint64(handle), uint64(i.input), uint64(len(input))
 	if err := fn.CallWithStack(ctx, i.stack); err != nil {
+		if message := i.panicked(ctx); message != "" {
+			return nil, &StatusError{Status: StatusPanic, Message: message}
+		}
 		return nil, err
 	}
 	pointer, length := uint32(i.stack[0]), uint32(i.stack[0]>>32)
@@ -378,6 +384,26 @@ func (i *Instance) call(ctx context.Context, handle uint32, fn api.Function, inp
 	}
 	return append([]byte(nil), view[1:]...), nil
 }
+
+// panicked returns the message of the panic the last call trapped on, or
+// "" when it did not panic.
+func (i *Instance) panicked(ctx context.Context) string {
+	if i.fns.panicMessage == nil {
+		return ""
+	}
+	results, err := i.fns.panicMessage.Call(ctx)
+	if err != nil || len(results) == 0 {
+		return ""
+	}
+	message, ok := i.memory.Read(uint32(results[0]), uint32(results[0]>>32))
+	if !ok {
+		return ""
+	}
+	return string(message)
+}
+
+// StatusPanic is the status of a call the core panicked in.
+const StatusPanic = 4
 
 // StatusError is a call the core refused, with its status and message.
 type StatusError struct {

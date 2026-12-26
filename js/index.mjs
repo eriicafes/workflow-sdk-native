@@ -10,7 +10,7 @@ export const PROTOCOL_VERSION = 0;
 /** The package holds no module: a checkout that has not built it. */
 export class ModuleNotPackagedError extends Error {
   constructor() {
-    super("no core module is packaged");
+    super("the native core module is not built");
     this.name = "ModuleNotPackagedError";
   }
 }
@@ -48,10 +48,14 @@ export function decode(bytes) {
   return decoder.decode(bytes);
 }
 
-/** A call the core refused, with its status and message. */
+/**
+ * A call the core refused, with its status: 1 when the input did not
+ * decode, 2 when the session refused the message, 3 when the call was out of
+ * order, and 4 when the core panicked.
+ */
 export class CoreError extends Error {
-  constructor(status, message) {
-    super(`core status ${status}: ${message}`);
+  constructor(status, message, options) {
+    super(message, options);
     this.name = "CoreError";
     this.status = status;
   }
@@ -89,7 +93,7 @@ export class Instance {
    */
   start(bytes) {
     const handle = this.exports.wdk_delivery_new(0);
-    if (handle === 0) throw new Error("the core refused CBOR");
+    if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
     const session = new Session(this, handle);
     try {
       return [session, session.call(this.exports.wdk_delivery_start, bytes)];
@@ -105,7 +109,7 @@ export class Instance {
    */
   startCall(bytes) {
     const handle = this.exports.wdk_call_new(0);
-    if (handle === 0) throw new Error("the core refused CBOR");
+    if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
     const session = new CallSession(this, handle);
     try {
       return [session, session.call(this.exports.wdk_call_start, bytes)];
@@ -122,7 +126,7 @@ export class Instance {
   pure(bytes) {
     if (!this.pureSession) {
       const handle = this.exports.wdk_pure_new(0);
-      if (handle === 0) throw new Error("the core refused CBOR");
+      if (handle === 0) throw new Error("internal error: the core module does not support CBOR");
       this.pureSession = { instance: this, handle };
     }
     return call(this.pureSession, this.exports.wdk_pure_call, bytes);
@@ -258,7 +262,14 @@ function zstdImports(exports) {
 // the length in the high 32: a status byte, then the reply or the error.
 function call(session, fn, bytes) {
   const pointer = session.instance.write(bytes);
-  const output = fn(session.handle, pointer, bytes.length);
+  let output;
+  try {
+    output = fn(session.handle, pointer, bytes.length);
+  } catch (error) {
+    const message = panicMessage(session.instance.exports);
+    if (message) throw new CoreError(STATUS_PANIC, message, { cause: error });
+    throw error;
+  }
   const memory = new Uint8Array(session.instance.exports.memory.buffer);
   const start = Number(output & 0xffffffffn);
   const end = start + Number(output >> 32n);
@@ -266,6 +277,19 @@ function call(session, fn, bytes) {
   const reply = memory.slice(start + 1, end);
   if (status !== 0) throw new CoreError(status, new TextDecoder().decode(reply));
   return reply;
+}
+
+// The status of a call the core panicked in.
+const STATUS_PANIC = 4;
+
+// The message of the panic the module trapped on, or "" when it did not
+// panic.
+function panicMessage(exports) {
+  if (!exports.wdk_panic_message) return "";
+  const output = exports.wdk_panic_message();
+  const start = Number(output & 0xffffffffn);
+  const bytes = new Uint8Array(exports.memory.buffer, start, Number(output >> 32n));
+  return new TextDecoder().decode(bytes);
 }
 
 // Copies plain objects and arrays without their undefined values, sharing

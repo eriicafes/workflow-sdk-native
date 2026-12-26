@@ -31,12 +31,14 @@
 //! success the encoded reply, and otherwise the error as UTF-8 text. Status
 //! 0 succeeded, 1 the input did not decode, 2 the session refused the
 //! message, 3 the call was out of order or its arguments were invalid, and
-//! 4 the core panicked. Input buffers stay the caller's; the output belongs
+//! 4 the core panicked, with the panic's message. Input buffers stay the caller's; the output belongs
 //! to the session and stays valid until its next call. Every exported
 //! symbol starts with `wdk_`.
 
 #[cfg(target_arch = "wasm32")]
 mod host_zstd;
+#[cfg(target_arch = "wasm32")]
+mod panic_report;
 pub mod session;
 
 use std::slice;
@@ -86,7 +88,10 @@ pub extern "C" fn wdk_spec_version() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn wdk_delivery_new(format: u32) -> *mut Session {
     #[cfg(target_arch = "wasm32")]
-    host_zstd::install();
+    {
+        host_zstd::install();
+        panic_report::install();
+    }
     match Format::from_code(format) {
         Some(format) => Box::into_raw(Box::new(Session::new(format))),
         None => std::ptr::null_mut(),
@@ -178,6 +183,8 @@ pub unsafe extern "C" fn wdk_delivery_free(session: *mut Session) {
 /// `wdk_delivery_new` does. Free it with `wdk_call_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn wdk_call_new(format: u32) -> *mut CallSession {
+    #[cfg(target_arch = "wasm32")]
+    panic_report::install();
     match Format::from_code(format) {
         Some(format) => Box::into_raw(Box::new(CallSession::new(format))),
         None => std::ptr::null_mut(),
@@ -239,7 +246,10 @@ pub unsafe extern "C" fn wdk_call_free(session: *mut CallSession) {
 #[unsafe(no_mangle)]
 pub extern "C" fn wdk_pure_new(format: u32) -> *mut PureSession {
     #[cfg(target_arch = "wasm32")]
-    host_zstd::install();
+    {
+        host_zstd::install();
+        panic_report::install();
+    }
     match Format::from_code(format) {
         Some(format) => Box::into_raw(Box::new(PureSession::new(format))),
         None => std::ptr::null_mut(),

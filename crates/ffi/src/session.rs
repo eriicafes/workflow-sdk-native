@@ -163,9 +163,9 @@ impl Session {
         match result {
             Ok(Ok(())) => Status::Ok,
             Ok(Err((status, message))) => fail(&mut self.output, status, &message),
-            Err(_) => {
+            Err(panic) => {
                 self.delivery = None;
-                fail(&mut self.output, Status::Panic, "the core panicked")
+                fail(&mut self.output, Status::Panic, &panicked(panic.as_ref()))
             }
         }
     }
@@ -243,9 +243,9 @@ impl CallSession {
         match result {
             Ok(Ok(())) => Status::Ok,
             Ok(Err((status, message))) => fail(&mut self.output, status, &message),
-            Err(_) => {
+            Err(panic) => {
                 self.call = None;
-                fail(&mut self.output, Status::Panic, "the core panicked")
+                fail(&mut self.output, Status::Panic, &panicked(panic.as_ref()))
             }
         }
     }
@@ -281,7 +281,7 @@ impl PureSession {
         match result {
             Ok(Ok(())) => Status::Ok,
             Ok(Err((status, message))) => fail(&mut self.output, status, &message),
-            Err(_) => fail(&mut self.output, Status::Panic, "the core panicked"),
+            Err(panic) => fail(&mut self.output, Status::Panic, &panicked(panic.as_ref())),
         }
     }
 
@@ -311,6 +311,16 @@ fn succeed<T: Serialize>(
     output.push(Status::Ok as u8);
     encode(format, value, output)
         .map_err(|error| (Status::Decode, format!("encoding the output: {error}")))
+}
+
+/// The error of a call the core panicked in, with the panic's message.
+pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown panic");
+    format!("workflow runtime panicked: {message}")
 }
 
 /// Writes a failed call's output: its status, then its error. Returns the

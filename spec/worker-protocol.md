@@ -184,9 +184,12 @@ session holds one delivery:
 - The status is 0 when the call succeeded, 1 when the input did not decode,
   2 when the machine refused the message (`ProtocolError`), 3 when the call
   was out of order or its arguments invalid (a null session or input
-  included), and 4 when the core panicked. On 1 to 3 the reply is the error
-  as UTF-8 text and the session stays usable. After 4 the session holds no
-  delivery. In wasm a panic traps instead.
+  included), and 4 when the core panicked. The reply is the error as UTF-8
+  text: on 1 to 3 the session stays usable, and on 4, "workflow runtime
+  panicked: " and the panic's message, the session holds no delivery. In
+  wasm a panic traps instead, and `wdk_panic_message` then returns where
+  that text is, the address in the low 32 bits and the length in the high
+  32.
 - Input buffers stay the caller's. The output belongs to the session and
   stays valid until its next call; a null session's is static.
 - Both builds speak CBOR only unless built with the `json` feature

@@ -19,7 +19,11 @@ export declare function encode(message: unknown): Uint8Array;
 /** Decodes a protocol message from CBOR, as the core writes it. */
 export declare function decode<T = unknown>(bytes: Uint8Array): T;
 
-/** A call the core refused, with its status and message. */
+/**
+ * A call the core refused, with its status: 1 when the input did not
+ * decode, 2 when the session refused the message, 3 when the call was out of
+ * order, and 4 when the core panicked.
+ */
 export declare class CoreError extends Error {
   readonly status: number;
 }
