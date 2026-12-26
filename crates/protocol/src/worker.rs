@@ -1530,9 +1530,35 @@ pub enum ReplayResult {
     Failed {
         /// The error.
         error: EncodedValue,
+        /// The error's code, as the Workflow SDK's `classifyRunError`
+        /// classifies it; `USER_ERROR` when unset.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        error_code: String,
+        /// What the core logs of the error, as the SDK logs a run's
+        /// failure. Without it, the failure is not logged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<ThrownError>,
     },
     /// The SDK stopped after a [`CommandReply::Diverged`].
     Stopped,
+}
+
+/// What a host reports of an error its workflow threw, for the core to log
+/// as the Workflow SDK logs a run's failure.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ThrownError {
+    /// The error's name, such as `TypeError`.
+    pub name: String,
+    /// Its message.
+    pub message: String,
+    /// Its stack, mapped to the workflow's source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<String>,
+    /// Its chain of causes, as the SDK's `formatErrorCauseChain` formats it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
 }
 
 /// A step attempt for the SDK to run.

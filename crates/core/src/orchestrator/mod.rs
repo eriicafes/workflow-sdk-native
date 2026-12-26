@@ -1511,11 +1511,37 @@ impl OrchestratorDelivery {
                 });
                 self.end_run(now, pass, end)
             }
-            ReplayResult::Failed { error } => {
+            ReplayResult::Failed {
+                error,
+                error_code,
+                report,
+            } => {
+                let error_code = if error_code.is_empty() {
+                    USER_ERROR.to_owned()
+                } else {
+                    error_code
+                };
+                if let Some(report) = report {
+                    // As the SDK's `failRun` logs the failure before its
+                    // write.
+                    let mut record =
+                        LogRecord::new(LogLevel::Error, "Error while running workflow")
+                            .with("workflowRunId", self.message.run_id.0.clone())
+                            .with("errorCode", error_code.clone())
+                            .with("errorName", report.name)
+                            .with("errorMessage", report.message);
+                    if let Some(stack) = report.stack {
+                        record = record.with("errorStack", stack);
+                    }
+                    if let Some(cause) = report.cause.filter(|cause| !cause.is_empty()) {
+                        record = record.with("errorCause", cause);
+                    }
+                    self.log(record);
+                }
                 let error = self.wrap(devalue_text(&error));
                 let end = EventKind::RunFailed(RunFailedData {
                     error: Some(error),
-                    error_code: USER_ERROR.into(),
+                    error_code,
                 });
                 self.end_run(now, pass, end)
             }

@@ -4760,6 +4760,16 @@ export type ReplayResult = {
    * The error.
    */
   error: EncodedValue;
+  /**
+   * The error's code, as the Workflow SDK's `classifyRunError`
+   * classifies it; `USER_ERROR` when unset.
+   */
+  errorCode?: string;
+  /**
+   * What the core logs of the error, as the SDK logs a run's
+   * failure. Without it, the failure is not logged.
+   */
+  report?: ThrownError | null;
 } | {
   type: "stopped";
 };
@@ -6129,6 +6139,12 @@ export type SandboxResult = {
    * The operations it left open, as in `Completed`.
    */
   operations?: SandboxOperation[];
+  /**
+   * What the core logs of the error, as the SDK's QuickJS
+   * orchestrator logs a run's failure. Without it, the failure is not
+   * logged.
+   */
+  report?: ThrownError | null;
 } | {
   type: "diverged";
   /**
@@ -6832,6 +6848,29 @@ export type StreamsWriteMultiInput = {
    * The chunks, in order.
    */
   chunks: Payload[];
+};
+
+/**
+ * What a host reports of an error its workflow threw, for the core to log
+ * as the Workflow SDK logs a run's failure.
+ */
+export type ThrownError = {
+  /**
+   * The error's name, such as `TypeError`.
+   */
+  name: string;
+  /**
+   * Its message.
+   */
+  message: string;
+  /**
+   * Its stack, mapped to the workflow's source.
+   */
+  stack?: string | null;
+  /**
+   * Its chain of causes, as the SDK's `formatErrorCauseChain` formats it.
+   */
+  cause?: string | null;
 };
 
 /**

@@ -21,6 +21,7 @@ const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/
 const { isTurboFirstDeliveryAgeAdmitted } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 const constants = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 const { formatErrorCauseChain } = await import(`${SDK}/@workflow/core/dist/types.js`);
+const { classifyRunError } = await import(`${SDK}/@workflow/core/dist/classify-error.js`);
 const { describeError } = await import(`${SDK}/@workflow/core/dist/describe-error.js`);
 const { START_REFUSED_WARNING } = await import(`${SDK}/@workflow/core/dist/runtime/spec9/step-executor.js`);
 const waitTimer = await import(`${SDK}/@workflow/core/dist/runtime/spec9/wait-timer.js`);
@@ -560,9 +561,15 @@ const queue = (v, messages) => {
   read(v, {}, log, 4);
   v.replay(activation({ type: 'stepFailed', at: T0 + 80, correlationId: ids[0], error: val(boom) }));
   v.command(schedule(), scheduled(ids[0]));
-  const thrown = await stepErrorText(new Error('order failed'));
-  v.replayed({ type: 'failed', error: val(thrown) });
-  const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' });
+  const failure = new Error('order failed', { cause: new TypeError('card declined') });
+  const thrown = await stepErrorText(failure);
+  // The host reports the error it threw, and the core logs the run's
+  // failure as the SDK's failRun does before its write.
+  const stack = 'Error: order failed\n    at order (workflows/order.ts:3:9)';
+  const errorCode = classifyRunError(failure);
+  v.replayed({ type: 'failed', error: val(thrown), errorCode, report: { name: failure.name, message: failure.message, stack, cause: formatErrorCauseChain(failure) } });
+  v.log({ level: 'error', message: 'Error while running workflow', attributes: { workflowRunId: RUN_ID, errorCode, errorName: failure.name, errorMessage: failure.message, errorStack: stack, errorCause: formatErrorCauseChain(failure) } });
+  const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode });
   const [c] = v.calls(call.create(end, 5, 4));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' }).write(`${SPEC9} > failRun; ${GW} errors_test.go TestEncodeRunFailedSetsTheSDKErrorCode`);

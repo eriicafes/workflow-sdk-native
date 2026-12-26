@@ -669,7 +669,7 @@ mod imp {
                 Some(ReplayResult::Completed { .. }) => {
                     span.set_attribute(KeyValue::new("workflow.run.status", "completed"));
                 }
-                Some(ReplayResult::Failed { error }) => {
+                Some(ReplayResult::Failed { error, .. }) => {
                     span.set_attribute(KeyValue::new("workflow.run.status", "failed"));
                     let error = Error::from_devalue(&crate::executor::text(error));
                     span.set_attribute(KeyValue::new(

@@ -9429,6 +9429,21 @@
             "error": {
               "$ref": "#/$defs/EncodedValue",
               "description": "The error."
+            },
+            "errorCode": {
+              "type": "string",
+              "description": "The error's code, as the Workflow SDK's `classifyRunError`\nclassifies it; `USER_ERROR` when unset."
+            },
+            "report": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ThrownError"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the core logs of the error, as the SDK logs a run's\nfailure. Without it, the failure is not logged."
             }
           },
           "required": [
@@ -12205,6 +12220,17 @@
                 "$ref": "#/$defs/SandboxOperation"
               },
               "description": "The operations it left open, as in `Completed`."
+            },
+            "report": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ThrownError"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the core logs of the error, as the SDK's QuickJS\norchestrator logs a run's failure. Without it, the failure is not\nlogged."
             }
           },
           "required": [
@@ -13377,6 +13403,38 @@
         "chunks"
       ],
       "description": "The arguments of `streams.writeMulti`."
+    },
+    "ThrownError": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The error's name, such as `TypeError`."
+        },
+        "message": {
+          "type": "string",
+          "description": "Its message."
+        },
+        "stack": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its stack, mapped to the workflow's source."
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its chain of causes, as the SDK's `formatErrorCauseChain` formats it."
+        }
+      },
+      "required": [
+        "name",
+        "message"
+      ],
+      "description": "What a host reports of an error its workflow threw, for the core to log\nas the Workflow SDK logs a run's failure."
     },
     "Timestamp": {
       "description": "A time: Unix milliseconds in JSON, and a tag 1 time in CBOR.",

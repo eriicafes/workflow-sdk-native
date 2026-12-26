@@ -3509,6 +3509,12 @@ type ReplayResultCompleted struct {
 type ReplayResultFailed struct {
 	// The error.
 	Error EncodedValue `cbor:"error"`
+	// The error's code, as the Workflow SDK's `classifyRunError`
+	// classifies it; `USER_ERROR` when unset.
+	ErrorCode string `cbor:"errorCode,omitempty"`
+	// What the core logs of the error, as the SDK logs a run's
+	// failure. Without it, the failure is not logged.
+	Report *ThrownError `cbor:"report,omitempty"`
 }
 
 type ReplayResultStopped struct {
@@ -4623,6 +4629,10 @@ type SandboxResultFailed struct {
 	ErrorCode string `cbor:"errorCode"`
 	// The operations it left open, as in `Completed`.
 	Operations []SandboxOperation `cbor:"operations,omitempty"`
+	// What the core logs of the error, as the SDK's QuickJS
+	// orchestrator logs a run's failure. Without it, the failure is not
+	// logged.
+	Report *ThrownError `cbor:"report,omitempty"`
 }
 
 type SandboxResultDiverged struct {
@@ -5082,6 +5092,19 @@ type StreamsWriteMultiInput struct {
 	Name string `cbor:"name"`
 	// The chunks, in order.
 	Chunks []Payload `cbor:"chunks"`
+}
+
+// ThrownError is what a host reports of an error its workflow threw, for the core to log
+// as the Workflow SDK logs a run's failure.
+type ThrownError struct {
+	// The error's name, such as `TypeError`.
+	Name string `cbor:"name"`
+	// Its message.
+	Message string `cbor:"message"`
+	// Its chain of causes, as the SDK's `formatErrorCauseChain` formats it.
+	Cause *string `cbor:"cause,omitempty"`
+	// Its stack, mapped to the workflow's source.
+	Stack *string `cbor:"stack,omitempty"`
 }
 
 // Timestamp is a time: Unix milliseconds in JSON, and a tag 1 time in CBOR.
@@ -5551,7 +5574,7 @@ var FieldKinds = map[string]map[string]string{
 	"RateFailedData":                               {"acquireAt": "time", "expiresAt": "time"},
 	"Registry":                                     {"steps": "array:object:RegisteredStep"},
 	"ReplayResultCompleted":                        {"output": "bytes"},
-	"ReplayResultFailed":                           {"error": "bytes"},
+	"ReplayResultFailed":                           {"error": "bytes", "report": "object:ThrownError"},
 	"RulesCallEventsCreate":                        {"input": "object:EventsCreateInput"},
 	"RulesCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"RulesCallLocksTick":                           {"input": "object:LockTickParams"},
@@ -5605,7 +5628,7 @@ var FieldKinds = map[string]map[string]string{
 	"SandboxOperationStep":                         {"input": "bytes", "serializationError": "bytes"},
 	"SandboxOperationWait":                         {"resumeAt": "time"},
 	"SandboxResultCompleted":                       {"output": "bytes"},
-	"SandboxResultFailed":                          {"error": "bytes"},
+	"SandboxResultFailed":                          {"error": "bytes", "report": "object:ThrownError"},
 	"Spec":                                         {"capabilities": "object:Capabilities", "features": "object:Features"},
 	"StartHook":                                    {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"Step":                                         {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
@@ -22482,12 +22505,30 @@ func (v *ReplayResultFailed) encodeCBOR(e *encoder) {
 
 func (v *ReplayResultFailed) fieldCount() int {
 	n := 1
+	if v.ErrorCode != "" {
+		n++
+	}
+	if v.Report != nil {
+		n++
+	}
 	return n
 }
 
 func (v *ReplayResultFailed) encodeFields(e *encoder) {
 	e.text("error")
 	e.bytes(v.Error)
+	if v.ErrorCode != "" {
+		e.text("errorCode")
+		e.text(v.ErrorCode)
+	}
+	if v.Report != nil {
+		e.text("report")
+		if v.Report == nil {
+			e.null()
+		} else {
+			v.Report.encodeCBOR(e)
+		}
+	}
 }
 
 func (v *ReplayResultFailed) decodeCBOR(d *decoder) {
@@ -22501,6 +22542,16 @@ func (v *ReplayResultFailed) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "error":
 			v.Error = d.bytes()
+		case "errorCode":
+			v.ErrorCode = d.text()
+		case "report":
+			if d.null() {
+				v.Report = nil
+			} else {
+				p0 := new(ThrownError)
+				p0.decodeCBOR(d)
+				v.Report = p0
+			}
 		default:
 			d.skip()
 		}
@@ -28289,6 +28340,9 @@ func (v *SandboxResultFailed) fieldCount() int {
 	if len(v.Operations) != 0 {
 		n++
 	}
+	if v.Report != nil {
+		n++
+	}
 	return n
 }
 
@@ -28302,6 +28356,14 @@ func (v *SandboxResultFailed) encodeFields(e *encoder) {
 		e.arrayHeader(len(v.Operations))
 		for i0 := range v.Operations {
 			v.Operations[i0].encodeCBOR(e)
+		}
+	}
+	if v.Report != nil {
+		e.text("report")
+		if v.Report == nil {
+			e.null()
+		} else {
+			v.Report.encodeCBOR(e)
 		}
 	}
 }
@@ -28329,6 +28391,14 @@ func (v *SandboxResultFailed) decodeCBOR(d *decoder) {
 				v.Operations = list0
 			} else {
 				v.Operations = nil
+			}
+		case "report":
+			if d.null() {
+				v.Report = nil
+			} else {
+				p0 := new(ThrownError)
+				p0.decodeCBOR(d)
+				v.Report = p0
 			}
 		default:
 			d.skip()
@@ -30586,6 +30656,76 @@ func (v *StreamsWriteMultiInput) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("StreamsWriteMultiInput", key)
+			return
+		}
+	}
+}
+
+func (v *ThrownError) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ThrownError) fieldCount() int {
+	n := 2
+	if v.Stack != nil {
+		n++
+	}
+	if v.Cause != nil {
+		n++
+	}
+	return n
+}
+
+func (v *ThrownError) encodeFields(e *encoder) {
+	e.text("name")
+	e.text(v.Name)
+	e.text("message")
+	e.text(v.Message)
+	if v.Stack != nil {
+		e.text("stack")
+		e.text((*v.Stack))
+	}
+	if v.Cause != nil {
+		e.text("cause")
+		e.text((*v.Cause))
+	}
+}
+
+func (v *ThrownError) decodeCBOR(d *decoder) {
+	*v = ThrownError{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "name":
+			v.Name = d.text()
+		case "message":
+			v.Message = d.text()
+		case "stack":
+			if d.null() {
+				v.Stack = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Stack = p0
+			}
+		case "cause":
+			if d.null() {
+				v.Cause = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Cause = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ThrownError", key)
 			return
 		}
 	}
@@ -35478,6 +35618,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case ThrownError:
+		v.encodeCBOR(e)
+	case *ThrownError:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Timestamp:
 		e.time(int64(v))
 	case TokenOwner:
@@ -36519,6 +36667,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *StreamsGetChunksInput:
 		v.decodeCBOR(d)
 	case *StreamsWriteMultiInput:
+		v.decodeCBOR(d)
+	case *ThrownError:
 		v.decodeCBOR(d)
 	case *Timestamp:
 		*v = Timestamp(d.time())
@@ -41307,6 +41457,18 @@ func (v StreamsWriteMultiInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *StreamsWriteMultiInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ThrownError) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ThrownError) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

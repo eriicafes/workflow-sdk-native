@@ -398,6 +398,7 @@ var protocolTypes = map[string]func() any{
 	"StreamRef":                                    func() any { return new(StreamRef) },
 	"StreamsGetChunksInput":                        func() any { return new(StreamsGetChunksInput) },
 	"StreamsWriteMultiInput":                       func() any { return new(StreamsWriteMultiInput) },
+	"ThrownError":                                  func() any { return new(ThrownError) },
 	"TokenOwner":                                   func() any { return new(TokenOwner) },
 	"Turn":                                         func() any { return new(Turn) },
 	"Wait":                                         func() any { return new(Wait) },

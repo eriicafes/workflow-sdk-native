@@ -28,7 +28,7 @@ use crate::protocol::ids::{EventId, HookId, StepId, WaitId};
 use crate::protocol::payload::Payload;
 use crate::protocol::sandbox::{SandboxOperation, SandboxResult, WorkflowVm};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::InlinePolicy;
+use crate::protocol::worker::{InlinePolicy, LogLevel, LogRecord};
 use crate::seed::RunSeed;
 
 impl OrchestratorDelivery {
@@ -181,8 +181,26 @@ impl OrchestratorDelivery {
                 self.end_run(now, pass, end)
             }
             SandboxResult::Failed {
-                error, error_code, ..
+                error,
+                error_code,
+                report,
+                ..
             } => {
+                if let Some(report) = report {
+                    // As the SDK's QuickJS orchestrator logs the failure
+                    // before its write.
+                    let mut record =
+                        LogRecord::new(LogLevel::Error, "QuickJS runtime: workflow failed")
+                            .with("workflowRunId", self.message.run_id.0.clone());
+                    if !report.name.is_empty() {
+                        record = record.with("errorName", report.name);
+                    }
+                    record = record.with("errorMessage", report.message);
+                    if let Some(stack) = report.stack {
+                        record = record.with("errorStack", stack);
+                    }
+                    self.log(record.with("errorCode", error_code.clone()));
+                }
                 let error = self.wrap_workflow_value(devalue_text(&error));
                 let end = EventKind::RunFailed(RunFailedData {
                     error: Some(error),

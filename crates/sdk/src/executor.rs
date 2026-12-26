@@ -142,6 +142,8 @@ fn replay(
                 reply,
                 ReplayResult::Failed {
                     error: encoded(error.to_devalue()),
+                    error_code: String::new(),
+                    report: None,
                 },
             ));
         };
@@ -215,7 +217,11 @@ impl Live {
                 return Some(ReplayResult::Stopped);
             }
             if let Some(error) = replay.failure.borrow_mut().take() {
-                return Some(ReplayResult::Failed { error });
+                return Some(ReplayResult::Failed {
+                    error,
+                    error_code: String::new(),
+                    report: None,
+                });
             }
             let ended = match polled {
                 Ok(Poll::Ready(Ok(output))) => ReplayResult::Completed {
@@ -223,12 +229,16 @@ impl Live {
                 },
                 Ok(Poll::Ready(Err(error))) => ReplayResult::Failed {
                     error: encoded(error),
+                    error_code: String::new(),
+                    report: None,
                 },
                 Ok(Poll::Pending) => continue,
                 Err(panic) => {
                     let error = Error::new(panic_message(panic.as_ref()));
                     return Some(ReplayResult::Failed {
                         error: encoded(error.to_devalue()),
+                        error_code: String::new(),
+                        report: None,
                     });
                 }
             };

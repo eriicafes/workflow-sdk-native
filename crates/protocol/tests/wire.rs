@@ -29,7 +29,7 @@ use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, ErrorClass,
     Feed, InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, RegisteredStep, Registry,
-    ReplayResult, RunEnded, RunInfo, StepCommand, StepOutcome, Turn,
+    ReplayResult, RunEnded, RunInfo, StepCommand, StepOutcome, ThrownError, Turn,
 };
 use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -1803,6 +1803,12 @@ fn sandbox_messages_round_trip() {
             error: EncodedValue::from(b"devl[{}]".to_vec()),
             error_code: "USER_ERROR".into(),
             operations: Vec::new(),
+            report: Some(ThrownError {
+                name: "TypeError".into(),
+                message: "x is not a function".into(),
+                stack: Some("TypeError: x is not a function\n    at order".into()),
+                cause: None,
+            }),
         },
         SandboxResult::Diverged {
             message: "Replay divergence".into(),

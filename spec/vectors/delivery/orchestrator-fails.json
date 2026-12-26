@@ -243,7 +243,14 @@
             "type": "replayed",
             "result": {
               "type": "failed",
-              "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0fSwiRXJyb3IiLCJvcmRlciBmYWlsZWQiLCJFcnJvcjogb3JkZXIgZmFpbGVkIl0="
+              "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6NX0sIkVycm9yIiwib3JkZXIgZmFpbGVkIiwiRXJyb3I6IG9yZGVyIGZhaWxlZCIsWyJUeXBlRXJyb3IiLDZdLHsibWVzc2FnZSI6Nywic3RhY2siOjh9LCJjYXJkIGRlY2xpbmVkIiwiVHlwZUVycm9yOiBjYXJkIGRlY2xpbmVkIl0=",
+              "errorCode": "USER_ERROR",
+              "report": {
+                "name": "Error",
+                "message": "order failed",
+                "stack": "Error: order failed\n    at order (workflows/order.ts:3:9)",
+                "cause": "TypeError: card declined"
+              }
             }
           }
         ]
@@ -260,7 +267,7 @@
                 "event": {
                   "eventType": "run_failed",
                   "data": {
-                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0fSwiRXJyb3IiLCJvcmRlciBmYWlsZWQiLCJFcnJvcjogb3JkZXIgZmFpbGVkIl0=",
+                    "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6NX0sIkVycm9yIiwib3JkZXIgZmFpbGVkIiwiRXJyb3I6IG9yZGVyIGZhaWxlZCIsWyJUeXBlRXJyb3IiLDZdLHsibWVzc2FnZSI6Nywic3RhY2siOjh9LCJjYXJkIGRlY2xpbmVkIiwiVHlwZUVycm9yOiBjYXJkIGRlY2xpbmVkIl0=",
                     "errorCode": "USER_ERROR"
                   },
                   "occurredAt": 1742984115076,
@@ -292,7 +299,7 @@
                     "eventId": "evnt_01JQ8Z5K3M0000000000000023",
                     "eventType": "run_failed",
                     "data": {
-                      "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0fSwiRXJyb3IiLCJvcmRlciBmYWlsZWQiLCJFcnJvcjogb3JkZXIgZmFpbGVkIl0=",
+                      "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6NX0sIkVycm9yIiwib3JkZXIgZmFpbGVkIiwiRXJyb3I6IG9yZGVyIGZhaWxlZCIsWyJUeXBlRXJyb3IiLDZdLHsibWVzc2FnZSI6Nywic3RhY2siOjh9LCJjYXJkIGRlY2xpbmVkIiwiVHlwZUVycm9yOiBjYXJkIGRlY2xpbmVkIl0=",
                       "errorCode": "USER_ERROR"
                     },
                     "createdAt": 1742984115076,
@@ -317,8 +324,22 @@
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
                 "workflowName": "order",
                 "status": "failed",
-                "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0fSwiRXJyb3IiLCJvcmRlciBmYWlsZWQiLCJFcnJvcjogb3JkZXIgZmFpbGVkIl0=",
+                "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0LCJjYXVzZSI6NX0sIkVycm9yIiwib3JkZXIgZmFpbGVkIiwiRXJyb3I6IG9yZGVyIGZhaWxlZCIsWyJUeXBlRXJyb3IiLDZdLHsibWVzc2FnZSI6Nywic3RhY2siOjh9LCJjYXJkIGRlY2xpbmVkIiwiVHlwZUVycm9yOiBjYXJkIGRlY2xpbmVkIl0=",
                 "errorCode": "USER_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "error",
+                "message": "Error while running workflow",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "errorCode": "USER_ERROR",
+                  "errorName": "Error",
+                  "errorMessage": "order failed",
+                  "errorStack": "Error: order failed\n    at order (workflows/order.ts:3:9)",
+                  "errorCause": "TypeError: card declined"
+                }
               }
             ]
           }

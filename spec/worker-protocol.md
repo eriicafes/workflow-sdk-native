@@ -298,7 +298,13 @@ result:
 
 - `Suspended`: it waits on jobs it has not received.
 - `Completed{output}`: the workflow returned.
-- `Failed{error}`: the workflow threw or returned an error.
+- `Failed{error, errorCode, report}`: the workflow threw or returned an
+  error. `errorCode` is the SDK's `classifyRunError` code the run records
+  (`USER_ERROR` when unset). With `report`, the error's name, message,
+  stack mapped to the workflow's source and cause chain, the core logs the
+  failure as the SDK's `failRun` does: `Error while running workflow` at
+  error, with `workflowRunId`, `errorCode`, `errorName`, `errorMessage`,
+  `errorStack` and `errorCause`.
 - `Stopped`: the SDK stopped after a `Diverged` reply.
 
 Within one delivery the core may replay the workflow again with more jobs:
@@ -1481,7 +1487,10 @@ instead, answered with `SandboxReplayed{result}`:
   `Failed{error, errorCode, operations}` list the operations it left open,
   whose events the run records before it ends; a failure's `error` and
   `errorCode` are as the SDK's QuickJS orchestrator records them
-  (`classifyRunError`). `Diverged{message, eventId}` reports a replay
+  (`classifyRunError`). With `report`, the core logs the failure as that
+  orchestrator does: `QuickJS runtime: workflow failed` at error, with
+  `workflowRunId`, `errorName`, `errorMessage`, `errorStack` and
+  `errorCode`. `Diverged{message, eventId}` reports a replay
   divergence the engine found, its message without the docs link the core
   adds when it records the divergence.
 

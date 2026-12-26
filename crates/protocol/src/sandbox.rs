@@ -82,6 +82,11 @@ pub enum SandboxResult {
         /// The operations it left open, as in `Completed`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         operations: Vec<SandboxOperation>,
+        /// What the core logs of the error, as the SDK's QuickJS
+        /// orchestrator logs a run's failure. Without it, the failure is not
+        /// logged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<crate::worker::ThrownError>,
     },
     /// The engine found that the workflow does not follow its log, as the
     /// Workflow SDK's `ReplayDivergenceError`.

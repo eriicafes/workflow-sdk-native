@@ -247,7 +247,7 @@ impl Session {
             Answer::Replayed { result } => {
                 match &result {
                     ReplayResult::Completed { output } => check_value(output)?,
-                    ReplayResult::Failed { error } => check_value(error)?,
+                    ReplayResult::Failed { error, .. } => check_value(error)?,
                     ReplayResult::Suspended | ReplayResult::Stopped => {}
                 }
                 self.delivery.replayed(now, result)
