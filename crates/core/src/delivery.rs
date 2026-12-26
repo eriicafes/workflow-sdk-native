@@ -395,7 +395,9 @@ impl Delivery {
         let (Action::Replay(_), Machine::Orchestrator(orchestrator)) =
             (&self.action, &mut self.machine)
         else {
-            return Err(ProtocolError("replayed answers no replay".into()));
+            return Err(ProtocolError(
+                "replayed answer without a pending replay".into(),
+            ));
         };
         let action = orchestrator
             .on_replayed(self.now, result)

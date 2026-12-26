@@ -505,7 +505,7 @@ impl StepDelivery {
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(error)) => retry_call("events.create", &error),
-                None => retry("events.create returned nothing"),
+                None => retry("events.create returned no event"),
             },
             State::Reroute => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
@@ -516,7 +516,7 @@ impl StepDelivery {
                         None => retry_call("queue.queue", &error),
                     }
                 }
-                None => retry("queue.queue returned nothing"),
+                None => retry("queue.queue returned no result"),
             },
             State::Mismatch => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
@@ -526,12 +526,12 @@ impl StepDelivery {
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(error)) => retry_call("events.create", &error),
-                None => retry("events.create returned nothing"),
+                None => retry("events.create returned no event"),
             },
             State::Wake { then } => match results.next() {
                 Some(Ok(_)) => Action::Done(then),
                 Some(Err(error)) => retry_call("queue.queue", &error),
-                None => retry("queue.queue returned nothing"),
+                None => retry("queue.queue returned no result"),
             },
         }
     }

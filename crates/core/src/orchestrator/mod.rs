@@ -1175,7 +1175,7 @@ impl OrchestratorDelivery {
             State::HandOn => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => crate::delivery::retry_call("queue.queue", &error),
-                None => retry("queue.queue returned nothing"),
+                None => retry("queue.queue returned no result"),
             },
             State::Reroute => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
@@ -1184,7 +1184,7 @@ impl OrchestratorDelivery {
                     Some(failure) => self.fail_mismatch(now, failure),
                     None => crate::delivery::retry_call("queue.queue", &error),
                 },
-                None => retry("queue.queue returned nothing"),
+                None => retry("queue.queue returned no result"),
             },
             State::RunEnded { error } => match results.next() {
                 Some(Ok(WorldResult::Run(run))) if run.status.is_terminal() => {
@@ -1199,7 +1199,7 @@ impl OrchestratorDelivery {
                 // A run still going, or one the World cannot read: the
                 // refusal fails it.
                 Some(_) => self.fail_world(now, &error),
-                None => retry("runs.get returned nothing"),
+                None => retry("runs.get returned no run"),
             },
             State::EarlierSpecKey { spec_version } => {
                 self.fail_earlier_spec(spec_version, results.next())

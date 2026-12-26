@@ -131,7 +131,7 @@ impl Session {
             return Err(ProtocolError("the delivery is over".into()));
         }
         if feed.answers.is_empty() {
-            return Err(ProtocolError("a feed holds no answer".into()));
+            return Err(ProtocolError("empty feed".into()));
         }
         self.now = self.now.max(feed.now);
         let mut actions = Vec::new();
@@ -230,7 +230,9 @@ impl Session {
                 let Some(Write { call, caller, .. }) =
                     self.current.as_mut().filter(|_| self.store_asked)
                 else {
-                    return Err(ProtocolError("store answers no Store request".into()));
+                    return Err(ProtocolError(
+                        "store answer without a pending Store request".into(),
+                    ));
                 };
                 if let Some(watch) = self.watch.as_mut().filter(|_| *caller == Caller::Delivery) {
                     match (&answer, call.request()) {
@@ -672,9 +674,7 @@ impl CallSession {
     ) -> Result<(), ProtocolError> {
         match &mut self.call {
             Ok(call) if call.request().is_some() => call.send(answer).map_err(ProtocolError),
-            _ => Err(ProtocolError(
-                "the call is answered; nothing is asked".into(),
-            )),
+            _ => Err(ProtocolError("answer after the call is done".into())),
         }
     }
 }

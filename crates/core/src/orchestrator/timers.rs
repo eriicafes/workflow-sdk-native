@@ -842,7 +842,11 @@ impl OrchestratorDelivery {
                         break;
                     }
                 }
-                Ok(_) => return Err(crate::delivery::retry("the queue returned no results")),
+                Ok(_) => {
+                    return Err(crate::delivery::retry(
+                        "queue.queueBatch returned no results",
+                    ));
+                }
                 Err(error) => {
                     refusal = Some(("queue.queue", error));
                     break;

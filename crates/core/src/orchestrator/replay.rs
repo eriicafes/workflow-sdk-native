@@ -534,7 +534,7 @@ impl OrchestratorDelivery {
             EventKind::StepFailed(data) => Job::StepFailed {
                 at: event.created_at,
                 correlation_id: StepId(event.correlation_id.clone()),
-                error: open(data.error.as_ref(), |id| format!("step {id}'s result"))?,
+                error: open(data.error.as_ref(), |id| format!("step {id}'s error"))?,
             },
             EventKind::AttrSet(_) => attributes::attributes_job(event),
             EventKind::WaitCompleted(_) => Job::WaitCompleted {

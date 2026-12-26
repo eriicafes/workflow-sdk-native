@@ -102,7 +102,7 @@ impl LockTickDelivery {
             State::Rearm => match results.next() {
                 Some(Ok(_)) => Action::Done(DeliveryOutcome::Ack),
                 Some(Err(error)) => retry_call("queue.queue", &error),
-                None => retry("queue.queue returned nothing"),
+                None => retry("queue.queue returned no result"),
             },
         }
     }
