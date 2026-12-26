@@ -623,7 +623,7 @@ impl Analytics<'_> {
         hooks
             .into_iter()
             .find(|hook| hook.hook_id.0 == hook_id)
-            .ok_or_else(|| errors::hook_not_found())
+            .ok_or_else(errors::hook_not_found)
     }
 
     /// The run of a hook, found without its run's ID.
