@@ -1,0 +1,295 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "sleeps",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": 6
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "step_started",
+    "<0>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":2},[2,3],1,2]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart"
+     ],
+     "result": "devl[3]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "wait_created",
+    "<1>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<1>",
+    {}
+   ],
+   [
+    "step_started",
+    "<2>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2,2],3,1]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "step_completed",
+    "<2>",
+    {
+     "result": "devl[6]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "wait_created",
+    "<3>",
+    {}
+   ],
+   [
+    "wait_created",
+    "<4>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<3>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<4>",
+    {}
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[6]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": 6
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "step_started",
+    "<0>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":2},[2,3],1,2]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[3]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "wait_created",
+    "<1>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<1>",
+    {}
+   ],
+   [
+    "step_started",
+    "<2>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2,2],3,1]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "step_completed",
+    "<2>",
+    {
+     "result": "devl[6]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   [
+    "wait_created",
+    "<3>",
+    {}
+   ],
+   [
+    "wait_created",
+    "<4>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<3>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<4>",
+    {}
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[6]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "sleeps"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "sleeps"
+    }
+   ]
+  },
+  {
+   "index": 3,
+   "node": [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart"
+     ],
+     "result": "devl[3]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ],
+   "quickjs": [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[3]",
+     "stepName": "qjs_add",
+     "workflowName": "sleeps"
+    }
+   ]
+  }
+ ]
+}

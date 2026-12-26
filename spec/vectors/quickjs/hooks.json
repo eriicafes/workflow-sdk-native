@@ -1,0 +1,182 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "hooks",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": [
+    {
+     "n": 1
+    },
+    {
+     "n": 2
+    }
+   ]
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hooks"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "hook_created",
+    "<0>",
+    {
+     "isWebhook": false,
+     "token": "qjs-hook"
+    }
+   ],
+   [
+    "hook_received",
+    "<0>",
+    {
+     "payload": "devl[{\"n\":1},1]",
+     "token": "qjs-hook",
+     "workflowName": "hooks"
+    }
+   ],
+   [
+    "hook_received",
+    "<0>",
+    {
+     "payload": "devl[{\"n\":1},2]",
+     "token": "qjs-hook",
+     "workflowName": "hooks"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[[1,3],{\"n\":2},1,{\"n\":4},2]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": [
+    {
+     "n": 1
+    },
+    {
+     "n": 2
+    }
+   ]
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hooks"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "hook_created",
+    "<0>",
+    {
+     "isWebhook": false,
+     "token": "qjs-hook"
+    }
+   ],
+   [
+    "hook_received",
+    "<0>",
+    {
+     "payload": "devl[{\"n\":1},1]",
+     "token": "qjs-hook",
+     "workflowName": "hooks"
+    }
+   ],
+   [
+    "hook_received",
+    "<0>",
+    {
+     "payload": "devl[{\"n\":1},2]",
+     "token": "qjs-hook",
+     "workflowName": "hooks"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[[1,3],{\"n\":2},1,{\"n\":4},2]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hooks"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hooks"
+    }
+   ]
+  }
+ ]
+}

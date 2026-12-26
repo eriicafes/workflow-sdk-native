@@ -1,0 +1,152 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "hookOrSleep",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": "sleep"
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookOrSleep"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "hook_created",
+    "<0>",
+    {
+     "isWebhook": false,
+     "token": "qjs-race"
+    }
+   ],
+   [
+    "wait_created",
+    "<1>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<1>",
+    {}
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[\"sleep\"]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": "sleep"
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookOrSleep"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "hook_created",
+    "<0>",
+    {
+     "isWebhook": false,
+     "token": "qjs-race"
+    }
+   ],
+   [
+    "wait_created",
+    "<1>",
+    {}
+   ],
+   [
+    "wait_completed",
+    "<1>",
+    {}
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[\"sleep\"]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookOrSleep"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookOrSleep"
+    }
+   ]
+  }
+ ]
+}

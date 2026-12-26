@@ -66,6 +66,10 @@ their first source.
 - **World Remote vectors** (`vectors/world-remote/`): the World Remote
   protocol's encodings, errors, stream reads and deliveries, and scripts of
   RPC calls a server answers (`world-remote.md`).
+- **QuickJS vectors** (`vectors/quickjs/`): runs of a corpus of
+  workflows on the Workflow SDK's node:vm and QuickJS engines, on its Local
+  World, and the log each wrote. They pin what the core writes for a run on
+  QuickJS, and where it differs from a run on node:vm.
 - **Benchmark deliveries** (`vectors/bench/`): delivery vectors too large
   to read, written compactly, replayed to measure the core
   (`PERFORMANCE.md`). They play as delivery vectors do.
@@ -283,6 +287,29 @@ run's end, fencing tokens, leases running out, a waiting claim refused as
 `lock-request-mismatch`). world-local runs no lock ticks: it names no
 `lockTick` and answers `locks.tick` `unimplemented`, so no vector pins a tick.
 
+### QuickJS vectors
+
+A QuickJS vector is one workflow of the corpus `generate/quickjs.mjs`
+declares (steps in sequence and in parallel, sleeps, a failing step, random
+values, hooks, a disposed hook, a hook raced with a sleep, an abort
+controller, attributes, a lock, a rate limit, a child run, a failing
+workflow), run on the SDK's Local World once with `WORKFLOW_VM=node` and
+once with `WORKFLOW_VM=quickjs`, under the same run ID. It holds each run's
+outcome and log, each event as its type, correlation ID and data, and their
+`differences`, event by event. A run on QuickJS goes through the SDK's
+QuickJS orchestrator, so its log is the one the core writes for the run when
+a host runs QuickJS (see "QuickJS runs" in `worker-protocol.md`). IDs, UUIDs
+and random values, which the run's seed draws, are renamed in order of
+appearance, and the World's times, the host's details, measured latencies
+and stacks are left out. The logs differ in the run's `executionContext`,
+which records the engine, and in the step latency telemetry of inline steps: a QuickJS run's first
+inline step records `retained`; where node:vm records an optimistic or
+preclaimed start, for a step after a hook, lock or rate limit call or for a
+step that fails, QuickJS records none; and the step after a hook's
+disposal or an abort controller's first step records no telemetry. No core
+test plays them: the JavaScript port's tests check its QuickJS runs against
+the SDK's.
+
 ### World client vectors
 
 A World client vector plays as a World vector does, with `kind`
@@ -394,6 +421,10 @@ pinned in its `package.json`. `pnpm generate` writes them again:
   same commit.
 - `world-remote.mjs`: the World Remote vectors, from the cases it declares,
   encoded with cbor-x.
+- `quickjs.mjs`: the QuickJS vectors, by running the corpus with the SDK's
+  runtime on `@workflow/world-local`, each run in a new data directory with
+  its messages handled in process. Runs are named with ULIDs of the time it
+  runs, which the Local World requires, so its IDs are renamed.
 
 CI generates them and fails when the output differs from what is committed.
 The seed vectors were copied from go-workflow's `worlds/core/testdata`,

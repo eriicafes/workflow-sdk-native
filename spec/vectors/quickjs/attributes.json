@@ -1,0 +1,234 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "attributes",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": "ok"
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "attributes"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "attr_set",
+    "<0>",
+    {
+     "changes": [
+      {
+       "key": "stage",
+       "value": "one"
+      }
+     ],
+     "writer": {
+      "type": "workflow"
+     }
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":2},[2],1]",
+     "stepName": "qjs_id",
+     "workflowName": "attributes"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[1]",
+     "stepName": "qjs_id",
+     "workflowName": "attributes"
+    }
+   ],
+   [
+    "attr_set",
+    "<2>",
+    {
+     "changes": [
+      {
+       "key": "stage",
+       "value": "two"
+      },
+      {
+       "key": "other",
+       "value": "x"
+      }
+     ],
+     "writer": {
+      "type": "workflow"
+     }
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[\"ok\"]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": "ok"
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "attributes"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "attr_set",
+    "<0>",
+    {
+     "changes": [
+      {
+       "key": "stage",
+       "value": "one"
+      }
+     ],
+     "writer": {
+      "type": "workflow"
+     }
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":2},[2],1]",
+     "stepName": "qjs_id",
+     "workflowName": "attributes"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[1]",
+     "stepName": "qjs_id",
+     "workflowName": "attributes"
+    }
+   ],
+   [
+    "attr_set",
+    "<2>",
+    {
+     "changes": [
+      {
+       "key": "stage",
+       "value": "two"
+      },
+      {
+       "key": "other",
+       "value": "x"
+      }
+     ],
+     "writer": {
+      "type": "workflow"
+     }
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[\"ok\"]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "attributes"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "attributes"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,241 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "locks",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": [
+    true,
+    true
+   ]
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "locks"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "lock_acquired",
+    "<0>",
+    {
+     "concurrency": 2,
+     "fencingToken": 1,
+     "heldAt": "<date>",
+     "key": "qjs-key",
+     "leaseTtlMs": 3600000
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],true,1]",
+     "stepName": "qjs_id",
+     "workflowName": "locks"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[true]",
+     "stepName": "qjs_id",
+     "workflowName": "locks"
+    }
+   ],
+   [
+    "lock_released",
+    "<0>",
+    {
+     "fencingToken": 1,
+     "leaseExpired": false,
+     "released": true
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[[1,1],true]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": [
+    true,
+    true
+   ]
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "locks"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "lock_acquired",
+    "<0>",
+    {
+     "concurrency": 2,
+     "fencingToken": 1,
+     "heldAt": "<date>",
+     "key": "qjs-key",
+     "leaseTtlMs": 3600000
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],true,1]",
+     "stepName": "qjs_id",
+     "workflowName": "locks"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "retained"
+     ],
+     "result": "devl[true]",
+     "stepName": "qjs_id",
+     "workflowName": "locks"
+    }
+   ],
+   [
+    "lock_released",
+    "<0>",
+    {
+     "fencingToken": 1,
+     "leaseExpired": false,
+     "released": true
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[[1,1],true]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "locks"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "locks"
+    }
+   ]
+  },
+  {
+   "index": 4,
+   "node": [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[true]",
+     "stepName": "qjs_id",
+     "workflowName": "locks"
+    }
+   ],
+   "quickjs": [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "retained"
+     ],
+     "result": "devl[true]",
+     "stepName": "qjs_id",
+     "workflowName": "locks"
+    }
+   ]
+  }
+ ]
+}

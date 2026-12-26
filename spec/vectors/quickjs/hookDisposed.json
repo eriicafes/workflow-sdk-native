@@ -1,0 +1,298 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "hookDisposed",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": 2
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "hook_created",
+    "<0>",
+    {
+     "isWebhook": false,
+     "token": "qjs-disposed"
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":2},[2],1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "preclaimedStart"
+     ],
+     "result": "devl[1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "hook_disposed",
+    "<0>",
+    {
+     "token": "qjs-disposed"
+    }
+   ],
+   [
+    "step_started",
+    "<2>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],2,1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "step_completed",
+    "<2>",
+    {
+     "eventCount": 5,
+     "optimizations": [
+      "turbo",
+      "preclaimedStart",
+      "retained"
+     ],
+     "result": "devl[2]",
+     "stepCount": 1,
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[2]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": 2
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "hook_created",
+    "<0>",
+    {
+     "isWebhook": false,
+     "token": "qjs-disposed"
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":2},[2],1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "retained"
+     ],
+     "result": "devl[1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "hook_disposed",
+    "<0>",
+    {
+     "token": "qjs-disposed"
+    }
+   ],
+   [
+    "step_started",
+    "<2>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],2,1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "step_completed",
+    "<2>",
+    {
+     "result": "devl[2]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[2]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "hookDisposed"
+    }
+   ]
+  },
+  {
+   "index": 4,
+   "node": [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "preclaimedStart"
+     ],
+     "result": "devl[1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   "quickjs": [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "retained"
+     ],
+     "result": "devl[1]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ]
+  },
+  {
+   "index": 7,
+   "node": [
+    "step_completed",
+    "<2>",
+    {
+     "eventCount": 5,
+     "optimizations": [
+      "turbo",
+      "preclaimedStart",
+      "retained"
+     ],
+     "result": "devl[2]",
+     "stepCount": 1,
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ],
+   "quickjs": [
+    "step_completed",
+    "<2>",
+    {
+     "result": "devl[2]",
+     "stepName": "qjs_id",
+     "workflowName": "hookDisposed"
+    }
+   ]
+  }
+ ]
+}

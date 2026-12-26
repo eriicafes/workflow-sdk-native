@@ -1,0 +1,321 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "parent",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": 42
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "step_started",
+    "<0>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],41,1]",
+     "stepName": "qjs_start",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart"
+     ],
+     "result": "devl[\"<1>\"]",
+     "stepName": "qjs_start",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "hook_created",
+    "<2>",
+    {
+     "isSystem": true,
+     "isWebhook": false,
+     "token": "wkf_child_run_completion:<3>"
+    }
+   ],
+   [
+    "step_started",
+    "<4>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":4},[2],[3],\"<1>\",1]",
+     "stepName": "qjs_finished",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_completed",
+    "<4>",
+    {
+     "result": "devl[[]]",
+     "stepName": "qjs_finished",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "wait_created",
+    "<5>",
+    {}
+   ],
+   [
+    "hook_received",
+    "<2>",
+    {
+     "payload": "devl[{\"runId\":1,\"status\":2},\"<1>\",\"completed\"]",
+     "token": "wkf_child_run_completion:<3>",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_started",
+    "<6>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],\"<1>\",1]",
+     "stepName": "qjs_value",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_completed",
+    "<6>",
+    {
+     "result": "devl[42]",
+     "stepName": "qjs_value",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[42]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": 42
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "step_started",
+    "<0>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],41,1]",
+     "stepName": "qjs_start",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[\"<1>\"]",
+     "stepName": "qjs_start",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "hook_created",
+    "<2>",
+    {
+     "isSystem": true,
+     "isWebhook": false,
+     "token": "wkf_child_run_completion:<3>"
+    }
+   ],
+   [
+    "step_started",
+    "<4>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":4},[2],[3],\"<1>\",1]",
+     "stepName": "qjs_finished",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_completed",
+    "<4>",
+    {
+     "result": "devl[[]]",
+     "stepName": "qjs_finished",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "wait_created",
+    "<5>",
+    {}
+   ],
+   [
+    "hook_received",
+    "<2>",
+    {
+     "payload": "devl[{\"runId\":1,\"status\":2},\"<1>\",\"completed\"]",
+     "token": "wkf_child_run_completion:<3>",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_started",
+    "<6>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],\"<1>\",1]",
+     "stepName": "qjs_value",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "step_completed",
+    "<6>",
+    {
+     "result": "devl[42]",
+     "stepName": "qjs_value",
+     "workflowName": "parent"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[42]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "parent"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "parent"
+    }
+   ]
+  },
+  {
+   "index": 3,
+   "node": [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart"
+     ],
+     "result": "devl[\"<1>\"]",
+     "stepName": "qjs_start",
+     "workflowName": "parent"
+    }
+   ],
+   "quickjs": [
+    "step_completed",
+    "<0>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[\"<1>\"]",
+     "stepName": "qjs_start",
+     "workflowName": "parent"
+    }
+   ]
+  }
+ ]
+}

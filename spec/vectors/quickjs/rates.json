@@ -1,0 +1,215 @@
+{
+ "source": "@workflow/core 5.13.0",
+ "workflow": "rates",
+ "args": [],
+ "node": {
+  "outcome": {
+   "value": "rated"
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "rates"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "rate_acquired",
+    "<0>",
+    {
+     "acquireAt": "<date>",
+     "key": "qjs-rate",
+     "limit": 5,
+     "periodMs": 60000
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],\"rated\",1]",
+     "stepName": "qjs_id",
+     "workflowName": "rates"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[\"rated\"]",
+     "stepName": "qjs_id",
+     "workflowName": "rates"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[\"rated\"]"
+    }
+   ]
+  ]
+ },
+ "quickjs": {
+  "outcome": {
+   "value": "rated"
+  },
+  "log": [
+   [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "rates"
+    }
+   ],
+   [
+    "run_started",
+    "",
+    {}
+   ],
+   [
+    "rate_acquired",
+    "<0>",
+    {
+     "acquireAt": "<date>",
+     "key": "qjs-rate",
+     "limit": 5,
+     "periodMs": 60000
+    }
+   ],
+   [
+    "step_started",
+    "<1>",
+    {
+     "attempt": 1,
+     "inline": true,
+     "input": "devl[{\"args\":1,\"closureVars\":-1,\"thisVal\":-1,\"stateRefs\":3},[2],\"rated\",1]",
+     "stepName": "qjs_id",
+     "workflowName": "rates"
+    }
+   ],
+   [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "retained"
+     ],
+     "result": "devl[\"rated\"]",
+     "stepName": "qjs_id",
+     "workflowName": "rates"
+    }
+   ],
+   [
+    "run_completed",
+    "",
+    {
+     "output": "devl[\"rated\"]"
+    }
+   ]
+  ]
+ },
+ "differences": [
+  {
+   "index": 0,
+   "node": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "node"
+     },
+     "input": "devl[[]]",
+     "workflowName": "rates"
+    }
+   ],
+   "quickjs": [
+    "run_created",
+    "",
+    {
+     "executionContext": {
+      "features": {
+       "encryption": false
+      },
+      "hookResumeInputVersion": 1,
+      "quickjsClock": "delivery",
+      "snapshotThreshold": 1000,
+      "workflowCoreVersion": "5.13.0",
+      "workflowVm": "quickjs"
+     },
+     "input": "devl[[]]",
+     "workflowName": "rates"
+    }
+   ]
+  },
+  {
+   "index": 4,
+   "node": [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "optimisticStart",
+      "retained"
+     ],
+     "result": "devl[\"rated\"]",
+     "stepName": "qjs_id",
+     "workflowName": "rates"
+    }
+   ],
+   "quickjs": [
+    "step_completed",
+    "<1>",
+    {
+     "optimizations": [
+      "turbo",
+      "retained"
+     ],
+     "result": "devl[\"rated\"]",
+     "stepName": "qjs_id",
+     "workflowName": "rates"
+    }
+   ]
+  }
+ ]
+}
