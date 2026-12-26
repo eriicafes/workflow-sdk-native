@@ -3603,7 +3603,7 @@
           ],
           "format": "uint32",
           "minimum": 0,
-          "description": "The spec version the World declares, its Workflow SDK `specVersion`:\nthe version it creates runs with, which a health check answers with.\nUnset, the version a World of its capabilities creates runs with\n([`Capabilities::minted_spec_version`])."
+          "description": "The spec version the World declares, its Workflow SDK `specVersion`:\nthe version it creates runs with, which a health check answers with.\nUnset when the World declares none, when a health check answers with\n[`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK\ndoes."
         },
         "methods": {
           "type": "array",

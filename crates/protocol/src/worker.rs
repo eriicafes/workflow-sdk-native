@@ -135,8 +135,9 @@ pub struct DeliveryStart {
     pub capabilities: Option<DeclaredCapabilities>,
     /// The spec version the World declares, its Workflow SDK `specVersion`:
     /// the version it creates runs with, which a health check answers with.
-    /// Unset, the version a World of its capabilities creates runs with
-    /// ([`Capabilities::minted_spec_version`]).
+    /// Unset when the World declares none, when a health check answers with
+    /// [`SPEC_VERSION_CURRENT`](crate::SPEC_VERSION_CURRENT), as the SDK
+    /// does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec_version: Option<u32>,
     /// The World's methods, by their dotted names in the Workflow SDK's

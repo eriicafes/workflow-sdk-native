@@ -3175,13 +3175,14 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // create, then closes the stream. Its fields are the SDK's, with the
 // `@workflow/core` release whose formats the core reads as its
 // `workflowCoreVersion`, the spec version the host's World declares as its
-// `specVersion` (the version a World of its capabilities creates runs with
-// when the host names none), with `nodeVersion` only from a host on Node.js,
-// `dynamicWorkflowVersion` only from one that executes dynamic workflows, and
-// `capabilities` only when the World declares them, as it declares them.
+// `specVersion` (the SDK's `SPEC_VERSION_CURRENT` when it declares none),
+// with `nodeVersion` only from a host on Node.js, `dynamicWorkflowVersion`
+// only from one that executes dynamic workflows, and `capabilities` only
+// when the World declares them, as it declares them.
 {
   const { deriveRunKeyPair, bytesToBase64 } = await import(`${SDK}/@workflow/core/dist/sealed-box.js`);
   const { DYNAMIC_WORKFLOW_VERSION } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
+  const { SPEC_VERSION_CURRENT } = await import(`${SDK}/@workflow/world/dist/spec-version.js`);
   const SOURCE = '@workflow/core 5.13.0 runtime/helpers.js > handleHealthCheckMessage';
   const CHECK = 'hc_01JQ8Z5K3M4N5P6Q7R8S9T0VWX';
   // A World of `capabilities`, or of none when it is null.
@@ -3191,7 +3192,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     return { ...start, message: { __healthCheck: true, correlationId: CHECK, ...(probe ? { probeRunId: RUN_ID } : {}) }, meta: meta({ queueName: '__wkf_workflow_health_check' }) };
   };
   const stream = { runId: `wrun_hc_${CHECK}`, name: `__health_check__${CHECK}` };
-  const answerOf = (publicKey, nodeVersion, dynamic, specVersion = 9, capabilities = { inBandFence: true }) => JSON.stringify({
+  const answerOf = (publicKey, nodeVersion, dynamic, specVersion = SPEC_VERSION_CURRENT, capabilities = { inBandFence: true }) => JSON.stringify({
     healthy: true, correlationId: CHECK, specVersion, workflowCoreVersion: '5.13.0', nodeVersion, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
     ...(dynamic ? { dynamicWorkflowVersion: DYNAMIC_WORKFLOW_VERSION } : {}),
     ...(publicKey ? { encryptionPublicKey: publicKey } : {}),
@@ -3219,8 +3220,8 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.done({ type: 'ack' }).write(SOURCE);
   }
   {
-    const v = new Vector('health-check-no-capabilities', 'a health check of a World that declares no capabilities answers without them', check(false, {}, null));
-    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, undefined, false, 9, null))] } });
+    const v = new Vector('health-check-no-capabilities', 'a health check of a World that declares neither capabilities nor a spec version answers without capabilities and with the current spec version', check(false, {}, null));
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, undefined, false, SPEC_VERSION_CURRENT, null))] } });
     v.answer(w, ok('done'));
     const [c] = v.calls({ method: 'streams.close', input: stream });
     v.answer(c, ok('done'));
@@ -3229,7 +3230,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   {
     const declared = { lockTicks: true, experimental_flag: false, inBandFence: true, hookRetention: { active: true } };
     const v = new Vector('health-check-declared-capabilities', 'a health check answers with the capabilities as the World declares them, in its order and with those the core does not know', check(false, {}, declared));
-    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, undefined, false, 9, declared))] } });
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, undefined, false, SPEC_VERSION_CURRENT, declared))] } });
     v.answer(w, ok('done'));
     const [c] = v.calls({ method: 'streams.close', input: stream });
     v.answer(c, ok('done'));

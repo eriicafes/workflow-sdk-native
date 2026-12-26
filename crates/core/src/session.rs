@@ -613,7 +613,7 @@ fn aside_context(start: &DeliveryStart) -> aside::Context {
         capabilities: start.capabilities.clone(),
         spec_version: start
             .spec_version
-            .unwrap_or_else(|| start.capabilities().minted_spec_version()),
+            .unwrap_or(crate::protocol::SPEC_VERSION_CURRENT),
         codec: start.codec,
         node_version: start.node_version.clone(),
         dynamic_workflows: start.dynamic_workflows,

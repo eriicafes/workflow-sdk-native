@@ -1313,8 +1313,8 @@ JSON chunk, to the stream `__health_check__<correlationId>` of the run
 (`streams.close`), and ends with `Ack`; a failed write ends with `Retry`.
 The answer holds, in order, `healthy: true`, `correlationId`,
 `specVersion`, the spec version the World declares
-(`DeliveryStart.specVersion`, or else the version a World of its
-capabilities creates runs with), `workflowCoreVersion`, `nodeVersion` when the host runs
+(`DeliveryStart.specVersion`, or else the SDK's `SPEC_VERSION_CURRENT`, 8,
+as the SDK answers for a World that declares none), `workflowCoreVersion`, `nodeVersion` when the host runs
 on Node.js (`DeliveryStart.nodeVersion`), `hookResumeInputVersion` and
 `childRunCompletionVersion` (both 1), `dynamicWorkflowVersion` (1) when
 the host executes dynamic workflows (`DeliveryStart.dynamicWorkflows`),
