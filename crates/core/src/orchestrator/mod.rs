@@ -1683,6 +1683,7 @@ impl OrchestratorDelivery {
                     start_answered: None,
                     code_started: None,
                     tracking: None,
+                    unopened: None,
                 });
                 EventKind::StepStarted(StepStartedData {
                     step_name: step.name.clone(),

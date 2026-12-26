@@ -644,7 +644,7 @@ stopped at the ceiling, the message says the log holds at least that many.
 ### Payloads that do not decrypt
 
 A payload of the log the orchestrator opens for the workflow (the run's
-input, a step's input, result or error, a hook's payload, and the events a
+input, a step's result or error, a hook's payload, and the events a
 sandboxed engine replays) that fails to decrypt fails the run, as the SDK's
 replay throws its `RuntimeDecryptionError` and `failRun` records it: an
 encrypted or sealed payload without the run's key, or one whose layer is
@@ -652,7 +652,9 @@ too short or does not open with it. The core logs "Error while running
 workflow" and writes `run_failed` with that error (`RUNTIME_ERROR`),
 in-band. Retrying would open it no better. A payload that fails to open for
 another reason, such as a layer that does not decompress, retries the
-delivery.
+delivery. A step's input is not the workflow's: the inline attempt that
+reads it fails with the `RuntimeDecryptionError`, which the step's retries
+retry, as a step delivery's does, and a sandboxed engine is given it empty.
 
 ### Most deliveries
 

@@ -17,8 +17,9 @@ use std::collections::{BTreeMap, HashMap};
 use super::{OrchestratorDelivery, State, carried_input, latency, step_message_key};
 use crate::delivery::StepCompletion;
 use crate::delivery::run_context;
-use crate::delivery::{Action, delay_seconds, devalue_text};
+use crate::delivery::{Action, delay_seconds, devalue_text, retry};
 use crate::envelope;
+use crate::error::ErrorRecord;
 use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData, StepTelemetry};
 use crate::protocol::ids::{EventId, StepId};
 use crate::protocol::payload::{EncodedValue, Payload};
@@ -31,7 +32,7 @@ use crate::protocol::world::{WorldError, WorldResult};
 use crate::state::StepState;
 use crate::step::{
     AttemptResult, DEFAULT_MAX_RETRIES, attempt_result, exceeded_retries,
-    is_unserializable_step_input, not_registered, step_retention, unreadable_state,
+    is_unserializable_step_input, not_registered, step_retention, thrown, unreadable_state,
     unserializable_arguments,
 };
 
@@ -77,6 +78,9 @@ pub(super) struct InlineRun {
     pub(super) code_started: Option<Timestamp>,
     /// What the attempt measures, when it is the first its batch runs.
     pub(super) tracking: Option<Box<latency::Tracking>>,
+    /// The error the attempt throws when it reads its input: the input the
+    /// log holds did not decrypt.
+    pub(super) unopened: Option<ErrorRecord>,
 }
 
 /// A step as the log records it.
@@ -146,9 +150,13 @@ impl OrchestratorDelivery {
             if !runnable(&step) || self.ran_inline.contains(step.id) {
                 continue;
             }
-            let input = match self.creation_input(step.id) {
-                Ok(input) => input,
-                Err(message) => return Err(self.retry_or_fail(message)),
+            // As the SDK's step executor hydrates an inline step's input in
+            // the attempt, an input that fails to decrypt fails the attempt
+            // with its `RuntimeDecryptionError`, not the run.
+            let (input, unopened) = match self.creation_input(step.id) {
+                Ok(Ok(input)) => (input, None),
+                Ok(Err(error)) => (EncodedValue::from_devalue(b"[-1]"), Some(error)),
+                Err(message) => return Err(retry(message)),
             };
             open.push(InlineRun {
                 id: StepId(step.id.to_owned()),
@@ -163,6 +171,7 @@ impl OrchestratorDelivery {
                 start_answered: None,
                 code_started: None,
                 tracking: None,
+                unopened,
             });
         }
         for run in open {
@@ -560,6 +569,9 @@ impl OrchestratorDelivery {
     /// what the context then knew. Returns the error the attempt fails with
     /// when the context lacks what the input refers to.
     pub(super) fn read_inline_input(&mut self, run: &mut InlineRun) -> Result<(), StepOutcome> {
+        if let Some(error) = run.unopened.take() {
+            return Err(thrown(error));
+        }
         let Some(text) = run.input.devalue() else {
             return Ok(());
         };
@@ -726,8 +738,9 @@ impl OrchestratorDelivery {
         Action::Effects(vec![call])
     }
 
-    /// Returns the input a step's creation records, opened.
-    fn creation_input(&self, id: &str) -> Result<EncodedValue, String> {
+    /// Returns the input a step's creation records, opened, or the
+    /// `RuntimeDecryptionError` of an input that failed to decrypt.
+    fn creation_input(&self, id: &str) -> Result<Result<EncodedValue, ErrorRecord>, String> {
         let input = self.step_events(id).find_map(|event| match &event.kind {
             EventKind::StepCreated(data) => Some(&data.input),
             EventKind::StepStarted(StepStartedData {
@@ -738,12 +751,11 @@ impl OrchestratorDelivery {
         let Some(input) = input else {
             return Err(format!("step {id} has no creation event"));
         };
-        envelope::open_value(&input.0, self.keys.as_ref())
-            .map(EncodedValue::from)
-            .map_err(|error| {
-                self.note_unopened(&error);
-                format!("step {id}'s input: {error}")
-            })
+        match envelope::open_value(&input.0, self.keys.as_ref()) {
+            Ok(text) => Ok(Ok(EncodedValue::from(text))),
+            Err(error) if error.is_decryption() => Ok(Err(error.decryption_error())),
+            Err(error) => Err(format!("step {id}'s input: {error}")),
+        }
     }
 
     pub(super) fn max_retries(&self, name: &str) -> u32 {

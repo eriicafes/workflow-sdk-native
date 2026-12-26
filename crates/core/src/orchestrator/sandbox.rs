@@ -474,6 +474,13 @@ fn open_event(
         *payload = Payload::from(value);
         Ok(())
     };
+    let open_input = |payload: &mut Payload| match open(payload) {
+        Err((_, error)) if error.is_decryption() => {
+            *payload = Payload::default();
+            Ok(())
+        }
+        result => result,
+    };
     let open_some = |payload: &mut Option<Payload>| match payload {
         Some(payload) => open(payload),
         None => Ok(()),
@@ -482,8 +489,12 @@ fn open_event(
         EventKind::RunCreated(data) | EventKind::RunStarted(Some(data)) => open(&mut data.input)?,
         EventKind::RunCompleted(data) => open_some(&mut data.output)?,
         EventKind::RunFailed(data) => open_some(&mut data.error)?,
-        EventKind::StepCreated(data) => open(&mut data.input)?,
-        EventKind::StepStarted(data) => open_some(&mut data.input)?,
+        // The workflow reads no step input, and the attempt that reads it
+        // fails alone when it doesn't decrypt.
+        EventKind::StepCreated(data) => open_input(&mut data.input)?,
+        EventKind::StepStarted(StepStartedData {
+            input: Some(input), ..
+        }) => open_input(input)?,
         EventKind::StepCompleted(data)
         | EventKind::StepFailed(data)
         | EventKind::StepRetrying(data) => {

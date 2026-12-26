@@ -1441,7 +1441,8 @@ pub(crate) fn is_unserializable_step_input(input: &EncodedValue) -> bool {
 /// Any other unreadable state is the attempt's error, which retries.
 /// The outcome of an attempt that threw `error`, which its step's retries
 /// may retry.
-fn thrown(error: ErrorRecord) -> StepOutcome {
+/// The outcome of an attempt that threw `error`, which allows a retry.
+pub(crate) fn thrown(error: ErrorRecord) -> StepOutcome {
     StepOutcome::Failed {
         error: EncodedValue::from_devalue(error.to_devalue().as_bytes()),
         message: error.message.clone(),

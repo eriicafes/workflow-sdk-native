@@ -4684,4 +4684,24 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
     await failed(v, 5, 4);
     v.write(DECRYPT_SOURCE);
   }
+  // An inline step's input fails only the attempt that reads it, as
+  // executeStep hydrates it in the attempt: the attempt retries, and the
+  // retry hands the step to a step delivery.
+  {
+    eventSeq = 90;
+    const [s] = idsOf('step');
+    const v = new Vector('orchestrator-inline-input-undecryptable', "an inline step whose input fails to decrypt fails its attempt with a RuntimeDecryptionError, not the run", inlineStart());
+    const creation = createdEvents[s] = event('step_started', { stepName: STEP, attempt: 1, workflowName: WORKFLOW, input: encrypted, inline: true }, T0 + 60, s);
+    read(v, {}, [runCreated(), runStarted(), creation], 3);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s));
+    v.replayed({ type: 'suspended' });
+    writeOutcome(v, newEvent('step_started', { stepName: STEP, attempt: 2 }, s), 3, 3);
+    const error = b64('devl' + await stepErrorText(failure));
+    writeOutcome(v, newEvent('step_retrying', { stepName: STEP, attempt: 2, error, retryAfter: NOW + 1000, creatorMessageId: MSG }, s), 4, 4);
+    const { idempotencyKey, ...retained } = stepOpts(s);
+    const handoff = queueCall({ runId: RUN_ID, runSpecVersion: 9, stepId: s, stepName: STEP, stepAttempt: 3, stepCreatedEventId: creation.eventId, stepInput: { input: encrypted }, runContext: runContext(run()) }, { idempotencyKey, ...delayUntil(NOW + 1000), ...retained });
+    queued(v, v.calls(handoff));
+    v.done({ type: 'ack' }).write(`${INLINE_SOURCE}; runtime/spec9/step-executor.js > executeStep (hydrateStepArguments); serialization/encryption.js > decrypt`);
+  }
 }
