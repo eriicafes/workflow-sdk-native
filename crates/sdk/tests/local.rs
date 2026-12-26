@@ -381,7 +381,7 @@ async fn relock() -> Result<Vec<u64>, workflow::Error> {
     };
     let second = workflow::with_lock("relock", options(), async |slot| {
         enter("second".to_owned(), slot.fencing_token()).await;
-        slot.fencing_token()
+        Ok::<_, workflow::Error>(slot.fencing_token())
     })
     .await?;
     let third = workflow::lock("relock", options()).await?;

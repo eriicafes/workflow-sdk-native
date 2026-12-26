@@ -129,7 +129,7 @@ async fn guarded(key: String) -> Result<u64, workflow::Error> {
         workflow::RateLimitOptions::new(key.clone(), 10, Duration::from_secs(60)).burst(2);
     workflow::rate_limit(options).await?;
     workflow::with_lock(key, workflow::LockOptions::new(), async |slot| {
-        u64::from(add(slot.fencing_token() as u32, 0).await)
+        Ok(u64::from(add(slot.fencing_token() as u32, 0).await))
     })
     .await
 }

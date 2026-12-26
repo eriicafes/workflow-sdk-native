@@ -11,9 +11,9 @@ use workflow::{Registry, step, workflow};
 
 /// Calls the API; the fencing token lets it refuse an older holder.
 #[step]
-async fn sync(account: String, fencing_token: u64) -> String {
+async fn sync(account: String, fencing_token: u64) -> Result<String, workflow::Error> {
     tokio::time::sleep(Duration::from_millis(50)).await;
-    format!("{account}: synced with token {fencing_token}")
+    Ok(format!("{account}: synced with token {fencing_token}"))
 }
 
 #[workflow]
@@ -22,7 +22,7 @@ async fn sync_account(account: String) -> Result<String, workflow::Error> {
     let rate = workflow::RateLimitOptions::new("api", 5, Duration::from_secs(1)).burst(2);
     workflow::rate_limit(rate).await?;
     // One run syncs an account at a time; the slot is released when the
-    // closure returns.
+    // closure returns, and the step's error or the lock's is returned.
     let key = format!("account:{account}");
     workflow::with_lock(key, workflow::LockOptions::new(), async |slot| {
         sync(account, slot.fencing_token()).await

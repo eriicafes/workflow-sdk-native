@@ -245,17 +245,21 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
 }
 
 /// Holds a slot on `key` while `f` runs, in workflow code, then releases
-/// it and returns what `f` returned, as `std::thread::scope` returns its
-/// closure's value. The outer `Result` is the lock call's, as [`lock`]
-/// returns it, so a closure that returns a `Result` itself takes a second
-/// `?`:
+/// it and returns what `f` returned, as diesel's `transaction` returns its
+/// closure's result: the closure returns a `Result` whose error type takes
+/// a [`Error`], and the lock call's own failure, as [`lock`] returns it,
+/// is returned in that type. The slot is released whether the closure
+/// succeeds or fails.
 ///
 /// ```ignore
 /// let synced = workflow::with_lock(key, LockOptions::new(), async |slot| {
 ///     sync(account, slot.fencing_token()).await
 /// })
-/// .await??;
+/// .await?;
 /// ```
+///
+/// A closure that can't fail returns `Ok`, naming its error type when
+/// nothing else does: `Ok::<_, workflow::Error>(value)`.
 ///
 /// `async |slot|` closures need Rust 1.85, within the crate's minimum Rust
 /// version, 1.88.
@@ -263,15 +267,18 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
 /// # Panics
 ///
 /// Outside workflow code.
-pub async fn with_lock<T>(
+pub async fn with_lock<T, E>(
     key: impl Into<String>,
     options: LockOptions,
-    f: impl AsyncFnOnce(&LockSlot) -> T,
-) -> Result<T, Error> {
+    f: impl AsyncFnOnce(&LockSlot) -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<Error>,
+{
     let slot = lock(key, options).await?;
     let output = f(&slot).await;
     slot.release().await;
-    Ok(output)
+    output
 }
 
 /// A slot a [`lock`] call holds. It belongs to its run: pass its
