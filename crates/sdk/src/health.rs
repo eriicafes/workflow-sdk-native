@@ -107,16 +107,23 @@ async fn read_answer<W: World + ?Sized>(
     let read_timeout = Duration::from_millis(health::HEALTH_CHECK_READ_TIMEOUT);
     let mut chunks = Vec::new();
     let mut cursor = None;
+    let mut next = 0;
     loop {
+        // A page without a cursor ends at the chunks stored so far, so the
+        // next read starts after the last chunk read.
         let page = world.streams().get_chunks(StreamsGetChunksInput {
             run_id: run_id.into(),
             name: name.to_owned(),
+            start_index: (cursor.is_none() && next > 0).then_some(next),
             cursor: cursor.take(),
             wait: Some(Millis(health::HEALTH_CHECK_READ_TIMEOUT)),
             ..StreamsGetChunksInput::default()
         });
         let page = tokio::time::timeout(read_timeout, page).await.ok()?.ok()?;
         let read = !page.data.is_empty();
+        if let Some(last) = page.data.last() {
+            next = last.index as i64 + 1;
+        }
         chunks.extend(page.data.into_iter().map(|chunk| chunk.data));
         if page.done && !page.has_more {
             return Some(chunks);
