@@ -1496,7 +1496,7 @@ impl OrchestratorDelivery {
             events.push(self.new_event(kind, id.clone(), now));
         }
         for (step, inline) in steps.into_iter().zip(inline) {
-            let input = self.wrap(devalue_text(&step.input));
+            let input = self.wrap_workflow_value(devalue_text(&step.input));
             let workflow_name = self.run().workflow_name.clone();
             let kind = if inline {
                 // An inline step's first start creates it, and the orchestrator
@@ -2658,6 +2658,24 @@ impl OrchestratorDelivery {
 
     fn run(&self) -> &Run {
         self.run.as_ref().expect("the run was read")
+    }
+
+    /// Wraps a value the workflow produced, as `wrap`; on a sandboxed
+    /// engine only encrypted, as the SDK writes its QuickJS VM's bytes.
+    fn wrap_workflow_value(&mut self, text: &[u8]) -> Payload {
+        if !self.sandboxed() {
+            return self.wrap(text);
+        }
+        let encryption = self
+            .keys
+            .as_ref()
+            .map_or(envelope::Encryption::None, envelope::Encryption::Run);
+        Payload::from(envelope::wrap(
+            text,
+            envelope::Compression::None,
+            encryption,
+            &mut self.entropy,
+        ))
     }
 
     /// Returns the run as workflow and step code see it. Its start is the

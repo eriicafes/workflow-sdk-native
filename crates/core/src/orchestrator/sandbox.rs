@@ -131,7 +131,7 @@ impl OrchestratorDelivery {
         Ok(match result {
             SandboxResult::Suspended { .. } => self.declare(now, pass),
             SandboxResult::Completed { output, .. } => {
-                let output = self.wrap(devalue_text(&output));
+                let output = self.wrap_workflow_value(devalue_text(&output));
                 let end = EventKind::RunCompleted(RunCompletedData {
                     output: Some(output),
                 });
@@ -140,7 +140,7 @@ impl OrchestratorDelivery {
             SandboxResult::Failed {
                 error, error_code, ..
             } => {
-                let error = self.wrap(devalue_text(&error));
+                let error = self.wrap_workflow_value(devalue_text(&error));
                 let end = EventKind::RunFailed(RunFailedData {
                     error: Some(error),
                     error_code,
@@ -291,7 +291,7 @@ impl OrchestratorDelivery {
                         token: token.clone(),
                         metadata: metadata
                             .as_ref()
-                            .map(|metadata| self.wrap(devalue_text(metadata))),
+                            .map(|metadata| self.wrap_workflow_value(devalue_text(metadata))),
                         is_webhook: *is_webhook,
                         is_system: *is_system,
                         token_retention_until: *token_retention_until,
