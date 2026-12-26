@@ -247,7 +247,7 @@ async function answer(world, { method, input }) {
     case "events.list": {
       const pagination = { sortOrder: "asc", ...input.pagination };
       const page = await world.events.list({ runId: input.runId, pagination, resolveData: "all" });
-      return { events: page };
+      return { events: withMaxEvents(page) };
     }
     case "events.get":
       return { event: { event: await world.events.get(input.runId, input.eventId, { resolveData: "all" }) } };
@@ -257,7 +257,7 @@ async function answer(world, { method, input }) {
       if (occurredAt) params.occurredAt = occurredAt;
       if (consumedThrough !== undefined) params.consumedThrough = consumedThrough;
       // An empty run ID asks the World to generate one for a run_created.
-      return { event: await world.events.create(input.runId || null, event, params) };
+      return { event: withMaxEvents(await world.events.create(input.runId || null, event, params)) };
     }
     case "events.createBatch":
       return { eventBatch: await createBatch(world, input) };
@@ -315,10 +315,22 @@ async function createBatch(world, input) {
   return {
     ...batch,
     results: batch.results.map((item) => {
-      if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: item };
+      if (item.event || (item.error === undefined && (item.status ?? 200) === 200)) return { ok: withMaxEvents(item) };
       return { err: worldError(Object.assign(new Error(item.message ?? item.error), { status: item.status, code: item.error })) };
     }),
   };
+}
+
+// The largest event ceiling the protocol carries: a run without one.
+const UNBOUNDED_EVENTS = 0xffffffff;
+
+// A World's answer with its event ceiling as the protocol carries it. A
+// World marks a run without a ceiling with a larger number
+// (`Number.MAX_SAFE_INTEGER`), which reads as the protocol's own unbounded
+// ceiling.
+function withMaxEvents(result) {
+  if (typeof result?.maxEvents !== "number" || result.maxEvents <= UNBOUNDED_EVENTS) return result;
+  return { ...result, maxEvents: UNBOUNDED_EVENTS };
 }
 
 // A new event in the World's form: its data as `eventData`.

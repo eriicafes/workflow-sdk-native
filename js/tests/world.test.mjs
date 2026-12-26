@@ -349,3 +349,26 @@ test("runs.getEncryptionKey answers the World's key for the run's deployment", a
   assert.deepEqual(await callWorld(unencrypted, { method: "runs.getEncryptionKey", input }), { ok: { encryptionKey: null } });
   assert.deepEqual(await callWorld({}, { method: "runs.getEncryptionKey", input }), { ok: { encryptionKey: null } });
 });
+
+test("a World's unbounded event ceiling answers as the protocol's", async () => {
+  const unbounded = Number.MAX_SAFE_INTEGER;
+  const world = {
+    events: {
+      async list() {
+        return { data: [], cursor: null, hasMore: false, maxEvents: unbounded };
+      },
+      async create() {
+        return { event: { runId, eventId: "evnt_1" }, maxEvents: 25_000 };
+      },
+      async createBatch() {
+        return { results: [{ status: 200, event: { runId, eventId: "evnt_1" }, maxEvents: unbounded }] };
+      },
+    },
+  };
+  const list = await callWorld(world, { method: "events.list", input: { runId } });
+  assert.equal(list.ok.events.maxEvents, 0xffffffff);
+  const create = await callWorld(world, { method: "events.create", input: { runId, event: { eventType: "run_started" } } });
+  assert.equal(create.ok.event.maxEvents, 25_000);
+  const batch = await callWorld(world, { method: "events.createBatch", input: { runId, events: [{ eventType: "run_started" }] } });
+  assert.equal(batch.ok.eventBatch.results[0].ok.maxEvents, 0xffffffff);
+});
