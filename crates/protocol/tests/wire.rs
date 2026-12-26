@@ -584,6 +584,7 @@ fn worker_messages_round_trip() {
         handoff: false,
         turbo: true,
         turbo_skipped_message_age_ms: None,
+        disable_run_ahead_live_order: false,
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
@@ -601,6 +602,7 @@ fn worker_messages_round_trip() {
         handoff: true,
         turbo: false,
         turbo_skipped_message_age_ms: Some(16_000),
+        disable_run_ahead_live_order: true,
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),

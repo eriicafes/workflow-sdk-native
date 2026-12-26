@@ -108,6 +108,7 @@ impl OrchestratorDelivery {
             || self.pass.is_none()
             || self.restart
             || self.reload_log
+            || self.run_ahead_restarts > 0
             || self.unseen_events
             || self.budget_spent_by(now) >= self.replay_timeout()
         {
@@ -167,7 +168,7 @@ impl OrchestratorDelivery {
     /// and a run without one follows the host's setting, which turns them
     /// off for every run when `false`.
     pub(super) fn speculative_decisions(&self) -> bool {
-        if !self.start.capabilities().consumed_through {
+        if !self.start.capabilities().consumed_through || self.live_order_disabled {
             return false;
         }
         let host = self.start.limits.allow_speculative_decisions;
@@ -194,6 +195,64 @@ impl OrchestratorDelivery {
         }
         self.consumed_through = self.consumed_through.max(self.committed_events() as u64);
         Some(self.consumed_through)
+    }
+
+    /// Checks that the World echoed the `consumedThrough` mark `sent` of the
+    /// write that `results` answer, as the SDK's `checkConsumedThrough`: a
+    /// World that doesn't would replay the log in slot order. The delivery
+    /// then makes no more marked writes, and the process none for the World
+    /// (`disableRunAheadLiveOrderFor`); its run-ahead stops, and once the
+    /// answer is taken it continues in place from a fresh load, with no
+    /// run-ahead for the rest of it, as the SDK's exit `run-ahead-restart`.
+    pub(super) fn check_consumed_through(
+        &mut self,
+        sent: u64,
+        results: &[Result<WorldResult, WorldError>],
+    ) {
+        let echoed = |event: &Event| event.consumed_through == Some(sent);
+        let all_echoed = results.iter().all(|result| match result {
+            Ok(WorldResult::Event(result)) => result.event.as_ref().is_none_or(echoed),
+            Ok(WorldResult::EventBatch(batch)) => batch
+                .results
+                .iter()
+                .flatten()
+                .all(|result| result.event.as_ref().is_none_or(echoed)),
+            _ => true,
+        });
+        if all_echoed || self.live_order_disabled {
+            return;
+        }
+        self.live_order_disabled = true;
+        self.reload_log = true;
+        self.run_ahead_restarts += 1;
+        let reason = "the World does not return the consumedThrough of an in-band write";
+        self.info(
+            "Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load",
+            vec![
+                ("workflowRunId", self.message.run_id.0.clone().into()),
+                ("reason", reason.into()),
+                ("runAheadRestarts", self.run_ahead_restarts.into()),
+            ],
+        );
+        self.exit = Some(
+            "run-ahead-restart:the World does not return the consumedThrough of an in-band write",
+        );
+    }
+
+    /// Reports whether the World answered a marked write without its mark.
+    pub(crate) fn live_order_disabled(&self) -> bool {
+        self.live_order_disabled
+    }
+
+    /// The mark of the events of `call`.
+    fn mark_of(call: &WorldCall) -> Option<u64> {
+        match call {
+            WorldCall::EventsCreate(input) => input.event.consumed_through,
+            WorldCall::EventsCreateBatch(input) => {
+                input.events.iter().find_map(|event| event.consumed_through)
+            }
+            _ => None,
+        }
     }
 
     /// Reports whether no other writer can add an event the workflow takes
@@ -259,7 +318,9 @@ impl OrchestratorDelivery {
             let mut events: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
             events.push(event);
             self.ahead_sent = Some(Carried::Create);
-            return self.batch_call(events);
+            let call = self.batch_call(events);
+            self.mark_sent = Self::mark_of(&call);
+            return call;
         }
         let call = self.event_call(event);
         self.after_ahead(call)
@@ -279,7 +340,9 @@ impl OrchestratorDelivery {
             let mut carried: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
             carried.extend(events);
             self.ahead_sent = Some(Carried::Batch);
-            return self.batch_call(carried);
+            let call = self.batch_call(carried);
+            self.mark_sent = Self::mark_of(&call);
+            return call;
         }
         let call = self.batch_call(events);
         self.after_ahead(call)
@@ -291,7 +354,9 @@ impl OrchestratorDelivery {
         let events = self.ahead.iter().map(|a| a.event.clone()).collect();
         self.after_ahead = Some(call);
         self.ahead_sent = Some(Carried::Alone);
-        self.batch_call(events)
+        let call = self.batch_call(events);
+        self.mark_sent = Self::mark_of(&call);
+        call
     }
 
     /// Whether the outcomes written ahead and `events` fit in one batch.
@@ -408,6 +473,7 @@ impl OrchestratorDelivery {
             }
             _ => {}
         }
+        self.mark_sent = Self::mark_of(&call);
         call
     }
 

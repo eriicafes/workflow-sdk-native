@@ -376,6 +376,7 @@ impl Session {
             handoff: report.handoff,
             turbo: report.turbo,
             turbo_skipped_message_age_ms: report.turbo_skipped_message_age_ms,
+            disable_run_ahead_live_order: report.disable_run_ahead_live_order,
         });
     }
 

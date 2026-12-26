@@ -555,6 +555,13 @@ pub enum Action {
         /// `workflow.turbo_skipped_message_age_ms`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turbo_skipped_message_age_ms: Option<u64>,
+        /// Whether the World answered a write that carried
+        /// `consumedThrough` without it, as the Workflow SDK's
+        /// `disableRunAheadLiveOrderFor` records: the host declares no
+        /// `consumedThrough` capability for the World in the deliveries it
+        /// starts after, for the rest of the process.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disable_run_ahead_live_order: bool,
     },
 }
 

@@ -91,6 +91,12 @@ type ActionWatch struct {
 type ActionDone struct {
 	// What to do with the message.
 	Outcome DeliveryOutcome `cbor:"outcome"`
+	// Whether the World answered a write that carried
+	// `consumedThrough` without it, as the Workflow SDK's
+	// `disableRunAheadLiveOrderFor` records: the host declares no
+	// `consumedThrough` capability for the World in the deliveries it
+	// starts after, for the rest of the process.
+	DisableRunAheadLiveOrder bool `cbor:"disableRunAheadLiveOrder,omitempty"`
 	// Errors the host logs: why the delivery discarded its message
 	// without running it, or why it could not tell the workflow that
 	// started its run that the run ended.
@@ -5522,6 +5528,9 @@ func (v *ActionDone) fieldCount() int {
 	if v.TurboSkippedMessageAgeMs != nil {
 		n++
 	}
+	if v.DisableRunAheadLiveOrder {
+		n++
+	}
 	return n
 }
 
@@ -5572,6 +5581,10 @@ func (v *ActionDone) encodeFields(e *encoder) {
 	if v.TurboSkippedMessageAgeMs != nil {
 		e.text("turboSkippedMessageAgeMs")
 		e.uint(uint64((*v.TurboSkippedMessageAgeMs)))
+	}
+	if v.DisableRunAheadLiveOrder {
+		e.text("disableRunAheadLiveOrder")
+		e.bool(bool(v.DisableRunAheadLiveOrder))
 	}
 }
 
@@ -5648,6 +5661,8 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 				(*p0) = uint64(d.uint64())
 				v.TurboSkippedMessageAgeMs = p0
 			}
+		case "disableRunAheadLiveOrder":
+			v.DisableRunAheadLiveOrder = d.boolean()
 		default:
 			d.skip()
 		}

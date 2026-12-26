@@ -222,6 +222,15 @@ pub(crate) struct OrchestratorDelivery {
     /// The last `consumedThrough` mark a write carried: marks never
     /// decrease.
     consumed_through: u64,
+    /// The mark of the write in flight, whose answer must echo it.
+    mark_sent: Option<u64>,
+    /// The World answered a marked write without its mark, as the SDK's
+    /// `disableRunAheadLiveOrderFor` records: no write carries one after.
+    live_order_disabled: bool,
+    /// The times the delivery restarted in place after its run-ahead
+    /// stopped, as the SDK's `runAheadRestarts`: it runs ahead no more
+    /// after one.
+    run_ahead_restarts: u32,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -606,6 +615,9 @@ impl OrchestratorDelivery {
             read_attempt: None,
             read_deadline: None,
             consumed_through: 0,
+            mark_sent: None,
+            live_order_disabled: false,
+            run_ahead_restarts: 0,
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
@@ -759,6 +771,9 @@ impl OrchestratorDelivery {
         now: Timestamp,
         mut results: Vec<Result<WorldResult, WorldError>>,
     ) -> Action {
+        if let Some(sent) = self.mark_sent.take() {
+            self.check_consumed_through(sent, &results);
+        }
         if let Some(carried) = self.ahead_sent.take() {
             let first = (!results.is_empty()).then(|| results.remove(0));
             match self.take_ahead(now, carried, first) {

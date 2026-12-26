@@ -56,6 +56,8 @@ pub(crate) struct Delivery {
     /// Why the orchestrator ended early or restarted in place, and whether
     /// it handed its run to the next delivery.
     exit: (Option<String>, bool),
+    /// Whether the World answered a marked write without its mark.
+    disable_live_order: bool,
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The timer of the deadline of the orchestrator's read in flight.
@@ -182,6 +184,7 @@ impl Delivery {
             turbo: (false, None),
             logs: Vec::new(),
             exit: (None, false),
+            disable_live_order: false,
             next_id: 1,
             deadline: None,
             abandoned: HashSet::new(),
@@ -227,6 +230,7 @@ impl Delivery {
             logs: std::mem::take(&mut self.logs),
             exit_reason: self.exit.0.take(),
             handoff: self.exit.1,
+            disable_run_ahead_live_order: self.disable_live_order,
         }
     }
 
@@ -511,6 +515,7 @@ impl Delivery {
                     self.turbo = orchestrator.turbo_report();
                     self.logs = orchestrator.take_logs();
                     self.exit = orchestrator.exit();
+                    self.disable_live_order = orchestrator.live_order_disabled();
                 }
                 self.machine = Machine::Done;
             }
@@ -851,6 +856,8 @@ pub(crate) struct Report {
     pub(crate) exit_reason: Option<String>,
     /// Whether the orchestrator handed its run to the next delivery.
     pub(crate) handoff: bool,
+    /// Whether the World answered a marked write without its mark.
+    pub(crate) disable_run_ahead_live_order: bool,
     /// Whether the orchestrator took the turbo path.
     pub(crate) turbo: bool,
     /// The age of a first message too old for the turbo path.

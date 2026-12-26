@@ -99,16 +99,24 @@ loop:
   the next delivery" (see Inline steps), "run_started conflicted with an
   earlier start of the run; continuing in place from a full load", and "First
   orchestrator message is older than a first delivery can be; loading the
-  log instead of taking the turbo path".
+  log instead of taking the turbo path", and "Run-ahead stopped before
+  writing from a speculative state; continuing in place from a fresh load"
+  (see Running ahead).
 - `Done.exitReason` is why an orchestrator delivery ended early or
   restarted in place, as the SDK's exit reasons: `deadline` (a handoff at
   the end of the inline window), `superseded` (a write the fence refused),
   `start-conflict-restart` (a `run_started` that conflicted with an earlier
-  start). `Done.handoff` reports a delivery that handed its run to the next
+  start), `run-ahead-restart:<reason>` (a World that answered a marked write
+  without its mark). `Done.handoff` reports a delivery that handed its run to the next
   delivery of its message (`Redeliver{after: 0}`). Whenever either is set,
   the host sets `workflow.delivery.exit_reason` and
   `workflow.delivery.handoff` on the delivery's span, as the SDK's
   `runSpec9Delivery` does.
+- `Done.disableRunAheadLiveOrder` reports a World that answered a write
+  carrying `consumedThrough` without it, as the SDK's
+  `disableRunAheadLiveOrderFor` records: the host declares no
+  `capabilities.consumedThrough` for that World in the deliveries it starts
+  after, for the rest of the process.
 - The warnings among `Done.logs` are those the SDK's orchestrator logs
   about the run's log before each replay, in its order and with its text
   and attributes, each under a `once` key naming the run, the warning and
@@ -793,6 +801,12 @@ then carries `consumedThrough`: the highest slot the log held a committed
 event at, never lower than the delivery's last mark (the SDK's
 `consumedThroughNow`). A replay consumes another writer's event that
 lands below them after them, where this delivery did (see Replay). The
+World must echo each mark: a write answered with an event without it, as
+the SDK's `checkConsumedThrough` finds, has the delivery make no more marked
+writes and report `Done.disableRunAheadLiveOrder`, stop running ahead, and,
+once it took the answer, read the run and its log again and replay from
+cold in place, with the info log and exit `run-ahead-restart` the SDK
+gives. The
 hosts' starts stamp the run's setting, from their start option or
 `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`, and `workflowVm: "node"` with it
 when it allows them, as the SDK's `start` does.

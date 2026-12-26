@@ -2,6 +2,7 @@
 //! core.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -83,6 +84,10 @@ pub struct Runtime {
     pub(crate) world: Arc<dyn World>,
     /// The keys of the World calls this process made at most once.
     sent_once: Mutex<SentKeys>,
+    /// The World answered a write that carried `consumedThrough` without
+    /// it, as the SDK's `disableRunAheadLiveOrderFor` records: the
+    /// deliveries this process starts after declare no `consumedThrough`.
+    live_order_disabled: AtomicBool,
 }
 
 impl Runtime {
@@ -98,6 +103,7 @@ impl Runtime {
         Runtime {
             world,
             sent_once: Mutex::default(),
+            live_order_disabled: AtomicBool::new(false),
         }
     }
 
@@ -116,6 +122,17 @@ impl Runtime {
             }),
             DeliveryOutcome::Retry { message } => Err(Error::new(message)),
         }
+    }
+
+    /// The World's capabilities as a delivery declares them: without
+    /// `consumedThrough` once the World answered a marked write without
+    /// its mark.
+    fn capabilities(&self) -> workflow_sdk_rs_core::protocol::world::DeclaredCapabilities {
+        let mut capabilities = self.world.capabilities();
+        if self.live_order_disabled.load(Ordering::Relaxed) {
+            capabilities.consumed_through = false;
+        }
+        capabilities.into()
     }
 }
 
@@ -338,7 +355,7 @@ impl Runtime {
             dynamic_workflows: false,
             quickjs: false,
             frozen_identity: true,
-            capabilities: Some(self.world.capabilities().into()),
+            capabilities: Some(self.capabilities()),
             spec_version: Some(self.world.spec_version()),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
@@ -447,7 +464,11 @@ impl Runtime {
                         handoff,
                         turbo,
                         turbo_skipped_message_age_ms,
+                        disable_run_ahead_live_order,
                     } => {
+                        if disable_run_ahead_live_order {
+                            self.live_order_disabled.store(true, Ordering::Relaxed);
+                        }
                         for error in errors {
                             tracing::error!(run_id = %run_id, "{error}");
                         }

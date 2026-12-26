@@ -122,6 +122,14 @@ export type Action = {
    * `workflow.turbo_skipped_message_age_ms`.
    */
   turboSkippedMessageAgeMs?: number | null;
+  /**
+   * Whether the World answered a write that carried
+   * `consumedThrough` without it, as the Workflow SDK's
+   * `disableRunAheadLiveOrderFor` records: the host declares no
+   * `consumedThrough` capability for the World in the deliveries it
+   * starts after, for the rest of the process.
+   */
+  disableRunAheadLiveOrder?: boolean;
 };
 
 /**

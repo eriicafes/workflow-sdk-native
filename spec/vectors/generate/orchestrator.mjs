@@ -3392,6 +3392,42 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; runtime/constants.js > allowsSpeculativeDecisions; runtime/spec9/delivery.js > consumedThroughNow`);
 }
 
+// A World that answers a marked write without its consumedThrough would
+// replay the log in slot order: as the SDK's checkConsumedThrough, the
+// delivery stops its run-ahead, makes no more marked writes (and the host
+// none for the World, disableRunAheadLiveOrderFor), and continues in place
+// from a fresh load, replaying from cold.
+{
+  const executionContext = { workflowVm: 'node', allowSpeculativeDecisions: true };
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-consumed-through-unechoed', "a World that answers a write marked with consumedThrough without the mark stops the delivery's speculative decisions, and the delivery continues in place from a fresh load", aheadStart({ capabilities: { batchOutcomeBarrier: true, consumedThrough: true } }));
+  const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
+  read(v, { executionContext }, before, 3);
+  v.replay(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.replayed({ type: 'suspended' });
+  declareInline(v, [[s, true]], 3, 3);
+  v.steps(runStep(s, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[9]') });
+  // The workflow takes the result ahead of its write, and waits on the hook.
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  v.replayed({ type: 'suspended' });
+  const consumedThrough = before.length + 1;
+  const done = { ...newEvent('step_completed', completedData('[9]'), s), consumedThrough };
+  const [c] = v.calls(call.batch([done], 4, 4));
+  // The World answers without the mark.
+  const written = event('step_completed', done.data, NOW, s);
+  v.answer(c, batchResult([written]));
+  v.log({ level: 'info', message: 'Run-ahead stopped before writing from a speculative state; continuing in place from a fresh load', attributes: { workflowRunId: RUN_ID, reason: 'the World does not return the consumedThrough of an in-band write', runAheadRestarts: 1 } });
+  read(v, { executionContext }, [...before, inlineStarted(s), written], 5, false);
+  v.replay(activation(createdJob(h), { type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.replayed({ type: 'suspended' });
+  v.done({ type: 'ack' }, { exitReason: 'run-ahead-restart:the World does not return the consumedThrough of an in-band write', disableRunAheadLiveOrder: true }).write(`${RUN_AHEAD_SOURCE}; runtime/spec9/delivery.js > checkConsumedThrough; runtime/spec9/run-ahead.js > disableRunAheadLiveOrderFor`);
+}
+
 // WORKFLOW_RUN_AHEAD_DEPTH=0 turns running ahead off, as the SDK's
 // getRunAheadDepth reads it.
 {

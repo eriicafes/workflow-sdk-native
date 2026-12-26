@@ -285,6 +285,10 @@
               "format": "uint64",
               "minimum": 0,
               "description": "The age of a first delivery's message too old for the turbo\npath, which may replay a first delivery that already ran: the\nhost sets it on the span as\n`workflow.turbo_skipped_message_age_ms`."
+            },
+            "disableRunAheadLiveOrder": {
+              "type": "boolean",
+              "description": "Whether the World answered a write that carried\n`consumedThrough` without it, as the Workflow SDK's\n`disableRunAheadLiveOrderFor` records: the host declares no\n`consumedThrough` capability for the World in the deliveries it\nstarts after, for the rest of the process."
             }
           },
           "required": [
