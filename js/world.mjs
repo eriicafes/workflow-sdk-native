@@ -81,16 +81,19 @@ export function describeWorld(world) {
  *   run.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
- * where one is wanted, is ignored, and one below the minimum is clamped to
- * it. Unset limits are left out, for the core's defaults.
+ * where one is wanted, is ignored, and one below the minimum or above the
+ * maximum is clamped to it, each with the SDK's warning, once per process
+ * and value. A warning threshold that isn't a nonnegative integer is ignored
+ * with the SDK's warning too. Unset limits are left out, for the core's
+ * defaults.
  *
  * @param {Record<string, string | undefined>} [env]
  */
 export function limits(env = process.env) {
   const out = {};
-  const maxDelay = envSeconds(env, "WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", { integer: true, min: 1 });
+  const maxDelay = envSeconds(env, "WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", 82_800, { integer: true, min: 1 });
   if (maxDelay !== undefined) out.waitContinuationMaxDelay = maxDelay;
-  const threshold = envSeconds(env, "WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", { min: 0 });
+  const threshold = envSeconds(env, "WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", 2, { min: 0 });
   if (threshold !== undefined) out.nearElapsedWaitThreshold = threshold;
   const poll = envMillis(env, "WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS");
   if (poll !== undefined) out.orchestratorPollInterval = poll;
@@ -106,15 +109,15 @@ export function limits(env = process.env) {
   if (replay !== undefined && replay > 0) out.replayTimeout = Math.min(Math.max(replay, 30_000), 780_000);
   const maxEvents = envInteger(env, "WORKFLOW_MAX_EVENTS_OVERRIDE", { min: 1 });
   if (maxEvents !== undefined) out.maxEvents = maxEvents;
-  const deliveries = envInteger(env, "WORKFLOW_MAX_QUEUE_DELIVERIES", { min: 1, max: 48, clampMin: true });
+  const deliveries = envNumber(env, "WORKFLOW_MAX_QUEUE_DELIVERIES", 48, { integer: true, min: 1, max: 48 });
   if (deliveries !== undefined) out.maxDeliveries = deliveries;
-  const mismatch = envInteger(env, "WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES", { min: 0, clampMin: true });
+  const mismatch = envNumber(env, "WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES", 3, { integer: true, min: 0 });
   if (mismatch !== undefined) out.deploymentMismatchMaxRetries = mismatch;
   const rateWait = envMillis(env, "WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS");
   if (rateWait !== undefined) out.rateWait = rateWait;
-  const divergence = envInteger(env, "WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES", { min: 0, clampMin: true });
+  const divergence = envNumber(env, "WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES", 3, { integer: true });
   if (divergence !== undefined) out.replayDivergenceMaxRetries = divergence;
-  const timeoutRetries = envInteger(env, "WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES", { min: 0, clampMin: true });
+  const timeoutRetries = envNumber(env, "WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES", 3, { integer: true });
   if (timeoutRetries !== undefined) out.replayTimeoutMaxRetries = timeoutRetries;
   const linger = envMillis(env, "WORKFLOW_ORCHESTRATOR_LINGER_MS");
   if (linger !== undefined) out.orchestratorLinger = linger;
@@ -124,11 +127,11 @@ export function limits(env = process.env) {
   if (waitLinger !== undefined) out.orchestratorWaitLinger = waitLinger;
   const readTimeout = envMillis(env, "WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS");
   if (readTimeout !== undefined) out.orchestratorReadTimeout = readTimeout;
-  const repeated = envInteger(env, "WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD", { min: 0 });
+  const repeated = envThreshold(env, "WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD", 100);
   if (repeated !== undefined) out.repeatedStepWarningThreshold = repeated;
-  const exhausted = envInteger(env, "WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD", { min: 0 });
+  const exhausted = envThreshold(env, "WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD", 10);
   if (exhausted !== undefined) out.retryExhaustionWarningThreshold = exhausted;
-  const runAhead = envInteger(env, "WORKFLOW_RUN_AHEAD_DEPTH", { min: 0, clampMin: true });
+  const runAhead = envNumber(env, "WORKFLOW_RUN_AHEAD_DEPTH", 10, { integer: true, min: 0 });
   if (runAhead !== undefined) out.runAheadDepth = runAhead;
   const speculative = env.WORKFLOW_ALLOW_SPECULATIVE_DECISIONS;
   if (speculative === "1" || speculative === "true") out.allowSpeculativeDecisions = true;
@@ -180,25 +183,69 @@ function envMillis(env, name) {
   return Math.floor(parsed);
 }
 
-// Reads an integer as the SDK reads it: one above the maximum is clamped
-// to it, and one below the minimum is clamped with `clampMin` (as its
-// envNumber) and ignored otherwise.
-function envInteger(env, name, { min = 0, max = Infinity, clampMin = false }) {
+// Reads an integer: one above the maximum is clamped to it, and one below
+// the minimum is ignored.
+function envInteger(env, name, { min = 0, max = Infinity }) {
   const raw = env[name];
   if (raw === undefined || raw === "") return undefined;
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed)) return undefined;
-  if (parsed < min) return clampMin ? min : undefined;
+  if (!Number.isInteger(parsed) || parsed < min) return undefined;
   return Math.min(parsed, max);
 }
 
-// Reads seconds as the SDK's envNumber does, in milliseconds.
-function envSeconds(env, name, { integer = false, min = 0 }) {
+// Reads a number as the SDK's `envNumber` does, with its warnings: a value
+// that isn't a finite number (or integer) is ignored, for the default
+// `fallback`, and one out of `[min, max]` is clamped.
+function envNumber(env, name, fallback, { min = 0, max, integer = false }) {
   const raw = env[name];
   if (raw === undefined || raw === "") return undefined;
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) return undefined;
-  return Math.floor(Math.max(parsed, min) * 1000);
+  if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) {
+    warnOnce(`${name}=${raw}`, `Ignoring ${name}: not a ${integer ? "finite integer" : "finite number"}; using default ${fallback}`);
+    return undefined;
+  }
+  if (parsed < min) {
+    warnOnce(`${name}=${raw}`, `${name} below minimum ${min}; clamped`);
+    return min;
+  }
+  if (max !== undefined && parsed > max) {
+    warnOnce(`${name}=${raw}`, `${name} above maximum ${max}; clamped`);
+    return max;
+  }
+  return parsed;
+}
+
+// Reads seconds as the SDK's `envNumber` does, in milliseconds.
+function envSeconds(env, name, fallback, options) {
+  const seconds = envNumber(env, name, fallback, options);
+  return seconds === undefined ? undefined : Math.floor(seconds * 1000);
+}
+
+// Reads a warning threshold as the SDK's repeated-step and retry-exhaustion
+// warnings read theirs: a value that isn't a nonnegative integer is ignored,
+// for the default `fallback`, with the SDK's warning once per value.
+function envThreshold(env, name, fallback) {
+  const raw = env[name];
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    warnOnce(`${name}=${raw}`, `Ignoring ${name}: not a nonnegative integer; using default`, "[workflow-sdk]", { raw, defaultValue: fallback });
+    return undefined;
+  }
+  return parsed;
+}
+
+// The `name=value` pairs this process warned about, shared with the SDK's
+// `@workflow/world` `warnOnce`, so a value warns once per process.
+const warnedEnvValues = (globalThis[Symbol.for("@workflow/world//warnedEnvValues/v1")] ??= new Set());
+
+// Warns `[workflow] <message>` once per process for `key`, as the SDK's
+// `warnOnce`; `attributes` are logged with it.
+function warnOnce(key, message, prefix = "[workflow]", attributes) {
+  if (warnedEnvValues.has(key)) return;
+  warnedEnvValues.add(key);
+  if (attributes === undefined) console.warn(`${prefix} ${message}`);
+  else console.warn(`${prefix} ${message}`, attributes);
 }
 
 /**

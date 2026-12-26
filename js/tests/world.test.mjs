@@ -145,6 +145,30 @@ test("the wait limits are read from the environment as the SDK reads them", () =
   );
 });
 
+test("an invalid tuning value warns as the SDK's envNumber does, once per process", () => {
+  const logged = [];
+  const warn = console.warn;
+  console.warn = (...line) => logged.push(line);
+  try {
+    const env = {
+      WORKFLOW_RUN_AHEAD_DEPTH: "deep",
+      WORKFLOW_MAX_QUEUE_DELIVERIES: "99",
+      WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS: "-4",
+      WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD: "-1",
+    };
+    assert.deepEqual(limits(env), { maxDeliveries: 48, waitContinuationMaxDelay: 1_000 });
+    limits(env);
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(logged, [
+    ["[workflow] WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS below minimum 1; clamped"],
+    ["[workflow] WORKFLOW_MAX_QUEUE_DELIVERIES above maximum 48; clamped"],
+    ["[workflow-sdk] Ignoring WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD: not a nonnegative integer; using default", { raw: "-1", defaultValue: 100 }],
+    ["[workflow] Ignoring WORKFLOW_RUN_AHEAD_DEPTH: not a finite integer; using default 10"],
+  ]);
+});
+
 test("the core takes a delivery start with a World's description as it is", async () => {
   const instance = await Instance.create();
   const [session] = instance.start(encode({ ...firstVector.start, ...describeWorld(fullWorld) }));
