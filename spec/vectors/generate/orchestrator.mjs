@@ -11,6 +11,10 @@ const ser = await import(`${SDK}/@workflow/core/dist/serialization.js`);
 const errs = await import(`${SDK}/@workflow/errors/dist/index.js`);
 const worldPkg = await import(`${SDK}/@workflow/world/dist/index.js`);
 const { runIdCreatedAt } = await import(`${SDK}/@workflow/core/dist/runtime/run-id-time.js`);
+// A replay divergence's message, as the SDK's ReplayDivergenceError carries it.
+const divergenceMessage = (reason, eventId) => new errs.ReplayDivergenceError(reason, { eventId }).message;
+// The recovery replays a delivery makes before it declares the log corrupted.
+const MAX_RECOVERY_REPLAYS = (await import(`${SDK}/@workflow/core/dist/runtime/constants.js`)).getReplayDivergenceMaxRetries();
 const { stepDispatchIdempotencyKey } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
 const { computeStepLatencyTracking, computeStepLatencyEventData } = await import(`${SDK}/@workflow/core/dist/runtime/step-latency.js`);
 const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/runtime/replay-recovery-reporter.js`);
@@ -131,6 +135,35 @@ class Vector {
   }
   // A record the delivery logs, as the SDK's runtime logger logs it.
   log(...records) { this.logs.push(...records); return this; }
+  // The warning the SDK's `recordDivergence` logs through the run's logger
+  // as a replay that diverged replays again from a fresh load, its fields as
+  // it builds them (`logFields`, undefined ones dropped). On node:vm its
+  // `loopIteration` counts the orchestrator loop's passes, which the core
+  // doesn't, so it is left out there. `log` is the log the replay held.
+  diverged({ eventId, log, message, prior = [] }) {
+    const divergenceEventIds = [...prior, eventId].slice(-(MAX_RECOVERY_REPLAYS + 1));
+    return this.log({
+      level: 'warn',
+      message: 'Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted',
+      attributes: {
+        workflowRunId: RUN_ID,
+        workflowName: WORKFLOW,
+        errorCode: 'REPLAY_DIVERGENCE',
+        divergenceEventId: eventId,
+        ...(prior.length > 0 ? { priorDivergenceEventId: prior.at(-1) } : {}),
+        divergenceEventIds,
+        divergenceCount: prior.length + 1,
+        maxRecoveryReplays: MAX_RECOVERY_REPLAYS,
+        deliveryAttempt: this.start.meta.attempt,
+        eventLogLength: log.length,
+        ...(log.length > 0 ? { eventLogLastEventId: log.at(-1).eventId } : {}),
+        isRecoveryReplay: prior.length > 0,
+        hasHookInput: this.start.message.hookInput !== undefined,
+        hasWaitContinuation: this.start.message.waitContinuation !== undefined,
+        errorMessage: message,
+      },
+    });
+  }
   // An info record of how the delivery went, as the SDK's runtime.info.
   info(message, attributes) { return this.log({ level: 'info', message, attributes }); }
   // World calls in the current turn. A near-due timer, keyed by the second
@@ -545,10 +578,12 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
 {
   const v = new Vector('orchestrator-divergence-recovers', 'a replay that diverges replays again from a fresh read', deliveryStart());
   const bad = otherCreated();
-  read(v, {}, [runCreated(), runStarted(), bad], 3);
+  const held = [runCreated(), runStarted(), bad];
+  read(v, {}, held, 3);
   v.replay(activation());
   v.command(schedule(), { type: 'diverged', reason: divergedMessage });
   v.replayed({ type: 'stopped' });
+  v.diverged({ eventId: bad.eventId, log: held, message: divergenceMessage(divergedMessage, bad.eventId) });
   // The fresh read finds the log as the workflow declares it.
   read(v, {}, [runCreated(), runStarted(), stepCreated(ids[0])], 3, false);
   v.replay(activation());
@@ -562,18 +597,46 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
   const v = new Vector('orchestrator-corrupted-log', 'a replay that diverges after three recovery replays fails the run', deliveryStart());
   let first = true;
   let bad;
+  const prior = [];
   for (let i = 0; i < 4; i++) {
     eventSeq = 10;
     bad = otherCreated();
-    read(v, {}, [runCreated(), runStarted(), bad], 3, first);
+    const held = [runCreated(), runStarted(), bad];
+    read(v, {}, held, 3, first);
     first = false;
     v.replay(activation());
     v.command(schedule(), { type: 'diverged', reason: divergedMessage });
     v.replayed({ type: 'stopped' });
+    if (i < MAX_RECOVERY_REPLAYS) v.diverged({ eventId: bad.eventId, log: held, message: divergenceMessage(divergedMessage, bad.eventId), prior: [...prior] });
+    prior.push(bad.eventId);
   }
   const cause = new errs.ReplayDivergenceError(divergedMessage, { eventId: bad.eventId });
   const ids4 = [bad.eventId, bad.eventId, bad.eventId, bad.eventId];
   const error = new errs.CorruptedEventLogError(`Workflow replay diverged 4 times after 3 recovery replays; latest divergent event was ${bad.eventId}; divergent event ids: ${ids4.join(', ')}. Last divergence: ${noStack(cause).message}`, { cause });
+  // As the SDK's `failRun` logs the failure: the divergence's log fields,
+  // then the error's. Its `errorStack` and `errorCause` are the JavaScript
+  // error's, which the core doesn't build.
+  v.log({
+    level: 'error',
+    message: 'Error while running workflow',
+    attributes: {
+      errorCode: 'CORRUPTED_EVENT_LOG',
+      divergenceEventId: bad.eventId,
+      priorDivergenceEventId: bad.eventId,
+      divergenceEventIds: ids4,
+      divergenceCount: 4,
+      maxRecoveryReplays: MAX_RECOVERY_REPLAYS,
+      deliveryAttempt: v.start.meta.attempt,
+      eventLogLength: 3,
+      eventLogLastEventId: bad.eventId,
+      isRecoveryReplay: true,
+      hasHookInput: false,
+      hasWaitContinuation: false,
+      workflowRunId: RUN_ID,
+      errorName: error.name,
+      errorMessage: error.message,
+    },
+  });
   const end = newEvent('run_failed', { error: await runError(error), errorCode: 'CORRUPTED_EVENT_LOG' });
   // The run's failure reports the divergences, as the SDK's failRun does.
   const failure = call.create(end, 3, 3);
@@ -632,9 +695,13 @@ const earlierSpecFailure = async (v, attempt, max) => {
   const v = new Vector('orchestrator-unconsumed-event', 'a declaration the replay never reaches diverges', deliveryStart());
   eventSeq = 20;
   const stranded = stepCreated(ids[0]);
-  read(v, {}, [runCreated(), runStarted(), stranded], 3);
+  const held = [runCreated(), runStarted(), stranded];
+  read(v, {}, held, 3);
   v.replay(activation());
   v.replayed({ type: 'suspended' });
+  // The SDK's message goes on with a description of the workflow's
+  // invocation queue, which the core has no counterpart of.
+  v.diverged({ eventId: stranded.eventId, log: held, message: divergenceMessage(`Replay finished without consuming event: eventType=step_created, correlationId=${ids[0]}, eventId=${stranded.eventId}.`, stranded.eventId) });
   read(v, {}, [runCreated(), runStarted()], 3, false);
   v.replay(activation());
   v.replayed({ type: 'completed', output: val('[1]') });
@@ -992,11 +1059,13 @@ hopVector('orchestrator-wait-hops-raised', "a wait's timer hops at a maximum the
   const v = new Vector('orchestrator-wait-diverges', 'a wait_completed that names another time than its wait diverges', deliveryStart());
   eventSeq = 30;
   const completion = waitCompleted(w, resumeAt + 1, T0 + 70);
-  read(v, {}, [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG), completion], 4);
+  const held = [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG), completion];
+  read(v, {}, held, 4);
   v.replay(activation({ type: 'waitCompleted', at: T0 + 70, correlationId: w }));
   const reason = `Replay divergence: wait_completed event for ${w} has resumeAt "${new Date(resumeAt + 1).toISOString()}", but the current wait consumer expects "${new Date(resumeAt).toISOString()}"`;
   v.command(sleep(resumeAt), { type: 'diverged', reason });
   v.replayed({ type: 'stopped' });
+  v.diverged({ eventId: completion.eventId, log: held, message: divergenceMessage(reason, completion.eventId) });
   read(v, {}, [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG), waitCompleted(w, resumeAt, T0 + 70)], 4, false);
   v.replay(activation({ type: 'waitCompleted', at: T0 + 70, correlationId: w }));
   v.command(sleep(resumeAt), waitScheduled(w));
@@ -1199,11 +1268,13 @@ for (const [name, reason] of [['orchestrator-hook-force-unsupported', undefined]
   const v = new Vector('orchestrator-hook-diverges', 'a hook event that names another token than the replay diverges', deliveryStart());
   eventSeq = 40;
   const recorded = hookCreatedEvent(h, { token: 'order-1' });
-  read(v, {}, [runCreated(), runStarted(), recorded], 3);
+  const held = [runCreated(), runStarted(), recorded];
+  read(v, {}, held, 3);
   v.replay(activation(createdJob(h)));
   const reason = `Replay divergence: hook event hook_created for ${h} belongs to token "order-1", but the current hook consumer expects "order-2"`;
   v.command(createHook({ token: 'order-2' }), { type: 'diverged', reason });
   v.replayed({ type: 'stopped' });
+  v.diverged({ eventId: recorded.eventId, log: held, message: divergenceMessage(reason, recorded.eventId) });
   read(v, {}, [runCreated(), runStarted(), hookCreatedEvent(h, { token: 'order-2' })], 3, false);
   v.replay(activation(createdJob(h)));
   v.command(createHook({ token: 'order-2' }), hookCreated(h, 'order-2'));
@@ -1799,10 +1870,12 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   const v = new Vector('orchestrator-attributes-diverge', 'a recorded attribute write with other changes diverges', deliveryStart());
   eventSeq = 60;
   const recorded = event('attr_set', attrData([{ key: 'phase', value: 'init' }]), T0 + 60, a);
-  read(v, {}, [runCreated(), runStarted(), recorded], 3);
+  const held = [runCreated(), runStarted(), recorded];
+  read(v, {}, held, 3);
   v.replay(activation({ type: 'attributesSet', attributesId: a }));
   v.command(setAttrs([{ key: 'phase', value: 'done' }]), { type: 'diverged', reason: `Replay divergence: Unexpected attribute event for ${a}` });
   v.replayed({ type: 'stopped' });
+  v.diverged({ eventId: recorded.eventId, log: held, message: divergenceMessage(`Replay divergence: Unexpected attribute event for ${a}`, recorded.eventId) });
   read(v, {}, [runCreated(), runStarted(), recorded], 3, false);
   v.replay(activation({ type: 'attributesSet', attributesId: a }));
   v.command(setAttrs([{ key: 'phase', value: 'init' }]), { type: 'attributesScheduled', attributesId: a });
@@ -1840,10 +1913,13 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   const [a] = idsOf('attr');
   const v = new Vector('orchestrator-attributes-diverge-reserved', 'a recorded attribute write that allowed reserved keys diverges from one that does not', deliveryStart());
   eventSeq = 80;
-  read(v, {}, [runCreated(), runStarted(), event('attr_set', { ...attrData([{ key: 'phase', value: 'init' }]), allowReservedAttributes: true }, T0 + 60, a)], 3);
+  const reserved = event('attr_set', { ...attrData([{ key: 'phase', value: 'init' }]), allowReservedAttributes: true }, T0 + 60, a);
+  const held = [runCreated(), runStarted(), reserved];
+  read(v, {}, held, 3);
   v.replay(activation({ type: 'attributesSet', attributesId: a }));
   v.command(setAttrs([{ key: 'phase', value: 'init' }]), { type: 'diverged', reason: `Replay divergence: Unexpected attribute event for ${a}` });
   v.replayed({ type: 'stopped' });
+  v.diverged({ eventId: reserved.eventId, log: held, message: divergenceMessage(`Replay divergence: Unexpected attribute event for ${a}`, reserved.eventId) });
   eventSeq = 80;
   read(v, {}, [runCreated(), runStarted(), event('attr_set', { ...attrData([{ key: 'phase', value: 'init' }]), allowReservedAttributes: true }, T0 + 60, a)], 3, false);
   v.replay(activation({ type: 'attributesSet', attributesId: a }));
@@ -3187,6 +3263,7 @@ const INCREMENTAL_SOURCE = `${SPEC9} > runWorkflowDelivery (retained VM session:
   const reason = `Replay divergence: step event step_created for ${s2} belongs to "refund", but the current step consumer is "${STEP}"`;
   v.command(schedule(), { type: 'diverged', reason });
   v.replayed({ type: 'stopped' });
+  v.diverged({ eventId: refund.eventId, log: [...log, createdEvents[s1], refund, completed], message: divergenceMessage(reason, refund.eventId) });
   // The fresh read finds the log as the workflow declares it.
   read(v, {}, [runCreated(), runStarted(), createdEvents[s1], completed, stepCreated(s2, NOW)], 5, false);
   v.replay(activation({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[9]') }));

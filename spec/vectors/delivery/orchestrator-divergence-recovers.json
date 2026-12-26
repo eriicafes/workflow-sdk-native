@@ -377,7 +377,31 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "errorCode": "REPLAY_DIVERGENCE",
+                  "divergenceEventId": "evnt_01JQ8Z5K3M0000000000000032",
+                  "divergenceEventIds": [
+                    "evnt_01JQ8Z5K3M0000000000000032"
+                  ],
+                  "divergenceCount": 1,
+                  "maxRecoveryReplays": 3,
+                  "deliveryAttempt": 1,
+                  "eventLogLength": 3,
+                  "eventLogLastEventId": "evnt_01JQ8Z5K3M0000000000000032",
+                  "isRecoveryReplay": false,
+                  "hasHookInput": false,
+                  "hasWaitContinuation": false,
+                  "errorMessage": "Replay divergence: step event step_created for step_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to \"refund\", but the current step consumer is \"charge\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                }
+              }
+            ]
           }
         ]
       }

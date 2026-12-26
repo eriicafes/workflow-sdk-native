@@ -116,7 +116,7 @@
                   "data": [
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M0000000000000081",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000082",
                       "eventType": "run_created",
                       "data": {
                         "workflowName": "order",
@@ -127,14 +127,14 @@
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M0000000000000082",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000083",
                       "eventType": "run_started",
                       "createdAt": 1742984105126,
                       "specVersion": 9
                     },
                     {
                       "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
-                      "eventId": "evnt_01JQ8Z5K3M0000000000000083",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000081",
                       "eventType": "attr_set",
                       "data": {
                         "changes": [
@@ -408,7 +408,31 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "errorCode": "REPLAY_DIVERGENCE",
+                  "divergenceEventId": "evnt_01JQ8Z5K3M0000000000000081",
+                  "divergenceEventIds": [
+                    "evnt_01JQ8Z5K3M0000000000000081"
+                  ],
+                  "divergenceCount": 1,
+                  "maxRecoveryReplays": 3,
+                  "deliveryAttempt": 1,
+                  "eventLogLength": 3,
+                  "eventLogLastEventId": "evnt_01JQ8Z5K3M0000000000000081",
+                  "isRecoveryReplay": false,
+                  "hasHookInput": false,
+                  "hasWaitContinuation": false,
+                  "errorMessage": "Replay divergence: Unexpected attribute event for attr_01JQ8Z5K3M6G4WXDR51YHYTE1C\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                }
+              }
+            ]
           }
         ]
       }

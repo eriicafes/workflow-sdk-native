@@ -2272,8 +2272,14 @@ impl OrchestratorDelivery {
                 self.message.wait_continuation.is_some().into(),
             ),
         ]);
+        let cause = ErrorRecord::runtime(
+            "ReplayDivergenceError",
+            &divergence.message,
+            "replay-divergence",
+        );
         if count <= max {
-            fields.push(("errorMessage", divergence.message.clone().into()));
+            // The message as the error carries it, with its docs link.
+            fields.push(("errorMessage", cause.message.clone().into()));
             let record = self.run_log(
                 LogLevel::Warn,
                 "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
@@ -2283,11 +2289,6 @@ impl OrchestratorDelivery {
             self.divergence_report = Some((report, false));
             return self.read_run();
         }
-        let cause = ErrorRecord::runtime(
-            "ReplayDivergenceError",
-            &divergence.message,
-            "replay-divergence",
-        );
         let ids: Vec<&str> = ids.iter().map(|id| id.0.as_str()).collect();
         let message = format!(
             "Workflow replay diverged {count} times after {max} recovery replays; latest divergent event was {}; divergent event ids: {}. Last divergence: {}",

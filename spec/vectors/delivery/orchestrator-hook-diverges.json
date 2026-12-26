@@ -388,7 +388,31 @@
             "type": "done",
             "outcome": {
               "type": "ack"
-            }
+            },
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Workflow replay diverged; replaying again from a fresh load before declaring the event log corrupted",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "errorCode": "REPLAY_DIVERGENCE",
+                  "divergenceEventId": "evnt_01JQ8Z5K3M0000000000000041",
+                  "divergenceEventIds": [
+                    "evnt_01JQ8Z5K3M0000000000000041"
+                  ],
+                  "divergenceCount": 1,
+                  "maxRecoveryReplays": 3,
+                  "deliveryAttempt": 1,
+                  "eventLogLength": 3,
+                  "eventLogLastEventId": "evnt_01JQ8Z5K3M0000000000000041",
+                  "isRecoveryReplay": false,
+                  "hasHookInput": false,
+                  "hasWaitContinuation": false,
+                  "errorMessage": "Replay divergence: hook event hook_created for hook_01JQ8Z5K3M6G4WXDR51YHYTE1C belongs to token \"order-1\", but the current hook consumer expects \"order-2\"\n╰▶ docs: https://workflow-sdk.dev/err/replay-divergence"
+                }
+              }
+            ]
           }
         ]
       }
