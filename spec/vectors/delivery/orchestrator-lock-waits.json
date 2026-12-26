@@ -233,7 +233,7 @@
                 },
                 "opts": {
                   "idempotencyKey": "wait:lock_01JQ8Z5K3M6G4WXDR51YHYTE1C:1742984225136:1742984225136",
-                  "delaySeconds": 110.06,
+                  "delaySeconds": 111,
                   "specVersion": 9
                 }
               }

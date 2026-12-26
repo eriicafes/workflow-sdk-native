@@ -6797,17 +6797,6 @@
           "minimum": 0,
           "description": "How many inline step outcomes an orchestrator hands its workflow\nbefore they are written, as the Workflow SDK's\n`WORKFLOW_RUN_AHEAD_DEPTH` sets it: 10 when unset, at most 16, and\n`0` turns running ahead off."
         },
-        "openWaitClockSkew": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Millis"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The clock skew an orchestrator allows an open wait, as the Workflow\nSDK's `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS` sets it: 30 seconds when\nunset. A wait due within it, at least a second, past the earlier of\nnow and the inline window's end keeps a delivery from running ahead."
-        },
         "allowSpeculativeDecisions": {
           "type": [
             "boolean",

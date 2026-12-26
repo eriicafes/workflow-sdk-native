@@ -21,6 +21,7 @@ const { reportedDivergenceEventIds } = await import(`${SDK}/@workflow/core/dist/
 const { isTurboFirstDeliveryAgeAdmitted } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 const constants = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
 const { formatErrorCauseChain } = await import(`${SDK}/@workflow/core/dist/types.js`);
+const waitTimer = await import(`${SDK}/@workflow/core/dist/runtime/spec9/wait-timer.js`);
 
 mkdirSync(OUT, { recursive: true });
 for (const f of readdirSync(OUT)) if (f.startsWith('orchestrator-')) unlinkSync(`${OUT}/${f}`);
@@ -877,8 +878,18 @@ const sleep = (until) => ({ type: 'sleep', until });
 const waitScheduled = (correlationId) => ({ type: 'waitScheduled', correlationId });
 const timer = (id, resumeAt, { hopAt = resumeAt, attempt = 0, key, notBefore = hopAt, now = NOW } = {}) => queueCall(
   { runId: RUN_ID, runSpecVersion: 9, waitContinuation: { correlationId: id, attempt, ...(hopAt < resumeAt ? { resumeAtMs: resumeAt, hopAtMs: hopAt } : {}) } },
-  { idempotencyKey: key ?? `wait:${id}:${resumeAt}:${hopAt}${attempt > 0 ? `:a${attempt}` : ''}`, ...delayUntil(notBefore, now), specVersion: 9 },
+  { idempotencyKey: key ?? `wait:${id}:${resumeAt}:${hopAt}${attempt > 0 ? `:a${attempt}` : ''}`, ...timerDelay(id, resumeAt, hopAt, notBefore, now), specVersion: 9 },
 );
+// A wait timer's delay in whole seconds, as the SDK's `waitTimerMessage`
+// rounds it: an intermediate hop's up to at least a second, and the last
+// hop's as `waitTimerDelaySeconds` gives it (a rate limit call's one window
+// early); none for a timer already due.
+function timerDelay(id, resumeAt, hopAt, notBefore, now) {
+  if (notBefore <= now) return {};
+  if (hopAt < resumeAt) return { delaySeconds: Math.max(1, Math.ceil((hopAt - now) / 1000)) };
+  const kind = id.startsWith('rate_') ? 'rate' : id.startsWith('lock_') ? 'lock' : 'wait';
+  return { delaySeconds: waitTimer.waitTimerDelaySeconds({ kind, remainingMs: resumeAt - now, windowMs: resumeAt - notBefore }) };
+}
 const queued = (v, ids) => { for (const id of ids) v.answer(id, ok({ queued: {} })); };
 const WAIT_SOURCE = '@workflow/core 5.13.0 workflow/sleep.js, runtime/spec9/delivery.js and runtime/spec9/wait-timer.js';
 // `recovered` is the events of the divergences the delivery recovered from,
@@ -1967,24 +1978,6 @@ async function failWith(v, error, eventCount, seqInBand, errorCode = 'USER_ERROR
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.done({ type: 'ack' });
 }
-// The in-band writer sends a write that failed with a retryable World error
-// again with the same count, after a backoff doubling up to its cap, until
-// the next attempt would go out past the window after its first failure; each
-// attempt fails with `error`, logged as the writer logs it.
-function resendUntilWindowEnds(v, write, error) {
-  const first = v.now;
-  for (let attempt = 1; ; attempt++) {
-    const delayMs = Math.min(constants.IN_BAND_WRITE_RESEND_BASE_DELAY_MS * 2 ** (attempt - 1), constants.IN_BAND_WRITE_RESEND_MAX_DELAY_MS);
-    if (v.now + delayMs > first + constants.IN_BAND_WRITE_RESEND_WINDOW_MS) return;
-    v.log({ level: 'warn', message: 'In-band write failed; sending it again', attributes: { workflowRunId: RUN_ID, attempt, delayMs, errorMessage: error.err.message } });
-    const timer = { id: ++v.id, at: v.now + delayMs };
-    v.turn.actions.push({ type: 'timer', ...timer });
-    v.now = timer.at;
-    v.feed({ type: 'fired', id: timer.id });
-    const [again] = v.calls(write);
-    v.answer(again, error);
-  }
-}
 // The SDK's message for an event of `log` no declaration consumes: its
 // replay of a workflow that waits without declaring anything.
 async function unconsumedMessage(log) {
@@ -2105,11 +2098,9 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.replay(activation());
   v.command(schedule(), scheduled(ids[0]));
   v.replayed({ type: 'suspended' });
-  const batch = call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2);
-  const [b] = v.calls(batch);
+  const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2));
   v.answer(b, worldErr('internal', 'server down'));
-  resendUntilWindowEnds(v, batch, worldErr('internal', 'server down'));
-  v.done({ type: 'retry', message: 'events.createBatch failed: server down' }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError; in-band-writer.js > InBandWriter (resend)`);
+  v.done({ type: 'retry', message: 'events.createBatch failed: server down' }).write(`${SPEC9} > replay loop (isRetryableWorldError); classify-error.js > isRetryableWorldError`);
 }
 {
   const v = new Vector('orchestrator-world-refused', 'a World refusal during the replay that no retry fixes fails the run with it', deliveryStart());
@@ -4534,38 +4525,4 @@ const setupFailed = (message) => `Fatal runtime error during workflow setup: ${m
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
   completeRun(v, 6, 6);
   v.write(`${AWAIT_SOURCE}; ${INLINE_SOURCE} (runnableInline)`);
-}
-
-// A wait due past run-ahead's wait window leaves the boundary inert: the
-// workflow runs ahead of the outcome beside it.
-{
-  const [w, s1, s2] = idsOf('wait', 'step', 'step');
-  const resumeAt = NOW + 30 * 24 * HOUR;
-  const v = new Vector('orchestrator-run-ahead-far-wait', "a wait due past run-ahead's wait window, the earlier of now and the inline window's end plus the clock skew allowed an open wait, leaves the workflow running ahead of an inline step's outcome", aheadStart());
-  const log = [runCreated(), runStarted(), waitCreated(w, resumeAt, 'msg_0')];
-  read(v, {}, log, 3);
-  v.replay(activation());
-  v.command(sleep(resumeAt), waitScheduled(w));
-  v.command(schedule(), scheduled(s1));
-  v.replayed({ type: 'suspended' });
-  declareInline(v, [[s1, true]], 3, 3);
-  v.steps(runStep(s1, 1, NOW), resumeAt);
-  stepOutcome(v, { type: 'completed', output: val('[1]') });
-  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s1, output: val('[1]') }));
-  v.command(schedule(), scheduled(s2));
-  v.replayed({ type: 'suspended' });
-  const done1 = newEvent('step_completed', { ...completedData('[1]'), ...latency({ events: log, waits: true }) }, s1);
-  const ahead1 = { eventType: 'step_completed', correlationId: s1, createdAt: NOW, occurredAt: NOW };
-  const telemetry2 = latency({ events: [...log, createdEvents[s1], ahead1], retained: true, waits: true });
-  const start2 = newEvent('step_started', inlineStartedData(), s2);
-  startAhead(v, runStep(s2, 1, NOW));
-  const [b] = v.calls(call.batch([done1, start2], 4, 4));
-  stepOutcome(v, { type: 'completed', output: val('[2]') });
-  v.answer(b, batchResult([event('step_completed', done1.data, NOW, s1), inlineStarted(s2)]));
-  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s2, output: val('[2]') }));
-  v.replayed({ type: 'suspended' });
-  const done2 = newEvent('step_completed', { ...completedData('[2]'), ...telemetry2 }, s2);
-  const [c] = v.calls(call.batch([done2], 6, 6));
-  v.answer(c, batchResult([event('step_completed', done2.data, NOW, s2)]));
-  v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; runtime/out-of-band-observation.js (waitDue); runtime/constants.js > getRunAheadWaitWindowEndMs`);
 }

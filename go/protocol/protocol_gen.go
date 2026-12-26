@@ -2532,11 +2532,6 @@ type Limits struct {
 	// `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` sets it: 2 seconds
 	// when unset.
 	NearElapsedWaitThreshold *Millis `cbor:"nearElapsedWaitThreshold,omitempty"`
-	// The clock skew an orchestrator allows an open wait, as the Workflow
-	// SDK's `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS` sets it: 30 seconds when
-	// unset. A wait due within it, at least a second, past the earlier of
-	// now and the inline window's end keeps a delivery from running ahead.
-	OpenWaitClockSkew *Millis `cbor:"openWaitClockSkew,omitempty"`
 	// How often it polls while the World's live push covers the run, as
 	// `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` sets it: 10 seconds
 	// when unset, and never less than `orchestrator_poll_interval`.
@@ -17895,9 +17890,6 @@ func (v *Limits) fieldCount() int {
 	if v.RunAheadDepth != nil {
 		n++
 	}
-	if v.OpenWaitClockSkew != nil {
-		n++
-	}
 	if v.AllowSpeculativeDecisions != nil {
 		n++
 	}
@@ -17985,10 +17977,6 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.RunAheadDepth != nil {
 		e.text("runAheadDepth")
 		e.uint(uint64((*v.RunAheadDepth)))
-	}
-	if v.OpenWaitClockSkew != nil {
-		e.text("openWaitClockSkew")
-		e.int(int64((*v.OpenWaitClockSkew)))
 	}
 	if v.AllowSpeculativeDecisions != nil {
 		e.text("allowSpeculativeDecisions")
@@ -18160,14 +18148,6 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(uint32)
 				(*p0) = uint32(d.uint32())
 				v.RunAheadDepth = p0
-			}
-		case "openWaitClockSkew":
-			if d.null() {
-				v.OpenWaitClockSkew = nil
-			} else {
-				p0 := new(Millis)
-				(*p0) = Millis(d.millis())
-				v.OpenWaitClockSkew = p0
 			}
 		case "allowSpeculativeDecisions":
 			if d.null() {

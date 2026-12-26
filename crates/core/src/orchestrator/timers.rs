@@ -700,7 +700,13 @@ impl OrchestratorDelivery {
             QueueOptions {
                 deployment_id,
                 idempotency_key: key,
-                delay_seconds: delay_seconds(now, not_before),
+                // In whole seconds, as the SDK's `waitTimerMessage` rounds a
+                // wait timer's delay: up, an intermediate hop's to at least
+                // a second.
+                delay_seconds: delay_seconds(now, not_before).map(|seconds| {
+                    let whole = seconds.ceil();
+                    if intermediate { whole.max(1.0) } else { whole }
+                }),
                 spec_version: Some(crate::protocol::SPEC_VERSION),
                 ..Default::default()
             },

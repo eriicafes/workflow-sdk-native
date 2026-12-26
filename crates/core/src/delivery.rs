@@ -29,8 +29,8 @@ use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::{
-    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogLevel,
-    LogRecord, ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
+    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogRecord,
+    ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -80,23 +80,6 @@ pub(crate) struct Delivery {
     running: Vec<StepInvocation>,
     /// What the delivery asks of the host since the session last took it.
     asked: Vec<Asked>,
-    /// The orchestrator's in-band write that failed without an answer, sent
-    /// again once its timer fires.
-    resend: Option<Resend>,
-}
-
-/// An in-band write the orchestrator sends again after it failed with a
-/// retryable World error of unknown outcome, as the SDK's `InBandWriter`
-/// does under its resend policy.
-struct Resend {
-    /// The write.
-    call: WorldCall,
-    /// The attempts that failed.
-    attempts: u32,
-    /// When its first attempt failed.
-    first_failure: Timestamp,
-    /// The timer it waits on before its next attempt, while it waits.
-    timer: Option<ActionId>,
 }
 
 /// Something new the delivery asks of the host.
@@ -237,7 +220,6 @@ impl Delivery {
             effects: Vec::new(),
             running: Vec::new(),
             asked: Vec::new(),
-            resend: None,
         };
         delivery.enter(action);
         delivery
@@ -380,17 +362,6 @@ impl Delivery {
             )));
         };
         let result = answered(&slot.1, result);
-        if let Some(action) = self.resend_after(id, &result) {
-            self.asked.push(action);
-            return Ok(());
-        }
-        let Some(slot) = self
-            .effects
-            .iter_mut()
-            .find(|(effect, _, result)| *effect == id && result.is_none())
-        else {
-            unreachable!("the answered call is outstanding");
-        };
         if let Ok(result) = &result {
             self.run_ended.extend(run_ends(
                 &slot.1,
@@ -416,112 +387,6 @@ impl Delivery {
         };
         self.enter(action);
         Ok(())
-    }
-
-    /// Reports whether `id` is the timer of an in-band write the
-    /// orchestrator sends again.
-    pub(crate) fn owns_resend(&self, id: ActionId) -> bool {
-        self.resend
-            .as_ref()
-            .is_some_and(|resend| resend.timer == Some(id))
-    }
-
-    /// Sends the in-band write whose resend timer fired again.
-    pub(crate) fn resend_fired(&mut self, now: Timestamp) {
-        self.now = self.now.max(now);
-        let id = self.new_id();
-        let resend = self.resend.as_mut().expect("a resend timer has its write");
-        let timer = resend.timer.take();
-        let call = resend.call.clone();
-        let slot = self
-            .effects
-            .iter_mut()
-            .find(|(effect, _, _)| Some(*effect) == timer)
-            .expect("the write sent again is one of the effects");
-        slot.0 = id;
-        self.asked.push(Asked::Call(id, call));
-    }
-
-    /// Decides whether the orchestrator's in-band write `id`, answered with
-    /// `result`, goes out again, as the SDK's `InBandWriter` sends a write
-    /// that failed with a retryable World error of unknown outcome again
-    /// with the same count, after a backoff doubling from 250 ms up to 4
-    /// seconds (or the World's `retryAfter`, when longer), until a minute
-    /// past its first failure. Returns the timer it waits on, and logs as
-    /// the SDK does.
-    fn resend_after(
-        &mut self,
-        id: ActionId,
-        result: &Result<WorldResult, WorldError>,
-    ) -> Option<Asked> {
-        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
-            return None;
-        };
-        let call = &self.effects.iter().find(|(effect, ..)| *effect == id)?.1;
-        let in_band = match call {
-            WorldCall::EventsCreate(input) => input.options.in_band,
-            WorldCall::EventsCreateBatch(input) => input.in_band,
-            _ => false,
-        };
-        if !in_band {
-            return None;
-        }
-        let error = match result {
-            Ok(_) => {
-                if let Some(resend) = self.resend.take() {
-                    orchestrator.runtime_log(
-                        LogLevel::Info,
-                        "In-band write committed after sending it again",
-                        vec![
-                            ("attempts", (resend.attempts + 1).into()),
-                            ("failingMs", (self.now.0 - resend.first_failure.0).into()),
-                        ],
-                    );
-                }
-                return None;
-            }
-            Err(error) if unknown_outcome(error) => error,
-            Err(_) => {
-                self.resend = None;
-                return None;
-            }
-        };
-        let (attempts, first_failure) = self.resend.as_ref().map_or((1, self.now), |resend| {
-            (resend.attempts + 1, resend.first_failure)
-        });
-        let backoff = (RESEND_BASE_DELAY_MS << (attempts - 1).min(16)).min(RESEND_MAX_DELAY_MS);
-        let delay = error
-            .retry_after
-            .map_or(backoff, |after| backoff.max(after.0 as i64));
-        if self.now.0 + delay > first_failure.0 + RESEND_WINDOW_MS {
-            self.resend = None;
-            return None;
-        }
-        let mut attributes = vec![("attempt", attempts.into()), ("delayMs", delay.into())];
-        if let Some(name) = &error.name {
-            attributes.push(("errorName", name.clone().into()));
-        }
-        attributes.push(("errorMessage", error.message.clone().into()));
-        orchestrator.runtime_log(
-            LogLevel::Warn,
-            "In-band write failed; sending it again",
-            attributes,
-        );
-        let timer = ActionId(self.next_id);
-        self.next_id += 1;
-        let slot = self
-            .effects
-            .iter_mut()
-            .find(|(effect, ..)| *effect == id)
-            .expect("the write is one of the effects");
-        slot.0 = timer;
-        self.resend = Some(Resend {
-            call: slot.1.clone(),
-            attempts,
-            first_failure,
-            timer: Some(timer),
-        });
-        Some(Asked::Timer(timer, Timestamp(self.now.0 + delay)))
     }
 
     /// Answers a replay with where the workflow stopped.
@@ -763,41 +628,6 @@ impl Delivery {
         }
         self.action = action;
     }
-}
-
-/// The backoff before an in-band write's first resend, as the SDK's
-/// `IN_BAND_WRITE_RESEND_BASE_DELAY_MS`.
-const RESEND_BASE_DELAY_MS: i64 = 250;
-/// The longest backoff between resends, as the SDK's
-/// `IN_BAND_WRITE_RESEND_MAX_DELAY_MS`.
-const RESEND_MAX_DELAY_MS: i64 = 4_000;
-/// How long after its first failure an in-band write may be sent again, as
-/// the SDK's `IN_BAND_WRITE_RESEND_WINDOW_MS`.
-const RESEND_WINDOW_MS: i64 = 60_000;
-
-/// Whether a write's World error leaves its outcome unknown, so the write
-/// may have committed: a server failure or a call that timed out, as the
-/// SDK's `isRetryableWorldError`, and not one of the refusals the SDK takes
-/// as a definite answer (`isDefiniteRefusal`), a throttle among them.
-fn unknown_outcome(error: &WorldError) -> bool {
-    use crate::protocol::world::WorldErrorCode;
-    const REFUSALS: [&str; 7] = [
-        "EntityConflictError",
-        "RunExpiredError",
-        "HookNotFoundError",
-        "TooEarlyError",
-        "ThrottleError",
-        "WorkflowRunNotFoundError",
-        "AttributeValidationError",
-    ];
-    matches!(
-        error.code,
-        WorldErrorCode::Internal | WorldErrorCode::DeadlineExceeded
-    ) && error.sentinel.is_empty()
-        && error
-            .name
-            .as_deref()
-            .is_none_or(|name| !REFUSALS.contains(&name))
 }
 
 /// The event a write's answer appended. Every answer the machines read holds

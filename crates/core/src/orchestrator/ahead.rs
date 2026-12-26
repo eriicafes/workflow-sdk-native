@@ -19,7 +19,7 @@
 //! nothing it does becomes visible before the outcome commits:
 //!
 //! - The boundary is inert: every step the log leaves open runs in this
-//!   delivery, and the run has no open hook, wait due soon, rate limit call or lock
+//!   delivery, and the run has no open hook, wait, rate limit call or lock
 //!   call. No other writer can then add an event the workflow would take as
 //!   a job, so a replay of the log in slot order takes the same jobs in the
 //!   same order, whatever another writer commits before the batch.
@@ -59,12 +59,6 @@ const WORKFLOW_VM: &str = "workflowVm";
 /// decisions, as the SDK's `SPECULATIVE_DECISIONS_CONTEXT_KEY`.
 pub(crate) const SPECULATIVE_DECISIONS: &str = "allowSpeculativeDecisions";
 
-/// The clock skew allowed an open wait when the limits leave it unset, as
-/// the SDK's `OPEN_WAIT_CLOCK_SKEW_MS`.
-const OPEN_WAIT_CLOCK_SKEW_MS: i64 = 30_000;
-/// The least allowance run-ahead's wait check uses, as the SDK's
-/// `MIN_RUN_AHEAD_WAIT_ALLOWANCE_MS`.
-const MIN_RUN_AHEAD_WAIT_ALLOWANCE_MS: i64 = 1_000;
 /// How many outcomes a delivery runs ahead of when the limits leave it
 /// unset, as the SDK's `RUN_AHEAD_DEPTH`.
 const RUN_AHEAD_DEPTH: u32 = 10;
@@ -131,7 +125,7 @@ impl OrchestratorDelivery {
         let fits = self
             .event_limit()
             .is_none_or(|limit| self.workflow_events() + self.outcomes.len() < limit as usize);
-        completed && fits && self.inert(now)
+        completed && fits && self.inert()
     }
 
     /// What an inline attempt's outcome makes of its step, as its write
@@ -309,24 +303,12 @@ impl OrchestratorDelivery {
 
     /// Reports whether no other writer can add an event the workflow takes
     /// as a job: every step the log leaves open runs in this delivery, and
-    /// the run has no open hook, wait due soon, rate limit call or lock call. With
+    /// the run has no open hook, wait, rate limit call or lock call. With
     /// speculative decisions, open steps, hooks and waits don't count: a
     /// replay consumes another writer's event where this delivery did, by
     /// the marks of its writes.
-    fn inert(&self, now: Timestamp) -> bool {
+    fn inert(&self) -> bool {
         let speculative = self.speculative_decisions();
-        // A wait counts only when it is due within the window: the earlier
-        // of now and the inline window's end, plus the clock skew allowed
-        // an open wait, as the SDK's `getRunAheadWaitWindowEndMs`. One due
-        // later is completed by this orchestrator at the top of a later
-        // pass, or by its timer's delivery, which the fence orders.
-        let skew = self
-            .start
-            .limits
-            .open_wait_clock_skew
-            .map_or(OPEN_WAIT_CLOCK_SKEW_MS, |skew| skew.0 as i64);
-        let window_end =
-            now.0.min(self.inline_deadline()) + skew.max(MIN_RUN_AHEAD_WAIT_ALLOWANCE_MS);
         let own: HashSet<&str> = self
             .running
             .iter()
@@ -347,10 +329,7 @@ impl OrchestratorDelivery {
         for event in &self.log.events {
             let id = event.correlation_id.clone();
             match &event.kind {
-                EventKind::HookCreated(_) if !speculative => {
-                    open.insert(id);
-                }
-                EventKind::WaitCreated(data) if !speculative && data.resume_at.0 <= window_end => {
+                EventKind::HookCreated(_) | EventKind::WaitCreated(_) if !speculative => {
                     open.insert(id);
                 }
                 EventKind::RateCreated(_) | EventKind::LockCreated(_) => {

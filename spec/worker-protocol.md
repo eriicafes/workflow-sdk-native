@@ -548,20 +548,7 @@ SDK's replay does:
 - Another orchestrator wrote first (`in_band_superseded`): `Redeliver{after:
   1000}`, without retrying the write.
 - A transient failure (`throttled`, or the codes `resource_exhausted`,
-  `internal`, `deadline_exceeded` and `cancelled`): `Retry`. A write that
-  failed without an answer (code `internal` or `deadline_exceeded`, with no
-  sentinel and none of the SDK's refusal classes as its `name`) may have
-  committed, and goes out again first with the same fence, as the SDK's
-  in-band writer resends it: after a timer whose delay doubles from 250 ms
-  up to 4 seconds, or the World's `retryAfter` when longer, while the next
-  attempt goes out within a minute of its first failure, each logged as
-  the SDK's warning `In-band write failed; sending it again` (with
-  `attempt`, `delayMs`, `errorName` when the error names a class, and
-  `errorMessage`; the SDK's `status` isn't in `WorldError`), and a later
-  success as its info `In-band write committed after sending it again`. A
-  resend whose first attempt did commit is refused as superseded. The core
-  knows no invocation deadline, so it doesn't stop resending at the SDK's
-  `getRuntimeDeadline` less the inline margin.
+  `internal`, `deadline_exceeded` and `cancelled`): `Retry`.
 - A refusal that may mean the run ended under the delivery
   (`entity_conflict` or `run_expired`): the orchestrator reads the run again
   (`runs.get`). A run that ended, or a read the World refuses with
@@ -842,12 +829,9 @@ and the event ceiling allow the pass, the inline window has not ended (past
 it the next pass hands off, so the outcomes are written first), and the
 boundary is inert: every step
 the log leaves open runs in this delivery, and the run has no open hook
-(its start hook included, until disposed), rate limit call or lock call,
-and no open wait due by the end of run-ahead's wait window: the earlier of
-now and the inline window's end, plus `Limits.openWaitClockSkew`
-(`WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS`, 30 seconds by default, at least 1
-second), as the SDK's `getRunAheadWaitWindowEndMs`; a wait due later can't
-fire before the write. No other writer can then commit an event that gives the workflow a
+(its start hook included, until disposed), wait, rate limit call or lock
+call, every open wait counted (the SDK counts only a wait due by its
+run-ahead wait window's end, `getRunAheadWaitWindowEndMs`). No other writer can then commit an event that gives the workflow a
 job, so an event that lands before the batch, such as an attribute write or
 the run's cancellation, changes nothing the workflow took, and a replay of
 the log in slot order takes the same jobs in the same order. Elsewhere the

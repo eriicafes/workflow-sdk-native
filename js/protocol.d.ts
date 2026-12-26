@@ -3386,13 +3386,6 @@ export type Limits = {
    */
   runAheadDepth?: number | null;
   /**
-   * The clock skew an orchestrator allows an open wait, as the Workflow
-   * SDK's `WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS` sets it: 30 seconds when
-   * unset. A wait due within it, at least a second, past the earlier of
-   * now and the inline window's end keeps a delivery from running ahead.
-   */
-  openWaitClockSkew?: Millis | null;
-  /**
    * Whether runs may make speculative decisions, as the Workflow SDK's
    * `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS` sets it on the process that
    * runs them: `false` forbids them for every run, and `true` allows
