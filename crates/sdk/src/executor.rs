@@ -286,7 +286,9 @@ pub(crate) struct Replay {
     held: RefCell<Vec<HeldSlot>>,
     /// The run's durable abort signals.
     pub(crate) aborts: RefCell<crate::cancel::Aborts>,
-    wakers: RefCell<HashMap<Key, Waker>>,
+    /// The wakers of the futures that wait on each key: several futures
+    /// may wait on one, such as two awaits of one hook.
+    wakers: RefCell<HashMap<Key, Vec<Waker>>>,
 }
 
 /// How a rate limit call settled: it went ahead, or its slot was past its
@@ -516,8 +518,14 @@ impl Replay {
         result
     }
 
+    /// Registers the waker of a future that waits on `key`, beside the
+    /// others that wait on it; a waker already registered is kept once.
     pub(crate) fn register(&self, key: Key, cx: &Context<'_>) {
-        self.wakers.borrow_mut().insert(key, cx.waker().clone());
+        let mut wakers = self.wakers.borrow_mut();
+        let waiting = wakers.entry(key).or_default();
+        if !waiting.iter().any(|waker| waker.will_wake(cx.waker())) {
+            waiting.push(cx.waker().clone());
+        }
     }
 
     /// Records a step's result; returns the key of what it wakes.
@@ -676,7 +684,8 @@ impl Replay {
                 Key::Lock(lock_id)
             }
         };
-        if let Some(waker) = self.wakers.borrow_mut().remove(&key) {
+        let waiting = self.wakers.borrow_mut().remove(&key);
+        for waker in waiting.into_iter().flatten() {
             waker.wake();
         }
     }
