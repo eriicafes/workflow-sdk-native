@@ -301,6 +301,7 @@ impl Default for StartOptions {
 /// How long a finished run's data is kept, as the run's `$retention`
 /// attribute records it and the Workflow SDK's `RunRetention` names it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RunRetention {
     /// The World's retention.
     #[default]
@@ -410,6 +411,7 @@ const RETENTION_ATTRIBUTE: &str = "$retention";
 /// The deployment a run starts on, as the Workflow SDK's `deploymentId`
 /// names it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DeploymentId {
     /// The deployment of the process that starts the run.
     #[default]
@@ -616,6 +618,7 @@ impl Client {
                 .metadata
                 .map(|text| wrap_compressed(&text, Compression::Zstd, encryption)),
         });
+        let hook_token = start_hook.as_ref().map(|hook| hook.token.clone());
         let mut execution_context = BTreeMap::new();
         execution_context.insert(
             "traceCarrier".to_owned(),
@@ -692,7 +695,12 @@ impl Client {
                     error.sentinel.as_str(),
                     "hook_conflict" | "start_hook_rejected"
                 );
-                let error = world_failure(error);
+                let mut error = world_failure(error);
+                if let (Some(crate::ErrorKind::HookConflict(conflict)), Some(token)) =
+                    (error.kind_mut(), &hook_token)
+                {
+                    conflict.token.clone_from(token);
+                }
                 if decided { error.into_fatal() } else { error }
             })?;
         // Stream frames written from outside the run are sealed to its

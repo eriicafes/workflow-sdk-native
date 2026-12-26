@@ -177,6 +177,7 @@ pub fn rotation(delivery: &Delivery, now: Timestamp) -> Option<&'static str> {
 
 /// Where requests to Vercel Queues go.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Route {
     /// Each region's own host, `https://<region>.vercel-queue.com/api/v3`,
     /// as a deployment reaches it with its OIDC token.
@@ -731,6 +732,7 @@ pub fn read_received(
 
 /// The answer to an acknowledgment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Ack {
     /// The message is gone.
     Done,

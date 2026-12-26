@@ -160,7 +160,10 @@ async fn runs_report_their_metadata() {
     let missing = client.get_run::<u32>("wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ");
     assert!(!missing.exists().await.unwrap());
     let error = missing.workflow_name().await.unwrap_err();
-    assert_eq!(error.name(), "WorkflowRunNotFoundError");
+    let not_found = error
+        .downcast_ref::<workflow::WorkflowRunNotFoundError>()
+        .expect("a WorkflowRunNotFoundError");
+    assert_eq!(not_found.run_id, "wrun_01JZZZZZZZZZZZZZZZZZZZZZZZ");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -323,7 +326,12 @@ async fn hooks_are_read_by_token() {
         .get_hook_by_token("lookup:missing")
         .await
         .unwrap_err();
-    assert_eq!(error.name(), "HookNotFoundError");
+    assert_eq!(
+        error
+            .downcast_ref::<workflow::HookNotFoundError>()
+            .map(|e| e.token.as_str()),
+        Some("lookup:missing")
+    );
     run.cancel().await.unwrap();
 }
 

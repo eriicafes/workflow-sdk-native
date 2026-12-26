@@ -178,7 +178,10 @@ async fn hooked_children() -> Result<String, workflow::Error> {
         Err(error) => {
             release("release:child:1".to_owned()).await?;
             first.return_value().await?;
-            Ok(error.name().to_owned())
+            let conflict = error
+                .downcast_ref::<workflow::HookConflictError>()
+                .ok_or_else(|| workflow::Error::new(format!("not a conflict: {error:?}")))?;
+            Ok(format!("{}:{}", error.name(), conflict.token))
         }
     }
 }
@@ -479,7 +482,10 @@ async fn child_starts_are_recorded_at_the_call() {
 async fn child_start_hooks_are_refused_once_taken() {
     let (_world, client) = worker();
     let run = client.start(hooked_children, ()).await.unwrap();
-    assert_eq!(run.return_value().await.unwrap(), "HookConflictError");
+    assert_eq!(
+        run.return_value().await.unwrap(),
+        "HookConflictError:child:1"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

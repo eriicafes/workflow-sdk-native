@@ -103,8 +103,19 @@
 //! A step that returns a plain value fails the run when it fails for good.
 //! Return a [`FatalError`] to fail without retrying, and a
 //! [`RetryableError`] to retry after a delay; either is found anywhere in
-//! the error's source chain.
+//! the error's source chain. Each takes any error with `new` and a message
+//! with `msg`, as [`Error::new`] takes one.
 //! A panic fails the attempt.
+//!
+//! # Errors
+//!
+//! [`Error`] is the error workflows, steps and the SDK's calls return, as
+//! the Workflow SDK records it. An error of one of the SDK's error types,
+//! such as a [`LockLostError`] or [`HookConflictError`], carries its
+//! fields: test for one with the type's `is`, as the Workflow SDK's
+//! `LockLostError.is(error)`, read it with [`Error::downcast_ref`], or
+//! match [`Error::kind`]. Any other error is known by its
+//! [`name`](Error::name).
 //!
 //! Arguments and results are serialized with serde to [`devalue`], the
 //! format the Workflow SDK stores values in, so they must be owned types
@@ -137,6 +148,14 @@
 //! [`lock`] holds one of a key's slots until the slot is released or
 //! dropped; [`with_lock`] holds one while a closure runs. The World decides both, so they need a World that keeps them, such
 //! as the Local World; it creates runs of the spec version they need.
+//!
+//! # Names
+//!
+//! Names follow the Workflow SDK's, so its docs carry over: [`get_run`],
+//! [`get_writable`], [`get_step_metadata`], [`get_workflow_metadata`] and
+//! [`get_hook_by_token`] keep their `get` prefix, and options keep the
+//! SDK's option names. Rust's own conventions shape the rest: options are
+//! builders, futures are polled in argument order, and errors are typed.
 //!
 //! # Worlds and executors
 //!
@@ -223,7 +242,12 @@ pub use client::resume_webhook;
 pub use client::{Client, Run, WorkflowRunStatus, get_run, resume_hook, set_world};
 pub use define_hook::{TypedHook, define_hook};
 pub use devalue::Frozen;
-pub use error::{Error, FatalError, RetryableError};
+pub use error::{
+    AbortError, Error, ErrorKind, FatalError, HookConflictError, HookForceClaimedError,
+    HookNotFoundError, LockConcurrencyTooHighError, LockFailedError, LockLostError,
+    LockWaitlistFullError, RateLimitMaxWaitError, RetryableError, SdkError, TimeoutError,
+    WorkflowRunCancelledError, WorkflowRunFailedError, WorkflowRunNotFoundError,
+};
 pub use health::{HealthCheckFormat, HealthCheckOptions, HealthCheckResult, health_check};
 pub use lifecycle::{
     LifecycleRegistration, RunCompletedHookParams, RunFailedHookParams, WorkflowLifecycleHooks,

@@ -402,7 +402,7 @@ async fn limited(calls: u32) -> Result<u32, workflow::Error> {
             .max_wait(Duration::from_secs(1));
         match workflow::rate_limit(options).await {
             Ok(()) => passed += 1,
-            Err(error) if error.name() == "RateLimitMaxWaitError" => break,
+            Err(error) if workflow::RateLimitMaxWaitError::is(&error) => break,
             Err(error) => return Err(error),
         }
     }

@@ -133,6 +133,7 @@ impl BulkCancelWorkflowRunResult {
 /// The outcome of cancelling one run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum CancelOutcome {
     /// This call cancelled the run.
     Cancelled,

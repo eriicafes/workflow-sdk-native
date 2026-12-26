@@ -64,6 +64,7 @@ impl fmt::Debug for EncryptionKeyEntry {
 /// When a key list entry starts to apply.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum KeyFrom {
     /// An ISO 8601 time with `Z` or a UTC offset, such as
     /// `2027-01-15T00:00:00Z`, or a bare `YYYY-MM-DD` date, read as UTC.
@@ -75,6 +76,7 @@ pub enum KeyFrom {
 /// A root key.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum RootKey {
     /// The key in base64.
     Base64(String),

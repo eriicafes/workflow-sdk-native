@@ -102,8 +102,8 @@ writes its `hook_received` once, named by a resume ID and the payload's
 digest on a World that deduplicates resumes, and wakes the run after the
 write. A token another run takes over while the resume is in flight is
 followed to its new owner. Workflow code can't resume hooks: call it in a
-step. `.namespace("eve")` starts a run on the queues of another
-deployment's namespace, `__eve_wkf_workflow_*`, which the run records for
+step. `StartOptions::new().namespace("eve")` starts a run on the queues of
+another deployment's namespace, `__eve_wkf_workflow_*`, which the run records for
 its later messages.
 
 Steps write a run's streams with `workflow::stream::writer(name)`, the
@@ -261,6 +261,34 @@ body. Workflows and steps are found at link time, and named
 `workflow::rate_limit`, `workflow::lock` and `workflow::with_lock` are the
 SDK's `experimental_rateLimit()` and `experimental_lock()`; a lock slot is
 released when dropped. See [`examples/`](examples/).
+
+## Errors
+
+`workflow::Error` is the error workflows, steps and the SDK's calls
+return, recorded as the Workflow SDK records errors. `FatalError::new(error)`
+fails a step without a retry and `RetryableError::new(error, delay)`
+retries it after a delay; both also take a message with `msg`, as
+`Error::new` does. An error of one of the SDK's error types carries its
+fields: `HookConflictError` (`token`, `conflicting_run_id`),
+`HookForceClaimedError`, `HookNotFoundError`, `RateLimitMaxWaitError`
+(`key`, `would_acquire_at`), `LockLostError` (`key`, `fencing_token`,
+`lease_expires_at`), the other lock errors, `WorkflowRunFailedError`,
+`WorkflowRunCancelledError` and `WorkflowRunNotFoundError` (`run_id`),
+`TimeoutError` and `AbortError`. `T::is(&error)` tests for one, as the
+SDK's `LockLostError.is(error)`, `error.downcast_ref::<T>()` reads it, and
+`error.kind()` matches on all of them; other errors are known by their
+`name()`.
+
+```rust
+match workflow::rate_limit(options).await {
+    Ok(()) => call_api().await,
+    Err(error) => match error.kind() {
+        workflow::ErrorKind::RateLimitMaxWait(wait) => defer_until(wait.would_acquire_at).await,
+        workflow::ErrorKind::LockLost(lost) => Err(workflow::FatalError::msg(format!("lost {}", lost.key)).into()),
+        _ => Err(error),
+    },
+}
+```
 
 ## JavaScript values
 

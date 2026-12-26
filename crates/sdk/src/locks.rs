@@ -245,8 +245,20 @@ pub async fn lock(key: impl Into<String>, options: LockOptions) -> Result<LockSl
 }
 
 /// Holds a slot on `key` while `f` runs, in workflow code, then releases
-/// it and returns what `f` returned. As [`lock`], it returns the lock
-/// call's error.
+/// it and returns what `f` returned, as `std::thread::scope` returns its
+/// closure's value. The outer `Result` is the lock call's, as [`lock`]
+/// returns it, so a closure that returns a `Result` itself takes a second
+/// `?`:
+///
+/// ```ignore
+/// let synced = workflow::with_lock(key, LockOptions::new(), async |slot| {
+///     sync(account, slot.fencing_token()).await
+/// })
+/// .await??;
+/// ```
+///
+/// `async |slot|` closures need Rust 1.85, within the crate's minimum Rust
+/// version, 1.88.
 ///
 /// # Panics
 ///

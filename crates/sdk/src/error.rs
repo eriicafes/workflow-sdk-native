@@ -6,6 +6,15 @@ use std::time::{Duration, SystemTime};
 use workflow_sdk_rs_core::error::{Cause, ErrorRecord, FieldValue};
 use workflow_sdk_rs_core::protocol::time::Timestamp;
 
+pub use kinds::{
+    AbortError, ErrorKind, HookConflictError, HookForceClaimedError, HookNotFoundError,
+    LockConcurrencyTooHighError, LockFailedError, LockLostError, LockWaitlistFullError,
+    RateLimitMaxWaitError, SdkError, TimeoutError, WorkflowRunCancelledError,
+    WorkflowRunFailedError, WorkflowRunNotFoundError,
+};
+
+mod kinds;
+
 use crate::devalue::{self, Node};
 
 /// An error a workflow or step recorded, or one that ends one.
@@ -13,6 +22,26 @@ use crate::devalue::{self, Node};
 /// [`FatalError`] marks an error that must not be retried, and
 /// [`RetryableError`] one to retry after a delay; either is found anywhere in
 /// an error's `source()` chain, so it survives wrapping in `anyhow` or an enum.
+///
+/// An error of one of the Workflow SDK's error types, such as a
+/// [`LockLostError`], carries the type's fields, whether the SDK made it or
+/// read it from a run. [`downcast_ref`](Self::downcast_ref) and the type's
+/// `is`, as the Workflow SDK's `LockLostError.is(error)`, test for one
+/// type, and [`kind`](Self::kind) matches on all of them:
+///
+/// ```ignore
+/// match workflow::lock("account:1", options).await {
+///     Ok(slot) => sync(slot).await,
+///     Err(error) if workflow::LockLostError::is(&error) => retry_later().await,
+///     Err(error) => Err(error),
+/// }
+/// if let Some(lost) = error.downcast_ref::<workflow::LockLostError>() {
+///     println!("lost {} at {:?}", lost.key, lost.lease_expires_at);
+/// }
+/// ```
+///
+/// Other errors, such as a step's own or one another language recorded,
+/// are known by their [`name`](Self::name).
 #[derive(Clone)]
 pub struct Error {
     name: String,
@@ -21,6 +50,8 @@ pub struct Error {
     cause: Option<Box<Error>>,
     fatal: bool,
     retry_after: Option<Duration>,
+    /// The error's type and fields, for an error of one of the SDK's types.
+    kind: Option<Box<ErrorKind>>,
     /// The error as it was recorded, written back unchanged.
     recorded: Option<String>,
 }
@@ -33,13 +64,20 @@ pub struct Error {
 pub struct FatalError(Error);
 
 impl FatalError {
-    /// Returns a fatal error of `error`.
+    /// Returns a fatal error of `error`, any error type: an [`Error`], a
+    /// step's own error, or a message as a `String` or `&str`.
     pub fn new(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         let source: Box<dyn std::error::Error + Send + Sync> = error.into();
         FatalError(Error {
             fatal: true,
             ..Error::from_dyn(source.as_ref())
         })
+    }
+
+    /// Returns a fatal error with a message, as [`Error::new`] returns an
+    /// error with one.
+    pub fn msg(message: impl Into<String>) -> Self {
+        FatalError(Error::new(message).into_fatal())
     }
 }
 
@@ -62,6 +100,15 @@ impl RetryableError {
             ..Error::from_dyn(source.as_ref())
         })
     }
+
+    /// Returns an error with a message that retries its step after
+    /// `retry_after`, as [`Error::new`] returns an error with one.
+    pub fn msg(message: impl Into<String>, retry_after: Duration) -> Self {
+        RetryableError(Error {
+            retry_after: Some(retry_after),
+            ..Error::new(message)
+        })
+    }
 }
 
 impl Error {
@@ -71,16 +118,55 @@ impl Error {
     }
 
     /// Returns an error with a name, recorded as an `Error` with that name.
+    /// The name of one of the SDK's error types makes an error of that
+    /// type, whose fields are empty.
     pub fn named(name: impl Into<String>, message: impl Into<String>) -> Self {
+        let name = name.into();
+        let kind = ErrorKind::read(&name, &[]).map(Box::new);
         Error {
-            name: name.into(),
+            name,
             message: message.into(),
             stack: None,
             cause: None,
             fatal: false,
             retry_after: None,
+            kind,
             recorded: None,
         }
+    }
+
+    /// Returns an error of one of the SDK's error types, with its fields.
+    pub(crate) fn of_kind(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Error {
+            kind: Some(Box::new(kind)),
+            ..Error::named(String::new(), message)
+        }
+        .renamed()
+    }
+
+    /// Names the error after its kind.
+    fn renamed(mut self) -> Self {
+        if let Some(kind) = &self.kind {
+            self.name = kind.name().to_owned();
+        }
+        self
+    }
+
+    /// What the error is: one of the Workflow SDK's error types, with its
+    /// fields, or [`ErrorKind::Other`].
+    pub fn kind(&self) -> &ErrorKind {
+        self.kind.as_deref().unwrap_or(&ErrorKind::Other)
+    }
+
+    /// The error as the SDK's error type `T`, such as a [`LockLostError`],
+    /// when it is one, as the Workflow SDK's `T.is(error)` tests it.
+    pub fn downcast_ref<T: SdkError>(&self) -> Option<&T> {
+        T::from_kind(self.kind())
+    }
+
+    /// The error's kind, to fill in fields its maker did not know.
+    pub(crate) fn kind_mut(&mut self) -> Option<&mut ErrorKind> {
+        self.kind.as_deref_mut()
     }
 
     /// Marks the error as one that fails its step without a retry.
@@ -171,17 +257,21 @@ impl Error {
             other => return Error::new(describe(&other)),
         };
         let mut error = Error::named(kind.clone(), "");
+        let mut fields = Vec::new();
         for (key, value) in entries {
             match (key.as_str(), value) {
-                ("name", Node::String(name)) if kind == "Error" => error.name = name,
+                ("name", Node::String(name)) if kind == "Error" || kind == "DOMException" => {
+                    error.name = name
+                }
                 ("message", Node::String(message)) => error.message = message,
                 ("stack", Node::String(stack)) => error.stack = Some(stack),
                 ("cause", cause @ Node::Typed(..)) => {
                     error.cause = Some(Box::new(Error::from_node(cause)));
                 }
-                _ => {}
+                (_, value) => fields.push((key, value)),
             }
         }
+        error.kind = ErrorKind::read(&error.name, &fields).map(Box::new);
         error.fatal = kind == "FatalError";
         error
     }
@@ -209,6 +299,11 @@ impl Error {
         } else {
             ErrorRecord::named(&self.name, &self.message)
         };
+        if let Some(kind) = &self.kind {
+            for (key, value) in kind.fields() {
+                record = record.with_field(key, value);
+            }
+        }
         if let Some(stack) = &self.stack {
             record = record.with_stack(stack);
         }
@@ -377,6 +472,58 @@ mod tests {
         assert_eq!(error.message(), "outer");
         assert_eq!(error.retry_after(), Some(Duration::from_secs(5)));
         assert_eq!(error.cause().unwrap().message(), "busy");
+    }
+
+    #[test]
+    fn errors_the_core_records_read_as_their_types() {
+        let lost = ErrorRecord::lock_lost("account:1", 7, Timestamp(1_700_000_000_000));
+        let error = Error::from_devalue(&lost.to_devalue());
+        assert!(LockLostError::is(&error));
+        let lost = error.downcast_ref::<LockLostError>().unwrap();
+        assert_eq!((lost.key.as_str(), lost.fencing_token), ("account:1", 7));
+        assert_eq!(
+            lost.lease_expires_at,
+            SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_000)
+        );
+        assert!(error.downcast_ref::<RateLimitMaxWaitError>().is_none());
+
+        let waited = ErrorRecord::rate_limit_max_wait("api", None);
+        let error = Error::from_devalue(&waited.to_devalue());
+        match error.kind() {
+            ErrorKind::RateLimitMaxWait(waited) => {
+                assert_eq!(waited.key, "api");
+                assert_eq!(waited.would_acquire_at, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(Error::new("boom").kind(), &ErrorKind::Other);
+    }
+
+    #[test]
+    fn typed_errors_record_their_fields() {
+        let error = Error::of_kind(
+            ErrorKind::HookConflict(HookConflictError {
+                token: "orders:1".into(),
+                conflicting_run_id: Some("wrun_1".into()),
+            }),
+            "taken",
+        );
+        assert_eq!(error.name(), "HookConflictError");
+        let read = Error::from_devalue(&error.to_devalue());
+        assert_eq!(read.kind(), error.kind());
+        assert_eq!(read.message(), "taken");
+        // A name alone makes an error of the type, with empty fields.
+        let named = Error::named("TimeoutError", "late");
+        assert!(TimeoutError::is(&named));
+    }
+
+    #[test]
+    fn fatal_and_retryable_errors_take_a_message() {
+        let fatal = Error::from(FatalError::msg("bad card"));
+        assert!(fatal.is_fatal());
+        assert_eq!(fatal.message(), "bad card");
+        let retry = Error::from(RetryableError::msg("busy", Duration::from_secs(1)));
+        assert_eq!(retry.retry_after(), Some(Duration::from_secs(1)));
     }
 
     #[test]

@@ -254,6 +254,7 @@ pub(crate) enum RunOutcome {
 /// Where a run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum WorkflowRunStatus {
     /// Queued, not started.
     Pending,
@@ -396,8 +397,10 @@ impl<T> Run<T> {
                     None => Error::new(format!("run {} failed", self.id)),
                 }))
             }
-            WorkflowRunStatus::Cancelled => Ok(RunOutcome::Failed(Error::named(
-                "WorkflowRunCancelledError",
+            WorkflowRunStatus::Cancelled => Ok(RunOutcome::Failed(Error::of_kind(
+                crate::ErrorKind::WorkflowRunCancelled(crate::WorkflowRunCancelledError {
+                    run_id: self.id.0.clone(),
+                }),
                 format!("run {} was cancelled", self.id),
             ))),
             WorkflowRunStatus::Pending | WorkflowRunStatus::Running => Err(Error::new(format!(
@@ -414,10 +417,7 @@ impl<T> Run<T> {
         };
         match self.world.runs().get(input).await {
             Ok(run) => Ok(run),
-            Err(error) if error.code == WorldErrorCode::NotFound => Err(Error::named(
-                "WorkflowRunNotFoundError",
-                format!("run {} not found", self.id),
-            )),
+            Err(error) if error.code == WorldErrorCode::NotFound => Err(run_not_found(&self.id.0)),
             Err(error) => Err(world_failure(error)),
         }
     }
@@ -584,9 +584,25 @@ pub(crate) fn wrap_compressed(
 pub(crate) fn world_failure(error: WorldError) -> Error {
     match (&error.name, error.sentinel.as_str()) {
         (Some(name), _) => Error::named(name.clone(), error.message),
-        (None, "hook_conflict") => Error::named("HookConflictError", error.message),
+        (None, "hook_conflict") => Error::of_kind(
+            crate::ErrorKind::HookConflict(crate::HookConflictError {
+                token: String::new(),
+                conflicting_run_id: error.conflicting_run_id.map(|run| run.0),
+            }),
+            error.message,
+        ),
         _ => Error::new(format!("{:?}: {}", error.code, error.message)),
     }
+}
+
+/// The SDK's `WorkflowRunNotFoundError` for the run `run_id`.
+pub(crate) fn run_not_found(run_id: &str) -> Error {
+    Error::of_kind(
+        crate::ErrorKind::WorkflowRunNotFound(crate::WorkflowRunNotFoundError {
+            run_id: run_id.to_owned(),
+        }),
+        format!("run {run_id} not found"),
+    )
 }
 
 /// Returns a new ULID: 48 bits of the time in milliseconds and 80 random

@@ -162,12 +162,9 @@ impl<T> Run<T> {
     /// The run's metadata, failing as `WorkflowRunNotFoundError` for a run
     /// that can't be found.
     async fn found_info(&self) -> Result<RunInfo, Error> {
-        self.info().await?.ok_or_else(|| {
-            Error::named(
-                "WorkflowRunNotFoundError",
-                format!("run {} not found", self.id),
-            )
-        })
+        self.info()
+            .await?
+            .ok_or_else(|| crate::client::run_not_found(&self.id.0))
     }
 
     fn client(&self) -> Client {
@@ -493,8 +490,10 @@ async fn get_hook_by_token_body(client: Client, token: String) -> Result<Hook, E
     };
     match client.world.hooks().get_by_token(input).await {
         Ok(hook) => Ok(hook),
-        Err(error) if error.code == WorldErrorCode::NotFound => Err(Error::named(
-            "HookNotFoundError",
+        Err(error) if error.code == WorldErrorCode::NotFound => Err(Error::of_kind(
+            crate::ErrorKind::HookNotFound(crate::HookNotFoundError {
+                token: token.clone(),
+            }),
             format!("Hook not found for token \"{token}\""),
         )
         .into_fatal()),

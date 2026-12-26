@@ -34,6 +34,7 @@ pub const WEBHOOK_PATH: &str = "/.well-known/workflow/v1/webhook/";
 /// How a webhook answers its requests, as the Workflow SDK's `respondWith`
 /// option says.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub enum RespondWith {
     /// 202 Accepted, with no body.
     #[default]

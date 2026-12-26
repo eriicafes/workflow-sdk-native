@@ -525,8 +525,11 @@ pub(crate) async fn halt() {
 }
 
 fn conflict_error(token: &str, run: &RunId) -> Error {
-    Error::named(
-        "HookConflictError",
+    Error::of_kind(
+        crate::ErrorKind::HookConflict(crate::HookConflictError {
+            token: token.to_owned(),
+            conflicting_run_id: Some(run.0.clone()),
+        }),
         format!("Hook token \"{token}\" is already in use by run {run}"),
     )
 }
