@@ -341,7 +341,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::Run(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("runs.get", &other)),
+                        _ => Err(crate::worlds::unexpected("runs.get")),
                     }
                 })
             }
@@ -358,7 +358,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::Runs(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("runs.list", &other)),
+                        _ => Err(crate::worlds::unexpected("runs.list")),
                     }
                 })
             }
@@ -375,7 +375,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::EncryptionKey(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("runs.getEncryptionKey", &other)),
+                        _ => Err(crate::worlds::unexpected("runs.getEncryptionKey")),
                     }
                 })
             }
@@ -392,7 +392,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::Attributes(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("runs.setAttributes", &other)),
+                        _ => Err(crate::worlds::unexpected("runs.setAttributes")),
                     }
                 })
             }
@@ -409,7 +409,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::DeletedData(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("runs.deleteDataMany", &other)),
+                        _ => Err(crate::worlds::unexpected("runs.deleteDataMany")),
                     }
                 })
             }
@@ -426,7 +426,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::Step(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("steps.get", &other)),
+                        _ => Err(crate::worlds::unexpected("steps.get")),
                     }
                 })
             }
@@ -443,7 +443,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::Steps(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("steps.list", &other)),
+                        _ => Err(crate::worlds::unexpected("steps.list")),
                     }
                 })
             }
@@ -473,7 +473,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::Event(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("events.create", &other)),
+                        _ => Err(crate::worlds::unexpected("events.create")),
                     }
                 })
             }
@@ -490,7 +490,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::EventBatch(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("events.createBatch", &other)),
+                        _ => Err(crate::worlds::unexpected("events.createBatch")),
                     }
                 })
             }
@@ -507,7 +507,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::Event(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("events.get", &other)),
+                        _ => Err(crate::worlds::unexpected("events.get")),
                     }
                 })
             }
@@ -524,7 +524,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::Events(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("events.list", &other)),
+                        _ => Err(crate::worlds::unexpected("events.list")),
                     }
                 })
             }
@@ -541,10 +541,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::CorrelatedEvents(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected(
-                            "events.listByCorrelationId",
-                            &other,
-                        )),
+                        _ => Err(crate::worlds::unexpected("events.listByCorrelationId")),
                     }
                 })
             }
@@ -561,7 +558,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::Hook(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("hooks.get", &other)),
+                        _ => Err(crate::worlds::unexpected("hooks.get")),
                     }
                 })
             }
@@ -592,7 +589,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::Hooks(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("hooks.list", &other)),
+                        _ => Err(crate::worlds::unexpected("hooks.list")),
                     }
                 })
             }
@@ -608,7 +605,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::Done => Ok(()),
-                        other => Err(crate::worlds::unexpected("streams.writeMulti", &other)),
+                        _ => Err(crate::worlds::unexpected("streams.writeMulti")),
                     }
                 })
             }
@@ -622,7 +619,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::Done => Ok(()),
-                        other => Err(crate::worlds::unexpected("streams.close", &other)),
+                        _ => Err(crate::worlds::unexpected("streams.close")),
                     }
                 })
             }
@@ -639,7 +636,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::StreamChunks(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("streams.getChunks", &other)),
+                        _ => Err(crate::worlds::unexpected("streams.getChunks")),
                     }
                 })
             }
@@ -656,7 +653,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::StreamInfo(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("streams.getInfo", &other)),
+                        _ => Err(crate::worlds::unexpected("streams.getInfo")),
                     }
                 })
             }
@@ -670,7 +667,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::StreamNames(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("streams.list", &other)),
+                        _ => Err(crate::worlds::unexpected("streams.list")),
                     }
                 })
             }
@@ -703,7 +700,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::WorldResult::LockTick(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("locks.tick", &other)),
+                        _ => Err(crate::worlds::unexpected("locks.tick")),
                     }
                 })
             }
@@ -722,7 +719,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsRun(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("analytics.runs.get", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.runs.get")),
                     }
                 })
             }
@@ -739,7 +736,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsRuns(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("analytics.runs.list", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.runs.list")),
                     }
                 })
             }
@@ -761,10 +758,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsAttributes(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected(
-                            "analytics.attributes.list",
-                            &other,
-                        )),
+                        _ => Err(crate::worlds::unexpected("analytics.attributes.list")),
                     }
                 })
             }
@@ -783,7 +777,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsStep(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("analytics.steps.get", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.steps.get")),
                     }
                 })
             }
@@ -800,7 +794,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsSteps(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("analytics.steps.list", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.steps.list")),
                     }
                 })
             }
@@ -819,7 +813,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsEvent(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("analytics.events.get", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.events.get")),
                     }
                 })
             }
@@ -836,7 +830,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsEventsByIds(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("analytics.events.getMany", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.events.getMany")),
                     }
                 })
             }
@@ -853,7 +847,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsEvents(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("analytics.events.list", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.events.list")),
                     }
                 })
             }
@@ -872,10 +866,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsEvents(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected(
-                            "analytics.events.listByCorrelationId",
-                            &other,
-                        )),
+                        _ => Err(crate::worlds::unexpected("analytics.events.listByCorrelationId")),
                     }
                 })
             }
@@ -894,7 +885,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsHook(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("analytics.hooks.get", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.hooks.get")),
                     }
                 })
             }
@@ -911,7 +902,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsHooks(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("analytics.hooks.list", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.hooks.list")),
                     }
                 })
             }
@@ -930,7 +921,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsWait(out) => Ok(*out),
-                        other => Err(crate::worlds::unexpected("analytics.waits.get", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.waits.get")),
                     }
                 })
             }
@@ -947,7 +938,7 @@ macro_rules! serve_namespaces {
                         .await?
                     {
                         crate::worlds::ClientResult::AnalyticsWaits(out) => Ok(out),
-                        other => Err(crate::worlds::unexpected("analytics.waits.list", &other)),
+                        _ => Err(crate::worlds::unexpected("analytics.waits.list")),
                     }
                 })
             }
@@ -1070,7 +1061,7 @@ macro_rules! queue_calls {
                     .await?
                 {
                     crate::worlds::WorldResult::Queued(result) => Ok(result),
-                    other => Err(crate::worlds::unexpected("queue.queue", &other)),
+                    _ => Err(crate::worlds::unexpected("queue.queue")),
                 }
             })
         }
@@ -1087,7 +1078,7 @@ macro_rules! queue_calls {
                     .await
                 {
                     Ok(crate::worlds::WorldResult::QueuedBatch(results)) => Ok(results),
-                    Ok(other) => Err(crate::worlds::unexpected("queue.queueBatch", &other)),
+                    Ok(_) => Err(crate::worlds::unexpected("queue.queueBatch")),
                     Err(error) if error.code == crate::worlds::WorldErrorCode::Unimplemented => {
                         Ok(crate::worlds::queue_each(self, input).await)
                     }

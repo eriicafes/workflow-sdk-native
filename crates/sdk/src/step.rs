@@ -189,10 +189,12 @@ pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
         CommandReply::Call { call } => crate::worlds::call(&*world, *call)
             .await
             .map(|_| ())
-            .map_err(|error| Error::new(error.message)),
+            .map_err(crate::client::world_failure),
         CommandReply::Rejected { message, .. } => Err(Error::new(message)),
         CommandReply::Ok => Ok(()),
-        other => Err(Error::new(format!("unexpected reply {other:?}"))),
+        _ => Err(Error::new(
+            "internal error: the core answered an attribute write with another reply",
+        )),
     }
 }
 

@@ -163,7 +163,7 @@ impl VercelWorld {
         });
         match self.storage_call(call).await? {
             WorldResult::Run(run) => Ok(*run),
-            other => Err(crate::worlds::unexpected("runs.get", &other)),
+            _ => Err(crate::worlds::unexpected("runs.get")),
         }
     }
 

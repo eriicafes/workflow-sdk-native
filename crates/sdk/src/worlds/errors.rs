@@ -9,10 +9,10 @@ use super::*;
     feature = "remote",
     feature = "postgres"
 ))]
-pub(crate) fn unexpected(method: &str, result: &impl std::fmt::Debug) -> WorldError {
+pub(crate) fn unexpected(method: &str) -> WorldError {
     world_error(
         WorldErrorCode::Internal,
-        format!("{method} answered {result:?}"),
+        format!("internal error: {method} answered another call's result"),
     )
 }
 

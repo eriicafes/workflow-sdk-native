@@ -403,7 +403,7 @@ struct State {
     pending: VecDeque<(Vec<u8>, SystemTime)>,
     pending_bytes: usize,
     storing: bool,
-    error: Option<String>,
+    error: Option<Error>,
     closed: bool,
 }
 
@@ -438,7 +438,7 @@ impl StreamWriter {
                 return Err(Error::new("workflow: stream writer is closed"));
             }
             if let Some(error) = &state.error {
-                return Err(Error::new(error.clone()));
+                return Err(error.clone());
             }
             state.pending_bytes += chunk.len();
             state.pending.push_back((chunk, SystemTime::now()));
@@ -548,7 +548,7 @@ impl StreamWriter {
             {
                 let state = self.inner.state();
                 if let Some(error) = &state.error {
-                    return Err(Error::new(error.clone()));
+                    return Err(error.clone());
                 }
                 if done(&state) {
                     return Ok(());
@@ -623,7 +623,7 @@ async fn store(inner: Arc<Inner>) {
             let mut state = inner.state();
             state.pending_bytes -= bytes;
             if let Err(error) = stored {
-                state.error = Some(crate::client::world_failure(error).to_string());
+                state.error = Some(crate::client::world_failure(error));
                 state.pending.clear();
                 state.pending_bytes = 0;
             }

@@ -427,7 +427,7 @@ pub(crate) async fn wake_up_run(
     }
     let legacy = run.spec_version <= SPEC_VERSION_LEGACY;
     let mut stopped = 0;
-    let mut failures = Vec::new();
+    let mut failures = 0;
     for (wait, data) in &pending {
         let event = NewEvent {
             kind: EventKind::WaitCompleted((!legacy).then_some(WaitCompletedData {
@@ -446,22 +446,26 @@ pub(crate) async fn wake_up_run(
         match world.events().create(create).await {
             Ok(_) => stopped += 1,
             Err(error) if error.code == WorldErrorCode::Conflict => stopped += 1,
-            Err(error) => failures.push(error.message),
+            Err(error) => {
+                tracing::warn!(run_id = %run_id, error = %error.message, "failed to complete a pending wait");
+                failures += 1;
+            }
         }
     }
     if stopped > 0 {
         world.queue(wake(Vec::new())).await?;
     }
-    if !failures.is_empty() {
-        return Err(world_error(
+    if failures > 0 {
+        let mut error = world_error(
             WorldErrorCode::Internal,
             format!(
-                "Failed to complete {}/{} pending wait(s) for run {run_id}: {}",
-                failures.len(),
+                "Failed to complete {}/{} pending wait(s) for run {run_id}",
+                failures,
                 pending.len(),
-                failures.join("; ")
             ),
-        ));
+        );
+        error.name = Some("AggregateError".to_owned());
+        return Err(error);
     }
     Ok(stopped)
 }

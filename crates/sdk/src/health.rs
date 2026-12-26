@@ -59,7 +59,7 @@ pub async fn health_check<W: World + ?Sized>(
     let correlation_id = if world.features().regional_run_ids {
         match world.create_run_id("").await {
             Ok(id) => id,
-            Err(error) => return failed(error.message),
+            Err(error) => return failed(crate::client::world_failure(error).to_string()),
         }
     } else {
         crate::client::ulid()
@@ -76,7 +76,7 @@ pub async fn health_check<W: World + ?Sized>(
     };
     let start = tokio::time::Instant::now();
     if let Err(error) = world.queue(probe.queue).await {
-        return failed(error.message);
+        return failed(crate::client::world_failure(error).to_string());
     }
     let deadline = start + timeout;
     while tokio::time::Instant::now() < deadline {

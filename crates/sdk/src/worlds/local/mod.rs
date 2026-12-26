@@ -209,7 +209,7 @@ impl LocalWorld {
             for message in store.recovery(clock.timestamp()).map_err(local_error)? {
                 queue
                     .enqueue(message)
-                    .map_err(|error| Error::new(error.message))?;
+                    .map_err(crate::client::world_failure)?;
             }
         }
         let world = LocalWorld {
@@ -342,7 +342,7 @@ impl LocalWorld {
         });
         match self.storage().call(self.now(), call)? {
             WorldResult::Run(run) => Ok(*run),
-            other => Err(crate::worlds::unexpected("runs.get", &other)),
+            _ => Err(crate::worlds::unexpected("runs.get")),
         }
     }
 
