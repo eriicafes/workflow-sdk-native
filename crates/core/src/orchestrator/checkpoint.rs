@@ -75,6 +75,9 @@ pub(super) struct Checkpoints {
     fed_final: bool,
     /// The engine couldn't restore the parked heap the delivery handed it.
     offered_parked: bool,
+    /// The delivery loads the run's snapshot only as the SDK does, and
+    /// doesn't use it.
+    ignore_load: bool,
     /// The highest position a restored workflow consumed an event with no
     /// `consumedThrough` mark at (the SDK's `consumedUnmarkedSlot`).
     consumed_unmarked: u64,
@@ -430,22 +433,37 @@ impl OrchestratorDelivery {
                 parked.event_count,
             ));
         }
+        // The SDK's runtime reads the run of a message stamped with no spec
+        // version before it routes it (`resolveRunSpec`), and decides on
+        // that run; a stamped message on the host's environment.
+        let stamped = [
+            message.run_input.as_ref().map(|input| input.spec_version),
+            message
+                .run_context
+                .as_ref()
+                .map(|context| context.spec_version),
+            Some(message.run_spec_version),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|spec| spec != 0);
+        let run = self.run();
         let probe = ProbeContext {
             settings: &settings,
             env_vm: self.start.workflow_vm.as_deref(),
             supported: &self.start.workflow_vms,
-            prefetched: None,
+            prefetched: (!stamped).then_some(&run.execution_context),
             run_input: message.run_input.is_some(),
             hook_input: message.hook_input.is_some(),
             recovery: message.recovery,
             run_ahead_restarts: self.run_ahead_restarts,
         };
-        if !self.divergences.is_empty() || !should_probe(&probe) || !running {
+        if !self.divergences.is_empty() || !should_probe(&probe) {
             return None;
         }
-        if self.configured_threshold() == 0 {
-            return None;
-        }
+        // The SDK loads the snapshot beside its read of the run, and uses it
+        // only for a running run on QuickJS that snapshots.
+        self.checkpoint.ignore_load = !running || self.configured_threshold() == 0;
         self.checkpoint.loading_after_load = false;
         self.state = State::LoadCheckpoint;
         Some(Action::LoadCheckpoint(WorkflowVm::Quickjs))
@@ -497,6 +515,12 @@ impl OrchestratorDelivery {
         result: CheckpointLoad,
     ) -> Action {
         let after_load = std::mem::take(&mut self.checkpoint.loading_after_load);
+        let result = if std::mem::take(&mut self.checkpoint.ignore_load) {
+            self.checkpoint.probed = None;
+            return self.read_log();
+        } else {
+            result
+        };
         match result {
             CheckpointLoad::Missing => self.checkpoint.probed = Some((false, None)),
             CheckpointLoad::Unusable { stored, reason } => {
