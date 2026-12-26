@@ -519,9 +519,23 @@ pub enum Action {
         /// The run, when the replay starts the workflow over.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         run: Option<Box<Run>>,
+        /// With `run`, the checkpoint the workflow starts from instead of
+        /// the run's start: `events` are those after it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restore: Option<crate::sandbox::CheckpointSource>,
         /// The events, their payloads opened, in the order the workflow
         /// consumes them.
         events: Vec<Event>,
+    },
+    /// Load the snapshot the World stores for a run on a sandboxed engine
+    /// (`experimental_snapshots.load`), check it, open it with the run's
+    /// key and hold it for the delivery's restore. The host answers with
+    /// [`Answer::CheckpointLoaded`].
+    LoadCheckpoint {
+        /// The engine.
+        engine: WorkflowVm,
+        /// The run.
+        run_id: RunId,
     },
     /// A step function to start, alongside the steps already running. The
     /// host answers [`Answer::StepDone`] once it returns; its code sends its
@@ -602,6 +616,12 @@ pub enum Action {
         /// starts after, for the rest of the process.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         disable_run_ahead_live_order: bool,
+        /// What the host does with the checkpoints of a run on a sandboxed
+        /// engine as the delivery ends: capture the suspended workflow it
+        /// holds, drop its parked heap, delete its stored snapshot, and
+        /// what the process remembers of its snapshot threshold.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint: Option<crate::sandbox::CheckpointDone>,
     },
 }
 
@@ -728,6 +748,12 @@ pub enum Answer {
     SandboxReplayed {
         /// Where it stopped.
         result: SandboxResult,
+    },
+    /// What the host found of a run's stored snapshot after an
+    /// [`Action::LoadCheckpoint`].
+    CheckpointLoaded {
+        /// What it found.
+        result: crate::sandbox::CheckpointLoad,
     },
     /// A step started with [`Action::StartStep`] returned.
     StepDone {

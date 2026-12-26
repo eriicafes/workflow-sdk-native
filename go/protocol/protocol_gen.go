@@ -35,6 +35,11 @@ type Action struct {
 	// from its start, discarding the workflow the host holds; any other
 	// hands the workflow it holds the events since the last one.
 	SandboxReplay *ActionSandboxReplay `cbor:"-"`
+	// Load the snapshot the World stores for a run on a sandboxed engine
+	// (`experimental_snapshots.load`), check it, open it with the run's
+	// key and hold it for the delivery's restore. The host answers with
+	// Answer::CheckpointLoaded.
+	LoadCheckpoint *ActionLoadCheckpoint `cbor:"-"`
 	// A step function to start, alongside the steps already running. The
 	// host answers Answer::StepDone once it returns; its code sends its
 	// commands with StepCommand while it runs.
@@ -90,8 +95,18 @@ type ActionSandboxReplay struct {
 	// The events, their payloads opened, in the order the workflow
 	// consumes them.
 	Events []Event `cbor:"events"`
+	// With `run`, the checkpoint the workflow starts from instead of
+	// the run's start: `events` are those after it.
+	Restore *CheckpointSource `cbor:"restore,omitempty"`
 	// The run, when the replay starts the workflow over.
 	Run *Run `cbor:"run,omitempty"`
+}
+
+type ActionLoadCheckpoint struct {
+	// The engine.
+	Engine WorkflowVm `cbor:"engine"`
+	// The run.
+	RunID RunID `cbor:"runId"`
 }
 
 type ActionTimer struct {
@@ -111,6 +126,11 @@ type ActionWatch struct {
 type ActionDone struct {
 	// What to do with the message.
 	Outcome DeliveryOutcome `cbor:"outcome"`
+	// What the host does with the checkpoints of a run on a sandboxed
+	// engine as the delivery ends: capture the suspended workflow it
+	// holds, drop its parked heap, delete its stored snapshot, and
+	// what the process remembers of its snapshot threshold.
+	Checkpoint *CheckpointDone `cbor:"checkpoint,omitempty"`
 	// Whether the World answered a write that carried
 	// `consumedThrough` without it, as the Workflow SDK's
 	// `disableRunAheadLiveOrderFor` records: the host declares no
@@ -544,6 +564,9 @@ type Answer struct {
 	Replayed *AnswerReplayed `cbor:"-"`
 	// Where the workflow stopped after an Action::SandboxReplay.
 	SandboxReplayed *AnswerSandboxReplayed `cbor:"-"`
+	// What the host found of a run's stored snapshot after an
+	// Action::LoadCheckpoint.
+	CheckpointLoaded *AnswerCheckpointLoaded `cbor:"-"`
 	// A step started with Action::StartStep returned.
 	StepDone *AnswerStepDone `cbor:"-"`
 	// The timer of an Action::Timer fired.
@@ -576,6 +599,11 @@ type AnswerReplayed struct {
 type AnswerSandboxReplayed struct {
 	// Where it stopped.
 	Result SandboxResult `cbor:"result"`
+}
+
+type AnswerCheckpointLoaded struct {
+	// What it found.
+	Result CheckpointLoad `cbor:"result"`
 }
 
 type AnswerStepDone struct {
@@ -727,6 +755,98 @@ type Capabilities struct {
 	// A hook resume returns the hook it resolved.
 	ResolvedHookResume bool `cbor:"resolvedHookResume,omitempty"`
 }
+
+// CheckpointCapture is a capture of a suspended workflow's heap, to store, to park, or both.
+type CheckpointCapture struct {
+	// The cursor after the delivery's last read of the log.
+	EventsCursor string `cbor:"eventsCursor"`
+	// The log positions through that cursor.
+	EventCount uint64 `cbor:"eventCount"`
+	// The events the heap consumed since a snapshot was last stored, which
+	// a parked heap carries.
+	EventsSincePersisted uint64 `cbor:"eventsSincePersisted,omitempty"`
+	// The highest slot the delivery handed the workflow, which may lie
+	// above the cursor; the host proves the cursor covers the heap
+	// (`positionCoveringHeap`) before it stores or parks it.
+	FedThroughSlot *uint64 `cbor:"fedThroughSlot,omitempty"`
+	// The run's log can never hold a `consumedThrough` mark
+	// (`neverAllowsSpeculativeDecisions`).
+	NeverMarked bool `cbor:"neverMarked,omitempty"`
+	// Park it in the process's memory.
+	Park bool `cbor:"park,omitempty"`
+	// Store it as the run's snapshot, after the delivery's response.
+	Persist bool `cbor:"persist,omitempty"`
+	// The core's scan of the log the heap consumed, which a parked heap
+	// carries for the delivery that restores it.
+	Scan Value `cbor:"scan,omitempty"`
+	// The log's event IDs are slots.
+	SlotTracked bool `cbor:"slotTracked,omitempty"`
+}
+
+// CheckpointDone is what the host does with the run's checkpoints as a delivery ends, as
+// Action::Done(crate::worker::Action::Done) carries it.
+type CheckpointDone struct {
+	// The run suspended below its snapshot threshold, with no snapshot
+	// stored that the delivery knows of (`noteSnapshotThresholdProgress`):
+	// `true` below it, `false` at or past it.
+	BelowThreshold *bool `cbor:"belowThreshold,omitempty"`
+	// Capture the suspended workflow the host holds.
+	Capture *CheckpointCapture `cbor:"capture,omitempty"`
+	// Delete the snapshot the World stores for the run, after the
+	// delivery's response.
+	Delete bool `cbor:"delete,omitempty"`
+	// Drop the heap the host holds parked for the run.
+	Evict bool `cbor:"evict,omitempty"`
+	// The run ended or was found ended: the process forgets what it saw
+	// of its snapshot threshold.
+	Forget bool `cbor:"forget,omitempty"`
+}
+
+// CheckpointLoad is what the host found of the run's stored snapshot after an
+// Action::LoadCheckpoint(crate::worker::Action::LoadCheckpoint).
+type CheckpointLoad struct {
+	// The World stores none.
+	Missing *CheckpointLoadMissing `cbor:"-"`
+	// The host can't restore from it: it failed to load, or its format,
+	// engine, bounds or bytes are not the host's. The host logs why, as
+	// the SDK does.
+	Unusable *CheckpointLoadUnusable `cbor:"-"`
+	// The host opened it and holds it for the delivery's restore.
+	Loaded *CheckpointLoadLoaded `cbor:"-"`
+}
+
+type CheckpointLoadMissing struct {
+}
+
+type CheckpointLoadUnusable struct {
+	// The World stores a snapshot for the run.
+	Stored bool `cbor:"stored"`
+	// Why, as the SDK names the fallback (`load_failed`,
+	// `format_mismatch`, `out_of_bounds`, `invalid_count`, or a
+	// `SnapshotRejectedError`'s reason); unset when snapshots are off
+	// for the run.
+	Reason *string `cbor:"reason,omitempty"`
+}
+
+type CheckpointLoadLoaded struct {
+	// The log cursor that covers exactly the events the heap consumed.
+	EventsCursor string `cbor:"eventsCursor"`
+	// The log positions through that cursor.
+	EventCount uint64 `cbor:"eventCount"`
+}
+
+// CheckpointSource is where the checkpoint a replay restores the workflow from is held.
+type CheckpointSource string
+
+const (
+	// The heap the host holds parked for the run
+	// (QuickJsSettings::parked).
+	CheckpointSourceParked CheckpointSource = "parked"
+	// The snapshot the World stores for the run, which an
+	// Action::LoadCheckpoint(crate::worker::Action::LoadCheckpoint)
+	// loaded.
+	CheckpointSourceStorage CheckpointSource = "storage"
+)
 
 // ClientCall is a World call a tool or client makes.
 type ClientCall struct {
@@ -2780,6 +2900,24 @@ type Pagination struct {
 	SortOrder *SortOrder `cbor:"sortOrder,omitempty"`
 }
 
+// ParkedCheckpoint is a heap the host holds parked in memory for a run, as the Workflow SDK's
+// parked QuickJS cache holds it.
+type ParkedCheckpoint struct {
+	// The log positions through that cursor.
+	EventCount uint64 `cbor:"eventCount"`
+	// The log cursor that covers exactly the events the heap consumed.
+	EventsCursor string `cbor:"eventsCursor"`
+	// The events the heap consumed since a snapshot of the run was last
+	// stored (`eventsSincePersisted`).
+	EventsSincePersisted uint64 `cbor:"eventsSincePersisted,omitempty"`
+	// The core's scan of the run's log before the heap's cursor, as a
+	// CheckpointCapture handed it.
+	Scan Value `cbor:"scan,omitempty"`
+	// Why the heap can't be restored, as the SDK names a parked miss
+	// (`invalid_metadata`, `format_mismatch`): unset when it can.
+	Unusable *string `cbor:"unusable,omitempty"`
+}
+
 // Payload is bytes: a byte string in CBOR, standard base64 in JSON.
 type Payload []byte
 
@@ -3140,6 +3278,17 @@ type QuickJsSettings struct {
 	// The process saw the run below its snapshot threshold
 	// (`runsBelowSnapshotThreshold`).
 	BelowThreshold bool `cbor:"belowThreshold,omitempty"`
+	// The process found the run's heap too large to snapshot
+	// (`oversizedSnapshotRuns`): no delivery captures it again.
+	Oversized bool `cbor:"oversized,omitempty"`
+	// The heap the process holds parked for the run, when it holds one.
+	Parked *ParkedCheckpoint `cbor:"parked,omitempty"`
+	// The process parks suspended heaps in memory
+	// (`isParkedQuickJSCacheEnabled`).
+	Parking bool `cbor:"parking,omitempty"`
+	// The events a run's log holds before a delivery parks its heap
+	// below the snapshot threshold (`getParkedQuickJSCacheMinEvents`).
+	ParkingMinEvents uint64 `cbor:"parkingMinEvents,omitempty"`
 	// The World supplies run encryption keys (`getEncryptionKeyForRun`).
 	RunKeys bool `cbor:"runKeys,omitempty"`
 	// The host's `WORKFLOW_SNAPSHOT_THRESHOLD`, as its environment sets
@@ -5005,6 +5154,9 @@ type WorldCall struct {
 	// Lists a run's events, in log order unless the pagination says
 	// otherwise.
 	EventsList *WorldCallEventsList `cbor:"-"`
+	// Lists the events of one step, hook or wait of a run, in log order
+	// unless the pagination says otherwise.
+	EventsListByCorrelationID *WorldCallEventsListByCorrelationID `cbor:"-"`
 	// Reads one event of a run, with its data.
 	EventsGet *WorldCallEventsGet `cbor:"-"`
 	// Appends one event. A run_created, or a run_started that carries
@@ -5035,6 +5187,10 @@ type WorldCallRunsGet struct {
 
 type WorldCallEventsList struct {
 	Input EventsListInput `cbor:"input"`
+}
+
+type WorldCallEventsListByCorrelationID struct {
+	Input EventsListByCorrelationIDInput `cbor:"input"`
 }
 
 type WorldCallEventsGet struct {
@@ -5169,7 +5325,7 @@ type WorldResult struct {
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
-	"ActionDone":                                   {"lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "runEnded": "array:object:RunEnded"},
+	"ActionDone":                                   {"checkpoint": "object:CheckpointDone", "lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "runEnded": "array:object:RunEnded"},
 	"ActionSandboxReplay":                          {"events": "array:object:Event", "run": "object:Run"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
@@ -5195,6 +5351,7 @@ var FieldKinds = map[string]map[string]string{
 	"CallNextDone":                                 {"lockHandoffs": "array:object:LockHandoff"},
 	"CallStart":                                    {"now": "time", "store": "object:StoreConfig"},
 	"Capabilities":                                 {"atomicStartHook": "object:Active", "hookRetention": "object:Active"},
+	"CheckpointDone":                               {"capture": "object:CheckpointCapture"},
 	"ClientCallAnalyticsAttributesList":            {"input": "object:AnalyticsAttributesListInput"},
 	"ClientCallAnalyticsEventsGet":                 {"input": "object:AnalyticsEventRef"},
 	"ClientCallAnalyticsEventsGetMany":             {"input": "object:AnalyticsEventsGetManyInput"},
@@ -5293,6 +5450,7 @@ var FieldKinds = map[string]map[string]string{
 	"QueueBatchItem":                               {"opts": "object:QueueOptions"},
 	"QueueInput":                                   {"opts": "object:QueueOptions"},
 	"QueueMeta":                                    {"createdAt": "time"},
+	"QuickJsSettings":                              {"parked": "object:ParkedCheckpoint"},
 	"RateAcquiredData":                             {"acquireAt": "time", "expiresAt": "time"},
 	"RateCreatedData":                              {"acquireAt": "time", "expiresAt": "time"},
 	"RateFailedData":                               {"acquireAt": "time", "expiresAt": "time"},
@@ -5380,6 +5538,7 @@ var FieldKinds = map[string]map[string]string{
 	"WorldCallEventsCreateBatch":                   {"input": "object:EventsCreateBatchInput"},
 	"WorldCallEventsGet":                           {"input": "object:EventsGetInput"},
 	"WorldCallEventsList":                          {"input": "object:EventsListInput"},
+	"WorldCallEventsListByCorrelationID":           {"input": "object:EventsListByCorrelationIDInput"},
 	"WorldCallHooksGetByToken":                     {"input": "object:HooksGetByTokenInput"},
 	"WorldCallLocksTick":                           {"input": "object:LockTickParams"},
 	"WorldCallQueueQueue":                          {"input": "object:QueueInput"},
@@ -5477,6 +5636,11 @@ func (u *Action) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("sandboxReplay")
 		u.SandboxReplay.encodeFields(e)
+	case u.LoadCheckpoint != nil:
+		e.mapHeader(1 + u.LoadCheckpoint.fieldCount())
+		e.text("type")
+		e.text("loadCheckpoint")
+		u.LoadCheckpoint.encodeFields(e)
 	case u.StartStep != nil:
 		e.mapHeader(1 + u.StartStep.fieldCount())
 		e.text("type")
@@ -5520,6 +5684,9 @@ func (u *Action) decodeCBOR(d *decoder) {
 	case "sandboxReplay":
 		u.SandboxReplay = new(ActionSandboxReplay)
 		u.SandboxReplay.decodeCBOR(d)
+	case "loadCheckpoint":
+		u.LoadCheckpoint = new(ActionLoadCheckpoint)
+		u.LoadCheckpoint.decodeCBOR(d)
 	case "startStep":
 		u.StartStep = new(StepInvocation)
 		u.StartStep.decodeCBOR(d)
@@ -5736,6 +5903,9 @@ func (v *ActionSandboxReplay) fieldCount() int {
 	if v.Run != nil {
 		n++
 	}
+	if v.Restore != nil {
+		n++
+	}
 	return n
 }
 
@@ -5749,6 +5919,10 @@ func (v *ActionSandboxReplay) encodeFields(e *encoder) {
 		} else {
 			v.Run.encodeCBOR(e)
 		}
+	}
+	if v.Restore != nil {
+		e.text("restore")
+		e.text(string((*v.Restore)))
 	}
 	e.text("events")
 	e.arrayHeader(len(v.Events))
@@ -5776,6 +5950,14 @@ func (v *ActionSandboxReplay) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Run = p0
 			}
+		case "restore":
+			if d.null() {
+				v.Restore = nil
+			} else {
+				p0 := new(CheckpointSource)
+				(*p0) = CheckpointSource(d.text())
+				v.Restore = p0
+			}
 		case "events":
 			if n0, ok := d.arrayHeader(); ok {
 				list0 := make([]Event, 0, capacity(n0))
@@ -5792,6 +5974,46 @@ func (v *ActionSandboxReplay) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("ActionSandboxReplay", key)
+			return
+		}
+	}
+}
+
+func (v *ActionLoadCheckpoint) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionLoadCheckpoint) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *ActionLoadCheckpoint) encodeFields(e *encoder) {
+	e.text("engine")
+	e.text(string(v.Engine))
+	e.text("runId")
+	e.text(string(v.RunID))
+}
+
+func (v *ActionLoadCheckpoint) decodeCBOR(d *decoder) {
+	*v = ActionLoadCheckpoint{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "engine":
+			v.Engine = WorkflowVm(d.text())
+		case "runId":
+			v.RunID = RunID(d.text())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionLoadCheckpoint", key)
 			return
 		}
 	}
@@ -5911,6 +6133,9 @@ func (v *ActionDone) fieldCount() int {
 	if v.DisableRunAheadLiveOrder {
 		n++
 	}
+	if v.Checkpoint != nil {
+		n++
+	}
 	return n
 }
 
@@ -5965,6 +6190,14 @@ func (v *ActionDone) encodeFields(e *encoder) {
 	if v.DisableRunAheadLiveOrder {
 		e.text("disableRunAheadLiveOrder")
 		e.bool(bool(v.DisableRunAheadLiveOrder))
+	}
+	if v.Checkpoint != nil {
+		e.text("checkpoint")
+		if v.Checkpoint == nil {
+			e.null()
+		} else {
+			v.Checkpoint.encodeCBOR(e)
+		}
 	}
 }
 
@@ -6043,6 +6276,14 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 			}
 		case "disableRunAheadLiveOrder":
 			v.DisableRunAheadLiveOrder = d.boolean()
+		case "checkpoint":
+			if d.null() {
+				v.Checkpoint = nil
+			} else {
+				p0 := new(CheckpointDone)
+				p0.decodeCBOR(d)
+				v.Checkpoint = p0
+			}
 		default:
 			d.skip()
 		}
@@ -8265,6 +8506,11 @@ func (u *Answer) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("sandboxReplayed")
 		u.SandboxReplayed.encodeFields(e)
+	case u.CheckpointLoaded != nil:
+		e.mapHeader(1 + u.CheckpointLoaded.fieldCount())
+		e.text("type")
+		e.text("checkpointLoaded")
+		u.CheckpointLoaded.encodeFields(e)
 	case u.StepDone != nil:
 		e.mapHeader(1 + u.StepDone.fieldCount())
 		e.text("type")
@@ -8305,6 +8551,9 @@ func (u *Answer) decodeCBOR(d *decoder) {
 	case "sandboxReplayed":
 		u.SandboxReplayed = new(AnswerSandboxReplayed)
 		u.SandboxReplayed.decodeCBOR(d)
+	case "checkpointLoaded":
+		u.CheckpointLoaded = new(AnswerCheckpointLoaded)
+		u.CheckpointLoaded.decodeCBOR(d)
 	case "stepDone":
 		u.StepDone = new(AnswerStepDone)
 		u.StepDone.decodeCBOR(d)
@@ -8467,6 +8716,42 @@ func (v *AnswerSandboxReplayed) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("AnswerSandboxReplayed", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerCheckpointLoaded) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerCheckpointLoaded) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *AnswerCheckpointLoaded) encodeFields(e *encoder) {
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *AnswerCheckpointLoaded) decodeCBOR(d *decoder) {
+	*v = AnswerCheckpointLoaded{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerCheckpointLoaded", key)
 			return
 		}
 	}
@@ -9240,6 +9525,372 @@ func (v *Capabilities) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("Capabilities", key)
+			return
+		}
+	}
+}
+
+func (v *CheckpointCapture) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CheckpointCapture) fieldCount() int {
+	n := 2
+	if v.Persist {
+		n++
+	}
+	if v.Park {
+		n++
+	}
+	if v.SlotTracked {
+		n++
+	}
+	if v.NeverMarked {
+		n++
+	}
+	if v.FedThroughSlot != nil {
+		n++
+	}
+	if v.EventsSincePersisted != 0 {
+		n++
+	}
+	if v.Scan != nil {
+		n++
+	}
+	return n
+}
+
+func (v *CheckpointCapture) encodeFields(e *encoder) {
+	if v.Persist {
+		e.text("persist")
+		e.bool(bool(v.Persist))
+	}
+	if v.Park {
+		e.text("park")
+		e.bool(bool(v.Park))
+	}
+	e.text("eventsCursor")
+	e.text(v.EventsCursor)
+	e.text("eventCount")
+	e.uint(uint64(v.EventCount))
+	if v.SlotTracked {
+		e.text("slotTracked")
+		e.bool(bool(v.SlotTracked))
+	}
+	if v.NeverMarked {
+		e.text("neverMarked")
+		e.bool(bool(v.NeverMarked))
+	}
+	if v.FedThroughSlot != nil {
+		e.text("fedThroughSlot")
+		e.uint(uint64((*v.FedThroughSlot)))
+	}
+	if v.EventsSincePersisted != 0 {
+		e.text("eventsSincePersisted")
+		e.uint(uint64(v.EventsSincePersisted))
+	}
+	if v.Scan != nil {
+		e.text("scan")
+		e.any(v.Scan)
+	}
+}
+
+func (v *CheckpointCapture) decodeCBOR(d *decoder) {
+	*v = CheckpointCapture{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "persist":
+			v.Persist = d.boolean()
+		case "park":
+			v.Park = d.boolean()
+		case "eventsCursor":
+			v.EventsCursor = d.text()
+		case "eventCount":
+			v.EventCount = uint64(d.uint64())
+		case "slotTracked":
+			v.SlotTracked = d.boolean()
+		case "neverMarked":
+			v.NeverMarked = d.boolean()
+		case "fedThroughSlot":
+			if d.null() {
+				v.FedThroughSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.FedThroughSlot = p0
+			}
+		case "eventsSincePersisted":
+			v.EventsSincePersisted = uint64(d.uint64())
+		case "scan":
+			v.Scan = d.any()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CheckpointCapture", key)
+			return
+		}
+	}
+}
+
+func (v *CheckpointDone) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CheckpointDone) fieldCount() int {
+	n := 0
+	if v.Capture != nil {
+		n++
+	}
+	if v.Evict {
+		n++
+	}
+	if v.Delete {
+		n++
+	}
+	if v.Forget {
+		n++
+	}
+	if v.BelowThreshold != nil {
+		n++
+	}
+	return n
+}
+
+func (v *CheckpointDone) encodeFields(e *encoder) {
+	if v.Capture != nil {
+		e.text("capture")
+		if v.Capture == nil {
+			e.null()
+		} else {
+			v.Capture.encodeCBOR(e)
+		}
+	}
+	if v.Evict {
+		e.text("evict")
+		e.bool(bool(v.Evict))
+	}
+	if v.Delete {
+		e.text("delete")
+		e.bool(bool(v.Delete))
+	}
+	if v.Forget {
+		e.text("forget")
+		e.bool(bool(v.Forget))
+	}
+	if v.BelowThreshold != nil {
+		e.text("belowThreshold")
+		e.bool(bool((*v.BelowThreshold)))
+	}
+}
+
+func (v *CheckpointDone) decodeCBOR(d *decoder) {
+	*v = CheckpointDone{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "capture":
+			if d.null() {
+				v.Capture = nil
+			} else {
+				p0 := new(CheckpointCapture)
+				p0.decodeCBOR(d)
+				v.Capture = p0
+			}
+		case "evict":
+			v.Evict = d.boolean()
+		case "delete":
+			v.Delete = d.boolean()
+		case "forget":
+			v.Forget = d.boolean()
+		case "belowThreshold":
+			if d.null() {
+				v.BelowThreshold = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.BelowThreshold = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CheckpointDone", key)
+			return
+		}
+	}
+}
+
+func (u *CheckpointLoad) encodeCBOR(e *encoder) {
+	switch {
+	case u.Missing != nil:
+		e.mapHeader(1 + u.Missing.fieldCount())
+		e.text("type")
+		e.text("missing")
+		u.Missing.encodeFields(e)
+	case u.Unusable != nil:
+		e.mapHeader(1 + u.Unusable.fieldCount())
+		e.text("type")
+		e.text("unusable")
+		u.Unusable.encodeFields(e)
+	case u.Loaded != nil:
+		e.mapHeader(1 + u.Loaded.fieldCount())
+		e.text("type")
+		e.text("loaded")
+		u.Loaded.encodeFields(e)
+	default:
+		e.fail(errNoVariant("CheckpointLoad"))
+	}
+}
+
+func (u *CheckpointLoad) decodeCBOR(d *decoder) {
+	*u = CheckpointLoad{}
+	switch tag := d.tag("type"); tag {
+	case "missing":
+		u.Missing = new(CheckpointLoadMissing)
+		u.Missing.decodeCBOR(d)
+	case "unusable":
+		u.Unusable = new(CheckpointLoadUnusable)
+		u.Unusable.decodeCBOR(d)
+	case "loaded":
+		u.Loaded = new(CheckpointLoadLoaded)
+		u.Loaded.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("CheckpointLoad", tag))
+		}
+	}
+}
+
+func (v *CheckpointLoadMissing) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CheckpointLoadMissing) fieldCount() int {
+	n := 0
+	return n
+}
+
+func (v *CheckpointLoadMissing) encodeFields(e *encoder) {
+}
+
+func (v *CheckpointLoadMissing) decodeCBOR(d *decoder) {
+	*v = CheckpointLoadMissing{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CheckpointLoadMissing", key)
+			return
+		}
+	}
+}
+
+func (v *CheckpointLoadUnusable) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CheckpointLoadUnusable) fieldCount() int {
+	n := 1
+	if v.Reason != nil {
+		n++
+	}
+	return n
+}
+
+func (v *CheckpointLoadUnusable) encodeFields(e *encoder) {
+	e.text("stored")
+	e.bool(bool(v.Stored))
+	if v.Reason != nil {
+		e.text("reason")
+		e.text((*v.Reason))
+	}
+}
+
+func (v *CheckpointLoadUnusable) decodeCBOR(d *decoder) {
+	*v = CheckpointLoadUnusable{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "stored":
+			v.Stored = d.boolean()
+		case "reason":
+			if d.null() {
+				v.Reason = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Reason = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CheckpointLoadUnusable", key)
+			return
+		}
+	}
+}
+
+func (v *CheckpointLoadLoaded) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *CheckpointLoadLoaded) fieldCount() int {
+	n := 2
+	return n
+}
+
+func (v *CheckpointLoadLoaded) encodeFields(e *encoder) {
+	e.text("eventsCursor")
+	e.text(v.EventsCursor)
+	e.text("eventCount")
+	e.uint(uint64(v.EventCount))
+}
+
+func (v *CheckpointLoadLoaded) decodeCBOR(d *decoder) {
+	*v = CheckpointLoadLoaded{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "eventsCursor":
+			v.EventsCursor = d.text()
+		case "eventCount":
+			v.EventCount = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("CheckpointLoadLoaded", key)
 			return
 		}
 	}
@@ -18856,6 +19507,79 @@ func (v *Pagination) decodeCBOR(d *decoder) {
 	}
 }
 
+func (v *ParkedCheckpoint) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ParkedCheckpoint) fieldCount() int {
+	n := 2
+	if v.Unusable != nil {
+		n++
+	}
+	if v.EventsSincePersisted != 0 {
+		n++
+	}
+	if v.Scan != nil {
+		n++
+	}
+	return n
+}
+
+func (v *ParkedCheckpoint) encodeFields(e *encoder) {
+	e.text("eventsCursor")
+	e.text(v.EventsCursor)
+	e.text("eventCount")
+	e.uint(uint64(v.EventCount))
+	if v.Unusable != nil {
+		e.text("unusable")
+		e.text((*v.Unusable))
+	}
+	if v.EventsSincePersisted != 0 {
+		e.text("eventsSincePersisted")
+		e.uint(uint64(v.EventsSincePersisted))
+	}
+	if v.Scan != nil {
+		e.text("scan")
+		e.any(v.Scan)
+	}
+}
+
+func (v *ParkedCheckpoint) decodeCBOR(d *decoder) {
+	*v = ParkedCheckpoint{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "eventsCursor":
+			v.EventsCursor = d.text()
+		case "eventCount":
+			v.EventCount = uint64(d.uint64())
+		case "unusable":
+			if d.null() {
+				v.Unusable = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Unusable = p0
+			}
+		case "eventsSincePersisted":
+			v.EventsSincePersisted = uint64(d.uint64())
+		case "scan":
+			v.Scan = d.any()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ParkedCheckpoint", key)
+			return
+		}
+	}
+}
+
 func (v *PayloadReader) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -20653,6 +21377,18 @@ func (v *QuickJsSettings) fieldCount() int {
 	if v.AtThreshold {
 		n++
 	}
+	if v.Oversized {
+		n++
+	}
+	if v.Parking {
+		n++
+	}
+	if v.ParkingMinEvents != 0 {
+		n++
+	}
+	if v.Parked != nil {
+		n++
+	}
 	return n
 }
 
@@ -20680,6 +21416,26 @@ func (v *QuickJsSettings) encodeFields(e *encoder) {
 	if v.AtThreshold {
 		e.text("atThreshold")
 		e.bool(bool(v.AtThreshold))
+	}
+	if v.Oversized {
+		e.text("oversized")
+		e.bool(bool(v.Oversized))
+	}
+	if v.Parking {
+		e.text("parking")
+		e.bool(bool(v.Parking))
+	}
+	if v.ParkingMinEvents != 0 {
+		e.text("parkingMinEvents")
+		e.uint(uint64(v.ParkingMinEvents))
+	}
+	if v.Parked != nil {
+		e.text("parked")
+		if v.Parked == nil {
+			e.null()
+		} else {
+			v.Parked.encodeCBOR(e)
+		}
 	}
 }
 
@@ -20710,6 +21466,20 @@ func (v *QuickJsSettings) decodeCBOR(d *decoder) {
 			v.BelowThreshold = d.boolean()
 		case "atThreshold":
 			v.AtThreshold = d.boolean()
+		case "oversized":
+			v.Oversized = d.boolean()
+		case "parking":
+			v.Parking = d.boolean()
+		case "parkingMinEvents":
+			v.ParkingMinEvents = uint64(d.uint64())
+		case "parked":
+			if d.null() {
+				v.Parked = nil
+			} else {
+				p0 := new(ParkedCheckpoint)
+				p0.decodeCBOR(d)
+				v.Parked = p0
+			}
 		default:
 			d.skip()
 		}
@@ -30153,6 +30923,11 @@ func (u *WorldCall) encodeCBOR(e *encoder) {
 		e.text("method")
 		e.text("events.list")
 		u.EventsList.encodeFields(e)
+	case u.EventsListByCorrelationID != nil:
+		e.mapHeader(1 + u.EventsListByCorrelationID.fieldCount())
+		e.text("method")
+		e.text("events.listByCorrelationId")
+		u.EventsListByCorrelationID.encodeFields(e)
 	case u.EventsGet != nil:
 		e.mapHeader(1 + u.EventsGet.fieldCount())
 		e.text("method")
@@ -30217,6 +30992,9 @@ func (u *WorldCall) decodeCBOR(d *decoder) {
 	case "events.list":
 		u.EventsList = new(WorldCallEventsList)
 		u.EventsList.decodeCBOR(d)
+	case "events.listByCorrelationId":
+		u.EventsListByCorrelationID = new(WorldCallEventsListByCorrelationID)
+		u.EventsListByCorrelationID.decodeCBOR(d)
 	case "events.get":
 		u.EventsGet = new(WorldCallEventsGet)
 		u.EventsGet.decodeCBOR(d)
@@ -30321,6 +31099,42 @@ func (v *WorldCallEventsList) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("WorldCallEventsList", key)
+			return
+		}
+	}
+}
+
+func (v *WorldCallEventsListByCorrelationID) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *WorldCallEventsListByCorrelationID) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *WorldCallEventsListByCorrelationID) encodeFields(e *encoder) {
+	e.text("input")
+	v.Input.encodeCBOR(e)
+}
+
+func (v *WorldCallEventsListByCorrelationID) decodeCBOR(d *decoder) {
+	*v = WorldCallEventsListByCorrelationID{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "input":
+			v.Input.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("WorldCallEventsListByCorrelationID", key)
 			return
 		}
 	}
@@ -31135,6 +31949,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		}
 	case ActionID:
 		e.uint(uint64(v))
+	case ActionLoadCheckpoint:
+		v.encodeCBOR(e)
+	case *ActionLoadCheckpoint:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case ActionRead:
 		v.encodeCBOR(e)
 	case *ActionRead:
@@ -31385,6 +32207,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case AnswerCheckpointLoaded:
+		v.encodeCBOR(e)
+	case *AnswerCheckpointLoaded:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case AnswerEvents:
 		v.encodeCBOR(e)
 	case *AnswerEvents:
@@ -31521,6 +32351,56 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case CheckpointCapture:
+		v.encodeCBOR(e)
+	case *CheckpointCapture:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CheckpointDone:
+		v.encodeCBOR(e)
+	case *CheckpointDone:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CheckpointLoad:
+		v.encodeCBOR(e)
+	case *CheckpointLoad:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CheckpointLoadLoaded:
+		v.encodeCBOR(e)
+	case *CheckpointLoadLoaded:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CheckpointLoadMissing:
+		v.encodeCBOR(e)
+	case *CheckpointLoadMissing:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CheckpointLoadUnusable:
+		v.encodeCBOR(e)
+	case *CheckpointLoadUnusable:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case CheckpointSource:
+		e.text(string(v))
 	case ClientCall:
 		v.encodeCBOR(e)
 	case *ClientCall:
@@ -32694,6 +33574,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case Pagination:
 		v.encodeCBOR(e)
 	case *Pagination:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case ParkedCheckpoint:
+		v.encodeCBOR(e)
+	case *ParkedCheckpoint:
 		if v == nil {
 			e.null()
 		} else {
@@ -34311,6 +35199,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case WorldCallEventsListByCorrelationID:
+		v.encodeCBOR(e)
+	case *WorldCallEventsListByCorrelationID:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case WorldCallHooksGetByToken:
 		v.encodeCBOR(e)
 	case *WorldCallHooksGetByToken:
@@ -34411,6 +35307,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *ActionID:
 		*v = ActionID(d.uint32())
+	case *ActionLoadCheckpoint:
+		v.decodeCBOR(d)
 	case *ActionRead:
 		v.decodeCBOR(d)
 	case *ActionReplay:
@@ -34475,6 +35373,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Answer:
 		v.decodeCBOR(d)
+	case *AnswerCheckpointLoaded:
+		v.decodeCBOR(d)
 	case *AnswerEvents:
 		v.decodeCBOR(d)
 	case *AnswerFired:
@@ -34509,6 +35409,20 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *Capabilities:
 		v.decodeCBOR(d)
+	case *CheckpointCapture:
+		v.decodeCBOR(d)
+	case *CheckpointDone:
+		v.decodeCBOR(d)
+	case *CheckpointLoad:
+		v.decodeCBOR(d)
+	case *CheckpointLoadLoaded:
+		v.decodeCBOR(d)
+	case *CheckpointLoadMissing:
+		v.decodeCBOR(d)
+	case *CheckpointLoadUnusable:
+		v.decodeCBOR(d)
+	case *CheckpointSource:
+		*v = CheckpointSource(d.text())
 	case *ClientCall:
 		v.decodeCBOR(d)
 	case *ClientCallAnalyticsAttributesList:
@@ -34822,6 +35736,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *PageInfo:
 		v.decodeCBOR(d)
 	case *Pagination:
+		v.decodeCBOR(d)
+	case *ParkedCheckpoint:
 		v.decodeCBOR(d)
 	case *Payload:
 		*v = d.bytes()
@@ -35243,6 +36159,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *WorldCallEventsList:
 		v.decodeCBOR(d)
+	case *WorldCallEventsListByCorrelationID:
+		v.decodeCBOR(d)
 	case *WorldCallHooksGetByToken:
 		v.decodeCBOR(d)
 	case *WorldCallLocksTick:
@@ -35340,6 +36258,18 @@ func (v ActionSandboxReplay) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *ActionSandboxReplay) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionLoadCheckpoint) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionLoadCheckpoint) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -35728,6 +36658,18 @@ func (v *AnswerSandboxReplayed) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerCheckpointLoaded) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerCheckpointLoaded) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v AnswerStepDone) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -35880,6 +36822,78 @@ func (v Capabilities) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *Capabilities) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CheckpointCapture) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CheckpointCapture) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CheckpointDone) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CheckpointDone) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CheckpointLoad) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CheckpointLoad) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CheckpointLoadMissing) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CheckpointLoadMissing) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CheckpointLoadUnusable) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CheckpointLoadUnusable) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v CheckpointLoadLoaded) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *CheckpointLoadLoaded) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -37608,6 +38622,18 @@ func (v Pagination) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *Pagination) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ParkedCheckpoint) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ParkedCheckpoint) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -39972,6 +40998,18 @@ func (v WorldCallEventsList) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *WorldCallEventsList) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v WorldCallEventsListByCorrelationID) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *WorldCallEventsListByCorrelationID) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

@@ -193,7 +193,9 @@ impl OrchestratorDelivery {
         let mut open_by_name: HashMap<&str, HashSet<&str>> = HashMap::new();
         let mut open: HashMap<&str, &str> = HashMap::new();
         let mut closed: HashSet<&str> = HashSet::new();
-        for event in &self.log.events {
+        // Events read before a restored checkpoint were counted when the
+        // log first held them.
+        for event in &self.log.events[self.log.hydrated..] {
             let id = event.correlation_id.as_str();
             if id.is_empty() {
                 continue;
@@ -273,7 +275,9 @@ impl OrchestratorDelivery {
         let mut retried: HashSet<&str> = HashSet::new();
         let mut last: HashMap<&str, EventType> = HashMap::new();
         let mut starts: HashMap<&str, u32> = HashMap::new();
-        for event in &self.log.events {
+        // Events read before a restored checkpoint were counted when the
+        // log first held them.
+        for event in &self.log.events[self.log.hydrated..] {
             let id = event.correlation_id.as_str();
             if id.is_empty() {
                 continue;

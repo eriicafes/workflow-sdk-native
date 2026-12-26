@@ -599,6 +599,7 @@ fn worker_messages_round_trip() {
         turbo: true,
         turbo_skipped_message_age_ms: None,
         disable_run_ahead_live_order: false,
+        checkpoint: None,
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
@@ -617,6 +618,23 @@ fn worker_messages_round_trip() {
         turbo: false,
         turbo_skipped_message_age_ms: Some(16_000),
         disable_run_ahead_live_order: true,
+        checkpoint: Some(workflow_sdk_rs_protocol::sandbox::CheckpointDone {
+            capture: Some(workflow_sdk_rs_protocol::sandbox::CheckpointCapture {
+                persist: true,
+                park: true,
+                events_cursor: "c_12".into(),
+                event_count: 12,
+                slot_tracked: true,
+                never_marked: false,
+                fed_through_slot: Some(12),
+                events_since_persisted: 0,
+                scan: None,
+            }),
+            evict: false,
+            delete: false,
+            forget: false,
+            below_threshold: Some(false),
+        }),
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),
@@ -1592,7 +1610,9 @@ fn world_rules_round_trip() {
 #[test]
 fn sandbox_messages_round_trip() {
     use workflow_sdk_rs_protocol::entities::Run;
-    use workflow_sdk_rs_protocol::sandbox::{SandboxOperation, SandboxResult};
+    use workflow_sdk_rs_protocol::sandbox::{
+        CheckpointLoad, CheckpointSource, SandboxOperation, SandboxResult,
+    };
     round_trip(&Action::SandboxReplay {
         engine: WorkflowVm::Quickjs,
         run: Some(Box::new(Run {
@@ -1620,13 +1640,32 @@ fn sandbox_messages_round_trip() {
             expired_at: None,
             start_hook: None,
         })),
+        restore: Some(CheckpointSource::Storage),
         events: vec![step_created_event()],
     });
     round_trip(&Action::SandboxReplay {
         engine: WorkflowVm::Quickjs,
         run: None,
+        restore: None,
         events: Vec::new(),
     });
+    round_trip(&Action::LoadCheckpoint {
+        engine: WorkflowVm::Quickjs,
+        run_id: RunId::from("wrun_01J"),
+    });
+    for result in [
+        CheckpointLoad::Missing,
+        CheckpointLoad::Unusable {
+            stored: true,
+            reason: Some("format_mismatch".into()),
+        },
+        CheckpointLoad::Loaded {
+            events_cursor: "c_9".into(),
+            event_count: 9,
+        },
+    ] {
+        round_trip(&Answer::CheckpointLoaded { result });
+    }
     let operations = vec![
         SandboxOperation::Step {
             correlation_id: "step_01J".into(),

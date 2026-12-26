@@ -53,10 +53,25 @@ export type Action = {
    */
   run?: Run | null;
   /**
+   * With `run`, the checkpoint the workflow starts from instead of
+   * the run's start: `events` are those after it.
+   */
+  restore?: CheckpointSource | null;
+  /**
    * The events, their payloads opened, in the order the workflow
    * consumes them.
    */
   events: Event[];
+} | {
+  type: "loadCheckpoint";
+  /**
+   * The engine.
+   */
+  engine: WorkflowVm;
+  /**
+   * The run.
+   */
+  runId: RunId;
 } | StepInvocation & {
   type: "startStep";
 } | {
@@ -145,6 +160,13 @@ export type Action = {
    * starts after, for the rest of the process.
    */
   disableRunAheadLiveOrder?: boolean;
+  /**
+   * What the host does with the checkpoints of a run on a sandboxed
+   * engine as the delivery ends: capture the suspended workflow it
+   * holds, drop its parked heap, delete its stored snapshot, and
+   * what the process remembers of its snapshot threshold.
+   */
+  checkpoint?: CheckpointDone | null;
 };
 
 /**
@@ -859,6 +881,12 @@ export type Answer = {
    */
   result: SandboxResult;
 } | {
+  type: "checkpointLoaded";
+  /**
+   * What it found.
+   */
+  result: CheckpointLoad;
+} | {
   type: "stepDone";
   /**
    * The step.
@@ -1083,6 +1111,120 @@ export type Capabilities = {
    */
   dynamicWorkflowCode?: boolean;
 };
+
+/**
+ * A capture of a suspended workflow's heap, to store, to park, or both.
+ */
+export type CheckpointCapture = {
+  /**
+   * Store it as the run's snapshot, after the delivery's response.
+   */
+  persist?: boolean;
+  /**
+   * Park it in the process's memory.
+   */
+  park?: boolean;
+  /**
+   * The cursor after the delivery's last read of the log.
+   */
+  eventsCursor: string;
+  /**
+   * The log positions through that cursor.
+   */
+  eventCount: number;
+  /**
+   * The log's event IDs are slots.
+   */
+  slotTracked?: boolean;
+  /**
+   * The run's log can never hold a `consumedThrough` mark
+   * (`neverAllowsSpeculativeDecisions`).
+   */
+  neverMarked?: boolean;
+  /**
+   * The highest slot the delivery handed the workflow, which may lie
+   * above the cursor; the host proves the cursor covers the heap
+   * (`positionCoveringHeap`) before it stores or parks it.
+   */
+  fedThroughSlot?: number | null;
+  /**
+   * The events the heap consumed since a snapshot was last stored, which
+   * a parked heap carries.
+   */
+  eventsSincePersisted?: number;
+  /**
+   * The core's scan of the log the heap consumed, which a parked heap
+   * carries for the delivery that restores it.
+   */
+  scan?: Value | null;
+};
+
+/**
+ * What the host does with the run's checkpoints as a delivery ends, as
+ * [`Action::Done`](crate::worker::Action::Done) carries it.
+ */
+export type CheckpointDone = {
+  /**
+   * Capture the suspended workflow the host holds.
+   */
+  capture?: CheckpointCapture | null;
+  /**
+   * Drop the heap the host holds parked for the run.
+   */
+  evict?: boolean;
+  /**
+   * Delete the snapshot the World stores for the run, after the
+   * delivery's response.
+   */
+  delete?: boolean;
+  /**
+   * The run ended or was found ended: the process forgets what it saw
+   * of its snapshot threshold.
+   */
+  forget?: boolean;
+  /**
+   * The run suspended below its snapshot threshold, with no snapshot
+   * stored that the delivery knows of (`noteSnapshotThresholdProgress`):
+   * `true` below it, `false` at or past it.
+   */
+  belowThreshold?: boolean | null;
+};
+
+/**
+ * What the host found of the run's stored snapshot after an
+ * [`Action::LoadCheckpoint`](crate::worker::Action::LoadCheckpoint).
+ */
+export type CheckpointLoad = {
+  type: "missing";
+} | {
+  type: "unusable";
+  /**
+   * The World stores a snapshot for the run.
+   */
+  stored: boolean;
+  /**
+   * Why, as the SDK names the fallback (`load_failed`,
+   * `format_mismatch`, `out_of_bounds`, `invalid_count`, or a
+   * `SnapshotRejectedError`'s reason); unset when snapshots are off
+   * for the run.
+   */
+  reason?: string | null;
+} | {
+  type: "loaded";
+  /**
+   * The log cursor that covers exactly the events the heap consumed.
+   */
+  eventsCursor: string;
+  /**
+   * The log positions through that cursor.
+   */
+  eventCount: number;
+};
+
+/**
+ * Where the checkpoint a replay restores the workflow from is held.
+ */
+export type CheckpointSource = "parked" | "storage";
 
 /**
  * A World call a tool or client makes.
@@ -3830,6 +3972,36 @@ export type Pagination = {
 };
 
 /**
+ * A heap the host holds parked in memory for a run, as the Workflow SDK's
+ * parked QuickJS cache holds it.
+ */
+export type ParkedCheckpoint = {
+  /**
+   * The log cursor that covers exactly the events the heap consumed.
+   */
+  eventsCursor?: string;
+  /**
+   * The log positions through that cursor.
+   */
+  eventCount?: number;
+  /**
+   * Why the heap can't be restored, as the SDK names a parked miss
+   * (`invalid_metadata`, `format_mismatch`): unset when it can.
+   */
+  unusable?: string | null;
+  /**
+   * The events the heap consumed since a snapshot of the run was last
+   * stored (`eventsSincePersisted`).
+   */
+  eventsSincePersisted?: number;
+  /**
+   * The core's scan of the run's log before the heap's cursor, as a
+   * [`CheckpointCapture`] handed it.
+   */
+  scan?: Value | null;
+};
+
+/**
  * Bytes: a byte string in CBOR, standard base64 in JSON.
  */
 export type Payload = Uint8Array;
@@ -4279,6 +4451,25 @@ export type QuickJsSettings = {
    * (`runsAtSnapshotThreshold`).
    */
   atThreshold?: boolean;
+  /**
+   * The process found the run's heap too large to snapshot
+   * (`oversizedSnapshotRuns`): no delivery captures it again.
+   */
+  oversized?: boolean;
+  /**
+   * The process parks suspended heaps in memory
+   * (`isParkedQuickJSCacheEnabled`).
+   */
+  parking?: boolean;
+  /**
+   * The events a run's log holds before a delivery parks its heap
+   * below the snapshot threshold (`getParkedQuickJSCacheMinEvents`).
+   */
+  parkingMinEvents?: number;
+  /**
+   * The heap the process holds parked for the run, when it holds one.
+   */
+  parked?: ParkedCheckpoint | null;
 };
 
 /**
@@ -6797,6 +6988,9 @@ export type WorldCall = {
 } | {
   method: "events.list";
   input: EventsListInput;
+} | {
+  method: "events.listByCorrelationId";
+  input: EventsListByCorrelationIdInput;
 } | {
   method: "events.get";
   input: EventsGetInput;

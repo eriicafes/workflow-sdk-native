@@ -3,11 +3,88 @@
 //! whether the log after a snapshot's cursor lets the delivery resume from
 //! it, as the SDK's `snapshot-tail.ts` decides.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use crate::protocol::event::{Event, JsonValue};
-use crate::protocol::sandbox::{QuickJsSettings, WorkflowVm};
-use crate::protocol::world::EventLogSnapshot;
+use super::{OrchestratorDelivery, State};
+use crate::delivery::{Action, retry};
+use crate::protocol::client::{EventsListByCorrelationIdInput, Pagination};
+use crate::protocol::event::{Event, EventKind, JsonValue};
+use crate::protocol::sandbox::{
+    CheckpointCapture, CheckpointDone, CheckpointLoad, CheckpointSource, QuickJsSettings,
+    SandboxOperation, SandboxResult, WorkflowVm,
+};
+use crate::protocol::status::Status;
+use crate::protocol::time::Timestamp;
+use crate::protocol::worker::LogLevel;
+use crate::protocol::world::{
+    EventLogSnapshot, WorldCall, WorldError, WorldErrorCode, WorldResult,
+};
+
+/// What a delivery knows and decides of the checkpoints of its run's
+/// workflow on the SDK's QuickJS VM.
+#[derive(Default)]
+pub(super) struct Checkpoints {
+    /// The delivery looked for a checkpoint as it set the run up.
+    setup_done: bool,
+    /// The delivery looked for a stored checkpoint after it read the whole
+    /// log, as the SDK's QuickJS orchestrator does when its setup didn't.
+    looked_after_load: bool,
+    /// The load in flight was asked after the whole log was read.
+    loading_after_load: bool,
+    /// What the look for a stored snapshot found when the delivery didn't
+    /// restore from it, as the SDK's `snapshotAlreadyProbed`: whether one
+    /// is stored, and why it wasn't used.
+    probed: Option<(bool, Option<String>)>,
+    /// A snapshot may be stored for the run (`snapshotStored`).
+    stored: bool,
+    /// The read of the log after a checkpoint's cursor in flight.
+    tail: Option<TailRead>,
+    /// The checkpoint the next boot restores from.
+    restore: Option<CheckpointSource>,
+    /// The checkpoint the delivery restored from.
+    restored: Option<CheckpointSource>,
+    /// The delivery reads whole logs and boots from the run's start for
+    /// the rest of it.
+    off: bool,
+    /// The correlations the delivery read the events before its checkpoint
+    /// of.
+    looked_up: HashSet<String>,
+    /// The events the workflow consumed since a snapshot was last stored
+    /// (`eventsProcessedSinceSnapshot`).
+    fed_since: u64,
+    /// The highest slot the delivery handed the workflow.
+    fed_through: Option<u64>,
+    /// The workflow suspended at its last replay.
+    suspended: bool,
+    /// The delivery found the run ended.
+    found_ended: bool,
+    /// Drop the parked heap as the delivery ends.
+    evict: bool,
+}
+
+impl Checkpoints {
+    /// The events the checkpoint holds whose log after its cursor the
+    /// delivery reads.
+    pub(super) fn tail_events(&self) -> u64 {
+        self.tail.as_ref().map_or(0, |tail| tail.event_count)
+    }
+}
+
+/// A read of the log after a checkpoint's cursor.
+struct TailRead {
+    source: CheckpointSource,
+    event_count: u64,
+}
+
+/// The events before a restored checkpoint the delivery reads of the
+/// operations the workflow holds open.
+pub(super) struct Hydrating {
+    /// Where the workflow stopped.
+    result: SandboxResult,
+    /// The correlation each call in flight reads, and the events read.
+    reading: Vec<String>,
+    events: Vec<Event>,
+}
 
 /// The snapshot threshold of a QuickJS run that configures none, as the
 /// SDK's `DEFAULT_QUICKJS_SNAPSHOT_THRESHOLD`.
@@ -211,6 +288,690 @@ pub(crate) fn mark_reaches_below_first(events: &[Event]) -> bool {
         .iter()
         .find_map(|event| event.consumed_through)
         .is_some_and(|mark| mark < below)
+}
+
+impl OrchestratorDelivery {
+    /// The host's QuickJS settings, for a run on QuickJS.
+    fn quickjs(&self) -> Option<&QuickJsSettings> {
+        self.start
+            .quickjs
+            .as_ref()
+            .filter(|_| self.engine() == Ok(WorkflowVm::Quickjs))
+    }
+
+    /// The run's snapshot threshold, whatever the World stores, as the
+    /// SDK's `getSnapshotThresholdForHandler`: 0 when invalid, with the
+    /// SDK's warning.
+    fn configured_threshold(&mut self) -> u64 {
+        let Some(settings) = self.quickjs() else {
+            return 0;
+        };
+        match snapshot_threshold(&self.run().execution_context, settings) {
+            Ok(threshold) => threshold,
+            Err(message) => {
+                let run_id = self.message.run_id.0.clone();
+                let mut record = self.run_log(
+                    LogLevel::Warn,
+                    "QuickJS runtime: invalid snapshot threshold, snapshotting disabled",
+                    vec![("message", message.clone().into())],
+                );
+                record.attributes.remove("workflowName");
+                record
+                    .attributes
+                    .insert("workflowRunId".into(), run_id.into());
+                record.once = Some(format!("snapshot-threshold:{message}"));
+                if !self.logs.iter().any(|known| known.once == record.once) {
+                    self.log(record);
+                }
+                0
+            }
+        }
+    }
+
+    /// The run's snapshot threshold on a World that stores snapshots, 0
+    /// on any other.
+    fn policy_threshold(&mut self) -> u64 {
+        if !self
+            .quickjs()
+            .is_some_and(|settings| settings.world_snapshots)
+        {
+            return 0;
+        }
+        self.configured_threshold()
+    }
+
+    /// The log positions the workflow consumed: those a checkpoint
+    /// restored and the events read after it.
+    fn total_events(&self) -> u64 {
+        self.log.positions()
+    }
+
+    /// Looks for a checkpoint to restore from as the delivery sets the run
+    /// up, as the SDK's delivery does before it reads the whole log: the
+    /// heap the process holds parked, else the snapshot the World stores
+    /// when the SDK's `shouldProbeSnapshotBeforeFullLoad` says to look.
+    /// `None` reads the whole log.
+    pub(super) fn look_for_checkpoint(&mut self) -> Option<Action> {
+        if self.checkpoint.setup_done || self.checkpoint.off {
+            return None;
+        }
+        self.checkpoint.setup_done = true;
+        let settings = self.quickjs()?.clone();
+        let running = self.run().status == Status::Running;
+        let message = &self.message;
+        let parked_allowed = self.divergences.is_empty()
+            && message.run_input.is_none()
+            && message.hook_input.is_none()
+            && !message.recovery;
+        if let Some(parked) = settings.parked.as_ref().filter(|_| parked_allowed) {
+            let miss = match &parked.unusable {
+                Some(reason) => Some(reason.clone()),
+                None if parked.events_cursor.is_empty() || parked.event_count < 2 => {
+                    Some("invalid_metadata".to_owned())
+                }
+                None if !running => Some("not_applicable".to_owned()),
+                None => None,
+            };
+            if let Some(reason) = miss {
+                self.parked_miss(&reason);
+                return None;
+            }
+            return Some(self.read_tail(
+                CheckpointSource::Parked,
+                parked.events_cursor.clone(),
+                parked.event_count,
+            ));
+        }
+        let probe = ProbeContext {
+            settings: &settings,
+            env_vm: self.start.workflow_vm.as_deref(),
+            supported: &self.start.workflow_vms,
+            prefetched: None,
+            run_input: message.run_input.is_some(),
+            hook_input: message.hook_input.is_some(),
+            recovery: message.recovery,
+            run_ahead_restarts: self.run_ahead_restarts,
+        };
+        if !self.divergences.is_empty() || !should_probe(&probe) || !running {
+            return None;
+        }
+        if self.configured_threshold() == 0 {
+            return None;
+        }
+        self.checkpoint.loading_after_load = false;
+        self.state = State::LoadCheckpoint;
+        Some(Action::LoadCheckpoint(WorkflowVm::Quickjs))
+    }
+
+    /// Looks for the run's stored snapshot once the delivery read the
+    /// whole log, as the SDK's QuickJS orchestrator does when its setup
+    /// didn't: before the delivery's first boot, for a run that has
+    /// consumed more than its start and reached its threshold.
+    fn look_after_load(&mut self) -> Option<Action> {
+        if self.checkpoint.looked_after_load
+            || self.checkpoint.off
+            || self.checkpoint.probed.is_some()
+            || self.checkpoint.restore.is_some()
+            || self.sandbox_booted
+        {
+            return None;
+        }
+        self.checkpoint.looked_after_load = true;
+        let settings = self.quickjs()?.clone();
+        if !settings.world_snapshots
+            || (!settings.run_keys && !settings.unencrypted_snapshots)
+            || self.divergence_report.is_some()
+            || self.turbo
+            || settings.below_threshold
+            || self.log.restored > 0
+        {
+            return None;
+        }
+        let first = self.log.events.iter().all(|event| {
+            matches!(
+                event.kind,
+                EventKind::RunCreated(_) | EventKind::RunStarted(_)
+            )
+        });
+        let threshold = self.configured_threshold();
+        if threshold == 0 || first || (self.log.events.len() as u64) < threshold {
+            return None;
+        }
+        self.checkpoint.loading_after_load = true;
+        self.state = State::LoadCheckpoint;
+        Some(Action::LoadCheckpoint(WorkflowVm::Quickjs))
+    }
+
+    /// Takes what the host found of the run's stored snapshot.
+    pub(crate) fn on_checkpoint_loaded(
+        &mut self,
+        now: Timestamp,
+        result: CheckpointLoad,
+    ) -> Action {
+        let after_load = std::mem::take(&mut self.checkpoint.loading_after_load);
+        match result {
+            CheckpointLoad::Missing => self.checkpoint.probed = Some((false, None)),
+            CheckpointLoad::Unusable { stored, reason } => {
+                self.checkpoint.stored |= stored;
+                self.checkpoint.probed = Some((stored, reason));
+            }
+            CheckpointLoad::Loaded {
+                events_cursor,
+                event_count,
+            } => {
+                self.checkpoint.stored = true;
+                if !after_load {
+                    return self.read_tail(CheckpointSource::Storage, events_cursor, event_count);
+                }
+                // The log holds the snapshot's events: the workflow is
+                // handed the rest, unless an event after them was consumed
+                // before one the snapshot holds.
+                let aligned = (event_count as usize) <= self.log.events.len()
+                    && self.log.events[..(event_count as usize + 1).min(self.log.events.len())]
+                        .iter()
+                        .enumerate()
+                        .all(|(index, event)| event.event_id.slot() == Some(index as u64 + 1));
+                if !aligned {
+                    self.checkpoint.probed = Some((true, None));
+                } else if mark_reaches_below_first(&self.log.events[event_count as usize..]) {
+                    self.mark_below_cursor(&events_cursor);
+                    self.checkpoint.probed = Some((true, Some("mark_below_cursor".into())));
+                } else {
+                    // The delivery goes on as if it had read the log after
+                    // the snapshot's cursor.
+                    self.log.cut(event_count, events_cursor);
+                    self.checkpoint.restore = Some(CheckpointSource::Storage);
+                }
+            }
+        }
+        if after_load {
+            return self.replay(now);
+        }
+        self.read_log()
+    }
+
+    /// Reads the log after a checkpoint's cursor, with the fence its first
+    /// page carries.
+    fn read_tail(&mut self, source: CheckpointSource, cursor: String, event_count: u64) -> Action {
+        self.checkpoint.tail = Some(TailRead {
+            source,
+            event_count,
+        });
+        self.log = Log0::tail(cursor);
+        self.read_log()
+    }
+
+    /// Takes the read of the log after a checkpoint's cursor once it is
+    /// whole: restores from the checkpoint when the read is its tail, as the
+    /// SDK's `validateSnapshotTail` decides, and reads the whole log
+    /// otherwise. `None` when no such read was in flight.
+    pub(super) fn tail_read(&mut self) -> Option<Action> {
+        let tail = self.checkpoint.tail.take()?;
+        let cursor = self.log.base.clone().unwrap_or_default();
+        let checked = match self.log.fence {
+            None => Err("missing_fence_snapshot"),
+            Some(fence) => validate_tail(
+                tail.event_count,
+                &self.log.events,
+                &fence,
+                self.stopped_at_limit,
+            )
+            .map_err(TailRejected::as_str),
+        };
+        match checked {
+            Ok(accepted) => {
+                self.log.restored = accepted.restored_events;
+                self.log.through = self.log.positions();
+                self.checkpoint.restore = Some(tail.source);
+                if tail.source == CheckpointSource::Storage {
+                    self.checkpoint.stored = true;
+                }
+                None
+            }
+            Err(reason) => {
+                match tail.source {
+                    CheckpointSource::Parked => self.parked_miss(reason),
+                    CheckpointSource::Storage => {
+                        if reason == TailRejected::MarkBelowCursor.as_str() {
+                            self.mark_below_cursor(&cursor);
+                        } else {
+                            let record = self.snapshot_log(
+                                LogLevel::Warn,
+                                "QuickJS runtime: snapshot tail failed integrity check, falling back to full replay",
+                                vec![
+                                    ("reason", reason.into()),
+                                    ("eventsCursor", cursor.clone().into()),
+                                ],
+                            );
+                            self.log(record);
+                        }
+                        self.checkpoint.probed = Some((true, Some(reason.to_owned())));
+                    }
+                }
+                self.log = Log0::default();
+                Some(self.read_log())
+            }
+        }
+    }
+
+    /// Takes a refused read of the log after a checkpoint's cursor: a
+    /// cursor the World rejects (400) reads the whole log, as the SDK's
+    /// `shouldRetryWithoutEventCursor` decides; any other refusal retries
+    /// the delivery.
+    pub(super) fn tail_refused(&mut self, error: &WorldError) -> Action {
+        let Some(tail) = self.checkpoint.tail.take() else {
+            return retry(super::call_failed("events.list", error));
+        };
+        if error.code != WorldErrorCode::InvalidArgument {
+            if tail.source == CheckpointSource::Parked {
+                self.checkpoint.evict = true;
+            }
+            return retry(super::call_failed("events.list", error));
+        }
+        let cursor = self.log.base.clone().unwrap_or_default();
+        match tail.source {
+            CheckpointSource::Parked => self.parked_miss("cursor_rejected"),
+            CheckpointSource::Storage => {
+                let record = self.snapshot_log(
+                    LogLevel::Warn,
+                    "QuickJS runtime: snapshot cursor rejected, falling back to full replay",
+                    vec![
+                        ("eventsCursor", cursor.into()),
+                        ("message", error.message.clone().into()),
+                    ],
+                );
+                self.log(record);
+                self.checkpoint.probed = Some((true, Some("cursor_rejected".into())));
+            }
+        }
+        self.log = Log0::default();
+        self.read_log()
+    }
+
+    /// A parked heap the delivery can't restore from: dropped, as the
+    /// SDK's delivery drops it.
+    fn parked_miss(&mut self, _reason: &str) {
+        self.checkpoint.evict = true;
+    }
+
+    /// The SDK's info log of a snapshot whose tail holds an event consumed
+    /// before one the snapshot holds.
+    fn mark_below_cursor(&mut self, cursor: &str) {
+        let record = self.snapshot_log(
+            LogLevel::Info,
+            "QuickJS runtime: a later write is ordered before the snapshot cursor, falling back to full replay",
+            vec![("eventsCursor", cursor.to_owned().into())],
+        );
+        self.log(record);
+    }
+
+    /// A record of the SDK's QuickJS orchestrator about the run's
+    /// snapshot, with the run.
+    fn snapshot_log(
+        &self,
+        level: LogLevel,
+        message: &str,
+        attributes: Vec<(&str, JsonValue)>,
+    ) -> crate::protocol::worker::LogRecord {
+        let mut all = vec![("workflowRunId", self.message.run_id.0.clone().into())];
+        all.extend(attributes);
+        crate::protocol::worker::LogRecord {
+            level,
+            once: None,
+            message: message.to_owned(),
+            attributes: all
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        }
+    }
+
+    /// Reads whole logs and boots from the run's start for the rest of the
+    /// delivery, dropping the parked heap, as the SDK's delivery does to
+    /// replay a divergence again.
+    pub(super) fn full_loads(&mut self) {
+        if self.log.base.is_some() || self.checkpoint.restored.is_some() {
+            self.checkpoint.evict = true;
+        }
+        self.checkpoint.off = true;
+        self.checkpoint.restore = None;
+        self.log = Log0::default();
+    }
+
+    /// Before the workflow boots: whether to look for the run's stored
+    /// snapshot first, or, when the log is a checkpoint's tail and the boot
+    /// can't restore from it, to read the whole log.
+    pub(super) fn before_boot(&mut self) -> Option<Action> {
+        if self.checkpoint.restore.is_none() && self.log.restored > 0 {
+            self.full_loads();
+            return Some(self.read_run());
+        }
+        self.look_after_load()
+    }
+
+    /// The checkpoint the boot restores from.
+    pub(super) fn take_restore(&mut self) -> Option<CheckpointSource> {
+        let restore = self.checkpoint.restore.take();
+        if restore.is_some() {
+            self.checkpoint.restored = restore;
+        }
+        restore
+    }
+
+    /// Counts the events a replay hands the workflow.
+    pub(super) fn note_fed(&mut self, boot: Option<Option<CheckpointSource>>, events: &[Event]) {
+        let count = events.len() as u64;
+        self.checkpoint.fed_since = match boot {
+            Some(Some(CheckpointSource::Parked)) => {
+                count
+                    + self
+                        .start
+                        .quickjs
+                        .as_ref()
+                        .and_then(|settings| settings.parked.as_ref())
+                        .map_or(0, |parked| parked.events_since_persisted)
+            }
+            Some(_) => count,
+            None => self.checkpoint.fed_since + count,
+        };
+        if let Some(highest) = events
+            .iter()
+            .filter_map(|event| event.event_id.slot())
+            .max()
+        {
+            self.checkpoint.fed_through =
+                Some(self.checkpoint.fed_through.unwrap_or(0).max(highest));
+        }
+    }
+
+    /// Reads the events before the restored checkpoint of the operations
+    /// the workflow holds open that the log lacks, as the SDK's
+    /// `hydratePreSnapshotCorrelations` reads them, before the result is
+    /// taken. `Err` gives the result back when there are none to read.
+    pub(super) fn hydrate(
+        &mut self,
+        now: Timestamp,
+        result: SandboxResult,
+    ) -> Result<Action, SandboxResult> {
+        let operations = match &result {
+            SandboxResult::Suspended { operations }
+            | SandboxResult::Completed { operations, .. }
+            | SandboxResult::Failed { operations, .. } => operations,
+            SandboxResult::Diverged { .. } => return Err(result),
+        };
+        let lists = self
+            .start
+            .methods
+            .iter()
+            .any(|method| method == "events.listByCorrelationId");
+        if self.log.restored == 0 || !lists {
+            return Err(result);
+        }
+        let held = |id: &str| {
+            id.split_once('_')
+                .is_some_and(|(_, ulid)| self.log.declarations.contains_key(ulid))
+        };
+        // Open steps, as the SDK reads them to run them again; and waits
+        // when one is due and another open one may share its timer chain.
+        let mut missing: Vec<&str> = operations
+            .iter()
+            .filter_map(|operation| match operation {
+                SandboxOperation::Step {
+                    correlation_id,
+                    has_created_event: true,
+                    ..
+                } if !held(correlation_id) => Some(correlation_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let waits: Vec<(&str, bool)> = operations
+            .iter()
+            .filter_map(|operation| match operation {
+                SandboxOperation::Wait {
+                    correlation_id,
+                    resume_at,
+                    has_created_event: true,
+                } => Some((correlation_id.as_str(), *resume_at <= now)),
+                _ => None,
+            })
+            .collect();
+        if waits.iter().any(|(_, due)| *due) && waits.iter().any(|(_, due)| !due) {
+            missing.extend(waits.iter().map(|(id, _)| *id).filter(|id| !held(id)));
+        }
+        let mut reading = Vec::new();
+        for id in missing {
+            if self.checkpoint.looked_up.insert(id.to_owned()) {
+                reading.push(id.to_owned());
+            }
+        }
+        if reading.is_empty() {
+            return Err(result);
+        }
+        let calls = reading
+            .iter()
+            .map(|id| self.list_correlation(id, None))
+            .collect();
+        self.state = State::Hydrate(Box::new(Hydrating {
+            result,
+            reading,
+            events: Vec::new(),
+        }));
+        Ok(Action::Effects(calls))
+    }
+
+    /// Takes pages of the events of open operations before the restored
+    /// checkpoint: reads the next pages, or puts the events at the start
+    /// of the log and takes the workflow's result.
+    pub(super) fn hydrated(
+        &mut self,
+        now: Timestamp,
+        mut hydrating: Hydrating,
+        results: Vec<Result<WorldResult, WorldError>>,
+    ) -> Action {
+        let mut next = Vec::new();
+        for (id, result) in std::mem::take(&mut hydrating.reading)
+            .into_iter()
+            .zip(results)
+        {
+            match result {
+                Ok(WorldResult::Events(page)) => {
+                    hydrating.events.extend(page.data);
+                    if let Some(cursor) = page.cursor.filter(|_| page.has_more) {
+                        next.push((id, cursor));
+                    }
+                }
+                Ok(_) => return retry("events.listByCorrelationId returned no events"),
+                Err(error) => {
+                    return retry(super::call_failed("events.listByCorrelationId", &error));
+                }
+            }
+        }
+        if !next.is_empty() {
+            let calls = next
+                .iter()
+                .map(|(id, cursor)| self.list_correlation(id, Some(cursor.clone())))
+                .collect();
+            hydrating.reading = next.into_iter().map(|(id, _)| id).collect();
+            self.state = State::Hydrate(Box::new(hydrating));
+            return Action::Effects(calls);
+        }
+        let below = self.log.restored;
+        let events = hydrating
+            .events
+            .into_iter()
+            .filter(|event| event.event_id.slot().is_none_or(|slot| slot <= below))
+            .collect();
+        self.log.hydrate(events);
+        match self.on_sandbox_replayed(now, hydrating.result) {
+            Ok(action) => action,
+            Err(message) => retry(message),
+        }
+    }
+
+    fn list_correlation(&self, id: &str, cursor: Option<String>) -> WorldCall {
+        WorldCall::EventsListByCorrelationId(EventsListByCorrelationIdInput {
+            run_id: self.message.run_id.clone(),
+            correlation_id: id.to_owned(),
+            pagination: Pagination {
+                cursor,
+                sort_order: Some(crate::protocol::client::SortOrder::Asc),
+                ..Pagination::default()
+            },
+            resolve_data: crate::protocol::client::ResolveData::All,
+        })
+    }
+
+    /// Takes where the workflow stopped, for the checkpoint the delivery
+    /// may capture as it ends.
+    pub(super) fn note_result(&mut self, result: &SandboxResult) {
+        self.checkpoint.suspended = matches!(result, SandboxResult::Suspended { .. });
+    }
+
+    /// Notes a run the delivery found ended: its QuickJS checkpoints are
+    /// dropped.
+    pub(super) fn found_ended(&mut self, run: &crate::protocol::entities::Run) {
+        self.checkpoint.found_ended = super::engine::resolve(
+            &run.execution_context,
+            self.start.workflow_vm.as_deref(),
+            &self.start.workflow_vms,
+        ) == Ok(WorkflowVm::Quickjs);
+    }
+
+    /// What the host does with the run's checkpoints as the delivery ends,
+    /// as the SDK's QuickJS orchestrator decides as it returns: a run that
+    /// ended drops its parked heap and its stored snapshot, and a suspended
+    /// one is stored once it consumed its threshold of events since the
+    /// last, and parked once stored or past the parking minimum, when the
+    /// read cursor covers what it consumed.
+    pub(crate) fn take_checkpoint(&mut self) -> Option<CheckpointDone> {
+        let settings = self.start.quickjs.clone()?;
+        if self.checkpoint.found_ended {
+            return Some(CheckpointDone {
+                evict: true,
+                forget: true,
+                ..Default::default()
+            });
+        }
+        self.run.as_ref()?;
+        if self.engine() != Ok(WorkflowVm::Quickjs) {
+            return None;
+        }
+        let mut done = CheckpointDone {
+            evict: self.checkpoint.evict,
+            ..Default::default()
+        };
+        let ended = self.log.events.iter().any(|event| {
+            matches!(
+                event.kind,
+                EventKind::RunCompleted(_) | EventKind::RunFailed(_) | EventKind::RunCancelled(_)
+            )
+        });
+        let policy = self.policy_threshold();
+        let total = self.total_events();
+        if ended {
+            done.evict = true;
+            done.forget = true;
+            done.delete = settings.world_snapshots
+                && (self.checkpoint.stored || (policy > 0 && total >= policy));
+            return Some(done);
+        }
+        if !self.checkpoint.suspended || self.checkpoint.off {
+            return Some(done).filter(|done| done.evict);
+        }
+        let configured = self.configured_threshold();
+        let threshold = if !settings.run_keys && !settings.unencrypted_snapshots {
+            0
+        } else {
+            policy
+        };
+        if threshold > 0 {
+            let restored = self.checkpoint.restored;
+            done.below_threshold =
+                Some(restored != Some(CheckpointSource::Storage) && total < threshold);
+        }
+        let persist = threshold > 0 && self.checkpoint.fed_since >= threshold;
+        let park =
+            configured > 0 && settings.parking && (persist || total >= settings.parking_min_events);
+        let fed_all = self
+            .sandbox_fed
+            .as_ref()
+            .is_some_and(|fed| fed.len() == self.log.events.len() - self.log.hydrated);
+        if (persist || park)
+            && fed_all
+            && !self.unseen_events
+            && self.ahead.is_empty()
+            && self.unconfirmed.is_empty()
+            && !settings.oversized
+            && let Some(cursor) = self.log.cursor.clone()
+        {
+            let slot_tracked = self
+                .log
+                .events
+                .iter()
+                .all(|event| event.event_id.slot().is_some());
+            done.capture = Some(CheckpointCapture {
+                persist,
+                park,
+                events_cursor: cursor,
+                event_count: self.log.through,
+                slot_tracked,
+                never_marked: never_marked(&self.run().execution_context),
+                fed_through_slot: self.checkpoint.fed_through,
+                events_since_persisted: if persist {
+                    0
+                } else {
+                    self.checkpoint.fed_since
+                },
+                scan: None,
+            });
+            if persist {
+                self.checkpoint.stored = true;
+            }
+        }
+        Some(done)
+    }
+}
+
+/// Whether a run's log can never hold a `consumedThrough` mark, as the
+/// SDK's `neverAllowsSpeculativeDecisions`: it records no engine, or
+/// records that it allows no speculative decisions.
+fn never_marked(execution_context: &BTreeMap<String, JsonValue>) -> bool {
+    if !matches!(
+        execution_context.get("workflowVm"),
+        Some(JsonValue::String(_))
+    ) {
+        return true;
+    }
+    matches!(
+        execution_context.get(super::ahead::SPECULATIVE_DECISIONS),
+        Some(JsonValue::Bool(false))
+    )
+}
+
+use super::Log as Log0;
+
+impl Log0 {
+    /// Drops the first `count` events, which a checkpoint at `cursor`
+    /// holds, as if the delivery had read the log after the cursor.
+    fn cut(&mut self, count: u64, cursor: String) {
+        let rest = self.events.split_off(count as usize);
+        self.events.clear();
+        self.declarations.clear();
+        for event in rest {
+            self.push(event);
+        }
+        self.restored = count;
+        self.hydrated = 0;
+        self.base = Some(cursor);
+    }
+
+    /// An empty log to read after a checkpoint's cursor.
+    fn tail(cursor: String) -> Log0 {
+        Log0 {
+            base: Some(cursor),
+            ..Log0::default()
+        }
+    }
 }
 
 #[cfg(test)]

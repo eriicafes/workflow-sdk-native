@@ -29,6 +29,10 @@ pub enum WorldCall {
     /// otherwise.
     #[serde(rename = "events.list")]
     EventsList(EventsListInput),
+    /// Lists the events of one step, hook or wait of a run, in log order
+    /// unless the pagination says otherwise.
+    #[serde(rename = "events.listByCorrelationId")]
+    EventsListByCorrelationId(crate::client::EventsListByCorrelationIdInput),
     /// Reads one event of a run, with its data.
     #[serde(rename = "events.get")]
     EventsGet(EventsGetInput),
@@ -69,6 +73,7 @@ impl WorldCall {
         match self {
             Self::RunsGet(_) => "runs.get",
             Self::EventsList(_) => "events.list",
+            Self::EventsListByCorrelationId(_) => "events.listByCorrelationId",
             Self::EventsGet(_) => "events.get",
             Self::EventsCreate(_) => "events.create",
             Self::EventsCreateBatch(_) => "events.createBatch",

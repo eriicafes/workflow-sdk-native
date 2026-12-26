@@ -260,6 +260,7 @@ impl Session {
                 }
                 self.delivery.sandbox_replayed(now, result)
             }
+            Answer::CheckpointLoaded { result } => self.delivery.checkpoint_loaded(now, result),
             Answer::StepDone { step_id, outcome } => {
                 match &outcome {
                     StepOutcome::Completed { output } => check_value(output)?,
@@ -386,6 +387,7 @@ impl Session {
             turbo: report.turbo,
             turbo_skipped_message_age_ms: report.turbo_skipped_message_age_ms,
             disable_run_ahead_live_order: report.disable_run_ahead_live_order,
+            checkpoint: report.checkpoint,
         });
     }
 
@@ -443,13 +445,18 @@ impl Session {
                     let SandboxAsk {
                         engine,
                         run,
+                        restore,
                         events,
                     } = *ask;
                     actions.push(Action::SandboxReplay {
                         engine,
                         run,
+                        restore,
                         events,
                     });
+                }
+                Asked::LoadCheckpoint(engine, run_id) => {
+                    actions.push(Action::LoadCheckpoint { engine, run_id })
                 }
                 Asked::Step(invocation) => actions.push(Action::StartStep(invocation)),
                 // A read's deadline follows the read.

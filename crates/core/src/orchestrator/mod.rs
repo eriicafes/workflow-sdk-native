@@ -16,7 +16,6 @@ pub(crate) mod attributes;
 pub use attributes::check_changes as check_attribute_changes;
 pub(crate) mod aborts;
 mod ahead;
-#[allow(dead_code)]
 mod checkpoint;
 mod children;
 mod engine;
@@ -237,6 +236,8 @@ pub(crate) struct OrchestratorDelivery {
     sandbox_fed: Option<Vec<EventId>>,
     /// The delivery booted the run's workflow on its sandboxed engine.
     sandbox_booted: bool,
+    /// The checkpoints of the run's workflow on its sandboxed engine.
+    checkpoint: checkpoint::Checkpoints,
     /// The mark of the write in flight, whose answer must echo it.
     mark_sent: Option<u64>,
     /// The World answered a marked write without its mark, as the SDK's
@@ -402,6 +403,11 @@ enum State {
     },
     /// Waiting for the workflow to yield.
     Replaying,
+    /// Waiting for the run's stored checkpoint to load.
+    LoadCheckpoint,
+    /// Waiting for the events before a restored checkpoint of the
+    /// operations the workflow holds open, which `result` reported.
+    Hydrate(Box<checkpoint::Hydrating>),
     /// Waiting for the `hook_received` of a resume carried on the message.
     ResumeHook,
     /// Waiting for a hook write.
@@ -558,6 +564,20 @@ struct Log {
     events: Vec<Event>,
     /// The index of each declaration, by the ULID of its correlation ID.
     declarations: HashMap<String, usize>,
+    /// The log positions before the first event the delivery read after a
+    /// checkpoint's cursor, which it doesn't hold; 0 for a whole log.
+    restored: u64,
+    /// The events before those positions the delivery read by their
+    /// correlation, which start `events`.
+    hydrated: usize,
+    /// The cursor the delivery reads the log after: a checkpoint's.
+    base: Option<String>,
+    /// The cursor after the delivery's last page of the log, and the log
+    /// positions it covers.
+    cursor: Option<String>,
+    through: u64,
+    /// The fence the first page of the delivery's last read carried.
+    fence: Option<crate::protocol::world::EventLogSnapshot>,
 }
 
 impl OrchestratorDelivery {
@@ -643,6 +663,7 @@ impl OrchestratorDelivery {
             consumed_through: 0,
             sandbox_fed: None,
             sandbox_booted: false,
+            checkpoint: checkpoint::Checkpoints::default(),
             mark_sent: None,
             live_order_disabled: false,
             run_ahead_restarts: 0,
@@ -835,6 +856,9 @@ impl OrchestratorDelivery {
                     Some(Err(error)) if self.past_max_deliveries.is_some() => {
                         return self.max_deliveries_unwritten("events.list", &error);
                     }
+                    Some(Err(error)) if first && self.log.base.is_some() => {
+                        return self.tail_refused(&error);
+                    }
                     Some(Err(error)) => return retry(call_failed("events.list", &error)),
                     _ => return retry("events.list returned no events"),
                 };
@@ -851,6 +875,9 @@ impl OrchestratorDelivery {
                         _ => return retry("runs.getEncryptionKey returned no key"),
                     }
                 }
+                if first {
+                    self.log.fence = page.snapshot;
+                }
                 if first && let Some(snapshot) = page.snapshot {
                     self.in_band = snapshot.seq_in_band;
                 }
@@ -862,6 +889,10 @@ impl OrchestratorDelivery {
                 }
                 for event in page.data {
                     self.log.push(event);
+                }
+                if page.cursor.is_some() {
+                    self.log.cursor = page.cursor.clone();
+                    self.log.through = self.log.positions();
                 }
                 // A run past its ceiling fails on what the read holds,
                 // without reading the rest of its log.
@@ -882,10 +913,15 @@ impl OrchestratorDelivery {
                 if let Some(max) = self.past_max_deliveries {
                     return self.fail_max_deliveries(now, max);
                 }
-                if !matches!(
-                    self.log.events.first().map(|event| &event.kind),
-                    Some(EventKind::RunCreated(_))
-                ) {
+                if let Some(action) = self.tail_read() {
+                    return action;
+                }
+                if self.log.restored == 0
+                    && !matches!(
+                        self.log.events.first().map(|event| &event.kind),
+                        Some(EventKind::RunCreated(_))
+                    )
+                {
                     return retry(format!(
                         "the event log of run {} does not start with run_created",
                         self.message.run_id.0
@@ -912,7 +948,7 @@ impl OrchestratorDelivery {
                     return self.fail_max_events();
                 }
                 if self.started_clean.is_none() {
-                    self.started_clean = Some(self.log.started_clean());
+                    self.started_clean = Some(self.log.restored == 0 && self.log.started_clean());
                 }
                 if self.run().status == Status::Pending {
                     let event = self.run_started(now);
@@ -1036,6 +1072,8 @@ impl OrchestratorDelivery {
             State::WakeVictims(writes) => self.write_hooks(now, *writes),
             State::WriteAborts(writes) => self.abort_written(now, *writes, results.next()),
             State::Replaying => unreachable!("a replaying orchestrator waits for the SDK"),
+            State::LoadCheckpoint => unreachable!("a loading orchestrator waits for the host"),
+            State::Hydrate(hydrating) => self.hydrated(now, *hydrating, results.collect()),
             State::Declare { mut rest } => {
                 if let Err(action) = self.written_batch(now, results.next(), false) {
                     return action;
@@ -2058,13 +2096,17 @@ impl OrchestratorDelivery {
         }
     }
 
-    /// The events the run's ceiling counts: all but `noop`s.
+    /// The events the run's ceiling counts: all but `noop`s, and the log
+    /// positions a checkpoint restored, as the SDK's QuickJS orchestrator
+    /// adds its snapshot's `eventCount`, also while it reads the log after
+    /// the snapshot's cursor.
     fn workflow_events(&self) -> usize {
-        self.log
-            .events
-            .iter()
-            .filter(|event| !matches!(event.kind, EventKind::Noop))
-            .count()
+        self.log.restored as usize
+            + self.checkpoint.tail_events() as usize
+            + self.log.events[self.log.hydrated..]
+                .iter()
+                .filter(|event| !matches!(event.kind, EventKind::Noop))
+                .count()
     }
 
     /// Fails the run with an error of the core's own, in-band.
@@ -2287,6 +2329,7 @@ impl OrchestratorDelivery {
             );
             self.log(record);
             self.divergence_report = Some((report, false));
+            self.full_loads();
             return self.read_run();
         }
         let ids: Vec<&str> = ids.iter().map(|id| id.0.as_str()).collect();
@@ -2359,6 +2402,7 @@ impl OrchestratorDelivery {
     /// reads the run's log, with its key on the delivery's first read.
     fn run_found(&mut self, run: Run) -> Action {
         if run.status.is_terminal() {
+            self.found_ended(&run);
             return Action::Done(DeliveryOutcome::Ack);
         }
         // Past the most deliveries, a run of an earlier spec fails as its
@@ -2395,9 +2439,18 @@ impl OrchestratorDelivery {
             return retry(IN_BAND_FENCE_MISSING);
         }
         self.run = Some(run);
-        self.log = Log::default();
+        if let Some(action) = self.look_for_checkpoint() {
+            return action;
+        }
+        self.read_log()
+    }
+
+    /// Reads the run's log: after the checkpoint the delivery restores
+    /// from, else whole, with the run's key on the delivery's first read.
+    pub(super) fn read_log(&mut self) -> Action {
+        self.log = self.log.fresh();
         let key = !self.keys_read;
-        let mut calls = vec![self.list_events(None)];
+        let mut calls = vec![self.list_events(self.log.base.clone())];
         if key {
             let run = self.run();
             calls.push(WorldCall::RunsGetEncryptionKey(RunsGetEncryptionKeyInput {
@@ -2885,6 +2938,46 @@ impl Log {
         })
     }
 
+    /// The log positions the delivery holds or restored through.
+    fn positions(&self) -> u64 {
+        self.restored + (self.events.len() - self.hydrated) as u64
+    }
+
+    /// The log to read again: what a checkpoint restored with its hydrated
+    /// events, else empty.
+    fn fresh(&mut self) -> Log {
+        let mut log = Log {
+            restored: self.restored,
+            base: self.base.clone(),
+            ..Log::default()
+        };
+        for event in self.events.drain(..self.hydrated) {
+            log.push(event);
+        }
+        log.hydrated = log.events.len();
+        log
+    }
+
+    /// Puts events before the restored positions, which the delivery read
+    /// by their correlation, at the start of the log.
+    fn hydrate(&mut self, mut events: Vec<Event>) {
+        events.retain(|event| {
+            !self.events[..self.hydrated]
+                .iter()
+                .any(|known| known.event_id == event.event_id)
+        });
+        events.sort_by_key(|event| event.event_id.slot().unwrap_or(0));
+        let count = events.len();
+        let rest = self.events.split_off(self.hydrated);
+        let mut prefix = std::mem::take(&mut self.events);
+        prefix.extend(events);
+        self.declarations.clear();
+        for event in prefix.into_iter().chain(rest) {
+            self.push(event);
+        }
+        self.hydrated += count;
+    }
+
     /// Appends an event read in log order.
     fn push(&mut self, event: Event) {
         let declares = match &event.kind {
@@ -2922,7 +3015,7 @@ impl Log {
     /// one, or else by its ID.
     fn holds(&self, event: &Event) -> bool {
         match event.event_id.slot() {
-            Some(slot) => slot as usize <= self.events.len(),
+            Some(slot) => slot <= self.positions(),
             None => self
                 .events
                 .iter()

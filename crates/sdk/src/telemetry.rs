@@ -583,6 +583,9 @@ mod imp {
             }
             WorldCall::EventsGet(input) => internal("world.events.get", run(&input.run_id)),
             WorldCall::EventsList(input) => internal("world.events.list", run(&input.run_id)),
+            WorldCall::EventsListByCorrelationId(input) => {
+                internal("world.events.listByCorrelationId", run(&input.run_id))
+            }
             WorldCall::StreamsWriteMulti(input) => {
                 let mut attributes = run(&input.run_id);
                 attributes.push(KeyValue::new("workflow.stream.name", input.name.clone()));

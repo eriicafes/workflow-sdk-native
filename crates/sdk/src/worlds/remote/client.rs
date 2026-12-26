@@ -170,6 +170,12 @@ impl RemoteWorld {
                 let output = self.rpc("events.list", to_wire(&input)).await?;
                 Ok(WorldResult::Events(read(fill_page(output, fill_event))?))
             }
+            WorldCall::EventsListByCorrelationId(input) => {
+                let output = self
+                    .rpc("events.listByCorrelationId", to_wire(&input))
+                    .await?;
+                Ok(WorldResult::Events(read(fill_page(output, fill_event))?))
+            }
             WorldCall::EventsGet(EventsGetInput { run_id, event_id }) => {
                 let input = map(vec![
                     ("runId", Value::Text(run_id.0)),

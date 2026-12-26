@@ -554,12 +554,17 @@ impl OrchestratorDelivery {
     }
 
     /// Returns the run's start hook, which its creation claimed: its ID and
-    /// token.
+    /// token. A log read after a checkpoint lacks the run's creation, whose
+    /// start hook the run carries.
     pub(super) fn start_hook(&self) -> Option<(HookId, String)> {
-        let EventKind::RunCreated(created) = &self.log.events.first()?.kind else {
-            return None;
+        let hook = if self.log.restored > 0 {
+            self.run().start_hook.as_ref()?
+        } else {
+            let EventKind::RunCreated(created) = &self.log.events.first()?.kind else {
+                return None;
+            };
+            created.start_hook.as_ref()?
         };
-        let hook = created.start_hook.as_ref()?;
         let run_id = &self.run().run_id.0;
         let id = HookId(format!(
             "hook_{}",

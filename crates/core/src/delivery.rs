@@ -22,7 +22,9 @@ use crate::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunDispatchContext, WORKFLOW_QUEUE_PREFIX,
     WorkflowInvokePayload, queue_prefix, queue_workflow_name, workflow_queue_name,
 };
-use crate::protocol::sandbox::{SandboxResult, WorkflowVm};
+use crate::protocol::sandbox::{
+    CheckpointDone, CheckpointLoad, CheckpointSource, SandboxResult, WorkflowVm,
+};
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
@@ -59,6 +61,8 @@ pub(crate) struct Delivery {
     exit: (Option<String>, bool),
     /// Whether the World answered a marked write without its mark.
     disable_live_order: bool,
+    /// What the host does with the run's checkpoints as the delivery ends.
+    checkpoint: Option<CheckpointDone>,
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The timer of the deadline of the orchestrator's read in flight.
@@ -83,6 +87,8 @@ pub(crate) enum Asked {
     Replay(Vec<Job>),
     /// A replay of the workflow on a sandboxed engine.
     SandboxReplay(Box<SandboxAsk>),
+    /// The load of a run's stored checkpoint.
+    LoadCheckpoint(WorkflowVm, RunId),
     /// A step to start.
     Step(StepInvocation),
     /// A timer: the deadline of a read the orchestrator makes.
@@ -109,6 +115,8 @@ pub(crate) enum Action {
     Replay(Vec<Job>),
     /// A replay of the workflow on a sandboxed engine.
     SandboxReplay(Box<SandboxAsk>),
+    /// The load of the run's stored checkpoint on its sandboxed engine.
+    LoadCheckpoint(WorkflowVm),
     /// The steps it started, and those running, until one returns or, when
     /// set, until the time passes or another writer appends to the run's
     /// log.
@@ -137,6 +145,7 @@ pub(crate) enum Action {
 pub(crate) struct SandboxAsk {
     pub(crate) engine: WorkflowVm,
     pub(crate) run: Option<Box<Run>>,
+    pub(crate) restore: Option<CheckpointSource>,
     pub(crate) events: Vec<Event>,
 }
 
@@ -199,6 +208,7 @@ impl Delivery {
             logs: Vec::new(),
             exit: (None, false),
             disable_live_order: false,
+            checkpoint: None,
             next_id: 1,
             deadline: None,
             abandoned: HashSet::new(),
@@ -245,6 +255,7 @@ impl Delivery {
             exit_reason: self.exit.0.take(),
             handoff: self.exit.1,
             disable_run_ahead_live_order: self.disable_live_order,
+            checkpoint: self.checkpoint.take(),
         }
     }
 
@@ -403,6 +414,23 @@ impl Delivery {
         Ok(())
     }
 
+    /// Answers the load of a run's stored checkpoint.
+    pub(crate) fn checkpoint_loaded(
+        &mut self,
+        now: Timestamp,
+        result: CheckpointLoad,
+    ) -> Result<(), ProtocolError> {
+        self.now = self.now.max(now);
+        let (Action::LoadCheckpoint(_), Machine::Orchestrator(orchestrator)) =
+            (&self.action, &mut self.machine)
+        else {
+            return Err(ProtocolError("no checkpoint load is outstanding".into()));
+        };
+        let action = orchestrator.on_checkpoint_loaded(self.now, result);
+        self.enter(action);
+        Ok(())
+    }
+
     /// Hands the machine the steps that returned while it awaits steps.
     pub(crate) fn steps_done(&mut self, now: Timestamp, completed: Vec<StepCompletion>) {
         self.now = self.now.max(now);
@@ -516,6 +544,13 @@ impl Delivery {
             }
             Action::Replay(jobs) => self.asked.push(Asked::Replay(jobs.clone())),
             Action::SandboxReplay(ask) => self.asked.push(Asked::SandboxReplay(ask.clone())),
+            Action::LoadCheckpoint(engine) => {
+                let Machine::Orchestrator(orchestrator) = &self.machine else {
+                    unreachable!("only an orchestrator loads checkpoints")
+                };
+                let run_id = orchestrator.run_id().clone();
+                self.asked.push(Asked::LoadCheckpoint(*engine, run_id));
+            }
             Action::AwaitSteps { start, .. } => {
                 self.running.extend(start.iter().cloned());
                 self.asked.extend(start.iter().cloned().map(Asked::Step));
@@ -551,6 +586,7 @@ impl Delivery {
                     self.logs = orchestrator.take_logs();
                     self.exit = orchestrator.exit();
                     self.disable_live_order = orchestrator.live_order_disabled();
+                    self.checkpoint = orchestrator.take_checkpoint();
                 }
                 self.machine = Machine::Done;
             }
@@ -897,6 +933,8 @@ pub(crate) struct Report {
     pub(crate) turbo: bool,
     /// The age of a first message too old for the turbo path.
     pub(crate) turbo_skipped_message_age_ms: Option<u64>,
+    /// What the host does with the run's checkpoints.
+    pub(crate) checkpoint: Option<CheckpointDone>,
 }
 
 #[cfg(test)]

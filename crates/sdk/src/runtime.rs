@@ -435,7 +435,8 @@ impl Runtime {
                     }
                     // The SDK declares only the node engine, which the core
                     // replays with jobs.
-                    Action::SandboxReplay { engine, .. } => {
+                    Action::SandboxReplay { engine, .. }
+                    | Action::LoadCheckpoint { engine, .. } => {
                         return DeliveryOutcome::Retry {
                             message: format!("the SDK runs no {} engine", engine.name()),
                         };
@@ -474,6 +475,9 @@ impl Runtime {
                         turbo,
                         turbo_skipped_message_age_ms,
                         disable_run_ahead_live_order,
+                        // Only a host that runs a sandboxed engine holds
+                        // checkpoints.
+                        checkpoint: _,
                     } => {
                         if disable_run_ahead_live_order {
                             self.live_order_disabled.store(true, Ordering::Relaxed);

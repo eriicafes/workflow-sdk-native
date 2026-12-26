@@ -311,7 +311,7 @@ impl OrchestratorDelivery {
     /// The events of the log the World committed: all but the outcomes
     /// written ahead, which end it.
     pub(super) fn committed_events(&self) -> usize {
-        self.log.events.len() - self.ahead.len()
+        self.log.positions() as usize - self.ahead.len()
     }
 
     /// Returns the write that carries the outcomes written ahead before

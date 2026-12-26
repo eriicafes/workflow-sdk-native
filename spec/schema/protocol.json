@@ -179,6 +179,17 @@
               ],
               "description": "The run, when the replay starts the workflow over."
             },
+            "restore": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckpointSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `run`, the checkpoint the workflow starts from instead of\nthe run's start: `events` are those after it."
+            },
             "events": {
               "type": "array",
               "items": {
@@ -193,6 +204,29 @@
             "events"
           ],
           "description": "Workflow code to run on a sandboxed engine, such as the Workflow\nSDK's QuickJS VM: events to hand it, in order, before running the\nworkflow until it can make no more progress. The host answers with\n[`Answer::SandboxReplayed`], and keeps the workflow for the\ndelivery's next replay.\n\nA replay with `run` boots the engine for the run and replays it\nfrom its start, discarding the workflow the host holds; any other\nhands the workflow it holds the events since the last one."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "loadCheckpoint"
+            },
+            "engine": {
+              "$ref": "#/$defs/WorkflowVm",
+              "description": "The engine."
+            },
+            "runId": {
+              "$ref": "#/$defs/RunId",
+              "description": "The run."
+            }
+          },
+          "required": [
+            "type",
+            "engine",
+            "runId"
+          ],
+          "description": "Load the snapshot the World stores for a run on a sandboxed engine\n(`experimental_snapshots.load`), check it, open it with the run's\nkey and hold it for the delivery's restore. The host answers with\n[`Answer::CheckpointLoaded`]."
         },
         {
           "$ref": "#/$defs/StepInvocation",
@@ -326,6 +360,17 @@
             "disableRunAheadLiveOrder": {
               "type": "boolean",
               "description": "Whether the World answered a write that carried\n`consumedThrough` without it, as the Workflow SDK's\n`disableRunAheadLiveOrderFor` records: the host declares no\n`consumedThrough` capability for the World in the deliveries it\nstarts after, for the rest of the process."
+            },
+            "checkpoint": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CheckpointDone"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the host does with the checkpoints of a run on a sandboxed\nengine as the delivery ends: capture the suspended workflow it\nholds, drop its parked heap, delete its stored snapshot, and\nwhat the process remembers of its snapshot threshold."
             }
           },
           "required": [
@@ -1549,6 +1594,24 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "checkpointLoaded"
+            },
+            "result": {
+              "$ref": "#/$defs/CheckpointLoad",
+              "description": "What it found."
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "description": "What the host found of a run's stored snapshot after an\n[`Action::LoadCheckpoint`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "stepDone"
             },
             "stepId": {
@@ -1892,6 +1955,187 @@
         }
       },
       "description": "The World behavior the core adapts to, as the Workflow SDK's\n`WorldCapabilities` names it. Each is unsupported when unset, so a World\nthat declares nothing gets the conservative behavior.\n\nIt reads a World's declaration as the SDK's `parseWorldCapabilities`\ndoes: an unknown key is ignored, and a capability of another shape than\nits own (a boolean, or `{active}` for `hookRetention` and\n`atomicStartHook`) reads as unset."
+    },
+    "CheckpointCapture": {
+      "type": "object",
+      "properties": {
+        "persist": {
+          "type": "boolean",
+          "description": "Store it as the run's snapshot, after the delivery's response."
+        },
+        "park": {
+          "type": "boolean",
+          "description": "Park it in the process's memory."
+        },
+        "eventsCursor": {
+          "type": "string",
+          "description": "The cursor after the delivery's last read of the log."
+        },
+        "eventCount": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The log positions through that cursor."
+        },
+        "slotTracked": {
+          "type": "boolean",
+          "description": "The log's event IDs are slots."
+        },
+        "neverMarked": {
+          "type": "boolean",
+          "description": "The run's log can never hold a `consumedThrough` mark\n(`neverAllowsSpeculativeDecisions`)."
+        },
+        "fedThroughSlot": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The highest slot the delivery handed the workflow, which may lie\nabove the cursor; the host proves the cursor covers the heap\n(`positionCoveringHeap`) before it stores or parks it."
+        },
+        "eventsSincePersisted": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The events the heap consumed since a snapshot was last stored, which\na parked heap carries."
+        },
+        "scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The core's scan of the log the heap consumed, which a parked heap\ncarries for the delivery that restores it."
+        }
+      },
+      "required": [
+        "eventsCursor",
+        "eventCount"
+      ],
+      "description": "A capture of a suspended workflow's heap, to store, to park, or both."
+    },
+    "CheckpointDone": {
+      "type": "object",
+      "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckpointCapture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Capture the suspended workflow the host holds."
+        },
+        "evict": {
+          "type": "boolean",
+          "description": "Drop the heap the host holds parked for the run."
+        },
+        "delete": {
+          "type": "boolean",
+          "description": "Delete the snapshot the World stores for the run, after the\ndelivery's response."
+        },
+        "forget": {
+          "type": "boolean",
+          "description": "The run ended or was found ended: the process forgets what it saw\nof its snapshot threshold."
+        },
+        "belowThreshold": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "The run suspended below its snapshot threshold, with no snapshot\nstored that the delivery knows of (`noteSnapshotThresholdProgress`):\n`true` below it, `false` at or past it."
+        }
+      },
+      "description": "What the host does with the run's checkpoints as a delivery ends, as\n[`Action::Done`](crate::worker::Action::Done) carries it."
+    },
+    "CheckpointLoad": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "missing"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "description": "The World stores none."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unusable"
+            },
+            "stored": {
+              "type": "boolean",
+              "description": "The World stores a snapshot for the run."
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Why, as the SDK names the fallback (`load_failed`,\n`format_mismatch`, `out_of_bounds`, `invalid_count`, or a\n`SnapshotRejectedError`'s reason); unset when snapshots are off\nfor the run."
+            }
+          },
+          "required": [
+            "type",
+            "stored"
+          ],
+          "description": "The host can't restore from it: it failed to load, or its format,\nengine, bounds or bytes are not the host's. The host logs why, as\nthe SDK does."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "loaded"
+            },
+            "eventsCursor": {
+              "type": "string",
+              "description": "The log cursor that covers exactly the events the heap consumed."
+            },
+            "eventCount": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The log positions through that cursor."
+            }
+          },
+          "required": [
+            "type",
+            "eventsCursor",
+            "eventCount"
+          ],
+          "description": "The host opened it and holds it for the delivery's restore."
+        }
+      ],
+      "description": "What the host found of the run's stored snapshot after an\n[`Action::LoadCheckpoint`](crate::worker::Action::LoadCheckpoint)."
+    },
+    "CheckpointSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "parked",
+          "description": "The heap the host holds parked for the run\n([`QuickJsSettings::parked`])."
+        },
+        {
+          "type": "string",
+          "const": "storage",
+          "description": "The snapshot the World stores for the run, which an\n[`Action::LoadCheckpoint`](crate::worker::Action::LoadCheckpoint)\nloaded."
+        }
+      ],
+      "description": "Where the checkpoint a replay restores the workflow from is held."
     },
     "ClientCall": {
       "oneOf": [
@@ -7808,6 +8052,48 @@
       },
       "description": "The page of a list to read."
     },
+    "ParkedCheckpoint": {
+      "type": "object",
+      "properties": {
+        "eventsCursor": {
+          "type": "string",
+          "description": "The log cursor that covers exactly the events the heap consumed.",
+          "default": ""
+        },
+        "eventCount": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The log positions through that cursor.",
+          "default": 0
+        },
+        "unusable": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the heap can't be restored, as the SDK names a parked miss\n(`invalid_metadata`, `format_mismatch`): unset when it can."
+        },
+        "eventsSincePersisted": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The events the heap consumed since a snapshot of the run was last\nstored (`eventsSincePersisted`)."
+        },
+        "scan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Value"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The core's scan of the run's log before the heap's cursor, as a\n[`CheckpointCapture`] handed it."
+        }
+      },
+      "description": "A heap the host holds parked in memory for a run, as the Workflow SDK's\nparked QuickJS cache holds it."
+    },
     "Payload": {
       "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
       "type": "string",
@@ -8623,6 +8909,31 @@
         "atThreshold": {
           "type": "boolean",
           "description": "The process saw the run reach its snapshot threshold\n(`runsAtSnapshotThreshold`)."
+        },
+        "oversized": {
+          "type": "boolean",
+          "description": "The process found the run's heap too large to snapshot\n(`oversizedSnapshotRuns`): no delivery captures it again."
+        },
+        "parking": {
+          "type": "boolean",
+          "description": "The process parks suspended heaps in memory\n(`isParkedQuickJSCacheEnabled`)."
+        },
+        "parkingMinEvents": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The events a run's log holds before a delivery parks its heap\nbelow the snapshot threshold (`getParkedQuickJSCacheMinEvents`)."
+        },
+        "parked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParkedCheckpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The heap the process holds parked for the run, when it holds one."
         }
       },
       "description": "A host's settings for the snapshots of the Workflow SDK's QuickJS VM,\nand the process's hints about the delivery's run, as the SDK's QuickJS\norchestrator reads them."
@@ -13385,6 +13696,23 @@
             "input"
           ],
           "description": "Lists a run's events, in log order unless the pagination says\notherwise."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "events.listByCorrelationId"
+            },
+            "input": {
+              "$ref": "#/$defs/EventsListByCorrelationIdInput"
+            }
+          },
+          "required": [
+            "method",
+            "input"
+          ],
+          "description": "Lists the events of one step, hook or wait of a run, in log order\nunless the pagination says otherwise."
         },
         {
           "type": "object",

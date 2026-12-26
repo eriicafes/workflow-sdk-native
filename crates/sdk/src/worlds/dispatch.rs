@@ -32,6 +32,19 @@ pub(crate) async fn call(world: &dyn World, call: WorldCall) -> Result<WorldResu
             .await
             .map(|x| WorldResult::Event(Box::new(x))),
         WorldCall::EventsList(input) => world.events().list(input).await.map(WorldResult::Events),
+        WorldCall::EventsListByCorrelationId(input) => world
+            .events()
+            .list_by_correlation_id(input)
+            .await
+            .map(|page| {
+                WorldResult::Events(EventsPage {
+                    data: page.data,
+                    cursor: page.cursor,
+                    has_more: page.has_more,
+                    snapshot: None,
+                    max_events: None,
+                })
+            }),
         WorldCall::StreamsWriteMulti(input) => world
             .streams()
             .write_multi(input)

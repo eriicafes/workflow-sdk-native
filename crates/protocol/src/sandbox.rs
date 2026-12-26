@@ -314,7 +314,7 @@ impl SandboxOperation {
 /// A host's settings for the snapshots of the Workflow SDK's QuickJS VM,
 /// and the process's hints about the delivery's run, as the SDK's QuickJS
 /// orchestrator reads them.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct QuickJsSettings {
@@ -340,4 +340,161 @@ pub struct QuickJsSettings {
     /// (`runsAtSnapshotThreshold`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub at_threshold: bool,
+    /// The process found the run's heap too large to snapshot
+    /// (`oversizedSnapshotRuns`): no delivery captures it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub oversized: bool,
+    /// The process parks suspended heaps in memory
+    /// (`isParkedQuickJSCacheEnabled`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parking: bool,
+    /// The events a run's log holds before a delivery parks its heap
+    /// below the snapshot threshold (`getParkedQuickJSCacheMinEvents`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub parking_min_events: u64,
+    /// The heap the process holds parked for the run, when it holds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<ParkedCheckpoint>,
+}
+
+/// A heap the host holds parked in memory for a run, as the Workflow SDK's
+/// parked QuickJS cache holds it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ParkedCheckpoint {
+    /// The log cursor that covers exactly the events the heap consumed.
+    #[serde(default)]
+    pub events_cursor: String,
+    /// The log positions through that cursor.
+    #[serde(default)]
+    pub event_count: u64,
+    /// Why the heap can't be restored, as the SDK names a parked miss
+    /// (`invalid_metadata`, `format_mismatch`): unset when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unusable: Option<String>,
+    /// The events the heap consumed since a snapshot of the run was last
+    /// stored (`eventsSincePersisted`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub events_since_persisted: u64,
+    /// The core's scan of the run's log before the heap's cursor, as a
+    /// [`CheckpointCapture`] handed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<crate::event::JsonValue>,
+}
+
+/// Where the checkpoint a replay restores the workflow from is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CheckpointSource {
+    /// The heap the host holds parked for the run
+    /// ([`QuickJsSettings::parked`]).
+    Parked,
+    /// The snapshot the World stores for the run, which an
+    /// [`Action::LoadCheckpoint`](crate::worker::Action::LoadCheckpoint)
+    /// loaded.
+    Storage,
+}
+
+/// What the host found of the run's stored snapshot after an
+/// [`Action::LoadCheckpoint`](crate::worker::Action::LoadCheckpoint).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CheckpointLoad {
+    /// The World stores none.
+    Missing,
+    /// The host can't restore from it: it failed to load, or its format,
+    /// engine, bounds or bytes are not the host's. The host logs why, as
+    /// the SDK does.
+    Unusable {
+        /// The World stores a snapshot for the run.
+        stored: bool,
+        /// Why, as the SDK names the fallback (`load_failed`,
+        /// `format_mismatch`, `out_of_bounds`, `invalid_count`, or a
+        /// `SnapshotRejectedError`'s reason); unset when snapshots are off
+        /// for the run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// The host opened it and holds it for the delivery's restore.
+    Loaded {
+        /// The log cursor that covers exactly the events the heap consumed.
+        events_cursor: String,
+        /// The log positions through that cursor.
+        event_count: u64,
+    },
+}
+
+/// What the host does with the run's checkpoints as a delivery ends, as
+/// [`Action::Done`](crate::worker::Action::Done) carries it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointDone {
+    /// Capture the suspended workflow the host holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CheckpointCapture>,
+    /// Drop the heap the host holds parked for the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub evict: bool,
+    /// Delete the snapshot the World stores for the run, after the
+    /// delivery's response.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delete: bool,
+    /// The run ended or was found ended: the process forgets what it saw
+    /// of its snapshot threshold.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forget: bool,
+    /// The run suspended below its snapshot threshold, with no snapshot
+    /// stored that the delivery knows of (`noteSnapshotThresholdProgress`):
+    /// `true` below it, `false` at or past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below_threshold: Option<bool>,
+}
+
+/// A capture of a suspended workflow's heap, to store, to park, or both.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointCapture {
+    /// Store it as the run's snapshot, after the delivery's response.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persist: bool,
+    /// Park it in the process's memory.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub park: bool,
+    /// The cursor after the delivery's last read of the log.
+    pub events_cursor: String,
+    /// The log positions through that cursor.
+    pub event_count: u64,
+    /// The log's event IDs are slots.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slot_tracked: bool,
+    /// The run's log can never hold a `consumedThrough` mark
+    /// (`neverAllowsSpeculativeDecisions`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_marked: bool,
+    /// The highest slot the delivery handed the workflow, which may lie
+    /// above the cursor; the host proves the cursor covers the heap
+    /// (`positionCoveringHeap`) before it stores or parks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fed_through_slot: Option<u64>,
+    /// The events the heap consumed since a snapshot was last stored, which
+    /// a parked heap carries.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub events_since_persisted: u64,
+    /// The core's scan of the log the heap consumed, which a parked heap
+    /// carries for the delivery that restores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan: Option<crate::event::JsonValue>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }

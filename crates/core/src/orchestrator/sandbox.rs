@@ -36,11 +36,26 @@ impl OrchestratorDelivery {
     /// host holds has not taken, or the whole log when it holds none or
     /// took events the log no longer starts with.
     pub(super) fn sandbox_replay(&mut self, now: Timestamp, engine: WorkflowVm) -> Action {
-        let order = consumption_order(&self.log.events);
+        // The events before a restored checkpoint the delivery read by
+        // their correlation are not the workflow's to take.
+        let hydrated = self.log.hydrated;
+        let order: Vec<usize> = consumption_order(&self.log.events[hydrated..])
+            .into_iter()
+            .map(|index| index + hydrated)
+            .collect();
         let ids: Vec<EventId> = order
             .iter()
             .map(|&index| self.log.events[index].event_id.clone())
             .collect();
+        let retains = !self.restart
+            && self.start.optimizations.retains_workflow()
+            && self
+                .sandbox_fed
+                .as_ref()
+                .is_some_and(|fed| ids.starts_with(fed));
+        if !retains && let Some(action) = self.before_boot() {
+            return action;
+        }
         let restart = std::mem::take(&mut self.restart);
         let fed = match self.sandbox_fed.take() {
             Some(fed)
@@ -51,6 +66,10 @@ impl OrchestratorDelivery {
                 Some(fed.len())
             }
             _ => None,
+        };
+        let restore = match fed {
+            Some(_) => None,
+            None => self.take_restore(),
         };
         self.replay_began = now;
         // As the SDK's QuickJS engine counts a turn retained once the
@@ -71,6 +90,7 @@ impl OrchestratorDelivery {
                 Err(message) => return retry(message),
             }
         }
+        self.note_fed(fed.is_none().then_some(restore), &events);
         self.sandbox_fed = Some(ids);
         self.unseen_events = false;
         self.state = State::Replaying;
@@ -78,6 +98,7 @@ impl OrchestratorDelivery {
         Action::SandboxReplay(Box::new(SandboxAsk {
             engine,
             run,
+            restore,
             events,
         }))
     }
@@ -90,6 +111,11 @@ impl OrchestratorDelivery {
         now: Timestamp,
         result: SandboxResult,
     ) -> Result<Action, String> {
+        let result = match self.hydrate(now, result) {
+            Ok(action) => return Ok(action),
+            Err(result) => result,
+        };
+        self.note_result(&result);
         let operations = match &result {
             SandboxResult::Diverged { message, event_id } => {
                 // The workflow the engine holds is discarded with it.

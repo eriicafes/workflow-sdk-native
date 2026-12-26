@@ -341,6 +341,16 @@ async function answer(world, { method, input }) {
       const page = await world.events.list({ runId: input.runId, pagination, resolveData: "all" });
       return { events: withMaxEvents(page) };
     }
+    case "events.listByCorrelationId": {
+      const pagination = { sortOrder: "asc", ...input.pagination };
+      const page = await world.events.listByCorrelationId({
+        correlationId: input.correlationId,
+        pagination,
+        resolveData: input.resolveData ?? "all",
+        ...(input.runId ? { runId: input.runId } : {}),
+      });
+      return { events: page };
+    }
     case "events.get":
       return { event: { event: await world.events.get(input.runId, input.eventId, { resolveData: "all" }) } };
     case "events.create": {
