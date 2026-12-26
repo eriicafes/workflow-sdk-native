@@ -37,6 +37,7 @@ use crate::envelope;
 use crate::protocol::event::{Event, EventKind, LockAcquiredData, WaitCompletedData};
 use crate::protocol::ids::{HookId, StepId, WaitId};
 use crate::protocol::payload::{EncodedValue, Payload};
+use crate::protocol::sandbox::WorkflowVm;
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CHILD_RUN_COMPLETION_TOKEN_PREFIX, Job, READ_FINISHED_RUNS_STEP,
@@ -58,6 +59,11 @@ impl OrchestratorDelivery {
         }
         self.warn();
         self.rename_ahead();
+        match self.engine() {
+            Ok(WorkflowVm::Node) => {}
+            Ok(engine) => return self.sandbox_replay(now, engine),
+            Err(message) => return self.fail_setup(message),
+        }
         let jobs = self.job_events();
         let restart = std::mem::take(&mut self.restart);
         self.replay_began = now;

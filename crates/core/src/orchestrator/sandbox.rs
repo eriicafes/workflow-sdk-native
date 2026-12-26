@@ -1,0 +1,409 @@
+//! Replays of a run on a sandboxed engine, such as the Workflow SDK's
+//! QuickJS VM: the engine replays the workflow from the run's events
+//! itself and reports the operations it holds open, which the core
+//! records as it records the commands of a replay on `node`.
+//!
+//! The host holds the engine's workflow for the delivery, as it holds a
+//! workflow on `node`. The delivery's first replay boots the engine for the
+//! run and hands it the run's log; each replay after that hands the
+//! workflow the events the log gained since, while the events it took are
+//! the start of the log's, in the order the workflow consumes them, and
+//! boots it again otherwise.
+
+use std::cell::RefCell;
+use std::collections::{HashSet, VecDeque};
+
+use super::children::Children;
+use super::hooks::PassHook;
+use super::replay::consumption_order;
+use super::*;
+use crate::delivery::{Action, SandboxAsk, devalue_text, retry};
+use crate::envelope;
+use crate::protocol::entities::AttributeWriter;
+use crate::protocol::event::{
+    AttrSetData, Event, EventKind, HookCreatedData, LockCreatedData, LockReleasedData,
+    RateCreatedData,
+};
+use crate::protocol::ids::{EventId, HookId, StepId, WaitId};
+use crate::protocol::payload::Payload;
+use crate::protocol::sandbox::{SandboxOperation, SandboxResult, WorkflowVm};
+use crate::protocol::time::Timestamp;
+use crate::protocol::worker::InlinePolicy;
+use crate::seed::RunSeed;
+
+impl OrchestratorDelivery {
+    /// Replays the run on its sandboxed engine: the events the workflow the
+    /// host holds has not taken, or the whole log when it holds none or
+    /// took events the log no longer starts with.
+    pub(super) fn sandbox_replay(&mut self, now: Timestamp, engine: WorkflowVm) -> Action {
+        let order = consumption_order(&self.log.events);
+        let ids: Vec<EventId> = order
+            .iter()
+            .map(|&index| self.log.events[index].event_id.clone())
+            .collect();
+        let restart = std::mem::take(&mut self.restart);
+        let fed = match self.sandbox_fed.take() {
+            Some(fed)
+                if !restart
+                    && self.start.optimizations.retains_workflow()
+                    && ids.starts_with(&fed) =>
+            {
+                Some(fed.len())
+            }
+            _ => None,
+        };
+        self.replay_began = now;
+        self.replay_retained = fed.is_some();
+        if let Some(resume) = &mut self.resume {
+            resume.replay_started(now);
+        }
+        let mut events = Vec::with_capacity(order.len() - fed.unwrap_or(0));
+        for &index in &order[fed.unwrap_or(0)..] {
+            match open_event(&self.log.events[index], self.keys.as_ref()) {
+                Ok(event) => events.push(event),
+                Err(message) => return retry(message),
+            }
+        }
+        self.sandbox_fed = Some(ids);
+        self.unseen_events = false;
+        self.state = State::Replaying;
+        let run = fed.is_none().then(|| Box::new(self.run().clone()));
+        Action::SandboxReplay(Box::new(SandboxAsk {
+            engine,
+            run,
+            events,
+        }))
+    }
+
+    /// Takes where the workflow on the sandboxed engine stopped: records
+    /// the operations it holds open and the run's end, as a replay on
+    /// `node` records its commands, or recovers from its divergence.
+    pub(crate) fn on_sandbox_replayed(
+        &mut self,
+        now: Timestamp,
+        result: SandboxResult,
+    ) -> Result<Action, String> {
+        let operations = match &result {
+            SandboxResult::Diverged { message, event_id } => {
+                // The workflow the engine holds is discarded with it.
+                self.sandbox_fed = None;
+                let event_id = event_id
+                    .clone()
+                    .map(EventId)
+                    .or_else(|| self.log.events.last().map(|event| event.event_id.clone()))
+                    .unwrap_or_default();
+                return Ok(self.recover(
+                    now,
+                    Divergence {
+                        event_id,
+                        message: message.clone(),
+                    },
+                ));
+            }
+            SandboxResult::Suspended { operations }
+            | SandboxResult::Completed { operations, .. }
+            | SandboxResult::Failed { operations, .. } => operations,
+        };
+        let pass = self.sandbox_pass(operations)?;
+        if let Some((_, active)) = &mut self.divergence_report {
+            *active = true;
+        }
+        Ok(match result {
+            SandboxResult::Suspended { .. } => self.declare(now, pass),
+            SandboxResult::Completed { output, .. } => {
+                let output = self.wrap(devalue_text(&output));
+                let end = EventKind::RunCompleted(RunCompletedData {
+                    output: Some(output),
+                });
+                self.end_run(now, pass, end)
+            }
+            SandboxResult::Failed {
+                error, error_code, ..
+            } => {
+                let error = self.wrap(devalue_text(&error));
+                let end = EventKind::RunFailed(RunFailedData {
+                    error: Some(error),
+                    error_code,
+                });
+                self.end_run(now, pass, end)
+            }
+            SandboxResult::Diverged { .. } => unreachable!("a divergence recovers above"),
+        })
+    }
+
+    /// The pass of what the workflow holds open: the operations the log
+    /// does not hold yet, to record, and the hooks it holds.
+    fn sandbox_pass(&mut self, operations: &[SandboxOperation]) -> Result<Pass, String> {
+        let run = self.run();
+        let seed = RunSeed::new(&run.run_id.0, &run.workflow_name, &run.deployment_id)
+            .map_err(|error| format!("run {}: {error}", run.run_id.0))?;
+        let message_id = self.message_id();
+        let mut pass = Pass {
+            seed,
+            reached: HashSet::new(),
+            attributes: Vec::new(),
+            rates: Vec::new(),
+            locks: Vec::new(),
+            releases: Vec::new(),
+            steps: Vec::new(),
+            waits: Vec::new(),
+            hooks: Vec::new(),
+            start_hook_bound: false,
+            divergence: None,
+            taken: Vec::new(),
+            seen: self
+                .log
+                .events
+                .iter()
+                .map(|event| event.event_id.clone())
+                .collect(),
+            queued: VecDeque::new(),
+            clock: Timestamp(0),
+            serial: false,
+            children: Children::default(),
+            aborted: HashSet::new(),
+            state: RefCell::new(self.state_context()),
+        };
+        for operation in operations {
+            if let Some((_, ulid)) = operation.correlation_id().split_once('_') {
+                pass.reached.insert(ulid.to_owned());
+            }
+            let created = operation.has_created_event();
+            match operation {
+                SandboxOperation::Step {
+                    correlation_id,
+                    step_id,
+                    input,
+                    serialization_error,
+                    ..
+                } if !created => pass.steps.push(PendingStep {
+                    id: StepId(correlation_id.clone()),
+                    name: step_id.clone(),
+                    input: input.clone().unwrap_or_default(),
+                    inline: InlinePolicy::Auto,
+                    input_error: serialization_error.clone(),
+                }),
+                SandboxOperation::Wait {
+                    correlation_id,
+                    resume_at,
+                    ..
+                } if !created => pass
+                    .waits
+                    .push((WaitId(correlation_id.clone()), *resume_at)),
+                SandboxOperation::Rate {
+                    correlation_id,
+                    key,
+                    limit,
+                    period_ms,
+                    burst,
+                    expires_at,
+                    allow_reserved_key,
+                    ..
+                } if !created => pass.rates.push((
+                    correlation_id.clone(),
+                    RateCreatedData {
+                        key: key.clone(),
+                        limit: *limit,
+                        period_ms: *period_ms,
+                        expires_at: *expires_at,
+                        // A burst of 1 is no burst.
+                        burst: burst.filter(|burst| *burst != 1),
+                        allow_reserved_key: *allow_reserved_key,
+                        creator_message_id: message_id.clone(),
+                        ..Default::default()
+                    },
+                )),
+                SandboxOperation::Lock {
+                    correlation_id,
+                    key,
+                    concurrency,
+                    lease_ttl_ms,
+                    allow_reserved_key,
+                    ..
+                } if !created => pass.locks.push((
+                    correlation_id.clone(),
+                    LockCreatedData {
+                        key: key.clone(),
+                        concurrency: *concurrency,
+                        lease_ttl_ms: *lease_ttl_ms,
+                        allow_reserved_key: *allow_reserved_key,
+                        creator_message_id: message_id.clone(),
+                        ..Default::default()
+                    },
+                )),
+                SandboxOperation::LockRelease {
+                    correlation_id,
+                    fencing_token,
+                    acquired_slot,
+                    ..
+                } if !created => {
+                    if !pass.releases.iter().any(|(id, _)| id == correlation_id) {
+                        pass.releases.push((
+                            correlation_id.clone(),
+                            LockReleasedData {
+                                fencing_token: *fencing_token,
+                                acquired_slot: *acquired_slot,
+                                released: None,
+                                lease_expired: None,
+                            },
+                        ));
+                    }
+                }
+                SandboxOperation::Hook {
+                    correlation_id,
+                    token,
+                    token_retention_until,
+                    is_webhook,
+                    force,
+                    metadata,
+                    start_hook,
+                    is_system,
+                    abort_requested,
+                    abort_payload,
+                    disposed,
+                    has_get_conflict_awaiter,
+                    ..
+                } => {
+                    if *start_hook {
+                        pass.start_hook_bound = true;
+                    }
+                    let create = (!created && !*start_hook).then(|| HookCreatedData {
+                        token: token.clone(),
+                        metadata: metadata
+                            .as_ref()
+                            .map(|metadata| self.wrap(devalue_text(metadata))),
+                        is_webhook: *is_webhook,
+                        is_system: *is_system,
+                        token_retention_until: *token_retention_until,
+                        force: *force,
+                        force_claimed_from: None,
+                    });
+                    let retained = if created {
+                        self.recorded_retention(correlation_id)
+                    } else {
+                        token_retention_until.is_some()
+                    };
+                    let abort = if *abort_requested && !self.abort_recorded(correlation_id) {
+                        abort_payload
+                            .as_ref()
+                            .map(|payload| String::from_utf8_lossy(devalue_text(payload)).into())
+                    } else {
+                        None
+                    };
+                    pass.hooks.push(PassHook {
+                        id: HookId(correlation_id.clone()),
+                        token: token.clone(),
+                        create,
+                        dispose: *disposed && !self.hook_settled(correlation_id),
+                        retained,
+                        awaited: *has_get_conflict_awaiter,
+                        abort,
+                    });
+                }
+                SandboxOperation::HookDispose {
+                    correlation_id,
+                    token,
+                    ..
+                } if !created && !self.hook_settled(correlation_id) => {
+                    match pass
+                        .hooks
+                        .iter_mut()
+                        .find(|hook| hook.id.0 == *correlation_id)
+                    {
+                        Some(hook) => hook.dispose = true,
+                        None => pass.hooks.push(PassHook {
+                            id: HookId(correlation_id.clone()),
+                            token: token.clone().unwrap_or_default(),
+                            create: None,
+                            dispose: true,
+                            retained: self.recorded_retention(correlation_id),
+                            awaited: false,
+                            abort: None,
+                        }),
+                    }
+                }
+                SandboxOperation::Attribute {
+                    correlation_id,
+                    changes,
+                    allow_reserved_attributes,
+                    ..
+                } if !created => pass.attributes.push((
+                    correlation_id.clone(),
+                    AttrSetData {
+                        changes: changes.clone(),
+                        writer: AttributeWriter {
+                            kind: "workflow".into(),
+                            ..Default::default()
+                        },
+                        allow_reserved_attributes: *allow_reserved_attributes,
+                    },
+                )),
+                _ => {}
+            }
+        }
+        Ok(pass)
+    }
+
+    /// Whether the log records the hook's creation with a retention.
+    fn recorded_retention(&self, id: &str) -> bool {
+        self.log.events.iter().any(|event| {
+            event.correlation_id == id
+                && matches!(&event.kind, EventKind::HookCreated(data) if data.token_retention_until.is_some())
+        })
+    }
+
+    /// Whether the log records the hook's disposal or conflict.
+    fn hook_settled(&self, id: &str) -> bool {
+        self.log.events.iter().any(|event| {
+            event.correlation_id == id
+                && matches!(
+                    event.kind,
+                    EventKind::HookDisposed(_) | EventKind::HookConflict(_)
+                )
+        })
+    }
+
+    /// Whether the log records an abort controller's abort.
+    fn abort_recorded(&self, id: &str) -> bool {
+        self.log.events.iter().any(|event| {
+            event.correlation_id == id && matches!(event.kind, EventKind::HookReceived(_))
+        })
+    }
+}
+
+/// The event with its payloads opened to the values the SDK reads: `devl`,
+/// then the devalue text.
+fn open_event(event: &Event, keys: Option<&envelope::RunKeys>) -> Result<Event, String> {
+    let mut event = event.clone();
+    let id = event.event_id.0.clone();
+    let open = |payload: &mut Payload| -> Result<(), String> {
+        if payload.0.is_empty() {
+            return Ok(());
+        }
+        let value = envelope::open_value(&payload.0, keys)
+            .map_err(|error| format!("event {id}'s payload: {error}"))?;
+        *payload = Payload::from(value);
+        Ok(())
+    };
+    let open_some = |payload: &mut Option<Payload>| match payload {
+        Some(payload) => open(payload),
+        None => Ok(()),
+    };
+    match &mut event.kind {
+        EventKind::RunCreated(data) | EventKind::RunStarted(Some(data)) => open(&mut data.input)?,
+        EventKind::RunCompleted(data) => open_some(&mut data.output)?,
+        EventKind::RunFailed(data) => open_some(&mut data.error)?,
+        EventKind::StepCreated(data) => open(&mut data.input)?,
+        EventKind::StepStarted(data) => open_some(&mut data.input)?,
+        EventKind::StepCompleted(data)
+        | EventKind::StepFailed(data)
+        | EventKind::StepRetrying(data) => {
+            open_some(&mut data.result)?;
+            open_some(&mut data.error)?;
+        }
+        EventKind::HookCreated(data) => open_some(&mut data.metadata)?,
+        EventKind::HookReceived(data) => open_some(&mut data.payload)?,
+        _ => {}
+    }
+    Ok(event)
+}

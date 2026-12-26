@@ -23,12 +23,13 @@
 use std::collections::VecDeque;
 
 use crate::aside::{self, Aside};
-use crate::delivery::{self, Asked, Delivery, ProtocolError, StepCompletion, once_key};
+use crate::delivery::{self, Asked, Delivery, ProtocolError, SandboxAsk, StepCompletion, once_key};
 use crate::envelope::Entropy;
 use crate::feed::LogWatch;
 use crate::protocol::payload::EncodedValue;
 use crate::protocol::queue::{QueuePayload, WORKFLOW_QUEUE_PREFIX, queue_prefix};
 use crate::protocol::rules::RulesCall;
+use crate::protocol::sandbox::SandboxResult;
 use crate::protocol::store::{CallNext, CallStart, StoreAnswer, StoreConfig, StoreRequest};
 use crate::protocol::time::Timestamp;
 use crate::protocol::worker::{
@@ -251,8 +252,13 @@ impl Session {
                 }
                 self.delivery.replayed(now, result)
             }
-            Answer::SandboxReplayed { .. } => {
-                Err(ProtocolError("no sandbox replay is outstanding".into()))
+            Answer::SandboxReplayed { result } => {
+                match &result {
+                    SandboxResult::Completed { output, .. } => check_value(output)?,
+                    SandboxResult::Failed { error, .. } => check_value(error)?,
+                    SandboxResult::Suspended { .. } | SandboxResult::Diverged { .. } => {}
+                }
+                self.delivery.sandbox_replayed(now, result)
             }
             Answer::StepDone { step_id, outcome } => {
                 match &outcome {
@@ -433,6 +439,18 @@ impl Session {
                     }),
                 },
                 Asked::Replay(jobs) => actions.push(Action::Replay { jobs }),
+                Asked::SandboxReplay(ask) => {
+                    let SandboxAsk {
+                        engine,
+                        run,
+                        events,
+                    } = *ask;
+                    actions.push(Action::SandboxReplay {
+                        engine,
+                        run,
+                        events,
+                    });
+                }
                 Asked::Step(invocation) => actions.push(Action::StartStep(invocation)),
                 // A read's deadline follows the read.
                 Asked::Timer(id, at) => self.deferred.push(Action::Timer { id, at }),

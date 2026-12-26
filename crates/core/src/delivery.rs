@@ -22,6 +22,7 @@ use crate::protocol::queue::{
     QueueInput, QueueOptions, QueuePayload, RunDispatchContext, WORKFLOW_QUEUE_PREFIX,
     WorkflowInvokePayload, queue_prefix, queue_workflow_name, workflow_queue_name,
 };
+use crate::protocol::sandbox::{SandboxResult, WorkflowVm};
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
@@ -80,6 +81,8 @@ pub(crate) enum Asked {
     Call(ActionId, WorldCall),
     /// A replay of the workflow.
     Replay(Vec<Job>),
+    /// A replay of the workflow on a sandboxed engine.
+    SandboxReplay(Box<SandboxAsk>),
     /// A step to start.
     Step(StepInvocation),
     /// A timer: the deadline of a read the orchestrator makes.
@@ -104,6 +107,8 @@ pub(crate) enum Action {
     Effects(Vec<WorldCall>),
     /// A replay of the workflow with these jobs.
     Replay(Vec<Job>),
+    /// A replay of the workflow on a sandboxed engine.
+    SandboxReplay(Box<SandboxAsk>),
     /// The steps it started, and those running, until one returns or, when
     /// set, until the time passes or another writer appends to the run's
     /// log.
@@ -124,6 +129,15 @@ pub(crate) enum Action {
         calls: Vec<WorldCall>,
         start: Vec<StepInvocation>,
     },
+}
+
+/// A replay on a sandboxed engine, as
+/// [`crate::protocol::worker::Action::SandboxReplay`] asks for it.
+#[derive(Clone)]
+pub(crate) struct SandboxAsk {
+    pub(crate) engine: WorkflowVm,
+    pub(crate) run: Option<Box<Run>>,
+    pub(crate) events: Vec<Event>,
 }
 
 /// A step attempt that returned.
@@ -369,6 +383,26 @@ impl Delivery {
         Ok(())
     }
 
+    /// Answers a replay on a sandboxed engine with where the workflow
+    /// stopped.
+    pub(crate) fn sandbox_replayed(
+        &mut self,
+        now: Timestamp,
+        result: SandboxResult,
+    ) -> Result<(), ProtocolError> {
+        self.now = self.now.max(now);
+        let (Action::SandboxReplay(_), Machine::Orchestrator(orchestrator)) =
+            (&self.action, &mut self.machine)
+        else {
+            return Err(ProtocolError("no sandbox replay is outstanding".into()));
+        };
+        let action = orchestrator
+            .on_sandbox_replayed(self.now, result)
+            .map_err(ProtocolError)?;
+        self.enter(action);
+        Ok(())
+    }
+
     /// Hands the machine the steps that returned while it awaits steps.
     pub(crate) fn steps_done(&mut self, now: Timestamp, completed: Vec<StepCompletion>) {
         self.now = self.now.max(now);
@@ -481,6 +515,7 @@ impl Delivery {
                 }
             }
             Action::Replay(jobs) => self.asked.push(Asked::Replay(jobs.clone())),
+            Action::SandboxReplay(ask) => self.asked.push(Asked::SandboxReplay(ask.clone())),
             Action::AwaitSteps { start, .. } => {
                 self.running.extend(start.iter().cloned());
                 self.asked.extend(start.iter().cloned().map(Asked::Step));

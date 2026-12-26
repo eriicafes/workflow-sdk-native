@@ -16,11 +16,9 @@
 
 use std::collections::HashSet;
 
-use crate::protocol::sandbox::WorkflowVm;
-
 use super::{
     ENTITY_CONFLICT, OrchestratorDelivery, QUEUE_DELAY_UNSUPPORTED, State, USER_ERROR,
-    fatal_validation, locks, retry, retry_queue,
+    fatal_validation, locks, retry_queue,
 };
 use crate::delivery::{Action, delay_seconds};
 use crate::protocol::event::{EventKind, WaitCompletedData};
@@ -86,12 +84,8 @@ impl OrchestratorDelivery {
         self.wrote_attributes = false;
         // The engine is chosen before the workflow is looked up, as the
         // SDK dispatches on it before its engine finds the workflow.
-        let engine = match self.engine() {
-            Ok(engine) => engine,
-            Err(message) => return self.fail_setup(message),
-        };
-        if engine != WorkflowVm::Node {
-            return retry("the core does not yet replay runs on a sandboxed engine");
+        if let Err(message) = self.engine() {
+            return self.fail_setup(message);
         }
         if !self.registered {
             return self.fail_unregistered();

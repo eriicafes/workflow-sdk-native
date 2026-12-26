@@ -1400,6 +1400,18 @@ instead, answered with `SandboxReplayed{result}`:
   (`classifyRunError`). `Diverged{message, eventId}` reports a replay
   divergence the engine found.
 
+The core records what the workflow holds open as it records the commands of
+a replay on `node`: each operation the log does not declare yet
+(`hasCreatedEvent` false) is declared with the correlation ID the engine
+drew, a hook's disposal or abort is recorded unless the log holds it, and a
+completed or failed workflow ends the run with its `output`, or its `error`
+and `errorCode`. The engine checks the log against the workflow itself, so
+the core does not look for declarations the replay left unreached. A
+divergence recovers as one found on `node` does, and the next replay boots
+the engine again. The core boots the engine again too when a replay would
+hand the workflow events the log no longer starts with, or the host does
+not retain workflows (`Optimizations.retainedWorkflow` false).
+
 ## Deployment affinity
 
 In a World that declares `deploymentAffinity`, a run executes only on the
