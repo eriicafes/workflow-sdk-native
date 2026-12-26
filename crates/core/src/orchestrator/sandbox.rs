@@ -53,7 +53,14 @@ impl OrchestratorDelivery {
             _ => None,
         };
         self.replay_began = now;
-        self.replay_retained = fed.is_some();
+        // As the SDK's QuickJS engine counts a turn retained once the
+        // delivery handed its workflow events since it booted
+        // (`retainedTurn`): on the turbo path, the `run_started` that lands
+        // while it boots is one.
+        self.replay_retained = fed.is_some()
+            || (!restart && self.replay_retained)
+            || (fed.is_none() && self.turbo && !self.sandbox_booted);
+        self.sandbox_booted = true;
         if let Some(resume) = &mut self.resume {
             resume.replay_started(now);
         }
@@ -107,6 +114,19 @@ impl OrchestratorDelivery {
         let pass = self.sandbox_pass(operations)?;
         if let Some((_, active)) = &mut self.divergence_report {
             *active = true;
+        }
+        // As the SDK's QuickJS engine, turbo's optimistic starts end at the
+        // first suspension holding anything but steps and attribute writes,
+        // whether or not the log holds its creation.
+        if let SandboxResult::Suspended { operations } = &result
+            && operations.iter().any(|operation| {
+                !matches!(
+                    operation,
+                    SandboxOperation::Step { .. } | SandboxOperation::Attribute { .. }
+                )
+            })
+        {
+            self.turbo_optimistic = false;
         }
         Ok(match result {
             SandboxResult::Suspended { .. } => self.declare(now, pass),

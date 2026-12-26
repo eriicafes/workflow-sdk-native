@@ -48,6 +48,18 @@ pub(super) struct Tracking {
     retained: bool,
     /// The delivery took the SDK's turbo path.
     turbo: bool,
+    /// The step's start was written on its own rather than with a batch
+    /// of creations, as the SDK's QuickJS engine starts a batch's lone new
+    /// step (`createInlineStep`): its outcome reports no preclaimed start.
+    started_alone: bool,
+}
+
+impl Tracking {
+    /// Marks the step's start as written on its own, as the SDK's QuickJS
+    /// engine writes it when it has no batch of creations to share.
+    pub(super) fn start_alone(&mut self) {
+        self.started_alone = true;
+    }
 }
 
 /// The delivery's view of the pass whose batch runs steps inline.
@@ -146,6 +158,7 @@ pub(super) fn tracking(scheduling: Scheduling<'_>) -> Option<Tracking> {
         replay_ms: scheduling.replay_ms,
         retained: scheduling.retained,
         turbo: scheduling.turbo,
+        started_alone: false,
     })
 }
 
@@ -179,7 +192,7 @@ pub(super) fn telemetry(tracking: &Tracking, attempt: &Attempt) -> Option<StepTe
     if attempt.optimistic {
         optimizations.push("optimisticStart".to_owned());
     }
-    if attempt.preclaimed {
+    if attempt.preclaimed && !tracking.started_alone {
         optimizations.push("preclaimedStart".to_owned());
     }
     if tracking.retained {

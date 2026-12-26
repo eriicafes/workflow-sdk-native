@@ -229,6 +229,8 @@ pub(crate) struct OrchestratorDelivery {
     /// The events the workflow the host holds on a sandboxed engine took,
     /// in order; `None` when it holds none.
     sandbox_fed: Option<Vec<EventId>>,
+    /// The delivery booted the run's workflow on its sandboxed engine.
+    sandbox_booted: bool,
     /// The mark of the write in flight, whose answer must echo it.
     mark_sent: Option<u64>,
     /// The World answered a marked write without its mark, as the SDK's
@@ -325,6 +327,10 @@ pub(crate) struct OrchestratorDelivery {
     replay_retained: bool,
     /// What the first inline step of the pass's batch measures.
     batch_tracking: Option<latency::Tracking>,
+    /// On a sandboxed engine, how long the replay that declared the pass's
+    /// steps ran and whether it created hooks, for the batch's tracking,
+    /// decided once the pass's other writes are in the log.
+    sandbox_batch: Option<(i64, bool)>,
     /// The delivery takes the SDK's turbo path: it started the run without
     /// reading it, as the first delivery of the run's first message.
     turbo: bool,
@@ -629,6 +635,7 @@ impl OrchestratorDelivery {
             read_deadline: None,
             consumed_through: 0,
             sandbox_fed: None,
+            sandbox_booted: false,
             mark_sent: None,
             live_order_disabled: false,
             run_ahead_restarts: 0,
@@ -675,6 +682,7 @@ impl OrchestratorDelivery {
             replay_began: start.now,
             replay_retained: false,
             batch_tracking: None,
+            sandbox_batch: None,
             turbo: false,
             turbo_taken: false,
             turbo_skipped_message_age_ms: None,
@@ -1415,7 +1423,17 @@ impl OrchestratorDelivery {
     /// Records what the workflow declared, as in-band writes: its hooks one
     /// at a time, then its steps and waits.
     fn declare(&mut self, now: Timestamp, pass: Pass) -> Action {
-        self.batch_tracking = self.latency_tracking(now, &pass);
+        if self.sandboxed() {
+            // The SDK's QuickJS engine decides a batch's tracking from the
+            // log once the pass's hook, lock and rate limit writes landed.
+            let created_hooks = pass.hooks.iter().any(|hook| hook.create.is_some());
+            self.sandbox_batch = Some((now.0 - self.replay_began.0, created_hooks));
+            self.batch_tracking = None;
+        } else {
+            let (_, has_hooks) = self.holds_waits_and_hooks(&pass);
+            self.batch_tracking =
+                self.latency_tracking(now.0 - self.replay_began.0, has_hooks, &pass);
+        }
         if !pass.steps.is_empty()
             && let Some(resume) = &mut self.resume
         {
@@ -1445,6 +1463,9 @@ impl OrchestratorDelivery {
     /// Records the steps and waits the workflow declared, then queues the
     /// steps' messages.
     fn declare_steps(&mut self, now: Timestamp, mut pass: Pass) -> Action {
+        if let Some((replay_ms, created_hooks)) = self.sandbox_batch.take() {
+            self.batch_tracking = self.latency_tracking(replay_ms, created_hooks, &pass);
+        }
         let (failed, steps): (Vec<&PendingStep>, Vec<&PendingStep>) = pass
             .steps
             .iter()
@@ -1513,10 +1534,22 @@ impl OrchestratorDelivery {
             };
             events.push(self.new_event(kind, step.id.0.clone(), now));
         }
+        let inline_count = self.inline_queue.len() - first_inline;
+        let background = events.len() > inline_count + pass.attributes.len();
         if let Err(action) = self.queue_open_inline() {
             return action;
         }
-        let tracking = self.batch_tracking.take();
+        let mut tracking = self.batch_tracking.take();
+        // The SDK's QuickJS engine writes a batch's starts with its
+        // creations only when the World writes batches and the batch holds
+        // more than a lone inline step; otherwise each step's start is
+        // written alone.
+        if self.sandboxed()
+            && !(self.create_batch && (inline_count > 1 || (inline_count == 1 && background)))
+            && let Some(tracking) = &mut tracking
+        {
+            tracking.start_alone();
+        }
         if let Some(first) = self.inline_queue.get_mut(first_inline) {
             first.tracking = tracking.map(Box::new);
         }
@@ -1623,8 +1656,15 @@ impl OrchestratorDelivery {
 
     /// Decides what the first step the pass's batch runs inline measures,
     /// from the log as the replay saw it.
-    fn latency_tracking(&self, now: Timestamp, pass: &Pass) -> Option<latency::Tracking> {
-        let (has_waits, has_hooks) = self.holds_waits_and_hooks(pass);
+    /// `has_hooks` says whether the pass's hooks keep the batch from
+    /// measuring STSO.
+    fn latency_tracking(
+        &self,
+        replay_ms: i64,
+        has_hooks: bool,
+        pass: &Pass,
+    ) -> Option<latency::Tracking> {
+        let (has_waits, _) = self.holds_waits_and_hooks(pass);
         let run = self.run();
         latency::tracking(latency::Scheduling {
             events: &self.log.events,
@@ -1636,7 +1676,7 @@ impl OrchestratorDelivery {
                 .ok()
                 .or((!self.turbo).then_some(run.created_at)),
             run_started_at: self.run_started_at,
-            replay_ms: now.0 - self.replay_began.0,
+            replay_ms,
             has_waits,
             has_hooks,
             retained: self.replay_retained,

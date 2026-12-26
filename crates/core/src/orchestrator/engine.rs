@@ -82,6 +82,11 @@ impl OrchestratorDelivery {
         )
     }
 
+    /// Whether the run's workflow code runs on a sandboxed engine.
+    pub(super) fn sandboxed(&self) -> bool {
+        self.engine().is_ok_and(|engine| engine != WorkflowVm::Node)
+    }
+
     /// Fails the run with a `WorkflowRuntimeError` its setup threw, as the
     /// SDK's `recordFatalRunError` records it: out of band, as a write for
     /// the run's spec version, or the SDK's current one on the turbo path,
