@@ -581,10 +581,10 @@ next write. A step delivery meets it the same way: the World refuses its
 attributes. The core checks the changes as the Workflow SDK does: keys of 1
 to 256 UTF-16 units, without the reserved `$` prefix unless allowed, values
 of at most 256 UTF-8 bytes, no key twice, at most 64 values. A failed check
-answers `Rejected{message}`, for the SDK to throw as a `FatalError`, without
-drawing an ID. Otherwise the core draws the write's ID, `attr_<ULID>`, and
-rejects data over 8192 UTF-8 JSON bytes unless the log already holds the
-write. It answers `AttributesScheduled{attributesId}`.
+answers `Rejected{message, name: "FatalError", code: "attributes_invalid"}`,
+without drawing an ID. Otherwise the core draws the write's ID, `attr_<ULID>`, and
+rejects data over 8192 UTF-8 JSON bytes (`attributes_too_large`) unless
+the log already holds the write. It answers `AttributesScheduled{attributesId}`.
 
 A write the log holds must match: an `attr_set` of that ID, written by the
 workflow, with the same changes and `allowReservedAttributes`; otherwise the
@@ -1062,8 +1062,9 @@ it: it still draws a ULID, takes the start hook's ID, `hook_` and the run
 ID's ULID, and records nothing, as the run's creation claimed the token.
 No other hook draws that ID. Options it could not apply (metadata, token
 retention, a webhook, a forced claim) are `Rejected` with the SDK's
-`startHookOptionsError` message, before the World's capabilities are
-checked, and the workflow throws it.
+`startHookOptionsError` message (`start_hook_options`, the options in
+`fields.options`), before the World's capabilities are checked, and the
+workflow throws it.
 
 Payloads sent to the token are appended out-of-band as `hook_received`, and
 each one queues an orchestrator. The replay takes, in log order:
@@ -1108,10 +1109,23 @@ but only the disposals a later hook with the same token needs, or of a hook
 whose token is retained; the run's end releases the rest.
 
 `force` takes the token from the run that holds it, and needs the World's
-`hookForceClaim` capability; retention needs `hookRetention`. Without it,
-`CreateHook` answers `Rejected` before it draws an ID, with the SDK's
-message ("The configured World does not support `experimental_force` for
-Hooks.", or `minRetention`). The World records the victim on the new
+`hookForceClaim` capability; retention needs `hookRetention`.
+
+`Rejected{message, name, code, fields}` is the error the workflow throws
+where it made the call: `message` is the SDK's, with its JavaScript API
+names, `name` its class (`Error`, `FatalError` or `RangeError`), `code`
+the check that refused the command and `fields` the values its message
+names, so a host can word the error with its own API names. `CreateHook`
+checks its options as the SDK's `createHook()` does, in its order, before
+it draws an ID: an empty token (`hook_token_empty`, `Error`), the start
+hook's options (above), a webhook with token retention
+(`webhook_retention`, `Error`), retention the World does not support
+(`hook_retention_unsupported`, `FatalError`), a forced claim without a
+token (`hook_force_without_token`, `Error`), a forced webhook
+(`webhook_force`, `Error`), and a forced claim the World does not support
+(`hook_force_unsupported`, `FatalError`). The retention checks name the
+option `CreateHook.retentionOption` says set it (`minRetention` unless set),
+in `fields.option`. The World records the victim on the new
 `hook_created` (`forceClaimedFrom`) and appends the victim's
 `hook_disposed`, and the orchestrator wakes the victim with an orchestrator
 message (`queue.queue`), keyed `hook-force-claim-<hookId>` only for a run
@@ -1169,8 +1183,9 @@ once a held slot's lease has passed (see Leases).
 `limit` and `concurrency` from 1 to 2^53 - 1, a `periodMs` of at most a day,
 a `burst` of at least 1 that saves up no more than a day of the limit, a
 `leaseTtlMs` from a minute to a day. A failed
-check answers `Rejected{message}`, which the SDK throws as a `RangeError`,
-without drawing an ID. A `burst` of 1 is written as none. A call the log
+check answers `Rejected` with a `RangeError` and the check's code
+(`rate_key_empty`, `lock_key_reserved`, `lock_concurrency_invalid` and the
+like, the values in `fields`), without drawing an ID. A `burst` of 1 is written as none. A call the log
 holds must match: an event of another type for its ID, or one for another
 key, diverges, as does a `lock_acquired` without a fencing token or lease.
 `ReleaseLock` gives back the slot the call holds; a call that holds none is
@@ -1722,7 +1737,7 @@ Step code talks to the World without the core, except for attributes:
   its step ID while it runs, in a step delivery or an orchestrator's inline
   step (`wdk_delivery_step_command`); several steps may send them at once. The core
   checks the changes as for the workflow, without the run's existing keys,
-  and answers `Rejected{message}` or `Call{call}`: the out-of-band
+  and answers `Rejected` or `Call{call}`: the out-of-band
   `events.create` of `attr_set{changes, writer: {type: step, stepId,
   attempt}}`, with no correlation ID and the run's write spec version, as
   the SDK's `setAttributes()` writes it in a step. The host makes the call

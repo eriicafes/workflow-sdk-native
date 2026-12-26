@@ -191,7 +191,9 @@
       },
       "reply": {
         "type": "rejected",
-        "message": "Attribute key \"$agent\" starts with reserved prefix \"$\" — that namespace is reserved for framework/library code. Set { allowReservedAttributes: true } only if your caller is framework-level."
+        "message": "Attribute key \"$agent\" starts with reserved prefix \"$\" — that namespace is reserved for framework/library code. Set { allowReservedAttributes: true } only if your caller is framework-level.",
+        "name": "FatalError",
+        "code": "attributes_invalid"
       }
     },
     {
@@ -206,7 +208,9 @@
       },
       "reply": {
         "type": "rejected",
-        "message": "Attribute key length 333 exceeds limit 256: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\ud83d\"…"
+        "message": "Attribute key length 333 exceeds limit 256: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\ud83d\"…",
+        "name": "FatalError",
+        "code": "attributes_invalid"
       }
     },
     {
@@ -225,7 +229,9 @@
       },
       "reply": {
         "type": "rejected",
-        "message": "Attribute key \"a\" appears more than once in the same batch"
+        "message": "Attribute key \"a\" appears more than once in the same batch",
+        "name": "FatalError",
+        "code": "attributes_invalid"
       }
     },
     {

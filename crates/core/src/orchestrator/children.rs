@@ -271,6 +271,7 @@ impl OrchestratorDelivery {
             force: false,
             system: true,
             token_retention_until: None,
+            retention_option: None,
         };
         let CommandReply::HookCreated { hook_id, .. } = self.on_command(command)? else {
             let released = self.children().fail();

@@ -19,6 +19,7 @@ use crate::delivery::{
     Action, Appended, call_failed, delivery_prefix, devalue_text, retry, run_queue_input,
 };
 use crate::protocol::entities::HookForceClaim;
+use crate::protocol::event::JsonValue;
 use crate::protocol::event::{
     EventKind, HookCreatedData, HookDisposedData, HookReceivedData, NewEvent,
 };
@@ -26,7 +27,7 @@ use crate::protocol::ids::{HookId, RunId};
 use crate::protocol::payload::EncodedValue;
 use crate::protocol::queue::{QueueOptions, WorkflowInvokePayload};
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::{CommandReply, DeliveryOutcome};
+use crate::protocol::worker::{CommandReply, DeliveryOutcome, ErrorClass};
 use crate::protocol::world::{WorldCall, WorldError, WorldResult};
 use crate::seed::ulid_time;
 
@@ -89,13 +90,26 @@ pub(super) struct HookOptions {
     pub(super) force: bool,
     pub(super) system: bool,
     pub(super) token_retention_until: Option<Timestamp>,
+    pub(super) retention_option: Option<String>,
 }
 
 impl OrchestratorDelivery {
     /// Answers `CreateHook`: draws the hook's ID, and its token when the
     /// workflow gave none, and matches it against the log's declaration.
     pub(super) fn create_hook(&mut self, options: HookOptions) -> Result<CommandReply, String> {
-        check_options(&options)?;
+        // As the SDK's `createHook()` checks its options, in its order.
+        if options.token.as_deref() == Some("") {
+            return Ok(rejected(
+                ErrorClass::Error,
+                "hook_token_empty",
+                "`createHook()` was called with an empty string token. Pass a non-empty token, or omit the `token` option to use a generated one.".into(),
+                Vec::new(),
+            ));
+        }
+        let retention = options
+            .retention_option
+            .clone()
+            .unwrap_or_else(|| "minRetention".into());
         let start = self.start_hook();
         let pass = self
             .pass
@@ -108,19 +122,23 @@ impl OrchestratorDelivery {
         }) {
             // As the SDK's `createHook()` throws: nothing is written for the
             // start hook, so these options could not take effect.
-            let rejected: Vec<&str> = [
+            let names: Vec<&str> = [
                 (options.metadata.is_some(), "metadata"),
-                (options.token_retention_until.is_some(), "minRetention"),
+                (options.token_retention_until.is_some(), retention.as_str()),
                 (options.webhook, "isWebhook"),
                 (options.force, "experimental_force"),
             ]
             .into_iter()
             .filter_map(|(set, name)| set.then_some(name))
             .collect();
-            if !rejected.is_empty() {
-                return Ok(CommandReply::Rejected {
-                    message: start_hook_options_error(&rejected),
-                });
+            if !names.is_empty() {
+                let options = names.iter().map(|&name| JsonValue::from(name)).collect();
+                return Ok(rejected(
+                    ErrorClass::Error,
+                    "start_hook_options",
+                    start_hook_options_error(&names),
+                    vec![("options", JsonValue::Array(options))],
+                ));
             }
             pass.seed.ulid().map_err(|error| error.to_string())?;
             pass.start_hook_bound = true;
@@ -138,19 +156,56 @@ impl OrchestratorDelivery {
                 token: start_token.clone(),
             });
         }
-        // The World's capabilities, checked as the SDK checks them, after
-        // the start hook and before the hook draws an ID.
+        // The options and the World's capabilities, checked as the SDK
+        // checks them, after the start hook and before the hook draws an
+        // ID.
         let capabilities = self.start.capabilities();
-        if options.token_retention_until.is_some() && !capabilities.hook_retention() {
-            return Ok(CommandReply::Rejected {
-                message: "The configured World does not support `minRetention` for Hooks.".into(),
-            });
+        let retained = options.token_retention_until.is_some();
+        let option = || vec![("option", JsonValue::from(retention.as_str()))];
+        if options.webhook && retained {
+            return Ok(rejected(
+                ErrorClass::Error,
+                "webhook_retention",
+                format!(
+                    "Webhook hooks do not support `{retention}`. Use a non-webhook `createHook()` with `resumeHook()`."
+                ),
+                option(),
+            ));
+        }
+        if retained && !capabilities.hook_retention() {
+            return Ok(rejected(
+                ErrorClass::FatalError,
+                "hook_retention_unsupported",
+                format!("The configured World does not support `{retention}` for Hooks."),
+                option(),
+            ));
+        }
+        if options.force && options.token.is_none() {
+            return Ok(rejected(
+                ErrorClass::Error,
+                "hook_force_without_token",
+                "`createHook()` was called with `experimental_force: true` but no `token`. Force-claiming only applies to an explicit token another run may hold.".into(),
+                Vec::new(),
+            ));
+        }
+        if options.force && options.webhook {
+            return Ok(rejected(
+                ErrorClass::Error,
+                "webhook_force",
+                "Webhook hooks do not support `experimental_force`. Use a non-webhook `createHook()` with an explicit token.".into(),
+                Vec::new(),
+            ));
         }
         if options.force && !capabilities.hook_force_claim {
-            return Ok(CommandReply::Rejected {
-                message: "The configured World does not support `experimental_force` for Hooks."
-                    .into(),
-            });
+            return Ok(rejected(
+                ErrorClass::FatalError,
+                "hook_force_unsupported",
+                "The configured World does not support `experimental_force` for Hooks.".into(),
+                Vec::new(),
+            ));
+        }
+        if options.webhook && options.token.is_some() {
+            return Err("a webhook's token is drawn from the run's seed".into());
         }
         let mut ulid = pass.seed.ulid().map_err(|error| error.to_string())?;
         while start
@@ -574,21 +629,24 @@ impl OrchestratorDelivery {
     }
 }
 
-/// Refuses the options the Workflow SDK refuses before it creates a hook.
-fn check_options(options: &HookOptions) -> Result<(), String> {
-    if options.token.as_deref() == Some("") {
-        return Err("a hook's token is empty".into());
+/// A rejection of a command: the SDK's error of class `name` with
+/// `message`, and the check's `code` and `fields` for hosts that word it
+/// with their own API names.
+pub(crate) fn rejected(
+    name: ErrorClass,
+    code: &str,
+    message: String,
+    fields: Vec<(&str, JsonValue)>,
+) -> CommandReply {
+    CommandReply::Rejected {
+        message,
+        name,
+        code: code.to_owned(),
+        fields: fields
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
     }
-    if options.webhook && options.token.is_some() {
-        return Err("a webhook's token is drawn from the run's seed".into());
-    }
-    if options.webhook && (options.force || options.token_retention_until.is_some()) {
-        return Err("a webhook takes no forced claim or token retention".into());
-    }
-    if options.force && options.token.is_none() {
-        return Err("a forced claim needs a token".into());
-    }
-    Ok(())
 }
 
 /// Reports whether a hook after `index` with the same token is created, so

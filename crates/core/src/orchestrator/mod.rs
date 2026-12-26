@@ -1270,6 +1270,7 @@ impl OrchestratorDelivery {
                 force,
                 system,
                 token_retention_until,
+                retention_option,
             } => {
                 return self.create_hook(HookOptions {
                     token,
@@ -1278,6 +1279,7 @@ impl OrchestratorDelivery {
                     force,
                     system,
                     token_retention_until,
+                    retention_option,
                 });
             }
             Command::DisposeHook { hook_id } => return self.dispose_hook(hook_id),

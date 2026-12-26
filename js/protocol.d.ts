@@ -1485,6 +1485,11 @@ export type Command = {
    * Reserve the token until this time.
    */
   tokenRetentionUntil?: Timestamp | null;
+  /**
+   * The name of the option that set `token_retention_until`, which a
+   * rejection names; `minRetention` when unset.
+   */
+  retentionOption?: string | null;
 } | {
   type: "disposeHook";
   /**
@@ -1709,9 +1714,22 @@ export type CommandReply = {
 } | {
   type: "rejected";
   /**
-   * Why.
+   * Why, as the Workflow SDK words it, with its JavaScript API names.
    */
   message: string;
+  /**
+   * The class of the error the SDK throws.
+   */
+  name: ErrorClass;
+  /**
+   * The check that refused the command, for a host that words the
+   * error with its own API names, such as `hook_token_empty`.
+   */
+  code?: string;
+  /**
+   * The values the message names, by name.
+   */
+  fields?: { [key: string]: Value };
 } | {
   type: "call";
   /**
@@ -1981,6 +1999,11 @@ export type DeliveryStart = {
  * Bytes: a byte string in CBOR, standard base64 in JSON.
  */
 export type EncodedValue = Uint8Array;
+
+/**
+ * The class of the error the Workflow SDK throws for a rejected command.
+ */
+export type ErrorClass = "Error" | "FatalError" | "RangeError";
 
 /**
  * An event of a run's log.

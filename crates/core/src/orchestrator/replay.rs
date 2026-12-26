@@ -590,9 +590,15 @@ impl OrchestratorDelivery {
                 hook_id: HookId(event.correlation_id.clone()),
                 conflicting_run_id: data.conflicting_run_id.clone(),
                 force_unsupported: data.force_refused_reason.is_none().then(|| {
+                    let holder = &data.conflicting_run_id.0;
+                    let held = if holder.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (run \"{holder}\" holds it)")
+                    };
                     format!(
-                        "createHook({{ experimental_force: true }}) for token \"{}\" was answered with a hook_conflict: the configured World does not support force-claiming hook tokens (run \"{}\" holds it).",
-                        data.token, data.conflicting_run_id.0
+                        "createHook({{ experimental_force: true }}) for token \"{}\" was answered with a hook_conflict: the configured World does not support force-claiming hook tokens{held}.",
+                        data.token
                     )
                 }),
             },

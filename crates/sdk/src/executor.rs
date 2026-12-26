@@ -381,7 +381,7 @@ impl Replay {
                 self.stopped.set(true);
                 None
             }
-            Ok(CommandReply::Rejected { message }) => Some(Err(message)),
+            Ok(CommandReply::Rejected { message, .. }) => Some(Err(message)),
             Ok(reply) => Some(Ok(reply)),
             Err(error) => {
                 self.fail(Error::new(error.to_string()).to_devalue());

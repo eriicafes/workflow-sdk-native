@@ -21,7 +21,7 @@
 //! [`Job::Aborted`]: crate::protocol::worker::Job::Aborted
 //! [`CommandReply::AbortRecord`]: crate::protocol::worker::CommandReply::AbortRecord
 
-use super::hooks::HookOptions;
+use super::hooks::{HookOptions, rejected};
 use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, devalue_text};
 use crate::devalue;
@@ -30,6 +30,7 @@ use crate::protocol::event::{EventKind, HookReceivedData};
 use crate::protocol::ids::RunId;
 use crate::protocol::payload::{EncodedValue, Payload};
 use crate::protocol::time::Timestamp;
+use crate::protocol::worker::ErrorClass;
 use crate::protocol::worker::{
     ABORT_TOKEN_PREFIX, CommandReply, StepInvocation, abort_stream_name,
 };
@@ -64,6 +65,7 @@ impl OrchestratorDelivery {
             force: false,
             system: true,
             token_retention_until: None,
+            retention_option: None,
         })?;
         Ok(match reply {
             CommandReply::HookCreated { hook_id, token } => CommandReply::AbortControllerCreated {
@@ -210,9 +212,12 @@ pub(crate) fn step_abort(
     reason: Option<EncodedValue>,
 ) -> CommandReply {
     if !token.starts_with(ABORT_TOKEN_PREFIX) {
-        return CommandReply::Rejected {
-            message: format!("{token} is not an abort controller's token"),
-        };
+        return rejected(
+            ErrorClass::FatalError,
+            "internal",
+            format!("internal error: token \"{token}\" is not an abort controller's"),
+            Vec::new(),
+        );
     }
     match devalue::abort_payload(reason.as_ref().map(devalue_text)) {
         Ok(payload) => CommandReply::AbortRecord {
@@ -221,8 +226,11 @@ pub(crate) fn step_abort(
             payload: EncodedValue::from_devalue(payload.as_bytes()),
             wake: !invocation.inline,
         },
-        Err(error) => CommandReply::Rejected {
-            message: format!("the abort's reason: {error}"),
-        },
+        Err(error) => rejected(
+            ErrorClass::FatalError,
+            "internal",
+            format!("internal error: unreadable abort reason: {error}"),
+            Vec::new(),
+        ),
     }
 }

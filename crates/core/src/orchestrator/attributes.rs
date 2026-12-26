@@ -9,10 +9,11 @@
 //! replays.
 
 use super::OrchestratorDelivery;
+use super::hooks::rejected;
 use crate::affinity::run_write_spec_version;
 use crate::protocol::entities::{AttributeChange, AttributeWriter, Run};
 use crate::protocol::event::{AttrSetData, Event, EventKind, NewEvent};
-use crate::protocol::worker::{CommandReply, Job, StepInvocation};
+use crate::protocol::worker::{CommandReply, ErrorClass, Job, StepInvocation};
 use crate::protocol::world::{EventsCreateInput, EventsCreateOptions, WorldCall};
 
 /// The longest attribute key, in UTF-16 code units.
@@ -34,7 +35,7 @@ impl OrchestratorDelivery {
         allow_reserved_attributes: bool,
     ) -> Result<CommandReply, String> {
         if let Err(message) = check_changes(&changes, allow_reserved_attributes) {
-            return Ok(CommandReply::Rejected { message });
+            return Ok(invalid(message));
         }
         let pass = self
             .pass
@@ -56,7 +57,7 @@ impl OrchestratorDelivery {
             // A write the log already holds stands, as the SDK keeps old
             // histories replaying.
             if recorded.is_none() {
-                return Ok(CommandReply::Rejected { message });
+                return Ok(too_large(message));
             }
         }
         let Some(index) = recorded else {
@@ -91,7 +92,7 @@ pub(crate) fn step_write(
     allow_reserved_attributes: bool,
 ) -> CommandReply {
     if let Err(message) = check_changes(&changes, allow_reserved_attributes) {
-        return CommandReply::Rejected { message };
+        return invalid(message);
     }
     let data = AttrSetData {
         changes,
@@ -103,7 +104,7 @@ pub(crate) fn step_write(
         allow_reserved_attributes,
     };
     if let Err(message) = check_size(&data) {
-        return CommandReply::Rejected { message };
+        return too_large(message);
     }
     CommandReply::Call {
         call: Box::new(WorldCall::EventsCreate(Box::new(EventsCreateInput {
@@ -217,4 +218,24 @@ fn json_string(units: &[u16]) -> String {
     }
     out.push('"');
     out
+}
+
+/// The rejection of an attribute change the SDK's validation refuses.
+fn invalid(message: String) -> CommandReply {
+    rejected(
+        ErrorClass::FatalError,
+        "attributes_invalid",
+        message,
+        Vec::new(),
+    )
+}
+
+/// The rejection of an attribute write past the size the SDK allows.
+fn too_large(message: String) -> CommandReply {
+    rejected(
+        ErrorClass::FatalError,
+        "attributes_too_large",
+        message,
+        Vec::new(),
+    )
 }

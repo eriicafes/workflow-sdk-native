@@ -1225,6 +1225,9 @@ type CommandCreateHook struct {
 	Force bool `cbor:"force"`
 	// The hook's metadata.
 	Metadata EncodedValue `cbor:"metadata,omitempty"`
+	// The name of the option that set `token_retention_until`, which a
+	// rejection names; `minRetention` when unset.
+	RetentionOption *string `cbor:"retentionOption,omitempty"`
 	// The SDK made the hook for itself, such as an abort signal's or a
 	// parent's child-run completion hook: written as `isSystem`.
 	System bool `cbor:"system"`
@@ -1356,9 +1359,8 @@ type CommandReply struct {
 	AbortRecord *CommandReplyAbortRecord `cbor:"-"`
 	// The attribute write's ID, which its Job::AttributesSet names.
 	AttributesScheduled *CommandReplyAttributesScheduled `cbor:"-"`
-	// The command is invalid; the SDK throws an error with the message
-	// where the workflow made the call: a `RangeError` for a rate limit
-	// or lock call, a `FatalError` otherwise.
+	// The command is invalid: the SDK throws an error of the class `name`
+	// with the message where the workflow made the call.
 	Rejected *CommandReplyRejected `cbor:"-"`
 	// The World call that carries out a command step code sent: the host
 	// makes it, and its result is the answer step code awaits.
@@ -1453,8 +1455,15 @@ type CommandReplyAttributesScheduled struct {
 }
 
 type CommandReplyRejected struct {
-	// Why.
+	// Why, as the Workflow SDK words it, with its JavaScript API names.
 	Message string `cbor:"message"`
+	// The class of the error the SDK throws.
+	Name ErrorClass `cbor:"name"`
+	// The check that refused the command, for a host that words the
+	// error with its own API names, such as `hook_token_empty`.
+	Code string `cbor:"code,omitempty"`
+	// The values the message names, by name.
+	Fields map[string]Value `cbor:"fields,omitempty"`
 }
 
 type CommandReplyCall struct {
@@ -1655,6 +1664,18 @@ type DeliveryStart struct {
 
 // EncodedValue is bytes: a byte string in CBOR, standard base64 in JSON.
 type EncodedValue []byte
+
+// ErrorClass is the class of the error the Workflow SDK throws for a rejected command.
+type ErrorClass string
+
+const (
+	// A plain `Error`.
+	ErrorClassError ErrorClass = "Error"
+	// A `FatalError`, which fails a run without retries.
+	ErrorClassFatalError ErrorClass = "FatalError"
+	// A `RangeError`, for an argument out of range.
+	ErrorClassRangeError ErrorClass = "RangeError"
+)
 
 // Event is an event of a run's log.
 type Event struct {
@@ -11940,6 +11961,9 @@ func (v *CommandCreateHook) fieldCount() int {
 	if v.TokenRetentionUntil != nil {
 		n++
 	}
+	if v.RetentionOption != nil {
+		n++
+	}
 	return n
 }
 
@@ -11965,6 +11989,10 @@ func (v *CommandCreateHook) encodeFields(e *encoder) {
 	if v.TokenRetentionUntil != nil {
 		e.text("tokenRetentionUntil")
 		e.time(int64((*v.TokenRetentionUntil)))
+	}
+	if v.RetentionOption != nil {
+		e.text("retentionOption")
+		e.text((*v.RetentionOption))
 	}
 }
 
@@ -12000,6 +12028,14 @@ func (v *CommandCreateHook) decodeCBOR(d *decoder) {
 				p0 := new(Timestamp)
 				(*p0) = Timestamp(d.time())
 				v.TokenRetentionUntil = p0
+			}
+		case "retentionOption":
+			if d.null() {
+				v.RetentionOption = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.RetentionOption = p0
 			}
 		default:
 			d.skip()
@@ -13207,13 +13243,29 @@ func (v *CommandReplyRejected) encodeCBOR(e *encoder) {
 }
 
 func (v *CommandReplyRejected) fieldCount() int {
-	n := 1
+	n := 2
+	if v.Code != "" {
+		n++
+	}
+	if len(v.Fields) != 0 {
+		n++
+	}
 	return n
 }
 
 func (v *CommandReplyRejected) encodeFields(e *encoder) {
 	e.text("message")
 	e.text(v.Message)
+	e.text("name")
+	e.text(string(v.Name))
+	if v.Code != "" {
+		e.text("code")
+		e.text(v.Code)
+	}
+	if len(v.Fields) != 0 {
+		e.text("fields")
+		e.anyMap(v.Fields)
+	}
 }
 
 func (v *CommandReplyRejected) decodeCBOR(d *decoder) {
@@ -13227,6 +13279,12 @@ func (v *CommandReplyRejected) decodeCBOR(d *decoder) {
 		switch string(key) {
 		case "message":
 			v.Message = d.text()
+		case "name":
+			v.Name = ErrorClass(d.text())
+		case "code":
+			v.Code = d.text()
+		case "fields":
+			v.Fields = d.anyMap()
 		default:
 			d.skip()
 		}
@@ -33280,6 +33338,8 @@ func encodeGenerated(e *encoder, value any) bool {
 		}
 	case EncodedValue:
 		e.bytes(v)
+	case ErrorClass:
+		e.text(string(v))
 	case Event:
 		v.encodeCBOR(e)
 	case *Event:
@@ -35896,6 +35956,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *EncodedValue:
 		*v = d.bytes()
+	case *ErrorClass:
+		*v = ErrorClass(d.text())
 	case *Event:
 		v.decodeCBOR(d)
 	case *EventBatchResult:

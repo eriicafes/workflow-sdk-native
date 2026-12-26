@@ -1222,7 +1222,26 @@ const sdkForceUnsupported = async (token, conflictingRunId) => {
   if (error.name !== 'FatalError') throw new Error(`the forced hook failed with ${error.name}`);
   return error.message;
 };
+// The error the SDK's `createHook()` throws for `options` before it
+// creates anything, on a World with `capabilities`, as the core's rejection
+// with the check's `code` and `fields`.
+const sdkHookRejected = async (code, options, fields, capabilities = {}) => {
+  const vm = createSdkContext({ seed: 'options', fixedTimestamp: NOW });
+  const create = createCreateHook({
+    runId: RUN_ID, encryptionKey: undefined, worldCapabilities: capabilities,
+    replayPayloadCache: new ReplayPayloadCache(undefined), globalThis: vm.globalThis,
+    eventsConsumer: new EventsConsumer([], { isDeliveryIdle: () => true, onUnconsumedEvent: () => {}, getPromiseQueue: () => Promise.resolve() }),
+    invocationsQueue: new Map(), generateUlid: () => '01K11TFZ62YS0YYFDQ3E8B9YCV', generateNanoid: () => 'n',
+    onWorkflowError: () => {}, promiseQueue: Promise.resolve(), pendingDeliveries: 0, suspensionGeneration: 0,
+  });
+  let error;
+  try { create(options); } catch (e) { error = e; }
+  if (!error) throw new Error(`createHook(${JSON.stringify(options)}) did not throw`);
+  const name = errs.FatalError.is(error) ? 'FatalError' : error.name;
+  return { type: 'rejected', message: error.message, name, code, ...(fields ? { fields } : {}) };
+};
 const OTHER_RUN = 'wrun_01JQ8Z5K3M4N5P6Q7R8S9T0OTH';
+
 
 // A taken token conflicts, and the workflow sees it in the same delivery.
 {
@@ -1381,7 +1400,7 @@ for (const [name, reason] of [['orchestrator-hook-force-unsupported', undefined]
   read(v, {}, [created, runStarted()], 2);
   v.replay(activation());
   const message = "`createHook()` was called with this run's start token and `metadata`, `experimental_force`, but the start Hook was already created by `start()`, so they cannot apply. Set `metadata` and `minRetention` on `start(workflow, args, { hook })` instead; `isWebhook` and `experimental_force` are not available for a start Hook.";
-  v.command(createHook({ token: 'start-1', metadata: val('[1]'), force: true }), { type: 'rejected', message });
+  v.command(createHook({ token: 'start-1', metadata: val('[1]'), force: true }), { type: 'rejected', message, name: 'Error', code: 'start_hook_options', fields: { options: ['metadata', 'experimental_force'] } });
   v.replayed({ type: 'suspended' });
   v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/hook.js > startHookOptionsError`);
 }
@@ -1876,6 +1895,9 @@ const readLate = (v, at, events) => {
 const attrv = await import(`${SDK}/@workflow/world/dist/attributes-validation.js`);
 const ATTR_SOURCE = '@workflow/core 5.13.0 workflow/attribute-dispatcher.js > createSetAttributes, attribute-changes.js > normalizeAttributeChanges; runtime/spec9/suspension-handler.js (attr_set)';
 const rejection = (fn) => { try { fn(); } catch (e) { return e.message; } throw new Error('no rejection'); };
+// The core's rejection of an attribute change the SDK's validation refuses,
+// which the SDK's attribute dispatcher throws as a FatalError.
+const attrRejected = (message) => ({ type: 'rejected', message, name: 'FatalError', code: 'attributes_invalid' });
 const setAttrs = (changes, allow) => ({ type: 'setAttributes', changes, ...(allow ? { allowReservedAttributes: true } : {}) });
 const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
 {
@@ -1898,10 +1920,10 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   const v = new Vector('orchestrator-attributes-rejected', 'an invalid attribute change is rejected before it draws an ID', deliveryStart());
   read(v, {}, [runCreated(), runStarted()]);
   v.replay(activation());
-  v.command(setAttrs([{ key: '$agent', value: 'x' }]), { type: 'rejected', message });
+  v.command(setAttrs([{ key: '$agent', value: 'x' }]), attrRejected(message));
   const longKey = 'a'.repeat(31) + '\u{1F600}' + 'b'.repeat(300);
-  v.command(setAttrs([{ key: longKey, value: 'x' }]), { type: 'rejected', message: rejection(() => attrv.validateAttributeChanges([{ key: longKey, value: 'x' }], {})) });
-  v.command(setAttrs([{ key: 'a', value: '1' }, { key: 'a', value: null }]), { type: 'rejected', message: rejection(() => attrv.validateAttributeChanges([{ key: 'a', value: '1' }, { key: 'a', value: null }], {})) });
+  v.command(setAttrs([{ key: longKey, value: 'x' }]), attrRejected(rejection(() => attrv.validateAttributeChanges([{ key: longKey, value: 'x' }], {}))));
+  v.command(setAttrs([{ key: 'a', value: '1' }, { key: 'a', value: null }]), attrRejected(rejection(() => attrv.validateAttributeChanges([{ key: 'a', value: '1' }, { key: 'a', value: null }], {}))));
   v.command(schedule(), scheduled(s1));
   v.replayed({ type: 'suspended' });
   declare(v, [s1], 2, 2);
@@ -1915,7 +1937,7 @@ const attrData = (changes) => ({ changes, writer: { type: 'workflow' } });
   const v = new Vector('orchestrator-attributes-too-large', 'an attribute write past 8192 bytes is rejected after it draws its ID', deliveryStart());
   read(v, {}, [runCreated(), runStarted()]);
   v.replay(activation());
-  v.command(setAttrs(changes), { type: 'rejected', message });
+  v.command(setAttrs(changes), { type: 'rejected', message, name: 'FatalError', code: 'attributes_too_large' });
   v.command(schedule(), scheduled(s2));
   v.replayed({ type: 'suspended' });
   declare(v, [s2], 2, 2);
@@ -2247,8 +2269,8 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   const v = new Vector('orchestrator-hook-capabilities', "a forced claim or a token retention the World's capabilities lack is rejected before it draws an ID", deliveryStart());
   read(v, {}, [runCreated(), runStarted()]);
   v.replay(activation());
-  v.command(createHook({ token: 'order-1', force: true }), { type: 'rejected', message: 'The configured World does not support `experimental_force` for Hooks.' });
-  v.command(createHook({ token: 'order-1', tokenRetentionUntil: NOW + HOUR }), { type: 'rejected', message: 'The configured World does not support `minRetention` for Hooks.' });
+  v.command(createHook({ token: 'order-1', force: true }), await sdkHookRejected('hook_force_unsupported', { token: 'order-1', experimental_force: true }));
+  v.command(createHook({ token: 'order-1', tokenRetentionUntil: NOW + HOUR }), await sdkHookRejected('hook_retention_unsupported', { token: 'order-1', minRetention: '1h' }, { option: 'minRetention' }));
   v.command(schedule(), scheduled(ids[0]));
   v.replayed({ type: 'suspended' });
   declare(v, [ids[0]], 2, 2);
@@ -4556,4 +4578,27 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
   completeRun(v, 6, 6);
   v.write(`${AWAIT_SOURCE}; ${INLINE_SOURCE} (runnableInline)`);
+}
+
+// The options the SDK's `createHook()` refuses, checked in its order: an
+// empty token, a webhook's retention, the World's retention, a forced
+// claim without a token, a forced webhook, and the World's forced claims.
+{
+  const [h] = drawsOf('hook!');
+  const v = new Vector('orchestrator-hook-options', "the options createHook() refuses are rejected with the SDK's error, in its order, before the hook draws an ID", deliveryStart());
+  read(v, {}, [runCreated(), runStarted()]);
+  v.replay(activation());
+  const retention = NOW + HOUR;
+  v.command(createHook({ token: '' }), await sdkHookRejected('hook_token_empty', { token: '' }));
+  v.command(createHook({ webhook: true, force: true, tokenRetentionUntil: retention, retentionOption: 'experimental_minRetention' }),
+    await sdkHookRejected('webhook_retention', { isWebhook: true, experimental_force: true, experimental_minRetention: '1h' }, { option: 'experimental_minRetention' }));
+  v.command(createHook({ force: true, tokenRetentionUntil: retention, retentionOption: 'experimental_minRetention' }),
+    await sdkHookRejected('hook_retention_unsupported', { experimental_force: true, experimental_minRetention: '1h' }, { option: 'experimental_minRetention' }));
+  v.command(createHook({ force: true }), await sdkHookRejected('hook_force_without_token', { experimental_force: true }));
+  v.command(createHook({ token: 'order-1', webhook: true, force: true }), await sdkHookRejected('webhook_force', { token: 'order-1', isWebhook: true, experimental_force: true }));
+  v.command(createHook({ token: 'order-1', force: true }), await sdkHookRejected('hook_force_unsupported', { token: 'order-1', experimental_force: true }));
+  v.command(createHook({ token: 'order-1' }), hookCreated(h, 'order-1'));
+  v.replayed({ type: 'suspended' });
+  writeHook(v, newEvent('hook_created', { token: 'order-1', isWebhook: false }, h), 2, 2);
+  v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/hook.js > createHook option checks`);
 }

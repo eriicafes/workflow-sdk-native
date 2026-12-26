@@ -15,6 +15,7 @@ use crate::protocol::client::ResolveData;
 use crate::protocol::world::RunsGetInput;
 use std::collections::HashSet;
 
+use super::hooks::rejected;
 use super::{
     ENTITY_CONFLICT, OrchestratorDelivery, Pass, State, USER_ERROR, event_type_name,
     validation_failure,
@@ -22,13 +23,14 @@ use super::{
 use crate::delivery::{Action, Appended, delivery_prefix, retry};
 use crate::error::{ErrorRecord, json_string};
 use crate::lock_tick;
+use crate::protocol::event::JsonValue;
 use crate::protocol::event::{
     AttrSetData, Event, EventKind, LockAcquiredData, LockCreatedData, LockReleasedData,
     RateAcquiredData, RateCreatedData,
 };
 use crate::protocol::time::Timestamp;
-use crate::protocol::worker::CommandReply;
 use crate::protocol::worker::DeliveryOutcome;
+use crate::protocol::worker::{CommandReply, ErrorClass};
 use crate::protocol::world::{
     LockHandoff, LockTickRef, WorldCall, WorldError, WorldErrorCode, WorldResult,
 };
@@ -81,10 +83,13 @@ pub(super) struct CallWrites {
 impl OrchestratorDelivery {
     /// Answers a rate limit call.
     pub(super) fn rate_limit(&mut self, mut call: RateCreatedData) -> Result<CommandReply, String> {
-        if let Err(message) = check_rate_call(&call) {
-            return Ok(CommandReply::Rejected {
-                message: format!("experimental_rateLimit(): {message}"),
-            });
+        if let Err((code, message, fields)) = check_rate_call(&call) {
+            return Ok(rejected(
+                ErrorClass::RangeError,
+                code,
+                format!("experimental_rateLimit(): {message}"),
+                fields,
+            ));
         }
         // A burst of 1 is no burst.
         if call.burst == Some(1) {
@@ -129,10 +134,13 @@ impl OrchestratorDelivery {
 
     /// Answers a lock call.
     pub(super) fn lock(&mut self, mut call: LockCreatedData) -> Result<CommandReply, String> {
-        if let Err(message) = check_lock_call(&call) {
-            return Ok(CommandReply::Rejected {
-                message: format!("experimental_lock(): {message}"),
-            });
+        if let Err((code, message, fields)) = check_lock_call(&call) {
+            return Ok(rejected(
+                ErrorClass::RangeError,
+                code,
+                format!("experimental_lock(): {message}"),
+                fields,
+            ));
         }
         let pass = self
             .pass
@@ -608,87 +616,154 @@ pub(super) fn held_slot(events: &[Event], id: &str) -> Option<(usize, u64)> {
         })
 }
 
+/// A refused rate limit or lock call: the check's code, the SDK's message
+/// and the values it names.
+type CallRejection = (&'static str, String, Vec<(&'static str, JsonValue)>);
+
 /// Checks a rate limit call as the SDK and the World do.
-fn check_rate_call(call: &RateCreatedData) -> Result<(), String> {
+fn check_rate_call(call: &RateCreatedData) -> Result<(), CallRejection> {
     if let Some(burst) = call.burst
         && !(1..=MAX_SAFE_INTEGER).contains(&burst)
     {
-        return Err(format!(
-            "burst must be a whole number of at least 1, got {burst}"
+        return Err((
+            "rate_burst_invalid",
+            format!("burst must be a whole number of at least 1, got {burst}"),
+            vec![("burst", burst.into())],
         ));
     }
     if call.key.is_empty() {
-        return Err("rate limit key must be a non-empty string".into());
+        return Err((
+            "rate_key_empty",
+            "rate limit key must be a non-empty string".into(),
+            Vec::new(),
+        ));
     }
     if call.key.len() > MAX_KEY_BYTES {
-        return Err(format!(
-            "rate limit key is {} bytes, more than the {MAX_KEY_BYTES} allowed",
-            call.key.len()
+        return Err((
+            "rate_key_too_long",
+            format!(
+                "rate limit key is {} bytes, more than the {MAX_KEY_BYTES} allowed",
+                call.key.len()
+            ),
+            vec![
+                ("bytes", call.key.len().into()),
+                ("max", MAX_KEY_BYTES.into()),
+            ],
         ));
     }
     if !(1..=MAX_SAFE_INTEGER).contains(&call.limit) {
-        return Err(format!(
-            "rate limit must be a positive integer, got {}",
-            call.limit
+        return Err((
+            "rate_limit_invalid",
+            format!("rate limit must be a positive integer, got {}", call.limit),
+            vec![("limit", call.limit.into())],
         ));
     }
     if !(1..=MAX_SAFE_INTEGER).contains(&call.period_ms) {
-        return Err(format!(
-            "rate limit period must be a positive whole number of milliseconds, got {}",
-            call.period_ms
+        return Err((
+            "rate_period_invalid",
+            format!(
+                "rate limit period must be a positive whole number of milliseconds, got {}",
+                call.period_ms
+            ),
+            vec![("periodMs", call.period_ms.into())],
         ));
     }
     if call.period_ms > MAX_RATE_PERIOD_MS {
-        return Err(format!(
-            "rate limit period of {}ms is longer than the 24 hours allowed",
-            call.period_ms
+        return Err((
+            "rate_period_too_long",
+            format!(
+                "rate limit period of {}ms is longer than the 24 hours allowed",
+                call.period_ms
+            ),
+            vec![("periodMs", call.period_ms.into())],
         ));
     }
     if let Some(burst) = call.burst.filter(|burst| *burst > 1)
         && (burst - 1) as u128 * call.period_ms as u128
             > MAX_RATE_PERIOD_MS as u128 * call.limit as u128
     {
-        return Err(format!(
-            "rate limit burst of {burst} saves up more than 24 hours of a limit of {} per {}ms",
-            call.limit, call.period_ms
+        return Err((
+            "rate_burst_too_long",
+            format!(
+                "rate limit burst of {burst} saves up more than 24 hours of a limit of {} per {}ms",
+                call.limit, call.period_ms
+            ),
+            vec![
+                ("burst", burst.into()),
+                ("limit", call.limit.into()),
+                ("periodMs", call.period_ms.into()),
+            ],
         ));
     }
     if !call.allow_reserved_key && call.key.starts_with(RESERVED_KEY_PREFIX) {
-        return Err(format!(
-            "rate limit key {} starts with the reserved prefix \"{RESERVED_KEY_PREFIX}\": that namespace is reserved for Workflow SDK libraries. Set {{ allowReservedKey: true }} only if your caller is one.",
-            json_string(utf16_prefix(&call.key, 64))
+        return Err((
+            "rate_key_reserved",
+            format!(
+                "rate limit key {} starts with the reserved prefix \"{RESERVED_KEY_PREFIX}\": that namespace is reserved for Workflow SDK libraries. Set {{ allowReservedKey: true }} only if your caller is one.",
+                json_string(utf16_prefix(&call.key, 64))
+            ),
+            vec![
+                ("key", call.key.clone().into()),
+                ("prefix", RESERVED_KEY_PREFIX.into()),
+            ],
         ));
     }
     Ok(())
 }
 
 /// Checks a lock call as the SDK and the World do.
-fn check_lock_call(call: &LockCreatedData) -> Result<(), String> {
+fn check_lock_call(call: &LockCreatedData) -> Result<(), CallRejection> {
     if call.key.is_empty() {
-        return Err("lock key must be a non-empty string".into());
+        return Err((
+            "lock_key_empty",
+            "lock key must be a non-empty string".into(),
+            Vec::new(),
+        ));
     }
     if call.key.len() > MAX_KEY_BYTES {
-        return Err(format!(
-            "lock key is {} bytes, over the limit of {MAX_KEY_BYTES}",
-            call.key.len()
+        return Err((
+            "lock_key_too_long",
+            format!(
+                "lock key is {} bytes, over the limit of {MAX_KEY_BYTES}",
+                call.key.len()
+            ),
+            vec![
+                ("bytes", call.key.len().into()),
+                ("max", MAX_KEY_BYTES.into()),
+            ],
         ));
     }
     if !call.allow_reserved_key && call.key.starts_with(RESERVED_KEY_PREFIX) {
-        return Err(format!(
-            "lock key {} starts with the reserved prefix \"{RESERVED_KEY_PREFIX}\": that namespace is reserved for Workflow SDK libraries. Set {{ allowReservedKey: true }} only if your caller is one.",
-            json_string(utf16_prefix(&call.key, 64))
+        return Err((
+            "lock_key_reserved",
+            format!(
+                "lock key {} starts with the reserved prefix \"{RESERVED_KEY_PREFIX}\": that namespace is reserved for Workflow SDK libraries. Set {{ allowReservedKey: true }} only if your caller is one.",
+                json_string(utf16_prefix(&call.key, 64))
+            ),
+            vec![
+                ("key", call.key.clone().into()),
+                ("prefix", RESERVED_KEY_PREFIX.into()),
+            ],
         ));
     }
     if !(1..=MAX_SAFE_INTEGER).contains(&call.concurrency) {
-        return Err(format!(
-            "lock concurrency must be a whole number of at least 1, got {}",
-            call.concurrency
+        return Err((
+            "lock_concurrency_invalid",
+            format!(
+                "lock concurrency must be a whole number of at least 1, got {}",
+                call.concurrency
+            ),
+            vec![("concurrency", call.concurrency.into())],
         ));
     }
     if !(MIN_LOCK_LEASE_MS..=MAX_LOCK_LEASE_MS).contains(&call.lease_ttl_ms) {
-        return Err(format!(
-            "lock lease must be from 1 minute to 1 day, got {} ms",
-            call.lease_ttl_ms
+        return Err((
+            "lock_lease_invalid",
+            format!(
+                "lock lease must be from 1 minute to 1 day, got {} ms",
+                call.lease_ttl_ms
+            ),
+            vec![("leaseTtlMs", call.lease_ttl_ms.into())],
         ));
     }
     Ok(())
@@ -917,6 +992,7 @@ mod tests {
         assert!(
             check_lock_call(&lock)
                 .unwrap_err()
+                .1
                 .starts_with("lock key \"$k\" starts with")
         );
         let lock = LockCreatedData {
@@ -925,7 +1001,7 @@ mod tests {
             ..lock
         };
         assert_eq!(
-            check_lock_call(&lock).unwrap_err(),
+            check_lock_call(&lock).unwrap_err().1,
             "lock lease must be from 1 minute to 1 day, got 1 ms"
         );
         let rate = RateCreatedData {
@@ -936,7 +1012,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            check_rate_call(&rate).unwrap_err(),
+            check_rate_call(&rate).unwrap_err().1,
             "burst must be a whole number of at least 1, got 0"
         );
     }

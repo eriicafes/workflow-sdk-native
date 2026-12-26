@@ -192,7 +192,15 @@
       },
       "reply": {
         "type": "rejected",
-        "message": "`createHook()` was called with this run's start token and `metadata`, `experimental_force`, but the start Hook was already created by `start()`, so they cannot apply. Set `metadata` and `minRetention` on `start(workflow, args, { hook })` instead; `isWebhook` and `experimental_force` are not available for a start Hook."
+        "message": "`createHook()` was called with this run's start token and `metadata`, `experimental_force`, but the start Hook was already created by `start()`, so they cannot apply. Set `metadata` and `minRetention` on `start(workflow, args, { hook })` instead; `isWebhook` and `experimental_force` are not available for a start Hook.",
+        "name": "Error",
+        "code": "start_hook_options",
+        "fields": {
+          "options": [
+            "metadata",
+            "experimental_force"
+          ]
+        }
       }
     },
     {

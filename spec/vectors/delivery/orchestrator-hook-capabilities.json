@@ -188,7 +188,9 @@
       },
       "reply": {
         "type": "rejected",
-        "message": "The configured World does not support `experimental_force` for Hooks."
+        "message": "The configured World does not support `experimental_force` for Hooks.",
+        "name": "FatalError",
+        "code": "hook_force_unsupported"
       }
     },
     {
@@ -201,7 +203,12 @@
       },
       "reply": {
         "type": "rejected",
-        "message": "The configured World does not support `minRetention` for Hooks."
+        "message": "The configured World does not support `minRetention` for Hooks.",
+        "name": "FatalError",
+        "code": "hook_retention_unsupported",
+        "fields": {
+          "option": "minRetention"
+        }
       }
     },
     {

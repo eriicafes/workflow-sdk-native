@@ -1,6 +1,7 @@
 //! Wire shapes: events serialize as the Workflow SDK stores them, and every
 //! message round-trips through JSON and CBOR.
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use workflow_sdk_rs_protocol::world::EventsGetInput;
 
@@ -26,9 +27,9 @@ use workflow_sdk_rs_protocol::sandbox::{QuickJsSettings, WorkflowVm};
 use workflow_sdk_rs_protocol::status::Status;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
-    Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, Feed,
-    InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, RegisteredStep, Registry, ReplayResult,
-    RunEnded, RunInfo, StepCommand, StepOutcome, Turn,
+    Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, ErrorClass,
+    Feed, InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, RegisteredStep, Registry,
+    ReplayResult, RunEnded, RunInfo, StepCommand, StepOutcome, Turn,
 };
 use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -484,6 +485,15 @@ fn worker_messages_round_trip() {
     });
     round_trip(&CommandReply::Rejected {
         message: "Attribute key must not be empty".into(),
+        name: ErrorClass::FatalError,
+        code: "attributes_invalid".into(),
+        fields: BTreeMap::new(),
+    });
+    round_trip(&CommandReply::Rejected {
+        message: "experimental_lock(): lock key must be a non-empty string".into(),
+        name: ErrorClass::RangeError,
+        code: "lock_key_empty".into(),
+        fields: [("max".to_owned(), 512u64.into())].into_iter().collect(),
     });
     round_trip(&Job::AttributesSet {
         attributes_id: "attr_01J".into(),

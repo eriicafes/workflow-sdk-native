@@ -3098,6 +3098,13 @@
                 }
               ],
               "description": "Reserve the token until this time."
+            },
+            "retentionOption": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The name of the option that set `token_retention_until`, which a\nrejection names; `minRetention` when unset."
             }
           },
           "required": [
@@ -3686,14 +3693,30 @@
             },
             "message": {
               "type": "string",
-              "description": "Why."
+              "description": "Why, as the Workflow SDK words it, with its JavaScript API names."
+            },
+            "name": {
+              "$ref": "#/$defs/ErrorClass",
+              "description": "The class of the error the SDK throws."
+            },
+            "code": {
+              "type": "string",
+              "description": "The check that refused the command, for a host that words the\nerror with its own API names, such as `hook_token_empty`."
+            },
+            "fields": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/Value"
+              },
+              "description": "The values the message names, by name."
             }
           },
           "required": [
             "type",
-            "message"
+            "message",
+            "name"
           ],
-          "description": "The command is invalid; the SDK throws an error with the message\nwhere the workflow made the call: a `RangeError` for a rate limit\nor lock call, a `FatalError` otherwise."
+          "description": "The command is invalid: the SDK throws an error of the class `name`\nwith the message where the workflow made the call."
         },
         {
           "type": "object",
@@ -4121,6 +4144,26 @@
       "description": "Bytes: a byte string in CBOR, standard base64 in JSON.",
       "type": "string",
       "contentEncoding": "base64"
+    },
+    "ErrorClass": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "Error",
+          "description": "A plain `Error`."
+        },
+        {
+          "type": "string",
+          "const": "FatalError",
+          "description": "A `FatalError`, which fails a run without retries."
+        },
+        {
+          "type": "string",
+          "const": "RangeError",
+          "description": "A `RangeError`, for an argument out of range."
+        }
+      ],
+      "description": "The class of the error the Workflow SDK throws for a rejected command."
     },
     "Event": {
       "type": "object",

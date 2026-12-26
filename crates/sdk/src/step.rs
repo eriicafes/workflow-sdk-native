@@ -198,7 +198,7 @@ pub(crate) async fn set_attributes(command: Command) -> Result<(), Error> {
             .await
             .map(|_| ())
             .map_err(|error| Error::new(error.message)),
-        CommandReply::Rejected { message } => Err(Error::new(message)),
+        CommandReply::Rejected { message, .. } => Err(Error::new(message)),
         CommandReply::Ok => Ok(()),
         other => Err(Error::new(format!("unexpected reply {other:?}"))),
     }

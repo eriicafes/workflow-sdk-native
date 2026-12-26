@@ -319,6 +319,7 @@ pub fn create_hook_with<T: DeserializeOwned>(options: HookOptions) -> Hook<T> {
             force: options.force,
             system: false,
             token_retention_until,
+            retention_option: None,
         };
         Ok(match replay.command(command) {
             Some(CommandReply::HookCreated { hook_id, token }) => Some((hook_id, token)),

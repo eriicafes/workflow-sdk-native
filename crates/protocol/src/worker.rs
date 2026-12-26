@@ -647,6 +647,18 @@ pub enum Action {
     },
 }
 
+/// The class of the error the Workflow SDK throws for a rejected command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ErrorClass {
+    /// A plain `Error`.
+    Error,
+    /// A `FatalError`, which fails a run without retries.
+    FatalError,
+    /// A `RangeError`, for an argument out of range.
+    RangeError,
+}
+
 /// A log record a delivery reports for the host to log, as the Workflow
 /// SDK's runtime logger logs it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1152,6 +1164,10 @@ pub enum Command {
         /// Reserve the token until this time.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token_retention_until: Option<Timestamp>,
+        /// The name of the option that set `token_retention_until`, which a
+        /// rejection names; `minRetention` when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retention_option: Option<String>,
     },
     /// Release a hook's token.
     DisposeHook {
@@ -1459,12 +1475,20 @@ pub enum CommandReply {
         /// The write.
         attributes_id: String,
     },
-    /// The command is invalid; the SDK throws an error with the message
-    /// where the workflow made the call: a `RangeError` for a rate limit
-    /// or lock call, a `FatalError` otherwise.
+    /// The command is invalid: the SDK throws an error of the class `name`
+    /// with the message where the workflow made the call.
     Rejected {
-        /// Why.
+        /// Why, as the Workflow SDK words it, with its JavaScript API names.
         message: String,
+        /// The class of the error the SDK throws.
+        name: ErrorClass,
+        /// The check that refused the command, for a host that words the
+        /// error with its own API names, such as `hook_token_empty`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        code: String,
+        /// The values the message names, by name.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        fields: BTreeMap<String, JsonValue>,
     },
     /// The World call that carries out a command step code sent: the host
     /// makes it, and its result is the answer step code awaits.
