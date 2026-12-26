@@ -731,6 +731,24 @@ the run's cancellation, changes nothing the workflow took, and a replay of
 the log in slot order takes the same jobs in the same order. Elsewhere the
 outcome is written before the workflow takes it.
 
+With speculative decisions, open steps run elsewhere, hooks and waits
+leave the boundary inert too, as the SDK's `speculativeDecisions` does: the
+World stores `consumedThrough` (`capabilities.consumedThrough`) and the run
+allows them (`allowsSpeculativeDecisions`): it records its engine
+(`executionContext.workflowVm`), and its own `allowSpeculativeDecisions`
+stamp decides, or, without one, the host's
+`Limits.allowSpeculativeDecisions` (`WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`),
+which turns them off for every run when `false`. Rate limit and lock calls
+still make it eventful. Every event of a write that carries outcomes taken
+ahead, the declarations the workflow made after taking them included,
+then carries `consumedThrough`: the highest slot the log held a committed
+event at, never lower than the delivery's last mark (the SDK's
+`consumedThroughNow`). A replay consumes another writer's event that
+lands below them after them, where this delivery did (see Replay). The
+hosts' starts stamp the run's setting, from their start option or
+`WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`, and `workflowVm: "node"` with it
+when it allows them, as the SDK's `start` does.
+
 The outcome stays the first event of the next write, so nothing the
 workflow decided from it commits before it, and the World refuses every
 later event of a batch whose outcome it refused, as the World rules do

@@ -47,8 +47,16 @@ use crate::delivery::{Action, Appended, devalue_text, retry};
 use crate::protocol::event::{Event, EventKind, NewEvent, StepResultData};
 use crate::protocol::ids::EventId;
 use crate::protocol::time::Timestamp;
+use crate::protocol::value::Value as JsonValue;
 use crate::protocol::worker::StepOutcome;
 use crate::protocol::world::{EventBatchResult, WorldCall, WorldError, WorldResult};
+
+/// The execution context key of the engine a run records, as the SDK's
+/// `workflowVm`.
+const WORKFLOW_VM: &str = "workflowVm";
+/// The execution context key of a run's own setting for speculative
+/// decisions, as the SDK's `SPECULATIVE_DECISIONS_CONTEXT_KEY`.
+pub(crate) const SPECULATIVE_DECISIONS: &str = "allowSpeculativeDecisions";
 
 /// How many outcomes a delivery runs ahead of when the limits leave it
 /// unset, as the SDK's `RUN_AHEAD_DEPTH`.
@@ -132,7 +140,8 @@ impl OrchestratorDelivery {
                 telemetry: step_telemetry(&run),
                 ..Default::default()
             });
-            let event = self.new_event(kind, run.id.0.clone(), now);
+            let mut event = self.new_event(kind, run.id.0.clone(), now);
+            event.consumed_through = self.consumed_through_now();
             let provisional = EventId(format!("ahead_{}", run.id.0));
             self.log.events.push(Event {
                 run_id: self.run().run_id.clone(),
@@ -143,40 +152,82 @@ impl OrchestratorDelivery {
                 occurred_at: Some(now),
                 resume_id: None,
                 spec_version: event.spec_version,
-                consumed_through: None,
+                consumed_through: event.consumed_through,
             });
             self.ahead.push(Ahead { provisional, event });
         }
         self.begin_pass(now)
     }
 
+    /// Reports whether the delivery decides ahead of its writes beside
+    /// other writers, as the SDK's `speculativeDecisions`: the World stores
+    /// `consumedThrough`, and the run allows speculative decisions
+    /// (`allowsSpeculativeDecisions`). The run must record its engine
+    /// (`workflowVm`); its own `allowSpeculativeDecisions` stamp decides,
+    /// and a run without one follows the host's setting, which turns them
+    /// off for every run when `false`.
+    pub(super) fn speculative_decisions(&self) -> bool {
+        if !self.start.capabilities().consumed_through {
+            return false;
+        }
+        let host = self.start.limits.allow_speculative_decisions;
+        if host == Some(false) {
+            return false;
+        }
+        let context = &self.run().execution_context;
+        if !matches!(context.get(WORKFLOW_VM), Some(JsonValue::String(_))) {
+            return false;
+        }
+        match context.get(SPECULATIVE_DECISIONS) {
+            Some(JsonValue::Bool(stamp)) => *stamp,
+            _ => host == Some(true),
+        }
+    }
+
+    /// The `consumedThrough` mark of a write the workflow consumes ahead of
+    /// its commit, as the SDK's `consumedThroughNow`: the highest slot the
+    /// log holds a committed event at, never lower than the last mark.
+    /// `None` without speculative decisions, when no write carries one.
+    fn consumed_through_now(&mut self) -> Option<u64> {
+        if !self.speculative_decisions() {
+            return None;
+        }
+        self.consumed_through = self.consumed_through.max(self.committed_events() as u64);
+        Some(self.consumed_through)
+    }
+
     /// Reports whether no other writer can add an event the workflow takes
     /// as a job: every step the log leaves open runs in this delivery, and
-    /// the run has no open hook, wait, rate limit call or lock call.
+    /// the run has no open hook, wait, rate limit call or lock call. With
+    /// speculative decisions, open steps, hooks and waits don't count: a
+    /// replay consumes another writer's event where this delivery did, by
+    /// the marks of its writes.
     fn inert(&self) -> bool {
+        let speculative = self.speculative_decisions();
         let own: HashSet<&str> = self
             .running
             .iter()
             .chain(self.outcomes.iter().map(|(run, _)| run))
             .map(|run| run.id.0.as_str())
             .collect();
-        if log_steps(&self.log.events)
-            .iter()
-            .any(|step| !step.terminal && !own.contains(step.id))
+        if !speculative
+            && log_steps(&self.log.events)
+                .iter()
+                .any(|step| !step.terminal && !own.contains(step.id))
         {
             return false;
         }
         let mut open = HashSet::new();
-        if let Some((hook, _)) = self.start_hook() {
+        if !speculative && let Some((hook, _)) = self.start_hook() {
             open.insert(hook.0);
         }
         for event in &self.log.events {
             let id = event.correlation_id.clone();
             match &event.kind {
-                EventKind::HookCreated(_)
-                | EventKind::WaitCreated(_)
-                | EventKind::RateCreated(_)
-                | EventKind::LockCreated(_) => {
+                EventKind::HookCreated(_) | EventKind::WaitCreated(_) if !speculative => {
+                    open.insert(id);
+                }
+                EventKind::RateCreated(_) | EventKind::LockCreated(_) => {
                     open.insert(id);
                 }
                 EventKind::HookDisposed(_)
@@ -202,7 +253,8 @@ impl OrchestratorDelivery {
     /// Returns the write that carries the outcomes written ahead before
     /// `event`, or, when `event` cannot go in a batch with them, writes them
     /// alone first and sends `event`'s write after.
-    pub(super) fn create_after_ahead(&mut self, event: NewEvent) -> WorldCall {
+    pub(super) fn create_after_ahead(&mut self, mut event: NewEvent) -> WorldCall {
+        event.consumed_through = self.consumed_through_now();
         if joins_create(&event.kind) && self.fits_ahead(std::slice::from_ref(&event)) {
             let mut events: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
             events.push(event);
@@ -216,7 +268,13 @@ impl OrchestratorDelivery {
     /// Returns the batch that carries the outcomes written ahead before
     /// `events`, or, when they don't fit in one batch, writes the outcomes
     /// alone first and sends `events` after.
-    pub(super) fn batch_after_ahead(&mut self, events: Vec<NewEvent>) -> WorldCall {
+    pub(super) fn batch_after_ahead(&mut self, mut events: Vec<NewEvent>) -> WorldCall {
+        // The declarations the workflow made after taking the outcomes
+        // carry their mark too.
+        let mark = self.consumed_through_now();
+        for event in &mut events {
+            event.consumed_through = mark;
+        }
         if self.fits_ahead(&events) {
             let mut carried: Vec<NewEvent> = self.ahead.iter().map(|a| a.event.clone()).collect();
             carried.extend(events);

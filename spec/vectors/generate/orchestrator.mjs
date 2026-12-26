@@ -3208,6 +3208,39 @@ const inlineStartedData = () => ({ stepName: STEP, attempt: 1, workflowName: WOR
   v.write(RUN_AHEAD_SOURCE);
 }
 
+// With speculative decisions, the workflow runs ahead with a hook open, and
+// the writes it decided carry their consumedThrough mark: the highest slot
+// the log held a committed event at (the SDK's consumedThroughNow).
+{
+  const { allowsSpeculativeDecisions } = await import(`${SDK}/@workflow/core/dist/runtime/constants.js`);
+  const { consumptionOrder } = await import(`${SDK}/@workflow/core/dist/runtime/spec9/consumption-order.js`);
+  const executionContext = { workflowVm: 'node', allowSpeculativeDecisions: true };
+  if (!allowsSpeculativeDecisions(executionContext)) throw new Error('the run allows speculative decisions');
+  const [[h, t], s] = drawsOf('hook', 'step');
+  const v = new Vector('orchestrator-speculative-decisions', "a run that allows speculative decisions, on a World that stores consumedThrough, runs ahead of an inline step's outcome with a hook open, and marks the writes it decided", aheadStart({ capabilities: { batchOutcomeBarrier: true, consumedThrough: true } }));
+  const before = [runCreated(), runStarted(), hookCreatedEvent(h, { token: t })];
+  read(v, { executionContext }, before, 3);
+  v.replay(activation(createdJob(h)));
+  v.command(createHook(), hookCreated(h, t));
+  v.command(schedule(), scheduled(s));
+  v.replayed({ type: 'suspended' });
+  declareInline(v, [[s, true]], 3, 3);
+  v.steps(runStep(s, 1, NOW));
+  stepOutcome(v, { type: 'completed', output: val('[9]') });
+  v.replay(resumed({ type: 'stepCompleted', at: NOW, correlationId: s, output: val('[9]') }));
+  v.replayed({ type: 'completed', output: val('[1]') });
+  const consumedThrough = before.length + 1;
+  const done = { ...newEvent('step_completed', completedData('[9]'), s), consumedThrough };
+  const end = { ...newEvent('run_completed', { output: b64('devl[1]') }), consumedThrough };
+  const [c] = v.calls(call.batch([done, end], 4, 4));
+  const written = [event('step_completed', done.data, NOW, s), event('run_completed', end.data, NOW)].map((e) => ({ ...e, consumedThrough }));
+  // The log replays in slot order: nothing landed below the marks.
+  const log = [...before, inlineStarted(s), ...written];
+  if (consumptionOrder(log) !== log) throw new Error('the marks reorder nothing');
+  v.answer(c, batchResult(written));
+  v.done({ type: 'ack' }).write(`${RUN_AHEAD_SOURCE}; runtime/constants.js > allowsSpeculativeDecisions; runtime/spec9/delivery.js > consumedThroughNow`);
+}
+
 // WORKFLOW_RUN_AHEAD_DEPTH=0 turns running ahead off, as the SDK's
 // getRunAheadDepth reads it.
 {

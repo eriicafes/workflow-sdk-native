@@ -141,6 +141,13 @@ impl<W: Workflow> Start<W> {
         self
     }
 
+    /// Sets the run's own setting for speculative decisions. See
+    /// [`StartOptions::allow_speculative_decisions`].
+    pub fn allow_speculative_decisions(mut self, allow: bool) -> Self {
+        self.options.allow_speculative_decisions = Some(allow);
+        self
+    }
+
     /// Sets the queue namespace of the deployment the run starts on. See
     /// [`StartOptions::namespace`].
     pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
@@ -244,6 +251,15 @@ pub struct StartOptions {
     /// starts a run on another deployment, such as a dashboard, names the
     /// target's. The run records it, so its later messages travel on it.
     pub namespace: Option<String>,
+    /// The run's own setting for speculative decisions: its orchestrators
+    /// keep deciding ahead of their writes while another writer could add
+    /// an event that changes the workflow's path, on a World that stores
+    /// `consumedThrough`. `None` uses `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`
+    /// (`1` or `true`, `0` or `false`) in this process, and a run with
+    /// neither follows the variable where each delivery runs. A run that
+    /// allows them records its engine, as the Workflow SDK records `node`,
+    /// so it keeps one.
+    pub allow_speculative_decisions: Option<bool>,
 }
 
 impl Default for StartOptions {
@@ -259,6 +275,7 @@ impl Default for StartOptions {
             spec_version: None,
             replayed_from_run_id: None,
             namespace: None,
+            allow_speculative_decisions: None,
         }
     }
 }
@@ -418,6 +435,10 @@ pub(crate) async fn start_deployment_id(
     }
     Ok(world.get_deployment_id())
 }
+
+/// The engine a run that allows speculative decisions records when nothing
+/// names one, as the Workflow SDK's `DEFAULT_WORKFLOW_VM`.
+const DEFAULT_WORKFLOW_VM: &str = "node";
 
 fn warn_latest_ignored(world: &dyn World) {
     if !LATEST_NO_OP_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -613,6 +634,23 @@ impl Client {
                 "completionParentRunId".to_owned(),
                 JsonValue::String(lineage.parent.clone()),
             );
+        }
+        // The run keeps its setting for speculative decisions, and its
+        // engine with it when it allows them, as the SDK's start stamps them.
+        if let Some(allow) = options
+            .allow_speculative_decisions
+            .or_else(crate::limits::speculative_decisions)
+        {
+            execution_context.insert(
+                "allowSpeculativeDecisions".to_owned(),
+                JsonValue::Bool(allow),
+            );
+            if allow {
+                execution_context.insert(
+                    "workflowVm".to_owned(),
+                    JsonValue::String(DEFAULT_WORKFLOW_VM.to_owned()),
+                );
+            }
         }
         let data = RunCreatedData {
             workflow_name: name.to_owned(),

@@ -3075,6 +3075,13 @@ export type Limits = {
    */
   runAheadDepth?: number | null;
   /**
+   * Whether runs may make speculative decisions, as the Workflow SDK's
+   * `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS` sets it on the process that
+   * runs them: `false` forbids them for every run, and `true` allows
+   * them for a run whose start stamped no setting of its own.
+   */
+  allowSpeculativeDecisions?: boolean | null;
+  /**
    * How long an orchestrator's poll of its run's log may take before it
    * is abandoned and the next poll is armed, as the Workflow SDK's
    * `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS` sets it: 5 seconds when

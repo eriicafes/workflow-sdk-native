@@ -96,6 +96,8 @@ struct ChildStart {
     replayed_from_run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allow_speculative_decisions: Option<bool>,
     /// The streams of the parent the input's handles name copies of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     streams: Vec<ChildStream>,
@@ -151,6 +153,7 @@ pub(crate) async fn start(
         spec_version: options.spec_version,
         replayed_from_run_id: options.replayed_from_run_id,
         namespace: options.namespace,
+        allow_speculative_decisions: options.allow_speculative_decisions,
         streams,
     };
     let output = schedule(START_CHILD.name, &start).await?;
@@ -217,6 +220,7 @@ async fn start_child_step(input: String) -> StepReturn {
             spec_version: start.spec_version,
             replayed_from_run_id: start.replayed_from_run_id,
             namespace: start.namespace,
+            allow_speculative_decisions: start.allow_speculative_decisions,
         };
         if let Some(hook) = start.hook {
             let mut settled = StartHookOptions::new(hook.token);

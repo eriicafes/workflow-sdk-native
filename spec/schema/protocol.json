@@ -6325,6 +6325,13 @@
           "minimum": 0,
           "description": "How many inline step outcomes an orchestrator hands its workflow\nbefore they are written, as the Workflow SDK's\n`WORKFLOW_RUN_AHEAD_DEPTH` sets it: 10 when unset, at most 16, and\n`0` turns running ahead off."
         },
+        "allowSpeculativeDecisions": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether runs may make speculative decisions, as the Workflow SDK's\n`WORKFLOW_ALLOW_SPECULATIVE_DECISIONS` sets it on the process that\nruns them: `false` forbids them for every run, and `true` allows\nthem for a run whose start stamped no setting of its own."
+        },
         "orchestratorReadTimeout": {
           "anyOf": [
             {

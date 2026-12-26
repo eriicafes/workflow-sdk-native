@@ -40,6 +40,7 @@ export declare function limits(env?: Record<string, string | undefined>): {
   repeatedStepWarningThreshold?: number;
   retryExhaustionWarningThreshold?: number;
   runAheadDepth?: number;
+  allowSpeculativeDecisions?: number;
 };
 
 /**

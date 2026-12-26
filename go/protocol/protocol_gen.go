@@ -2247,6 +2247,11 @@ type JobCancel struct {
 
 // Limits is execution limits.
 type Limits struct {
+	// Whether runs may make speculative decisions, as the Workflow SDK's
+	// `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS` sets it on the process that
+	// runs them: `false` forbids them for every run, and `true` allows
+	// them for a run whose start stamped no setting of its own.
+	AllowSpeculativeDecisions *bool `cbor:"allowSpeculativeDecisions,omitempty"`
 	// How many times a delivery that reached a deployment other than its
 	// run's queues its message again before the run fails: 3 by default.
 	DeploymentMismatchMaxRetries *uint32 `cbor:"deploymentMismatchMaxRetries,omitempty"`
@@ -16360,6 +16365,9 @@ func (v *Limits) fieldCount() int {
 	if v.RunAheadDepth != nil {
 		n++
 	}
+	if v.AllowSpeculativeDecisions != nil {
+		n++
+	}
 	if v.OrchestratorReadTimeout != nil {
 		n++
 	}
@@ -16444,6 +16452,10 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.RunAheadDepth != nil {
 		e.text("runAheadDepth")
 		e.uint(uint64((*v.RunAheadDepth)))
+	}
+	if v.AllowSpeculativeDecisions != nil {
+		e.text("allowSpeculativeDecisions")
+		e.bool(bool((*v.AllowSpeculativeDecisions)))
 	}
 	if v.OrchestratorReadTimeout != nil {
 		e.text("orchestratorReadTimeout")
@@ -16611,6 +16623,14 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				p0 := new(uint32)
 				(*p0) = uint32(d.uint32())
 				v.RunAheadDepth = p0
+			}
+		case "allowSpeculativeDecisions":
+			if d.null() {
+				v.AllowSpeculativeDecisions = nil
+			} else {
+				p0 := new(bool)
+				(*p0) = d.boolean()
+				v.AllowSpeculativeDecisions = p0
 			}
 		case "orchestratorReadTimeout":
 			if d.null() {

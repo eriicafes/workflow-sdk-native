@@ -193,6 +193,9 @@ pub(crate) struct OrchestratorDelivery {
     linger_times: Option<crate::protocol::worker::LingerTimes>,
     /// The warnings the run's log called for.
     warnings: Vec<crate::protocol::worker::Warning>,
+    /// The last `consumedThrough` mark a write carried: marks never
+    /// decrease.
+    consumed_through: u64,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -559,6 +562,7 @@ impl OrchestratorDelivery {
             past_max_deliveries: None,
             linger_times: None,
             warnings: Vec::new(),
+            consumed_through: 0,
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),

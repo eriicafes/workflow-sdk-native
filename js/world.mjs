@@ -76,6 +76,9 @@ export function describeWorld(world) {
  * - `WORKFLOW_RUN_AHEAD_DEPTH`: how many inline step outcomes an orchestrator
  *   hands its workflow before they are written, an integer the core caps at 16; 0
  *   turns running ahead off.
+ * - `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`: `1` or `true` allows speculative decisions
+ *   for runs whose start stamped no setting, `0` or `false` forbids them for every
+ *   run.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -127,6 +130,9 @@ export function limits(env = process.env) {
   if (exhausted !== undefined) out.retryExhaustionWarningThreshold = exhausted;
   const runAhead = envInteger(env, "WORKFLOW_RUN_AHEAD_DEPTH", { min: 0, clampMin: true });
   if (runAhead !== undefined) out.runAheadDepth = runAhead;
+  const speculative = env.WORKFLOW_ALLOW_SPECULATIVE_DECISIONS;
+  if (speculative === "1" || speculative === "true") out.allowSpeculativeDecisions = true;
+  else if (speculative === "0" || speculative === "false") out.allowSpeculativeDecisions = false;
   return out;
 }
 

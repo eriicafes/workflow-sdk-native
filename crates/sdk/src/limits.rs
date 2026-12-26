@@ -103,6 +103,9 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 /// - `WORKFLOW_RUN_AHEAD_DEPTH`: how many inline step outcomes an
 ///   orchestrator hands its workflow before they are written, an integer
 ///   the core caps at 16; 0 turns running ahead off.
+/// - `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`: `1` or `true` allows
+///   speculative decisions for runs whose start stamped no setting, `0` or
+///   `false` forbids them for every run.
 /// - `WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS`: how long an orchestrator's poll
 ///   of its run's log may take before it is abandoned, a nonnegative number
 ///   of milliseconds; 0 reads without a deadline.
@@ -217,6 +220,9 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.orchestrator_wait_linger = limits
         .orchestrator_wait_linger
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS").and_then(|raw| millis(&raw)));
+    limits.allow_speculative_decisions = limits
+        .allow_speculative_decisions
+        .or_else(|| speculative_decisions_from(var("WORKFLOW_ALLOW_SPECULATIVE_DECISIONS")));
     for (name, threshold) in [
         (
             "WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD",
@@ -232,6 +238,21 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
         }
     }
     limits
+}
+
+/// Reads `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS` as the Workflow SDK's
+/// `getSpeculativeDecisionsEnv` does: `1` or `true` allows speculative
+/// decisions, `0` or `false` forbids them, and anything else says nothing.
+pub(crate) fn speculative_decisions() -> Option<bool> {
+    speculative_decisions_from(std::env::var("WORKFLOW_ALLOW_SPECULATIVE_DECISIONS").ok())
+}
+
+fn speculative_decisions_from(raw: Option<String>) -> Option<bool> {
+    match raw.as_deref() {
+        Some("1" | "true") => Some(true),
+        Some("0" | "false") => Some(false),
+        _ => None,
+    }
 }
 
 /// Reads a warning threshold as the Workflow SDK does: a nonnegative
