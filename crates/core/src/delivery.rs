@@ -334,6 +334,14 @@ impl Delivery {
             .any(|invocation| &invocation.step_id == step_id)
     }
 
+    /// Tells an orchestrator how many of its inline attempts returned
+    /// that it has not taken yet.
+    pub(crate) fn steps_returned(&mut self, count: usize) {
+        if let Machine::Orchestrator(orchestrator) = &mut self.machine {
+            orchestrator.returned_waiting = count;
+        }
+    }
+
     /// Answers one of the delivery's World calls. Once every call of the
     /// current effects is answered, the machine takes their results.
     pub(crate) fn world_result(

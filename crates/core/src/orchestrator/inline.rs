@@ -421,6 +421,12 @@ impl OrchestratorDelivery {
         if let Some((run, outcome)) = self.outcomes.pop_front() {
             return self.write_outcome(now, run, outcome);
         }
+        // As the SDK writes each attempt's outcome as it returns, behind the
+        // writes before it, the outcomes of attempts that returned during
+        // this write go next, before the replay.
+        if self.draining.is_none() && self.returned_waiting > 0 {
+            return self.wait_inline(now);
+        }
         if self.draining.is_some() {
             if self.running.is_empty() {
                 let outcome = self.draining.take().expect("a drain has an outcome");

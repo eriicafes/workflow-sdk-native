@@ -743,7 +743,9 @@ wait reported another writer's event, such as one in a slot a step's
 `step_started` skipped, the core replays with the steps running at once.
 The core writes each outcome as a step delivery does (see Step deliveries): `step_completed`, `step_failed` (with `afterStepBody`), or
 `step_retrying` with the orchestrator's message ID as `creatorMessageId`.
-Once a reply's outcomes are written the orchestrator replays (or replays
+As the SDK writes each attempt's outcome as it returns, behind the
+writes before it, the outcomes of attempts the host reported while a write
+was in flight are written next, before the replay. Once a reply's outcomes are written the orchestrator replays (or replays
 first and writes them with what the workflow declares next; see Running
 ahead), so the workflow takes the results in the same delivery, and the next pass's steps
 start while the others still run; the slots count the running steps. A

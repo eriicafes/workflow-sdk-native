@@ -283,6 +283,9 @@ pub(crate) struct OrchestratorDelivery {
     drop_starting: bool,
     /// The inline attempts the host runs.
     running: Vec<InlineRun>,
+    /// How many inline attempts returned that the delivery has not taken
+    /// yet: the host reported them while a write was in flight.
+    pub(crate) returned_waiting: usize,
     /// The inline attempts that returned, whose outcomes the delivery writes
     /// before it replays.
     outcomes: VecDeque<(InlineRun, StepOutcome)>,
@@ -705,6 +708,7 @@ impl OrchestratorDelivery {
             inline_queue: VecDeque::new(),
             starting: Vec::new(),
             drop_starting: false,
+            returned_waiting: 0,
             running: Vec::new(),
             outcomes: VecDeque::new(),
             ahead: Vec::new(),

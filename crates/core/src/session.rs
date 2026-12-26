@@ -290,6 +290,7 @@ impl Session {
                     }
                 }
                 self.returned.push(StepCompletion { step_id, outcome });
+                self.delivery.steps_returned(self.returned.len());
                 Ok(())
             }
             Answer::Fired { id } => {
@@ -566,6 +567,7 @@ impl Session {
         };
         if steps && !self.returned.is_empty() {
             let returned = std::mem::take(&mut self.returned);
+            self.delivery.steps_returned(0);
             self.delivery.steps_done(self.now, returned);
             return true;
         }
