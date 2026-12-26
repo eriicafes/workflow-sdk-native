@@ -289,6 +289,8 @@ When any of these fails, the log was read again after a write the World
 reported incompletely (`hasMore`) or an attribute write the World already
 held, or a divergence or a run's end discarded the workflow, the next
 replay starts with `StartWorkflow` and replays the run from its start.
+Every replay starts that way when `DeliveryStart.optimizations.retainedWorkflow`
+is false, as the Workflow SDK's `WORKFLOW_RETAINED_VM=0` sets it.
 The checks make a replay that carries on equal to the replay that
 would start over: the jobs are the same, in the same order, so a
 deterministic workflow sends the same commands, and each new command is
