@@ -22,7 +22,7 @@
 //! [`CommandReply::AbortRecord`]: crate::protocol::worker::CommandReply::AbortRecord
 
 use super::hooks::HookOptions;
-use super::{OrchestratorDelivery, State, superseded};
+use super::{OrchestratorDelivery, State};
 use crate::delivery::{Action, devalue_text};
 use crate::devalue;
 use crate::protocol::client::StreamRef;
@@ -179,7 +179,7 @@ impl OrchestratorDelivery {
             (Some(AbortStage::Event { .. }), Some(Err(error)))
                 if error.sentinel == IN_BAND_SUPERSEDED =>
             {
-                return superseded();
+                return self.superseded();
             }
             (Some(AbortStage::Event { .. }), Some(Err(error))) => {
                 return self.refused(now, "events.create", &error);

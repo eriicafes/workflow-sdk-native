@@ -26,8 +26,8 @@ use workflow_sdk_rs_protocol::status::Status;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, Feed,
-    InlinePolicy, Job, LingerTimes, RegisteredStep, Registry, ReplayResult, RunEnded, RunInfo,
-    StepCommand, StepOutcome, Turn, Warning,
+    InlinePolicy, Job, LingerTimes, LogLevel, LogRecord, RegisteredStep, Registry, ReplayResult,
+    RunEnded, RunInfo, StepCommand, StepOutcome, Turn,
 };
 use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -375,6 +375,7 @@ fn worker_messages_round_trip() {
         codec: Codec::Gzip,
         node_version: "24.11.0".into(),
         dynamic_workflows: true,
+        quickjs: false,
         frozen_identity: true,
         capabilities: Default::default(),
         spec_version: Some(11),
@@ -573,10 +574,14 @@ fn worker_messages_round_trip() {
             step: 300,
             hook: 0,
         }),
-        warnings: vec![Warning {
-            key: "events:wrun_1:0.5".into(),
+        logs: vec![LogRecord {
+            level: LogLevel::Warn,
+            once: Some("events:wrun_1:0.5".into()),
             message: "Workflow run is approaching the per-run event limit".into(),
+            attributes: [("milestone".to_owned(), 0.5.into())].into_iter().collect(),
         }],
+        exit_reason: Some("superseded".into()),
+        handoff: false,
         turbo: true,
         turbo_skipped_message_age_ms: None,
     });
@@ -591,7 +596,9 @@ fn worker_messages_round_trip() {
             error_code: "USER_ERROR".into(),
         }],
         lingered: None,
-        warnings: vec![],
+        logs: vec![],
+        exit_reason: None,
+        handoff: true,
         turbo: false,
         turbo_skipped_message_age_ms: Some(16_000),
     });

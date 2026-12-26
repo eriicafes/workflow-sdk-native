@@ -355,7 +355,9 @@ impl Session {
             errors: report.errors,
             run_ended: report.run_ended,
             lingered: report.lingered,
-            warnings: report.warnings,
+            logs: report.logs,
+            exit_reason: report.exit_reason,
+            handoff: report.handoff,
             turbo: report.turbo,
             turbo_skipped_message_age_ms: report.turbo_skipped_message_age_ms,
         });
@@ -664,6 +666,7 @@ mod tests {
             codec: Default::default(),
             node_version: String::new(),
             dynamic_workflows: false,
+            quickjs: false,
             frozen_identity: false,
             capabilities: None,
             spec_version: None,

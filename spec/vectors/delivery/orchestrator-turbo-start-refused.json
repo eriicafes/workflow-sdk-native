@@ -295,6 +295,7 @@
               "type": "redeliver",
               "after": 1000
             },
+            "exitReason": "superseded",
             "errors": [
               "Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step step_01JQ8Z5K3M6G4WXDR51YHYTE1C (charge) of run wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
             ],

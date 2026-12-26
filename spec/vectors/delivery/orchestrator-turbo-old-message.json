@@ -251,6 +251,16 @@
             "outcome": {
               "type": "ack"
             },
+            "logs": [
+              {
+                "level": "info",
+                "message": "First orchestrator message is older than a first delivery can be; loading the log instead of taking the turbo path",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "messageAgeMs": 15001
+                }
+              }
+            ],
             "turboSkippedMessageAgeMs": 15001
           }
         ]

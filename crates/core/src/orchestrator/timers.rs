@@ -80,6 +80,7 @@ impl OrchestratorDelivery {
     /// Starts a pass over the log: fails a run of an unregistered workflow,
     /// completes the waits that are due, and replays.
     pub(super) fn begin_pass(&mut self, now: Timestamp) -> Action {
+        self.passes += 1;
         self.wrote_attributes = false;
         if !self.registered {
             return self.fail_unregistered();
@@ -90,6 +91,16 @@ impl OrchestratorDelivery {
         // Past the end of the inline window, with no inline step in flight,
         // the next delivery continues from the log, as the SDK hands off.
         if now.0 >= self.inline_deadline() && self.running.is_empty() {
+            let elapsed = now.0.saturating_sub(self.start.now.0);
+            self.info(
+                "Invocation deadline reached, handing the run to the next delivery",
+                vec![
+                    ("workflowRunId", self.message.run_id.0.clone().into()),
+                    ("loopIteration", self.passes.into()),
+                    ("elapsedMs", elapsed.into()),
+                ],
+            );
+            self.exit = Some("deadline");
             return self.hand_off(now);
         }
         let due = self.due_waits(now);
@@ -271,6 +282,7 @@ impl OrchestratorDelivery {
     /// the SDK's `armCreatedWaitTimers`, then ends with a handoff, which
     /// doesn't count as an attempt.
     fn hand_off(&mut self, now: Timestamp) -> Action {
+        self.handoff = true;
         let created: HashSet<String> = self
             .log
             .events

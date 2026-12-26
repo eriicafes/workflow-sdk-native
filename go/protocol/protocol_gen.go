@@ -95,10 +95,25 @@ type ActionDone struct {
 	// without running it, or why it could not tell the workflow that
 	// started its run that the run ended.
 	Errors []string `cbor:"errors,omitempty"`
+	// Why an orchestrator delivery ended early or restarted in place,
+	// as the Workflow SDK's exit reasons: `deadline`, `superseded`,
+	// `start-conflict-restart`, `run-ahead-restart` or
+	// `run-ahead-stop-handoff`. The host sets it on the delivery's
+	// span as `workflow.delivery.exit_reason`, with
+	// `workflow.delivery.handoff`, whenever it or `handoff` is set.
+	ExitReason *string `cbor:"exitReason,omitempty"`
+	// Whether the delivery handed its run to the next delivery of its
+	// message, which its `Redeliver{after: 0}` outcome asks for: the
+	// host sets it on the span as `workflow.delivery.handoff`.
+	Handoff bool `cbor:"handoff,omitempty"`
 	// How long an orchestrator delivery lingered, by what for, which
 	// the host sets on the delivery's span as the Workflow SDK's
 	// `workflow.linger.*_ms` attributes. Absent when it never lingered.
 	Lingered *LingerTimes `cbor:"lingered,omitempty"`
+	// What the host logs, in order, as the Workflow SDK's runtime
+	// logger logs it during a delivery: its warnings about the run's
+	// log, and its info logs about how the delivery went.
+	Logs []LogRecord `cbor:"logs,omitempty"`
 	// The runs whose end the delivery wrote, for the host's lifecycle
 	// hooks.
 	RunEnded []RunEnded `cbor:"runEnded,omitempty"`
@@ -112,9 +127,6 @@ type ActionDone struct {
 	// host sets it on the span as
 	// `workflow.turbo_skipped_message_age_ms`.
 	TurboSkippedMessageAgeMs *uint64 `cbor:"turboSkippedMessageAgeMs,omitempty"`
-	// What the host logs as warnings, as the Workflow SDK logs them
-	// about the run's log: each once per process by its key.
-	Warnings []Warning `cbor:"warnings,omitempty"`
 }
 
 // ActionID is the identifier of a World call or a timer within one delivery.
@@ -1413,6 +1425,12 @@ type DeliveryStart struct {
 	// the Workflow SDK's environment variables do; unset fields take the
 	// SDK's defaults.
 	Optimizations *Optimizations `cbor:"optimizations,omitempty"`
+	// Reports that the host can run workflows on the Workflow SDK's
+	// snapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the
+	// QuickJS runs itself: the event-limit warning then ends with the
+	// SDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's
+	// Node VM runs.
+	Quickjs bool `cbor:"quickjs,omitempty"`
 	// The spec version the World declares, its Workflow SDK `specVersion`:
 	// the version it creates runs with, which a health check answers with.
 	// Unset when the World declares none, when a health check answers with
@@ -2596,6 +2614,33 @@ type LockWake struct {
 	DeploymentID *string `cbor:"deploymentId,omitempty"`
 	// The run's workflow.
 	WorkflowName *string `cbor:"workflowName,omitempty"`
+}
+
+// LogLevel is the level of a LogRecord. The SDK prints warnings always, and info
+// records only when debug logging names its runtime logger.
+type LogLevel string
+
+const (
+	// An info record.
+	LogLevelInfo LogLevel = "info"
+	// A warning.
+	LogLevelWarn LogLevel = "warn"
+)
+
+// LogRecord is a log record a delivery reports for the host to log, as the Workflow
+// SDK's runtime logger logs it.
+type LogRecord struct {
+	// The level it is logged at.
+	Level LogLevel `cbor:"level"`
+	// The record's text.
+	Message string `cbor:"message"`
+	// Its structured attributes, as the SDK logs them with the text, such
+	// as `workflowRunId`.
+	Attributes map[string]Value `cbor:"attributes,omitempty"`
+	// When set, the host logs the record only if this process has not
+	// logged one with the same key, remembering at most 10,000 keys
+	// before it forgets them all, as the SDK's `MAX_WARNED_KEYS`.
+	Once *string `cbor:"once,omitempty"`
 }
 
 // Marker is generated from the protocol's Marker.
@@ -4599,15 +4644,6 @@ const (
 	WaitStatusCompleted WaitStatus = "completed"
 )
 
-// Warning is a warning a delivery reports for the host to log.
-type Warning struct {
-	// What the host logs the warning once per process by: the run, the
-	// warning and its milestone.
-	Key string `cbor:"key"`
-	// The warning's text.
-	Message string `cbor:"message"`
-}
-
 // WorkflowInvokePayload is a run's orchestrator or step message.
 type WorkflowInvokePayload struct {
 	// The run the message belongs to.
@@ -4833,7 +4869,7 @@ type WorldResult struct {
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
-	"ActionDone":                                   {"lingered": "object:LingerTimes", "runEnded": "array:object:RunEnded", "warnings": "array:object:Warning"},
+	"ActionDone":                                   {"lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "runEnded": "array:object:RunEnded"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
@@ -5469,7 +5505,13 @@ func (v *ActionDone) fieldCount() int {
 	if v.Lingered != nil {
 		n++
 	}
-	if len(v.Warnings) != 0 {
+	if len(v.Logs) != 0 {
+		n++
+	}
+	if v.ExitReason != nil {
+		n++
+	}
+	if v.Handoff {
 		n++
 	}
 	if v.Turbo {
@@ -5506,12 +5548,20 @@ func (v *ActionDone) encodeFields(e *encoder) {
 			v.Lingered.encodeCBOR(e)
 		}
 	}
-	if len(v.Warnings) != 0 {
-		e.text("warnings")
-		e.arrayHeader(len(v.Warnings))
-		for i0 := range v.Warnings {
-			v.Warnings[i0].encodeCBOR(e)
+	if len(v.Logs) != 0 {
+		e.text("logs")
+		e.arrayHeader(len(v.Logs))
+		for i0 := range v.Logs {
+			v.Logs[i0].encodeCBOR(e)
 		}
+	}
+	if v.ExitReason != nil {
+		e.text("exitReason")
+		e.text((*v.ExitReason))
+	}
+	if v.Handoff {
+		e.text("handoff")
+		e.bool(bool(v.Handoff))
 	}
 	if v.Turbo {
 		e.text("turbo")
@@ -5565,17 +5615,27 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 				p0.decodeCBOR(d)
 				v.Lingered = p0
 			}
-		case "warnings":
+		case "logs":
 			if n0, ok := d.arrayHeader(); ok {
-				list0 := make([]Warning, 0, capacity(n0))
+				list0 := make([]LogRecord, 0, capacity(n0))
 				for d.more(&n0) {
-					list0 = append(list0, Warning{})
+					list0 = append(list0, LogRecord{})
 					list0[len(list0)-1].decodeCBOR(d)
 				}
-				v.Warnings = list0
+				v.Logs = list0
 			} else {
-				v.Warnings = nil
+				v.Logs = nil
 			}
+		case "exitReason":
+			if d.null() {
+				v.ExitReason = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.ExitReason = p0
+			}
+		case "handoff":
+			v.Handoff = d.boolean()
 		case "turbo":
 			v.Turbo = d.boolean()
 		case "turboSkippedMessageAgeMs":
@@ -12330,6 +12390,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.DynamicWorkflows {
 		n++
 	}
+	if v.Quickjs {
+		n++
+	}
 	if v.FrozenIdentity {
 		n++
 	}
@@ -12386,6 +12449,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.DynamicWorkflows {
 		e.text("dynamicWorkflows")
 		e.bool(bool(v.DynamicWorkflows))
+	}
+	if v.Quickjs {
+		e.text("quickjs")
+		e.bool(bool(v.Quickjs))
 	}
 	if v.FrozenIdentity {
 		e.text("frozenIdentity")
@@ -12471,6 +12538,8 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.NodeVersion = d.text()
 		case "dynamicWorkflows":
 			v.DynamicWorkflows = d.boolean()
+		case "quickjs":
+			v.Quickjs = d.boolean()
 		case "frozenIdentity":
 			v.FrozenIdentity = d.boolean()
 		case "capabilities":
@@ -17866,6 +17935,70 @@ func (v *LockWake) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("LockWake", key)
+			return
+		}
+	}
+}
+
+func (v *LogRecord) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LogRecord) fieldCount() int {
+	n := 2
+	if v.Once != nil {
+		n++
+	}
+	if len(v.Attributes) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *LogRecord) encodeFields(e *encoder) {
+	e.text("level")
+	e.text(string(v.Level))
+	if v.Once != nil {
+		e.text("once")
+		e.text((*v.Once))
+	}
+	e.text("message")
+	e.text(v.Message)
+	if len(v.Attributes) != 0 {
+		e.text("attributes")
+		e.anyMap(v.Attributes)
+	}
+}
+
+func (v *LogRecord) decodeCBOR(d *decoder) {
+	*v = LogRecord{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "level":
+			v.Level = LogLevel(d.text())
+		case "once":
+			if d.null() {
+				v.Once = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Once = p0
+			}
+		case "message":
+			v.Message = d.text()
+		case "attributes":
+			v.Attributes = d.anyMap()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LogRecord", key)
 			return
 		}
 	}
@@ -28094,46 +28227,6 @@ func (v *WaitCreatedData) decodeCBOR(d *decoder) {
 	}
 }
 
-func (v *Warning) encodeCBOR(e *encoder) {
-	e.mapHeader(v.fieldCount())
-	v.encodeFields(e)
-}
-
-func (v *Warning) fieldCount() int {
-	n := 2
-	return n
-}
-
-func (v *Warning) encodeFields(e *encoder) {
-	e.text("key")
-	e.text(v.Key)
-	e.text("message")
-	e.text(v.Message)
-}
-
-func (v *Warning) decodeCBOR(d *decoder) {
-	*v = Warning{}
-	n, ok := d.mapHeader()
-	if !ok {
-		return
-	}
-	for d.more(&n) {
-		key := d.key()
-		switch string(key) {
-		case "key":
-			v.Key = d.text()
-		case "message":
-			v.Message = d.text()
-		default:
-			d.skip()
-		}
-		if d.err != nil {
-			d.err = d.fieldError("Warning", key)
-			return
-		}
-	}
-}
-
 func (v *WorkflowInvokePayload) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -30954,6 +31047,16 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case LogLevel:
+		e.text(string(v))
+	case LogRecord:
+		v.encodeCBOR(e)
+	case *LogRecord:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case Marker:
 		e.bool(bool(v))
 	case Millis:
@@ -32432,14 +32535,6 @@ func encodeGenerated(e *encoder, value any) bool {
 		e.text(string(v))
 	case WaitStatus:
 		e.text(string(v))
-	case Warning:
-		v.encodeCBOR(e)
-	case *Warning:
-		if v == nil {
-			e.null()
-		} else {
-			v.encodeCBOR(e)
-		}
 	case WorkflowInvokePayload:
 		v.encodeCBOR(e)
 	case *WorkflowInvokePayload:
@@ -32980,6 +33075,10 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *LockWake:
 		v.decodeCBOR(d)
+	case *LogLevel:
+		*v = LogLevel(d.text())
+	case *LogRecord:
+		v.decodeCBOR(d)
 	case *Marker:
 		*v = Marker(d.boolean())
 	case *Millis:
@@ -33368,8 +33467,6 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = WaitID(d.text())
 	case *WaitStatus:
 		*v = WaitStatus(d.text())
-	case *Warning:
-		v.decodeCBOR(d)
 	case *WorkflowInvokePayload:
 		v.decodeCBOR(d)
 	case *WorldCall:
@@ -35667,6 +35764,18 @@ func (v *LockWake) UnmarshalCBOR(data []byte) error {
 }
 
 // MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LogRecord) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LogRecord) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
 func (v NewEvent) MarshalCBOR() ([]byte, error) {
 	e := newEncoder()
 	v.encodeCBOR(e)
@@ -37847,18 +37956,6 @@ func (v WaitCreatedData) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *WaitCreatedData) UnmarshalCBOR(data []byte) error {
-	return unmarshalWith(data, v.decodeCBOR)
-}
-
-// MarshalCBOR encodes the value in the protocol's CBOR.
-func (v Warning) MarshalCBOR() ([]byte, error) {
-	e := newEncoder()
-	v.encodeCBOR(e)
-	return e.finish()
-}
-
-// UnmarshalCBOR decodes the value from the protocol's CBOR.
-func (v *Warning) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

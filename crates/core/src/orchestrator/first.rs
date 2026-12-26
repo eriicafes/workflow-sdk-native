@@ -58,18 +58,26 @@ impl OrchestratorDelivery {
     /// delivery then takes the SDK's turbo path, unless the run's creation
     /// carries a start hook, which the World may refuse with its start.
     pub(super) fn start_first(&mut self, now: Timestamp) -> Option<Action> {
-        let input = self.message.run_input.as_ref()?;
+        self.message.run_input.as_ref()?;
         let start = &self.start;
         let young = start
             .meta
             .created_at
             .is_none_or(|created| now.0 - created.0 <= TURBO_FIRST_DELIVERY_MAX_AGE_MS);
         if !young && start.meta.delivery_count == 1 {
-            self.turbo_skipped_message_age_ms = start
+            let age = start
                 .meta
                 .created_at
                 .map(|created| (now.0 - created.0).max(0) as u64);
+            self.turbo_skipped_message_age_ms = age;
+            let mut attributes = vec![("workflowRunId", self.message.run_id.0.clone().into())];
+            attributes.extend(age.map(|age| ("messageAgeMs", age.into())));
+            self.info(
+                "First orchestrator message is older than a first delivery can be; loading the log instead of taking the turbo path",
+                attributes,
+            );
         }
+        let input = self.message.run_input.as_ref()?;
         let start = &self.start;
         let first = start.optimizations.turbo()
             && young
@@ -133,9 +141,10 @@ impl OrchestratorDelivery {
                         || error.sentinel == RUN_ALREADY_STARTED
                         || error.sentinel == IN_BAND_SUPERSEDED) =>
             {
+                let action = self.restart_after_start_conflict(&error);
                 self.turbo = false;
                 self.turbo_optimistic = false;
-                return self.read_run();
+                return action;
             }
             Some(Err(error)) if run_ended(&error) => return Action::Done(DeliveryOutcome::Ack),
             Some(Err(error)) => return retry(call_failed("events.create", &error)),

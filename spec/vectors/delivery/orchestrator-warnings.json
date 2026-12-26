@@ -1,5 +1,5 @@
 {
-  "name": "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries",
+  "name": "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries; a host that runs the SDK's QuickJS VM gets the event-limit warning's remediation",
   "source": "@workflow/core 5.13.0 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion",
   "kind": "delivery",
   "start": {
@@ -33,6 +33,7 @@
       "repeatedStepWarningThreshold": 1,
       "retryExhaustionWarningThreshold": 1
     },
+    "quickjs": true,
     "capabilities": {
       "inBandFence": true
     },
@@ -367,20 +368,6 @@
             "outcome": {
               "type": "ack"
             },
-            "warnings": [
-              {
-                "key": "events:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:0.5",
-                "message": "Workflow run is approaching the per-run event limit (9 of 16 events, 50%). The run will fail with MAX_EVENTS_EXCEEDED when it reaches the limit. If this run keeps looping over the same steps, hooks or sleeps, check the loop for a missing stop condition or deadline (see https://workflow-sdk.dev/err/timeout-in-workflow). Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with."
-              },
-              {
-                "key": "repeated:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:charge:1",
-                "message": "Step \"charge\" has run 1 times in this workflow run, which has 9 events so far. If the workflow keeps repeating this step, check its loop for a missing stop condition or deadline: every step and sleep adds events to the run. See https://workflow-sdk.dev/err/timeout-in-workflow for a bounded polling loop. Set WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD to change when this warning is logged, or to 0 to turn it off."
-              },
-              {
-                "key": "retries:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:charge",
-                "message": "Step \"charge\" has run out of retries 1 times in this workflow run. If it fails with an error that retrying will not fix (bad input, a missing permission, a 4xx response), throw FatalError from the step so it fails on the first attempt instead of using every retry. Also check that the step is idempotent: every retry runs its body again."
-              }
-            ],
             "runEnded": [
               {
                 "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
@@ -388,6 +375,48 @@
                 "status": "failed",
                 "error": "ZGV2bFtbIkVycm9yIiwxXSx7Im5hbWUiOjIsIm1lc3NhZ2UiOjMsInN0YWNrIjo0fSwiRXJyb3IiLCJvcmRlciBmYWlsZWQiLCJFcnJvcjogb3JkZXIgZmFpbGVkIl0=",
                 "errorCode": "USER_ERROR"
+              }
+            ],
+            "logs": [
+              {
+                "level": "warn",
+                "message": "Workflow run is approaching the per-run event limit (9 of 16 events, 50%). The run will fail with MAX_EVENTS_EXCEEDED when it reaches the limit. If this run keeps looping over the same steps, hooks or sleeps, check the loop for a missing stop condition or deadline (see https://workflow-sdk.dev/err/timeout-in-workflow). Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "eventCount": 9,
+                  "maxEvents": 16,
+                  "milestone": 0.5,
+                  "docs": "https://workflow-sdk.dev/err/max-events-exceeded"
+                },
+                "once": "events:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:0.5"
+              },
+              {
+                "level": "warn",
+                "message": "Step \"charge\" has run 1 times in this workflow run, which has 9 events so far. If the workflow keeps repeating this step, check its loop for a missing stop condition or deadline: every step and sleep adds events to the run. See https://workflow-sdk.dev/err/timeout-in-workflow for a bounded polling loop. Set WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD to change when this warning is logged, or to 0 to turn it off.",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "stepName": "charge",
+                  "stepCount": 1,
+                  "eventCount": 9,
+                  "milestone": 1,
+                  "docs": "https://workflow-sdk.dev/err/timeout-in-workflow"
+                },
+                "once": "repeated:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:charge:1"
+              },
+              {
+                "level": "warn",
+                "message": "Step \"charge\" has run out of retries 1 times in this workflow run. If it fails with an error that retrying will not fix (bad input, a missing permission, a 4xx response), throw FatalError from the step so it fails on the first attempt instead of using every retry. Also check that the step is idempotent: every retry runs its body again.",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "stepName": "charge",
+                  "retryExhaustions": 1,
+                  "threshold": 1,
+                  "docs": "https://workflow-sdk.dev/docs/foundations/errors-and-retries#intentional-errors"
+                },
+                "once": "retries:wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX:charge"
               }
             ]
           }

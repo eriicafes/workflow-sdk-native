@@ -255,12 +255,23 @@
               ],
               "description": "How long an orchestrator delivery lingered, by what for, which\nthe host sets on the delivery's span as the Workflow SDK's\n`workflow.linger.*_ms` attributes. Absent when it never lingered."
             },
-            "warnings": {
+            "logs": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Warning"
+                "$ref": "#/$defs/LogRecord"
               },
-              "description": "What the host logs as warnings, as the Workflow SDK logs them\nabout the run's log: each once per process by its key."
+              "description": "What the host logs, in order, as the Workflow SDK's runtime\nlogger logs it during a delivery: its warnings about the run's\nlog, and its info logs about how the delivery went."
+            },
+            "exitReason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Why an orchestrator delivery ended early or restarted in place,\nas the Workflow SDK's exit reasons: `deadline`, `superseded`,\n`start-conflict-restart`, `run-ahead-restart` or\n`run-ahead-stop-handoff`. The host sets it on the delivery's\nspan as `workflow.delivery.exit_reason`, with\n`workflow.delivery.handoff`, whenever it or `handoff` is set."
+            },
+            "handoff": {
+              "type": "boolean",
+              "description": "Whether the delivery handed its run to the next delivery of its\nmessage, which its `Redeliver{after: 0}` outcome asks for: the\nhost sets it on the span as `workflow.delivery.handoff`."
             },
             "turbo": {
               "type": "boolean",
@@ -3615,6 +3626,10 @@
         "dynamicWorkflows": {
           "type": "boolean",
           "description": "Reports that the host executes dynamic workflows, which a health\ncheck answers with its `dynamicWorkflowVersion`."
+        },
+        "quickjs": {
+          "type": "boolean",
+          "description": "Reports that the host can run workflows on the Workflow SDK's\nsnapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the\nQuickJS runs itself: the event-limit warning then ends with the\nSDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's\nNode VM runs."
         },
         "frozenIdentity": {
           "type": "boolean",
@@ -7021,6 +7036,53 @@
         }
       },
       "description": "Where to wake a run handed a lock slot."
+    },
+    "LogLevel": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "info",
+          "description": "An info record."
+        },
+        {
+          "type": "string",
+          "const": "warn",
+          "description": "A warning."
+        }
+      ],
+      "description": "The level of a [`LogRecord`]. The SDK prints warnings always, and info\nrecords only when debug logging names its runtime logger."
+    },
+    "LogRecord": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/LogLevel",
+          "description": "The level it is logged at."
+        },
+        "once": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When set, the host logs the record only if this process has not\nlogged one with the same key, remembering at most 10,000 keys\nbefore it forgets them all, as the SDK's `MAX_WARNED_KEYS`."
+        },
+        "message": {
+          "type": "string",
+          "description": "The record's text."
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Its structured attributes, as the SDK logs them with the text, such\nas `workflowRunId`."
+        }
+      },
+      "required": [
+        "level",
+        "message"
+      ],
+      "description": "A log record a delivery reports for the host to log, as the Workflow\nSDK's runtime logger logs it."
     },
     "Marker": {
       "const": true
@@ -12378,24 +12440,6 @@
         }
       ],
       "description": "The state of a wait."
-    },
-    "Warning": {
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string",
-          "description": "What the host logs the warning once per process by: the run, the\nwarning and its milestone."
-        },
-        "message": {
-          "type": "string",
-          "description": "The warning's text."
-        }
-      },
-      "required": [
-        "key",
-        "message"
-      ],
-      "description": "A warning a delivery reports for the host to log."
     },
     "WorkflowInvokePayload": {
       "type": "object",

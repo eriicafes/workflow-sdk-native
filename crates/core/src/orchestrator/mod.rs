@@ -191,8 +191,16 @@ pub(crate) struct OrchestratorDelivery {
     past_max_deliveries: Option<u32>,
     /// How long the delivery lingered, by what for.
     linger_times: Option<crate::protocol::worker::LingerTimes>,
-    /// The warnings the run's log called for.
-    warnings: Vec<crate::protocol::worker::Warning>,
+    /// The records the delivery reports for the host to log.
+    logs: Vec<crate::protocol::worker::LogRecord>,
+    /// Why the delivery ended early or restarted in place, as the SDK's
+    /// exit reasons.
+    exit: Option<&'static str>,
+    /// Whether the delivery hands its run to the next delivery.
+    handoff: bool,
+    /// The passes over the log the delivery began, as the SDK's
+    /// `loopIteration`.
+    passes: u32,
     /// The last `consumedThrough` mark a write carried: marks never
     /// decrease.
     consumed_through: u64,
@@ -566,7 +574,10 @@ impl OrchestratorDelivery {
             divergence_report: None,
             past_max_deliveries: None,
             linger_times: None,
-            warnings: Vec::new(),
+            logs: Vec::new(),
+            exit: None,
+            handoff: false,
+            passes: 0,
             consumed_through: 0,
             queued: HashSet::new(),
             armed: HashSet::new(),
@@ -655,6 +666,36 @@ impl OrchestratorDelivery {
 
     pub(crate) fn run_id(&self) -> &RunId {
         &self.message.run_id
+    }
+
+    /// Continues in place from a fresh read after the run's `run_started`
+    /// conflicted with an earlier start, as the SDK's exit
+    /// `start-conflict-restart`.
+    pub(super) fn restart_after_start_conflict(&mut self, error: &WorldError) -> Action {
+        let mut attributes = vec![
+            ("workflowRunId", self.message.run_id.0.clone().into()),
+            ("turbo", self.turbo.into()),
+        ];
+        if error.sentinel == RUN_ALREADY_STARTED {
+            attributes.push(("code", "RUN_ALREADY_STARTED".into()));
+        }
+        attributes.push(("deliveryCount", self.start.meta.delivery_count.into()));
+        self.info(
+            "run_started conflicted with an earlier start of the run; continuing in place from a full load",
+            attributes,
+        );
+        self.exit = Some("start-conflict-restart");
+        self.read_run()
+    }
+
+    /// Ends a delivery whose in-band write the fence refused with a counted
+    /// redelivery of its message, as the SDK's exit `superseded`.
+    pub(super) fn superseded(&mut self) -> Action {
+        self.exit = Some("superseded");
+        self.handoff = false;
+        Action::Done(DeliveryOutcome::Redeliver {
+            after: FENCE_REFUSAL_REDELIVERY,
+        })
     }
 
     pub(crate) fn run_read(&self) -> Option<&Run> {
@@ -787,12 +828,14 @@ impl OrchestratorDelivery {
             State::StartRun => match results.next() {
                 // Another delivery started the run: continue from a fresh
                 // read.
-                Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => self.read_run(),
+                Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => {
+                    self.restart_after_start_conflict(&error)
+                }
                 Some(Err(error)) if self.start_hook_refused(&error) => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
-                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
+                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
                 Some(Ok(WorldResult::Event(mut result))) => {
                     // As the SDK does, the run the World answers with
@@ -830,12 +873,14 @@ impl OrchestratorDelivery {
                     self.run_started_at = Some(now);
                     self.read_run()
                 }
-                Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => self.read_run(),
+                Some(Err(error)) if error.sentinel == RUN_ALREADY_STARTED => {
+                    self.restart_after_start_conflict(&error)
+                }
                 Some(Err(error)) if self.start_hook_refused(&error) => {
                     Action::Done(DeliveryOutcome::Ack)
                 }
                 Some(Err(error)) if run_ended(&error) => Action::Done(DeliveryOutcome::Ack),
-                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => superseded(),
+                Some(Err(error)) if error.sentinel == IN_BAND_SUPERSEDED => self.superseded(),
                 Some(Err(error)) => retry(call_failed("events.create", &error)),
                 None => retry("events.create returned no event"),
             },
@@ -2238,7 +2283,7 @@ impl OrchestratorDelivery {
     /// run with the World's error.
     fn refused(&mut self, now: Timestamp, call: &str, error: &WorldError) -> Action {
         if error.sentinel == IN_BAND_SUPERSEDED {
-            return superseded();
+            return self.superseded();
         }
         if retryable(error) {
             return retry(call_failed(call, error));
@@ -2585,12 +2630,6 @@ pub(super) fn world_error(error: &WorldError) -> ErrorRecord {
         cause,
         ..ErrorRecord::named(name, error.message.clone())
     }
-}
-
-pub(super) fn superseded() -> Action {
-    Action::Done(DeliveryOutcome::Redeliver {
-        after: FENCE_REFUSAL_REDELIVERY,
-    })
 }
 
 fn payload_size(kind: &EventKind) -> usize {

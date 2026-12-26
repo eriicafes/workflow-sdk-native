@@ -483,7 +483,6 @@ mod imp {
             }
         }
 
-        /// Ends the delivery's span with how the delivery ended.
         /// Records how long the delivery lingered with nothing left to run,
         /// by what for, as the SDK's `workflow.linger.*_ms` attributes.
         pub(crate) fn lingered(&self, times: &LingerTimes) {
@@ -506,6 +505,25 @@ mod imp {
             }
         }
 
+        /// Records why an orchestrator delivery ended early or restarted
+        /// in place, and whether it handed its run to the next delivery,
+        /// as the SDK's `workflow.delivery.exit_reason` and
+        /// `workflow.delivery.handoff`, when either is known.
+        pub(crate) fn exit(&self, reason: Option<&str>, handoff: bool) {
+            if reason.is_none() && !handoff {
+                return;
+            }
+            let span = self.cx.span();
+            if let Some(reason) = reason {
+                span.set_attribute(KeyValue::new(
+                    "workflow.delivery.exit_reason",
+                    reason.to_owned(),
+                ));
+            }
+            span.set_attribute(KeyValue::new("workflow.delivery.handoff", handoff));
+        }
+
+        /// Ends the delivery's span with how the delivery ended.
         pub(crate) fn end(self, outcome: &DeliveryOutcome) {
             let span = self.cx.span();
             span.set_attribute(KeyValue::new(
@@ -917,6 +935,8 @@ mod imp {
         pub(crate) fn lingered(&self, _: &LingerTimes) {}
 
         pub(crate) fn turbo(&self, _: bool, _: Option<u64>) {}
+
+        pub(crate) fn exit(&self, _: Option<&str>, _: bool) {}
 
         pub(crate) fn end(self, _: &DeliveryOutcome) {}
     }

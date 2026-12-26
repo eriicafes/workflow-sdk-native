@@ -19,8 +19,8 @@ use workflow_sdk_rs_core::protocol::rules::{RulesRecord, RulesWrite};
 use workflow_sdk_rs_core::protocol::store::{StoreAnswer, StoreCommit, StoreRequest};
 use workflow_sdk_rs_core::protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_core::protocol::worker::{
-    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, ReplayResult, RunEnded,
-    StepInvocation, StepOutcome,
+    Action, Answer, DeliveryOutcome, DeliveryStart, Feed, Job, LogLevel, LogRecord, ReplayResult,
+    RunEnded, StepInvocation, StepOutcome,
 };
 use workflow_sdk_rs_core::protocol::world::{
     EventBatchResult, EventResult, WorldCall, WorldError, WorldResult,
@@ -336,6 +336,7 @@ impl Runtime {
             codec: crate::limits::codec(),
             node_version: String::new(),
             dynamic_workflows: false,
+            quickjs: false,
             frozen_identity: true,
             capabilities: Some(self.world.capabilities().into()),
             spec_version: Some(self.world.spec_version()),
@@ -441,18 +442,19 @@ impl Runtime {
                         errors,
                         run_ended,
                         lingered,
-                        warnings,
+                        logs,
+                        exit_reason,
+                        handoff,
                         turbo,
                         turbo_skipped_message_age_ms,
                     } => {
                         for error in errors {
                             tracing::error!(run_id = %run_id, "{error}");
                         }
-                        for warning in warnings {
-                            if warned(warning.key) {
-                                tracing::warn!(run_id = %run_id, "{}", warning.message);
-                            }
+                        for record in logs {
+                            log(record);
                         }
+                        watch.trace.exit(exit_reason.as_deref(), handoff);
                         if let Some(lingered) = lingered {
                             watch.trace.lingered(&lingered);
                         }
@@ -649,6 +651,22 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Logs a record a delivery reports, as the Workflow SDK's runtime logger
+/// does: a record with a key only once per process, and its attributes as
+/// one JSON field.
+fn log(record: LogRecord) {
+    if let Some(key) = record.once
+        && !warned(key)
+    {
+        return;
+    }
+    let attributes = serde_json::to_string(&record.attributes).unwrap_or_default();
+    match record.level {
+        LogLevel::Info => tracing::info!(attributes = %attributes, "{}", record.message),
+        LogLevel::Warn => tracing::warn!(attributes = %attributes, "{}", record.message),
+    }
 }
 
 /// The most warnings remembered as logged before the memory is cleared, as

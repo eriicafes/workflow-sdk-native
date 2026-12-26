@@ -49,11 +49,11 @@ loop:
                          -> subscribe to the World's push of the run's
                             events after the slot;       later Events{eventIds},
                                                          Watched{live}
-    Done{outcome, errors, runEnded, lingered, warnings}
-                         -> log the errors and the warnings not logged
-                            yet; call the lifecycle hooks of
-                            the runs that ended; set the linger times on
-                            the delivery's span;
+    Done{outcome, errors, runEnded, lingered, logs, exitReason, handoff}
+                         -> log the errors, and the log records not
+                            logged yet; call the lifecycle hooks of
+                            the runs that ended; set the linger times and
+                            the exit reason on the delivery's span;
                             ack, redeliver or fail the message; stop
   turn = feed(Feed{now, answers})   // what is ready, waiting for one answer
                                     // when nothing is
@@ -88,8 +88,31 @@ loop:
   World took: their workflow, status, and for a failure its stored error and
   code, which the host's lifecycle hooks report. `Done.lingered` is how
   long an orchestrator lingered (see Lingering), for the host's span.
-- `Done.warnings` are the warnings the SDK's orchestrator logs about the
-  run's log before each replay, in its order and with its text: a run
+- `Done.logs` are the records the SDK's runtime logger logs during an
+  orchestrator delivery, in order, each with its level (`info` or `warn`),
+  text and structured attributes (`workflowRunId` and the others the SDK
+  logs with it). The host logs a record with a `once` key only when it
+  hasn't logged that key, remembering up to 10,000 keys, as the SDK does.
+  The SDK prints warnings always and info records only when debug logging
+  names its runtime logger; a host logs them at those levels. The info
+  records are the SDK's: "Invocation deadline reached, handing the run to
+  the next delivery" (see Inline steps), "run_started conflicted with an
+  earlier start of the run; continuing in place from a full load", and "First
+  orchestrator message is older than a first delivery can be; loading the
+  log instead of taking the turbo path".
+- `Done.exitReason` is why an orchestrator delivery ended early or
+  restarted in place, as the SDK's exit reasons: `deadline` (a handoff at
+  the end of the inline window), `superseded` (a write the fence refused),
+  `start-conflict-restart` (a `run_started` that conflicted with an earlier
+  start). `Done.handoff` reports a delivery that handed its run to the next
+  delivery of its message (`Redeliver{after: 0}`). Whenever either is set,
+  the host sets `workflow.delivery.exit_reason` and
+  `workflow.delivery.handoff` on the delivery's span, as the SDK's
+  `runSpec9Delivery` does.
+- The warnings among `Done.logs` are those the SDK's orchestrator logs
+  about the run's log before each replay, in its order and with its text
+  and attributes, each under a `once` key naming the run, the warning and
+  its milestone: a run
   nearing its event limit (at half, 80% and 95% of it), a step the run
   keeps repeating (`Limits.repeatedStepWarningThreshold`, 100 by default,
   again at 5 and 10 times that; steps of one name that run concurrently
@@ -97,9 +120,10 @@ loop:
   (`retryExhaustionWarningThreshold`, 10 by default: a `step_failed` after
   a retry and a new start, with its attempt past the step's `maxRetries`,
   or any such failure of a step the registry doesn't list). `0` turns a
-  step warning off. Each has a key naming the run, the warning and its
-  milestone; the host logs a warning only when it hasn't logged its key,
-  remembering up to 10,000 keys, as the SDK does.
+  step warning off. The event-limit warning ends with the SDK's
+  `QUICKJS_SNAPSHOT_REMEDIATION`, which suggests the SDK's snapshotting
+  QuickJS VM, only when `DeliveryStart.quickjs` reports a host that runs
+  it; the SDK's QuickJS runs never reach the core.
 - The push's `Events` carry only the events' IDs, which hold their slots:
   the core reads the events it does not know from the log.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,

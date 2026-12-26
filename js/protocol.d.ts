@@ -88,10 +88,26 @@ export type Action = {
    */
   lingered?: LingerTimes | null;
   /**
-   * What the host logs as warnings, as the Workflow SDK logs them
-   * about the run's log: each once per process by its key.
+   * What the host logs, in order, as the Workflow SDK's runtime
+   * logger logs it during a delivery: its warnings about the run's
+   * log, and its info logs about how the delivery went.
    */
-  warnings?: Warning[];
+  logs?: LogRecord[];
+  /**
+   * Why an orchestrator delivery ended early or restarted in place,
+   * as the Workflow SDK's exit reasons: `deadline`, `superseded`,
+   * `start-conflict-restart`, `run-ahead-restart` or
+   * `run-ahead-stop-handoff`. The host sets it on the delivery's
+   * span as `workflow.delivery.exit_reason`, with
+   * `workflow.delivery.handoff`, whenever it or `handoff` is set.
+   */
+  exitReason?: string | null;
+  /**
+   * Whether the delivery handed its run to the next delivery of its
+   * message, which its `Redeliver{after: 0}` outcome asks for: the
+   * host sets it on the span as `workflow.delivery.handoff`.
+   */
+  handoff?: boolean;
   /**
    * Whether an orchestrator delivery took the Workflow SDK's turbo
    * path, starting the run without reading it, which the host sets
@@ -1649,6 +1665,14 @@ export type DeliveryStart = {
    * check answers with its `dynamicWorkflowVersion`.
    */
   dynamicWorkflows?: boolean;
+  /**
+   * Reports that the host can run workflows on the Workflow SDK's
+   * snapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the
+   * QuickJS runs itself: the event-limit warning then ends with the
+   * SDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's
+   * Node VM runs.
+   */
+  quickjs?: boolean;
   /**
    * Reports that the host keeps the identity of the frozen values it is
    * handed. The core then hands it each object of a value it rebuilds
@@ -3518,6 +3542,38 @@ export type LockWake = {
    * The run's workflow.
    */
   workflowName?: string | null;
+};
+
+/**
+ * The level of a [`LogRecord`]. The SDK prints warnings always, and info
+ * records only when debug logging names its runtime logger.
+ */
+export type LogLevel = "info" | "warn";
+
+/**
+ * A log record a delivery reports for the host to log, as the Workflow
+ * SDK's runtime logger logs it.
+ */
+export type LogRecord = {
+  /**
+   * The level it is logged at.
+   */
+  level: LogLevel;
+  /**
+   * When set, the host logs the record only if this process has not
+   * logged one with the same key, remembering at most 10,000 keys
+   * before it forgets them all, as the SDK's `MAX_WARNED_KEYS`.
+   */
+  once?: string | null;
+  /**
+   * The record's text.
+   */
+  message: string;
+  /**
+   * Its structured attributes, as the SDK logs them with the text, such
+   * as `workflowRunId`.
+   */
+  attributes?: { [key: string]: Value };
 };
 
 export type Marker = true;
@@ -6237,21 +6293,6 @@ export type WaitId = string;
  * The state of a wait.
  */
 export type WaitStatus = "waiting" | "completed";
-
-/**
- * A warning a delivery reports for the host to log.
- */
-export type Warning = {
-  /**
-   * What the host logs the warning once per process by: the run, the
-   * warning and its milestone.
-   */
-  key: string;
-  /**
-   * The warning's text.
-   */
-  message: string;
-};
 
 /**
  * A run's orchestrator or step message.

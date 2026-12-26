@@ -24,8 +24,8 @@ use crate::protocol::queue::{
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
-    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes,
-    ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome, Warning,
+    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes, LogRecord,
+    ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -50,8 +50,11 @@ pub(crate) struct Delivery {
     /// Whether the orchestrator took the turbo path, and the age of a first
     /// message too old for it.
     turbo: (bool, Option<u64>),
-    /// The warnings the orchestrator reports.
-    warnings: Vec<Warning>,
+    /// The records the orchestrator reports for the host to log.
+    logs: Vec<LogRecord>,
+    /// Why the orchestrator ended early or restarted in place, and whether
+    /// it handed its run to the next delivery.
+    exit: (Option<String>, bool),
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The World calls of the current [`Action::Effects`], and their
@@ -169,7 +172,8 @@ impl Delivery {
             run_ended: Vec::new(),
             lingered: None,
             turbo: (false, None),
-            warnings: Vec::new(),
+            logs: Vec::new(),
+            exit: (None, false),
             next_id: 1,
             effects: Vec::new(),
             running: Vec::new(),
@@ -210,7 +214,9 @@ impl Delivery {
             lingered: self.lingered.take(),
             turbo: self.turbo.0,
             turbo_skipped_message_age_ms: self.turbo.1,
-            warnings: std::mem::take(&mut self.warnings),
+            logs: std::mem::take(&mut self.logs),
+            exit_reason: self.exit.0.take(),
+            handoff: self.exit.1,
         }
     }
 
@@ -445,7 +451,8 @@ impl Delivery {
                     self.errors.extend(orchestrator.take_errors());
                     self.lingered = orchestrator.linger_times();
                     self.turbo = orchestrator.turbo_report();
-                    self.warnings = orchestrator.take_warnings();
+                    self.logs = orchestrator.take_logs();
+                    self.exit = orchestrator.exit();
                 }
                 self.machine = Machine::Done;
             }
@@ -780,8 +787,12 @@ pub(crate) struct Report {
     pub(crate) run_ended: Vec<RunEnded>,
     /// How long the orchestrator lingered.
     pub(crate) lingered: Option<LingerTimes>,
-    /// What the host logs as warnings.
-    pub(crate) warnings: Vec<Warning>,
+    /// What the host logs.
+    pub(crate) logs: Vec<LogRecord>,
+    /// Why the orchestrator ended early or restarted in place.
+    pub(crate) exit_reason: Option<String>,
+    /// Whether the orchestrator handed its run to the next delivery.
+    pub(crate) handoff: bool,
     /// Whether the orchestrator took the turbo path.
     pub(crate) turbo: bool,
     /// The age of a first message too old for the turbo path.

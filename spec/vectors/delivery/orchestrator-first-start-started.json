@@ -251,6 +251,19 @@
             "outcome": {
               "type": "ack"
             },
+            "exitReason": "start-conflict-restart",
+            "logs": [
+              {
+                "level": "info",
+                "message": "run_started conflicted with an earlier start of the run; continuing in place from a full load",
+                "attributes": {
+                  "workflowRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "turbo": true,
+                  "code": "RUN_ALREADY_STARTED",
+                  "deliveryCount": 1
+                }
+              }
+            ],
             "turbo": true
           }
         ]

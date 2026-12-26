@@ -1,16 +1,18 @@
-//! The warnings the Workflow SDK logs about a run's log before each replay,
-//! in its order: a run nearing its event limit
+//! What an orchestrator delivery reports for the host to log, as the
+//! Workflow SDK's runtime logger logs it: the warnings the SDK logs about a
+//! run's log before each replay, in its order: a run nearing its event limit
 //! (`maybeWarnApproachingEventLimit`), a step the run keeps repeating
 //! (`maybeWarnRepeatedSteps`), and a step that keeps running out of retries
-//! (`maybeWarnRepeatedRetryExhaustion`). The
-//! delivery reports each once, with the key the host logs it once per
-//! process by.
+//! (`maybeWarnRepeatedRetryExhaustion`), each once, with the key the host
+//! logs it once per process by; and the info records of how the delivery
+//! went.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::OrchestratorDelivery;
+use crate::protocol::event::JsonValue;
 use crate::protocol::event::{EventKind, EventType};
-use crate::protocol::worker::Warning;
+use crate::protocol::worker::{LogLevel, LogRecord};
 
 /// The step count at which the repeated-step warning is first logged, as
 /// the SDK's `DEFAULT_REPEATED_STEP_WARNING_THRESHOLD`.
@@ -30,6 +32,11 @@ const EVENT_LIMIT_FRACTIONS: [f64; 3] = [0.5, 0.8, 0.95];
 
 const REPEATED_STEP_DOCS: &str = "https://workflow-sdk.dev/err/timeout-in-workflow";
 
+const EVENT_LIMIT_DOCS: &str = "https://workflow-sdk.dev/err/max-events-exceeded";
+
+const RETRY_EXHAUSTION_DOCS: &str =
+    "https://workflow-sdk.dev/docs/foundations/errors-and-retries#intentional-errors";
+
 /// The SDK's `QUICKJS_SNAPSHOT_REMEDIATION`, which ends its event-limit
 /// warning.
 const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with \
@@ -41,22 +48,69 @@ impl OrchestratorDelivery {
     /// Adds the warnings the run's log calls for to the delivery's, as the
     /// SDK checks the log before each replay.
     pub(super) fn warn(&mut self) {
-        let mut warnings: Vec<Warning> = self.event_limit_warning().into_iter().collect();
+        let mut warnings: Vec<LogRecord> = self.event_limit_warning().into_iter().collect();
         warnings.extend(self.repeated_step_warnings());
         warnings.extend(self.retry_exhaustion_warnings());
         for warning in warnings {
-            if !self.warnings.iter().any(|known| known.key == warning.key) {
-                self.warnings.push(warning);
+            if !self.logs.iter().any(|known| known.once == warning.once) {
+                self.logs.push(warning);
             }
         }
     }
 
-    /// Takes the warnings the delivery reports.
-    pub(crate) fn take_warnings(&mut self) -> Vec<Warning> {
-        std::mem::take(&mut self.warnings)
+    /// Adds an info record about the delivery, as the SDK's
+    /// `runtimeLogger.info` logs it.
+    pub(super) fn info(&mut self, message: &str, attributes: Vec<(&str, JsonValue)>) {
+        self.logs.push(LogRecord {
+            level: LogLevel::Info,
+            once: None,
+            message: message.to_owned(),
+            attributes: attributes
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        });
     }
 
-    fn repeated_step_warnings(&self) -> Vec<Warning> {
+    /// Takes the records the delivery reports.
+    pub(crate) fn take_logs(&mut self) -> Vec<LogRecord> {
+        std::mem::take(&mut self.logs)
+    }
+
+    /// Why the delivery ended early or restarted in place, and whether it
+    /// handed its run to the next delivery.
+    pub(crate) fn exit(&self) -> (Option<String>, bool) {
+        (self.exit.map(str::to_owned), self.handoff)
+    }
+
+    /// A warning about the run, logged once per process by `key`, with the
+    /// run and its workflow, as the SDK's `runtimeLogger.forRun` logs it.
+    fn run_warning(
+        &self,
+        key: String,
+        message: String,
+        attributes: Vec<(&str, JsonValue)>,
+    ) -> LogRecord {
+        let mut all: BTreeMap<String, JsonValue> = BTreeMap::new();
+        all.insert("workflowRunId".into(), self.message.run_id.0.clone().into());
+        all.insert(
+            "workflowName".into(),
+            self.workflow_name().to_owned().into(),
+        );
+        all.extend(
+            attributes
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value)),
+        );
+        LogRecord {
+            level: LogLevel::Warn,
+            once: Some(key),
+            message,
+            attributes: all,
+        }
+    }
+
+    fn repeated_step_warnings(&self) -> Vec<LogRecord> {
         let threshold = self
             .start
             .limits
@@ -76,9 +130,9 @@ impl OrchestratorDelivery {
                     .iter()
                     .map(|multiplier| threshold.saturating_mul(*multiplier))
                     .rfind(|milestone| count >= *milestone)?;
-                Some(Warning {
-                    key: format!("repeated:{run_id}:{step_name}:{milestone}"),
-                    message: format!(
+                Some(self.run_warning(
+                    format!("repeated:{run_id}:{step_name}:{milestone}"),
+                    format!(
                         "Step \"{step_name}\" has run {count} times in this workflow run, which has \
                          {event_count} events so far. If the workflow keeps repeating this step, \
                          check its loop for a missing stop condition or deadline: every step and \
@@ -86,7 +140,14 @@ impl OrchestratorDelivery {
                          polling loop. Set WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD to change when \
                          this warning is logged, or to 0 to turn it off."
                     ),
-                })
+                    vec![
+                        ("stepName", step_name.to_owned().into()),
+                        ("stepCount", count.into()),
+                        ("eventCount", event_count.into()),
+                        ("milestone", milestone.into()),
+                        ("docs", REPEATED_STEP_DOCS.into()),
+                    ],
+                ))
             })
             .collect()
     }
@@ -133,7 +194,7 @@ impl OrchestratorDelivery {
         counts
     }
 
-    fn retry_exhaustion_warnings(&self) -> Vec<Warning> {
+    fn retry_exhaustion_warnings(&self) -> Vec<LogRecord> {
         let threshold = self
             .start
             .limits
@@ -148,16 +209,24 @@ impl OrchestratorDelivery {
         counts
             .into_iter()
             .filter(|(_, count)| *count >= threshold)
-            .map(|(step_name, count)| Warning {
-                key: format!("retries:{run_id}:{step_name}"),
-                message: format!(
+            .map(|(step_name, count)| {
+                self.run_warning(
+                    format!("retries:{run_id}:{step_name}"),
+                    format!(
                     "Step \"{}\" has run out of retries {count} times in this workflow run. If it \
                      fails with an error that retrying will not fix (bad input, a missing \
                      permission, a 4xx response), throw FatalError from the step so it fails on \
                      the first attempt instead of using every retry. Also check that the step is \
                      idempotent: every retry runs its body again.",
-                    display_name(step_name)
-                ),
+                        display_name(step_name)
+                    ),
+                    vec![
+                        ("stepName", step_name.to_owned().into()),
+                        ("retryExhaustions", count.into()),
+                        ("threshold", threshold.into()),
+                        ("docs", RETRY_EXHAUSTION_DOCS.into()),
+                    ],
+                )
             })
             .collect()
     }
@@ -230,7 +299,7 @@ impl OrchestratorDelivery {
         counts
     }
 
-    fn event_limit_warning(&self) -> Option<Warning> {
+    fn event_limit_warning(&self) -> Option<LogRecord> {
         let limit = self
             .event_limit()
             .filter(|limit| *limit > 0 && *limit < u32::MAX)?;
@@ -240,17 +309,28 @@ impl OrchestratorDelivery {
             .copied()
             .rfind(|fraction| count as f64 >= (f64::from(limit) * fraction).ceil())?;
         let run_id = &self.message.run_id.0;
-        Some(Warning {
-            key: format!("events:{run_id}:{milestone}"),
-            message: format!(
+        // Only a host that runs the SDK's QuickJS VM suggests it.
+        let hint = if self.start.quickjs {
+            format!(" {QUICKJS_SNAPSHOT_REMEDIATION}")
+        } else {
+            String::new()
+        };
+        Some(self.run_warning(
+            format!("events:{run_id}:{milestone}"),
+            format!(
                 "Workflow run is approaching the per-run event limit ({count} of {limit} events, \
                  {}%). The run will fail with MAX_EVENTS_EXCEEDED when it reaches the limit. If \
                  this run keeps looping over the same steps, hooks or sleeps, check the loop for a \
-                 missing stop condition or deadline (see {REPEATED_STEP_DOCS}). \
-                 {QUICKJS_SNAPSHOT_REMEDIATION}",
+                 missing stop condition or deadline (see {REPEATED_STEP_DOCS}).{hint}",
                 (milestone * 100.0).round()
             ),
-        })
+            vec![
+                ("eventCount", count.into()),
+                ("maxEvents", limit.into()),
+                ("milestone", milestone.into()),
+                ("docs", EVENT_LIMIT_DOCS.into()),
+            ],
+        ))
     }
 }
 

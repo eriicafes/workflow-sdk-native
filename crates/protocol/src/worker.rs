@@ -62,10 +62,12 @@
 //!
 //! Across the C ABI and WebAssembly every message is CBOR.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::entities::{AttributeChange, HookForceClaim};
-use crate::event::StepTelemetry;
+use crate::event::{JsonValue, StepTelemetry};
 use crate::ids::{EventId, HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::pure::Codec;
@@ -126,6 +128,13 @@ pub struct DeliveryStart {
     /// check answers with its `dynamicWorkflowVersion`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dynamic_workflows: bool,
+    /// Reports that the host can run workflows on the Workflow SDK's
+    /// snapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the
+    /// QuickJS runs itself: the event-limit warning then ends with the
+    /// SDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's
+    /// Node VM runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quickjs: bool,
     /// Reports that the host keeps the identity of the frozen values it is
     /// handed. The core then hands it each object of a value it rebuilds
     /// from the run's state records wrapped as `["Frozen", index, token]`
@@ -514,10 +523,24 @@ pub enum Action {
         /// `workflow.linger.*_ms` attributes. Absent when it never lingered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lingered: Option<LingerTimes>,
-        /// What the host logs as warnings, as the Workflow SDK logs them
-        /// about the run's log: each once per process by its key.
+        /// What the host logs, in order, as the Workflow SDK's runtime
+        /// logger logs it during a delivery: its warnings about the run's
+        /// log, and its info logs about how the delivery went.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        warnings: Vec<Warning>,
+        logs: Vec<LogRecord>,
+        /// Why an orchestrator delivery ended early or restarted in place,
+        /// as the Workflow SDK's exit reasons: `deadline`, `superseded`,
+        /// `start-conflict-restart`, `run-ahead-restart` or
+        /// `run-ahead-stop-handoff`. The host sets it on the delivery's
+        /// span as `workflow.delivery.exit_reason`, with
+        /// `workflow.delivery.handoff`, whenever it or `handoff` is set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_reason: Option<String>,
+        /// Whether the delivery handed its run to the next delivery of its
+        /// message, which its `Redeliver{after: 0}` outcome asks for: the
+        /// host sets it on the span as `workflow.delivery.handoff`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handoff: bool,
         /// Whether an orchestrator delivery took the Workflow SDK's turbo
         /// path, starting the run without reading it, which the host sets
         /// on the delivery's span as `workflow.turbo`. A later restart in
@@ -533,16 +556,37 @@ pub enum Action {
     },
 }
 
-/// A warning a delivery reports for the host to log.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A log record a delivery reports for the host to log, as the Workflow
+/// SDK's runtime logger logs it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct Warning {
-    /// What the host logs the warning once per process by: the run, the
-    /// warning and its milestone.
-    pub key: String,
-    /// The warning's text.
+pub struct LogRecord {
+    /// The level it is logged at.
+    pub level: LogLevel,
+    /// When set, the host logs the record only if this process has not
+    /// logged one with the same key, remembering at most 10,000 keys
+    /// before it forgets them all, as the SDK's `MAX_WARNED_KEYS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<String>,
+    /// The record's text.
     pub message: String,
+    /// Its structured attributes, as the SDK logs them with the text, such
+    /// as `workflowRunId`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, JsonValue>,
+}
+
+/// The level of a [`LogRecord`]. The SDK prints warnings always, and info
+/// records only when debug logging names its runtime logger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    /// An info record.
+    Info,
+    /// A warning.
+    Warn,
 }
 
 /// The time an orchestrator delivery lingered with nothing left to run, in

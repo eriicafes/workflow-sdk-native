@@ -123,7 +123,16 @@ class Vector {
     this.knownSlot = 0;
     this.sent = new Map();
     this.runEnded = [];
+    // What the delivery logs, in order; a first message too old for the
+    // turbo path logs so first.
+    this.logs = [];
+    const age = this.turboSkippedAge();
+    if (age !== undefined) this.info('First orchestrator message is older than a first delivery can be; loading the log instead of taking the turbo path', { workflowRunId: RUN_ID, messageAgeMs: age });
   }
+  // A record the delivery logs, as the SDK's runtime logger logs it.
+  log(...records) { this.logs.push(...records); return this; }
+  // An info record of how the delivery went, as the SDK's runtime.info.
+  info(message, attributes) { return this.log({ level: 'info', message, attributes }); }
   // World calls in the current turn. A near-due timer, keyed by the second
   // it was sent, is made once per process, as the SDK's
   // sendNearDueTimerOnce sends it: the core names its key as `once`.
@@ -204,17 +213,22 @@ class Vector {
   pushed(now, events) { this.now = now; return this.feed({ type: 'events', eventIds: events.map((e) => e.eventId) }); }
   done(outcome, fields = {}) {
     const runEnded = this.runEnded.length > 0 ? { runEnded: this.runEnded } : {};
-    this.turn.actions.push({ type: 'done', outcome, ...fields, ...runEnded, ...this.turboReport() });
+    const logs = this.logs.length > 0 ? { logs: this.logs } : {};
+    this.turn.actions.push({ type: 'done', outcome, ...fields, ...runEnded, ...logs, ...this.turboReport() });
     return this;
   }
   // What the delivery's span records of the SDK's turbo path: whether it
   // took it (`startFirst` without a start hook), and the age of a first
   // message the SDK finds too old for it (`isTurboFirstDeliveryAgeAdmitted`).
   turboReport() {
+    const age = this.turboSkippedAge();
+    return { ...(this.turbo ? { turbo: true } : {}), ...(age !== undefined ? { turboSkippedMessageAgeMs: age } : {}) };
+  }
+  turboSkippedAge() {
     const { meta, message, now } = this.start;
     const tooOld = message.runInput !== undefined && (meta.deliveryCount ?? 1) === 1 && meta.createdAt !== undefined
       && !isTurboFirstDeliveryAgeAdmitted(new Date(meta.createdAt), now);
-    return { ...(this.turbo ? { turbo: true } : {}), ...(tooOld ? { turboSkippedMessageAgeMs: now - meta.createdAt } : {}) };
+    return tooOld ? now - meta.createdAt : undefined;
   }
   watch() {
     if (this.watching) return;
@@ -498,7 +512,7 @@ const queue = (v, messages) => {
   v.replayed({ type: 'suspended' });
   const [b] = v.calls(call.batch([newEvent('step_created', stepCreatedData(STEP, true), ids[0])], 2, 2));
   v.answer(b, ok({ eventBatch: { results: [err('in_band_superseded', 'in-band count 2 is behind 3')] } }));
-  v.done({ type: 'redeliver', after: 1000 }).write(`${GW} runtime_test.go TestSupersededFlowAsksForItsMessageAgain, TestSupersededFlowReplaysInsteadOfDuplicatingDeclarations, TestConcurrentFlowsOfARunKeepOneWriter`);
+  v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded' }).write(`${SPEC9} > runSpec9Delivery (exit superseded); ${GW} runtime_test.go TestSupersededFlowAsksForItsMessageAgain, TestSupersededFlowReplaysInsteadOfDuplicatingDeclarations, TestConcurrentFlowsOfARunKeepOneWriter`);
 }
 
 // 8. A write to a run that expired is acknowledged.
@@ -674,23 +688,40 @@ const divergedMessage = `Replay divergence: step event step_created for ${ids[0]
 }
 
 
+// The info record of a delivery whose run_started conflicted with an
+// earlier start, as the SDK's restartAfterStartConflict logs it.
+const START_CONFLICT_RESTART = 'run_started conflicted with an earlier start of the run; continuing in place from a full load';
+
 // The SDK's warnings about a run's log, and what they log: the framing line
 // of each warning logged while `fn` runs, with `env` set. The SDK reads its
 // events' data as `eventData`.
 const { maybeWarnApproachingEventLimit, _resetEventLimitWarningsForTests } = await import(`${SDK}/@workflow/core/dist/runtime/event-limit-warning.js`);
 const { maybeWarnRepeatedSteps, _resetRepeatedStepWarningsForTests } = await import(`${SDK}/@workflow/core/dist/runtime/repeated-step-warning.js`);
 const { scanRetryExhaustions, maybeWarnRepeatedRetryExhaustion, _resetRetryExhaustionWarningsForTests } = await import(`${SDK}/@workflow/core/dist/runtime/retry-exhaustion-warning.js`);
+// Each is a record as the SDK's logger records it with debug logging on:
+// its level, text and attributes, under `once` when the delivery reports it
+// once per process.
 const sdkWarnings = (fn) => {
   const logged = [];
-  const warn = console.warn;
+  const { warn, debug } = console;
+  const env = process.env.DEBUG;
   // Each vector is a delivery in a fresh process.
   _resetEventLimitWarningsForTests();
   _resetRepeatedStepWarningsForTests();
   _resetRetryExhaustionWarningsForTests();
-  console.warn = (line) => logged.push(String(line).split('\n')[0].replace(/^\[workflow-sdk\] /, ''));
-  try { fn(); } finally { console.warn = warn; }
+  process.env.DEBUG = 'workflow:runtime:*';
+  console.warn = () => {};
+  console.debug = (line, attributes) => {
+    const [, level, message] = /^\[workflow:runtime:(\w+)\] (.*)$/s.exec(String(line));
+    logged.push({ level, message, ...(attributes ? { attributes } : {}) });
+  };
+  try { fn(); } finally {
+    Object.assign(console, { warn, debug });
+    if (env === undefined) delete process.env.DEBUG; else process.env.DEBUG = env;
+  }
   return logged;
 };
+const once = (key, record) => ({ ...record, once: key });
 const withEnv = (env, fn) => {
   const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
@@ -1563,10 +1594,13 @@ const maxEventsFailure = async (v, count, limit, lowerBound, eventCount) => {
   const v = new Vector('orchestrator-max-events-noop', 'the ceiling does not count noop events', deliveryStart());
   readPages(v, {}, [{ data: [runCreated(), runStarted(), event('noop', undefined, T0 + 60)], seqInBand: 3, maxEvents: 3 }]);
   v.replay(activation());
-  // The SDK warns of the two events it counts.
-  const [message] = eventLimitWarning(2, 3);
+  // The SDK warns of the two events it counts. A host without the SDK's
+  // QuickJS VM gets the warning without its remediation, which suggests it.
+  const [warning] = eventLimitWarning(2, 3);
+  const message = warning.message.replace(` ${errs.QUICKJS_SNAPSHOT_REMEDIATION}`, '');
+  if (message === warning.message) throw new Error('the warning ends with the remediation');
+  v.log(once(`events:${RUN_ID}:0.5`, { ...warning, message }));
   completeRun(v, 3, 3);
-  v.turn.actions.at(-1).warnings = [{ key: `events:${RUN_ID}:0.5`, message }];
   v.write(`${MAX_SOURCE} (countWorkflowEvents)`);
 }
 {
@@ -1657,7 +1691,10 @@ const readLate = (v, at, events) => {
   const done = newEvent('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: b64('devl[9]'), ...telemetry }, s, v.now);
   const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: done, options: { eventCount: 3, inBand: true, expectedSeqInBand: 3 } } });
   v.answer(c, eventResult(event('step_completed', done.data, v.now, s)));
-  v.done({ type: 'redeliver', after: 0 }).write(`${SPEC9} > Invocation deadline reached, handing the run to the next delivery`);
+  // The second pass begins past the window: the SDK's info log, and its
+  // exit reason, with the handoff, on the span.
+  v.info('Invocation deadline reached, handing the run to the next delivery', { workflowRunId: RUN_ID, loopIteration: 2, elapsedMs: 130_000 });
+  v.done({ type: 'redeliver', after: 0 }, { exitReason: 'deadline', handoff: true }).write(`${SPEC9} > Invocation deadline reached, handing the run to the next delivery; runSpec9Delivery (workflow.delivery.exit_reason, workflow.delivery.handoff)`);
 }
 
 // A run of an earlier spec.
@@ -1879,7 +1916,7 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   v.answer(c, eventResult({ ...ev('run_completed', end.data, NOW) }));
   // The SDK warns of the step the run repeated.
   const [repeated] = sdkWarnings(() => maybeWarnRepeatedSteps({ runId: RUN_ID, workflowName: WORKFLOW, events: sdkEvents(log), eventCount: () => log.length }));
-  v.done({ type: 'ack' }, { warnings: [{ key: `repeated:${RUN_ID}:${STEP}:100`, message: repeated }] });
+  v.log(once(`repeated:${RUN_ID}:${STEP}:100`, repeated)).done({ type: 'ack' });
   writeFileSync(`${OUT}/../bench/orchestrator-replay.json`, JSON.stringify({ name: v.name, source: `${SPEC9} > runWorkflowDelivery`, kind: 'delivery', start: v.start, script: v.script }) + '\n');
 }
 
@@ -1948,13 +1985,14 @@ const fatalOf = (message, cause) => { const e = new errs.FatalError(message); e.
   read(v, { status: 'pending' }, [runCreated()], 1);
   const [s] = v.calls(call.create(newEvent('run_started'), 1, 1));
   v.answer(s, err('run_already_started', 'run already started'));
+  v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: false, code: 'RUN_ALREADY_STARTED', deliveryCount: 1 });
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run() }));
   const [list] = v.calls(call.list());
   v.answer(list, ok({ events: eventsPage({ data: [runCreated(), runStarted()], seqInBand: 2 }) }));
   v.replay(activation());
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`${SPEC9} > run_started (isRunAlreadyStartedError, restartInPlace); errors isRunAlreadyStartedError`);
+  v.done({ type: 'ack' }, { exitReason: 'start-conflict-restart' }).write(`${SPEC9} > run_started (isRunAlreadyStartedError, restartInPlace); errors isRunAlreadyStartedError`);
 }
 
 // Attribute writes the World refuses.
@@ -2906,6 +2944,9 @@ for (const [file, name, answer] of [
   const v = new Vector(file, name, deliveryStart({ message: { runInput: input } }));
   const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key());
   v.answer(s, answer).answer(k, ok({ encryptionKey: null }));
+  // A refused start restarts in place, as the SDK logs it.
+  const refused = answer.err !== undefined;
+  if (refused) v.info(START_CONFLICT_RESTART, { workflowRunId: RUN_ID, turbo: true, ...(answer.err.sentinel === 'run_already_started' ? { code: 'RUN_ALREADY_STARTED' } : {}), deliveryCount: 1 });
   // The key is read: the log is read alone.
   const [get] = v.calls(call.runsGet());
   v.answer(get, ok({ run: run() }));
@@ -2913,7 +2954,7 @@ for (const [file, name, answer] of [
   v.answer(list, ok({ events: eventsPage({ data: [slotEvent(1, 'run_created', { workflowName: WORKFLOW, input: b64('devl' + INPUT) }, T0), slotEvent(2, 'run_started', undefined, T0 + 50)], seqInBand: 2 }) }));
   v.replay(activation());
   v.replayed({ type: 'suspended' });
-  v.done({ type: 'ack' }).write(`${SPEC9} > restartAfterStartConflict, fullLoad`);
+  v.done({ type: 'ack' }, refused ? { exitReason: 'start-conflict-restart' } : {}).write(`${SPEC9} > restartAfterStartConflict, fullLoad`);
 }
 
 // A step whose arguments failed to serialize is recorded as failed, as the
@@ -3626,7 +3667,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.answer(b1, ok({ eventBatch: { results: [err('in_band_superseded', 'in-band count 2 is behind 3')] } }));
   v.steps();
   stepOutcome(v, { type: 'completed', output: val('[1]') });
-  v.done({ type: 'redeliver', after: 1000 }, { errors: [`Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step ${s1} (${STEP}) of run ${RUN_ID}`] });
+  v.done({ type: 'redeliver', after: 1000 }, { exitReason: 'superseded', errors: [`Step body ran ahead of its step_started, which then did not commit; the attempt is not in the event log: step ${s1} (${STEP}) of run ${RUN_ID}`] });
   v.write(`${INLINE_SOURCE} (turbo, optimisticCreation: creationGate); runtime/spec9/step-executor.js > START_REFUSED_WARNING`);
 }
 
@@ -4006,7 +4047,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   }));
   if (messages.length !== 3) throw new Error(`the SDK logs three warnings, not ${messages.length}`);
   const keys = [`events:${RUN_ID}:0.5`, `repeated:${RUN_ID}:${STEP}:1`, `retries:${RUN_ID}:${STEP}`];
-  const v = new Vector('orchestrator-warnings', "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries", deliveryStart({ limits }));
+  const v = new Vector('orchestrator-warnings', "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries; a host that runs the SDK's QuickJS VM gets the event-limit warning's remediation", deliveryStart({ limits, quickjs: true }));
   read(v, {}, log, 9);
   v.replay(activation({ type: 'stepFailed', at: T0 + 160, correlationId: s, error: val(boom) }));
   v.command(schedule(), scheduled(s));
@@ -4015,6 +4056,6 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   const end = newEvent('run_failed', { error: b64('devl' + thrown), errorCode: 'USER_ERROR' });
   const [c] = v.calls(call.create(end, 9, 9));
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
-  v.done({ type: 'ack' }, { warnings: messages.map((message, i) => ({ key: keys[i], message })) })
+  v.log(...messages.map((warning, i) => once(keys[i], warning))).done({ type: 'ack' })
     .write('@workflow/core 5.13.0 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion');
 }
