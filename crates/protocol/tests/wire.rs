@@ -26,8 +26,8 @@ use workflow_sdk_rs_protocol::status::Status;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
     Action, ActionId, Answer, Command, CommandReply, DeliveryOutcome, DeliveryStart, Feed,
-    InlinePolicy, Job, RegisteredStep, Registry, ReplayResult, RunEnded, RunInfo, StepCommand,
-    StepOutcome, Turn,
+    InlinePolicy, Job, LingerTimes, RegisteredStep, Registry, ReplayResult, RunEnded, RunInfo,
+    StepCommand, StepOutcome, Turn,
 };
 use workflow_sdk_rs_protocol::world::{
     EventLogSnapshot, EventResult, EventsCreateInput, EventsCreateOptions, EventsListInput,
@@ -567,6 +567,11 @@ fn worker_messages_round_trip() {
         },
         errors: vec!["created in another environment".into()],
         run_ended: vec![],
+        lingered: Some(LingerTimes {
+            wait: 0,
+            step: 300,
+            hook: 0,
+        }),
     });
     round_trip(&Action::Done {
         outcome: DeliveryOutcome::Ack,
@@ -578,6 +583,7 @@ fn worker_messages_round_trip() {
             error: Some(Payload::from(b"devl[]".to_vec())),
             error_code: "USER_ERROR".into(),
         }],
+        lingered: None,
     });
     round_trip(&Action::WorldCall {
         id: ActionId(5),

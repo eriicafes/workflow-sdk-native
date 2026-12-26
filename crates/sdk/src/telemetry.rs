@@ -85,7 +85,7 @@ mod imp {
         QueueMeta, QueuePayload, WorkflowInvokePayload, queue_workflow_name,
     };
     use workflow_sdk_rs_core::protocol::worker::{
-        DeliveryOutcome, ReplayResult, RunInfo, StepInvocation, StepOutcome,
+        DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
     use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -483,6 +483,15 @@ mod imp {
         }
 
         /// Ends the delivery's span with how the delivery ended.
+        /// Records how long the delivery lingered with nothing left to run,
+        /// by what for, as the SDK's `workflow.linger.*_ms` attributes.
+        pub(crate) fn lingered(&self, times: &LingerTimes) {
+            let span = self.cx.span();
+            span.set_attribute(KeyValue::new("workflow.linger.wait_ms", times.wait as i64));
+            span.set_attribute(KeyValue::new("workflow.linger.step_ms", times.step as i64));
+            span.set_attribute(KeyValue::new("workflow.linger.hook_ms", times.hook as i64));
+        }
+
         pub(crate) fn end(self, outcome: &DeliveryOutcome) {
             let span = self.cx.span();
             span.set_attribute(KeyValue::new(
@@ -857,7 +866,7 @@ mod imp {
     use workflow_sdk_rs_core::protocol::ids::RunId;
     use workflow_sdk_rs_core::protocol::queue::{QueueMeta, QueuePayload};
     use workflow_sdk_rs_core::protocol::worker::{
-        DeliveryOutcome, ReplayResult, RunInfo, StepInvocation, StepOutcome,
+        DeliveryOutcome, LingerTimes, ReplayResult, RunInfo, StepInvocation, StepOutcome,
     };
     use workflow_sdk_rs_core::protocol::world::{WorldCall, WorldError, WorldResult};
 
@@ -890,6 +899,8 @@ mod imp {
         pub(crate) fn step(&self, _: &StepInvocation) -> StepSpan {
             StepSpan
         }
+
+        pub(crate) fn lingered(&self, _: &LingerTimes) {}
 
         pub(crate) fn end(self, _: &DeliveryOutcome) {}
     }

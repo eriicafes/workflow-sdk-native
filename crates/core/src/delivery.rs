@@ -24,8 +24,8 @@ use crate::protocol::queue::{
 use crate::protocol::status::Status;
 use crate::protocol::time::{Millis, Timestamp};
 use crate::protocol::worker::{
-    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, ReplayResult, RunEnded,
-    RunInfo, StepCommand, StepInvocation, StepOutcome,
+    ActionId, Command, CommandReply, DeliveryOutcome, DeliveryStart, Job, LingerTimes,
+    ReplayResult, RunEnded, RunInfo, StepCommand, StepInvocation, StepOutcome,
 };
 use crate::protocol::world::{EventResult, WorldCall, WorldError, WorldResult};
 use crate::step::StepDelivery;
@@ -45,6 +45,8 @@ pub(crate) struct Delivery {
     errors: Vec<String>,
     /// The runs whose end the delivery wrote.
     run_ended: Vec<RunEnded>,
+    /// How long the orchestrator lingered.
+    lingered: Option<LingerTimes>,
     /// The ID the next World call or timer of the delivery takes.
     next_id: u32,
     /// The World calls of the current [`Action::Effects`], and their
@@ -93,6 +95,9 @@ pub(crate) enum Action {
     },
     /// The time, or another writer's event.
     Wait(Timestamp),
+    /// A linger with nothing left to run: the time, another writer's event,
+    /// or the World's push of the run's events going down.
+    Linger(Timestamp),
     Done(DeliveryOutcome),
     /// World calls, as [`Action::Effects`], with steps the host starts
     /// beside them. The machine takes the calls' results first, and the
@@ -157,6 +162,7 @@ impl Delivery {
             parent_notice: None,
             errors: refusal.into_iter().collect(),
             run_ended: Vec::new(),
+            lingered: None,
             next_id: 1,
             effects: Vec::new(),
             running: Vec::new(),
@@ -191,10 +197,11 @@ impl Delivery {
 
     /// Takes the errors the host logs and the runs whose end the delivery
     /// wrote.
-    pub(crate) fn take_report(&mut self) -> (Vec<String>, Vec<RunEnded>) {
+    pub(crate) fn take_report(&mut self) -> (Vec<String>, Vec<RunEnded>, Option<LingerTimes>) {
         (
             std::mem::take(&mut self.errors),
             std::mem::take(&mut self.run_ended),
+            self.lingered.take(),
         )
     }
 
@@ -324,6 +331,17 @@ impl Delivery {
         self.enter(action);
     }
 
+    /// Ends the orchestrator's linger: the World's push of its run's events
+    /// is down.
+    pub(crate) fn feed_down(&mut self, now: Timestamp) {
+        self.now = self.now.max(now);
+        let Machine::Orchestrator(orchestrator) = &mut self.machine else {
+            unreachable!("only an orchestrator lingers")
+        };
+        let action = orchestrator.feed_down(self.now);
+        self.enter(action);
+    }
+
     /// Answers a command the workflow sends while it replays.
     pub(crate) fn command(&mut self, command: Command) -> Result<CommandReply, ProtocolError> {
         match (&mut self.machine, &self.action) {
@@ -391,7 +409,7 @@ impl Delivery {
                 self.asked.extend(start.iter().cloned().map(Asked::Step));
                 debug_assert!(!self.running.is_empty(), "a machine awaits running steps");
             }
-            Action::Wait(_) => {}
+            Action::Wait(_) | Action::Linger(_) => {}
             Action::EffectsAndSteps { calls, start } => {
                 self.running.extend(start.iter().cloned());
                 self.asked.extend(start.iter().cloned().map(Asked::Step));
@@ -416,6 +434,7 @@ impl Delivery {
                     }
                     self.parent_notice = orchestrator.take_parent_notice();
                     self.errors.extend(orchestrator.take_errors());
+                    self.lingered = orchestrator.linger_times();
                 }
                 self.machine = Machine::Done;
             }

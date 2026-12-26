@@ -33,6 +33,9 @@ export declare function limits(env?: Record<string, string | undefined>): {
   orchestratorFeedPollInterval?: number;
   replayDivergenceMaxRetries?: number;
   replayTimeoutMaxRetries?: number;
+  orchestratorLinger?: number;
+  orchestratorHookLinger?: number;
+  orchestratorWaitLinger?: number;
 };
 
 /**

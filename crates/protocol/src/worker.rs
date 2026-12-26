@@ -321,6 +321,23 @@ pub struct Limits {
     /// SDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate_wait: Option<Millis>,
+    /// How long an orchestrator with nothing left to run stays in its
+    /// delivery while its run waits on a background step, as the Workflow
+    /// SDK's `WORKFLOW_ORCHESTRATOR_LINGER_MS`: 5 seconds by default. `0`
+    /// turns every linger off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestrator_linger: Option<Millis>,
+    /// How long it lingers while its run waits on open hooks alone, as
+    /// `WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS`: 5 seconds by default, and
+    /// never longer than `orchestrator_linger`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestrator_hook_linger: Option<Millis>,
+    /// How far ahead its run's next wait may be due for it to linger until
+    /// the wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:
+    /// `orchestrator_linger` by default, and never more than it. `0` turns
+    /// it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestrator_wait_linger: Option<Millis>,
     /// The longest hop of a wait's timer, as the Workflow SDK's
     /// `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
     /// unset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's
@@ -462,7 +479,26 @@ pub enum Action {
         /// hooks.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         run_ended: Vec<RunEnded>,
+        /// How long an orchestrator delivery lingered, by what for, which
+        /// the host sets on the delivery's span as the Workflow SDK's
+        /// `workflow.linger.*_ms` attributes. Absent when it never lingered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lingered: Option<LingerTimes>,
     },
+}
+
+/// The time an orchestrator delivery lingered with nothing left to run, in
+/// milliseconds, by what it lingered for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct LingerTimes {
+    /// For a wait due soon: `workflow.linger.wait_ms`.
+    pub wait: u64,
+    /// For a background step: `workflow.linger.step_ms`.
+    pub step: u64,
+    /// For open hooks: `workflow.linger.hook_ms`.
+    pub hook: u64,
 }
 
 /// A run whose `run_completed` or `run_failed` a delivery wrote: a write the

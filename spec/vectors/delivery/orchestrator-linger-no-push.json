@@ -1,0 +1,229 @@
+{
+  "name": "a delivery on a World that doesn't push its run's events doesn't linger",
+  "source": "@workflow/core 5.13.0 runtime/spec9/delivery.js > lingerForExternalWork; runtime/spec9/live-feed.js > orchestratorLingerUntil (no events.subscribe)",
+  "kind": "delivery",
+  "start": {
+    "protocolVersion": 0,
+    "message": {
+      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+    },
+    "meta": {
+      "queueName": "__wkf_workflow_order",
+      "messageId": "msg_1",
+      "attempt": 1,
+      "deliveryCount": 1,
+      "createdAt": 1742984105076
+    },
+    "now": 1742984115076,
+    "entropy": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+    "registry": {
+      "workflows": [
+        "order"
+      ],
+      "steps": [
+        {
+          "name": "charge",
+          "maxRetries": 2
+        }
+      ]
+    },
+    "limits": {
+      "maxInlineSteps": 0
+    },
+    "capabilities": {
+      "inBandFence": true
+    },
+    "methods": [
+      "events.createBatch"
+    ]
+  },
+  "script": [
+    {
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 1,
+            "call": {
+              "method": "runs.get",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "resolveData": "none"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 1,
+            "result": {
+              "ok": {
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "status": "running",
+                  "specVersion": 9,
+                  "createdAt": 1742984105076,
+                  "updatedAt": 1742984105076
+                }
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "worldCall",
+            "id": 2,
+            "call": {
+              "method": "events.list",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"
+              }
+            }
+          },
+          {
+            "type": "worldCall",
+            "id": 3,
+            "call": {
+              "method": "runs.getEncryptionKey",
+              "input": {
+                "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                "deploymentId": ""
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "worldResult",
+            "id": 2,
+            "result": {
+              "ok": {
+                "events": {
+                  "data": [
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M0000000000000099",
+                      "eventType": "run_created",
+                      "data": {
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbMV0sMTAwXQ=="
+                      },
+                      "createdAt": 1742984105076,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000100",
+                      "eventType": "run_started",
+                      "createdAt": 1742984105126,
+                      "specVersion": 9
+                    },
+                    {
+                      "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                      "eventId": "evnt_01JQ8Z5K3M00000000000000101",
+                      "eventType": "step_created",
+                      "data": {
+                        "stepName": "charge",
+                        "workflowName": "order",
+                        "input": "ZGV2bFtbN11d"
+                      },
+                      "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C",
+                      "createdAt": 1742984105136,
+                      "specVersion": 9
+                    }
+                  ],
+                  "hasMore": false,
+                  "snapshot": {
+                    "seq": 3,
+                    "seqInBand": 3
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "worldResult",
+            "id": 3,
+            "result": {
+              "ok": {
+                "encryptionKey": null
+              }
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "replay",
+            "jobs": [
+              {
+                "type": "startWorkflow",
+                "at": 1742984105076,
+                "input": "ZGV2bFtbMV0sMTAwXQ==",
+                "run": {
+                  "runId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "workflowName": "order",
+                  "deploymentId": "",
+                  "startedAt": 1742984105126,
+                  "rootRunId": "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX",
+                  "url": "",
+                  "encryption": false,
+                  "streamPrefix": "strm_01JQ8Z5K3M4N5P6Q7R8S9T0VWX_user"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "command": {
+        "type": "step",
+        "stepName": "charge",
+        "input": "ZGV2bFtbN11d"
+      },
+      "reply": {
+        "type": "stepScheduled",
+        "correlationId": "step_01JQ8Z5K3M6G4WXDR51YHYTE1C"
+      }
+    },
+    {
+      "feed": {
+        "now": 1742984115076,
+        "answers": [
+          {
+            "type": "replayed",
+            "result": {
+              "type": "suspended"
+            }
+          }
+        ]
+      },
+      "turn": {
+        "actions": [
+          {
+            "type": "done",
+            "outcome": {
+              "type": "ack"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

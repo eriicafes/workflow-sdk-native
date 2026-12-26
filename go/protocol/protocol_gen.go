@@ -95,6 +95,10 @@ type ActionDone struct {
 	// without running it, or why it could not tell the workflow that
 	// started its run that the run ended.
 	Errors []string `cbor:"errors,omitempty"`
+	// How long an orchestrator delivery lingered, by what for, which
+	// the host sets on the delivery's span as the Workflow SDK's
+	// `workflow.linger.*_ms` attributes. Absent when it never lingered.
+	Lingered *LingerTimes `cbor:"lingered,omitempty"`
 	// The runs whose end the delivery wrote, for the host's lifecycle
 	// hooks.
 	RunEnded []RunEnded `cbor:"runEnded,omitempty"`
@@ -2271,11 +2275,25 @@ type Limits struct {
 	// `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` sets it: 10 seconds
 	// when unset, and never less than `orchestrator_poll_interval`.
 	OrchestratorFeedPollInterval *Millis `cbor:"orchestratorFeedPollInterval,omitempty"`
+	// How long it lingers while its run waits on open hooks alone, as
+	// `WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS`: 5 seconds by default, and
+	// never longer than `orchestrator_linger`.
+	OrchestratorHookLinger *Millis `cbor:"orchestratorHookLinger,omitempty"`
+	// How long an orchestrator with nothing left to run stays in its
+	// delivery while its run waits on a background step, as the Workflow
+	// SDK's `WORKFLOW_ORCHESTRATOR_LINGER_MS`: 5 seconds by default. `0`
+	// turns every linger off.
+	OrchestratorLinger *Millis `cbor:"orchestratorLinger,omitempty"`
 	// How often an orchestrator that waits in its delivery polls its run's
 	// log for other writers' events while no live push covers the run, as
 	// the Workflow SDK's `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` sets it:
 	// 2 seconds when unset. `0` turns the poll off.
 	OrchestratorPollInterval *Millis `cbor:"orchestratorPollInterval,omitempty"`
+	// How far ahead its run's next wait may be due for it to linger until
+	// the wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:
+	// `orchestrator_linger` by default, and never more than it. `0` turns
+	// it off.
+	OrchestratorWaitLinger *Millis `cbor:"orchestratorWaitLinger,omitempty"`
 	// How far ahead a rate limit call's slot may be for an orchestrator to
 	// wait for it in the delivery with an Action::Timer instead of ending and
 	// leaving it to the call's timer: 5 seconds by default, as the Workflow
@@ -2299,6 +2317,17 @@ type Limits struct {
 	//
 	// WAIT_CONTINUATION_MAX_DELAY_MS: crate::world::WAIT_CONTINUATION_MAX_DELAY_MS
 	WaitContinuationMaxDelay *Millis `cbor:"waitContinuationMaxDelay,omitempty"`
+}
+
+// LingerTimes is the time an orchestrator delivery lingered with nothing left to run, in
+// milliseconds, by what it lingered for.
+type LingerTimes struct {
+	// For a wait due soon: `workflow.linger.wait_ms`.
+	Wait uint64 `cbor:"wait"`
+	// For a background step: `workflow.linger.step_ms`.
+	Step uint64 `cbor:"step"`
+	// For open hooks: `workflow.linger.hook_ms`.
+	Hook uint64 `cbor:"hook"`
 }
 
 // LockAcquiredData is the data of a lock_acquired event. An orchestrator's claim carries only
@@ -4754,7 +4783,7 @@ type WorldResult struct {
 // objects: "bytes", "time", "object:Type", or "array:" or "map:" and a kind.
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
-	"ActionDone":                                   {"runEnded": "array:object:RunEnded"},
+	"ActionDone":                                   {"lingered": "object:LingerTimes", "runEnded": "array:object:RunEnded"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
@@ -5388,6 +5417,9 @@ func (v *ActionDone) fieldCount() int {
 	if len(v.RunEnded) != 0 {
 		n++
 	}
+	if v.Lingered != nil {
+		n++
+	}
 	return n
 }
 
@@ -5406,6 +5438,14 @@ func (v *ActionDone) encodeFields(e *encoder) {
 		e.arrayHeader(len(v.RunEnded))
 		for i0 := range v.RunEnded {
 			v.RunEnded[i0].encodeCBOR(e)
+		}
+	}
+	if v.Lingered != nil {
+		e.text("lingered")
+		if v.Lingered == nil {
+			e.null()
+		} else {
+			v.Lingered.encodeCBOR(e)
 		}
 	}
 }
@@ -5443,6 +5483,14 @@ func (v *ActionDone) decodeCBOR(d *decoder) {
 				v.RunEnded = list0
 			} else {
 				v.RunEnded = nil
+			}
+		case "lingered":
+			if d.null() {
+				v.Lingered = nil
+			} else {
+				p0 := new(LingerTimes)
+				p0.decodeCBOR(d)
+				v.Lingered = p0
 			}
 		default:
 			d.skip()
@@ -16229,6 +16277,15 @@ func (v *Limits) fieldCount() int {
 	if v.RateWait != nil {
 		n++
 	}
+	if v.OrchestratorLinger != nil {
+		n++
+	}
+	if v.OrchestratorHookLinger != nil {
+		n++
+	}
+	if v.OrchestratorWaitLinger != nil {
+		n++
+	}
 	if v.WaitContinuationMaxDelay != nil {
 		n++
 	}
@@ -16282,6 +16339,18 @@ func (v *Limits) encodeFields(e *encoder) {
 	if v.RateWait != nil {
 		e.text("rateWait")
 		e.int(int64((*v.RateWait)))
+	}
+	if v.OrchestratorLinger != nil {
+		e.text("orchestratorLinger")
+		e.int(int64((*v.OrchestratorLinger)))
+	}
+	if v.OrchestratorHookLinger != nil {
+		e.text("orchestratorHookLinger")
+		e.int(int64((*v.OrchestratorHookLinger)))
+	}
+	if v.OrchestratorWaitLinger != nil {
+		e.text("orchestratorWaitLinger")
+		e.int(int64((*v.OrchestratorWaitLinger)))
 	}
 	if v.WaitContinuationMaxDelay != nil {
 		e.text("waitContinuationMaxDelay")
@@ -16382,6 +16451,30 @@ func (v *Limits) decodeCBOR(d *decoder) {
 				(*p0) = Millis(d.millis())
 				v.RateWait = p0
 			}
+		case "orchestratorLinger":
+			if d.null() {
+				v.OrchestratorLinger = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.OrchestratorLinger = p0
+			}
+		case "orchestratorHookLinger":
+			if d.null() {
+				v.OrchestratorHookLinger = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.OrchestratorHookLinger = p0
+			}
+		case "orchestratorWaitLinger":
+			if d.null() {
+				v.OrchestratorWaitLinger = nil
+			} else {
+				p0 := new(Millis)
+				(*p0) = Millis(d.millis())
+				v.OrchestratorWaitLinger = p0
+			}
 		case "waitContinuationMaxDelay":
 			if d.null() {
 				v.WaitContinuationMaxDelay = nil
@@ -16435,6 +16528,50 @@ func (v *Limits) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("Limits", key)
+			return
+		}
+	}
+}
+
+func (v *LingerTimes) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *LingerTimes) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *LingerTimes) encodeFields(e *encoder) {
+	e.text("wait")
+	e.uint(uint64(v.Wait))
+	e.text("step")
+	e.uint(uint64(v.Step))
+	e.text("hook")
+	e.uint(uint64(v.Hook))
+}
+
+func (v *LingerTimes) decodeCBOR(d *decoder) {
+	*v = LingerTimes{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "wait":
+			v.Wait = uint64(d.uint64())
+		case "step":
+			v.Step = uint64(d.uint64())
+		case "hook":
+			v.Hook = uint64(d.uint64())
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("LingerTimes", key)
 			return
 		}
 	}
@@ -30503,6 +30640,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case LingerTimes:
+		v.encodeCBOR(e)
+	case *LingerTimes:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case LockAcquiredData:
 		v.encodeCBOR(e)
 	case *LockAcquiredData:
@@ -32610,6 +32755,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *JobWaitCompleted:
 		v.decodeCBOR(d)
 	case *Limits:
+		v.decodeCBOR(d)
+	case *LingerTimes:
 		v.decodeCBOR(d)
 	case *LockAcquiredData:
 		v.decodeCBOR(d)
@@ -35146,6 +35293,18 @@ func (v Limits) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *Limits) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v LingerTimes) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *LingerTimes) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

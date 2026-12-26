@@ -99,6 +99,12 @@ pub(super) enum ChildJob {
 }
 
 impl Children {
+    /// Reports whether the workflow awaits a child it has not been
+    /// released from, so the completion hook waits on its next payload.
+    pub(super) fn awaits_child(&self) -> bool {
+        self.waiting.iter().any(|(_, open)| *open)
+    }
+
     /// What the job with `correlation_id` is to the waits.
     pub(super) fn job(&self, correlation_id: &str) -> ChildJob {
         if self

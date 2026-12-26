@@ -81,6 +81,12 @@ export type Action = {
    * hooks.
    */
   runEnded?: RunEnded[];
+  /**
+   * How long an orchestrator delivery lingered, by what for, which
+   * the host sets on the delivery's span as the Workflow SDK's
+   * `workflow.linger.*_ms` attributes. Absent when it never lingered.
+   */
+  lingered?: LingerTimes | null;
 };
 
 /**
@@ -2993,6 +2999,26 @@ export type Limits = {
    */
   rateWait?: Millis | null;
   /**
+   * How long an orchestrator with nothing left to run stays in its
+   * delivery while its run waits on a background step, as the Workflow
+   * SDK's `WORKFLOW_ORCHESTRATOR_LINGER_MS`: 5 seconds by default. `0`
+   * turns every linger off.
+   */
+  orchestratorLinger?: Millis | null;
+  /**
+   * How long it lingers while its run waits on open hooks alone, as
+   * `WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS`: 5 seconds by default, and
+   * never longer than `orchestrator_linger`.
+   */
+  orchestratorHookLinger?: Millis | null;
+  /**
+   * How far ahead its run's next wait may be due for it to linger until
+   * the wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:
+   * `orchestrator_linger` by default, and never more than it. `0` turns
+   * it off.
+   */
+  orchestratorWaitLinger?: Millis | null;
+  /**
    * The longest hop of a wait's timer, as the Workflow SDK's
    * `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets it: 23 hours
    * unset ([`WAIT_CONTINUATION_MAX_DELAY_MS`]). A World's
@@ -3035,6 +3061,25 @@ export type Limits = {
    * `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` sets it: 3 when unset.
    */
   replayTimeoutMaxRetries?: number | null;
+};
+
+/**
+ * The time an orchestrator delivery lingered with nothing left to run, in
+ * milliseconds, by what it lingered for.
+ */
+export type LingerTimes = {
+  /**
+   * For a wait due soon: `workflow.linger.wait_ms`.
+   */
+  wait: number;
+  /**
+   * For a background step: `workflow.linger.step_ms`.
+   */
+  step: number;
+  /**
+   * For open hooks: `workflow.linger.hook_ms`.
+   */
+  hook: number;
 };
 
 /**

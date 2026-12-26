@@ -177,6 +177,7 @@ var protocolTypes = map[string]func() any{
 	"JobStepFailed":                                func() any { return new(JobStepFailed) },
 	"JobWaitCompleted":                             func() any { return new(JobWaitCompleted) },
 	"Limits":                                       func() any { return new(Limits) },
+	"LingerTimes":                                  func() any { return new(LingerTimes) },
 	"LockAcquiredData":                             func() any { return new(LockAcquiredData) },
 	"LockCallClosed":                               func() any { return new(LockCallClosed) },
 	"LockCallRecord":                               func() any { return new(LockCallRecord) },

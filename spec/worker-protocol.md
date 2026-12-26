@@ -49,9 +49,10 @@ loop:
                          -> subscribe to the World's push of the run's
                             events after the slot;       later Events{eventIds},
                                                          Watched{live}
-    Done{outcome, errors, runEnded}
+    Done{outcome, errors, runEnded, lingered}
                          -> log the errors; call the lifecycle hooks of
-                            the runs that ended;
+                            the runs that ended; set the linger times on
+                            the delivery's span;
                             ack, redeliver or fail the message; stop
   turn = feed(Feed{now, answers})   // what is ready, waiting for one answer
                                     // when nothing is
@@ -84,7 +85,8 @@ loop:
 - `Done.errors` are what the host logs as errors, and `Done.runEnded` the
   runs whose `run_completed` or `run_failed` the delivery wrote, a write the
   World took: their workflow, status, and for a failure its stored error and
-  code, which the host's lifecycle hooks report.
+  code, which the host's lifecycle hooks report. `Done.lingered` is how
+  long an orchestrator lingered (see Lingering), for the host's span.
 - The push's `Events` carry only the events' IDs, which hold their slots:
   the core reads the events it does not know from the log.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,
@@ -541,6 +543,36 @@ write's success end the delivery with `Ack`. A refusal by the in-band fence
 ends it with `Retry`, so its redelivery, still past the limit, tries the
 failure again from a fresh read; so does a retryable World error. Any other
 failure is logged in `errors` and ends with `Ack`, leaving the run as it is.
+
+### Lingering
+
+A pass that ends with nothing left to run, and no rate limit slot to wait
+for, lingers in the delivery instead of ending it when the World pushes its
+run's events (`events.subscribe`), as the SDK's `lingerForExternalWork`
+does. How long is the SDK's `orchestratorLingerUntil`: while the run waits
+on a background step (a step not yet done that isn't inline, or was
+retried), `Limits.orchestratorLinger` (5 seconds by default); while it waits
+on open hooks alone, `orchestratorHookLinger` (5 seconds by default, never
+more than `orchestratorLinger`; the child-run completion hook counts only
+while the workflow awaits a child); and, when the run's next wait is due
+within `orchestratorWaitLinger` (by default and at most
+`orchestratorLinger`) of now, plus a second's slack, and by the inline
+cutoff, until a second past that wait when that is later. Never past the
+inline cutoff (`inlineStepDeadlineMargin` before the end of the inline
+window), and `0` for `orchestratorLinger` turns every linger off. A
+linger for a wait arms the timers the delivery owns first; another arms
+them as it ends.
+
+The session watches the run's log while it lingers, as it does while
+inline steps run (`Watch` and the poll), with a `Timer` for the linger's end
+or the run's next wait, whichever is sooner. Another writer's event reads
+the log again and starts a pass; a wait falling due starts a pass; the
+push going down (`Watched{live: false}`) or the time running out ends the
+delivery as it would have ended without lingering. Lingering is not replay
+work. `Done.lingered` reports how long the delivery lingered for a wait, a
+step and hooks, which the host sets on its span as the SDK's
+`workflow.linger.wait_ms`, `workflow.linger.step_ms` and
+`workflow.linger.hook_ms`.
 
 ### Replay budget
 

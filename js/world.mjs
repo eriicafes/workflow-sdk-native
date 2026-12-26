@@ -59,6 +59,13 @@ export function describeWorld(world) {
  *   diverged before the run fails, a nonnegative integer.
  * - `WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES`: how many deliveries may run out of replay budget
  *   before the run fails, a nonnegative integer.
+ * - `WORKFLOW_ORCHESTRATOR_LINGER_MS`: how long an orchestrator with nothing left to run
+ *   stays while its run waits on a background step, a nonnegative number of
+ *   milliseconds; 0 turns every linger off.
+ * - `WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS`: how long it stays while its run waits on
+ *   open hooks alone, a nonnegative number of milliseconds.
+ * - `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`: how far ahead its run's next wait may be
+ *   due for it to stay until it is, a nonnegative number of milliseconds.
  *
  * As the SDK's `envNumber`, a value that isn't a finite number, or an integer
  * where one is wanted, is ignored, and one below the minimum is clamped to
@@ -96,6 +103,12 @@ export function limits(env = process.env) {
   if (divergence !== undefined) out.replayDivergenceMaxRetries = divergence;
   const timeoutRetries = envInteger(env, "WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES", { min: 0, clampMin: true });
   if (timeoutRetries !== undefined) out.replayTimeoutMaxRetries = timeoutRetries;
+  const linger = envMillis(env, "WORKFLOW_ORCHESTRATOR_LINGER_MS");
+  if (linger !== undefined) out.orchestratorLinger = linger;
+  const hookLinger = envMillis(env, "WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS");
+  if (hookLinger !== undefined) out.orchestratorHookLinger = hookLinger;
+  const waitLinger = envMillis(env, "WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS");
+  if (waitLinger !== undefined) out.orchestratorWaitLinger = waitLinger;
   return out;
 }
 

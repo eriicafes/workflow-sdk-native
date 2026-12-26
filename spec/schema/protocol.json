@@ -243,6 +243,17 @@
                 "$ref": "#/$defs/RunEnded"
               },
               "description": "The runs whose end the delivery wrote, for the host's lifecycle\nhooks."
+            },
+            "lingered": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LingerTimes"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How long an orchestrator delivery lingered, by what for, which\nthe host sets on the delivery's span as the Workflow SDK's\n`workflow.linger.*_ms` attributes. Absent when it never lingered."
             }
           },
           "required": [
@@ -6203,6 +6214,39 @@
           ],
           "description": "How far ahead a rate limit call's slot may be for an orchestrator to\nwait for it in the delivery with an [`Action::Timer`] instead of ending and\nleaving it to the call's timer: 5 seconds by default, as the Workflow\nSDK's `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`. `0` turns it off."
         },
+        "orchestratorLinger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long an orchestrator with nothing left to run stays in its\ndelivery while its run waits on a background step, as the Workflow\nSDK's `WORKFLOW_ORCHESTRATOR_LINGER_MS`: 5 seconds by default. `0`\nturns every linger off."
+        },
+        "orchestratorHookLinger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long it lingers while its run waits on open hooks alone, as\n`WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS`: 5 seconds by default, and\nnever longer than `orchestrator_linger`."
+        },
+        "orchestratorWaitLinger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Millis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How far ahead its run's next wait may be due for it to linger until\nthe wait is, as `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`:\n`orchestrator_linger` by default, and never more than it. `0` turns\nit off."
+        },
         "waitContinuationMaxDelay": {
           "anyOf": [
             {
@@ -6267,6 +6311,35 @@
         }
       },
       "description": "Execution limits."
+    },
+    "LingerTimes": {
+      "type": "object",
+      "properties": {
+        "wait": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "For a wait due soon: `workflow.linger.wait_ms`."
+        },
+        "step": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "For a background step: `workflow.linger.step_ms`."
+        },
+        "hook": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "For open hooks: `workflow.linger.hook_ms`."
+        }
+      },
+      "required": [
+        "wait",
+        "step",
+        "hook"
+      ],
+      "description": "The time an orchestrator delivery lingered with nothing left to run, in\nmilliseconds, by what it lingered for."
     },
     "LockAcquiredData": {
       "type": "object",

@@ -198,7 +198,22 @@ class Vector {
     const poll = limits.orchestratorPollInterval ?? POLL_INTERVAL;
     if (this.push) this.turn.actions.push({ type: 'watch', runId: RUN_ID, afterSlot: this.knownSlot });
     const interval = this.push ? Math.max(limits.orchestratorFeedPollInterval ?? FEED_POLL_INTERVAL, poll) : poll;
-    if (poll > 0) this.turn.actions.push({ type: 'timer', id: ++this.id, at: this.now + interval });
+    if (poll > 0) {
+      this.pollAt = this.now + interval;
+      this.turn.actions.push({ type: 'timer', id: ++this.id, at: this.pollAt });
+    }
+  }
+  // The World's push goes up or down at `now`. Down, the feed polls at the
+  // interval without a push, sooner than its next poll.
+  watched(now, live) {
+    this.now = now;
+    this.feed({ type: 'watched', live });
+    const poll = this.start.limits?.orchestratorPollInterval ?? POLL_INTERVAL;
+    if (!live && poll > 0 && this.pollAt > now + poll) {
+      this.pollAt = now + poll;
+      this.turn.actions.push({ type: 'timer', id: ++this.id, at: this.pollAt });
+    }
+    return this;
   }
   waitUntil(until) {
     if (until === undefined || until <= this.now || this.wake?.at === until) return this;
@@ -3641,5 +3656,112 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf())] } });
     v.answer(w, { err: { code: 'internal', message: 'down' } });
     v.done({ type: 'retry', message: 'streams.writeMulti failed: down' }).write(SOURCE);
+  }
+}
+
+// Lingering: a delivery with nothing left to run on a World that pushes its
+// run's events stays for what the run waits on, as the SDK's
+// lingerForExternalWork.
+{
+  const { orchestratorLingerUntil } = await import(`${SDK}/@workflow/core/dist/runtime/spec9/live-feed.js`);
+  const LINGER_SOURCE = `${SPEC9} > lingerForExternalWork; runtime/spec9/live-feed.js > orchestratorLingerUntil`;
+  // The inline cutoff of a delivery with the SDK's window and margin.
+  const CAP = NOW + 120_000 - 60_000;
+  const lingerUntil = (work, nextWaitAtMs, nowMs = NOW) => orchestratorLingerUntil({ work, nextWaitAtMs, nowMs, capMs: CAP }, {});
+  const pushedStart = () => deliveryStart({ methods: PUSHED });
+
+  // A background step's outcome another writer records ends the linger, and
+  // the delivery replays it.
+  {
+    const [s] = idsOf('step');
+    const v = new Vector('orchestrator-linger-step', "a delivery whose run waits on a background step lingers, and replays the step's outcome another writer records", pushedStart());
+    eventSeq = 90;
+    const log = [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)];
+    read(v, {}, log, 3);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s));
+    v.replayed({ type: 'suspended' });
+    const { untilMs } = lingerUntil('step', undefined);
+    v.wait(untilMs);
+    const completed = stepCompleted(s, '[9]', NOW + 300);
+    v.pushed(NOW + 300, [completed]);
+    read(v, {}, [...log, completed], 4, false);
+    // The workflow the SDK holds takes the outcome.
+    v.replay(resumed({ type: 'stepCompleted', at: NOW + 300, correlationId: s, output: val('[9]') }));
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, NOW + 300);
+    const [c] = v.calls(call.create(end, 4, 4));
+    v.answer(c, eventResult(event('run_completed', end.data, NOW + 300)));
+    v.done({ type: 'ack' }, { lingered: { wait: 0, step: 300, hook: 0 } }).write(LINGER_SOURCE);
+  }
+
+  // A linger that finds nothing ends the delivery when its time is up.
+  {
+    const [s] = idsOf('step');
+    const v = new Vector('orchestrator-linger-runs-out', 'a linger that finds no new work ends the delivery when its window is over', pushedStart());
+    eventSeq = 92;
+    read(v, {}, [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)], 3);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s));
+    v.replayed({ type: 'suspended' });
+    const { untilMs } = lingerUntil('step', undefined);
+    v.wait(untilMs);
+    v.woke(untilMs);
+    v.done({ type: 'ack' }, { lingered: { wait: 0, step: untilMs - NOW, hook: 0 } }).write(LINGER_SOURCE);
+  }
+
+  // The push going down ends the linger.
+  {
+    const [s] = idsOf('step');
+    const v = new Vector('orchestrator-linger-feed-down', "a linger ends when the World's push of the run's events goes down", pushedStart());
+    eventSeq = 94;
+    read(v, {}, [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)], 3);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s));
+    v.replayed({ type: 'suspended' });
+    v.wait(lingerUntil('step', undefined).untilMs);
+    v.watched(NOW + 100, false);
+    v.done({ type: 'ack' }, { lingered: { wait: 0, step: 100, hook: 0 } }).write(`${LINGER_SOURCE} (live event feed went down)`);
+  }
+
+  // A wait due within the window is armed, then completed in the delivery.
+  {
+    const [w] = idsOf('wait');
+    const resumeAt = NOW + 3_000;
+    const v = new Vector('orchestrator-linger-wait', 'a delivery whose next wait is due within the wait window arms its timer, lingers until it is due and completes it', pushedStart());
+    eventSeq = 96;
+    const log = [runCreated(), runStarted(), waitCreated(w, resumeAt, MSG)];
+    read(v, {}, log, 3);
+    v.replay(activation());
+    v.command(sleep(resumeAt), waitScheduled(w));
+    v.replayed({ type: 'suspended' });
+    const linger = lingerUntil(undefined, resumeAt);
+    if (!linger.forWait) throw new Error('the linger is for the wait');
+    queued(v, v.calls(timer(w, resumeAt)));
+    // The delivery wakes when the wait falls due, within the linger.
+    v.wait(Math.min(resumeAt, linger.untilMs));
+    v.woke(resumeAt);
+    const done = newEvent('wait_completed', { resumeAt }, w, resumeAt);
+    const [c] = v.calls(call.create(done, 3, 3));
+    v.answer(c, eventResult(waitCompleted(w, resumeAt, resumeAt)));
+    // The workflow the SDK holds takes the completion.
+    v.replay(resumed({ type: 'waitCompleted', at: resumeAt, correlationId: w }));
+    v.replayed({ type: 'completed', output: val('[1]') });
+    const end = newEvent('run_completed', { output: b64('devl[1]') }, undefined, resumeAt);
+    const [e] = v.calls(call.create(end, 4, 4));
+    v.answer(e, eventResult(event('run_completed', end.data, resumeAt)));
+    v.done({ type: 'ack' }, { lingered: { wait: 3_000, step: 0, hook: 0 } }).write(`${LINGER_SOURCE} (forWait)`);
+  }
+
+  // No linger without the World's push.
+  {
+    const [s] = idsOf('step');
+    const v = new Vector('orchestrator-linger-no-push', "a delivery on a World that doesn't push its run's events doesn't linger", deliveryStart());
+    eventSeq = 98;
+    read(v, {}, [runCreated(), runStarted(), stepCreated(s, T0 + 60, STEP, false)], 3);
+    v.replay(activation());
+    v.command(schedule(), scheduled(s));
+    v.replayed({ type: 'suspended' });
+    v.done({ type: 'ack' }).write(`${LINGER_SOURCE} (no events.subscribe)`);
   }
 }

@@ -100,6 +100,11 @@ fn codec_from(var: impl Fn(&str) -> Option<String>) -> Codec {
 /// - `WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS`: how far ahead a rate limit slot
 ///   may be for an orchestrator to wait for it, a nonnegative number of
 ///   milliseconds; 0 turns the wait off.
+/// - `WORKFLOW_ORCHESTRATOR_LINGER_MS`, `WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS`
+///   and `WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS`: how long an orchestrator
+///   with nothing left to run stays while its run waits on a background
+///   step, on open hooks, and for a wait due soon, nonnegative numbers of
+///   milliseconds; 0 turns a linger off.
 ///
 /// The wait thresholds are read as the SDK's `envNumber` reads them: a value that
 /// isn't a finite number, or an integer where one is wanted, is ignored, and
@@ -186,6 +191,15 @@ pub(crate) fn with_vars(limits: &Limits, var: impl Fn(&str) -> Option<String>) -
     limits.rate_wait = limits
         .rate_wait
         .or_else(|| var("WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS").and_then(|raw| millis(&raw)));
+    limits.orchestrator_linger = limits
+        .orchestrator_linger
+        .or_else(|| var("WORKFLOW_ORCHESTRATOR_LINGER_MS").and_then(|raw| millis(&raw)));
+    limits.orchestrator_hook_linger = limits
+        .orchestrator_hook_linger
+        .or_else(|| var("WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS").and_then(|raw| millis(&raw)));
+    limits.orchestrator_wait_linger = limits
+        .orchestrator_wait_linger
+        .or_else(|| var("WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS").and_then(|raw| millis(&raw)));
     limits
 }
 

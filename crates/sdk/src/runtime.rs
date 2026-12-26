@@ -440,9 +440,13 @@ impl Runtime {
                         outcome,
                         errors,
                         run_ended,
+                        lingered,
                     } => {
                         for error in errors {
                             tracing::error!(run_id = %run_id, "{error}");
+                        }
+                        if let Some(lingered) = lingered {
+                            watch.trace.lingered(&lingered);
                         }
                         lock(&watch.ends).extend(run_ended);
                         return outcome;

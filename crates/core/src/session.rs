@@ -347,13 +347,14 @@ impl Session {
             Some((_, false)) => return,
             None => {}
         }
-        let (mut errors, run_ended) = self.delivery.take_report();
+        let (mut errors, run_ended, lingered) = self.delivery.take_report();
         errors.append(&mut aside_errors);
         self.ended = true;
         actions.push(Action::Done {
             outcome,
             errors,
             run_ended,
+            lingered,
         });
     }
 
@@ -487,9 +488,10 @@ impl Session {
     /// Ends the machine's wait when it is over. Returns true when it ended
     /// one, which moved the delivery on.
     fn wait(&mut self, actions: &mut Vec<Action>) -> bool {
-        let (until, steps) = match self.delivery.action() {
-            delivery::Action::AwaitSteps { until, .. } => (*until, true),
-            delivery::Action::Wait(until) => (Some(*until), false),
+        let (until, steps, linger) = match self.delivery.action() {
+            delivery::Action::AwaitSteps { until, .. } => (*until, true, false),
+            delivery::Action::Wait(until) => (Some(*until), false, false),
+            delivery::Action::Linger(until) => (Some(*until), false, true),
             _ => return false,
         };
         if steps && !self.returned.is_empty() {
@@ -508,6 +510,11 @@ impl Session {
                 // The wait's timer stays armed for the next wait until the
                 // same time.
                 self.delivery.woke(self.now, true);
+                return true;
+            }
+            // A linger lasts only while the World's push is up.
+            if linger && !watch.live() {
+                self.delivery.feed_down(self.now);
                 return true;
             }
         }

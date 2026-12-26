@@ -195,6 +195,11 @@ impl LogWatch {
         actions
     }
 
+    /// Reports whether the feed has started and the World's push is up.
+    pub(crate) fn live(&self) -> bool {
+        self.feed.as_ref().is_some_and(|feed| feed.live)
+    }
+
     /// Reports whether `id` is one of the feed's timers or calls.
     pub(crate) fn owns(&self, id: ActionId) -> bool {
         self.feed.as_ref().is_some_and(|feed| {

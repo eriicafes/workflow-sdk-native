@@ -21,6 +21,7 @@ mod first;
 mod hooks;
 mod inline;
 mod latency;
+mod linger;
 pub(crate) mod locks;
 mod replay;
 mod timers;
@@ -187,6 +188,8 @@ pub(crate) struct OrchestratorDelivery {
     /// The most deliveries of the message, when this delivery is past them:
     /// it only fails the run.
     past_max_deliveries: Option<u32>,
+    /// How long the delivery lingered, by what for.
+    linger_times: Option<crate::protocol::worker::LingerTimes>,
     /// The steps whose messages the delivery queued.
     queued: HashSet<String>,
     /// The waits whose timers the delivery queued.
@@ -369,6 +372,10 @@ enum State {
     ArmBeforeWait { until: Timestamp },
     /// Waiting in the delivery for a rate limit slot.
     Waiting { until: Timestamp },
+    /// Waiting for the timers queued before the delivery lingers.
+    ArmBeforeLinger(linger::Linger),
+    /// Lingering with nothing left to run.
+    Lingering(linger::Linger),
     /// Waiting before claiming again the slot of `wait`, which the World
     /// found too early; `rest` follow it.
     RateRetry {
@@ -547,6 +554,7 @@ impl OrchestratorDelivery {
             divergences: Vec::new(),
             divergence_report: None,
             past_max_deliveries: None,
+            linger_times: None,
             queued: HashSet::new(),
             armed: HashSet::new(),
             completed_chains: HashSet::new(),
@@ -833,9 +841,13 @@ impl OrchestratorDelivery {
                 Ok(()) => self.wait_until(now, until),
                 Err(action) => action,
             },
-            State::Waiting { .. } | State::RateRetry { .. } => {
+            State::Waiting { .. } | State::RateRetry { .. } | State::Lingering(_) => {
                 unreachable!("a waiting orchestrator waits for the host")
             }
+            State::ArmBeforeLinger(linger) => match self.queued(now, results) {
+                Ok(()) => self.keep_lingering(now, linger),
+                Err(action) => action,
+            },
             State::ArmChains { due } => match self.queued(now, results) {
                 Ok(()) => self.complete_waits(now, due),
                 Err(action) => action,

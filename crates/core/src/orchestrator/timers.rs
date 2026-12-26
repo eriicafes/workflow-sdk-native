@@ -236,17 +236,29 @@ impl OrchestratorDelivery {
         if self.wrote_attributes || self.unseen_events || due {
             return self.begin_pass(now);
         }
-        let timers = self.arm_timers(now);
         // A rate limit slot due in a moment is waited for here rather than a
         // whole-second queue delay later. Its timer goes out first, so the
         // run is woken all the same if the delivery stops while it waits.
         if let Some(until) = self.rate_wait_until(now) {
+            let timers = self.arm_timers(now);
             if timers.is_empty() {
                 return self.wait_until(now, until);
             }
             self.state = State::ArmBeforeWait { until };
             return Action::Effects(timers);
         }
+        // The delivery stays for what the run waits on instead of leaving
+        // it to a queued wake.
+        if let Some(action) = self.linger(now) {
+            return action;
+        }
+        self.end_pass(now)
+    }
+
+    /// Ends the delivery after a pass with nothing left to do: arms the
+    /// timers it owns and acknowledges.
+    pub(super) fn end_pass(&mut self, now: Timestamp) -> Action {
+        let timers = self.arm_timers(now);
         if timers.is_empty() {
             return Action::Done(crate::protocol::worker::DeliveryOutcome::Ack);
         }
@@ -325,6 +337,7 @@ impl OrchestratorDelivery {
                 Action::Effects(vec![call])
             }
             State::AwaitingInline { until } => self.woke_inline(now, until, log_grew),
+            State::Lingering(linger) => self.lingered(now, linger, log_grew),
             _ => unreachable!("only a waiting orchestrator is woken"),
         }
     }
@@ -673,7 +686,7 @@ impl OrchestratorDelivery {
     /// Returns the waits that are due by `now`, or that the message asks to
     /// complete early, in the order they were created. A waiting lock call
     /// is due as [`OrchestratorDelivery::lock_due`] says.
-    fn due_waits(&self, now: Timestamp) -> Vec<OpenWait> {
+    pub(super) fn due_waits(&self, now: Timestamp) -> Vec<OpenWait> {
         self.open_waits()
             .into_iter()
             .filter(|wait| match wait.kind {
