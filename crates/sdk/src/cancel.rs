@@ -734,6 +734,18 @@ pub(crate) fn aborted(replay: &Replay, hook: &HookId, reason: Option<&EncodedVal
     }
 }
 
+/// Reports whether a recorded abort or timeout the replay reached can still
+/// abort a signal: one that has not aborted, or a timeout whose wait has
+/// not fired.
+pub(crate) fn pending(aborts: &Aborts) -> bool {
+    !aborts.timers.is_empty()
+        || aborts
+            .hooks
+            .values()
+            .filter_map(Weak::upgrade)
+            .any(|inner| !inner.lock().aborted)
+}
+
 /// Aborts the timeout a fired wait belongs to.
 pub(crate) fn wait_fired(replay: &Replay, wait: &WaitId) {
     let signal = replay.aborts.borrow_mut().timers.remove(wait);

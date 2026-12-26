@@ -17,6 +17,9 @@
 //! awaits only the SDK's operations, which the replay settles, so a Tokio
 //! timer, socket or task it uses panics at once, and the run fails with an
 //! error that says so rather than waiting on something no replay records.
+//! A wake from outside the replay fails the run at the next poll, and
+//! workflow code that waits while it waits on no workflow operation fails
+//! it at once, since its wake would come after the delivery ends.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -160,6 +163,16 @@ fn replay(
     // no answer: the delivery ends as the thread's did.
     let workflow = live.as_mut()?;
     let mut result = workflow.run(jobs);
+    // Workflow code that waits on no workflow operation awaits a future
+    // that only something outside the replay can wake, which would wake it
+    // after the delivery ends, where no replay takes the wake.
+    if matches!(result, ReplayResult::Suspended) && !workflow.replay.waits_on_operations() {
+        result = ReplayResult::Failed {
+            error: encoded(foreign_wake_error().to_devalue()),
+            error_code: String::new(),
+            report: None,
+        };
+    }
     let entry = workflow.entry;
     if let Some(error) =
         crate::replay_check::check(&workflow.replay, entry, world, delivery, &result)
@@ -564,6 +577,18 @@ impl Replay {
             self.register(Key::Hook(hook.clone()), cx);
         }
         result
+    }
+
+    /// Reports whether workflow code waits on a workflow operation: a
+    /// step, sleep, hook, attribute write, rate limit or lock call, or run
+    /// it awaits, or a recorded abort signal or timeout. A future of one
+    /// that workflow code dropped still counts.
+    fn waits_on_operations(&self) -> bool {
+        self.wakers
+            .borrow()
+            .values()
+            .any(|waiting| !waiting.is_empty())
+            || crate::cancel::pending(&self.aborts.borrow())
     }
 
     /// Registers the waker of a future that waits on `key`, beside the

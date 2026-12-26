@@ -316,7 +316,8 @@ attributes at the crate's lint level, where the lint is allowed.
 runtime, so a Tokio timer, socket or task it reaches, in a helper too,
 panics at once and fails the run with an error naming Tokio; a future woken
 from outside the replay, such as a channel another thread sends on, fails
-the run as a future that is not a workflow operation; the SDK's step-only
+the run as a future that is not a workflow operation, as does workflow code
+that waits while no workflow operation is outstanding; the SDK's step-only
 calls fail with an error saying so; and the core stops a replay whose
 commands differ from the run's log. In tests, `TestWorld` replays each
 completed run once more and fails it when the replay differs.

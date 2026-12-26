@@ -382,18 +382,40 @@ async fn slow_add(a: u32, b: u32) -> u32 {
     a + b
 }
 
+/// When [`woken_elsewhere`] wakes its future.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum Wake {
+    /// At once, while workflow code polls it.
+    AtOnce,
+    /// After a short delay, while a step runs beside it.
+    BesideStep,
+    /// After the delivery ended: nothing else is outstanding.
+    AfterDelivery,
+}
+
 #[workflow]
-async fn woken_elsewhere(later: bool) -> u32 {
-    if later {
-        let delay = Some(Duration::from_millis(10));
-        let (total, ()) = workflow::join!(
-            slow_add(1, 2),
+async fn woken_elsewhere(wake: Wake) -> u32 {
+    match wake {
+        Wake::AtOnce => {}
+        Wake::BesideStep => {
+            let delay = Some(Duration::from_millis(10));
+            let (total, ()) = workflow::join!(
+                slow_add(1, 2),
+                WokenElsewhere {
+                    delay,
+                    polled: false
+                }
+            );
+            return total;
+        }
+        Wake::AfterDelivery => {
             WokenElsewhere {
-                delay,
-                polled: false
+                delay: Some(Duration::from_millis(500)),
+                polled: false,
             }
-        );
-        return total;
+            .await;
+            return 2;
+        }
     }
     WokenElsewhere {
         delay: None,
@@ -769,17 +791,15 @@ async fn tokio_in_workflow_code_fails_the_run() {
 #[tokio::test(flavor = "multi_thread")]
 async fn futures_woken_outside_the_replay_fail_the_run() {
     let (_world, client) = worker();
-    for later in [false, true] {
-        let error = client
-            .start(woken_elsewhere, later)
+    for wake in [Wake::AtOnce, Wake::BesideStep, Wake::AfterDelivery] {
+        let run = client.start(woken_elsewhere, wake).await.unwrap();
+        let error = tokio::time::timeout(Duration::from_secs(10), run.return_value())
             .await
-            .unwrap()
-            .return_value()
-            .await
+            .unwrap_or_else(|_| panic!("{wake:?}: the run never ended"))
             .unwrap_err();
         assert!(
             error.message().contains("not a workflow operation"),
-            "{later}: {error:?}"
+            "{wake:?}: {error:?}"
         );
     }
 }

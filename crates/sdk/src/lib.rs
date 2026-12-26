@@ -159,7 +159,9 @@
 //!   at once and fails the run with an error that names Tokio.
 //! - A future that something outside the replay wakes, such as a channel
 //!   another thread sends on, fails the run with an error that says the
-//!   workflow awaited a future that is not a workflow operation.
+//!   workflow awaited a future that is not a workflow operation. So does
+//!   workflow code that waits while no workflow operation is outstanding,
+//!   since nothing would resume it once the delivery ends.
 //! - The SDK's calls that belong in steps, such as [`resume_hook`] and the
 //!   stream readers and writers, fail in workflow code with an error that
 //!   says to call them in a step.
