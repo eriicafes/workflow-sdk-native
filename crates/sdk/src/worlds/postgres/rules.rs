@@ -97,8 +97,8 @@ impl Fail {
     pub(super) fn into_world(self) -> WorldError {
         match self {
             Fail::Refuse(error) => error,
-            Fail::Db(error) => errors::internal(format!("world-postgres: {error}")),
-            Fail::Store(error) => errors::internal(format!("world-postgres: {error}")),
+            Fail::Db(error) => errors::internal(error.to_string()),
+            Fail::Store(error) => errors::internal(error.to_string()),
         }
     }
 }
@@ -205,7 +205,7 @@ impl Db {
                 WorldResult::LockTick(result) => result,
                 _ => {
                     return Err(errors::internal(
-                        "world-postgres: the World rules answered a lock tick without its result"
+                        "internal error: the World rules answered a lock tick without its result"
                             .into(),
                     ));
                 }

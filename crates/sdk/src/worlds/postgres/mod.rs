@@ -160,11 +160,11 @@ impl Storage {
                 .max_connections(config.max_pool_size)
                 .connect(&config.connection_string)
                 .await
-                .map_err(|error| Error::new(format!("world-postgres: connecting: {error}")))?,
+                .map_err(|error| Error::new(format!("connect to Postgres: {error}")))?,
         };
         schema::migrate(&pool, &config.schema)
             .await
-            .map_err(|error| Error::new(format!("world-postgres: migrating: {error}")))?;
+            .map_err(|error| Error::new(format!("migrate the Postgres World's tables: {error}")))?;
         let retention = Retention {
             data_ms: config.data_retention.map(|d| d.as_millis() as u64),
             metadata_ms: config.metadata_retention.map(|d| d.as_millis() as u64),
@@ -235,7 +235,7 @@ impl Storage {
                     key.map(|key| Payload::from(key.to_vec())),
                 )),
                 Err(error) => Err(errors::internal(format!(
-                    "world-postgres: resolving the encryption key of run {run_id}: {error}"
+                    "resolve the encryption key of run \"{run_id}\": {error}"
                 ))),
             },
             WorldCall::StreamsWriteMulti(StreamsWriteMultiInput {
@@ -283,7 +283,7 @@ impl Storage {
                     opts: QueueOptions::default(),
                 };
                 if let Err(error) = jobs.queue(input, None).await {
-                    tracing::warn!(run_id = %handoff.run_id, "world-postgres: waking a run a lock was handed to: {}", error.message);
+                    tracing::warn!(run_id = %handoff.run_id, error = %error.message, "[world-postgres] failed to wake a run handed a lock slot");
                 }
             }
         }
@@ -348,7 +348,7 @@ impl Storage {
             .await
             .map_err(|error| {
                 Error::new(format!(
-                    "world-postgres: listing runs to recover: {}",
+                    "list the runs to recover: {}",
                     error.into_world().message
                 ))
             })?
@@ -454,11 +454,10 @@ impl PostgresWorld {
         let storage = Storage::connect(&config).await?;
         let pool = storage.db.pool.clone();
         let utils = WorkerUtils::new(pool.clone(), config.graphile_schema.as_str());
-        utils.migrate().await.map_err(|error| {
-            Error::new(format!(
-                "world-postgres: migrating Graphile Worker: {error}"
-            ))
-        })?;
+        utils
+            .migrate()
+            .await
+            .map_err(|error| Error::new(format!("migrate Graphile Worker's tables: {error}")))?;
         let config = Arc::new(Config {
             // The World's own pool, which it closes, isn't the caller's.
             pool: config.pool.clone(),
@@ -523,7 +522,7 @@ impl PostgresWorld {
             return Ok(());
         }
         let Some(target) = lock(&self.inner.target).clone() else {
-            return Err(Error::new("world-postgres: the World has no executor"));
+            return Err(Error::new("the Postgres World has no executor"));
         };
         let pool = self.inner.storage.db.pool.clone();
         let retained = config.data_retention.is_some() || config.metadata_retention.is_some();
@@ -560,7 +559,7 @@ impl PostgresWorld {
             }),
         )
         .await
-        .map_err(|error| Error::new(format!("world-postgres: starting the worker: {error}")))?;
+        .map_err(|error| Error::new(format!("start the Graphile worker: {error}")))?;
         // Graphile Worker's cron adds the sweep's jobs, which the runner
         // takes: this worker defines no task of its own.
         let cron = if retained {
@@ -571,18 +570,14 @@ impl PostgresWorld {
                 .poll_interval(Duration::from_secs(3600))
                 .listen_os_shutdown_signals(false)
                 .with_cron(&queue::retention_sweep_crontab(&sweep_task))
-                .map_err(|error| {
-                    Error::new(format!("world-postgres: the sweep's crontab: {error}"))
-                })?;
+                .map_err(|error| Error::new(format!("invalid retention sweep crontab: {error}")))?;
             let cron = Arc::new(options.init().await.map_err(|error| {
-                Error::new(format!(
-                    "world-postgres: starting the sweep's cron: {error}"
-                ))
+                Error::new(format!("start the retention sweep's cron: {error}"))
             })?);
             let running = cron.clone();
             let handle = tokio::spawn(async move {
                 if let Err(error) = running.run().await {
-                    tracing::error!("world-postgres: the sweep's cron stopped: {error}");
+                    tracing::error!(%error, "[world-postgres] retention sweep cron stopped");
                 }
             });
             Some((cron, handle))
@@ -599,7 +594,7 @@ impl PostgresWorld {
                         "[world-postgres] Recovered {leases} orphaned run lease(s), re-adding {jobs} job(s)"
                     ),
                     Err(error) => {
-                        tracing::debug!("world-postgres: recovering orphaned run leases: {error}")
+                        tracing::debug!(%error, "[world-postgres] failed to recover orphaned run leases")
                     }
                 }
             }

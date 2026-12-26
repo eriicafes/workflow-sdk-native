@@ -330,7 +330,7 @@ fn read_failed(error: WorldError) -> Failure {
             sentinel: "usage_unavailable".into(),
             ..world_error(
                 WorldErrorCode::Unimplemented,
-                format!("workflow: run usage is not available: {}", error.message),
+                format!("run usage is not available: {}", error.message),
             )
         });
     }
@@ -344,7 +344,7 @@ fn read_failed(error: WorldError) -> Failure {
             sentinel: "usage_read_failed".into(),
             ..world_error(
                 WorldErrorCode::Internal,
-                format!("workflow: run usage could not be read: {}", error.message),
+                format!("run usage could not be read: {}", error.message),
             )
         }),
         details: None,

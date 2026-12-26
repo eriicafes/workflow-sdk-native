@@ -422,7 +422,7 @@ impl From<WorldError> for Failure {
 pub(crate) fn invalid(message: impl Into<String>) -> Failure {
     world_error(
         WorldErrorCode::InvalidArgument,
-        format!("workflow: invalid RPC request: {}", message.into()),
+        format!("invalid RPC request: {}", message.into()),
     )
     .into()
 }

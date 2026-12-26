@@ -725,7 +725,9 @@ impl Delivery {
         {
             tracing::warn!(
                 run_id,
-                "world-postgres: releasing run {run_id}'s delivery lease (job {job_id}): {error}"
+                job_id,
+                %error,
+                "[world-postgres] failed to release a run's delivery lease"
             );
             return Err(format!("releasing run {run_id}'s delivery lease: {error}"));
         }
@@ -872,7 +874,7 @@ impl Delivery {
                     .await?;
                 Ok(Settled::Rescheduled)
             }
-            Err(error) => Err(format!("[postgres world] Queue execution failed: {error}")),
+            Err(error) => Err(format!("[world-postgres] Queue execution failed: {error}")),
         }
     }
 

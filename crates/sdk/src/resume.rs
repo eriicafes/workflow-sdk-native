@@ -150,7 +150,7 @@ async fn resume_traced(
                     tokio::time::sleep(Duration::from_millis(50)).await;
                     continue;
                 }
-                Err(error) if is_gone(&error) => return Err(hook_not_found(token)),
+                Err(error) if is_gone(&error) => return Err(hook_not_found()),
                 Err(error) => return Err(error),
             },
         };
@@ -187,7 +187,7 @@ async fn resume_traced(
                     ),
                 ));
             }
-            return Err(gone_as_not_found(error, token));
+            return Err(gone_as_not_found(error));
         }
         if claimed {
             // The World finished the transfer before it answered, so the
@@ -211,7 +211,7 @@ async fn resume_traced(
                 continue;
             }
         }
-        return Err(gone_as_not_found(error, token));
+        return Err(gone_as_not_found(error));
     }
 }
 
@@ -334,7 +334,7 @@ pub(crate) async fn target(client: &Client, token: &str) -> Result<Hook, WorldEr
     match lookup(client, token).await {
         Ok(hook) => Ok(hook),
         Err(error) => {
-            let failed = async move { Err(gone_as_not_found(error, token)) };
+            let failed = async move { Err(gone_as_not_found(error)) };
             crate::telemetry::hook_resume(token, failed).await
         }
     }
@@ -370,20 +370,17 @@ fn is_refusal(error: &WorldError) -> bool {
 
 /// Answers a refusal of a hook that is gone as `HookNotFoundError`, and any
 /// other as it is.
-fn gone_as_not_found(error: WorldError, token: &str) -> WorldError {
+fn gone_as_not_found(error: WorldError) -> WorldError {
     if is_gone(&error) {
-        hook_not_found(token)
+        hook_not_found()
     } else {
         error
     }
 }
 
 /// The error of a resume whose hook is gone.
-fn hook_not_found(token: &str) -> WorldError {
-    let mut error = world_error(
-        WorldErrorCode::NotFound,
-        format!("Hook not found for token \"{token}\""),
-    );
+fn hook_not_found() -> WorldError {
+    let mut error = world_error(WorldErrorCode::NotFound, "Hook not found");
     error.sentinel = "hook_not_found".to_owned();
     error.name = Some("HookNotFoundError".to_owned());
     error

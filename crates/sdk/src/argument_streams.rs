@@ -114,7 +114,7 @@ impl Pipe {
             Outcome::Piped => Ok(()),
             Outcome::Failed(error) => Err(error),
             Outcome::NotPiped => Err(Error::new(
-                "workflow: the stream was not piped: the start it was passed to failed or was refused",
+                "the stream was not piped because its start failed",
             )),
         }
     }

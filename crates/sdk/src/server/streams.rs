@@ -51,7 +51,7 @@ pub(crate) async fn socket(
     let Some(writer_id) = query(&uri, "writerId").filter(|writer| !writer.is_empty()) else {
         return Response::builder()
             .status(StatusCode::BAD_REQUEST)
-            .body(Body::from("workflow: writerId is required"))
+            .body(Body::from("writerId is required"))
             .expect("a valid response");
     };
     let world = server.world.clone();

@@ -38,7 +38,7 @@ pub(crate) fn read(
                     .status(StatusCode::BAD_REQUEST)
                     .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
                     .body(StreamReadBody::once(Bytes::from_static(
-                        b"workflow: startIndex must be an integer",
+                        b"startIndex must be an integer",
                     )))
                     .expect("a valid response");
             }

@@ -135,7 +135,7 @@ fn start_child<W: Workflow>(
     };
     if options.hook.is_some() && client.world.capabilities().atomic_start_hook.is_none() {
         return Box::pin(std::future::ready(Err(Error::new(
-            "workflow: StartOptions::hook: the World does not create start hooks",
+            "the World does not create start hooks",
         ))));
     }
     let started = crate::children::start(W::NAME, text, streams.into_children(), options);
@@ -354,14 +354,12 @@ impl StartHookOptions {
     /// Checks the hook and returns it with its metadata encoded.
     pub(crate) fn settle(self) -> Result<SettledHook, Error> {
         if self.token.is_empty() {
-            return Err(Error::new(
-                "workflow: invalid start options: the hook needs a token",
-            ));
+            return Err(Error::new("invalid start options: the hook needs a token"));
         }
         let metadata = self
             .metadata
             .transpose()
-            .map_err(|error| Error::new(format!("workflow: encode hook metadata: {error}")))?;
+            .map_err(|error| Error::named("SerializationError", error))?;
         Ok(SettledHook {
             token: self.token,
             min_retention: self.min_retention,
@@ -530,15 +528,13 @@ impl Client {
     ) -> Result<RunId, Error> {
         let hook = options.hook.map(StartHookOptions::settle).transpose()?;
         if hook.is_some() && self.world.capabilities().atomic_start_hook.is_none() {
-            return Err(Error::new(
-                "workflow: StartOptions::hook: the World does not create start hooks",
-            ));
+            return Err(Error::new("the World does not create start hooks"));
         }
         if let Some(id) = &options.replayed_from_run_id
             && !is_run_id(id)
         {
             return Err(Error::new(format!(
-                "workflow: invalid start options: replayed_from_run_id {:.64?} is not wrun_ and a ULID",
+                "invalid start options: replayed_from_run_id {:.64?} is not a run ID",
                 id
             )));
         }
@@ -546,7 +542,7 @@ impl Client {
             && !(1..=SPEC_VERSION).contains(&version)
         {
             return Err(Error::new(format!(
-                "workflow: invalid start options: spec_version {version} is outside 1 to {SPEC_VERSION}"
+                "invalid start options: spec_version {version} is outside 1 to {SPEC_VERSION}"
             )));
         }
         let spec_version = options
@@ -554,7 +550,7 @@ impl Client {
             .unwrap_or_else(|| self.world.spec_version());
         if hook.is_some() && spec_version < SPEC_VERSION_START_HOOKS {
             return Err(invalid_start_options(format!(
-                "hook needs spec version {SPEC_VERSION_START_HOOKS} or later, but the run would be stamped {spec_version}"
+                "a start hook needs spec version {SPEC_VERSION_START_HOOKS} or later"
             )));
         }
         let mut attributes = options.attributes;
@@ -567,7 +563,7 @@ impl Client {
         }
         if !attributes.is_empty() && spec_version < SPEC_VERSION_ATTRIBUTES {
             return Err(invalid_start_options(format!(
-                "attributes and retention need spec version {SPEC_VERSION_ATTRIBUTES} or later, but the run would be stamped {spec_version}"
+                "attributes and retention need spec version {SPEC_VERSION_ATTRIBUTES} or later"
             )));
         }
         // The retention and the lineage are reserved attributes the SDK
@@ -842,7 +838,7 @@ impl Client {
             return Err(world_error(
                 WorldErrorCode::Internal,
                 format!(
-                    "workflow run {:?} was created, but the World did not confirm reserving its start hook token, so the start was not idempotent; the run is queued and may execute",
+                    "Workflow run \"{}\" was created, but the World did not confirm reserving its start Hook token, so the start was not idempotent. The run is queued and may execute.",
                     run_id.0
                 ),
             ));
@@ -894,7 +890,7 @@ fn trace_carrier() -> BTreeMap<String, String> {
 }
 
 fn invalid_start_options(message: String) -> Error {
-    Error::new(format!("workflow: invalid start options: {message}"))
+    Error::new(format!("invalid start options: {message}"))
 }
 
 /// The `WorkflowStartError` of a start with a hook that could not confirm
@@ -908,7 +904,7 @@ fn start_error(run_id: &RunId, stage: &str, cause: WorldError) -> WorldError {
     let mut error = world_error(
         cause.code,
         format!(
-            "workflow: could not confirm whether run {} was {outcome}: {}. Retrying with the same hook token is safe while the token is held",
+            "Could not confirm whether workflow run \"{}\" was {outcome}: {}. Retrying with the same hook token is safe while the token is held: it never admits a second run while the first one holds it.",
             run_id.0, cause.message
         ),
     );

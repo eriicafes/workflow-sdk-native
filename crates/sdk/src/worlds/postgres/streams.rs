@@ -100,7 +100,7 @@ impl Notifications {
                         let _ = sender.send(Note::Lost);
                     }
                     if let Err(error) = result {
-                        tracing::debug!("world-postgres: LISTEN: {error}; reconnecting");
+                        tracing::debug!(%error, "[world-postgres] LISTEN failed, reconnecting");
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
                 }
@@ -225,7 +225,7 @@ async fn append_in(
         if purged || swept {
             tracing::debug!(
                 run_id,
-                "world-postgres: dropped stream chunks written after the run's data was deleted"
+                "[world-postgres] dropped stream chunks written after the run's data was deleted"
             );
         }
         return Ok(None);

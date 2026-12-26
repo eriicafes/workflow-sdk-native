@@ -158,8 +158,8 @@ pub(super) async fn sweep(
                 if let Err(error) = db.answer(now, call).await {
                     tracing::warn!(
                         run_id,
-                        "world-postgres: deleting a run's data: {}",
-                        error.message
+                        error = %error.message,
+                        "[world-postgres] failed to delete a run's data"
                     );
                 }
             }
@@ -193,7 +193,7 @@ pub(super) async fn sweep(
         match db.call(now, call).await {
             (Ok(_), released) => handoffs.extend(released),
             (Err(error), _) => {
-                tracing::warn!(run_id, "world-postgres: expiring a run: {}", error.message)
+                tracing::warn!(run_id, error = %error.message, "[world-postgres] failed to expire a run")
             }
         }
     }

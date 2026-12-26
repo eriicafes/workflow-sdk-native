@@ -85,7 +85,8 @@ impl Runner {
             && let Err(error) = options.locks.register(&worker_ids).await
         {
             tracing::warn!(
-                "world-postgres: registering the workers as renewing their locks: {error}"
+                %error,
+                "[world-postgres] failed to register the workers as renewing their locks"
             );
         }
         let (stop, stopped) = watch::channel(false);
@@ -191,7 +192,7 @@ async fn run(
                     }
                 }
                 Err(error) => {
-                    tracing::warn!("world-postgres: taking a job: {error}");
+                    tracing::warn!(%error, "[world-postgres] failed to take a job");
                     if !idle(&mut stopped, &mut notes, options.poll_interval).await {
                         break 'slots;
                     }
@@ -221,7 +222,8 @@ async fn run(
             {
                 tracing::warn!(
                     job_id = *claimed.job.id(),
-                    "world-postgres: failing an aborted job: {error}"
+                    %error,
+                    "[world-postgres] failed to fail an aborted job"
                 );
             }
         }
@@ -285,7 +287,7 @@ async fn deliver(
                     Ok(true) => {}
                     Ok(false) => return,
                     Err(error) => {
-                        tracing::debug!(job_id, "world-postgres: renewing a job's lock: {error}");
+                        tracing::debug!(job_id, %error, "[world-postgres] failed to renew a job's lock");
                     }
                 }
             }
@@ -306,7 +308,7 @@ async fn deliver(
                 "[world-postgres] Graphile job {job_id} is no longer locked by {worker_id}, so this delivery is not acknowledged; the job was released for redelivery"
             ),
             Err(error) => {
-                tracing::warn!(job_id, "world-postgres: completing a job: {error}");
+                tracing::warn!(job_id, %error, "[world-postgres] failed to complete a job");
             }
         },
         Err(message) => {
@@ -320,7 +322,7 @@ async fn deliver(
             )
             .await
             {
-                tracing::warn!(job_id, "world-postgres: failing a job: {error}");
+                tracing::warn!(job_id, %error, "[world-postgres] failed to fail a job");
             }
         }
     }
@@ -351,7 +353,9 @@ async fn maintain(
             Ok(released) => tracing::info!(
                 "[world-postgres] Released {released} stale job lock(s) for redelivery"
             ),
-            Err(error) => tracing::debug!("world-postgres: sweeping stale job locks: {error}"),
+            Err(error) => {
+                tracing::debug!(%error, "[world-postgres] failed to sweep stale job locks")
+            }
         }
         if registered.elapsed() >= REREGISTER_INTERVAL {
             registered = tokio::time::Instant::now();

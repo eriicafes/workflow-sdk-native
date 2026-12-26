@@ -435,7 +435,7 @@ impl StreamWriter {
         {
             let mut state = self.inner.state();
             if state.closed {
-                return Err(Error::new("workflow: stream writer is closed"));
+                return Err(Error::new("stream writer is closed"));
             }
             if let Some(error) = &state.error {
                 return Err(error.clone());
@@ -642,7 +642,7 @@ async fn timed(
         .unwrap_or_else(|_| {
             Err(crate::worlds::world_error(
                 workflow_sdk_rs_core::protocol::world::WorldErrorCode::DeadlineExceeded,
-                "workflow: storing stream chunks timed out",
+                "storing stream chunks timed out",
             ))
         })
 }

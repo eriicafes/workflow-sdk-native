@@ -144,8 +144,5 @@ impl StreamWriteSession for DirectWriteSession {
 }
 
 fn writer_done() -> WorldError {
-    world_error(
-        WorldErrorCode::Internal,
-        "workflow: stream writer is released",
-    )
+    world_error(WorldErrorCode::Internal, "stream writer is released")
 }

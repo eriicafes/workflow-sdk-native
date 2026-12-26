@@ -266,9 +266,7 @@ impl WebhookRequest {
             Some(stream) => {
                 let stream: ReadableStream<Uint8Array> = crate::devalue::from_value(stream.clone())
                     .map_err(|error| {
-                        Error::new(format!(
-                            "workflow: the body is not a ReadableStream: {error}"
-                        ))
+                        Error::new(format!("the body is not a ReadableStream: {error}"))
                     })?;
                 stream
                     .read_bytes(step.world.clone(), step.invocation.run.run_id.clone())
@@ -299,10 +297,7 @@ impl WebhookRequest {
     pub async fn respond_with(&self, response: Response) -> Result<(), Error> {
         let step = step_scope("respond_with")?;
         let Some(name) = self.response_stream() else {
-            return Err(Error::new(
-                "workflow: the webhook does not respond manually: create it with RespondWith::Manual",
-            )
-            .into_fatal());
+            return Err(Error::new("the webhook does not respond manually").into_fatal());
         };
         let run = &step.invocation.run;
         let keys = Client::from_arc(step.world.clone())

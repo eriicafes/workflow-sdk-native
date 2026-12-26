@@ -242,7 +242,7 @@ impl Config {
                     Ok(Some(Duration::from_secs_f64(days * 86_400.0)))
                 }
                 _ => Err(Error::new(format!(
-                    "{name} must be a positive number of days, got {raw:?}. Leave it unset to keep finished runs."
+                    "{name} must be a positive number of days, got {raw:?}"
                 ))),
             }
         };
@@ -385,7 +385,7 @@ pub fn job_prefix_of(base: &str, deployment_id: Option<&str>) -> Result<String, 
         && deployment_id != UNPINNED_DEPLOYMENT_ID;
     if !valid {
         return Err(Error::new(format!(
-            "Invalid Postgres World deploymentId {deployment_id:?}: use letters, digits, \".\", \"-\", \"_\" or \"@\", at most {max} characters with jobPrefix {base:?}, and not {UNPINNED_DEPLOYMENT_ID:?}"
+            "invalid Postgres World deployment_id {deployment_id:?}"
         )));
     }
     Ok(format!("{base}{deployment_id}_"))

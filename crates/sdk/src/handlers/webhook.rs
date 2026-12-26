@@ -248,7 +248,7 @@ fn metadata_of(metadata: &Payload, keys: Option<&RunKeys>) -> Result<Respond, Re
             StatusCode::INTERNAL_SERVER_ERROR,
             Error::named(
                 "WorkflowRuntimeError",
-                format!("Invalid `respondWith` value: {}", other.kind()),
+                format!("invalid respond_with value: {}", other.kind()),
             ),
         )),
     }

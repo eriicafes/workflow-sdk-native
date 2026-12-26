@@ -587,9 +587,7 @@ pub(crate) async fn handle(
     if request.body().len() > MAX_BODY {
         return http::Response::builder()
             .status(StatusCode::PAYLOAD_TOO_LARGE)
-            .body(Bytes::from_static(
-                b"workflow: RPC request body is too large",
-            ))
+            .body(Bytes::from_static(b"RPC request body is too large"))
             .expect("a valid response");
     }
     let media_type = request
@@ -601,9 +599,7 @@ pub(crate) async fn handle(
     if media_type.as_deref() != Some(wire::CONTENT_TYPE) {
         return http::Response::builder()
             .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
-            .body(Bytes::from_static(
-                b"workflow: Content-Type must be application/cbor",
-            ))
+            .body(Bytes::from_static(b"Content-Type must be application/cbor"))
             .expect("a valid response");
     }
     let answer = match answer(server, request.body()).await {

@@ -172,7 +172,7 @@ async fn buffer(request: Request, limit: usize) -> Result<http::Request<bytes::B
         Ok(body) => Ok(http::Request::from_parts(parts, body)),
         Err(_) => Err(Response::builder()
             .status(http::StatusCode::PAYLOAD_TOO_LARGE)
-            .body(Body::from("workflow: request body is too large"))
+            .body(Body::from("request body is too large"))
             .expect("a valid response")),
     }
 }

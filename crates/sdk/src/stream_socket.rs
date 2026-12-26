@@ -437,17 +437,14 @@ fn refusal(status: u16, message: String) -> WorldError {
     };
     let mut error = world_error(
         code,
-        format!("workflow: stream socket request refused with {status}: {message}"),
+        format!("stream socket request refused with {status}: {message}"),
     );
     error.sentinel = sentinel.to_owned();
     error
 }
 
 fn writer_done() -> WorldError {
-    world_error(
-        WorldErrorCode::Internal,
-        "workflow: stream writer is released",
-    )
+    world_error(WorldErrorCode::Internal, "stream writer is released")
 }
 
 /// Reads a 429's `retryAfter`, a `Retry-After` header's value: seconds, or

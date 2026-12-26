@@ -34,7 +34,7 @@ pub(crate) fn feed(
                     .status(StatusCode::BAD_REQUEST)
                     .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
                     .body(StreamReadBody::once(Bytes::from_static(
-                        b"workflow: afterSlot must be a slot",
+                        b"afterSlot must be a slot",
                     )))
                     .expect("a valid response");
             }

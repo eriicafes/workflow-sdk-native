@@ -212,9 +212,9 @@ async fn call(run_id: &RunId, event: &str, hook: impl FnOnce() -> BoxFuture<'sta
     };
     if let Err(panic) = ran {
         tracing::error!(
-            run_id = %run_id,
-            panic = %executor::panic_message(panic.as_ref()),
-            "workflow: lifecycle hook {event} panicked"
+            workflowRunId = %run_id,
+            errorMessage = %executor::panic_message(panic.as_ref()),
+            "Workflow lifecycle {event} handler threw"
         );
     }
 }
