@@ -66,13 +66,16 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::entities::Run;
 use crate::entities::{AttributeChange, HookForceClaim};
+use crate::event::Event;
 use crate::event::{JsonValue, StepTelemetry};
 use crate::ids::{EventId, HookId, RunId, StepId, WaitId};
 use crate::payload::{EncodedValue, Payload};
 use crate::pure::Codec;
 use crate::queue::{QueueMeta, QueuePayload, WorkflowInvokePayload};
 use crate::rules::RulesRead;
+use crate::sandbox::{SandboxResult, WorkflowVm};
 use crate::store::{StoreAnswer, StoreCommit, StoreConfig};
 use crate::time::{Millis, Timestamp};
 use crate::world::{Capabilities, DeclaredCapabilities, WorldCall, WorldError, WorldResult};
@@ -128,13 +131,18 @@ pub struct DeliveryStart {
     /// check answers with its `dynamicWorkflowVersion`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dynamic_workflows: bool,
-    /// Reports that the host can run workflows on the Workflow SDK's
-    /// snapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the
-    /// QuickJS runs itself: the event-limit warning then ends with the
-    /// SDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's
-    /// Node VM runs.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub quickjs: bool,
+    /// The engines the host runs workflow code on, the Workflow SDK's
+    /// `WORKFLOW_VMS` it implements: `node` alone unless it also runs
+    /// the SDK's QuickJS VM. The core fails a run on an engine the host
+    /// doesn't run (see "QuickJS runs" in `spec/worker-protocol.md`).
+    #[serde(default = "node_only", skip_serializing_if = "is_node_only")]
+    pub workflow_vms: Vec<WorkflowVm>,
+    /// The host's `WORKFLOW_VM`, as its environment sets it: the engine of
+    /// a run that records none. Unset or empty, such a run runs on `node`;
+    /// any value other than an engine's name fails it, as the Workflow
+    /// SDK's `getWorkflowVmFromEnv` does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_vm: Option<String>,
     /// Reports that the host keeps the identity of the frozen values it is
     /// handed. The core then hands it each object of a value it rebuilds
     /// from the run's state records wrapped as `["Frozen", index, token]`
@@ -186,6 +194,14 @@ pub struct DeliveryStart {
     /// SDK's defaults.
     #[serde(default, skip_serializing_if = "Optimizations::is_default")]
     pub optimizations: Optimizations,
+}
+
+fn node_only() -> Vec<WorkflowVm> {
+    vec![WorkflowVm::Node]
+}
+
+fn is_node_only(vms: &Vec<WorkflowVm>) -> bool {
+    *vms == node_only()
 }
 
 impl DeliveryStart {
@@ -483,6 +499,25 @@ pub enum Action {
         /// them.
         jobs: Vec<Job>,
     },
+    /// Workflow code to run on a sandboxed engine, such as the Workflow
+    /// SDK's QuickJS VM: events to hand it, in order, before running the
+    /// workflow until it can make no more progress. The host answers with
+    /// [`Answer::SandboxReplayed`], and keeps the workflow for the
+    /// delivery's next replay.
+    ///
+    /// A replay with `run` boots the engine for the run and replays it
+    /// from its start, discarding the workflow the host holds; any other
+    /// hands the workflow it holds the events since the last one.
+    SandboxReplay {
+        /// The engine.
+        engine: WorkflowVm,
+        /// The run, when the replay starts the workflow over.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<Box<Run>>,
+        /// The events, their payloads opened, in the order the workflow
+        /// consumes them.
+        events: Vec<Event>,
+    },
     /// A step function to start, alongside the steps already running. The
     /// host answers [`Answer::StepDone`] once it returns; its code sends its
     /// commands with [`StepCommand`] while it runs.
@@ -680,6 +715,11 @@ pub enum Answer {
     Replayed {
         /// Where it stopped.
         result: ReplayResult,
+    },
+    /// Where the workflow stopped after an [`Action::SandboxReplay`].
+    SandboxReplayed {
+        /// Where it stopped.
+        result: SandboxResult,
     },
     /// A step started with [`Action::StartStep`] returned.
     StepDone {

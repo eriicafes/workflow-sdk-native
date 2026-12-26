@@ -158,6 +158,43 @@
           "description": "Workflow code to run: jobs to apply, in order, before running the\nworkflow until it can make no more progress. The host answers with\n[`Answer::Replayed`], and keeps the workflow for the delivery's next\nreplay.\n\nThe SDK holds one workflow per delivery between replays, parked\nwhere it last suspended. A replay whose first job is\n[`Job::StartWorkflow`] replays the run from its start: the SDK\ndiscards the workflow it holds and calls the workflow function\nagain. Every other replay holds only the jobs that came since the\nlast one, which the SDK applies to the workflow it holds."
         },
         {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "sandboxReplay"
+            },
+            "engine": {
+              "$ref": "#/$defs/WorkflowVm",
+              "description": "The engine."
+            },
+            "run": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Run"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The run, when the replay starts the workflow over."
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Event"
+              },
+              "description": "The events, their payloads opened, in the order the workflow\nconsumes them."
+            }
+          },
+          "required": [
+            "type",
+            "engine",
+            "events"
+          ],
+          "description": "Workflow code to run on a sandboxed engine, such as the Workflow\nSDK's QuickJS VM: events to hand it, in order, before running the\nworkflow until it can make no more progress. The host answers with\n[`Answer::SandboxReplayed`], and keeps the workflow for the\ndelivery's next replay.\n\nA replay with `run` boots the engine for the run and replays it\nfrom its start, discarding the workflow the host holds; any other\nhands the workflow it holds the events since the last one."
+        },
+        {
           "$ref": "#/$defs/StepInvocation",
           "type": "object",
           "properties": {
@@ -1488,6 +1525,24 @@
             "result"
           ],
           "description": "Where the workflow stopped after an [`Action::Replay`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "sandboxReplayed"
+            },
+            "result": {
+              "$ref": "#/$defs/SandboxResult",
+              "description": "Where it stopped."
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "description": "Where the workflow stopped after an [`Action::SandboxReplay`]."
         },
         {
           "type": "object",
@@ -3631,9 +3686,19 @@
           "type": "boolean",
           "description": "Reports that the host executes dynamic workflows, which a health\ncheck answers with its `dynamicWorkflowVersion`."
         },
-        "quickjs": {
-          "type": "boolean",
-          "description": "Reports that the host can run workflows on the Workflow SDK's\nsnapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the\nQuickJS runs itself: the event-limit warning then ends with the\nSDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's\nNode VM runs."
+        "workflowVms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkflowVm"
+          },
+          "description": "The engines the host runs workflow code on, the Workflow SDK's\n`WORKFLOW_VMS` it implements: `node` alone unless it also runs\nthe SDK's QuickJS VM. The core fails a run on an engine the host\ndoesn't run (see \"QuickJS runs\" in `spec/worker-protocol.md`)."
+        },
+        "workflowVm": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The host's `WORKFLOW_VM`, as its environment sets it: the engine of\na run that records none. Unset or empty, such a run runs on `node`;\nany value other than an engine's name fails it, as the Workflow\nSDK's `getWorkflowVmFromEnv` does."
         },
         "frozenIdentity": {
           "type": "boolean",
@@ -11111,6 +11176,554 @@
       ],
       "description": "The arguments of `runs.setAttributes`."
     },
+    "SandboxOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "step"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The step's ID."
+            },
+            "stepId": {
+              "type": "string",
+              "description": "The step's registered name."
+            },
+            "input": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The step's argument list, as the engine serialized it; absent\nwith `serializationError`."
+            },
+            "serializationError": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `SerializationError` the arguments failed to serialize\nwith, which the run records as the step's failure."
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds the step's `step_created`."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "stepId",
+            "hasCreatedEvent"
+          ],
+          "description": "A step call."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "wait"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The wait's ID."
+            },
+            "resumeAt": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "When it is due."
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds its `wait_created`."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "resumeAt",
+            "hasCreatedEvent"
+          ],
+          "description": "A sleep."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "rate"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The call's ID."
+            },
+            "key": {
+              "type": "string",
+              "description": "The rate limit's key."
+            },
+            "limit": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The calls the key lets through per period."
+            },
+            "periodMs": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The period, in milliseconds."
+            },
+            "burst": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The calls the key may save up."
+            },
+            "expiresAt": {
+              "$ref": "#/$defs/Timestamp",
+              "description": "The latest the call waits."
+            },
+            "allowReservedKey": {
+              "type": "boolean",
+              "description": "Permits keys with the reserved `$` prefix.",
+              "default": false
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds its `rate_created`."
+            },
+            "resumeAt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The slot the World reserved, once the engine read the call's\nwaiting `rate_created`."
+            },
+            "createdSlot": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The log slot of that `rate_created`."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "key",
+            "limit",
+            "periodMs",
+            "expiresAt",
+            "hasCreatedEvent"
+          ],
+          "description": "A rate limit call."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lock"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The call's ID."
+            },
+            "key": {
+              "type": "string",
+              "description": "The lock's key."
+            },
+            "concurrency": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "How many calls may hold the key at once."
+            },
+            "leaseTtlMs": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "How long a held slot lasts, in milliseconds."
+            },
+            "allowReservedKey": {
+              "type": "boolean",
+              "description": "Permits keys with the reserved `$` prefix.",
+              "default": false
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds its `lock_created`."
+            },
+            "retryAt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The call's backstop, once the engine read its waiting\n`lock_created`, when the World set one."
+            },
+            "createdSlot": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The log slot of that `lock_created`."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "key",
+            "concurrency",
+            "leaseTtlMs",
+            "hasCreatedEvent"
+          ],
+          "description": "A lock call."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "lockRelease"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The lock call's ID."
+            },
+            "key": {
+              "type": "string",
+              "description": "The lock's key."
+            },
+            "fencingToken": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The fencing token of the slot it releases."
+            },
+            "acquiredSlot": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "The log slot of the call's `lock_acquired`, when known."
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds its `lock_released`."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "key",
+            "fencingToken",
+            "hasCreatedEvent"
+          ],
+          "description": "The release of a held lock slot."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hook"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The hook's ID."
+            },
+            "token": {
+              "type": "string",
+              "description": "Its token."
+            },
+            "tokenRetentionUntil": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Timestamp"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The earliest time the token may be reused."
+            },
+            "isWebhook": {
+              "type": "boolean",
+              "description": "HTTP requests to the hook's URL resume it.",
+              "default": false
+            },
+            "force": {
+              "type": "boolean",
+              "description": "Take the token from the run that holds it.",
+              "default": false
+            },
+            "metadata": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The hook's metadata."
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds its `hook_created`."
+            },
+            "startHook": {
+              "type": "boolean",
+              "description": "The run's start hook, which the run's creation created.",
+              "default": false
+            },
+            "isSystem": {
+              "type": "boolean",
+              "description": "The SDK made the hook for itself.",
+              "default": false
+            },
+            "isAbortSignal": {
+              "type": "boolean",
+              "description": "An abort controller's hook.",
+              "default": false
+            },
+            "abortRequested": {
+              "type": "boolean",
+              "description": "The workflow aborted the controller: the run records\n`abortPayload` on the hook and its stream.",
+              "default": false
+            },
+            "abortPayload": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EncodedValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The abort's `{ aborted: true, reason }`, as the engine\nserialized it."
+            },
+            "disposed": {
+              "type": "boolean",
+              "description": "The workflow's end disposed of the system hook.",
+              "default": false
+            },
+            "hasGetConflictAwaiter": {
+              "type": "boolean",
+              "description": "The workflow waits on the hook's creation.",
+              "default": false
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "token",
+            "hasCreatedEvent"
+          ],
+          "description": "A hook."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "attribute"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The write's ID."
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AttributeChange"
+              },
+              "description": "The changes, in order."
+            },
+            "allowReservedAttributes": {
+              "type": "boolean",
+              "description": "Permits keys with the reserved `$` prefix.",
+              "default": false
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds its `attr_set`."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "changes",
+            "hasCreatedEvent"
+          ],
+          "description": "An attribute write."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "hookDispose"
+            },
+            "correlationId": {
+              "type": "string",
+              "description": "The hook's ID."
+            },
+            "token": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The hook's token."
+            },
+            "hasCreatedEvent": {
+              "type": "boolean",
+              "description": "The log holds its `hook_disposed`."
+            }
+          },
+          "required": [
+            "type",
+            "correlationId",
+            "hasCreatedEvent"
+          ],
+          "description": "A hook's disposal."
+        }
+      ],
+      "description": "One operation a sandboxed engine's workflow holds open, as the Workflow\nSDK's QuickJS VM reports it (`PendingOperation`). `hasCreatedEvent`\ntells whether the log holds the event that declares it."
+    },
+    "SandboxResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "suspended"
+            },
+            "operations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SandboxOperation"
+              },
+              "description": "The operations it holds open, in the order it made them."
+            }
+          },
+          "required": [
+            "type",
+            "operations"
+          ],
+          "description": "It suspended. The engine keeps it for the delivery's next replay."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "completed"
+            },
+            "output": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The return value."
+            },
+            "operations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SandboxOperation"
+              },
+              "description": "The operations it left open, whose events the run still\nrecords before it ends."
+            }
+          },
+          "required": [
+            "type",
+            "output"
+          ],
+          "description": "It returned."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/EncodedValue",
+              "description": "The error, as the run's `run_failed` records it."
+            },
+            "errorCode": {
+              "type": "string",
+              "description": "The error's code, as the Workflow SDK's `classifyRunError`\nclassifies it: `USER_ERROR` for the workflow's own error."
+            },
+            "operations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SandboxOperation"
+              },
+              "description": "The operations it left open, as in `Completed`."
+            }
+          },
+          "required": [
+            "type",
+            "error",
+            "errorCode"
+          ],
+          "description": "It threw, which fails the run."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "diverged"
+            },
+            "message": {
+              "type": "string",
+              "description": "What diverged."
+            },
+            "eventId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The event it diverged at, when it names one."
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "description": "The engine found that the workflow does not follow its log, as the\nWorkflow SDK's `ReplayDivergenceError`."
+        }
+      ],
+      "description": "Where a sandboxed engine's workflow stopped after an\n[`Action::SandboxReplay`](crate::worker::Action::SandboxReplay)."
+    },
     "SortOrder": {
       "oneOf": [
         {
@@ -12672,6 +13285,21 @@
         "runId"
       ],
       "description": "A run's orchestrator or step message."
+    },
+    "WorkflowVm": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "node",
+          "description": "The SDK's default engine, `node:vm` in JavaScript: the language's\nown runtime, which takes jobs and sends commands\n([`Action::Replay`](crate::worker::Action::Replay))."
+        },
+        {
+          "type": "string",
+          "const": "quickjs",
+          "description": "The SDK's QuickJS VM, a sandboxed engine\n([`Action::SandboxReplay`](crate::worker::Action::SandboxReplay))."
+        }
+      ],
+      "description": "An engine that runs workflow code, as the Workflow SDK's `WORKFLOW_VM`\nand a run's `executionContext.workflowVm` name it."
     },
     "WorldCall": {
       "oneOf": [

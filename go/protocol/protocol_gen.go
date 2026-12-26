@@ -25,6 +25,16 @@ type Action struct {
 	// again. Every other replay holds only the jobs that came since the
 	// last one, which the SDK applies to the workflow it holds.
 	Replay *ActionReplay `cbor:"-"`
+	// Workflow code to run on a sandboxed engine, such as the Workflow
+	// SDK's QuickJS VM: events to hand it, in order, before running the
+	// workflow until it can make no more progress. The host answers with
+	// Answer::SandboxReplayed, and keeps the workflow for the
+	// delivery's next replay.
+	//
+	// A replay with `run` boots the engine for the run and replays it
+	// from its start, discarding the workflow the host holds; any other
+	// hands the workflow it holds the events since the last one.
+	SandboxReplay *ActionSandboxReplay `cbor:"-"`
 	// A step function to start, alongside the steps already running. The
 	// host answers Answer::StepDone once it returns; its code sends its
 	// commands with StepCommand while it runs.
@@ -72,6 +82,16 @@ type ActionReplay struct {
 	// next, so concurrent awaits resolve in the order the log recorded
 	// them.
 	Jobs []Job `cbor:"jobs"`
+}
+
+type ActionSandboxReplay struct {
+	// The engine.
+	Engine WorkflowVm `cbor:"engine"`
+	// The events, their payloads opened, in the order the workflow
+	// consumes them.
+	Events []Event `cbor:"events"`
+	// The run, when the replay starts the workflow over.
+	Run *Run `cbor:"run,omitempty"`
 }
 
 type ActionTimer struct {
@@ -522,6 +542,8 @@ type Answer struct {
 	Store *AnswerStore `cbor:"-"`
 	// Where the workflow stopped after an Action::Replay.
 	Replayed *AnswerReplayed `cbor:"-"`
+	// Where the workflow stopped after an Action::SandboxReplay.
+	SandboxReplayed *AnswerSandboxReplayed `cbor:"-"`
 	// A step started with Action::StartStep returned.
 	StepDone *AnswerStepDone `cbor:"-"`
 	// The timer of an Action::Timer fired.
@@ -549,6 +571,11 @@ type AnswerStore struct {
 type AnswerReplayed struct {
 	// Where it stopped.
 	Result ReplayResult `cbor:"result"`
+}
+
+type AnswerSandboxReplayed struct {
+	// Where it stopped.
+	Result SandboxResult `cbor:"result"`
 }
 
 type AnswerStepDone struct {
@@ -1431,12 +1458,6 @@ type DeliveryStart struct {
 	// the Workflow SDK's environment variables do; unset fields take the
 	// SDK's defaults.
 	Optimizations *Optimizations `cbor:"optimizations,omitempty"`
-	// Reports that the host can run workflows on the Workflow SDK's
-	// snapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the
-	// QuickJS runs itself: the event-limit warning then ends with the
-	// SDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's
-	// Node VM runs.
-	Quickjs bool `cbor:"quickjs,omitempty"`
 	// The spec version the World declares, its Workflow SDK `specVersion`:
 	// the version it creates runs with, which a health check answers with.
 	// Unset when the World declares none, when a health check answers with
@@ -1449,6 +1470,16 @@ type DeliveryStart struct {
 	// Store with Action::Read and Action::Commit, instead of making
 	// them as World calls.
 	Store *StoreConfig `cbor:"store,omitempty"`
+	// The host's `WORKFLOW_VM`, as its environment sets it: the engine of
+	// a run that records none. Unset or empty, such a run runs on `node`;
+	// any value other than an engine's name fails it, as the Workflow
+	// SDK's `getWorkflowVmFromEnv` does.
+	WorkflowVm *string `cbor:"workflowVm,omitempty"`
+	// The engines the host runs workflow code on, the Workflow SDK's
+	// `WORKFLOW_VMS` it implements: `node` alone unless it also runs
+	// the SDK's QuickJS VM. The core fails a run on an engine the host
+	// doesn't run (see "QuickJS runs" in `spec/worker-protocol.md`).
+	WorkflowVms []WorkflowVm `cbor:"workflowVms,omitempty"`
 }
 
 // EncodedValue is bytes: a byte string in CBOR, standard base64 in JSON.
@@ -4131,6 +4162,206 @@ type RunsSetAttributesInput struct {
 	AllowReservedAttributes bool `cbor:"allowReservedAttributes,omitempty"`
 }
 
+// SandboxOperation is one operation a sandboxed engine's workflow holds open, as the Workflow
+// SDK's QuickJS VM reports it (`PendingOperation`). `hasCreatedEvent`
+// tells whether the log holds the event that declares it.
+type SandboxOperation struct {
+	// A step call.
+	Step *SandboxOperationStep `cbor:"-"`
+	// A sleep.
+	Wait *SandboxOperationWait `cbor:"-"`
+	// A rate limit call.
+	Rate *SandboxOperationRate `cbor:"-"`
+	// A lock call.
+	Lock *SandboxOperationLock `cbor:"-"`
+	// The release of a held lock slot.
+	LockRelease *SandboxOperationLockRelease `cbor:"-"`
+	// A hook.
+	Hook *SandboxOperationHook `cbor:"-"`
+	// An attribute write.
+	Attribute *SandboxOperationAttribute `cbor:"-"`
+	// A hook's disposal.
+	HookDispose *SandboxOperationHookDispose `cbor:"-"`
+}
+
+type SandboxOperationStep struct {
+	// The step's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The step's registered name.
+	StepID string `cbor:"stepId"`
+	// The log holds the step's `step_created`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+	// The step's argument list, as the engine serialized it; absent
+	// with `serializationError`.
+	Input EncodedValue `cbor:"input,omitempty"`
+	// The `SerializationError` the arguments failed to serialize
+	// with, which the run records as the step's failure.
+	SerializationError EncodedValue `cbor:"serializationError,omitempty"`
+}
+
+type SandboxOperationWait struct {
+	// The wait's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// When it is due.
+	ResumeAt Timestamp `cbor:"resumeAt"`
+	// The log holds its `wait_created`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+}
+
+type SandboxOperationRate struct {
+	// The call's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The rate limit's key.
+	Key string `cbor:"key"`
+	// The calls the key lets through per period.
+	Limit uint64 `cbor:"limit"`
+	// The period, in milliseconds.
+	PeriodMs uint64 `cbor:"periodMs"`
+	// The latest the call waits.
+	ExpiresAt Timestamp `cbor:"expiresAt"`
+	// The log holds its `rate_created`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedKey bool `cbor:"allowReservedKey"`
+	// The calls the key may save up.
+	Burst *uint64 `cbor:"burst,omitempty"`
+	// The log slot of that `rate_created`.
+	CreatedSlot *uint64 `cbor:"createdSlot,omitempty"`
+	// The slot the World reserved, once the engine read the call's
+	// waiting `rate_created`.
+	ResumeAt *Timestamp `cbor:"resumeAt,omitempty"`
+}
+
+type SandboxOperationLock struct {
+	// The call's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The lock's key.
+	Key string `cbor:"key"`
+	// How many calls may hold the key at once.
+	Concurrency uint64 `cbor:"concurrency"`
+	// How long a held slot lasts, in milliseconds.
+	LeaseTtlMs uint64 `cbor:"leaseTtlMs"`
+	// The log holds its `lock_created`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedKey bool `cbor:"allowReservedKey"`
+	// The log slot of that `lock_created`.
+	CreatedSlot *uint64 `cbor:"createdSlot,omitempty"`
+	// The call's backstop, once the engine read its waiting
+	// `lock_created`, when the World set one.
+	RetryAt *Timestamp `cbor:"retryAt,omitempty"`
+}
+
+type SandboxOperationLockRelease struct {
+	// The lock call's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The lock's key.
+	Key string `cbor:"key"`
+	// The fencing token of the slot it releases.
+	FencingToken uint64 `cbor:"fencingToken"`
+	// The log holds its `lock_released`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+	// The log slot of the call's `lock_acquired`, when known.
+	AcquiredSlot *uint64 `cbor:"acquiredSlot,omitempty"`
+}
+
+type SandboxOperationHook struct {
+	// The hook's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// Its token.
+	Token string `cbor:"token"`
+	// The log holds its `hook_created`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+	// The abort's `{ aborted: true, reason }`, as the engine
+	// serialized it.
+	AbortPayload EncodedValue `cbor:"abortPayload,omitempty"`
+	// The workflow aborted the controller: the run records
+	// `abortPayload` on the hook and its stream.
+	AbortRequested bool `cbor:"abortRequested"`
+	// The workflow's end disposed of the system hook.
+	Disposed bool `cbor:"disposed"`
+	// Take the token from the run that holds it.
+	Force bool `cbor:"force"`
+	// The workflow waits on the hook's creation.
+	HasGetConflictAwaiter bool `cbor:"hasGetConflictAwaiter"`
+	// An abort controller's hook.
+	IsAbortSignal bool `cbor:"isAbortSignal"`
+	// The SDK made the hook for itself.
+	IsSystem bool `cbor:"isSystem"`
+	// HTTP requests to the hook's URL resume it.
+	IsWebhook bool `cbor:"isWebhook"`
+	// The hook's metadata.
+	Metadata EncodedValue `cbor:"metadata,omitempty"`
+	// The run's start hook, which the run's creation created.
+	StartHook bool `cbor:"startHook"`
+	// The earliest time the token may be reused.
+	TokenRetentionUntil *Timestamp `cbor:"tokenRetentionUntil,omitempty"`
+}
+
+type SandboxOperationAttribute struct {
+	// The write's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The changes, in order.
+	Changes []AttributeChange `cbor:"changes"`
+	// The log holds its `attr_set`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+	// Permits keys with the reserved `$` prefix.
+	AllowReservedAttributes bool `cbor:"allowReservedAttributes"`
+}
+
+type SandboxOperationHookDispose struct {
+	// The hook's ID.
+	CorrelationID string `cbor:"correlationId"`
+	// The log holds its `hook_disposed`.
+	HasCreatedEvent bool `cbor:"hasCreatedEvent"`
+	// The hook's token.
+	Token *string `cbor:"token,omitempty"`
+}
+
+// SandboxResult is where a sandboxed engine's workflow stopped after an
+// Action::SandboxReplay(crate::worker::Action::SandboxReplay).
+type SandboxResult struct {
+	// It suspended. The engine keeps it for the delivery's next replay.
+	Suspended *SandboxResultSuspended `cbor:"-"`
+	// It returned.
+	Completed *SandboxResultCompleted `cbor:"-"`
+	// It threw, which fails the run.
+	Failed *SandboxResultFailed `cbor:"-"`
+	// The engine found that the workflow does not follow its log, as the
+	// Workflow SDK's `ReplayDivergenceError`.
+	Diverged *SandboxResultDiverged `cbor:"-"`
+}
+
+type SandboxResultSuspended struct {
+	// The operations it holds open, in the order it made them.
+	Operations []SandboxOperation `cbor:"operations"`
+}
+
+type SandboxResultCompleted struct {
+	// The return value.
+	Output EncodedValue `cbor:"output"`
+	// The operations it left open, whose events the run still
+	// records before it ends.
+	Operations []SandboxOperation `cbor:"operations,omitempty"`
+}
+
+type SandboxResultFailed struct {
+	// The error, as the run's `run_failed` records it.
+	Error EncodedValue `cbor:"error"`
+	// The error's code, as the Workflow SDK's `classifyRunError`
+	// classifies it: `USER_ERROR` for the workflow's own error.
+	ErrorCode string `cbor:"errorCode"`
+	// The operations it left open, as in `Completed`.
+	Operations []SandboxOperation `cbor:"operations,omitempty"`
+}
+
+type SandboxResultDiverged struct {
+	// What diverged.
+	Message string `cbor:"message"`
+	// The event it diverged at, when it names one.
+	EventID *string `cbor:"eventId,omitempty"`
+}
+
 // SortOrder is an order by creation time.
 type SortOrder string
 
@@ -4723,6 +4954,20 @@ type WorkflowInvokePayload struct {
 	WakeEventID *EventID `cbor:"wakeEventId,omitempty"`
 }
 
+// WorkflowVm is an engine that runs workflow code, as the Workflow SDK's `WORKFLOW_VM`
+// and a run's `executionContext.workflowVm` name it.
+type WorkflowVm string
+
+const (
+	// The SDK's default engine, `node:vm` in JavaScript: the language's
+	// own runtime, which takes jobs and sends commands
+	// (Action::Replay(crate::worker::Action::Replay)).
+	WorkflowVmNode WorkflowVm = "node"
+	// The SDK's QuickJS VM, a sandboxed engine
+	// (Action::SandboxReplay(crate::worker::Action::SandboxReplay)).
+	WorkflowVmQuickjs WorkflowVm = "quickjs"
+)
+
 // WorldCall is a World call.
 type WorldCall struct {
 	// Reads a run.
@@ -4895,6 +5140,7 @@ type WorldResult struct {
 var FieldKinds = map[string]map[string]string{
 	"ActionCommit":                                 {"commit": "object:StoreCommit"},
 	"ActionDone":                                   {"lingered": "object:LingerTimes", "logs": "array:object:LogRecord", "runEnded": "array:object:RunEnded"},
+	"ActionSandboxReplay":                          {"events": "array:object:Event", "run": "object:Run"},
 	"ActionTimer":                                  {"at": "time"},
 	"AnalyticsAttributeKey":                        {"firstSeenAt": "time", "lastSeenAt": "time"},
 	"AnalyticsAttributeKeyList":                    {"data": "array:object:AnalyticsAttributeKey", "pageInfo": "object:PageInfo"},
@@ -5069,6 +5315,14 @@ var FieldKinds = map[string]map[string]string{
 	"RunRecord":                                    {"run": "object:Run"},
 	"RunsListInput":                                {"pagination": "object:Pagination"},
 	"RunsSetAttributesInput":                       {"changes": "array:object:AttributeChange"},
+	"SandboxOperationAttribute":                    {"changes": "array:object:AttributeChange"},
+	"SandboxOperationHook":                         {"abortPayload": "bytes", "metadata": "bytes", "tokenRetentionUntil": "time"},
+	"SandboxOperationLock":                         {"retryAt": "time"},
+	"SandboxOperationRate":                         {"expiresAt": "time", "resumeAt": "time"},
+	"SandboxOperationStep":                         {"input": "bytes", "serializationError": "bytes"},
+	"SandboxOperationWait":                         {"resumeAt": "time"},
+	"SandboxResultCompleted":                       {"output": "bytes"},
+	"SandboxResultFailed":                          {"error": "bytes"},
 	"Spec":                                         {"capabilities": "object:Capabilities", "features": "object:Features"},
 	"StartHook":                                    {"metadata": "bytes", "tokenRetentionUntil": "time"},
 	"Step":                                         {"completedAt": "time", "createdAt": "time", "error": "bytes", "input": "bytes", "output": "bytes", "retryAfter": "time", "startedAt": "time", "updatedAt": "time"},
@@ -5188,6 +5442,11 @@ func (u *Action) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("replay")
 		u.Replay.encodeFields(e)
+	case u.SandboxReplay != nil:
+		e.mapHeader(1 + u.SandboxReplay.fieldCount())
+		e.text("type")
+		e.text("sandboxReplay")
+		u.SandboxReplay.encodeFields(e)
 	case u.StartStep != nil:
 		e.mapHeader(1 + u.StartStep.fieldCount())
 		e.text("type")
@@ -5228,6 +5487,9 @@ func (u *Action) decodeCBOR(d *decoder) {
 	case "replay":
 		u.Replay = new(ActionReplay)
 		u.Replay.decodeCBOR(d)
+	case "sandboxReplay":
+		u.SandboxReplay = new(ActionSandboxReplay)
+		u.SandboxReplay.decodeCBOR(d)
 	case "startStep":
 		u.StartStep = new(StepInvocation)
 		u.StartStep.decodeCBOR(d)
@@ -5429,6 +5691,77 @@ func (v *ActionReplay) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("ActionReplay", key)
+			return
+		}
+	}
+}
+
+func (v *ActionSandboxReplay) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *ActionSandboxReplay) fieldCount() int {
+	n := 2
+	if v.Run != nil {
+		n++
+	}
+	return n
+}
+
+func (v *ActionSandboxReplay) encodeFields(e *encoder) {
+	e.text("engine")
+	e.text(string(v.Engine))
+	if v.Run != nil {
+		e.text("run")
+		if v.Run == nil {
+			e.null()
+		} else {
+			v.Run.encodeCBOR(e)
+		}
+	}
+	e.text("events")
+	e.arrayHeader(len(v.Events))
+	for i0 := range v.Events {
+		v.Events[i0].encodeCBOR(e)
+	}
+}
+
+func (v *ActionSandboxReplay) decodeCBOR(d *decoder) {
+	*v = ActionSandboxReplay{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "engine":
+			v.Engine = WorkflowVm(d.text())
+		case "run":
+			if d.null() {
+				v.Run = nil
+			} else {
+				p0 := new(Run)
+				p0.decodeCBOR(d)
+				v.Run = p0
+			}
+		case "events":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]Event, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, Event{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Events = list0
+			} else {
+				v.Events = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("ActionSandboxReplay", key)
 			return
 		}
 	}
@@ -7897,6 +8230,11 @@ func (u *Answer) encodeCBOR(e *encoder) {
 		e.text("type")
 		e.text("replayed")
 		u.Replayed.encodeFields(e)
+	case u.SandboxReplayed != nil:
+		e.mapHeader(1 + u.SandboxReplayed.fieldCount())
+		e.text("type")
+		e.text("sandboxReplayed")
+		u.SandboxReplayed.encodeFields(e)
 	case u.StepDone != nil:
 		e.mapHeader(1 + u.StepDone.fieldCount())
 		e.text("type")
@@ -7934,6 +8272,9 @@ func (u *Answer) decodeCBOR(d *decoder) {
 	case "replayed":
 		u.Replayed = new(AnswerReplayed)
 		u.Replayed.decodeCBOR(d)
+	case "sandboxReplayed":
+		u.SandboxReplayed = new(AnswerSandboxReplayed)
+		u.SandboxReplayed.decodeCBOR(d)
 	case "stepDone":
 		u.StepDone = new(AnswerStepDone)
 		u.StepDone.decodeCBOR(d)
@@ -8060,6 +8401,42 @@ func (v *AnswerReplayed) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("AnswerReplayed", key)
+			return
+		}
+	}
+}
+
+func (v *AnswerSandboxReplayed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *AnswerSandboxReplayed) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *AnswerSandboxReplayed) encodeFields(e *encoder) {
+	e.text("result")
+	v.Result.encodeCBOR(e)
+}
+
+func (v *AnswerSandboxReplayed) decodeCBOR(d *decoder) {
+	*v = AnswerSandboxReplayed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "result":
+			v.Result.decodeCBOR(d)
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("AnswerSandboxReplayed", key)
 			return
 		}
 	}
@@ -12424,7 +12801,10 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.DynamicWorkflows {
 		n++
 	}
-	if v.Quickjs {
+	if len(v.WorkflowVms) != 0 {
+		n++
+	}
+	if v.WorkflowVm != nil {
 		n++
 	}
 	if v.FrozenIdentity {
@@ -12484,9 +12864,16 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 		e.text("dynamicWorkflows")
 		e.bool(bool(v.DynamicWorkflows))
 	}
-	if v.Quickjs {
-		e.text("quickjs")
-		e.bool(bool(v.Quickjs))
+	if len(v.WorkflowVms) != 0 {
+		e.text("workflowVms")
+		e.arrayHeader(len(v.WorkflowVms))
+		for i0 := range v.WorkflowVms {
+			e.text(string(v.WorkflowVms[i0]))
+		}
+	}
+	if v.WorkflowVm != nil {
+		e.text("workflowVm")
+		e.text((*v.WorkflowVm))
 	}
 	if v.FrozenIdentity {
 		e.text("frozenIdentity")
@@ -12572,8 +12959,26 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 			v.NodeVersion = d.text()
 		case "dynamicWorkflows":
 			v.DynamicWorkflows = d.boolean()
-		case "quickjs":
-			v.Quickjs = d.boolean()
+		case "workflowVms":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]WorkflowVm, 0, capacity(n0))
+				for d.more(&n0) {
+					var value0 WorkflowVm
+					value0 = WorkflowVm(d.text())
+					list0 = append(list0, value0)
+				}
+				v.WorkflowVms = list0
+			} else {
+				v.WorkflowVms = nil
+			}
+		case "workflowVm":
+			if d.null() {
+				v.WorkflowVm = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.WorkflowVm = p0
+			}
 		case "frozenIdentity":
 			v.FrozenIdentity = d.boolean()
 		case "capabilities":
@@ -25800,6 +26205,953 @@ func (v *RunsSetAttributesInput) decodeCBOR(d *decoder) {
 	}
 }
 
+func (u *SandboxOperation) encodeCBOR(e *encoder) {
+	switch {
+	case u.Step != nil:
+		e.mapHeader(1 + u.Step.fieldCount())
+		e.text("type")
+		e.text("step")
+		u.Step.encodeFields(e)
+	case u.Wait != nil:
+		e.mapHeader(1 + u.Wait.fieldCount())
+		e.text("type")
+		e.text("wait")
+		u.Wait.encodeFields(e)
+	case u.Rate != nil:
+		e.mapHeader(1 + u.Rate.fieldCount())
+		e.text("type")
+		e.text("rate")
+		u.Rate.encodeFields(e)
+	case u.Lock != nil:
+		e.mapHeader(1 + u.Lock.fieldCount())
+		e.text("type")
+		e.text("lock")
+		u.Lock.encodeFields(e)
+	case u.LockRelease != nil:
+		e.mapHeader(1 + u.LockRelease.fieldCount())
+		e.text("type")
+		e.text("lockRelease")
+		u.LockRelease.encodeFields(e)
+	case u.Hook != nil:
+		e.mapHeader(1 + u.Hook.fieldCount())
+		e.text("type")
+		e.text("hook")
+		u.Hook.encodeFields(e)
+	case u.Attribute != nil:
+		e.mapHeader(1 + u.Attribute.fieldCount())
+		e.text("type")
+		e.text("attribute")
+		u.Attribute.encodeFields(e)
+	case u.HookDispose != nil:
+		e.mapHeader(1 + u.HookDispose.fieldCount())
+		e.text("type")
+		e.text("hookDispose")
+		u.HookDispose.encodeFields(e)
+	default:
+		e.fail(errNoVariant("SandboxOperation"))
+	}
+}
+
+func (u *SandboxOperation) decodeCBOR(d *decoder) {
+	*u = SandboxOperation{}
+	switch tag := d.tag("type"); tag {
+	case "step":
+		u.Step = new(SandboxOperationStep)
+		u.Step.decodeCBOR(d)
+	case "wait":
+		u.Wait = new(SandboxOperationWait)
+		u.Wait.decodeCBOR(d)
+	case "rate":
+		u.Rate = new(SandboxOperationRate)
+		u.Rate.decodeCBOR(d)
+	case "lock":
+		u.Lock = new(SandboxOperationLock)
+		u.Lock.decodeCBOR(d)
+	case "lockRelease":
+		u.LockRelease = new(SandboxOperationLockRelease)
+		u.LockRelease.decodeCBOR(d)
+	case "hook":
+		u.Hook = new(SandboxOperationHook)
+		u.Hook.decodeCBOR(d)
+	case "attribute":
+		u.Attribute = new(SandboxOperationAttribute)
+		u.Attribute.decodeCBOR(d)
+	case "hookDispose":
+		u.HookDispose = new(SandboxOperationHookDispose)
+		u.HookDispose.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("SandboxOperation", tag))
+		}
+	}
+}
+
+func (v *SandboxOperationStep) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationStep) fieldCount() int {
+	n := 3
+	if len(v.Input) != 0 {
+		n++
+	}
+	if len(v.SerializationError) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxOperationStep) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("stepId")
+	e.text(v.StepID)
+	if len(v.Input) != 0 {
+		e.text("input")
+		if v.Input == nil {
+			e.null()
+		} else {
+			e.bytes(v.Input)
+		}
+	}
+	if len(v.SerializationError) != 0 {
+		e.text("serializationError")
+		if v.SerializationError == nil {
+			e.null()
+		} else {
+			e.bytes(v.SerializationError)
+		}
+	}
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+}
+
+func (v *SandboxOperationStep) decodeCBOR(d *decoder) {
+	*v = SandboxOperationStep{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "stepId":
+			v.StepID = d.text()
+		case "input":
+			v.Input = d.bytes()
+		case "serializationError":
+			v.SerializationError = d.bytes()
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationStep", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxOperationWait) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationWait) fieldCount() int {
+	n := 3
+	return n
+}
+
+func (v *SandboxOperationWait) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("resumeAt")
+	e.time(int64(v.ResumeAt))
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+}
+
+func (v *SandboxOperationWait) decodeCBOR(d *decoder) {
+	*v = SandboxOperationWait{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "resumeAt":
+			v.ResumeAt = Timestamp(d.time())
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationWait", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxOperationRate) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationRate) fieldCount() int {
+	n := 7
+	if v.Burst != nil {
+		n++
+	}
+	if v.ResumeAt != nil {
+		n++
+	}
+	if v.CreatedSlot != nil {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxOperationRate) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("key")
+	e.text(v.Key)
+	e.text("limit")
+	e.uint(uint64(v.Limit))
+	e.text("periodMs")
+	e.uint(uint64(v.PeriodMs))
+	if v.Burst != nil {
+		e.text("burst")
+		e.uint(uint64((*v.Burst)))
+	}
+	e.text("expiresAt")
+	e.time(int64(v.ExpiresAt))
+	e.text("allowReservedKey")
+	e.bool(bool(v.AllowReservedKey))
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+	if v.ResumeAt != nil {
+		e.text("resumeAt")
+		e.time(int64((*v.ResumeAt)))
+	}
+	if v.CreatedSlot != nil {
+		e.text("createdSlot")
+		e.uint(uint64((*v.CreatedSlot)))
+	}
+}
+
+func (v *SandboxOperationRate) decodeCBOR(d *decoder) {
+	*v = SandboxOperationRate{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "key":
+			v.Key = d.text()
+		case "limit":
+			v.Limit = uint64(d.uint64())
+		case "periodMs":
+			v.PeriodMs = uint64(d.uint64())
+		case "burst":
+			if d.null() {
+				v.Burst = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.Burst = p0
+			}
+		case "expiresAt":
+			v.ExpiresAt = Timestamp(d.time())
+		case "allowReservedKey":
+			v.AllowReservedKey = d.boolean()
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		case "resumeAt":
+			if d.null() {
+				v.ResumeAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.ResumeAt = p0
+			}
+		case "createdSlot":
+			if d.null() {
+				v.CreatedSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.CreatedSlot = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationRate", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxOperationLock) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationLock) fieldCount() int {
+	n := 6
+	if v.RetryAt != nil {
+		n++
+	}
+	if v.CreatedSlot != nil {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxOperationLock) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("key")
+	e.text(v.Key)
+	e.text("concurrency")
+	e.uint(uint64(v.Concurrency))
+	e.text("leaseTtlMs")
+	e.uint(uint64(v.LeaseTtlMs))
+	e.text("allowReservedKey")
+	e.bool(bool(v.AllowReservedKey))
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+	if v.RetryAt != nil {
+		e.text("retryAt")
+		e.time(int64((*v.RetryAt)))
+	}
+	if v.CreatedSlot != nil {
+		e.text("createdSlot")
+		e.uint(uint64((*v.CreatedSlot)))
+	}
+}
+
+func (v *SandboxOperationLock) decodeCBOR(d *decoder) {
+	*v = SandboxOperationLock{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "key":
+			v.Key = d.text()
+		case "concurrency":
+			v.Concurrency = uint64(d.uint64())
+		case "leaseTtlMs":
+			v.LeaseTtlMs = uint64(d.uint64())
+		case "allowReservedKey":
+			v.AllowReservedKey = d.boolean()
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		case "retryAt":
+			if d.null() {
+				v.RetryAt = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.RetryAt = p0
+			}
+		case "createdSlot":
+			if d.null() {
+				v.CreatedSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.CreatedSlot = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationLock", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxOperationLockRelease) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationLockRelease) fieldCount() int {
+	n := 4
+	if v.AcquiredSlot != nil {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxOperationLockRelease) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("key")
+	e.text(v.Key)
+	e.text("fencingToken")
+	e.uint(uint64(v.FencingToken))
+	if v.AcquiredSlot != nil {
+		e.text("acquiredSlot")
+		e.uint(uint64((*v.AcquiredSlot)))
+	}
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+}
+
+func (v *SandboxOperationLockRelease) decodeCBOR(d *decoder) {
+	*v = SandboxOperationLockRelease{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "key":
+			v.Key = d.text()
+		case "fencingToken":
+			v.FencingToken = uint64(d.uint64())
+		case "acquiredSlot":
+			if d.null() {
+				v.AcquiredSlot = nil
+			} else {
+				p0 := new(uint64)
+				(*p0) = uint64(d.uint64())
+				v.AcquiredSlot = p0
+			}
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationLockRelease", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxOperationHook) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationHook) fieldCount() int {
+	n := 11
+	if v.TokenRetentionUntil != nil {
+		n++
+	}
+	if len(v.Metadata) != 0 {
+		n++
+	}
+	if len(v.AbortPayload) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxOperationHook) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("token")
+	e.text(v.Token)
+	if v.TokenRetentionUntil != nil {
+		e.text("tokenRetentionUntil")
+		e.time(int64((*v.TokenRetentionUntil)))
+	}
+	e.text("isWebhook")
+	e.bool(bool(v.IsWebhook))
+	e.text("force")
+	e.bool(bool(v.Force))
+	if len(v.Metadata) != 0 {
+		e.text("metadata")
+		if v.Metadata == nil {
+			e.null()
+		} else {
+			e.bytes(v.Metadata)
+		}
+	}
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+	e.text("startHook")
+	e.bool(bool(v.StartHook))
+	e.text("isSystem")
+	e.bool(bool(v.IsSystem))
+	e.text("isAbortSignal")
+	e.bool(bool(v.IsAbortSignal))
+	e.text("abortRequested")
+	e.bool(bool(v.AbortRequested))
+	if len(v.AbortPayload) != 0 {
+		e.text("abortPayload")
+		if v.AbortPayload == nil {
+			e.null()
+		} else {
+			e.bytes(v.AbortPayload)
+		}
+	}
+	e.text("disposed")
+	e.bool(bool(v.Disposed))
+	e.text("hasGetConflictAwaiter")
+	e.bool(bool(v.HasGetConflictAwaiter))
+}
+
+func (v *SandboxOperationHook) decodeCBOR(d *decoder) {
+	*v = SandboxOperationHook{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "token":
+			v.Token = d.text()
+		case "tokenRetentionUntil":
+			if d.null() {
+				v.TokenRetentionUntil = nil
+			} else {
+				p0 := new(Timestamp)
+				(*p0) = Timestamp(d.time())
+				v.TokenRetentionUntil = p0
+			}
+		case "isWebhook":
+			v.IsWebhook = d.boolean()
+		case "force":
+			v.Force = d.boolean()
+		case "metadata":
+			v.Metadata = d.bytes()
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		case "startHook":
+			v.StartHook = d.boolean()
+		case "isSystem":
+			v.IsSystem = d.boolean()
+		case "isAbortSignal":
+			v.IsAbortSignal = d.boolean()
+		case "abortRequested":
+			v.AbortRequested = d.boolean()
+		case "abortPayload":
+			v.AbortPayload = d.bytes()
+		case "disposed":
+			v.Disposed = d.boolean()
+		case "hasGetConflictAwaiter":
+			v.HasGetConflictAwaiter = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationHook", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxOperationAttribute) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationAttribute) fieldCount() int {
+	n := 4
+	return n
+}
+
+func (v *SandboxOperationAttribute) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	e.text("changes")
+	e.arrayHeader(len(v.Changes))
+	for i0 := range v.Changes {
+		v.Changes[i0].encodeCBOR(e)
+	}
+	e.text("allowReservedAttributes")
+	e.bool(bool(v.AllowReservedAttributes))
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+}
+
+func (v *SandboxOperationAttribute) decodeCBOR(d *decoder) {
+	*v = SandboxOperationAttribute{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "changes":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]AttributeChange, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, AttributeChange{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Changes = list0
+			} else {
+				v.Changes = nil
+			}
+		case "allowReservedAttributes":
+			v.AllowReservedAttributes = d.boolean()
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationAttribute", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxOperationHookDispose) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxOperationHookDispose) fieldCount() int {
+	n := 2
+	if v.Token != nil {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxOperationHookDispose) encodeFields(e *encoder) {
+	e.text("correlationId")
+	e.text(v.CorrelationID)
+	if v.Token != nil {
+		e.text("token")
+		e.text((*v.Token))
+	}
+	e.text("hasCreatedEvent")
+	e.bool(bool(v.HasCreatedEvent))
+}
+
+func (v *SandboxOperationHookDispose) decodeCBOR(d *decoder) {
+	*v = SandboxOperationHookDispose{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "correlationId":
+			v.CorrelationID = d.text()
+		case "token":
+			if d.null() {
+				v.Token = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.Token = p0
+			}
+		case "hasCreatedEvent":
+			v.HasCreatedEvent = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxOperationHookDispose", key)
+			return
+		}
+	}
+}
+
+func (u *SandboxResult) encodeCBOR(e *encoder) {
+	switch {
+	case u.Suspended != nil:
+		e.mapHeader(1 + u.Suspended.fieldCount())
+		e.text("type")
+		e.text("suspended")
+		u.Suspended.encodeFields(e)
+	case u.Completed != nil:
+		e.mapHeader(1 + u.Completed.fieldCount())
+		e.text("type")
+		e.text("completed")
+		u.Completed.encodeFields(e)
+	case u.Failed != nil:
+		e.mapHeader(1 + u.Failed.fieldCount())
+		e.text("type")
+		e.text("failed")
+		u.Failed.encodeFields(e)
+	case u.Diverged != nil:
+		e.mapHeader(1 + u.Diverged.fieldCount())
+		e.text("type")
+		e.text("diverged")
+		u.Diverged.encodeFields(e)
+	default:
+		e.fail(errNoVariant("SandboxResult"))
+	}
+}
+
+func (u *SandboxResult) decodeCBOR(d *decoder) {
+	*u = SandboxResult{}
+	switch tag := d.tag("type"); tag {
+	case "suspended":
+		u.Suspended = new(SandboxResultSuspended)
+		u.Suspended.decodeCBOR(d)
+	case "completed":
+		u.Completed = new(SandboxResultCompleted)
+		u.Completed.decodeCBOR(d)
+	case "failed":
+		u.Failed = new(SandboxResultFailed)
+		u.Failed.decodeCBOR(d)
+	case "diverged":
+		u.Diverged = new(SandboxResultDiverged)
+		u.Diverged.decodeCBOR(d)
+	default:
+		if d.err == nil {
+			d.fail(errUnknownVariant("SandboxResult", tag))
+		}
+	}
+}
+
+func (v *SandboxResultSuspended) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxResultSuspended) fieldCount() int {
+	n := 1
+	return n
+}
+
+func (v *SandboxResultSuspended) encodeFields(e *encoder) {
+	e.text("operations")
+	e.arrayHeader(len(v.Operations))
+	for i0 := range v.Operations {
+		v.Operations[i0].encodeCBOR(e)
+	}
+}
+
+func (v *SandboxResultSuspended) decodeCBOR(d *decoder) {
+	*v = SandboxResultSuspended{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "operations":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]SandboxOperation, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, SandboxOperation{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Operations = list0
+			} else {
+				v.Operations = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxResultSuspended", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxResultCompleted) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxResultCompleted) fieldCount() int {
+	n := 1
+	if len(v.Operations) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxResultCompleted) encodeFields(e *encoder) {
+	e.text("output")
+	e.bytes(v.Output)
+	if len(v.Operations) != 0 {
+		e.text("operations")
+		e.arrayHeader(len(v.Operations))
+		for i0 := range v.Operations {
+			v.Operations[i0].encodeCBOR(e)
+		}
+	}
+}
+
+func (v *SandboxResultCompleted) decodeCBOR(d *decoder) {
+	*v = SandboxResultCompleted{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "output":
+			v.Output = d.bytes()
+		case "operations":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]SandboxOperation, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, SandboxOperation{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Operations = list0
+			} else {
+				v.Operations = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxResultCompleted", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxResultFailed) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxResultFailed) fieldCount() int {
+	n := 2
+	if len(v.Operations) != 0 {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxResultFailed) encodeFields(e *encoder) {
+	e.text("error")
+	e.bytes(v.Error)
+	e.text("errorCode")
+	e.text(v.ErrorCode)
+	if len(v.Operations) != 0 {
+		e.text("operations")
+		e.arrayHeader(len(v.Operations))
+		for i0 := range v.Operations {
+			v.Operations[i0].encodeCBOR(e)
+		}
+	}
+}
+
+func (v *SandboxResultFailed) decodeCBOR(d *decoder) {
+	*v = SandboxResultFailed{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "error":
+			v.Error = d.bytes()
+		case "errorCode":
+			v.ErrorCode = d.text()
+		case "operations":
+			if n0, ok := d.arrayHeader(); ok {
+				list0 := make([]SandboxOperation, 0, capacity(n0))
+				for d.more(&n0) {
+					list0 = append(list0, SandboxOperation{})
+					list0[len(list0)-1].decodeCBOR(d)
+				}
+				v.Operations = list0
+			} else {
+				v.Operations = nil
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxResultFailed", key)
+			return
+		}
+	}
+}
+
+func (v *SandboxResultDiverged) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *SandboxResultDiverged) fieldCount() int {
+	n := 1
+	if v.EventID != nil {
+		n++
+	}
+	return n
+}
+
+func (v *SandboxResultDiverged) encodeFields(e *encoder) {
+	e.text("message")
+	e.text(v.Message)
+	if v.EventID != nil {
+		e.text("eventId")
+		e.text((*v.EventID))
+	}
+}
+
+func (v *SandboxResultDiverged) decodeCBOR(d *decoder) {
+	*v = SandboxResultDiverged{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "message":
+			v.Message = d.text()
+		case "eventId":
+			if d.null() {
+				v.EventID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.EventID = p0
+			}
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("SandboxResultDiverged", key)
+			return
+		}
+	}
+}
+
 func (v *Spec) encodeCBOR(e *encoder) {
 	e.mapHeader(v.fieldCount())
 	v.encodeFields(e)
@@ -29658,6 +31010,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case ActionSandboxReplay:
+		v.encodeCBOR(e)
+	case *ActionSandboxReplay:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case ActionTimer:
 		v.encodeCBOR(e)
 	case *ActionTimer:
@@ -29903,6 +31263,14 @@ func encodeGenerated(e *encoder, value any) bool {
 	case AnswerReplayed:
 		v.encodeCBOR(e)
 	case *AnswerReplayed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case AnswerSandboxReplayed:
+		v.encodeCBOR(e)
+	case *AnswerSandboxReplayed:
 		if v == nil {
 			e.null()
 		} else {
@@ -32316,6 +33684,118 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case SandboxOperation:
+		v.encodeCBOR(e)
+	case *SandboxOperation:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationAttribute:
+		v.encodeCBOR(e)
+	case *SandboxOperationAttribute:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationHook:
+		v.encodeCBOR(e)
+	case *SandboxOperationHook:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationHookDispose:
+		v.encodeCBOR(e)
+	case *SandboxOperationHookDispose:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationLock:
+		v.encodeCBOR(e)
+	case *SandboxOperationLock:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationLockRelease:
+		v.encodeCBOR(e)
+	case *SandboxOperationLockRelease:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationRate:
+		v.encodeCBOR(e)
+	case *SandboxOperationRate:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationStep:
+		v.encodeCBOR(e)
+	case *SandboxOperationStep:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxOperationWait:
+		v.encodeCBOR(e)
+	case *SandboxOperationWait:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxResult:
+		v.encodeCBOR(e)
+	case *SandboxResult:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxResultCompleted:
+		v.encodeCBOR(e)
+	case *SandboxResultCompleted:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxResultDiverged:
+		v.encodeCBOR(e)
+	case *SandboxResultDiverged:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxResultFailed:
+		v.encodeCBOR(e)
+	case *SandboxResultFailed:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
+	case SandboxResultSuspended:
+		v.encodeCBOR(e)
+	case *SandboxResultSuspended:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case SortOrder:
 		e.text(string(v))
 	case Spec:
@@ -32640,6 +34120,8 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case WorkflowVm:
+		e.text(string(v))
 	case WorldCall:
 		v.encodeCBOR(e)
 	case *WorldCall:
@@ -32784,6 +34266,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *ActionReplay:
 		v.decodeCBOR(d)
+	case *ActionSandboxReplay:
+		v.decodeCBOR(d)
 	case *ActionTimer:
 		v.decodeCBOR(d)
 	case *ActionWatch:
@@ -32847,6 +34331,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *AnswerFired:
 		v.decodeCBOR(d)
 	case *AnswerReplayed:
+		v.decodeCBOR(d)
+	case *AnswerSandboxReplayed:
 		v.decodeCBOR(d)
 	case *AnswerStepDone:
 		v.decodeCBOR(d)
@@ -33476,6 +34962,34 @@ func decodeGenerated(d *decoder, value any) bool {
 		v.decodeCBOR(d)
 	case *RunsSetAttributesInput:
 		v.decodeCBOR(d)
+	case *SandboxOperation:
+		v.decodeCBOR(d)
+	case *SandboxOperationAttribute:
+		v.decodeCBOR(d)
+	case *SandboxOperationHook:
+		v.decodeCBOR(d)
+	case *SandboxOperationHookDispose:
+		v.decodeCBOR(d)
+	case *SandboxOperationLock:
+		v.decodeCBOR(d)
+	case *SandboxOperationLockRelease:
+		v.decodeCBOR(d)
+	case *SandboxOperationRate:
+		v.decodeCBOR(d)
+	case *SandboxOperationStep:
+		v.decodeCBOR(d)
+	case *SandboxOperationWait:
+		v.decodeCBOR(d)
+	case *SandboxResult:
+		v.decodeCBOR(d)
+	case *SandboxResultCompleted:
+		v.decodeCBOR(d)
+	case *SandboxResultDiverged:
+		v.decodeCBOR(d)
+	case *SandboxResultFailed:
+		v.decodeCBOR(d)
+	case *SandboxResultSuspended:
+		v.decodeCBOR(d)
 	case *SortOrder:
 		*v = SortOrder(d.text())
 	case *Spec:
@@ -33566,6 +35080,8 @@ func decodeGenerated(d *decoder, value any) bool {
 		*v = WaitStatus(d.text())
 	case *WorkflowInvokePayload:
 		v.decodeCBOR(d)
+	case *WorkflowVm:
+		*v = WorkflowVm(d.text())
 	case *WorldCall:
 		v.decodeCBOR(d)
 	case *WorldCallEventsCreate:
@@ -33661,6 +35177,18 @@ func (v ActionReplay) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *ActionReplay) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v ActionSandboxReplay) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *ActionSandboxReplay) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -34033,6 +35561,18 @@ func (v AnswerReplayed) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *AnswerReplayed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v AnswerSandboxReplayed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *AnswerSandboxReplayed) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 
@@ -37597,6 +39137,174 @@ func (v RunsSetAttributesInput) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *RunsSetAttributesInput) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperation) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperation) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationStep) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationStep) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationWait) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationWait) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationRate) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationRate) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationLock) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationLock) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationLockRelease) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationLockRelease) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationHook) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationHook) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationAttribute) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationAttribute) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxOperationHookDispose) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxOperationHookDispose) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxResult) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxResultSuspended) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxResultSuspended) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxResultCompleted) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxResultCompleted) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxResultFailed) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxResultFailed) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v SandboxResultDiverged) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *SandboxResultDiverged) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

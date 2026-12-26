@@ -251,6 +251,9 @@ impl Session {
                 }
                 self.delivery.replayed(now, result)
             }
+            Answer::SandboxReplayed { .. } => {
+                Err(ProtocolError("no sandbox replay is outstanding".into()))
+            }
             Answer::StepDone { step_id, outcome } => {
                 match &outcome {
                     StepOutcome::Completed { output } => check_value(output)?,
@@ -685,7 +688,8 @@ mod tests {
             codec: Default::default(),
             node_version: String::new(),
             dynamic_workflows: false,
-            quickjs: false,
+            workflow_vms: vec![crate::protocol::sandbox::WorkflowVm::Node],
+            workflow_vm: None,
             frozen_identity: false,
             capabilities: None,
             spec_version: None,

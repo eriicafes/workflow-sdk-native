@@ -42,6 +42,21 @@ export type Action = {
    * them.
    */
   jobs: Job[];
+} | {
+  type: "sandboxReplay";
+  /**
+   * The engine.
+   */
+  engine: WorkflowVm;
+  /**
+   * The run, when the replay starts the workflow over.
+   */
+  run?: Run | null;
+  /**
+   * The events, their payloads opened, in the order the workflow
+   * consumes them.
+   */
+  events: Event[];
 } | StepInvocation & {
   type: "startStep";
 } | {
@@ -837,6 +852,12 @@ export type Answer = {
    * Where it stopped.
    */
   result: ReplayResult;
+} | {
+  type: "sandboxReplayed";
+  /**
+   * Where it stopped.
+   */
+  result: SandboxResult;
 } | {
   type: "stepDone";
   /**
@@ -1674,13 +1695,19 @@ export type DeliveryStart = {
    */
   dynamicWorkflows?: boolean;
   /**
-   * Reports that the host can run workflows on the Workflow SDK's
-   * snapshotting QuickJS VM (`WORKFLOW_VM=quickjs`), and runs the
-   * QuickJS runs itself: the event-limit warning then ends with the
-   * SDK's `QUICKJS_SNAPSHOT_REMEDIATION`, as it does for the SDK's
-   * Node VM runs.
+   * The engines the host runs workflow code on, the Workflow SDK's
+   * `WORKFLOW_VMS` it implements: `node` alone unless it also runs
+   * the SDK's QuickJS VM. The core fails a run on an engine the host
+   * doesn't run (see "QuickJS runs" in `spec/worker-protocol.md`).
    */
-  quickjs?: boolean;
+  workflowVms?: WorkflowVm[];
+  /**
+   * The host's `WORKFLOW_VM`, as its environment sets it: the engine of
+   * a run that records none. Unset or empty, such a run runs on `node`;
+   * any value other than an engine's name fails it, as the Workflow
+   * SDK's `getWorkflowVmFromEnv` does.
+   */
+  workflowVm?: string | null;
   /**
    * Reports that the host keeps the identity of the frozen values it is
    * handed. The core then hands it each object of a value it rebuilds
@@ -5499,6 +5526,291 @@ export type RunsSetAttributesInput = {
 };
 
 /**
+ * One operation a sandboxed engine's workflow holds open, as the Workflow
+ * SDK's QuickJS VM reports it (`PendingOperation`). `hasCreatedEvent`
+ * tells whether the log holds the event that declares it.
+ */
+export type SandboxOperation = {
+  type: "step";
+  /**
+   * The step's ID.
+   */
+  correlationId: string;
+  /**
+   * The step's registered name.
+   */
+  stepId: string;
+  /**
+   * The step's argument list, as the engine serialized it; absent
+   * with `serializationError`.
+   */
+  input?: EncodedValue | null;
+  /**
+   * The `SerializationError` the arguments failed to serialize
+   * with, which the run records as the step's failure.
+   */
+  serializationError?: EncodedValue | null;
+  /**
+   * The log holds the step's `step_created`.
+   */
+  hasCreatedEvent: boolean;
+} | {
+  type: "wait";
+  /**
+   * The wait's ID.
+   */
+  correlationId: string;
+  /**
+   * When it is due.
+   */
+  resumeAt: Timestamp;
+  /**
+   * The log holds its `wait_created`.
+   */
+  hasCreatedEvent: boolean;
+} | {
+  type: "rate";
+  /**
+   * The call's ID.
+   */
+  correlationId: string;
+  /**
+   * The rate limit's key.
+   */
+  key: string;
+  /**
+   * The calls the key lets through per period.
+   */
+  limit: number;
+  /**
+   * The period, in milliseconds.
+   */
+  periodMs: number;
+  /**
+   * The calls the key may save up.
+   */
+  burst?: number | null;
+  /**
+   * The latest the call waits.
+   */
+  expiresAt: Timestamp;
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedKey?: boolean;
+  /**
+   * The log holds its `rate_created`.
+   */
+  hasCreatedEvent: boolean;
+  /**
+   * The slot the World reserved, once the engine read the call's
+   * waiting `rate_created`.
+   */
+  resumeAt?: Timestamp | null;
+  /**
+   * The log slot of that `rate_created`.
+   */
+  createdSlot?: number | null;
+} | {
+  type: "lock";
+  /**
+   * The call's ID.
+   */
+  correlationId: string;
+  /**
+   * The lock's key.
+   */
+  key: string;
+  /**
+   * How many calls may hold the key at once.
+   */
+  concurrency: number;
+  /**
+   * How long a held slot lasts, in milliseconds.
+   */
+  leaseTtlMs: number;
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedKey?: boolean;
+  /**
+   * The log holds its `lock_created`.
+   */
+  hasCreatedEvent: boolean;
+  /**
+   * The call's backstop, once the engine read its waiting
+   * `lock_created`, when the World set one.
+   */
+  retryAt?: Timestamp | null;
+  /**
+   * The log slot of that `lock_created`.
+   */
+  createdSlot?: number | null;
+} | {
+  type: "lockRelease";
+  /**
+   * The lock call's ID.
+   */
+  correlationId: string;
+  /**
+   * The lock's key.
+   */
+  key: string;
+  /**
+   * The fencing token of the slot it releases.
+   */
+  fencingToken: number;
+  /**
+   * The log slot of the call's `lock_acquired`, when known.
+   */
+  acquiredSlot?: number | null;
+  /**
+   * The log holds its `lock_released`.
+   */
+  hasCreatedEvent: boolean;
+} | {
+  type: "hook";
+  /**
+   * The hook's ID.
+   */
+  correlationId: string;
+  /**
+   * Its token.
+   */
+  token: string;
+  /**
+   * The earliest time the token may be reused.
+   */
+  tokenRetentionUntil?: Timestamp | null;
+  /**
+   * HTTP requests to the hook's URL resume it.
+   */
+  isWebhook?: boolean;
+  /**
+   * Take the token from the run that holds it.
+   */
+  force?: boolean;
+  /**
+   * The hook's metadata.
+   */
+  metadata?: EncodedValue | null;
+  /**
+   * The log holds its `hook_created`.
+   */
+  hasCreatedEvent: boolean;
+  /**
+   * The run's start hook, which the run's creation created.
+   */
+  startHook?: boolean;
+  /**
+   * The SDK made the hook for itself.
+   */
+  isSystem?: boolean;
+  /**
+   * An abort controller's hook.
+   */
+  isAbortSignal?: boolean;
+  /**
+   * The workflow aborted the controller: the run records
+   * `abortPayload` on the hook and its stream.
+   */
+  abortRequested?: boolean;
+  /**
+   * The abort's `{ aborted: true, reason }`, as the engine
+   * serialized it.
+   */
+  abortPayload?: EncodedValue | null;
+  /**
+   * The workflow's end disposed of the system hook.
+   */
+  disposed?: boolean;
+  /**
+   * The workflow waits on the hook's creation.
+   */
+  hasGetConflictAwaiter?: boolean;
+} | {
+  type: "attribute";
+  /**
+   * The write's ID.
+   */
+  correlationId: string;
+  /**
+   * The changes, in order.
+   */
+  changes: AttributeChange[];
+  /**
+   * Permits keys with the reserved `$` prefix.
+   */
+  allowReservedAttributes?: boolean;
+  /**
+   * The log holds its `attr_set`.
+   */
+  hasCreatedEvent: boolean;
+} | {
+  type: "hookDispose";
+  /**
+   * The hook's ID.
+   */
+  correlationId: string;
+  /**
+   * The hook's token.
+   */
+  token?: string | null;
+  /**
+   * The log holds its `hook_disposed`.
+   */
+  hasCreatedEvent: boolean;
+};
+
+/**
+ * Where a sandboxed engine's workflow stopped after an
+ * [`Action::SandboxReplay`](crate::worker::Action::SandboxReplay).
+ */
+export type SandboxResult = {
+  type: "suspended";
+  /**
+   * The operations it holds open, in the order it made them.
+   */
+  operations: SandboxOperation[];
+} | {
+  type: "completed";
+  /**
+   * The return value.
+   */
+  output: EncodedValue;
+  /**
+   * The operations it left open, whose events the run still
+   * records before it ends.
+   */
+  operations?: SandboxOperation[];
+} | {
+  type: "failed";
+  /**
+   * The error, as the run's `run_failed` records it.
+   */
+  error: EncodedValue;
+  /**
+   * The error's code, as the Workflow SDK's `classifyRunError`
+   * classifies it: `USER_ERROR` for the workflow's own error.
+   */
+  errorCode: string;
+  /**
+   * The operations it left open, as in `Completed`.
+   */
+  operations?: SandboxOperation[];
+} | {
+  type: "diverged";
+  /**
+   * What diverged.
+   */
+  message: string;
+  /**
+   * The event it diverged at, when it names one.
+   */
+  eventId?: string | null;
+};
+
+/**
  * An order by creation time.
  */
 export type SortOrder = "asc" | "desc";
@@ -6426,6 +6738,12 @@ export type WorkflowInvokePayload = {
    */
   runContext?: RunDispatchContext | null;
 };
+
+/**
+ * An engine that runs workflow code, as the Workflow SDK's `WORKFLOW_VM`
+ * and a run's `executionContext.workflowVm` name it.
+ */
+export type WorkflowVm = "node" | "quickjs";
 
 /**
  * A World call.

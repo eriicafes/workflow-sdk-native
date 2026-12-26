@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::OrchestratorDelivery;
 use crate::protocol::event::JsonValue;
 use crate::protocol::event::{EventKind, EventType};
+use crate::protocol::sandbox::WorkflowVm;
 use crate::protocol::worker::{LogLevel, LogRecord};
 
 /// The step count at which the repeated-step warning is first logged, as
@@ -315,7 +316,7 @@ impl OrchestratorDelivery {
             .rfind(|fraction| count as f64 >= (f64::from(limit) * fraction).ceil())?;
         let run_id = &self.message.run_id.0;
         // Only a host that runs the SDK's QuickJS VM suggests it.
-        let hint = if self.start.quickjs {
+        let hint = if self.start.workflow_vms.contains(&WorkflowVm::Quickjs) {
             format!(" {QUICKJS_SNAPSHOT_REMEDIATION}")
         } else {
             String::new()

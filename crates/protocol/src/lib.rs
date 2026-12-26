@@ -9,7 +9,8 @@
 //!   Workflow SDK stores, so SDK tooling reads runs of every language.
 //! - The worker protocol in [`worker`]: the messages the sans-IO core
 //!   exchanges with its host, which performs World I/O, and with the language
-//!   SDK, which runs workflow and step code.
+//!   SDK, which runs workflow and step code, with [`sandbox`] its messages
+//!   for workflow code on a sandboxed engine such as the SDK's QuickJS VM.
 //!
 //! Beside them, [`client`] holds the World calls tools and clients make,
 //! such as listing runs and reading streams, which the core never asks for,
@@ -32,6 +33,7 @@ pub mod pure;
 pub mod queue;
 pub mod result;
 pub mod rules;
+pub mod sandbox;
 pub mod status;
 pub mod store;
 pub mod time;

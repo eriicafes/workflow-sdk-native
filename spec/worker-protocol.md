@@ -43,6 +43,10 @@ loop:
                                                          Replayed{result}
                                                          // a suspended workflow stays
                                                          // with the SDK, parked
+    SandboxReplay{engine, run, events}
+                         -> engine.replay(events)        SandboxReplayed{result}
+                                                         // a run on a sandboxed engine
+                                                         // (see QuickJS runs)
     StartStep(step)      -> start the step function;     later StepDone{stepId, outcome}
     Timer{id, at}        -> arm a timer;                 later Fired{id}
     Watch{runId, afterSlot}
@@ -130,8 +134,8 @@ loop:
   or any such failure of a step the registry doesn't list). `0` turns a
   step warning off. The event-limit warning ends with the SDK's
   `QUICKJS_SNAPSHOT_REMEDIATION`, which suggests the SDK's snapshotting
-  QuickJS VM, only when `DeliveryStart.quickjs` reports a host that runs
-  it; the SDK's QuickJS runs never reach the core.
+  QuickJS VM, only for a run on `node` when `DeliveryStart.workflowVms`
+  reports a host that runs it.
 - The push's `Events` carry only the events' IDs, which hold their slots:
   the core reads the events it does not know from the log.
 - `DeliveryStart.registry` lists the workflows and steps the SDK registered,
@@ -1345,6 +1349,39 @@ SDK.
 
 The core runs no compensations: the SDK has none, and go-workflow's
 rollbacks are its own.
+
+## QuickJS runs
+
+The Workflow SDK runs a workflow's code on one of two engines, which
+`WORKFLOW_VM` and a run's `executionContext.workflowVm` name: `node`, the
+language's own runtime, and `quickjs`, the SDK's QuickJS VM, a sandboxed
+engine that replays a run from its events. `DeliveryStart.workflowVms`
+lists the engines a host runs (`node` alone by default), and
+`DeliveryStart.workflowVm` is the host's `WORKFLOW_VM`.
+
+The core replays a run on `node` with jobs and commands, as above. It
+replays a run on a sandboxed engine with `SandboxReplay{engine, run, events}`
+instead, answered with `SandboxReplayed{result}`:
+
+- `events` are events of the run's log with their payloads opened, in the
+  order the workflow consumes them (`consumptionOrder`). A replay with
+  `run` boots the engine for the run and hands it the run's whole log; the
+  host discards the workflow it held. A replay without `run` hands the
+  workflow the host holds the events the core has not handed it yet.
+- The engine replays the workflow itself: it matches each operation the
+  workflow makes against the events, draws the operation's ID from the
+  run's seed, and keeps the run's clock. The core sends no command replies.
+- `result` is where the workflow stopped. `Suspended{operations}` lists
+  the operations it holds open, in the order it made them, as the SDK's
+  QuickJS VM reports its `PendingOperation`s: `step`, `wait`, `rate`,
+  `lock`, `lockRelease`, `hook`, `attribute` and `hookDispose`, each with
+  its correlation ID and `hasCreatedEvent`, whether the log holds the
+  event that declares it. `Completed{output, operations}` and
+  `Failed{error, errorCode, operations}` list the operations it left open,
+  whose events the run records before it ends; a failure's `error` and
+  `errorCode` are as the SDK's QuickJS orchestrator records them
+  (`classifyRunError`). `Diverged{message, eventId}` reports a replay
+  divergence the engine found.
 
 ## Deployment affinity
 

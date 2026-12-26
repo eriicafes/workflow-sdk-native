@@ -353,7 +353,8 @@ impl Runtime {
             codec: crate::limits::codec(),
             node_version: String::new(),
             dynamic_workflows: false,
-            quickjs: false,
+            workflow_vms: vec![workflow_sdk_rs_core::protocol::sandbox::WorkflowVm::Node],
+            workflow_vm: None,
             frozen_identity: true,
             capabilities: Some(self.capabilities()),
             spec_version: Some(self.world.spec_version()),
@@ -430,6 +431,13 @@ impl Runtime {
                             watch.end_workflow(Some(&result));
                         }
                         answers.push(Answer::Replayed { result });
+                    }
+                    // The SDK declares only the node engine, which the core
+                    // replays with jobs.
+                    Action::SandboxReplay { engine, .. } => {
+                        return DeliveryOutcome::Retry {
+                            message: format!("the SDK runs no {} engine", engine.name()),
+                        };
                     }
                     Action::StartStep(invocation) => {
                         self.spawn_step(

@@ -22,6 +22,7 @@ use workflow_sdk_rs_protocol::queue::{
     QueueOptions, QueuePayload, RunDispatchContext, RunInput, StepDispatchInput,
     WorkflowInvokePayload,
 };
+use workflow_sdk_rs_protocol::sandbox::WorkflowVm;
 use workflow_sdk_rs_protocol::status::Status;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
@@ -375,7 +376,8 @@ fn worker_messages_round_trip() {
         codec: Codec::Gzip,
         node_version: "24.11.0".into(),
         dynamic_workflows: true,
-        quickjs: false,
+        workflow_vms: vec![WorkflowVm::Node, WorkflowVm::Quickjs],
+        workflow_vm: Some("quickjs".into()),
         frozen_identity: true,
         capabilities: Default::default(),
         spec_version: Some(11),
@@ -1579,4 +1581,145 @@ fn world_rules_round_trip() {
     round_trip(&RulesNext::Done {
         decision: Box::new(nothing),
     });
+}
+
+#[test]
+fn sandbox_messages_round_trip() {
+    use workflow_sdk_rs_protocol::entities::Run;
+    use workflow_sdk_rs_protocol::sandbox::{SandboxOperation, SandboxResult};
+    round_trip(&Action::SandboxReplay {
+        engine: WorkflowVm::Quickjs,
+        run: Some(Box::new(Run {
+            run_id: RunId::from("wrun_01J"),
+            workflow_name: "onboard".into(),
+            status: Status::Running,
+            input: None,
+            output: None,
+            error: None,
+            error_code: String::new(),
+            attributes: Default::default(),
+            deployment_id: "dpl_1".into(),
+            encryption_public_key: String::new(),
+            spec_version: 9,
+            created_at: Timestamp(10),
+            updated_at: Timestamp(10),
+            started_at: Some(Timestamp(11)),
+            completed_at: None,
+            execution_context: [(
+                "workflowVm".to_owned(),
+                workflow_sdk_rs_protocol::value::Value::String("quickjs".into()),
+            )]
+            .into_iter()
+            .collect(),
+            expired_at: None,
+            start_hook: None,
+        })),
+        events: vec![step_created_event()],
+    });
+    round_trip(&Action::SandboxReplay {
+        engine: WorkflowVm::Quickjs,
+        run: None,
+        events: Vec::new(),
+    });
+    let operations = vec![
+        SandboxOperation::Step {
+            correlation_id: "step_01J".into(),
+            step_id: "charge".into(),
+            input: Some(EncodedValue::from(b"devl[[1]]".to_vec())),
+            serialization_error: None,
+            has_created_event: false,
+        },
+        SandboxOperation::Wait {
+            correlation_id: "wait_01J".into(),
+            resume_at: Timestamp(20),
+            has_created_event: true,
+        },
+        SandboxOperation::Rate {
+            correlation_id: "rate_01J".into(),
+            key: "k".into(),
+            limit: 5,
+            period_ms: 60_000,
+            burst: Some(2),
+            expires_at: Timestamp(30),
+            allow_reserved_key: false,
+            has_created_event: true,
+            resume_at: Some(Timestamp(25)),
+            created_slot: Some(4),
+        },
+        SandboxOperation::Lock {
+            correlation_id: "lock_01J".into(),
+            key: "k".into(),
+            concurrency: 1,
+            lease_ttl_ms: 1_000,
+            allow_reserved_key: true,
+            has_created_event: false,
+            retry_at: None,
+            created_slot: None,
+        },
+        SandboxOperation::LockRelease {
+            correlation_id: "lock_01J".into(),
+            key: "k".into(),
+            fencing_token: 3,
+            acquired_slot: Some(6),
+            has_created_event: false,
+        },
+        SandboxOperation::Hook {
+            correlation_id: "hook_01J".into(),
+            token: "abrt_01J".into(),
+            token_retention_until: Some(Timestamp(40)),
+            is_webhook: false,
+            force: false,
+            metadata: None,
+            has_created_event: true,
+            start_hook: false,
+            is_system: true,
+            is_abort_signal: true,
+            abort_requested: true,
+            abort_payload: Some(EncodedValue::from(b"devl[{}]".to_vec())),
+            disposed: false,
+            has_get_conflict_awaiter: false,
+        },
+        SandboxOperation::Attribute {
+            correlation_id: "attr_01J".into(),
+            changes: vec![AttributeChange {
+                key: "stage".into(),
+                value: Some("one".into()),
+            }],
+            allow_reserved_attributes: false,
+            has_created_event: false,
+        },
+        SandboxOperation::HookDispose {
+            correlation_id: "hook_01J".into(),
+            token: Some("t".into()),
+            has_created_event: false,
+        },
+    ];
+    for result in [
+        SandboxResult::Suspended {
+            operations: operations.clone(),
+        },
+        SandboxResult::Completed {
+            output: EncodedValue::from(b"devl[1]".to_vec()),
+            operations: operations.clone(),
+        },
+        SandboxResult::Failed {
+            error: EncodedValue::from(b"devl[{}]".to_vec()),
+            error_code: "USER_ERROR".into(),
+            operations: Vec::new(),
+        },
+        SandboxResult::Diverged {
+            message: "Replay divergence".into(),
+            event_id: Some("evnt_1".into()),
+        },
+    ] {
+        round_trip(&Answer::SandboxReplayed { result });
+    }
+    let json = serde_json::to_value(&operations[5]).unwrap();
+    assert_eq!(json["type"], "hook");
+    assert_eq!(json["isAbortSignal"], true);
+    assert_eq!(json["hasCreatedEvent"], true);
+    assert_eq!(
+        serde_json::to_value(WorkflowVm::Quickjs).unwrap(),
+        "quickjs"
+    );
 }
