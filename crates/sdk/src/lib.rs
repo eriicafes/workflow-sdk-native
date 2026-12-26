@@ -48,20 +48,56 @@
 //! [`StartOptions`].
 //!
 //! Workflow code replays from its start on every delivery, so it must
-//! reach the same steps, sleeps and hooks in the same order every time.
-//! Read the time with [`now`], draw randomness with [`random`],
-//! [`random_bytes`] and [`uuid`], and run futures concurrently with
-//! [`join!`], [`try_join!`] and [`select!`], for futures of different
-//! types, and the combinators in [`future`], such as
+//! reach the same steps, sleeps and hooks in the same order every time:
+//! see [What workflow code may do](#what-workflow-code-may-do).
+//!
+//! # What workflow code may do
+//!
+//! Workflow code orchestrates: it calls steps, starts and awaits runs,
+//! sleeps with [`sleep`] and [`sleep_until`], waits on hooks and webhooks,
+//! aborts with [`AbortController`], takes [`lock`]s and [`rate_limit`]s,
+//! reads the time with [`now`] and draws randomness with [`random`],
+//! [`random_bytes`] and [`uuid`], which replay the same values, and runs
+//! futures concurrently with [`join!`], [`try_join!`] and [`select!`], for
+//! futures of different types, and the combinators in [`future`], such as
 //! [`future::join_all`] and [`future::race`] for a list: all poll in a
-//! fixed order. Never spawn tasks, read the system clock or use Tokio's or
-//! futures' `select!`, which pick at random. `#[workflow]` refuses the
-//! spawns and those `select!`s it sees:
+//! fixed order. Everything else, I/O above all, belongs in a step. What
+//! breaks the rule is caught at compile time, at run time, or only by
+//! convention.
+//!
+//! ## At compile time
+//!
+//! `#[workflow]` reads the function's body as written and refuses, each
+//! with what to use instead:
+//!
+//! - spawning tasks, threads or processes: `tokio::spawn`,
+//!   `spawn_blocking`, `spawn_local`, `std::thread::spawn` and `scope`, a
+//!   bare `spawn(..)` and any `.spawn(..)`;
+//! - the system clock: `SystemTime::now`, `Instant::now`, chrono's
+//!   `Utc::now` and `Local::now`, time's `OffsetDateTime::now_utc`;
+//! - randomness: `rand`, `fastrand` and `getrandom`, `thread_rng`,
+//!   `Uuid::new_v4` and `now_v7`;
+//! - timers and blocking waits: `tokio::time`'s `sleep`, `sleep_until`,
+//!   `interval` and `timeout`, `std::thread::sleep`;
+//! - I/O: `std::fs`, `tokio::fs`, `std::process`, `File::open`, sockets,
+//!   and the HTTP clients `reqwest`, `ureq` and `hyper`;
+//! - resuming hooks: [`resume_hook`], [`Client::resume_hook`],
+//!   [`TypedHook::resume`] and `resume_on`, `resume_webhook`;
+//! - Tokio's and futures' `select!`, which pick a ready future at random.
+//!   A bare `select!` in a workflow body is [`select!`], whatever the module
+//!   imports.
 //!
 //! ```compile_fail
 //! #[workflow::workflow]
 //! async fn racy() -> u32 {
 //!     tokio::spawn(async { 1 }).await.unwrap()
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! #[workflow::workflow]
+//! async fn stamped() -> u64 {
+//!     std::time::SystemTime::now().elapsed().unwrap().as_secs()
 //! }
 //! ```
 //!
@@ -86,6 +122,58 @@
 //!     }
 //! }
 //! ```
+//!
+//! The macro has no name resolution: it checks paths as written, so it
+//! catches a refused path the body imports under another name, but not a
+//! name imported or re-exported outside the body, or a call in a helper the
+//! body calls. Clippy resolves names: the crate ships `clippy/clippy.toml`,
+//! whose `disallowed-methods` and `disallowed-types` list the same calls,
+//! and `#[workflow]` denies both lints on each workflow body. Copy the file
+//! into the crate or workspace that defines the workflows, or point the
+//! `CLIPPY_CONF_DIR` environment variable at a directory that holds it,
+//! and allow the two lints everywhere else, so steps may make those calls:
+//!
+//! ```toml
+//! [lints.clippy]
+//! disallowed_methods = "allow"
+//! disallowed_types = "allow"
+//! ```
+//!
+//! `cargo clippy` then refuses `use tokio::spawn as go;` at the top of a
+//! module, and `go(..)` in a workflow body, but not in a step. It still
+//! doesn't follow calls into helpers.
+//!
+//! ## At run time
+//!
+//! - Workflow code runs on a thread of its own, outside Tokio's runtime: a
+//!   Tokio timer, socket, file or task it reaches, in a helper too, panics
+//!   at once and fails the run with an error that names Tokio.
+//! - A future that something outside the replay wakes, such as a channel
+//!   another thread sends on, fails the run with an error that says the
+//!   workflow awaited a future that is not a workflow operation.
+//! - The SDK's calls that belong in steps, such as [`resume_hook`] and the
+//!   stream readers and writers, fail in workflow code with an error that
+//!   says to call them in a step.
+//! - Each replay sends its commands to the core, which compares them with
+//!   the run's log: a step, sleep or hook that differs from the log's stops
+//!   the replay as a divergence.
+//! - In tests, `worlds::testing`'s `TestWorld` replays each run that
+//!   completes once more from its log and fails the run when the replay
+//!   differs, which catches what a single delivery never replays.
+//!
+//! ## By convention only
+//!
+//! Nothing checks the rest; workflow code keeps to it:
+//!
+//! - Iterate a `HashMap` or `HashSet` only where the order doesn't matter:
+//!   their order differs between processes. Use a `BTreeMap`, or sort.
+//! - Read no globals, statics, thread-locals or environment variables that
+//!   may change between deliveries, and keep no state between runs.
+//! - Keep I/O, clocks and randomness out of the helpers workflow code
+//!   calls, which neither check sees into.
+//! - Keep the order of a deployed workflow's steps, sleeps and hooks:
+//!   start a new workflow, or a new run on the latest deployment, to
+//!   change it.
 //!
 //! # Steps
 //!

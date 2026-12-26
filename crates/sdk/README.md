@@ -267,6 +267,60 @@ new run), `typed_hook` (`define_hook` shared by the workflow and its
 sender) and `testing` (tests with their own World and a paused clock) on
 the test World; and `postgres` and `remote`.
 
+## What workflow code may do
+
+Workflow code replays from its start on every delivery, so it must reach the
+same steps, sleeps and hooks in the same order every time. It calls steps,
+starts and awaits runs, sleeps with `workflow::sleep`, waits on hooks, aborts
+with `AbortController`, takes locks and rate limits, reads the time with
+`workflow::now()`, draws randomness with `workflow::random()`, `random_bytes`
+and `uuid()`, and runs futures together with `workflow::join!`, `try_join!`,
+`select!` and `workflow::future`'s combinators, which poll in a fixed order.
+Everything else, I/O above all, belongs in a step.
+
+**At compile time**, `#[workflow]` reads the body as written and refuses,
+naming what to use instead: spawning tasks, threads or processes
+(`tokio::spawn`, `spawn_blocking`, `std::thread::spawn`, a bare `spawn(..)`);
+the system clock (`SystemTime::now`, `Instant::now`, `Utc::now`); randomness
+(`rand`, `fastrand`, `getrandom`, `Uuid::new_v4`); Tokio's timers and
+`std::thread::sleep`; file, process and socket I/O and the HTTP clients
+`reqwest`, `ureq` and `hyper`; resuming hooks (`resume_hook`,
+`TypedHook::resume`); and Tokio's and futures' `select!`, which pick at
+random. A bare `select!` in a workflow body is `workflow::select!`, whatever
+the module imports.
+
+The macro has no name resolution, so it misses a name imported or
+re-exported outside the body and calls in helpers. Clippy resolves names: the
+crate ships [`clippy/clippy.toml`](clippy/clippy.toml), whose
+`disallowed-methods` and `disallowed-types` list the same calls, and
+`#[workflow]` denies both lints on each workflow body. Copy the file into
+your crate or workspace, or point `CLIPPY_CONF_DIR` at a directory holding
+it, and allow the two lints everywhere else so steps may make those calls:
+
+```toml
+[lints.clippy]
+disallowed_methods = "allow"
+disallowed_types = "allow"
+```
+
+`cargo clippy` then refuses `go(..)` in a workflow body after
+`use tokio::spawn as go;`, and accepts it in a step.
+
+**At run time**, workflow code runs on a thread of its own outside Tokio's
+runtime, so a Tokio timer, socket or task it reaches, in a helper too,
+panics at once and fails the run with an error naming Tokio; a future woken
+from outside the replay, such as a channel another thread sends on, fails
+the run as a future that is not a workflow operation; the SDK's step-only
+calls fail with an error saying so; and the core stops a replay whose
+commands differ from the run's log. In tests, `TestWorld` replays each
+completed run once more and fails it when the replay differs.
+
+**By convention only**: iterate a `HashMap` or `HashSet` only where order
+doesn't matter (use a `BTreeMap`, or sort); read no globals, statics or
+environment variables that may change between deliveries; keep I/O, clocks
+and randomness out of the helpers workflow code calls; and keep the order of
+a deployed workflow's steps, sleeps and hooks.
+
 ## Errors
 
 `workflow::Error` is the error workflows, steps and the SDK's calls
