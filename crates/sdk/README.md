@@ -260,7 +260,12 @@ body. Workflows and steps are found at link time, and named
 `workflow//<module>//<function>` and `step//<module>//<function>`.
 `workflow::rate_limit`, `workflow::lock` and `workflow::with_lock` are the
 SDK's `experimental_rateLimit()` and `experimental_lock()`; a lock slot is
-released when dropped. See [`examples/`](examples/).
+released when dropped. See [`examples/`](examples/): `order` and `locks` on
+the Local World; `approval` (a run started with its hook), `cancellation`,
+`saga` (compensating steps), `continue_as_new` (a loop that continues in a
+new run), `typed_hook` (`define_hook` shared by the workflow and its
+sender) and `testing` (tests with their own World and a paused clock) on
+the test World; and `postgres` and `remote`.
 
 ## Errors
 

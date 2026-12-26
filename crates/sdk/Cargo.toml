@@ -118,6 +118,22 @@ name = "cancellation"
 required-features = ["testing"]
 
 [[example]]
+name = "saga"
+required-features = ["testing"]
+
+[[example]]
+name = "continue_as_new"
+required-features = ["testing"]
+
+[[example]]
+name = "typed_hook"
+required-features = ["testing"]
+
+[[example]]
+name = "testing"
+required-features = ["testing"]
+
+[[example]]
 name = "postgres"
 required-features = ["postgres"]
 
