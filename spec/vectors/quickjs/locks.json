@@ -57,11 +57,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[true]",
      "stepName": "qjs_id",
      "workflowName": "locks"
@@ -142,10 +137,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
      "result": "devl[true]",
      "stepName": "qjs_id",
      "workflowName": "locks"
@@ -203,36 +194,6 @@
       "workflowVm": "quickjs"
      },
      "input": "devl[[]]",
-     "workflowName": "locks"
-    }
-   ]
-  },
-  {
-   "index": 4,
-   "node": [
-    "step_completed",
-    "<1>",
-    {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
-     "result": "devl[true]",
-     "stepName": "qjs_id",
-     "workflowName": "locks"
-    }
-   ],
-   "quickjs": [
-    "step_completed",
-    "<1>",
-    {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
-     "result": "devl[true]",
-     "stepName": "qjs_id",
      "workflowName": "locks"
     }
    ]

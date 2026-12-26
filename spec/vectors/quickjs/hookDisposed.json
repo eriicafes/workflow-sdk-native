@@ -51,10 +51,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "preclaimedStart"
-     ],
      "result": "devl[1]",
      "stepName": "qjs_id",
      "workflowName": "hookDisposed"
@@ -83,11 +79,6 @@
     "<2>",
     {
      "eventCount": 5,
-     "optimizations": [
-      "turbo",
-      "preclaimedStart",
-      "retained"
-     ],
      "result": "devl[2]",
      "stepCount": 1,
      "stepName": "qjs_id",
@@ -154,10 +145,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
      "result": "devl[1]",
      "stepName": "qjs_id",
      "workflowName": "hookDisposed"
@@ -238,46 +225,12 @@
    ]
   },
   {
-   "index": 4,
-   "node": [
-    "step_completed",
-    "<1>",
-    {
-     "optimizations": [
-      "turbo",
-      "preclaimedStart"
-     ],
-     "result": "devl[1]",
-     "stepName": "qjs_id",
-     "workflowName": "hookDisposed"
-    }
-   ],
-   "quickjs": [
-    "step_completed",
-    "<1>",
-    {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
-     "result": "devl[1]",
-     "stepName": "qjs_id",
-     "workflowName": "hookDisposed"
-    }
-   ]
-  },
-  {
    "index": 7,
    "node": [
     "step_completed",
     "<2>",
     {
      "eventCount": 5,
-     "optimizations": [
-      "turbo",
-      "preclaimedStart",
-      "retained"
-     ],
      "result": "devl[2]",
      "stepCount": 1,
      "stepName": "qjs_id",

@@ -46,10 +46,6 @@
     "step_completed",
     "<0>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart"
-     ],
      "result": "devl[1]",
      "stepName": "qjs_id",
      "workflowName": "throws"
@@ -111,11 +107,6 @@
     "step_completed",
     "<0>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[1]",
      "stepName": "qjs_id",
      "workflowName": "throws"
@@ -165,36 +156,6 @@
       "workflowVm": "quickjs"
      },
      "input": "devl[[]]",
-     "workflowName": "throws"
-    }
-   ]
-  },
-  {
-   "index": 3,
-   "node": [
-    "step_completed",
-    "<0>",
-    {
-     "optimizations": [
-      "turbo",
-      "optimisticStart"
-     ],
-     "result": "devl[1]",
-     "stepName": "qjs_id",
-     "workflowName": "throws"
-    }
-   ],
-   "quickjs": [
-    "step_completed",
-    "<0>",
-    {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
-     "result": "devl[1]",
-     "stepName": "qjs_id",
      "workflowName": "throws"
     }
    ]

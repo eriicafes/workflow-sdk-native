@@ -8,6 +8,9 @@
 // Each run is named with the same ULID on both engines. IDs, which the run's
 // seed draws, are renamed in order of appearance, and the World's times and
 // the measured latencies are left out, so the logs compare event for event.
+// So are a step's latency `optimizations`: which of them a step records
+// depends on whether the run's `run_started` or a batch's writes landed
+// before the step started, which differs from one generation to the next.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -164,6 +167,7 @@ const DROPPED = new Set([
   'createdAt', 'occurredAt', 'startedAt', 'updatedAt', 'completedAt', 'retryAfter', 'resumeAt', 'expiresAt',
   'leaseExpiresAt', 'requestedAt', 'nodeVersion', 'deploymentId', 'traceCarrier', 'stack',
   'creatorMessageId', 'messageId', 'ownerMessageId', 'ttfs', 'stso', 'rsfs', 'finalSchedulingReplay',
+  'optimizations',
 ]);
 
 // The corpus: each workflow, its arguments, and what drives it from outside.

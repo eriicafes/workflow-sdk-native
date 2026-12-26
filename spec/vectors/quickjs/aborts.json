@@ -57,10 +57,6 @@
     "step_completed",
     "<2>",
     {
-     "optimizations": [
-      "turbo",
-      "preclaimedStart"
-     ],
      "result": "devl[false]",
      "stepName": "qjs_signal",
      "workflowName": "aborts"
@@ -90,11 +86,6 @@
     "<4>",
     {
      "eventCount": 5,
-     "optimizations": [
-      "turbo",
-      "preclaimedStart",
-      "retained"
-     ],
      "result": "devl[true]",
      "stepCount": 1,
      "stepName": "qjs_signal",
@@ -167,10 +158,6 @@
     "step_completed",
     "<2>",
     {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
      "result": "devl[false]",
      "stepName": "qjs_signal",
      "workflowName": "aborts"
@@ -252,46 +239,12 @@
    ]
   },
   {
-   "index": 4,
-   "node": [
-    "step_completed",
-    "<2>",
-    {
-     "optimizations": [
-      "turbo",
-      "preclaimedStart"
-     ],
-     "result": "devl[false]",
-     "stepName": "qjs_signal",
-     "workflowName": "aborts"
-    }
-   ],
-   "quickjs": [
-    "step_completed",
-    "<2>",
-    {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
-     "result": "devl[false]",
-     "stepName": "qjs_signal",
-     "workflowName": "aborts"
-    }
-   ]
-  },
-  {
    "index": 7,
    "node": [
     "step_completed",
     "<4>",
     {
      "eventCount": 5,
-     "optimizations": [
-      "turbo",
-      "preclaimedStart",
-      "retained"
-     ],
      "result": "devl[true]",
      "stepCount": 1,
      "stepName": "qjs_signal",

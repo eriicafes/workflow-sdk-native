@@ -45,10 +45,6 @@
     "step_completed",
     "<0>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart"
-     ],
      "result": "devl[0]",
      "stepName": "qjs_add",
      "workflowName": "sequence"
@@ -70,11 +66,6 @@
     "<1>",
     {
      "eventCount": 4,
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[1]",
      "stepCount": 1,
      "stepName": "qjs_add",
@@ -97,11 +88,6 @@
     "<2>",
     {
      "eventCount": 6,
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[3]",
      "stepCount": 2,
      "stepName": "qjs_add",
@@ -124,11 +110,6 @@
     "<3>",
     {
      "eventCount": 8,
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[6]",
      "stepCount": 3,
      "stepName": "qjs_add",
@@ -187,10 +168,6 @@
     "step_completed",
     "<0>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart"
-     ],
      "result": "devl[0]",
      "stepName": "qjs_add",
      "workflowName": "sequence"
@@ -212,11 +189,6 @@
     "<1>",
     {
      "eventCount": 4,
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[1]",
      "stepCount": 1,
      "stepName": "qjs_add",
@@ -239,11 +211,6 @@
     "<2>",
     {
      "eventCount": 6,
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[3]",
      "stepCount": 2,
      "stepName": "qjs_add",
@@ -266,11 +233,6 @@
     "<3>",
     {
      "eventCount": 8,
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[6]",
      "stepCount": 3,
      "stepName": "qjs_add",

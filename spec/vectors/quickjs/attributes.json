@@ -58,11 +58,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[1]",
      "stepName": "qjs_id",
      "workflowName": "attributes"
@@ -154,11 +149,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[1]",
      "stepName": "qjs_id",
      "workflowName": "attributes"

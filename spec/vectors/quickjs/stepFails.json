@@ -48,10 +48,6 @@
     {
      "attempt": 1,
      "error": "devl[[\"FatalError\",1],{\"message\":2,\"stack\":3,\"cause\":4},\"Step \\\"qjs_fail\\\" failed after 0 retries: step failed\",\"<stack>\",[\"Error\",5],{\"name\":6,\"message\":7,\"stack\":3},\"Error\",\"step failed\"]",
-     "optimizations": [
-      "turbo",
-      "preclaimedStart"
-     ],
      "stepName": "qjs_fail",
      "workflowName": "stepFails"
     }
@@ -113,10 +109,6 @@
     {
      "attempt": 1,
      "error": "devl[[\"FatalError\",1],{\"message\":2,\"stack\":3,\"cause\":4},\"Step \\\"qjs_fail\\\" failed after 0 retries: step failed\",\"<stack>\",[\"Error\",5],{\"name\":6,\"message\":7,\"stack\":3},\"Error\",\"step failed\"]",
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
      "stepName": "qjs_fail",
      "workflowName": "stepFails"
     }
@@ -164,37 +156,6 @@
       "workflowVm": "quickjs"
      },
      "input": "devl[[]]",
-     "workflowName": "stepFails"
-    }
-   ]
-  },
-  {
-   "index": 3,
-   "node": [
-    "step_failed",
-    "<0>",
-    {
-     "attempt": 1,
-     "error": "devl[[\"FatalError\",1],{\"message\":2,\"stack\":3,\"cause\":4},\"Step \\\"qjs_fail\\\" failed after 0 retries: step failed\",\"<stack>\",[\"Error\",5],{\"name\":6,\"message\":7,\"stack\":3},\"Error\",\"step failed\"]",
-     "optimizations": [
-      "turbo",
-      "preclaimedStart"
-     ],
-     "stepName": "qjs_fail",
-     "workflowName": "stepFails"
-    }
-   ],
-   "quickjs": [
-    "step_failed",
-    "<0>",
-    {
-     "attempt": 1,
-     "error": "devl[[\"FatalError\",1],{\"message\":2,\"stack\":3,\"cause\":4},\"Step \\\"qjs_fail\\\" failed after 0 retries: step failed\",\"<stack>\",[\"Error\",5],{\"name\":6,\"message\":7,\"stack\":3},\"Error\",\"step failed\"]",
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
-     "stepName": "qjs_fail",
      "workflowName": "stepFails"
     }
    ]

@@ -53,11 +53,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
      "result": "devl[\"rated\"]",
      "stepName": "qjs_id",
      "workflowName": "rates"
@@ -125,10 +120,6 @@
     "step_completed",
     "<1>",
     {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
      "result": "devl[\"rated\"]",
      "stepName": "qjs_id",
      "workflowName": "rates"
@@ -177,36 +168,6 @@
       "workflowVm": "quickjs"
      },
      "input": "devl[[]]",
-     "workflowName": "rates"
-    }
-   ]
-  },
-  {
-   "index": 4,
-   "node": [
-    "step_completed",
-    "<1>",
-    {
-     "optimizations": [
-      "turbo",
-      "optimisticStart",
-      "retained"
-     ],
-     "result": "devl[\"rated\"]",
-     "stepName": "qjs_id",
-     "workflowName": "rates"
-    }
-   ],
-   "quickjs": [
-    "step_completed",
-    "<1>",
-    {
-     "optimizations": [
-      "turbo",
-      "retained"
-     ],
-     "result": "devl[\"rated\"]",
-     "stepName": "qjs_id",
      "workflowName": "rates"
     }
    ]
