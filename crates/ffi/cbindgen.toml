@@ -10,8 +10,9 @@ usize_is_size_t = true
 
 [export]
 include = ["WfnStatus"]
-# The WebAssembly module's imports from its host, not part of the C ABI.
-exclude = ["zstd_compress", "zstd_decompress"]
+# The WebAssembly module's imports from its host and its wasm-only exports,
+# not part of the C ABI.
+exclude = ["zstd_compress", "zstd_decompress", "wdk_panic_message"]
 
 [export.rename]
 "Session" = "WfnSession"
