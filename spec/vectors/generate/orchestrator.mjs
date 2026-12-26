@@ -4611,3 +4611,33 @@ const setupFailed = (message) => ({ level: 'error', message: 'Fatal runtime erro
   writeHook(v, newEvent('hook_created', { token: 'order-1', isWebhook: false }, h), 2, 2);
   v.done({ type: 'ack' }).write(`${HOOK_SOURCE}; workflow/hook.js > createHook option checks`);
 }
+
+// A payload of the log that fails to decrypt fails the run with the SDK's
+// `RuntimeDecryptionError`, which failRun records as `RUNTIME_ERROR`,
+// rather than delivering the message again: the run's input, and a step's
+// result its replay takes. Each is encrypted and the run has no key.
+{
+  const DECRYPT_SOURCE = `${SPEC9} > failRun; serialization/encryption.js > decrypt; classify-error.js > classifyRunError (RuntimeDecryptionError)`;
+  const encrypted = b64(Buffer.concat([Buffer.from('encr'), Buffer.alloc(40, 7)]));
+  const failure = new errs.RuntimeDecryptionError('Encrypted data encountered but no encryption key is available. Encryption is not configured or no key was provided for this run.');
+  const errorCode = classifyRunError(failure);
+  const failed = (v, eventCount, seqInBand) => {
+    v.log({ level: 'error', message: 'Error while running workflow', attributes: { workflowRunId: RUN_ID, errorCode, errorName: failure.name, errorMessage: failure.message, errorStack: noStack(failure).stack } });
+    return failWith(v, failure, eventCount, seqInBand, errorCode);
+  };
+  {
+    eventSeq = 90;
+    const v = new Vector('orchestrator-input-undecryptable', "a run whose input fails to decrypt fails with a RuntimeDecryptionError", deliveryStart());
+    read(v, {}, [event('run_created', { workflowName: WORKFLOW, input: encrypted }, T0), runStarted()]);
+    await failed(v, 2, 2);
+    v.write(DECRYPT_SOURCE);
+  }
+  {
+    eventSeq = 90;
+    const v = new Vector('orchestrator-result-undecryptable', "a run whose step result fails to decrypt fails with a RuntimeDecryptionError", deliveryStart());
+    const completed = event('step_completed', { stepName: STEP, workflowName: WORKFLOW, result: encrypted }, T0 + 80, ids[0]);
+    read(v, {}, [runCreated(), runStarted(), stepCreated(ids[0]), stepStarted(ids[0], T0 + 70), completed], 4);
+    await failed(v, 5, 4);
+    v.write(DECRYPT_SOURCE);
+  }
+}

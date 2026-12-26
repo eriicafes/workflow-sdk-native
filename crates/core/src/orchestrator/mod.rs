@@ -189,6 +189,9 @@ pub(crate) struct OrchestratorDelivery {
     run: Option<Run>,
     keys: Option<RunKeys>,
     keys_read: bool,
+    /// A payload of the log that failed to decrypt, which fails the run
+    /// instead of the delivery being retried.
+    unopened: std::cell::Cell<Option<envelope::EnvelopeError>>,
     log: Log,
     /// The run's in-band count as of the last read or write, which fences
     /// the orchestrator's writes.
@@ -672,6 +675,7 @@ impl OrchestratorDelivery {
             run: None,
             keys: None,
             keys_read: false,
+            unopened: std::cell::Cell::new(None),
             log: Log::default(),
             in_band: 0,
             pass: None,
@@ -1476,10 +1480,15 @@ impl OrchestratorDelivery {
         now: Timestamp,
         result: ReplayResult,
     ) -> Result<Action, String> {
-        if matches!(result, ReplayResult::Suspended)
-            && let Some(jobs) = self.next_activation()?
-        {
-            return Ok(Action::Replay(jobs));
+        if matches!(result, ReplayResult::Suspended) {
+            match self.next_activation() {
+                Ok(Some(jobs)) => return Ok(Action::Replay(jobs)),
+                Ok(None) => {}
+                Err(message) => match self.unopened.take() {
+                    Some(error) => return Ok(self.fail_decryption(&error)),
+                    None => return Err(message),
+                },
+            }
         }
         let pass = self
             .pass
@@ -2233,6 +2242,41 @@ impl OrchestratorDelivery {
                 .iter()
                 .filter(|event| !matches!(event.kind, EventKind::Noop))
                 .count()
+    }
+
+    /// Keeps `error` when it is a decryption failure, for
+    /// [`Self::retry_or_fail`] to fail the run with.
+    pub(super) fn note_unopened(&self, error: &envelope::EnvelopeError) {
+        if error.is_decryption() {
+            self.unopened.set(Some(error.clone()));
+        }
+    }
+
+    /// The delivery's end when a payload of the log could not be opened:
+    /// a payload that failed to decrypt fails the run with a
+    /// `RuntimeDecryptionError` (`RUNTIME_ERROR`), as the SDK's replay
+    /// does, and any other failure retries the delivery with `message`.
+    pub(super) fn retry_or_fail(&mut self, message: String) -> Action {
+        match self.unopened.take() {
+            Some(error) => self.fail_decryption(&error),
+            None => retry(message),
+        }
+    }
+
+    /// Fails the run with the `RuntimeDecryptionError` of a payload that
+    /// failed to decrypt, as the SDK's `failRun` records it.
+    fn fail_decryption(&mut self, error: &envelope::EnvelopeError) -> Action {
+        let error = error.decryption_error();
+        let record = LogRecord::new(LogLevel::Error, "Error while running workflow").with_all([
+            ("workflowRunId", self.message.run_id.0.clone().into()),
+            ("errorCode", RUNTIME_ERROR.into()),
+            ("errorName", "RuntimeDecryptionError".into()),
+            ("errorMessage", error.message.clone().into()),
+            ("errorStack", error.stack().into()),
+        ]);
+        self.log(record);
+        self.pass = None;
+        self.fail_run(None, error, RUNTIME_ERROR)
     }
 
     /// Fails the run with an error of the core's own, in-band.

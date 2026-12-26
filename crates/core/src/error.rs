@@ -107,6 +107,16 @@ impl ErrorRecord {
         }
     }
 
+    /// Returns the SDK's `RuntimeDecryptionError`: a payload that failed
+    /// to decrypt.
+    pub fn decryption(message: &str) -> Self {
+        sdk_error(
+            "RuntimeDecryptionError",
+            message,
+            "runtime-decryption-failed",
+        )
+    }
+
     /// Returns an error of a type the SDK serializes on its own, such as
     /// `FatalError`.
     pub fn typed(r#type: impl Into<String>, message: impl Into<String>) -> Self {

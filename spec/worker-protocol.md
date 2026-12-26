@@ -620,6 +620,19 @@ counts. An orchestrator fails a run whose log holds that many with
 `MaxEventsExceededError` (`MAX_EVENTS_EXCEEDED`), in-band; when its read
 stopped at the ceiling, the message says the log holds at least that many.
 
+### Payloads that do not decrypt
+
+A payload of the log the orchestrator opens for the workflow (the run's
+input, a step's input, result or error, a hook's payload, and the events a
+sandboxed engine replays) that fails to decrypt fails the run, as the SDK's
+replay throws its `RuntimeDecryptionError` and `failRun` records it: an
+encrypted or sealed payload without the run's key, or one whose layer is
+too short or does not open with it. The core logs "Error while running
+workflow" and writes `run_failed` with that error (`RUNTIME_ERROR`),
+in-band. Retrying would open it no better. A payload that fails to open for
+another reason, such as a layer that does not decompress, retries the
+delivery.
+
 ### Most deliveries
 
 An orchestrator message whose `meta.attempt` is past `Limits.maxDeliveries`
@@ -1711,7 +1724,10 @@ knows them without the workflow.
    see State references. `startedAt` is the
    first attempt's start as the log shows it, else this `step_started`'s.
    The step's run carries the run's `startedAt`, or the delivery's `now`
-   when the run has none, and its `rootRunId`.
+   when the run has none, and its `rootRunId`. An input that fails to
+   decrypt does not start the SDK's attempt: the attempt fails with the
+   SDK's `RuntimeDecryptionError`, which the step's retries retry, as the
+   SDK's step handler throws it from the attempt.
 6. Append the outcome the SDK returned:
    - `completed`: `step_completed` with the output, written with the state
      context its input was read with;
@@ -1789,7 +1805,8 @@ register steps by name instead.
 ## Errors the core writes
 
 Some failures are the core's own: attempts used up, deliveries exceeded,
-replay divergence, unregistered workflow or step, maximum events exceeded.
+replay divergence, unregistered workflow or step, maximum events exceeded,
+payloads that do not decrypt.
 For these, the core writes error payloads in the SDK's error format, so it
 carries a small devalue encoder for errors. Every other value comes from the
 SDK as an `EncodedValue`: `devl`, then the devalue text, as a payload's

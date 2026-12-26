@@ -24,6 +24,8 @@ use rand_core::{RngCore, SeedableRng};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
+use crate::error::ErrorRecord;
+
 /// The prefix of devalue text.
 pub const PREFIX_DEVALUE: &[u8; 4] = b"devl";
 /// The prefix of zstd-compressed bytes.
@@ -262,6 +264,27 @@ impl fmt::Display for EnvelopeError {
 }
 
 impl std::error::Error for EnvelopeError {}
+
+impl EnvelopeError {
+    /// Whether the SDK throws the failure as a `RuntimeDecryptionError`: a
+    /// missing key, or an encrypted or sealed layer that does not open.
+    /// Retrying the delivery opens it no better.
+    pub fn is_decryption(&self) -> bool {
+        matches!(
+            self,
+            EnvelopeError::NoKey
+                | EnvelopeError::NoSealKey
+                | EnvelopeError::DecryptShort { .. }
+                | EnvelopeError::KeyAgreement
+                | EnvelopeError::Decrypt
+        )
+    }
+
+    /// The SDK's `RuntimeDecryptionError` of a decryption failure.
+    pub fn decryption_error(&self) -> ErrorRecord {
+        ErrorRecord::decryption(&self.to_string())
+    }
+}
 
 /// Wraps devalue text in the envelope. Text of at least
 /// `COMPRESSION_MIN_BYTES`, prefix included, is compressed with `compression`

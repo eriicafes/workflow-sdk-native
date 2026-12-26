@@ -678,4 +678,24 @@ const mismatchFailed = (error) => ({ method: 'events.create', input: { runId: RU
   v.done({ type: 'ack' }).write(`${SDK_SOURCE}; runtime.js > resumeTrackingFromMessage; runtime/spec9/step-executor.js > reportResumeTtr; runtime/resume-latency.js > computeResumeTtrAttributes`);
 }
 
+// A step whose input fails to decrypt fails its attempt with the SDK's
+// `RuntimeDecryptionError`, as executeStep hydrates the input in the
+// attempt, and the step's retries retry it. The input is encrypted and the
+// run has no key.
+{
+  const encrypted = b64(Buffer.concat([Buffer.from('encr'), Buffer.alloc(40, 7)]));
+  const creation = event('step_created', { stepName: STEP, workflowName: WORKFLOW, input: encrypted }, CREATED);
+  const v = new Vector('step-input-undecryptable', "a step whose input fails to decrypt fails its attempt with a RuntimeDecryptionError, which its retries retry", deliveryStart({ message: stepMessage(creation) }));
+  const [start] = v.calls(call.create('step_started', { stepName: STEP, attempt: 1 }, { stepCreatedAt: CREATED }));
+  v.answer(start, eventResult(started(1, NOW + 5)));
+  const [k] = v.calls(call.key());
+  v.answer(k, ok({ encryptionKey: null }));
+  const failure = new errs.RuntimeDecryptionError('Encrypted data encountered but no encryption key is available. Encryption is not configured or no key was provided for this run.');
+  const data = { stepName: STEP, attempt: 1, error: await errorPayload(failure), retryAfter: NOW + 1005 };
+  const [w] = v.calls(call.create('step_retrying', data));
+  v.answer(w, eventResult(event('step_retrying', data, NOW + 6)));
+  wake(v);
+  v.done({ type: 'redeliver', after: 1000 }).write(`${SDK_SOURCE}; runtime/spec9/step-executor.js > executeStep (hydrateStepArguments); serialization/encryption.js > decrypt`);
+}
+
 console.log('written', readdirSync(OUT).filter((f) => f.startsWith('step-')).length);

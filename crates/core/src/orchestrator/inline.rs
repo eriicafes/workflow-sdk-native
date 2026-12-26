@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::{OrchestratorDelivery, State, carried_input, latency, step_message_key};
 use crate::delivery::StepCompletion;
 use crate::delivery::run_context;
-use crate::delivery::{Action, delay_seconds, devalue_text, retry};
+use crate::delivery::{Action, delay_seconds, devalue_text};
 use crate::envelope;
 use crate::protocol::event::{Event, EventKind, StepResultData, StepStartedData, StepTelemetry};
 use crate::protocol::ids::{EventId, StepId};
@@ -148,7 +148,7 @@ impl OrchestratorDelivery {
             }
             let input = match self.creation_input(step.id) {
                 Ok(input) => input,
-                Err(message) => return Err(retry(message)),
+                Err(message) => return Err(self.retry_or_fail(message)),
             };
             open.push(InlineRun {
                 id: StepId(step.id.to_owned()),
@@ -740,7 +740,10 @@ impl OrchestratorDelivery {
         };
         envelope::open_value(&input.0, self.keys.as_ref())
             .map(EncodedValue::from)
-            .map_err(|error| format!("step {id}'s input: {error}"))
+            .map_err(|error| {
+                self.note_unopened(&error);
+                format!("step {id}'s input: {error}")
+            })
     }
 
     pub(super) fn max_retries(&self, name: &str) -> u32 {

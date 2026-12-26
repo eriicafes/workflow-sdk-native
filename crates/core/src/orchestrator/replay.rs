@@ -105,7 +105,11 @@ impl OrchestratorDelivery {
         };
         let input = match envelope::open_value(&created.input.0, self.keys.as_ref()) {
             Ok(input) => EncodedValue::from(input),
-            Err(error) => return retry(format!("run {}'s input: {error}", run.run_id.0)),
+            Err(error) => {
+                let message = format!("run {}'s input: {error}", run.run_id.0);
+                self.note_unopened(&error);
+                return self.retry_or_fail(message);
+            }
         };
         let start = Job::StartWorkflow {
             at: started,
@@ -150,7 +154,7 @@ impl OrchestratorDelivery {
         let mut jobs = vec![start];
         match self.segment(true) {
             Ok(segment) => jobs.extend(segment),
-            Err(message) => return retry(message),
+            Err(message) => return self.retry_or_fail(message),
         }
         Action::Replay(jobs)
     }
@@ -173,7 +177,7 @@ impl OrchestratorDelivery {
         self.unseen_events = false;
         self.state = State::Replaying;
         self.on_replayed(now, ReplayResult::Suspended)
-            .unwrap_or_else(retry)
+            .unwrap_or_else(|message| self.retry_or_fail(message))
     }
 
     /// Returns the workflow's next activation within the replay: the jobs
@@ -251,7 +255,10 @@ impl OrchestratorDelivery {
         let open = |payload: Option<&Payload>| match payload {
             Some(payload) => envelope::open_value(&payload.0, self.keys.as_ref())
                 .map(|value| value.to_vec())
-                .map_err(|error| format!("{id}'s payload: {error}")),
+                .map_err(|error| {
+                    self.note_unopened(&error);
+                    format!("{id}'s payload: {error}")
+                }),
             None => Ok(b"devl[-1]".to_vec()),
         };
         let pass = self
@@ -518,7 +525,10 @@ impl OrchestratorDelivery {
         let open = |payload: Option<&Payload>, what: fn(&str) -> String| match payload {
             Some(payload) => envelope::open_value(&payload.0, self.keys.as_ref())
                 .map(EncodedValue::from)
-                .map_err(|error| retry(format!("{}: {error}", what(id)))),
+                .map_err(|error| {
+                    self.note_unopened(&error);
+                    retry(format!("{}: {error}", what(id)))
+                }),
             None => Ok(EncodedValue::from(&b"devl[-1]"[..])),
         };
         Ok(match &event.kind {

@@ -178,7 +178,8 @@ enum AfterKey {
 enum AfterStart {
     /// Wait for the body, which runs.
     Body,
-    /// Fail the attempt, whose input the run's state cannot read.
+    /// Fail the attempt, whose input could not be decrypted or the run's
+    /// state cannot read, with the error it threw.
     Unreadable(StepOutcome),
     /// Fail the attempt, whose arguments failed to serialize.
     Unserializable,
@@ -870,6 +871,13 @@ impl StepDelivery {
                 run.encryption = self.keys.is_some();
                 let input = match envelope::open_value(&input.0, self.keys.as_ref()) {
                     Ok(text) => EncodedValue::from(text),
+                    // As the SDK's step handler hydrates the input in the
+                    // attempt, an input that fails to decrypt fails the
+                    // attempt with its `RuntimeDecryptionError`.
+                    Err(error) if error.is_decryption() => {
+                        let outcome = thrown(error.decryption_error());
+                        return self.attempt_threw(attempt, started_at, outcome);
+                    }
                     Err(error) => {
                         return retry(format!("step {}'s input: {error}", self.step_id.0));
                     }
@@ -917,6 +925,29 @@ impl StepDelivery {
         }
     }
 
+    /// Ends an attempt that threw `outcome` before its body ran, once its
+    /// optimistic start, if any, is written.
+    fn attempt_threw(
+        &mut self,
+        attempt: u32,
+        started_at: Timestamp,
+        outcome: StepOutcome,
+    ) -> Action {
+        if let Some(call) = self.optimistic_start.take() {
+            self.state = State::OptimisticStart {
+                attempt,
+                then: AfterStart::Unreadable(outcome),
+            };
+            return Action::Effects(vec![call]);
+        }
+        self.state = State::Running { attempt };
+        let completion = StepCompletion {
+            step_id: self.step_id.clone(),
+            outcome,
+        };
+        self.on_steps(started_at, vec![completion])
+    }
+
     /// Has the SDK run the attempt, with its input read with `context`.
     fn run_attempt(
         &mut self,
@@ -936,19 +967,7 @@ impl StepDelivery {
                     self.step_state = Some((context, step_state));
                 }
                 Err(error) => {
-                    if let Some(call) = self.optimistic_start.take() {
-                        self.state = State::OptimisticStart {
-                            attempt,
-                            then: AfterStart::Unreadable(unreadable_state(&error)),
-                        };
-                        return Action::Effects(vec![call]);
-                    }
-                    self.state = State::Running { attempt };
-                    let completion = StepCompletion {
-                        step_id: self.step_id.clone(),
-                        outcome: unreadable_state(&error),
-                    };
-                    return self.on_steps(started_at, vec![completion]);
+                    return self.attempt_threw(attempt, started_at, unreadable_state(&error));
                 }
             }
         }
@@ -1420,6 +1439,18 @@ pub(crate) fn is_unserializable_step_input(input: &EncodedValue) -> bool {
 /// run's log does not hold fails the step with a `FatalError` caused by the
 /// SDK's `WorkflowStateMissingError`: every retry would fail the same way.
 /// Any other unreadable state is the attempt's error, which retries.
+/// The outcome of an attempt that threw `error`, which its step's retries
+/// may retry.
+fn thrown(error: ErrorRecord) -> StepOutcome {
+    StepOutcome::Failed {
+        error: EncodedValue::from_devalue(error.to_devalue().as_bytes()),
+        message: error.message.clone(),
+        fatal: false,
+        retry_after_ms: None,
+        aborted: false,
+    }
+}
+
 pub(crate) fn unreadable_state(error: &crate::state::StateError) -> StepOutcome {
     let (error, fatal) = match error {
         crate::state::StateError::Missing(message) => {

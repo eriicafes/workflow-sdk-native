@@ -17,7 +17,7 @@ use super::children::Children;
 use super::hooks::PassHook;
 use super::replay::consumption_order;
 use super::*;
-use crate::delivery::{Action, SandboxAsk, devalue_text, retry};
+use crate::delivery::{Action, SandboxAsk, devalue_text};
 use crate::envelope;
 use crate::protocol::entities::AttributeWriter;
 use crate::protocol::event::{
@@ -93,7 +93,10 @@ impl OrchestratorDelivery {
         for &index in &order[fed.unwrap_or(0)..] {
             match open_event(&self.log.events[index], self.keys.as_ref()) {
                 Ok(event) => events.push(event),
-                Err(message) => return retry(message),
+                Err((message, error)) => {
+                    self.note_unopened(&error);
+                    return self.retry_or_fail(message);
+                }
             }
         }
         self.note_fed(fed.is_none().then_some(restore), &events);
@@ -455,16 +458,19 @@ impl OrchestratorDelivery {
 }
 
 /// The event with its payloads opened to the values the SDK reads: `devl`,
-/// then the devalue text.
-fn open_event(event: &Event, keys: Option<&envelope::RunKeys>) -> Result<Event, String> {
+/// then the devalue text, or why one could not be opened.
+fn open_event(
+    event: &Event,
+    keys: Option<&envelope::RunKeys>,
+) -> Result<Event, (String, envelope::EnvelopeError)> {
     let mut event = event.clone();
     let id = event.event_id.0.clone();
-    let open = |payload: &mut Payload| -> Result<(), String> {
+    let open = |payload: &mut Payload| -> Result<(), (String, envelope::EnvelopeError)> {
         if payload.0.is_empty() {
             return Ok(());
         }
         let value = envelope::open_value(&payload.0, keys)
-            .map_err(|error| format!("event {id}'s payload: {error}"))?;
+            .map_err(|error| (format!("event {id}'s payload: {error}"), error))?;
         *payload = Payload::from(value);
         Ok(())
     };
