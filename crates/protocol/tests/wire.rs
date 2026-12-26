@@ -22,7 +22,7 @@ use workflow_sdk_rs_protocol::queue::{
     QueueOptions, QueuePayload, RunDispatchContext, RunInput, StepDispatchInput,
     WorkflowInvokePayload,
 };
-use workflow_sdk_rs_protocol::sandbox::WorkflowVm;
+use workflow_sdk_rs_protocol::sandbox::{QuickJsSettings, WorkflowVm};
 use workflow_sdk_rs_protocol::status::Status;
 use workflow_sdk_rs_protocol::time::{Millis, Timestamp};
 use workflow_sdk_rs_protocol::worker::{
@@ -378,6 +378,12 @@ fn worker_messages_round_trip() {
         dynamic_workflows: true,
         workflow_vms: vec![WorkflowVm::Node, WorkflowVm::Quickjs],
         workflow_vm: Some("quickjs".into()),
+        quickjs: Some(QuickJsSettings {
+            snapshot_threshold: Some("1000".into()),
+            world_snapshots: true,
+            run_keys: true,
+            ..Default::default()
+        }),
         frozen_identity: true,
         capabilities: Default::default(),
         spec_version: Some(11),

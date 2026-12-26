@@ -355,6 +355,7 @@ impl Runtime {
             dynamic_workflows: false,
             workflow_vms: vec![workflow_sdk_rs_core::protocol::sandbox::WorkflowVm::Node],
             workflow_vm: None,
+            quickjs: None,
             frozen_identity: true,
             capabilities: Some(self.capabilities()),
             spec_version: Some(self.world.spec_version()),

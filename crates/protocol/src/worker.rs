@@ -143,6 +143,11 @@ pub struct DeliveryStart {
     /// SDK's `getWorkflowVmFromEnv` does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_vm: Option<String>,
+    /// The QuickJS VM's snapshot settings, and what the process learned of
+    /// the run's snapshots, from a host that runs QuickJS
+    /// ([`WorkflowVm::QuickJs`](crate::sandbox::WorkflowVm::Quickjs)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quickjs: Option<crate::sandbox::QuickJsSettings>,
     /// Reports that the host keeps the identity of the frozen values it is
     /// handed. The core then hands it each object of a value it rebuilds
     /// from the run's state records wrapped as `["Frozen", index, token]`

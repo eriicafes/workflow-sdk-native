@@ -52,7 +52,7 @@ pub(crate) fn resolve(
 }
 
 /// A value as a JavaScript template literal writes it.
-fn template_string(value: &JsonValue) -> String {
+pub(super) fn template_string(value: &JsonValue) -> String {
     match value {
         JsonValue::Null => "null".to_owned(),
         JsonValue::Bool(value) => value.to_string(),

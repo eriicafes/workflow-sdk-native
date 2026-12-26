@@ -16,6 +16,8 @@ pub(crate) mod attributes;
 pub use attributes::check_changes as check_attribute_changes;
 pub(crate) mod aborts;
 mod ahead;
+#[allow(dead_code)]
+mod checkpoint;
 mod children;
 mod engine;
 mod first;

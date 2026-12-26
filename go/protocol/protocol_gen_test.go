@@ -231,6 +231,7 @@ var protocolTypes = map[string]func() any{
 	"QueueMeta":                                    func() any { return new(QueueMeta) },
 	"QueueOptions":                                 func() any { return new(QueueOptions) },
 	"QueueResult":                                  func() any { return new(QueueResult) },
+	"QuickJsSettings":                              func() any { return new(QuickJsSettings) },
 	"RateAcquiredData":                             func() any { return new(RateAcquiredData) },
 	"RateCreatedData":                              func() any { return new(RateCreatedData) },
 	"RateFailedData":                               func() any { return new(RateFailedData) },

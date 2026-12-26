@@ -3700,6 +3700,17 @@
           ],
           "description": "The host's `WORKFLOW_VM`, as its environment sets it: the engine of\na run that records none. Unset or empty, such a run runs on `node`;\nany value other than an engine's name fails it, as the Workflow\nSDK's `getWorkflowVmFromEnv` does."
         },
+        "quickjs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuickJsSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The QuickJS VM's snapshot settings, and what the process learned of\nthe run's snapshots, from a host that runs QuickJS\n([`WorkflowVm::QuickJs`](crate::sandbox::WorkflowVm::Quickjs))."
+        },
         "frozenIdentity": {
           "type": "boolean",
           "description": "Reports that the host keeps the identity of the frozen values it is\nhanded. The core then hands it each object of a value it rebuilds\nfrom the run's state records wrapped as `[\"Frozen\", index, token]`\n([`FROZEN_TAG`]), and the host wraps the object with the same token\nwhen it passes it on, so the core knows it for the same object, as a\nJavaScript workflow passes on the object it got back from a step."
@@ -8582,6 +8593,39 @@
         }
       },
       "description": "The result of queueing one message."
+    },
+    "QuickJsSettings": {
+      "type": "object",
+      "properties": {
+        "snapshotThreshold": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The host's `WORKFLOW_SNAPSHOT_THRESHOLD`, as its environment sets\nit: the snapshot threshold of a run that records none."
+        },
+        "unencryptedSnapshots": {
+          "type": "boolean",
+          "description": "The host's `WORKFLOW_SNAPSHOT_ALLOW_UNENCRYPTED` is `1` or `true`:\nit snapshots runs without an encryption key."
+        },
+        "worldSnapshots": {
+          "type": "boolean",
+          "description": "The World stores VM snapshots (`experimental_snapshots`)."
+        },
+        "runKeys": {
+          "type": "boolean",
+          "description": "The World supplies run encryption keys (`getEncryptionKeyForRun`)."
+        },
+        "belowThreshold": {
+          "type": "boolean",
+          "description": "The process saw the run below its snapshot threshold\n(`runsBelowSnapshotThreshold`)."
+        },
+        "atThreshold": {
+          "type": "boolean",
+          "description": "The process saw the run reach its snapshot threshold\n(`runsAtSnapshotThreshold`)."
+        }
+      },
+      "description": "A host's settings for the snapshots of the Workflow SDK's QuickJS VM,\nand the process's hints about the delivery's run, as the SDK's QuickJS\norchestrator reads them."
     },
     "RateAcquiredData": {
       "type": "object",

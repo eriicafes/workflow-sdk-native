@@ -1458,6 +1458,10 @@ type DeliveryStart struct {
 	// the Workflow SDK's environment variables do; unset fields take the
 	// SDK's defaults.
 	Optimizations *Optimizations `cbor:"optimizations,omitempty"`
+	// The QuickJS VM's snapshot settings, and what the process learned of
+	// the run's snapshots, from a host that runs QuickJS
+	// (WorkflowVm::QuickJs(crate::sandbox::WorkflowVm::Quickjs)).
+	Quickjs *QuickJsSettings `cbor:"quickjs,omitempty"`
 	// The spec version the World declares, its Workflow SDK `specVersion`:
 	// the version it creates runs with, which a health check answers with.
 	// Unset when the World declares none, when a health check answers with
@@ -3124,6 +3128,28 @@ type QueuePayload = any
 type QueueResult struct {
 	// The stored message's ID, when the queue named it.
 	MessageID string `cbor:"messageId,omitempty"`
+}
+
+// QuickJsSettings is a host's settings for the snapshots of the Workflow SDK's QuickJS VM,
+// and the process's hints about the delivery's run, as the SDK's QuickJS
+// orchestrator reads them.
+type QuickJsSettings struct {
+	// The process saw the run reach its snapshot threshold
+	// (`runsAtSnapshotThreshold`).
+	AtThreshold bool `cbor:"atThreshold,omitempty"`
+	// The process saw the run below its snapshot threshold
+	// (`runsBelowSnapshotThreshold`).
+	BelowThreshold bool `cbor:"belowThreshold,omitempty"`
+	// The World supplies run encryption keys (`getEncryptionKeyForRun`).
+	RunKeys bool `cbor:"runKeys,omitempty"`
+	// The host's `WORKFLOW_SNAPSHOT_THRESHOLD`, as its environment sets
+	// it: the snapshot threshold of a run that records none.
+	SnapshotThreshold *string `cbor:"snapshotThreshold,omitempty"`
+	// The host's `WORKFLOW_SNAPSHOT_ALLOW_UNENCRYPTED` is `1` or `true`:
+	// it snapshots runs without an encryption key.
+	UnencryptedSnapshots bool `cbor:"unencryptedSnapshots,omitempty"`
+	// The World stores VM snapshots (`experimental_snapshots`).
+	WorldSnapshots bool `cbor:"worldSnapshots,omitempty"`
 }
 
 // RateAcquiredData is the data of a rate_acquired event. An orchestrator's claim carries only
@@ -5203,7 +5229,7 @@ var FieldKinds = map[string]map[string]string{
 	"CommandSleep":                                 {"until": "time"},
 	"CommandStep":                                  {"input": "bytes", "inputError": "bytes"},
 	"DeleteDataResult":                             {"results": "array:object:DeleteRunDataResult", "summary": "object:DeleteDataSummary"},
-	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "registry": "object:Registry", "store": "object:StoreConfig"},
+	"DeliveryStart":                                {"capabilities": "object:Capabilities", "entropy": "bytes", "limits": "object:Limits", "meta": "object:QueueMeta", "now": "time", "optimizations": "object:Optimizations", "quickjs": "object:QuickJsSettings", "registry": "object:Registry", "store": "object:StoreConfig"},
 	"Event":                                        {"createdAt": "time", "occurredAt": "time"},
 	"EventBatchResult":                             {"events": "array:object:Event"},
 	"EventList":                                    {"data": "array:object:Event", "pageInfo": "object:PageInfo"},
@@ -12811,6 +12837,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.WorkflowVm != nil {
 		n++
 	}
+	if v.Quickjs != nil {
+		n++
+	}
 	if v.FrozenIdentity {
 		n++
 	}
@@ -12878,6 +12907,14 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 	if v.WorkflowVm != nil {
 		e.text("workflowVm")
 		e.text((*v.WorkflowVm))
+	}
+	if v.Quickjs != nil {
+		e.text("quickjs")
+		if v.Quickjs == nil {
+			e.null()
+		} else {
+			v.Quickjs.encodeCBOR(e)
+		}
 	}
 	if v.FrozenIdentity {
 		e.text("frozenIdentity")
@@ -12982,6 +13019,14 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				p0 := new(string)
 				(*p0) = d.text()
 				v.WorkflowVm = p0
+			}
+		case "quickjs":
+			if d.null() {
+				v.Quickjs = nil
+			} else {
+				p0 := new(QuickJsSettings)
+				p0.decodeCBOR(d)
+				v.Quickjs = p0
 			}
 		case "frozenIdentity":
 			v.FrozenIdentity = d.boolean()
@@ -20578,6 +20623,98 @@ func (v *QueueResult) decodeCBOR(d *decoder) {
 		}
 		if d.err != nil {
 			d.err = d.fieldError("QueueResult", key)
+			return
+		}
+	}
+}
+
+func (v *QuickJsSettings) encodeCBOR(e *encoder) {
+	e.mapHeader(v.fieldCount())
+	v.encodeFields(e)
+}
+
+func (v *QuickJsSettings) fieldCount() int {
+	n := 0
+	if v.SnapshotThreshold != nil {
+		n++
+	}
+	if v.UnencryptedSnapshots {
+		n++
+	}
+	if v.WorldSnapshots {
+		n++
+	}
+	if v.RunKeys {
+		n++
+	}
+	if v.BelowThreshold {
+		n++
+	}
+	if v.AtThreshold {
+		n++
+	}
+	return n
+}
+
+func (v *QuickJsSettings) encodeFields(e *encoder) {
+	if v.SnapshotThreshold != nil {
+		e.text("snapshotThreshold")
+		e.text((*v.SnapshotThreshold))
+	}
+	if v.UnencryptedSnapshots {
+		e.text("unencryptedSnapshots")
+		e.bool(bool(v.UnencryptedSnapshots))
+	}
+	if v.WorldSnapshots {
+		e.text("worldSnapshots")
+		e.bool(bool(v.WorldSnapshots))
+	}
+	if v.RunKeys {
+		e.text("runKeys")
+		e.bool(bool(v.RunKeys))
+	}
+	if v.BelowThreshold {
+		e.text("belowThreshold")
+		e.bool(bool(v.BelowThreshold))
+	}
+	if v.AtThreshold {
+		e.text("atThreshold")
+		e.bool(bool(v.AtThreshold))
+	}
+}
+
+func (v *QuickJsSettings) decodeCBOR(d *decoder) {
+	*v = QuickJsSettings{}
+	n, ok := d.mapHeader()
+	if !ok {
+		return
+	}
+	for d.more(&n) {
+		key := d.key()
+		switch string(key) {
+		case "snapshotThreshold":
+			if d.null() {
+				v.SnapshotThreshold = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.SnapshotThreshold = p0
+			}
+		case "unencryptedSnapshots":
+			v.UnencryptedSnapshots = d.boolean()
+		case "worldSnapshots":
+			v.WorldSnapshots = d.boolean()
+		case "runKeys":
+			v.RunKeys = d.boolean()
+		case "belowThreshold":
+			v.BelowThreshold = d.boolean()
+		case "atThreshold":
+			v.AtThreshold = d.boolean()
+		default:
+			d.skip()
+		}
+		if d.err != nil {
+			d.err = d.fieldError("QuickJsSettings", key)
 			return
 		}
 	}
@@ -32820,6 +32957,14 @@ func encodeGenerated(e *encoder, value any) bool {
 		} else {
 			v.encodeCBOR(e)
 		}
+	case QuickJsSettings:
+		v.encodeCBOR(e)
+	case *QuickJsSettings:
+		if v == nil {
+			e.null()
+		} else {
+			v.encodeCBOR(e)
+		}
 	case RateAcquiredData:
 		v.encodeCBOR(e)
 	case *RateAcquiredData:
@@ -34743,6 +34888,8 @@ func decodeGenerated(d *decoder, value any) bool {
 	case *QueueOptions:
 		v.decodeCBOR(d)
 	case *QueueResult:
+		v.decodeCBOR(d)
+	case *QuickJsSettings:
 		v.decodeCBOR(d)
 	case *RateAcquiredData:
 		v.decodeCBOR(d)
@@ -37845,6 +37992,18 @@ func (v QueueResult) MarshalCBOR() ([]byte, error) {
 
 // UnmarshalCBOR decodes the value from the protocol's CBOR.
 func (v *QueueResult) UnmarshalCBOR(data []byte) error {
+	return unmarshalWith(data, v.decodeCBOR)
+}
+
+// MarshalCBOR encodes the value in the protocol's CBOR.
+func (v QuickJsSettings) MarshalCBOR() ([]byte, error) {
+	e := newEncoder()
+	v.encodeCBOR(e)
+	return e.finish()
+}
+
+// UnmarshalCBOR decodes the value from the protocol's CBOR.
+func (v *QuickJsSettings) UnmarshalCBOR(data []byte) error {
 	return unmarshalWith(data, v.decodeCBOR)
 }
 

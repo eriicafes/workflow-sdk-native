@@ -1709,6 +1709,12 @@ export type DeliveryStart = {
    */
   workflowVm?: string | null;
   /**
+   * The QuickJS VM's snapshot settings, and what the process learned of
+   * the run's snapshots, from a host that runs QuickJS
+   * ([`WorkflowVm::QuickJs`](crate::sandbox::WorkflowVm::Quickjs)).
+   */
+  quickjs?: QuickJsSettings | null;
+  /**
    * Reports that the host keeps the identity of the frozen values it is
    * handed. The core then hands it each object of a value it rebuilds
    * from the run's state records wrapped as `["Frozen", index, token]`
@@ -4237,6 +4243,42 @@ export type QueueResult = {
    * The stored message's ID, when the queue named it.
    */
   messageId?: string;
+};
+
+/**
+ * A host's settings for the snapshots of the Workflow SDK's QuickJS VM,
+ * and the process's hints about the delivery's run, as the SDK's QuickJS
+ * orchestrator reads them.
+ */
+export type QuickJsSettings = {
+  /**
+   * The host's `WORKFLOW_SNAPSHOT_THRESHOLD`, as its environment sets
+   * it: the snapshot threshold of a run that records none.
+   */
+  snapshotThreshold?: string | null;
+  /**
+   * The host's `WORKFLOW_SNAPSHOT_ALLOW_UNENCRYPTED` is `1` or `true`:
+   * it snapshots runs without an encryption key.
+   */
+  unencryptedSnapshots?: boolean;
+  /**
+   * The World stores VM snapshots (`experimental_snapshots`).
+   */
+  worldSnapshots?: boolean;
+  /**
+   * The World supplies run encryption keys (`getEncryptionKeyForRun`).
+   */
+  runKeys?: boolean;
+  /**
+   * The process saw the run below its snapshot threshold
+   * (`runsBelowSnapshotThreshold`).
+   */
+  belowThreshold?: boolean;
+  /**
+   * The process saw the run reach its snapshot threshold
+   * (`runsAtSnapshotThreshold`).
+   */
+  atThreshold?: boolean;
 };
 
 /**

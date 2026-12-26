@@ -708,6 +708,7 @@ mod tests {
             dynamic_workflows: false,
             workflow_vms: vec![crate::protocol::sandbox::WorkflowVm::Node],
             workflow_vm: None,
+            quickjs: None,
             frozen_identity: false,
             capabilities: None,
             spec_version: None,

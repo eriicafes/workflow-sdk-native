@@ -310,3 +310,34 @@ impl SandboxOperation {
         }
     }
 }
+
+/// A host's settings for the snapshots of the Workflow SDK's QuickJS VM,
+/// and the process's hints about the delivery's run, as the SDK's QuickJS
+/// orchestrator reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct QuickJsSettings {
+    /// The host's `WORKFLOW_SNAPSHOT_THRESHOLD`, as its environment sets
+    /// it: the snapshot threshold of a run that records none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_threshold: Option<String>,
+    /// The host's `WORKFLOW_SNAPSHOT_ALLOW_UNENCRYPTED` is `1` or `true`:
+    /// it snapshots runs without an encryption key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unencrypted_snapshots: bool,
+    /// The World stores VM snapshots (`experimental_snapshots`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub world_snapshots: bool,
+    /// The World supplies run encryption keys (`getEncryptionKeyForRun`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_keys: bool,
+    /// The process saw the run below its snapshot threshold
+    /// (`runsBelowSnapshotThreshold`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub below_threshold: bool,
+    /// The process saw the run reach its snapshot threshold
+    /// (`runsAtSnapshotThreshold`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_threshold: bool,
+}

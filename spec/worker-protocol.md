@@ -1367,7 +1367,14 @@ The Workflow SDK runs a workflow's code on one of two engines, which
 language's own runtime, and `quickjs`, the SDK's QuickJS VM, a sandboxed
 engine that replays a run from its events. `DeliveryStart.workflowVms`
 lists the engines a host runs (`node` alone by default), and
-`DeliveryStart.workflowVm` is the host's `WORKFLOW_VM`.
+`DeliveryStart.workflowVm` is the host's `WORKFLOW_VM`. A host that runs
+QuickJS sends `DeliveryStart.quickjs`: its `WORKFLOW_SNAPSHOT_THRESHOLD`
+(`snapshotThreshold`) and `WORKFLOW_SNAPSHOT_ALLOW_UNENCRYPTED`
+(`unencryptedSnapshots`), whether the World stores VM snapshots
+(`worldSnapshots`) and supplies run keys (`runKeys`), and whether the
+process saw the run below or at its snapshot threshold (`belowThreshold`,
+`atThreshold`, the SDK's `runsBelowSnapshotThreshold` and
+`runsAtSnapshotThreshold`).
 
 The core chooses a run's engine as the SDK's `useQuickJSVm` does: the
 engine its `executionContext.workflowVm` records, else the host's
