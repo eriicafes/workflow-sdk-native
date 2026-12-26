@@ -4246,7 +4246,7 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   }));
   if (messages.length !== 3) throw new Error(`the SDK logs three warnings, not ${messages.length}`);
   const keys = [`events:${RUN_ID}:0.5`, `repeated:${RUN_ID}:${STEP}:1`, `retries:${RUN_ID}:${STEP}`];
-  const v = new Vector('orchestrator-warnings', "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries; a host that runs the SDK's QuickJS VM gets the event-limit warning's remediation", deliveryStart({ limits, quickjs: true }));
+  const v = new Vector('orchestrator-warnings', "a delivery reports the warnings the SDK logs about the run's log: the event limit near, a step repeated and a step out of retries; a host that runs the SDK's QuickJS VM gets the event-limit warning's remediation", deliveryStart({ limits, workflowVms: ['node', 'quickjs'] }));
   read(v, {}, log, 9);
   v.replay(activation({ type: 'stepFailed', at: T0 + 160, correlationId: s, error: val(boom) }));
   v.command(schedule(), scheduled(s));
@@ -4257,4 +4257,31 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
   v.answer(c, eventResult(event('run_failed', end.data, NOW)));
   v.log(...messages.map((warning, i) => once(keys[i], warning))).done({ type: 'ack' })
     .write('@workflow/core 5.13.0 runtime/event-limit-warning.js > maybeWarnApproachingEventLimit; runtime/repeated-step-warning.js > maybeWarnRepeatedSteps; runtime/retry-exhaustion-warning.js > maybeWarnRepeatedRetryExhaustion');
+}
+
+// A run on an engine the host doesn't run fails in its setup, out of
+// band, before its workflow is looked up.
+const VM_SOURCE = `${SPEC9} > useQuickJSVm, recordWorkflowSetupFailure; runtime/delivery.js > recordFatalRunError`;
+const setupFailed = (message) => `Fatal runtime error during workflow setup: ${message}`;
+{
+  const message = 'Invalid executionContext.workflowVm value: "bogus". Expected one of: node, quickjs.';
+  const v = new Vector('orchestrator-invalid-engine', "a run that records an engine no host runs fails in its setup", deliveryStart({ workflowVms: ['node', 'quickjs'], registry: { workflows: [], steps: [] } }));
+  read(v, { executionContext: { workflowVm: 'bogus' } }, [runCreated(), runStarted()]);
+  const data = { error: await runError(new errs.WorkflowRuntimeError(message)), errorCode: 'RUNTIME_ERROR' };
+  const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 9 } } });
+  v.answer(c, eventResult(event('run_failed', data, NOW)));
+  v.done({ type: 'ack' }, { errors: [setupFailed(message)] }).write(VM_SOURCE);
+}
+{
+  const message = 'Invalid WORKFLOW_VM value: "bogus". Expected one of: node, quickjs.';
+  const input = runInput();
+  const v = new Vector('orchestrator-invalid-engine-turbo', "a turbo delivery on a host whose WORKFLOW_VM names no engine fails the run it started, as a write of the SDK's current spec version", deliveryStart({ message: { runInput: input }, workflowVms: ['node', 'quickjs'], workflowVm: 'bogus' }));
+  const [s, k] = v.calls(call.create(newEvent('run_started', creationData(input)), 1, 1), call.key(input.deploymentId));
+  const started = slotEvent(2, 'run_started', undefined, T0 + 50);
+  v.answer(s, ok({ event: { event: started, events: [], run: run(), allocated: 1 } })).answer(k, ok({ encryptionKey: null }));
+  const error = b64(await ser.dehydrateRunError(noStack(new errs.WorkflowRuntimeError(message)), RUN_ID, undefined, globalThis, false));
+  const data = { error, errorCode: 'RUNTIME_ERROR' };
+  const [c] = v.calls({ method: 'events.create', input: { runId: RUN_ID, event: { eventType: 'run_failed', data, specVersion: 8 } } });
+  v.answer(c, eventResult({ ...event('run_failed', data, NOW), specVersion: 8 }));
+  v.done({ type: 'ack' }, { errors: [setupFailed(message)] }).write(`${VM_SOURCE} (turbo: no run read, so the write's spec version is specVersionForRunWrite(undefined), uncompressed)`);
 }

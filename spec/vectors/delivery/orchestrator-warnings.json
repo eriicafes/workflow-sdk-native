@@ -33,7 +33,10 @@
       "repeatedStepWarningThreshold": 1,
       "retryExhaustionWarningThreshold": 1
     },
-    "quickjs": true,
+    "workflowVms": [
+      "node",
+      "quickjs"
+    ],
     "capabilities": {
       "inBandFence": true
     },

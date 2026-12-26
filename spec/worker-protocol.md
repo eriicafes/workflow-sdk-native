@@ -1359,6 +1359,23 @@ engine that replays a run from its events. `DeliveryStart.workflowVms`
 lists the engines a host runs (`node` alone by default), and
 `DeliveryStart.workflowVm` is the host's `WORKFLOW_VM`.
 
+The core chooses a run's engine as the SDK's `useQuickJSVm` does: the
+engine its `executionContext.workflowVm` records, else the host's
+`WORKFLOW_VM` when set and not empty, else `node`. A value that names no
+engine the host runs fails the run before its workflow is looked up, as
+the SDK fails a run whose setup throws a `WorkflowRuntimeError`
+(`recordFatalRunError`): an out-of-band `run_failed` with code
+`RUNTIME_ERROR` and a plain error named `WorkflowRuntimeError`, such as
+`Invalid executionContext.workflowVm value: "bogus". Expected one of: node,
+quickjs.` or `Invalid WORKFLOW_VM value: "bogus". ...`, listing the
+engines the host runs. The write is of the run's spec version, or, on the
+turbo path, which has read no run, of the SDK's current spec version
+(`SPEC_VERSION_CURRENT`) and uncompressed. The delivery reports
+`Fatal runtime error during workflow setup: <message>` in `Done.errors`
+and acknowledges its message. A run on `quickjs` delivered to a host that
+runs only `node` fails this way: no host can run it unless it runs the
+engine, so delivering it again would not help.
+
 The core replays a run on `node` with jobs and commands, as above. It
 replays a run on a sandboxed engine with `SandboxReplay{engine, run, events}`
 instead, answered with `SandboxReplayed{result}`:

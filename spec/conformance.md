@@ -66,6 +66,10 @@ their first source.
 - **World Remote vectors** (`vectors/world-remote/`): the World Remote
   protocol's encodings, errors, stream reads and deliveries, and scripts of
   RPC calls a server answers (`world-remote.md`).
+- **Engine vectors** (`vectors/engine/`): the engine the SDK's
+  `useQuickJSVm` chooses for a run from its `executionContext` and the
+  host's `WORKFLOW_VM`, or the error it throws (see "QuickJS runs" in
+  `worker-protocol.md`).
 - **QuickJS vectors** (`vectors/quickjs/`): runs of a corpus of
   workflows on the Workflow SDK's node:vm and QuickJS engines, on its Local
   World, and the log each wrote. They pin what the core writes for a run on
@@ -421,6 +425,8 @@ pinned in its `package.json`. `pnpm generate` writes them again:
   same commit.
 - `world-remote.mjs`: the World Remote vectors, from the cases it declares,
   encoded with cbor-x.
+- `engine.mjs`: the engine vectors, from the SDK's `useQuickJSVm` on the
+  inputs of its vm-mode tests and a few more.
 - `quickjs.mjs`: the QuickJS vectors, by running the corpus with the SDK's
   runtime on `@workflow/world-local`, each run in a new data directory with
   its messages handled in process. Runs are named with ULIDs of the time it

@@ -17,6 +17,7 @@ pub use attributes::check_changes as check_attribute_changes;
 pub(crate) mod aborts;
 mod ahead;
 mod children;
+mod engine;
 mod first;
 mod hooks;
 mod inline;
@@ -108,6 +109,8 @@ const COMPLETION_PARENT_RUN_ID: &str = "completionParentRunId";
 const QUICKJS_SNAPSHOT_REMEDIATION: &str = "Run long-running workflows on the QuickJS VM with snapshotting by setting WORKFLOW_VM=quickjs in the environment that starts runs. Snapshotted QuickJS runs resume without replaying the full event log and are exempt from the default per-run event limit. Runs keep the VM they started with.";
 /// The run error code of a failure the workflow's code or its World caused.
 pub(super) const USER_ERROR: &str = "USER_ERROR";
+/// The run error code of the SDK's own runtime errors.
+pub(super) const RUNTIME_ERROR: &str = "RUNTIME_ERROR";
 /// The World refused a write because another orchestrator wrote first.
 pub(super) const IN_BAND_SUPERSEDED: &str = "in_band_superseded";
 /// The World already holds the write, or the run ended.
@@ -453,6 +456,9 @@ enum State {
     /// Waiting for the out-of-band `MAX_DELIVERIES_EXCEEDED` failure of a
     /// run of an earlier spec version.
     EarlierSpecMaxDeliveries,
+    /// Waiting for the out-of-band failure of a run whose setup threw,
+    /// such as one on an engine the host doesn't run.
+    SetupFailed,
     /// Waiting for the run, read again after the World refused a write
     /// because the run may have ended under the delivery; `error` is the
     /// refusal.
@@ -1088,6 +1094,7 @@ impl OrchestratorDelivery {
             State::EarlierSpecKey { spec_version } => {
                 self.fail_earlier_spec(spec_version, results.next())
             }
+            State::SetupFailed => self.setup_failed(results.next()),
             State::EarlierSpecMaxDeliveries => match results.next() {
                 Some(Ok(WorldResult::Event(result))) => {
                     let run = result.run.as_ref().or(self.run.as_ref());

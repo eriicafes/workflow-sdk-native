@@ -1,0 +1,130 @@
+{
+  "name": "the engine of a run, from its executionContext.workflowVm, else the host's WORKFLOW_VM, else node",
+  "source": "@workflow/core 5.13.0 runtime/vm-mode.js useQuickJSVm; vm-mode.test.ts",
+  "kind": "engine",
+  "cases": [
+    {
+      "engine": "node"
+    },
+    {
+      "env": "",
+      "engine": "node"
+    },
+    {
+      "env": "node",
+      "engine": "node"
+    },
+    {
+      "env": "quickjs",
+      "engine": "quickjs"
+    },
+    {
+      "env": "bogus",
+      "error": "Invalid WORKFLOW_VM value: \"bogus\". Expected one of: node, quickjs."
+    },
+    {
+      "env": "QUICKJS",
+      "error": "Invalid WORKFLOW_VM value: \"QUICKJS\". Expected one of: node, quickjs."
+    },
+    {
+      "env": "Node",
+      "error": "Invalid WORKFLOW_VM value: \"Node\". Expected one of: node, quickjs."
+    },
+    {
+      "env": " quickjs",
+      "error": "Invalid WORKFLOW_VM value: \" quickjs\". Expected one of: node, quickjs."
+    },
+    {
+      "env": "node ",
+      "error": "Invalid WORKFLOW_VM value: \"node \". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {},
+      "env": "quickjs",
+      "engine": "quickjs"
+    },
+    {
+      "executionContext": {
+        "workflowVm": "quickjs"
+      },
+      "env": "node",
+      "engine": "quickjs"
+    },
+    {
+      "executionContext": {
+        "workflowVm": "node"
+      },
+      "env": "quickjs",
+      "engine": "node"
+    },
+    {
+      "executionContext": {
+        "workflowVm": "quickjs"
+      },
+      "engine": "quickjs"
+    },
+    {
+      "executionContext": {
+        "workflowVm": "bogus"
+      },
+      "error": "Invalid executionContext.workflowVm value: \"bogus\". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {
+        "workflowVm": "bogus"
+      },
+      "env": "quickjs",
+      "error": "Invalid executionContext.workflowVm value: \"bogus\". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {
+        "workflowVm": "node"
+      },
+      "env": "bogus",
+      "engine": "node"
+    },
+    {
+      "executionContext": {
+        "workflowVm": ""
+      },
+      "env": "quickjs",
+      "error": "Invalid executionContext.workflowVm value: \"\". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {
+        "workflowVm": null
+      },
+      "env": "quickjs",
+      "error": "Invalid executionContext.workflowVm value: \"null\". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {
+        "workflowVm": 5
+      },
+      "error": "Invalid executionContext.workflowVm value: \"5\". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {
+        "workflowVm": true
+      },
+      "error": "Invalid executionContext.workflowVm value: \"true\". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {
+        "workflowVm": [
+          "quickjs",
+          null
+        ]
+      },
+      "error": "Invalid executionContext.workflowVm value: \"quickjs,\". Expected one of: node, quickjs."
+    },
+    {
+      "executionContext": {
+        "workflowVm": {
+          "a": 1
+        }
+      },
+      "error": "Invalid executionContext.workflowVm value: \"[object Object]\". Expected one of: node, quickjs."
+    }
+  ]
+}
