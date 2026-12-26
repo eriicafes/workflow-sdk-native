@@ -140,7 +140,7 @@ impl Storage {
                 let hook = store.get_hook(&input.hook_id.0).map_err(store_error)?;
                 let hook = match hook {
                     Some(hook) if is_available(&store, now, &hook).map_err(store_error)? => hook,
-                    _ => return Err(errors::hook_not_found(&input.hook_id.0)),
+                    _ => return Err(errors::hook_not_found()),
                 };
                 let mut hook = events::with_context(&store, hook).map_err(store_error)?;
                 if input.resolve_data.is_none() {

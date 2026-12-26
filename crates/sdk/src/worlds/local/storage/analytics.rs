@@ -348,7 +348,7 @@ pub(crate) fn call(db: &Connection, tag: Option<&str>, call: ClientCall) -> Resu
             };
             let hook = match hook {
                 Some(hook) => analytics.with_latest_hook_event(hook)?,
-                None => return Err(errors::hook_not_found(&input.hook_id.0).into()),
+                None => return Err(errors::hook_not_found().into()),
             };
             ClientResult::AnalyticsHook(Box::new(hook))
         }

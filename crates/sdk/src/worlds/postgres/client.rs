@@ -354,7 +354,7 @@ impl Db {
                     .await
                     .map_err(fail)?
                     .pop()
-                    .ok_or_else(|| errors::hook_not_found(&input.hook_id.0))?;
+                    .ok_or_else(|| errors::hook_not_found())?;
                 let mut hook = sql::hook(value).map_err(|e| fail(Fail::Store(e)))?;
                 if input.resolve_data.is_none() {
                     hook.strip_data();

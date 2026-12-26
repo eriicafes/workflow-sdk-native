@@ -412,7 +412,7 @@ fn create_in_transaction(
             .as_ref()
             .is_none_or(|hook| hook.run_id.0 != run_id)
         {
-            return Err(errors::hook_not_found(hook_id).into());
+            return Err(errors::hook_not_found().into());
         }
         if matches!(kind, EventKind::HookReceived(_)) {
             let Some(run) = &run else {
@@ -1155,13 +1155,13 @@ fn refuse_disposed_hook_delivery(tx: &Tx<'_>, hook_id: &str, token: &str) -> Res
         } else {
             tx.get_token_owner(token)?
         };
-        let (run_id, hook_id) = match successor {
-            Some(owner) => (owner.run_id.0, owner.hook_id.0),
-            None => (claimed.run_id.0, claimed.hook_id.0),
+        let run_id = match successor {
+            Some(owner) => owner.run_id.0,
+            None => claimed.run_id.0,
         };
-        return Err(errors::hook_force_claimed(token, &run_id, &hook_id).into());
+        return Err(errors::hook_force_claimed(token, &run_id).into());
     }
-    Err(errors::hook_not_found(hook_id).into())
+    Err(errors::hook_not_found().into())
 }
 
 enum HookCreation {

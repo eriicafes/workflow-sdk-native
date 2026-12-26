@@ -549,7 +549,7 @@ impl Hooks for AppendOnlyWorld {
             Some(hook) if records.hook_available(hook, self.now()) => {
                 Ok(Self::hook_view(&records, hook.clone(), input.resolve_data))
             }
-            _ => Err(errors::hook_not_found(&input.hook_id.0)),
+            _ => Err(errors::hook_not_found()),
         };
         Box::pin(std::future::ready(hook))
     }

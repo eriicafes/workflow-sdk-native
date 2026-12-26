@@ -37,13 +37,14 @@ pub fn run_expired(message: String) -> WorldError {
     )
 }
 
-/// `HookNotFoundError`.
-pub fn hook_not_found(hook_id: &str) -> WorldError {
+/// `HookNotFoundError`, whose message, as the SDK's, names no hook: the
+/// caller knows the hook or token it asked for.
+pub fn hook_not_found() -> WorldError {
     error(
         WorldErrorCode::NotFound,
         "hook_not_found",
         Some("HookNotFoundError"),
-        format!("Hook \"{hook_id}\" not found"),
+        "Hook not found".into(),
     )
 }
 
@@ -63,7 +64,7 @@ pub fn hook_conflict(token: &str, conflicting_run_id: &str) -> WorldError {
 }
 
 /// `HookForceClaimedError`: the hook's token went to another run.
-pub fn hook_force_claimed(token: &str, run_id: &str, hook_id: &str) -> WorldError {
+pub fn hook_force_claimed(token: &str, run_id: &str) -> WorldError {
     WorldError {
         conflicting_run_id: Some(RunId(run_id.into())),
         ..error(
@@ -71,7 +72,7 @@ pub fn hook_force_claimed(token: &str, run_id: &str, hook_id: &str) -> WorldErro
             "hook_force_claimed",
             Some("HookForceClaimedError"),
             format!(
-                "Hook token \"{token}\" was force-claimed by another workflow (run \"{run_id}\", hook \"{hook_id}\")"
+                "Hook token \"{token}\" was force-claimed by another workflow (run \"{run_id}\")"
             ),
         )
     }
@@ -168,7 +169,7 @@ pub fn run_already_started(run_id: &str) -> WorldError {
         WorldErrorCode::Conflict,
         "run_already_started",
         Some("EntityConflictError"),
-        format!("Run {run_id} has already started"),
+        format!("Workflow run \"{run_id}\" has already started"),
     )
 }
 
@@ -179,9 +180,30 @@ pub fn unsafe_entity_id(kind: &str, value: &str) -> WorldError {
         "",
         Some("UnsafeEntityIdError"),
         format!(
-            "Invalid {kind} \"{value}\": it must be non-empty and contain no '.', '/', '\\' or NUL"
+            "Unsafe {kind} \"{}\": must not be empty, contain \".\", \"/\", \"\\\", or null bytes",
+            truncate_for_error(value)
         ),
     )
+}
+
+/// The first 48 UTF-16 units of `value`, and an ellipsis when it is longer,
+/// as world-local's `truncateForError`.
+fn truncate_for_error(value: &str) -> String {
+    const MAX: usize = 48;
+    if value.encode_utf16().count() <= MAX {
+        return value.to_owned();
+    }
+    let mut units = 0;
+    let mut kept = String::new();
+    for c in value.chars() {
+        units += c.len_utf16();
+        if units > MAX {
+            break;
+        }
+        kept.push(c);
+    }
+    kept.push('…');
+    kept
 }
 
 /// `assertSafeEntityId`: refuses an ID a World cannot store under.

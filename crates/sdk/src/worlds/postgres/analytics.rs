@@ -614,7 +614,7 @@ impl Analytics<'_> {
             None => self.run_of_hook(hook_id).await?,
         };
         let Some(run_id) = run_id else {
-            return Err(errors::hook_not_found(hook_id));
+            return Err(errors::hook_not_found());
         };
         let mut hooks = Vec::new();
         for event in self.hook_events(&run_id, Some(hook_id)).await? {
@@ -623,7 +623,7 @@ impl Analytics<'_> {
         hooks
             .into_iter()
             .find(|hook| hook.hook_id.0 == hook_id)
-            .ok_or_else(|| errors::hook_not_found(hook_id))
+            .ok_or_else(|| errors::hook_not_found())
     }
 
     /// The run of a hook, found without its run's ID.
