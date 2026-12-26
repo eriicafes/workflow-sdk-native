@@ -86,7 +86,8 @@ pub enum SandboxResult {
     /// The engine found that the workflow does not follow its log, as the
     /// Workflow SDK's `ReplayDivergenceError`.
     Diverged {
-        /// What diverged.
+        /// What diverged: the error's message without the docs link, which
+        /// the core adds as the SDK frames the error.
         message: String,
         /// The event it diverged at, when it names one.
         #[serde(default, skip_serializing_if = "Option::is_none")]

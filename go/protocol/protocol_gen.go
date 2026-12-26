@@ -4356,7 +4356,8 @@ type SandboxResultFailed struct {
 }
 
 type SandboxResultDiverged struct {
-	// What diverged.
+	// What diverged: the error's message without the docs link, which
+	// the core adds as the SDK frames the error.
 	Message string `cbor:"message"`
 	// The event it diverged at, when it names one.
 	EventID *string `cbor:"eventId,omitempty"`

@@ -5801,7 +5801,8 @@ export type SandboxResult = {
 } | {
   type: "diverged";
   /**
-   * What diverged.
+   * What diverged: the error's message without the docs link, which
+   * the core adds as the SDK frames the error.
    */
   message: string;
   /**

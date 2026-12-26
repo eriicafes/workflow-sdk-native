@@ -11705,7 +11705,7 @@
             },
             "message": {
               "type": "string",
-              "description": "What diverged."
+              "description": "What diverged: the error's message without the docs link, which\nthe core adds as the SDK frames the error."
             },
             "eventId": {
               "type": [
