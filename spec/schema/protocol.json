@@ -2563,7 +2563,7 @@
             },
             "input": {
               "$ref": "#/$defs/EncodedValue",
-              "description": "The step's argument list."
+              "description": "The step's argument list. Values the workflow froze are wrapped\nin [`FROZEN_TAG`]."
             },
             "inline": {
               "$ref": "#/$defs/InlinePolicy",
@@ -10851,7 +10851,7 @@
             },
             "output": {
               "$ref": "#/$defs/EncodedValue",
-              "description": "The return value."
+              "description": "The return value. Values the step froze are wrapped in\n[`FROZEN_TAG`]."
             }
           },
           "required": [

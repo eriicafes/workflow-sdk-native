@@ -966,7 +966,8 @@ type Command struct {
 type CommandStep struct {
 	// The step's registered name.
 	StepName string `cbor:"stepName"`
-	// The step's argument list.
+	// The step's argument list. Values the workflow froze are wrapped
+	// in FROZEN_TAG.
 	Input EncodedValue `cbor:"input"`
 	// Whether the orchestrator may run the step itself.
 	Inline InlinePolicy `cbor:"inline"`
@@ -3945,7 +3946,8 @@ type StepOutcome struct {
 }
 
 type StepOutcomeCompleted struct {
-	// The return value.
+	// The return value. Values the step froze are wrapped in
+	// FROZEN_TAG.
 	Output EncodedValue `cbor:"output"`
 }
 

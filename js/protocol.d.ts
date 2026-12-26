@@ -1151,7 +1151,8 @@ export type Command = {
    */
   stepName: string;
   /**
-   * The step's argument list.
+   * The step's argument list. Values the workflow froze are wrapped
+   * in [`FROZEN_TAG`].
    */
   input: EncodedValue;
   /**
@@ -5273,7 +5274,8 @@ export type StepList = {
 export type StepOutcome = {
   type: "completed";
   /**
-   * The return value.
+   * The return value. Values the step froze are wrapped in
+   * [`FROZEN_TAG`].
    */
   output: EncodedValue;
 } | {

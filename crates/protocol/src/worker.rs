@@ -695,7 +695,8 @@ pub enum Command {
     Step {
         /// The step's registered name.
         step_name: String,
-        /// The step's argument list.
+        /// The step's argument list. Values the workflow froze are wrapped
+        /// in [`FROZEN_TAG`].
         input: EncodedValue,
         /// Whether the orchestrator may run the step itself.
         #[serde(default)]
@@ -913,6 +914,15 @@ pub const READ_RETURN_VALUE_STEP: &str = concat!(
     "//Run#readReturnValue"
 );
 
+/// The devalue type an SDK wraps a value in to mark it frozen, as a
+/// JavaScript workflow freezes a value with `Object.freeze` or immer:
+/// `["Frozen", index]`, in a step's input and a step's output. The core
+/// writes a frozen value, and everything it holds, as a state reference to
+/// the versions the run's log holds, as the Workflow SDK writes frozen
+/// values, and writes the payload without the type. Unmarked values are
+/// written as they are.
+pub const FROZEN_TAG: &str = "Frozen";
+
 /// The name of an abort controller's stream: `strm_`, the ULID of its hook
 /// token, `_system_abort`.
 pub fn abort_stream_name(token: &str) -> String {
@@ -1128,7 +1138,8 @@ pub struct StepCommand {
 pub enum StepOutcome {
     /// The step returned.
     Completed {
-        /// The return value.
+        /// The return value. Values the step froze are wrapped in
+        /// [`FROZEN_TAG`].
         output: EncodedValue,
     },
     /// The step threw or returned an error.
