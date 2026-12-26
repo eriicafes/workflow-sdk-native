@@ -283,9 +283,19 @@ pub struct HealthCheckPayload {
     /// carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_run_id: Option<String>,
+    /// The Workflow SDK's earlier name of `probe_run_id`, which callers
+    /// released before its rename send.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
 }
 
 impl HealthCheckPayload {
+    /// The run the prober is about to create: `probe_run_id`, or else
+    /// `run_id`, as the Workflow SDK reads them.
+    pub fn probe(&self) -> Option<&str> {
+        self.probe_run_id.as_deref().or(self.run_id.as_deref())
+    }
+
     /// The run the answer's stream belongs to.
     pub fn stream_run_id(&self) -> String {
         format!("wrun_hc_{}", self.correlation_id)

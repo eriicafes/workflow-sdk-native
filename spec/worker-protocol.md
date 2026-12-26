@@ -1308,7 +1308,9 @@ JSON chunk, to the stream `__health_check__<correlationId>` of the run
 `wrun_hc_<correlationId>` (`streams.writeMulti`), then closes the stream
 (`streams.close`), and ends with `Ack`; a failed write ends with `Retry`.
 The answer holds, in order, `healthy: true`, `correlationId`,
-`specVersion`, `workflowCoreVersion`, `nodeVersion` when the host runs
+`specVersion`, the spec version the World declares
+(`DeliveryStart.specVersion`, or else the version a World of its
+capabilities creates runs with), `workflowCoreVersion`, `nodeVersion` when the host runs
 on Node.js (`DeliveryStart.nodeVersion`), `hookResumeInputVersion` and
 `childRunCompletionVersion` (both 1), `dynamicWorkflowVersion` (1) when
 the host executes dynamic workflows (`DeliveryStart.dynamicWorkflows`),
@@ -1336,7 +1338,8 @@ it: the SDK's `WorldCapabilities` in their names and shapes
 (`hookRetention` and `atomicStartHook` are `{active}`, the others
 booleans). As there, an unset capability is unsupported, and the core
 ignores a capability it doesn't know and reads one of another shape as
-unset. Those the core reads:
+unset. A health check answers with every capability of the SDK's
+`WorldCapabilities` the World declares on. Those the core reads:
 
 | Capability | What it changes |
 |---|---|

@@ -7,8 +7,8 @@
 
 /**
  * Describes a World for `DeliveryStart`: its `capabilities` as it declares
- * them, its methods by their dotted names, and the environment it writes
- * in. It declares no queue limit, as the Workflow SDK's Worlds declare
+ * them, the spec version it declares, its methods by their dotted names,
+ * and the environment it writes in. It declares no queue limit, as the Workflow SDK's Worlds declare
  * none: a wait's timer hops at the SDK's 23 hours, or the host's
  * `waitContinuationMaxDelay`.
  *
@@ -17,6 +17,7 @@
 export function describeWorld(world) {
   const description = { methods: methods(world) };
   if (world?.capabilities != null) description.capabilities = world.capabilities;
+  if (typeof world?.specVersion === "number") description.specVersion = world.specVersion;
   const environment = world?.getEnvironment?.();
   if (typeof environment === "string" && environment !== "") description.environment = environment;
   return description;

@@ -337,6 +337,7 @@ impl Runtime {
             node_version: String::new(),
             dynamic_workflows: false,
             capabilities: self.world.capabilities(),
+            spec_version: Some(self.world.spec_version()),
             methods: features.methods(),
             max_queue_delay_ms: features.max_queue_delay_ms.map(Millis),
             store: self.world.store().map(|store| store.store_config()),

@@ -1707,6 +1707,10 @@
     "Capabilities": {
       "type": "object",
       "properties": {
+        "invoke": {
+          "type": "boolean",
+          "description": "The World serves `invoke()`: request and response processing through\nits queue handler."
+        },
         "hookRetention": {
           "anyOf": [
             {
@@ -1732,6 +1736,10 @@
         "maxConcurrency": {
           "type": "boolean",
           "description": "The World enforces a step's `maxConcurrency`."
+        },
+        "experimental_queueHold": {
+          "type": "boolean",
+          "description": "The World's queue can hold a message for its sender, who runs it in\nthe request that sent it, with the queue as its backstop."
         },
         "inBandFence": {
           "type": "boolean",
@@ -1776,6 +1784,10 @@
         "deploymentAffinity": {
           "type": "boolean",
           "description": "Deliveries can be addressed to a deployment, and runs replay only on\nthe deployment they are pinned to."
+        },
+        "dynamicWorkflowCode": {
+          "type": "boolean",
+          "description": "The World stores a run's dynamic workflow code with the run."
         }
       },
       "description": "The World behavior the core adapts to, as the Workflow SDK's\n`WorldCapabilities` names it. Each is unsupported when unset, so a World\nthat declares nothing gets the conservative behavior.\n\nIt reads a World's declaration as the SDK's `parseWorldCapabilities`\ndoes: an unknown key is ignored, and a capability of another shape than\nits own (a boolean, or `{active}` for `hookRetention` and\n`atomicStartHook`) reads as unset."
@@ -3578,6 +3590,15 @@
           "description": "What the World supports: the Workflow SDK World's `capabilities`\nobject as the World declares it. The core reads it as the SDK does,\ntolerantly: an unknown key is ignored and a malformed one reads as\nunsupported.",
           "default": {}
         },
+        "specVersion": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The spec version the World declares, its Workflow SDK `specVersion`:\nthe version it creates runs with, which a health check answers with.\nUnset, the version a World of its capabilities creates runs with\n([`Capabilities::minted_spec_version`])."
+        },
         "methods": {
           "type": "array",
           "items": {
@@ -4823,6 +4844,13 @@
             "null"
           ],
           "description": "The run the prober is about to create, whose public key the answer\ncarries."
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Workflow SDK's earlier name of `probe_run_id`, which callers\nreleased before its rename send."
         }
       },
       "required": [

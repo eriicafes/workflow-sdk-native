@@ -483,6 +483,10 @@ pub enum WorldErrorCode {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
+    /// The World serves `invoke()`: request and response processing through
+    /// its queue handler.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub invoke: bool,
     /// The World keeps a hook's token past the hook's end, until its
     /// `tokenRetentionUntil`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -493,6 +497,14 @@ pub struct Capabilities {
     /// The World enforces a step's `maxConcurrency`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub max_concurrency: bool,
+    /// The World's queue can hold a message for its sender, who runs it in
+    /// the request that sent it, with the queue as its backstop.
+    #[serde(
+        default,
+        skip_serializing_if = "is_false",
+        rename = "experimental_queueHold"
+    )]
+    pub experimental_queue_hold: bool,
     /// The World fences in-band writes: its `events.list` reports the run's
     /// in-band count and it refuses a stale in-band write as
     /// `in_band_superseded`. A run of spec version 9 or later needs it, and
@@ -534,6 +546,9 @@ pub struct Capabilities {
     /// the deployment they are pinned to.
     #[serde(default, skip_serializing_if = "is_false")]
     pub deployment_affinity: bool,
+    /// The World stores a run's dynamic workflow code with the run.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dynamic_workflow_code: bool,
 }
 
 impl<'de> Deserialize<'de> for Capabilities {
@@ -561,7 +576,9 @@ impl<'de> Deserialize<'de> for Capabilities {
                     capabilities.atomic_start_hook = active;
                     continue;
                 }
+                "invoke" => &mut capabilities.invoke,
                 "maxConcurrency" => &mut capabilities.max_concurrency,
+                "experimental_queueHold" => &mut capabilities.experimental_queue_hold,
                 "inBandFence" => &mut capabilities.in_band_fence,
                 "consumedThrough" => &mut capabilities.consumed_through,
                 "batchOutcomeBarrier" => &mut capabilities.batch_outcome_barrier,
@@ -573,6 +590,7 @@ impl<'de> Deserialize<'de> for Capabilities {
                 "resolvedHookResume" => &mut capabilities.resolved_hook_resume,
                 "hookForceClaim" => &mut capabilities.hook_force_claim,
                 "deploymentAffinity" => &mut capabilities.deployment_affinity,
+                "dynamicWorkflowCode" => &mut capabilities.dynamic_workflow_code,
                 _ => continue,
             };
             *field = flag.unwrap_or(false);

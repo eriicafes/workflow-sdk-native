@@ -131,6 +131,12 @@ pub struct DeliveryStart {
     /// unsupported.
     #[serde(default)]
     pub capabilities: Capabilities,
+    /// The spec version the World declares, its Workflow SDK `specVersion`:
+    /// the version it creates runs with, which a health check answers with.
+    /// Unset, the version a World of its capabilities creates runs with
+    /// ([`Capabilities::minted_spec_version`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_version: Option<u32>,
     /// The World's methods, by their dotted names in the Workflow SDK's
     /// World (`events.createBatch`, `runs.getMany`), from which the core
     /// takes the optional members it uses ([`Features::from_methods`]).

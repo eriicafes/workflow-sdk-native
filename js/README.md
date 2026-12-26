@@ -25,7 +25,7 @@ is described in
 
 `@workflow/native/world` answers the core's World calls with a Workflow SDK
 World, handing the core the World's values as they are. `describeWorld(world)`
-gives the `capabilities`, `methods` and `environment` of the
+gives the `capabilities`, `specVersion`, `methods` and `environment` of the
 `DeliveryStart`, and no `maxQueueDelayMs`, as the SDK's Worlds declare no
 queue limit, so a run's first
 message from a client in another environment is refused. When the delivery

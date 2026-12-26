@@ -16,8 +16,8 @@ const firstVector = JSON.parse(readFileSync(new URL(readdirSync(vectorDir).sort(
 const runId = "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX";
 const createdAt = 1742984105076;
 
-// A World with every capability and optional member the core reads, and
-// capabilities of the SDK the core doesn't.
+// A World with every capability the SDK declares and every optional member
+// the core reads.
 const fullWorld = {
   capabilities: {
     invoke: true,
@@ -45,12 +45,14 @@ const fullWorld = {
   regionForRunId() {},
   getManifest() {},
   getEnvironment: () => "production",
+  specVersion: 11,
 };
 
 test("a World is described by its declared capabilities and its methods", () => {
   const description = describeWorld(fullWorld);
   assert.equal(description.capabilities, fullWorld.capabilities);
   assert.equal(description.environment, "production");
+  assert.equal(description.specVersion, 11);
   // The SDK's Worlds declare no queue limit.
   assert.equal(description.maxQueueDelayMs, undefined);
   for (const name of ["events.createBatch", "runs.getMany", "streams.get", "analytics.usage", "regionForRunId", "getManifest"]) {

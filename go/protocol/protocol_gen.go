@@ -629,6 +629,11 @@ type Capabilities struct {
 	// Deliveries can be addressed to a deployment, and runs replay only on
 	// the deployment they are pinned to.
 	DeploymentAffinity bool `cbor:"deploymentAffinity,omitempty"`
+	// The World stores a run's dynamic workflow code with the run.
+	DynamicWorkflowCode bool `cbor:"dynamicWorkflowCode,omitempty"`
+	// The World's queue can hold a message for its sender, who runs it in
+	// the request that sent it, with the queue as its backstop.
+	ExperimentalQueueHold bool `cbor:"experimental_queueHold,omitempty"`
 	// A hook created with `force` can take its token from the run that
 	// holds it.
 	HookForceClaim bool `cbor:"hookForceClaim,omitempty"`
@@ -643,6 +648,9 @@ type Capabilities struct {
 	// `in_band_superseded`. A run of spec version 9 or later needs it, and
 	// its orchestrator writes nothing without it.
 	InBandFence bool `cbor:"inBandFence,omitempty"`
+	// The World serves `invoke()`: request and response processing through
+	// its queue handler.
+	Invoke bool `cbor:"invoke,omitempty"`
 	// The World runs lock ticks with `locks.tick`: it may answer a waiting
 	// lock call with a tick instead of a retry time.
 	LockTicks bool `cbor:"lockTicks,omitempty"`
@@ -1376,6 +1384,11 @@ type DeliveryStart struct {
 	// `getCurrentNodeVersion` reads it, which a health check answers with;
 	// empty on any other runtime.
 	NodeVersion string `cbor:"nodeVersion,omitempty"`
+	// The spec version the World declares, its Workflow SDK `specVersion`:
+	// the version it creates runs with, which a health check answers with.
+	// Unset, the version a World of its capabilities creates runs with
+	// (Capabilities::minted_spec_version).
+	SpecVersion *uint32 `cbor:"specVersion,omitempty"`
 	// When the World is a Store World: how it is configured. The core then
 	// decides the delivery's writes (`events.create`, `events.createBatch`,
 	// `locks.tick`) itself, asking the host to read and commit them on the
@@ -1699,6 +1712,9 @@ type HealthCheckPayload struct {
 	// The run the prober is about to create, whose public key the answer
 	// carries.
 	ProbeRunID *string `cbor:"probeRunId,omitempty"`
+	// The Workflow SDK's earlier name of `probe_run_id`, which callers
+	// released before its rename send.
+	RunID *string `cbor:"runId,omitempty"`
 }
 
 // Hook is the view of a hook. A hook exists from its hook_created until its
@@ -8140,6 +8156,9 @@ func (v *Capabilities) encodeCBOR(e *encoder) {
 
 func (v *Capabilities) fieldCount() int {
 	n := 0
+	if v.Invoke {
+		n++
+	}
 	if v.HookRetention != nil {
 		n++
 	}
@@ -8147,6 +8166,9 @@ func (v *Capabilities) fieldCount() int {
 		n++
 	}
 	if v.MaxConcurrency {
+		n++
+	}
+	if v.ExperimentalQueueHold {
 		n++
 	}
 	if v.InBandFence {
@@ -8182,10 +8204,17 @@ func (v *Capabilities) fieldCount() int {
 	if v.DeploymentAffinity {
 		n++
 	}
+	if v.DynamicWorkflowCode {
+		n++
+	}
 	return n
 }
 
 func (v *Capabilities) encodeFields(e *encoder) {
+	if v.Invoke {
+		e.text("invoke")
+		e.bool(bool(v.Invoke))
+	}
 	if v.HookRetention != nil {
 		e.text("hookRetention")
 		if v.HookRetention == nil {
@@ -8205,6 +8234,10 @@ func (v *Capabilities) encodeFields(e *encoder) {
 	if v.MaxConcurrency {
 		e.text("maxConcurrency")
 		e.bool(bool(v.MaxConcurrency))
+	}
+	if v.ExperimentalQueueHold {
+		e.text("experimental_queueHold")
+		e.bool(bool(v.ExperimentalQueueHold))
 	}
 	if v.InBandFence {
 		e.text("inBandFence")
@@ -8250,6 +8283,10 @@ func (v *Capabilities) encodeFields(e *encoder) {
 		e.text("deploymentAffinity")
 		e.bool(bool(v.DeploymentAffinity))
 	}
+	if v.DynamicWorkflowCode {
+		e.text("dynamicWorkflowCode")
+		e.bool(bool(v.DynamicWorkflowCode))
+	}
 }
 
 func (v *Capabilities) decodeCBOR(d *decoder) {
@@ -8261,6 +8298,8 @@ func (v *Capabilities) decodeCBOR(d *decoder) {
 	for d.more(&n) {
 		key := d.key()
 		switch string(key) {
+		case "invoke":
+			v.Invoke = d.boolean()
 		case "hookRetention":
 			if d.null() {
 				v.HookRetention = nil
@@ -8279,6 +8318,8 @@ func (v *Capabilities) decodeCBOR(d *decoder) {
 			}
 		case "maxConcurrency":
 			v.MaxConcurrency = d.boolean()
+		case "experimental_queueHold":
+			v.ExperimentalQueueHold = d.boolean()
 		case "inBandFence":
 			v.InBandFence = d.boolean()
 		case "consumedThrough":
@@ -8301,6 +8342,8 @@ func (v *Capabilities) decodeCBOR(d *decoder) {
 			v.HookForceClaim = d.boolean()
 		case "deploymentAffinity":
 			v.DeploymentAffinity = d.boolean()
+		case "dynamicWorkflowCode":
+			v.DynamicWorkflowCode = d.boolean()
 		default:
 			d.skip()
 		}
@@ -11900,6 +11943,9 @@ func (v *DeliveryStart) fieldCount() int {
 	if v.Capabilities != nil {
 		n++
 	}
+	if v.SpecVersion != nil {
+		n++
+	}
 	if v.MaxQueueDelayMs != nil {
 		n++
 	}
@@ -11952,6 +11998,10 @@ func (v *DeliveryStart) encodeFields(e *encoder) {
 		} else {
 			v.Capabilities.encodeCBOR(e)
 		}
+	}
+	if v.SpecVersion != nil {
+		e.text("specVersion")
+		e.uint(uint64((*v.SpecVersion)))
 	}
 	e.text("methods")
 	e.arrayHeader(len(v.Methods))
@@ -12020,6 +12070,14 @@ func (v *DeliveryStart) decodeCBOR(d *decoder) {
 				p0 := new(Capabilities)
 				p0.decodeCBOR(d)
 				v.Capabilities = p0
+			}
+		case "specVersion":
+			if d.null() {
+				v.SpecVersion = nil
+			} else {
+				p0 := new(uint32)
+				(*p0) = uint32(d.uint32())
+				v.SpecVersion = p0
 			}
 		case "methods":
 			if n0, ok := d.arrayHeader(); ok {
@@ -13396,6 +13454,9 @@ func (v *HealthCheckPayload) fieldCount() int {
 	if v.ProbeRunID != nil {
 		n++
 	}
+	if v.RunID != nil {
+		n++
+	}
 	return n
 }
 
@@ -13407,6 +13468,10 @@ func (v *HealthCheckPayload) encodeFields(e *encoder) {
 	if v.ProbeRunID != nil {
 		e.text("probeRunId")
 		e.text((*v.ProbeRunID))
+	}
+	if v.RunID != nil {
+		e.text("runId")
+		e.text((*v.RunID))
 	}
 }
 
@@ -13430,6 +13495,14 @@ func (v *HealthCheckPayload) decodeCBOR(d *decoder) {
 				p0 := new(string)
 				(*p0) = d.text()
 				v.ProbeRunID = p0
+			}
+		case "runId":
+			if d.null() {
+				v.RunID = nil
+			} else {
+				p0 := new(string)
+				(*p0) = d.text()
+				v.RunID = p0
 			}
 		default:
 			d.skip()

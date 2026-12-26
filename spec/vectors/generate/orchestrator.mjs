@@ -3140,8 +3140,10 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
 // check's stream, with the public key of the run the prober is about to
 // create, then closes the stream. Its fields are the SDK's, with the
 // `@workflow/core` release whose formats the core reads as its
-// `workflowCoreVersion`, with `nodeVersion` only from a host on Node.js and
-// `dynamicWorkflowVersion` only from one that executes dynamic workflows.
+// `workflowCoreVersion`, the spec version the host's World declares as its
+// `specVersion` (the version a World of its capabilities creates runs with
+// when the host names none), with `nodeVersion` only from a host on Node.js
+// and `dynamicWorkflowVersion` only from one that executes dynamic workflows.
 {
   const { deriveRunKeyPair, bytesToBase64 } = await import(`${SDK}/@workflow/core/dist/sealed-box.js`);
   const { DYNAMIC_WORKFLOW_VERSION } = await import(`${SDK}/@workflow/core/dist/runtime/helpers.js`);
@@ -3152,8 +3154,8 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     return { ...start, message: { __healthCheck: true, correlationId: CHECK, ...(probe ? { probeRunId: RUN_ID } : {}) }, meta: meta({ queueName: '__wkf_workflow_health_check' }) };
   };
   const stream = { runId: `wrun_hc_${CHECK}`, name: `__health_check__${CHECK}` };
-  const answerOf = (publicKey, nodeVersion, dynamic) => JSON.stringify({
-    healthy: true, correlationId: CHECK, specVersion: 9, workflowCoreVersion: '5.13.0', nodeVersion, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
+  const answerOf = (publicKey, nodeVersion, dynamic, specVersion = 9) => JSON.stringify({
+    healthy: true, correlationId: CHECK, specVersion, workflowCoreVersion: '5.13.0', nodeVersion, hookResumeInputVersion: 1, childRunCompletionVersion: 1,
     ...(dynamic ? { dynamicWorkflowVersion: DYNAMIC_WORKFLOW_VERSION } : {}),
     ...(publicKey ? { encryptionPublicKey: publicKey } : {}), capabilities: { inBandFence: true }, timestamp: NOW,
   });
@@ -3170,8 +3172,8 @@ const controllerCreated = (hookId, token) => ({ type: 'abortControllerCreated', 
     v.done({ type: 'ack' }).write(SOURCE);
   }
   {
-    const v = new Vector('health-check-node', 'a health check of a host on Node.js that executes dynamic workflows names its Node.js version and the dynamic-workflow version', check(false, { nodeVersion: '24.11.0', dynamicWorkflows: true }));
-    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, '24.11.0', true))] } });
+    const v = new Vector('health-check-node', "a health check of a host on Node.js that executes dynamic workflows names its Node.js version, the dynamic-workflow version and its World's spec version", check(false, { nodeVersion: '24.11.0', dynamicWorkflows: true, specVersion: 11 }));
+    const [w] = v.calls({ method: 'streams.writeMulti', input: { ...stream, chunks: [b64(answerOf(undefined, '24.11.0', true, 11))] } });
     v.answer(w, ok('done'));
     const [c] = v.calls({ method: 'streams.close', input: stream });
     v.answer(c, ok('done'));

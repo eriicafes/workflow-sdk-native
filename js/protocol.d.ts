@@ -934,6 +934,11 @@ export type CallStart = {
  */
 export type Capabilities = {
   /**
+   * The World serves `invoke()`: request and response processing through
+   * its queue handler.
+   */
+  invoke?: boolean;
+  /**
    * The World keeps a hook's token past the hook's end, until its
    * `tokenRetentionUntil`.
    */
@@ -946,6 +951,11 @@ export type Capabilities = {
    * The World enforces a step's `maxConcurrency`.
    */
   maxConcurrency?: boolean;
+  /**
+   * The World's queue can hold a message for its sender, who runs it in
+   * the request that sent it, with the queue as its backstop.
+   */
+  experimental_queueHold?: boolean;
   /**
    * The World fences in-band writes: its `events.list` reports the run's
    * in-band count and it refuses a stale in-band write as
@@ -998,6 +1008,10 @@ export type Capabilities = {
    * the deployment they are pinned to.
    */
   deploymentAffinity?: boolean;
+  /**
+   * The World stores a run's dynamic workflow code with the run.
+   */
+  dynamicWorkflowCode?: boolean;
 };
 
 /**
@@ -1618,6 +1632,13 @@ export type DeliveryStart = {
    */
   capabilities?: Capabilities;
   /**
+   * The spec version the World declares, its Workflow SDK `specVersion`:
+   * the version it creates runs with, which a health check answers with.
+   * Unset, the version a World of its capabilities creates runs with
+   * ([`Capabilities::minted_spec_version`]).
+   */
+  specVersion?: number | null;
+  /**
    * The World's methods, by their dotted names in the Workflow SDK's
    * World (`events.createBatch`, `runs.getMany`), from which the core
    * takes the optional members it uses ([`Features::from_methods`]).
@@ -2163,6 +2184,11 @@ export type HealthCheckPayload = {
    * carries.
    */
   probeRunId?: string | null;
+  /**
+   * The Workflow SDK's earlier name of `probe_run_id`, which callers
+   * released before its rename send.
+   */
+  runId?: string | null;
 };
 
 /**

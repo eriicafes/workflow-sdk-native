@@ -109,7 +109,8 @@ impl Envelope {
             };
             QueuePayload::HealthCheck(HealthCheckPayload {
                 correlation_id: text("correlationId").ok_or("health check has no correlationId")?,
-                probe_run_id: text("probeRunId").or_else(|| text("runId")),
+                probe_run_id: text("probeRunId"),
+                run_id: text("runId"),
                 ..HealthCheckPayload::default()
             })
         } else if field(&payload, "__lockTick") == Some(&Value::Bool(true)) {

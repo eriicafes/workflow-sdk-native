@@ -368,6 +368,7 @@ fn worker_messages_round_trip() {
         node_version: "24.11.0".into(),
         dynamic_workflows: true,
         capabilities: Default::default(),
+        spec_version: Some(11),
         methods: vec!["events.createBatch".into()],
         max_queue_delay_ms: Some(Millis(82_800_000)),
         store: Some(workflow_native_protocol::store::StoreConfig {
